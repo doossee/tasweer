@@ -1,9 +1,13 @@
 name: Release
 
-# A tag such as v1.1.0 builds the Mac app, starts it on a real Mac and publishes both archives.
+# New notes in docs/releases build the Mac app, start it on a real Mac and publish both archives.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['docs/releases/**']
+  workflow_dispatch:
+
+concurrency: release
 
 permissions:
   contents: write
@@ -20,8 +24,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: The tag names the version of the app
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./packages/desktop/package.json').version")"
+      - name: The version has notes and is not out yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p "require('./packages/desktop/package.json').version")"
+          test -f "docs/releases/$tag.md"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag is already released"; exit 1; fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
       - run: npm test
       - run: npm run typecheck
       - run: npm run package -w @tasweer/desktop
@@ -42,4 +52,4 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" packages/desktop/out/*.zip --title "Tasweer ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+        run: gh release create "$TAG" packages/desktop/out/*.zip --target "$GITHUB_SHA" --title "Tasweer ${TAG#v}" --notes-file "docs/releases/$TAG.md"

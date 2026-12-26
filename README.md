@@ -12,8 +12,7 @@
 
 ### Новый релиз
 
-1. Поднимите `version` в `packages/desktop/package.json` и опишите изменения в `docs/releases/v<версия>.md`.
-2. Отправьте тег: `git tag v1.2.0 && git push origin v1.2.0`.
+Поднимите `version` в `packages/desktop/package.json`, опишите изменения в `docs/releases/v<версия>.md` и отправьте это в `main`.
 
 GitHub соберёт приложение на Mac, запустит его, откроет в нём демо-сайт и опубликует архивы. Если запуск не удался, релиз не выйдет, а снимки окна останутся в артефакте `smoke`.
 
