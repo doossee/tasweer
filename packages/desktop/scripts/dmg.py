@@ -5,7 +5,7 @@ app = defines["app"]  # noqa: F821 (given by dmgbuild)
 format = "ULFO"
 files = [(app, "Tasweer.app")]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = ["Tasweer.app"]
+# No hide_extensions: it writes a mark into the app that breaks its signature. Finder hides ".app" anyway.
 icon = app + "/Contents/Resources/electron.icns"
 background = "builtin-arrow"
 window_rect = ((200, 200), (640, 280))
