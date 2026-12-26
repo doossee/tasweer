@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +16,7 @@ import { fingerprint, Sessions } from './sessions.js'
 import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
-import { plainTask, Tasks } from './tasks.js'
+import { DIRECTIONS, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -151,7 +152,8 @@ export default function tasweer(given = {}) {
     const tasks = new Tasks({
       root: config.root,
       uiDir: () => project.uiDir,
-      drafted: () => project.drafted(),
+      // A variant starts from the page as it was, not from another variant that is being tried on.
+      drafted: (task) => project.drafted(task.group ? variantsOf(task.group).map((t) => t.id) : []),
       changed() {
         sessions.save()
         for (const res of listeners) res.write('data: changed\n\n')
@@ -161,6 +163,22 @@ export default function tasweer(given = {}) {
       const task = sessions.current?.tasks.find((t) => t.id === id)
       if (!task) throw new EditError('Задача не найдена.')
       return task
+    }
+    const variantsOf = (group) => (sessions.current?.tasks ?? []).filter((t) => t.group === group)
+    const tried = (task) => project.edits.some((e) => e.pair === task.id)
+    /** Takes a tried variant off the page. Returns the files that change. */
+    const takeOff = (group) =>
+      variantsOf(group).flatMap((task) => {
+        const edits = project.edits.filter((e) => e.pair === task.id)
+        return edits.length ? project.unstage(edits[0].uid) : []
+      })
+    /** The variant on the page is the chosen one, and the others are not needed any more. */
+    const keep = (group) => {
+      const chosen = variantsOf(group).find(tried)
+      if (!chosen) return
+      for (const task of variantsOf(group)) if (task !== chosen) tasks.stop(task)
+      Object.assign(chosen, { status: 'done', changes: [], group: null })
+      sessions.current.tasks = sessions.current.tasks.filter((t) => t.group !== group)
     }
     const reopen = async () => {
       written.clear()
@@ -185,7 +203,10 @@ export default function tasweer(given = {}) {
         const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
         for (const mod of mods ?? []) {
           // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
-          if (mod.id) await env.reloadModule(mod)
+          if (!mod.id) continue
+          // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
+          if (project.exists(project.rel(file)) || project.created().includes(project.rel(file))) await env.reloadModule(mod)
+          else env.moduleGraph.invalidateModule(mod)
         }
         if (config.publicDir && file.startsWith(config.publicDir + path.sep)) server.ws.send({ type: 'full-reload' })
       }
@@ -318,7 +339,8 @@ export default function tasweer(given = {}) {
         server.ws.send({ type: 'full-reload' })
         return state()
       },
-      async 'task-new'({ id, text, label }) {
+      async 'task-new'({ id, text, label, variants }) {
+        if (variants && !text?.trim()) text = 'Сделай этот элемент лучше.'
         if (!text?.trim()) throw new EditError('Напишите, что нужно изменить.')
         const file = id.replace(/:[^:]+:\d+$/, '')
         const mod = project.isModule(file) && project.live(project.read(file))
@@ -330,9 +352,11 @@ export default function tasweer(given = {}) {
         // Imports dropped on the way out shift the lines Claude will see.
         const place = plain.indexOf(code)
         const line = place < 0 ? element.line : plain.slice(0, place).split('\n').length
-        const task = tasks.create({ element: id, file, line, label: String(label ?? element.tag), text: text.trim(), code: code.slice(0, 4000) })
-        sessions.current.tasks.unshift(task)
-        tasks.start(task)
+        const asked = { element: id, file, line, label: String(label ?? element.tag), text: text.trim(), code: code.slice(0, 4000) }
+        const group = variants ? randomUUID() : null
+        const made = variants ? DIRECTIONS.map((_, i) => tasks.create({ ...asked, group, variant: i + 1 })) : [tasks.create(asked)]
+        sessions.current.tasks.unshift(...made)
+        made.forEach((task) => tasks.start(task))
         sessions.save()
         return state()
       },
@@ -356,6 +380,33 @@ export default function tasweer(given = {}) {
           const result = project.stagePatches(task.changes, task.id, task.text)
           Object.assign(task, { status: 'done', changes: [] })
           return result
+        }),
+      /** Puts one variant on the page in place of another, or takes them all off. */
+      'variant-try': ({ group, id = null }) =>
+        change(() => {
+          const task = id && taskOf(id)
+          if (task && task.status !== 'review') throw new EditError('Этот вариант ещё не готов.')
+          const before = project.edits
+          const files = takeOff(group)
+          try {
+            if (task) files.push(...project.stagePatches(task.changes, task.id, `${task.text} Вариант ${task.variant}`).files)
+          } catch (error) {
+            project.edits = before
+            throw error
+          }
+          return [...new Set(files)]
+        }),
+      'variant-keep'({ group }) {
+        keep(group)
+        sessions.save()
+        return state()
+      },
+      'variant-drop': ({ group }) =>
+        change(() => {
+          const files = takeOff(group)
+          variantsOf(group).forEach((task) => tasks.stop(task))
+          sessions.current.tasks = sessions.current.tasks.filter((t) => t.group !== group)
+          return files
         }),
       'task-remove'({ id }) {
         const task = taskOf(id)
@@ -418,6 +469,8 @@ export default function tasweer(given = {}) {
     const write = async () => {
       project.showOriginal = false
       const count = project.edits.length
+      // What goes into the files is chosen.
+      for (const group of new Set((sessions.current?.tasks ?? []).map((t) => t.group).filter(Boolean))) keep(group)
       const files = await project.write()
       files.forEach((f) => written.add(f))
       if (sessions.current) sessions.current.applied += count - project.edits.length

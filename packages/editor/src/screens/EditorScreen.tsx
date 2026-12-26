@@ -11,7 +11,7 @@ import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
 import { QuickBar } from "@/components/QuickBar"
 import { ReviewDialog } from "@/components/ReviewDialog"
 import { SessionMenu } from "@/components/SessionMenu"
-import { TaskDialog, TaskList } from "@/components/TaskPanel"
+import { requestsOf, TaskDialog, TaskList, VariantNote } from "@/components/TaskPanel"
 import { StateMenu, StateNote } from "@/components/StateMenu"
 import { ThemeButton } from "@/components/ThemeButton"
 import { WidthsDialog } from "@/components/WidthsDialog"
@@ -110,7 +110,26 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   const staged = component?.system ? component : null
   const current = selected && model.elements[selected] ? selected : null
   const task = model.tasks.find((t) => t.id === opened)
-  const open = model.tasks.filter((t) => t.status !== "done")
+  const open = requestsOf(model.tasks).filter((t) => t.status !== "done")
+  /** The request whose variants are being tried on. A new one shows itself, an old one is opened from the list. */
+  const [choosing, setChoosing] = useState<string | null>(null)
+  const groups = [...new Set(model.tasks.flatMap((t) => t.group ?? []))]
+  const known = useRef(groups)
+  useEffect(() => {
+    const added = groups.find((g) => !known.current.includes(g))
+    known.current = groups
+    if (added) setChoosing(added)
+  }, [groups.join()])
+  const choice = choosing && groups.includes(choosing) ? choosing : null
+  /** Outlines would only be in the way of comparing. */
+  const sendVariant: Send = (name, body) => {
+    setSelected(null)
+    return send(name, body)
+  }
+  const tryVariant = (n: number) => {
+    const wanted = model.tasks.find((t) => t.group === choice && t.variant === n)
+    if (!busy && (n === 0 || wanted?.status === "review")) sendVariant("variant-try", { group: choice, id: wanted?.id ?? null })
+  }
   const scale = Math.min(1, Math.max(1, size.width - GAP * (devices.length - 1)) / devices.reduce((sum, d) => sum + d.width, 0))
   const findings = new Set([...model.custom, ...model.strays].map((c) => c.id)).size
 
@@ -248,6 +267,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
     else if (e.code === "KeyX") pickTool("check")
     else if (e.code === "KeyL") setLeft((on) => !on)
     else if (e.code === "KeyS") nextState()
+    else if (choice && /^Digit[0-3]$/.test(e.code)) tryVariant(Number(e.code.at(-1)))
     else if (e.code === "KeyB" && model.edits.length) onCompareKey(e)
     else return
     e.preventDefault()
@@ -272,6 +292,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
       }
       if (key === "KeyL") setLeft((on) => !on)
       if (key === "KeyB") onCompareKey(e)
+      if (choice && /^Digit[0-3]$/.test(key)) tryVariant(Number(key.at(-1)))
       if (key === "KeyS" && !e.repeat && !staged) nextState()
       if (key === "Escape" && model.showOriginal) return compare(false)
       if (key === "Escape") selected ? setSelected(null) : setEntered(null)
@@ -563,7 +584,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
                 <TaskList
                   model={model}
                   onOpen={(t) => {
-                    setOpened(t.id)
+                    t.group ? setChoosing(t.group) : setOpened(t.id)
                     if (model.elements[t.element]) reveal(t.element)
                   }}
                 />
@@ -639,8 +660,9 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
               </Button>
             </CanvasNote>
           )}
-          {pageState !== "usual" && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
-          {panels && hinting && !greeted && pageState === "usual" && !model.showOriginal && !staged && frame && (
+          {choice && !model.showOriginal && !staged && <VariantNote model={model} group={choice} busy={busy} send={sendVariant} onCode={(t) => setOpened(t.id)} onClose={() => setChoosing(null)} />}
+          {pageState !== "usual" && !choice && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
+          {panels && hinting && !greeted && !choice && pageState === "usual" && !model.showOriginal && !staged && frame && (
             <CanvasNote>
               <span>{tool === "view" ? "Это просмотр: сайт работает как обычно. Клавиша V включает правку." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
               <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>

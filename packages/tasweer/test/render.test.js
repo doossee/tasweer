@@ -478,3 +478,13 @@ export function Row({ children }) { return <div>{children}</div> }
 export function Page() { return <main /> }`)
   assert.deepEqual([...mod.components.values()].map((c) => [c.name, c.takesChildren]), [['Card', true], ['Input', false], ['Check', false], ['Row', true], ['Page', false]])
 })
+
+test('вариант от Claude начинается со страницы без другого варианта', async () => {
+  const { p } = project(files)
+  const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
+  await stage(p, { type: 'text', id: h1, index: 0, value: 'Hi' })
+  const before = p.drafted()[0].code
+  await p.track(() => p.stagePatches([{ file: 'src/Home.tsx', before, after: before.replace('text-xl', 'text-5xl') }, { file: 'src/New.tsx', before: null, after: 'export const New = () => <b>N</b>\n' }], 'first', 'T'))
+  assert.match(p.drafted()[0].code, /text-5xl/)
+  assert.deepEqual(p.drafted(['first']), [{ file: 'src/Home.tsx', code: before }])
+})

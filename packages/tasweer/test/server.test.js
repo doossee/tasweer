@@ -9,7 +9,7 @@ import { forward } from '../src/remote.js'
 import { Delta } from '../src/delta.js'
 import { Project } from '../src/project.js'
 import { Sessions } from '../src/sessions.js'
-import { Tasks, plainTask } from '../src/tasks.js'
+import { DIRECTIONS, Tasks, plainTask, prompt } from '../src/tasks.js'
 
 const listen = (handler) =>
   new Promise((resolve) => {
@@ -164,4 +164,11 @@ test('после первого ответа приходит только то,
   assert.deepEqual(second, { delta: { number: 2, base: 1, gone: ['components a#B'], files: { a: { 'a:1:1': { file: 'a', text: 'два' } } }, components: {} }, edits: [] })
   // An editor that has missed an answer gets everything.
   assert.equal(JSON.parse(delta.pack(model('два'), 1)).delta.base, 0)
+})
+
+test('у каждого варианта своё направление', () => {
+  const task = { label: 'Заголовок', file: 'src/Page.tsx', line: 1, code: '<h1>', text: 'Сделай лучше' }
+  const texts = DIRECTIONS.map((_, i) => prompt({ ...task, variant: i + 1 }, { uiDir: 'src/ui' }))
+  DIRECTIONS.forEach((direction, i) => assert.deepEqual(texts.map((t) => t.includes(direction)), DIRECTIONS.map((_, j) => i === j)))
+  assert.doesNotMatch(prompt(task, { uiDir: 'src/ui' }), /вариант/)
 })

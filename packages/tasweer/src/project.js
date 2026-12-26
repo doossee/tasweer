@@ -466,12 +466,14 @@ const mod = address && mods.get(fileOf(address))
     return { files: edits.map((e) => e.file), select: null }
   }
 
-  /** Every file of the drafts with its drafted contents. */
-  drafted() {
-    return [...new Set(this.edits.map((e) => e.file))].map((file) => {
-      if (!this.isModule(file)) return { file, code: this.text(file) }
+  /** Every file of the drafts with its drafted contents. Edits that came from the tasks in `without` are left out. */
+  drafted(without = []) {
+    const kept = this.edits.filter((e) => !without.includes(e.pair))
+    return [...new Set(kept.map((e) => e.file))].map((file) => {
+      const mine = kept.filter((e) => e.file === file)
+      if (!this.isModule(file)) return { file, code: foldText(file, this.disk(file), mine).code }
       const mod = this.read(file)
-      return { file, code: output(mod, fold(mod, this.editsFor(mod)).draft) }
+      return { file, code: output(mod, fold(mod, mine.filter((e) => e.rev === mod.rev)).draft) }
     })
   }
 

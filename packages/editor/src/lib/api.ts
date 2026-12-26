@@ -94,6 +94,9 @@ export type Task = {
   line: number
   label: string
   text: string
+  /** Variants of one request share a group until one of them is chosen. */
+  group?: string | null
+  variant?: number
   /** Later remarks to the same task. */
   more: string[]
   status: 'waiting' | 'running' | 'review' | 'answered' | 'done' | 'failed'
@@ -129,7 +132,7 @@ type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
   | { type: 'patch'; name: string; created?: boolean }
 
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean }
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string }
 
 export type Model = {
   elements: Record<string, ElementInfo>

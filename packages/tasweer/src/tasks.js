@@ -8,7 +8,14 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { createTwoFilesPatch } from 'diff'
 
-const PARALLEL = 2
+/** Three, so that variants of one element are made side by side. */
+const PARALLEL = 3
+/** What makes the variants differ. Without a direction of its own each run comes to about the same. */
+export const DIRECTIONS = [
+  'сдержанно: оставь нынешнюю идею и доведи её до ума – порядок, отступы, иерархия текста',
+  'выразительнее: другой акцент и расстановка, чтобы главное было видно сразу',
+  'смело: другая композиция того же содержимого, непохожая на нынешнюю',
+]
 const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep']
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.tasweer'])
 const LIMIT = 1 << 20
@@ -72,7 +79,7 @@ ${task.code}
 Комментарий:
 ${[task.text, ...(task.more ?? [])].join('\n\nУточнение: ')}
 
-Правила:
+${task.variant ? `Это вариант ${task.variant} из ${DIRECTIONS.length}, остальные делают другие. Твоё направление – ${DIRECTIONS[task.variant - 1]}. Содержание и смысл сохрани.\n\n` : ''}Правила:
 - Сделай только то, о чём просит комментарий. Остальной код не меняй.
 - Используй готовые компоненты из ${uiDir} и токены проекта. Не пиши свои кнопки, поля и цвета, если такие уже есть.
 - Вид должен работать и на телефоне, и на компьютере: без отступов и размеров в пикселях.
@@ -94,7 +101,7 @@ process.on('exit', () => children.forEach((c) => c.kill()))
 
 export class Tasks {
   /**
-   * @param {{ root: string, uiDir: () => string, drafted: () => { file: string, code: string }[], changed: () => void }} host
+   * @param {{ root: string, uiDir: () => string, drafted: (task: object) => { file: string, code: string }[], changed: () => void }} host
    */
   constructor(host) {
     this.host = host
@@ -138,7 +145,7 @@ export class Tasks {
     task.status = 'running'
     task.step = 'Готовит копию проекта'
     this.host.changed()
-    const { dir, before } = await copyProject(this.host.root, this.host.drafted())
+    const { dir, before } = await copyProject(this.host.root, this.host.drafted(task))
     try {
       const answer = await this.ask(prompt(task, { uiDir: this.host.uiDir() }), dir, signal, (step) => {
         task.step = step

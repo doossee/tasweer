@@ -319,7 +319,10 @@ app.on('before-quit', (event) => {
   if (quitting) return
   quitting = true
   event.preventDefault()
-  projects.stopAll().finally(() => app.quit())
+  // Not from inside this event: quitting that begins before the first attempt has been called off gets lost.
+  projects.stopAll().finally(() => setImmediate(() => app.quit()))
+  // Whatever holds the app, an update waits for it to go. Everything is saved by now.
+  setTimeout(() => app.exit(), 6000)
 })
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.quit())
 
