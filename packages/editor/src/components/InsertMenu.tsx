@@ -1,0 +1,67 @@
+import { Columns2, Component, Heading, Plus, Rows2, Type, type LucideIcon } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { PanelNote } from "@/components/ui/panel"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { RowButton } from "@/components/ui/row-button"
+import type { EditInput, Model } from "@/lib/api"
+
+type Insert = Extract<EditInput, { type: "insert" }>
+export type Piece = { block: NonNullable<Insert["block"]> } | { componentKey: string }
+
+const BLOCKS: [NonNullable<Insert["block"]>, string, LucideIcon][] = [
+  ["heading", "Заголовок", Heading],
+  ["text", "Абзац", Type],
+  ["row", "Ряд", Columns2],
+  ["column", "Колонка", Rows2],
+]
+
+type Props = {
+  model: Model
+  /** The component being edited: it cannot hold itself. */
+  owner: string | null
+  /** Where the piece will go, in words. Null when nothing is selected. */
+  where: string | null
+  open: boolean
+  onOpenChange(open: boolean): void
+  onInsert(piece: Piece): void
+}
+
+/** New blocks for the page: components of the system first, then plain text and containers. */
+export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }: Props) {
+  const components = model.insertable.filter((c) => c.key !== owner).sort((a, b) => Number(b.system) - Number(a.system) || b.uses - a.uses)
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" aria-label="Вставить" title="Вставить (I)">
+          <Plus />
+          Вставить
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="center" className="max-h-96 w-64 overflow-y-auto">
+        <PanelNote className="px-2 py-1.5">{where ?? "Сначала выберите на сайте блок, рядом с которым вставить."}</PanelNote>
+        {where && (
+          <>
+            {components.map((c) => (
+              <PopoverClose asChild key={c.key}>
+                <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
+                  <Component />
+                  <span className="truncate">{c.name}</span>
+                </RowButton>
+              </PopoverClose>
+            ))}
+            <div className="my-1.5 h-px bg-border" />
+            {BLOCKS.map(([block, name, Icon]) => (
+              <PopoverClose asChild key={block}>
+                <RowButton onClick={() => onInsert({ block })}>
+                  <Icon />
+                  {name}
+                </RowButton>
+              </PopoverClose>
+            ))}
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}

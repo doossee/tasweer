@@ -1,0 +1,710 @@
+// Builds the model the editor works with: elements, components, usages, hand-written look-alikes.
+import { createHash, randomBytes } from 'node:crypto'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { classKey, isToken, propertyOf, splitClass, tokens } from './classes.js'
+import { readCss, tailwindColors } from './styles.js'
+import { createTwoFilesPatch } from 'diff'
+import { bornId, fold, foldText, output, play } from './draft.js'
+import { cut, startOf } from './layout.js'
+import { findPhrases, readLocales } from './locales.js'
+import { freeNames } from './names.js'
+import { parseModule, parseSource, readExports } from './parse.js'
+import { rebase } from './rebase.js'
+import { checkReach, EditError, unmarked } from './render.js'
+import { template } from './templates.js'
+
+export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
+const posix = (p) => p.split(path.sep).join('/')
+
+function* walk(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) yield* walk(full)
+    else yield full
+  }
+}
+
+const fileOf = (id) => id.split('#')[0].replace(/:[^:]+:\d+$/, '')
+const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
+/** Undo steps kept with a session. */
+const HISTORY = 50
+
+/** Blocks that need no component. */
+const BLOCKS = {
+  heading: '<h2 className="text-2xl font-semibold">Заголовок</h2>',
+  text: '<p>Текст</p>',
+  row: '<div className="flex gap-4">\n  <p>Текст</p>\n</div>',
+  column: '<div className="flex flex-col gap-4">\n  <p>Текст</p>\n</div>',
+}
+const WRAPS = { row: 'flex gap-4', column: 'flex flex-col gap-4' }
+
+export class Project {
+  /**
+   * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options }} options
+   */
+  constructor({ root, resolve, options = {} }) {
+    this.root = root
+    this.src = path.join(root, options.src ?? 'src')
+    this.resolve = resolve
+    this.options = options
+    this.uiDir = options.ui ?? 'src/components/ui'
+    this.edits = []
+    /** Source of each file as it was when drafts were made, keyed by revision. */
+    this.sources = {}
+    /** Undo steps: the drafts before each change, and for "apply" the files it wrote. */
+    this.past = []
+    this.future = []
+    this.showOriginal = false
+    this.cache = new Map()
+    this.resolved = new Map()
+    this.palette = {}
+  }
+
+  rel(file) {
+    return posix(path.relative(this.root, file))
+  }
+
+  isSource(file) {
+    return file.startsWith(this.src + path.sep) && /\.[jt]sx$/.test(file) && !/\.(test|spec|stories)\.[jt]sx$/.test(file)
+  }
+
+  /** Parse with a cache keyed by content. */
+  parse(rel, code) {
+    const rev = hash(code)
+    const hit = this.cache.get(rel)
+    if (hit?.rev === rev) return hit
+    const mod = parseModule(rel, code)
+    mod.rev = rev
+    this.cache.set(rel, mod)
+    return mod
+  }
+
+  exists(rel) {
+    return fs.existsSync(path.join(this.root, rel))
+  }
+
+  /** Contents on disk; a file that so far lives only in drafts is empty. */
+  disk(rel) {
+    return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel), 'utf8') : ''
+  }
+
+  read(rel) {
+    return this.parse(rel, this.disk(rel))
+  }
+
+  isModule(rel) {
+    return this.isSource(path.join(this.root, rel))
+  }
+
+  /** Files that drafts add to the project. */
+  created() {
+    return [...new Set(this.edits.filter((e) => e.created).map((e) => e.file))].filter((file) => !this.exists(file))
+  }
+
+  /** Contents with drafts, for files that are not components. */
+  text(rel) {
+    if (!this.exists(rel) && !this.edits.some((e) => e.file === rel)) return null
+    return foldText(rel, this.disk(rel), this.showOriginal ? [] : this.edits.filter((e) => e.file === rel)).code
+  }
+
+  scan() {
+    const mods = new Map()
+    const broken = []
+    for (const file of walk(this.src)) {
+      if (!this.isSource(file)) continue
+      const rel = this.rel(file)
+      try {
+        mods.set(rel, this.read(rel))
+      } catch (error) {
+        broken.push({ file: rel, message: error.message })
+      }
+    }
+    for (const rel of this.created()) if (this.isModule(rel)) mods.set(rel, this.read(rel))
+    return { mods, broken }
+  }
+
+  /** Edits of this file that still stand on its current code. */
+  editsFor(mod) {
+    return this.edits.filter((e) => e.file === mod.file && e.rev === mod.rev)
+  }
+
+  /** The module with its drafts, or the module itself when there are none. */
+  live(mod) {
+    const edits = this.editsFor(mod)
+    return edits.length ? fold(mod, edits).draft : mod
+  }
+
+  isStale(edit, mod) {
+    if (!this.isModule(edit.file)) return foldText(edit.file, this.disk(edit.file), this.edits.filter((e) => e.file === edit.file)).failed.has(edit)
+    return !mod || edit.rev !== mod.rev || fold(mod, this.editsFor(mod)).failed.has(edit)
+  }
+
+  async resolveFile(source, file) {
+    const key = `${source}\0${path.dirname(file)}`
+    if (this.resolved.has(key)) return this.resolved.get(key)
+    const id = await this.resolve(source, path.join(this.root, file)).catch(() => null)
+    const found = id && !id.includes('/node_modules/') ? this.rel(id.split('?')[0]) : null
+    // A file that is not there yet may appear later.
+    if (id) this.resolved.set(key, found)
+    return found
+  }
+
+  /** The component behind an exported name, also when index files pass it on. */
+  async exported(file, name, mods, any = false, depth = 0) {
+    if (!file || depth > 5) return null
+    const mod = mods.get(file)
+    let source = mod
+    if (!source) {
+      try {
+        const code = fs.readFileSync(path.join(this.root, file), 'utf8')
+        const ast = parseSource(code, file)
+        source = { file, imports: importsOf(ast), ...readExports(ast) }
+      } catch {
+        return null
+      }
+    }
+    const local = source.exports.get(name)
+    if (local && (source.components?.has(local) || (any && !source.imports.some((i) => i.local === local)))) return `${file}#${local}`
+    const passed = source.passed.get(name) ?? (local && source.imports.find((i) => i.local === local))
+    if (passed) return this.exported(await this.resolveFile(passed.source, file), passed.imported, mods, any, depth + 1)
+    for (const star of source.stars) {
+      const key = await this.exported(await this.resolveFile(star, file), name, mods, any, depth + 1)
+      if (key) return key
+    }
+    return null
+  }
+
+  /** @param {boolean} [any] also names that are not functions, such as `const Dialog = Primitive.Root` */
+  async componentKey(tag, mod, mods, any = false) {
+    const name = tag.split('.')[0]
+    if (!/^[A-Z]/.test(name)) return null
+    if (mod.components.has(name) || (any && [...mod.exports.values()].includes(name) && !mod.imports.some((i) => i.local === name))) return `${mod.file}#${name}`
+    const imported = mod.imports.find((i) => i.local === name)
+    if (!imported) return null
+    return this.exported(await this.resolveFile(imported.source, mod.file), imported.imported, mods, any)
+  }
+
+  /** Load the drafts of a session. Returns the files whose preview changes. */
+  load(session) {
+    const files = this.edits.map((e) => e.file)
+    this.edits = session?.edits ?? []
+    this.sources = session?.sources ?? {}
+    this.past = session?.past ?? []
+    this.future = session?.future ?? []
+    this.showOriginal = false
+    return [...new Set([...files, ...this.edits.map((e) => e.file)])]
+  }
+
+  /** What a session keeps on disk. */
+  state() {
+    return { edits: this.edits, sources: this.sources, past: this.past, future: this.future }
+  }
+
+  /** Follow files that changed on disk: move drafts along with the code they belong to. */
+  follow(mods) {
+    for (const mod of mods.values()) {
+      const revs = new Set(this.edits.filter((e) => e.file === mod.file && e.rev !== mod.rev && this.sources[e.rev]).map((e) => e.rev))
+      for (const rev of revs) {
+        const old = this.edits.filter((e) => e.file === mod.file && e.rev === rev)
+        const next = rebase(old, parseModule(mod.file, this.sources[rev]), mod)
+        if (next.some(Boolean)) this.sources[mod.rev] = mod.code
+        this.edits = this.edits.map((e) => next[old.indexOf(e)] ?? e)
+      }
+    }
+    const used = new Set([this.edits, ...this.past.map((p) => p.edits), ...this.future.map((p) => p.edits)].flat().map((e) => e.rev))
+    this.sources = Object.fromEntries(Object.entries(this.sources).filter(([rev]) => used.has(rev)))
+  }
+
+  async model() {
+    const { mods, broken } = this.scan()
+    this.follow(mods)
+    const lives = new Map([...mods].map(([file, mod]) => [file, this.live(mod)]))
+    const elements = {}
+    const components = {}
+
+    for (const mod of lives.values()) {
+      const system = mod.file.startsWith(`${this.uiDir}/`)
+      const exported = new Set([...mod.exports.values()])
+      for (const c of mod.components.values()) {
+        const root = mod.elements.get(c.root)
+        const cva = c.cva ? plainCva(mod.cvas.get(c.cva)) : c.options
+        components[`${mod.file}#${c.name}`] = {
+          key: `${mod.file}#${c.name}`,
+          name: c.name, file: mod.file, line: c.line, system,
+          exported: exported.has(c.name),
+          usages: [], cva,
+          slot: !cva && root?.className ? plainSlot(root.className) : null,
+          empty: isVoid.has(root?.tag),
+        }
+      }
+    }
+    /** How the project itself imports each component. */
+    this.importedAs = new Map()
+    for (const mod of lives.values()) {
+      for (const el of mod.elements.values()) {
+        const { node, mark, listNode, unitNode, className, ...info } = el
+        info.component = await this.componentKey(el.tag, mod, lives)
+        info.owner = el.owner ? `${mod.file}#${el.owner}` : null
+        info.className = className && plainSlot(className)
+        info.line = lineOnDisk(el)
+        elements[el.id] = info
+        if (info.component) {
+          components[info.component]?.usages.push(el.id)
+          const i = mod.imports.find((x) => x.local === el.tag.split('.')[0])
+          if (i && !i.source.startsWith('.') && !this.importedAs.has(info.component)) this.importedAs.set(info.component, i)
+        }
+      }
+    }
+    for (const c of Object.values(components)) {
+      const looped = c.usages.some((id) => elements[id].loop)
+      c.kind = c.system ? 'system' : c.usages.length > 1 || looped ? 'reused' : 'single'
+    }
+    const colors = this.colors()
+    // Ready to put on a page. Pages and one-off sections are no building blocks.
+    this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
+    const insertable = [...lives.values()].flatMap((mod) =>
+      [...new Set(mod.exports.values())].flatMap((name) => {
+        const key = `${mod.file}#${name}`
+        const system = mod.file.startsWith(`${this.uiDir}/`)
+        if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
+        const made = template(name, mod, this.buttonFor(lives))
+        return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
+      })
+    )
+    return {
+      insertable,
+      root: path.basename(this.root),
+      elements, components, broken,
+      custom: findHandWritten(elements, components),
+      strays: findStrays(elements, components, Object.keys(colors)),
+      colors: Object.keys(colors),
+      colorValues: colors,
+      showOriginal: this.showOriginal,
+      canUndo: this.past.length > 0,
+      canRedo: this.future.length > 0,
+      edits: this.edits.map((e) => ({ ...e, stale: this.isStale(e, mods.get(e.file)) })),
+    }
+  }
+
+  cssFile() {
+    if (this.options.css) return path.join(this.root, this.options.css)
+    for (const file of walk(this.src)) {
+      if (file.endsWith('.css') && /@import\s+["']tailwindcss|@tailwind\s+utilities/.test(fs.readFileSync(file, 'utf8'))) return file
+    }
+    return null
+  }
+
+  /** Colour tokens by name, with the value CSS knows them by. */
+  colors() {
+    if (this.options.colors) return Object.fromEntries(this.options.colors.map((c) => [c, this.palette[c] ?? `var(--${c})`]))
+    const css = this.cssFile()
+    const found = css ? [...readCss(css).matchAll(/--color-([a-z][\w-]*)\s*:\s*([^;}]+)/g)].map((m) => [m[1], m[2].trim()]) : []
+    return found.length ? Object.fromEntries(found) : this.palette
+  }
+
+  /** Tailwind 3 keeps its colours in a config file. */
+  async loadPalette() {
+    this.palette = await tailwindColors(this.root).catch(() => ({}))
+  }
+
+  /** Classes the page may need before they exist in any file on disk. */
+  draftClasses() {
+    const out = new Set()
+    const { mods } = this.scan()
+    for (const mod of mods.values()) {
+      const live = this.live(mod)
+      const cvas = [...live.cvas.values()].flatMap((cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)])
+      const slots = [...cvas, ...[...live.elements.values()].map((el) => el.className)]
+      if (live !== mod) for (const slot of slots) for (const cls of tokens(slot?.classes ?? '')) out.add(cls)
+      // The component stage shows the hover state without a mouse, so it needs these unprefixed.
+      for (const slot of live === mod ? cvas : slots) {
+        for (const cls of tokens(slot?.classes ?? '')) {
+          const { mod: condition, util } = splitClass(cls)
+          if (/(^|:)hover$/.test(condition)) out.add(util)
+        }
+      }
+    }
+    return [...out]
+  }
+
+  /**
+   * Add an edit to the drafts, or update the one it continues. Edits that change nothing vanish.
+   * @returns {Promise<{ files: string[], select: string | null }>}
+   */
+  async stage(input) {
+    if (input.type === 'locale') return this.stagePhrase(input)
+    const { mods } = this.scan()
+    const place = input.place?.into ?? input.place?.before ?? input.place?.after
+    const address = input.id ?? input.target ?? input.cva ?? place
+const mod = address && mods.get(fileOf(address))
+    if (!mod) throw new EditError('Файл не найден в проекте.')
+    this.follow(new Map([[mod.file, mod]]))
+    if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods)
+    const live = this.live(mod)
+    const edit = { ...input, uid: randomBytes(4).toString('hex'), file: mod.file, rev: mod.rev }
+    await this.prepare(edit, live, mods)
+    play(live, edit)
+
+    const mine = this.editsFor(mod)
+    const before = fold(mod, mine)
+    const at = this.continued(edit, mine)
+    let next = [...mine, edit]
+    if (at >= 0) {
+      const old = mine[at]
+      const joined = { ...old, ...edit, uid: old.uid }
+      if (edit.type === 'class') joined.changes = { ...old.changes, ...edit.changes }
+      const without = mine.filter((e) => e !== old)
+      next = mine.with(at, joined)
+      if (fold(mod, without).draft.code === fold(mod, next).draft.code) next = without
+    } else if (play(live, edit).code === live.code) next = mine
+    const after = fold(mod, next)
+    if (after.failed.size > before.failed.size) throw new EditError('Правка не сочетается с предыдущими.')
+    if (output(mod, after.draft) === mod.code) next = next.filter((e) => after.failed.has(e))
+
+    this.sources[mod.rev] = mod.code
+    this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...next]
+    const born = bornId(mod.file, edit.uid)
+    return { files: [mod.file], select: after.draft.elements.has(born) ? born : null }
+  }
+
+  /** Move a block to another file: gone from one, born in the other, together with what it imports. */
+  async carry(input, mod, mods) {
+    const live = this.live(mod)
+    const element = live.elements.get(input.id)
+    if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    checkReach(live, element.node)
+    const target = fileOf(input.place.into ?? input.place.before ?? input.place.after)
+    const home = mods.get(target)
+    if (!home) throw new EditError('Файл не найден в проекте.')
+    const needs = []
+    for (const name of freeNames(element.node)) {
+      const i = live.imports.find((x) => x.local === name)
+      const key = /^[A-Z]/.test(name) ? await this.componentKey(name, live, mods) : null
+      if (key?.startsWith(`${target}#`)) {
+        if (this.live(home).elements.get(input.place.into ?? input.place.before ?? input.place.after)?.owner === key.split('#')[1]) throw new EditError(`${name} нельзя положить внутрь него самого.`)
+        needs.push({ component: name, importPath: null })
+      } else if (i) {
+        const source = i.source.startsWith('.') ? relativeImport(target, path.posix.join(path.posix.dirname(mod.file), i.source)) : i.source
+        needs.push({ component: name, imported: i.imported, importPath: source })
+      } else if (name !== 'React') {
+        const exported = [...live.exports].find(([, local]) => local === name)
+        if (!exported) throw new EditError(`Блок использует ${name}, а это имя не экспортируется из ${mod.file}.`)
+        needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, mod.file) })
+      }
+    }
+    const code = unmarked(cut(live, element.node, startOf(live, element.listNode, element.node)))
+    const pair = randomBytes(4).toString('hex')
+    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, to: target })
+    const born = await this.stage({ type: 'insert', place: input.place, code, needs, name: input.name, pair, from: mod.file })
+    return { files: [...gone.files, ...born.files], select: born.select }
+  }
+
+  /** The system's button as a trigger for dialogs and menus. */
+  buttonFor(lives) {
+    const [file, name] = this.button?.split('#') ?? []
+    const component = lives.get(file)?.components.get(name)
+    // Without variants it is not known to look like a button.
+    return component ? { name } : null
+  }
+
+  phrases() {
+    return readLocales(this.root, (rel) => this.text(rel))
+  }
+
+  /** Phrases behind an element, in every language. */
+  findPhrases({ keys = [], texts = [] }) {
+    const all = this.phrases()
+    return { locales: all.locales, phrases: findPhrases(all, keys, texts) }
+  }
+
+  stagePhrase({ space, path: way, locale, value }) {
+    const at = this.phrases().at(space, locale)
+    if (!at) throw new EditError('Файл перевода не найден.')
+    const { file, index, inner } = at
+    const same = (e) => e.type === 'locale' && e.file === file && e.index === index && e.locale === locale && e.path.join('.') === way.join('.')
+    const old = this.edits.find(same)
+    const edit = { type: 'locale', uid: old?.uid ?? randomBytes(4).toString('hex'), file, rev: '', space, path: way, locale, index, inner, value }
+    const rest = this.edits.filter((e) => !same(e))
+    const code = this.disk(file)
+    const before = foldText(file, code, rest.filter((e) => e.file === file))
+    const after = foldText(file, code, [...rest, edit].filter((e) => e.file === file))
+    if (after.failed.has(edit)) throw new EditError('Для этого текста нет места в файле перевода.')
+    this.edits = before.code === after.code ? rest : [...rest, edit]
+    return { files: [file], select: null }
+  }
+
+  /**
+   * Take in whole files changed elsewhere, as one draft that stands or falls together.
+   * @param {{ file: string, before: string | null, after: string }[]} changes `before` is the drafted code they started from
+   */
+  stagePatches(changes, pair, name) {
+    const edits = changes.map(({ file, before, after }) => ({
+      type: 'patch', uid: randomBytes(4).toString('hex'), pair, name, file,
+      rev: this.isModule(file) ? this.read(file).rev : '',
+      ...(before === null && { created: true }),
+      patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
+    }))
+    const next = [...this.edits, ...edits]
+    for (const edit of edits) {
+      if (this.isModule(edit.file)) {
+        const mod = this.read(edit.file)
+        this.sources[mod.rev] = mod.code
+        play(fold(mod, this.editsFor(mod)).draft, edit)
+      } else if (foldText(edit.file, this.disk(edit.file), next.filter((e) => e.file === edit.file)).failed.has(edit)) throw new EditError(`${edit.file} с тех пор изменился. Запустите задачу ещё раз.`)
+    }
+    this.edits = next
+    return { files: edits.map((e) => e.file), select: null }
+  }
+
+  /** Every file of the drafts with its drafted contents. */
+  drafted() {
+    return [...new Set(this.edits.map((e) => e.file))].map((file) => {
+      if (!this.isModule(file)) return { file, code: this.text(file) }
+      const mod = this.read(file)
+      return { file, code: output(mod, fold(mod, this.editsFor(mod)).draft) }
+    })
+  }
+
+  /** Index of an earlier edit of the same thing, or -1. Nothing that rebuilds the element may stand between. */
+  continued(edit, edits) {
+    const same = (e) =>
+      e.type === edit.type &&
+      (edit.type === 'text' ? e.id === edit.id && e.index === edit.index
+      : edit.type === 'prop' ? e.id === edit.id && e.name === edit.name
+      : edit.type === 'class' ? e.target === edit.target
+      : false)
+    const at = edits.findLastIndex(same)
+    const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'class', 'variant'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
+    if (at > rebuilt) return at
+    // Dragging the same block again just changes where it lands.
+    return edit.type === 'move' && edits.at(-1)?.type === 'move' && edits.at(-1).id === edit.id ? edits.length - 1 : -1
+  }
+
+  /** Fill in what the server knows and the editor does not. */
+  async prepare(edit, live, mods) {
+    if (edit.type === 'variant') {
+      const cva = [...live.cvas.values()].find((c) => c.id === edit.cva)
+      if (cva?.groups[edit.group]?.[edit.name]) throw new EditError(`Вариант «${edit.name}» уже есть.`)
+      if (!/^[a-z][\w-]*$/i.test(edit.name)) throw new EditError('Имя варианта: латиница, цифры и дефис, начиная с буквы.')
+      if (/["\\]/.test(edit.classes)) throw new EditError('Недопустимые символы в классах.')
+    }
+    if (edit.type === 'wrap') {
+      edit.classes = WRAPS[edit.direction]
+      if (!edit.classes) throw new EditError('Неизвестное направление.')
+    }
+    if (edit.type === 'replace') {
+      const [file, name] = edit.componentKey.split('#')
+      const component = mods.get(file)?.components.get(name)
+      const element = live.elements.get(edit.id)
+      if (!element || !component) throw new EditError('Элемент или компонент не найден.')
+      Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
+      edit.wrap = name === 'Button' && !['button', 'div', 'span'].includes(element.tag)
+      if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не умеет оборачивать ссылку (нет asChild), поэтому замена невозможна.`)
+    }
+    if (edit.type === 'insert') {
+      // A block carried over from another file comes ready.
+      if (edit.needs) return
+      edit.needs = []
+      if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
+      else {
+        const [file, name] = edit.componentKey.split('#')
+        const home = mods.get(file)
+        if (!this.importedAs) await this.model()
+        const made = home ? template(name, home, this.buttonFor(mods)) : null
+        edit.code = made?.code
+        if (made?.button) edit.needs.push(await this.wanted(this.button, live, mods))
+        for (const part of made?.parts ?? []) edit.needs.push(await this.wanted(`${file}#${part}`, live, mods))
+      }
+      if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
+    }
+  }
+
+  /** How to import a component into this module. */
+  async wanted(key, live, mods) {
+    const [file, name] = key.split('#')
+    if (file === live.file) return { component: name, importPath: null }
+    const resolved = []
+    for (const i of live.imports) if ((await this.componentKey(i.local, live, mods, true)) === key) resolved.push(i.source)
+    if (!this.importedAs) await this.model()
+    const known = this.importedAs.get(key)
+    // Without an example in the project: the alias it uses for the folder next door, or a relative path.
+    const cousin = [...this.importedAs].find(([k]) => path.posix.dirname(k.split('#')[0]) === path.posix.dirname(file))
+    const base = (f) => path.posix.basename(f).replace(/\.[jt]sx?$/, '')
+    const folder = cousin && base(cousin[0].split('#')[0]) === cousin[1].source.split('/').at(-1) && path.posix.dirname(cousin[1].source)
+    const alias = this.options.alias && file.startsWith(`${this.uiDir}/`) && this.options.alias + file.slice(this.uiDir.length).replace(/\.[jt]sx$/, '')
+    const exports = mods.get(file).exports
+    const imported = known?.imported ?? (exports.get(name) === name ? name : [...exports].find(([, local]) => local === name)?.[0]) ?? name
+    return { component: name, imported, importPath: known?.source ?? (folder ? `${folder}/${base(file)}` : alias || relativeImport(live.file, file)), resolved }
+  }
+
+  /** Run a change to the drafts and remember the state before it. */
+  async track(change) {
+    const before = structuredClone(this.edits)
+    const result = await change()
+    if (JSON.stringify(before) !== JSON.stringify(this.edits)) this.remember({ edits: before })
+    return result
+  }
+
+  remember(step) {
+    this.past = [...this.past, step].slice(-HISTORY)
+    this.future = []
+  }
+
+  /** Step back (or forward) through draft states. An applied draft also takes its files back. */
+  travel(from, to, back = true) {
+    const now = (file) => (this.exists(file) ? this.disk(file) : null)
+    const step = this[from].at(-1)
+    if (!step) return { drafts: [], files: [] }
+    for (const [file, { before, after }] of Object.entries(step.files ?? {})) {
+      if (now(file) !== (back ? after : before)) {
+        throw new EditError(`Файл ${file} изменился после «Применить», поэтому вернуть его нельзя.`)
+      }
+    }
+    for (const [file, { before, after }] of Object.entries(step.files ?? {})) this.put(file, back ? before : after)
+    const files = this.edits.map((e) => e.file)
+    this[from] = this[from].slice(0, -1)
+    this[to] = [...this[to], { ...step, edits: this.edits }]
+    this.edits = step.edits
+    return { drafts: [...new Set([...files, ...this.edits.map((e) => e.file)])], files: Object.keys(step.files ?? {}) }
+  }
+
+  put(file, code) {
+    const full = path.join(this.root, file)
+    if (code === null) return fs.rmSync(full)
+    fs.mkdirSync(path.dirname(full), { recursive: true })
+    fs.writeFileSync(full, code)
+  }
+
+  /** Drop an edit, with the other half if it was made as a pair. */
+  unstage(uid) {
+    const pair = this.edits.find((e) => e.uid === uid)?.pair
+    const all = pair ? this.edits.filter((e) => e.pair === pair).map((e) => e.uid) : [uid]
+    return all.reverse().flatMap((one) => this.unstageOne(one))
+  }
+
+  unstageOne(uid) {
+    const edit = this.edits.find((e) => e.uid === uid)
+    if (!edit) return []
+    if (!this.isModule(edit.file)) {
+      this.edits = this.edits.filter((e) => e !== edit)
+      return [edit.file]
+    }
+    const { mods } = this.scan()
+    const mod = mods.get(edit.file)
+    const failedBefore = mod ? fold(mod, this.editsFor(mod)).failed : new Set()
+    this.edits = this.edits.filter((e) => e !== edit)
+    if (mod) {
+      // Edits inside something that is no longer on the page go with it.
+      const { failed } = fold(mod, this.editsFor(mod))
+      this.edits = this.edits.filter((e) => !failed.has(e) || failedBefore.has(e))
+    }
+    if (edit.type !== 'variant') return [edit.file]
+    // Instances that already use a dropped variant would break, so they go back as well.
+    const gone = this.edits.filter((e) => (e.type === 'prop' && e.name === edit.group && e.value === edit.name) || (e.type === 'replace' && e.props[edit.group] === edit.name))
+    this.edits = this.edits.filter((e) => !gone.includes(e))
+    return [edit.file, ...gone.map((e) => e.file)]
+  }
+
+  /** New contents of every file with live edits. */
+  async output() {
+    const out = []
+    for (const file of new Set(this.edits.map((e) => e.file))) {
+      const before = this.exists(file) ? this.disk(file) : null
+      if (before === null && !this.created().includes(file)) continue
+      if (!this.isModule(file)) {
+        const after = this.edits.filter((e) => e.file === file).length ? foldText(file, before ?? '', this.edits.filter((e) => e.file === file)).code : before
+        if (after !== before) out.push({ file, before, after })
+        continue
+      }
+      const mod = this.read(file)
+      const edits = this.editsFor(mod)
+      const { draft, failed } = fold(mod, edits)
+      if (failed.size === edits.length) continue
+      out.push({ file, before, after: await this.formatted(file, mod.code, output(mod, draft)) })
+    }
+    return out
+  }
+
+  /** The project's own Prettier, when the file already followed it. */
+  async formatted(file, before, after) {
+    const full = path.join(this.root, file)
+    try {
+      const prettier = await import(pathToFileURL(createRequire(path.join(this.root, 'package.json')).resolve('prettier')))
+      const options = { ...(await prettier.resolveConfig(full)), filepath: full }
+      if ((await prettier.format(before, options)) !== before) return after
+      return await prettier.format(after, options)
+    } catch {
+      return after // No Prettier here.
+    }
+  }
+
+  async write() {
+    // Everything is rendered and parsed before the first byte is written.
+    const written = await this.output()
+    if (!written.length) return []
+    for (const { file, after } of written) this.put(file, after)
+    this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after }) => [file, { before, after }])) })
+    this.edits = this.edits.filter((e) => !written.some((o) => o.file === e.file))
+    return written.map((o) => o.file)
+  }
+}
+
+
+const plainSlot = ({ target, classes }) => ({ target, classes })
+
+function plainCva({ id, base, groups, defaults }) {
+  const plain = (values) => Object.fromEntries(Object.entries(values).map(([name, slot]) => [name, plainSlot(slot)]))
+  return { id, base: base && plainSlot(base), groups: Object.fromEntries(Object.entries(groups).map(([g, values]) => [g, plain(values)])), defaults }
+}
+
+/** Drafts shift lines, but the developer's editor opens the file as it is on disk. */
+const lineOnDisk = (el) => Number(el.id.match(/:(\d+):\d+$/)?.[1] ?? el.line)
+
+const importsOf = (ast) =>
+  ast.program.body.filter((n) => n.type === 'ImportDeclaration').flatMap((n) => n.specifiers.map((s) => ({ local: s.local.name, imported: s.imported?.name ?? (s.type === 'ImportDefaultSpecifier' ? 'default' : '*'), source: n.source.value })))
+
+function relativeImport(from, to) {
+  const rel = posix(path.relative(path.dirname(from), to)).replace(/\.[jt]sx$/, '')
+  return rel.startsWith('.') ? rel : `./${rel}`
+}
+
+/** Markup that does the job of a system component without using it. */
+function findHandWritten(elements, components) {
+  const system = (name) => Object.values(components).find((c) => c.system && c.name === name)?.key
+  const found = []
+  for (const el of Object.values(elements)) {
+    if (!el.owner || components[el.owner]?.system) continue
+    if (el.component) continue
+    const keys = new Set(tokens(el.className?.classes ?? '').map(classKey))
+    const has = (...props) => props.some((p) => keys.has(`/${p}`))
+    const isLink = el.tag === 'a' || el.tag === 'Link' || el.tag === 'NavLink'
+    const clickable = el.dynamic.includes('onClick') || el.props.role === 'button'
+    let name = null
+    if (el.tag === 'button') name = 'Button'
+    else if (isLink && has('px', 'p') && has('bg', 'borderWidth')) name = 'Button'
+    else if ((el.tag === 'div' || el.tag === 'span') && clickable && has('px', 'p')) name = 'Button'
+    else if (el.tag === 'input' && !['checkbox', 'radio', 'file', 'range', 'hidden', 'color', 'submit'].includes(el.props.type)) name = 'Input'
+    else if ((el.tag === 'span' || el.tag === 'div') && !clickable && !el.hasElements && has('radius') && has('px') && has('bg', 'borderWidth') && has('fontSize')) name = 'Badge'
+    // A plain nested button inside a system one (asChild) is already styled by its parent.
+    if (el.parent && elements[el.parent]?.props.asChild) name = null
+    const key = name && system(name)
+    if (key) found.push({ id: el.id, component: key })
+  }
+  return found
+}
+
+/** Colours written past the tokens: palette steps and raw values. */
+function findStrays(elements, components, colors) {
+  return Object.values(elements).flatMap((el) => {
+    if (!el.owner || !el.className || components[el.owner]?.system) return []
+    const classes = tokens(el.className.classes).filter((cls) => {
+      const { util } = splitClass(cls)
+      return ['bg', 'color', 'borderColor'].includes(propertyOf(util)) && !isToken(util.replace(/^[a-z]+-/, ''), colors)
+    })
+    return classes.length ? [{ id: el.id, classes }] : []
+  })
+}

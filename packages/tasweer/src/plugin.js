@@ -1,0 +1,518 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createTwoFilesPatch } from 'diff'
+import { changeConfig, readConfig } from './config.js'
+import { preview } from './draft.js'
+import { git } from './git.js'
+import { adoptProject } from './legacy.js'
+import { Project } from './project.js'
+import { forget, launch, others, register } from './registry.js'
+import { forward, shim } from './remote.js'
+import { EditError, unmarked } from './render.js'
+import { fingerprint, Sessions } from './sessions.js'
+import { stageModule } from './stage.js'
+import { draftCss } from './styles.js'
+import { plainTask, Tasks } from './tasks.js'
+
+/** The editor UI, built from packages/editor. */
+const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
+const STAGE = 'virtual:tasweer-stage'
+
+/** Vite 6 and newer keep the browser's modules in an environment; before that they belonged to the server. */
+const clientOf = (server) =>
+  server.environments?.client ?? { pluginContainer: server.pluginContainer, moduleGraph: server.moduleGraph, reloadModule: (mod) => server.reloadModule(mod) }
+
+/**
+ * Vite plugin: visual editing of the running app, written back to its source. Dev server only.
+ * @param {import('./config.js').Options} given settings that win over tasweer.json
+ */
+export default function tasweer(given = {}) {
+  /** @type {Project} */
+  let project
+  /** @type {Sessions} */
+  let sessions
+  let config
+  let classFile
+  let options
+  /** Set when the project loads the plugin itself and was also opened with the command. */
+  let spare = false
+
+  const plugin = {
+    name: 'tasweer',
+    enforce: 'pre',
+    apply: 'serve',
+
+    configResolved(resolved) {
+      config = resolved
+      spare = resolved.plugins.find((p) => p.name === 'tasweer') !== plugin
+      classFile = path.join(resolved.cacheDir, 'tasweer-classes.txt')
+    },
+
+    async configureServer(server) {
+      if (spare) return
+      const env = clientOf(server)
+      adoptProject(config.root)
+      options = readConfig(config.root, given)
+      project = new Project({
+        root: config.root,
+        options,
+        resolve: async (source, importer) => (await env.pluginContainer.resolveId(source, importer))?.id ?? null,
+      })
+      await project.loadPalette()
+      sessions = new Sessions(config.root)
+      project.load(sessions.current)
+      writeClasses()
+      serve(server)
+    },
+
+    async resolveId(source, importer) {
+      if (spare || !project) return
+      if (source === STAGE) return `\0${STAGE}`
+      // Files that so far exist only in drafts.
+      const created = project.created()
+      if (!created.length) return
+      const [plain] = source.split('?')
+      // Vite's own aliases have already turned "@/x" into a full path.
+      const full = importer && plain.startsWith('.') ? path.resolve(path.dirname(importer.split('?')[0]), plain) : path.normalize(plain)
+      const at = full.startsWith(config.root) ? project.rel(full) : null
+      const wanted = at ?? plain.replace(/^([@~#]?\/|[@~#])/, '')
+      const file = created.find((f) => {
+        const stem = f.replace(/\.\w+$/, '')
+        const same = (p) => p === wanted || (!at && p.endsWith(`/${wanted}`))
+        return same(f) || same(stem) || (stem.endsWith('/index') && same(stem.slice(0, -6)))
+      })
+      if (file) return path.join(config.root, file).split(path.sep).join('/')
+    },
+
+    async load(id) {
+      if (id === `\0${STAGE}` && !spare) return stageModule(await project.model(), config.base, `/${project.rel(project.cssFile() ?? '')}`, options.wrap)
+      if (spare || !project || id.startsWith('\0') || /[?&](raw|url|worker)\b/.test(id)) return
+      const rel = project.rel(path.normalize(id.split('?')[0]))
+      if (project.edits.some((e) => e.file === rel)) return project.isModule(rel) ? (project.exists(rel) ? undefined : '') : project.text(rel)
+    },
+
+    transform: {
+      order: 'pre',
+      async handler(code, id) {
+        if (spare || !project) return
+        const [file, query] = id.split('?')
+        if (query && !/^(t|v)=/.test(query)) return
+        if (file.endsWith('.css') && /@import\s+["']tailwindcss/.test(code)) {
+          // Lets Tailwind generate classes that exist only in drafts so far.
+          return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n`, map: null }
+        }
+        if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: `${code}\n${await draftCss(config.root, project.draftClasses())}`, map: null }
+        if (!project.isSource(path.normalize(file))) return
+        let mod
+        try {
+          mod = project.parse(project.rel(file), code)
+          project.follow(new Map([[mod.file, mod]]))
+        } catch {
+          return // A syntax error: Vite reports it better than we would.
+        }
+        return preview(project.showOriginal ? mod : project.live(mod))
+      },
+    },
+
+    transformIndexHtml(html, { path: url }) {
+      if (spare || url.startsWith('/__tasweer')) return
+      const source = sessions?.data.url && dataSource()
+      return [
+        { tag: 'script', injectTo: 'body', children: launcher(config.base) },
+        ...(source ? [{ tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : []),
+      ]
+    },
+  }
+
+  /** The server the page takes its data from, if one is chosen. */
+  const dataSource = () => options.data?.find((d) => d.url === sessions.data.url)
+
+  const writeClasses = () => {
+    fs.mkdirSync(path.dirname(classFile), { recursive: true })
+    const next = project.draftClasses().join('\n')
+    if (fs.existsSync(classFile) && fs.readFileSync(classFile, 'utf8') === next) return false
+    fs.writeFileSync(classFile, next)
+    return true
+  }
+
+  function serve(server) {
+    const repo = git(config.root)
+    const written = new Set()
+    const listeners = new Set()
+    const tell = (event, data = {}) => {
+      for (const res of listeners) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    }
+    const tasks = new Tasks({
+      root: config.root,
+      uiDir: () => project.uiDir,
+      drafted: () => project.drafted(),
+      changed() {
+        sessions.save()
+        for (const res of listeners) res.write('data: changed\n\n')
+      },
+    })
+    const taskOf = (id) => {
+      const task = sessions.current?.tasks.find((t) => t.id === id)
+      if (!task) throw new EditError('Задача не найдена.')
+      return task
+    }
+    const reopen = async () => {
+      written.clear()
+      const files = sessions.current?.written ?? []
+      // Files committed meanwhile by hand are no longer ours to commit.
+      for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
+    }
+    reopen()
+    let address = null
+    // Local addresses always work. Any other one has to be listed in tasweer.json.
+    const urls = (options.urls ?? []).filter((u) => u.mode === 'code').map((u) => new URL(u.url).host)
+    const allowed = (host) => /^(localhost|[\w-]+\.localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) || urls.includes(host)
+    // Requests change shared drafts, so they run one after another.
+    let queue = Promise.resolve()
+
+    const refresh = async (files) => {
+      const env = clientOf(server)
+      const targets = files.map((f) => path.join(config.root, f))
+      if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
+      for (const file of targets) {
+        const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
+        for (const mod of mods ?? []) await env.reloadModule(mod)
+        if (config.publicDir && file.startsWith(config.publicDir + path.sep)) server.ws.send({ type: 'full-reload' })
+      }
+    }
+    const state = async () => {
+      const model = await project.model()
+      const { current } = sessions
+      if (current) Object.assign(current, project.state(), { written: [...written] })
+      return {
+        ...model,
+        git: await repo.status(),
+        written: [...written],
+        session: current?.id ?? null,
+        sessions: sessions.summary(),
+        tasks: (current?.tasks ?? []).map(plainTask),
+        data: { ...sessions.data, sources: options.data ?? [] },
+        project: { name: path.basename(config.root), root: config.root, url: address },
+      }
+    }
+    /** Drafts live in the session: note the time and save after every change. */
+    const change = async (run) => {
+      if (!sessions.current) sessions.create('Без названия')
+      let select = null
+      await refresh(
+        await project.track(async () => {
+          const result = await run()
+          select = result.select ?? null
+          return result.files ?? result
+        })
+      )
+      const next = await state()
+      sessions.current.updated = new Date().toISOString()
+      sessions.save()
+      return { ...next, select }
+    }
+    const travel = async (from, to, back) => {
+      const { drafts, files } = project.travel(from, to, back)
+      const dirty = await repo.dirty(files).catch(() => files)
+      for (const file of files) dirty.includes(file) ? written.add(file) : written.delete(file)
+      await refresh(drafts)
+      const next = await state()
+      sessions.save()
+      return next
+    }
+    const switchTo = async (session) => {
+      await refresh(project.load(session))
+      await reopen()
+      sessions.save()
+      return state()
+    }
+
+    const routes = {
+      model: () => state(),
+      edit: ({ edit }) =>
+        change(async () => {
+          // Several edits sent together count as one step for undo.
+          const before = project.edits
+          const files = []
+          let select = null
+          try {
+            for (const e of [edit].flat()) {
+              const done = await project.stage(e)
+              files.push(...done.files)
+              select = done.select ?? select
+            }
+          } catch (error) {
+            project.edits = before
+            throw error
+          }
+          return { files: [...new Set(files)], select }
+        }),
+      unstage: ({ uid }) => change(() => project.unstage(uid)),
+      clear: () =>
+        change(() => {
+          const files = [...new Set(project.edits.map((e) => e.file))]
+          project.edits = []
+          return files
+        }),
+      undo: () => travel('past', 'future', true),
+      redo: () => travel('future', 'past', false),
+      'session-new': ({ name }) => switchTo(sessions.create(name)),
+      'session-open': ({ id }) => switchTo(sessions.open(id)),
+      'session-remove'({ id }) {
+        sessions.remove(id)
+        return switchTo(sessions.current)
+      },
+      projects: async () => ({ projects: await others(config.root) }),
+      /** Another project may take a while to start, so nothing else waits for it. */
+      'project-open': async ({ folder }) => {
+        if (!folder?.trim()) throw new EditError('Укажите папку проекта.')
+        try {
+          return { url: await launch(folder) }
+        } catch (error) {
+          throw new EditError(error.message)
+        }
+      },
+      'project-forget': async ({ root }) => {
+        forget(root)
+        return { projects: await others(config.root) }
+      },
+      phrases: ({ keys, texts }) => project.findPhrases({ keys, texts }),
+      /** Where the page takes data from: a server from the project's list, or null for the project's own setup. */
+      async data({ url = null, writes = false, add, drop }) {
+        if (add) {
+          let parsed
+          try {
+            parsed = new URL(/^https?:/.test(add.url) ? add.url : `https://${add.url}`)
+          } catch {
+            throw new EditError('Это не похоже на адрес сервера.')
+          }
+          const paths = (add.paths ?? '').split(/[\s,]+/).filter(Boolean).map((p) => (p.startsWith('/') ? p : `/${p}`))
+          url = parsed.origin
+          options.data = [...(options.data ?? []).filter((d) => d.url !== url), { url, paths: paths.length ? paths : ['/api'] }]
+        }
+        if (drop) options.data = (options.data ?? []).filter((d) => d.url !== drop)
+        if (add || drop) changeConfig(config.root, { data: options.data })
+        sessions.data = { url: options.data?.some((d) => d.url === url) ? url : null, writes: Boolean(writes) }
+        sessions.save()
+        server.ws.send({ type: 'full-reload' })
+        return state()
+      },
+      async 'task-new'({ id, text, label }) {
+        if (!text?.trim()) throw new EditError('Напишите, что нужно изменить.')
+        const file = id.replace(/:[^:]+:\d+$/, '')
+        const mod = project.isModule(file) && project.live(project.read(file))
+        const element = mod && mod.elements.get(id)
+        if (!element) throw new EditError('Элемент не найден.')
+        if (!sessions.current) sessions.create('Без названия')
+        const plain = project.drafted().find((d) => d.file === file)?.code ?? mod.code
+        const code = unmarked(mod.code.slice(element.node.start, element.node.end))
+        // Imports dropped on the way out shift the lines Claude will see.
+        const place = plain.indexOf(code)
+        const line = place < 0 ? element.line : plain.slice(0, place).split('\n').length
+        const task = tasks.create({ element: id, file, line, label: String(label ?? element.tag), text: text.trim(), code: code.slice(0, 4000) })
+        sessions.current.tasks.unshift(task)
+        tasks.start(task)
+        sessions.save()
+        return state()
+      },
+      'task-more'({ id, text }) {
+        const task = taskOf(id)
+        if (text?.trim()) task.more.push(text.trim())
+        tasks.start(task)
+        sessions.save()
+        return state()
+      },
+      'task-stop'({ id }) {
+        tasks.stop(taskOf(id))
+        sessions.save()
+        return state()
+      },
+      /** The proposal joins the drafts: it shows on the page, and files wait for "apply" as always. */
+      'task-accept': ({ id }) =>
+        change(() => {
+          const task = taskOf(id)
+          if (task.status !== 'review') throw new EditError('У этой задачи нет изменений.')
+          const result = project.stagePatches(task.changes, task.id, task.text)
+          Object.assign(task, { status: 'done', changes: [] })
+          return result
+        }),
+      'task-remove'({ id }) {
+        const task = taskOf(id)
+        tasks.stop(task)
+        sessions.current.tasks = sessions.current.tasks.filter((t) => t !== task)
+        sessions.save()
+        return state()
+      },
+      ping: () => ({ root: project.root }),
+      async original({ on }) {
+        project.showOriginal = Boolean(on)
+        await refresh([...new Set(project.edits.map((e) => e.file))])
+        return state()
+      },
+      async diff() {
+        const output = await project.output()
+        return {
+          files: output.map(({ file, before, after }) => ({
+            file,
+            patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 2 }).split('\n').slice(4).join('\n'),
+          })),
+          dirty: await repo.dirty(output.map((o) => o.file).filter((f) => !written.has(f))).catch(() => []),
+        }
+      },
+      async apply() {
+        const files = await write()
+        const next = await state()
+        sessions.save()
+        return { ...next, applied: files }
+      },
+      /** target "session": a commit on the session branch, local files stay as they are. */
+      async commit({ message, target }) {
+        const text = message?.trim()
+        if (!text) throw new EditError('Нужно сообщение коммита.')
+        if (target === 'session') {
+          const { current } = sessions
+          const files = new Map([...written].map((file) => [file, fs.readFileSync(path.join(config.root, file), 'utf8')]))
+          for (const { file, after } of await project.output()) files.set(file, after)
+          try {
+            const commit = await repo.commitTo(current.branch, [...files].map(([file, content]) => ({ file, content })), text)
+            current.saved = { commit, edits: fingerprint(project.edits) }
+            sessions.save()
+            return { ...(await state()), commit, branch: current.branch }
+          } catch (error) {
+            throw new EditError(`Коммит не создан. ${(error.stderr || error.message).trim()}`)
+          }
+        }
+        const applied = await write()
+        try {
+          const commit = await repo.commit([...written], text)
+          written.clear()
+          return { ...(await state()), applied, commit }
+        } catch (error) {
+          return { ...(await state()), applied, commitError: (error.stderr || error.stdout || error.message).trim() }
+        } finally {
+          sessions.save()
+        }
+      },
+    }
+    const write = async () => {
+      project.showOriginal = false
+      const count = project.edits.length
+      const files = await project.write()
+      files.forEach((f) => written.add(f))
+      if (sessions.current) sessions.current.applied += count - project.edits.length
+      return files
+    }
+
+    server.watcher.on('all', (event, file) => {
+      if (!file.startsWith(project.src)) return
+      for (const res of listeners) res.write('data: changed\n\n')
+    })
+
+    // The editor may be rebuilt while it is open, for one when it edits itself.
+    if (fs.existsSync(path.join(EDITOR, 'index.html'))) {
+      // Asset names in the page change with their contents.
+      const page = () => fs.readFileSync(path.join(EDITOR, 'index.html'), 'utf8')
+      let shown = page()
+      let timer
+      const watcher = fs.watch(EDITOR, () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          if (!fs.existsSync(path.join(EDITOR, 'index.html')) || page() === shown) return
+          shown = page()
+          tell('interface')
+        }, 300)
+      })
+      server.httpServer?.once('close', () => watcher.close())
+    }
+
+    server.middlewares.use(async (req, res, next) => {
+      const url = new URL(req.url, 'http://localhost')
+      const base = config.base === '/' ? '' : config.base.replace(/\/$/, '')
+      const route = url.pathname.replace(base, '')
+      if (!route.startsWith('/__tasweer') || route.startsWith('/__tasweer/data/')) {
+        const source = dataSource()
+        if (source && allowed(req.headers.host) && req.headers['sec-fetch-site'] !== 'cross-site') {
+          try {
+            if (await forward(req, res, route + url.search, source, { writes: sessions.data.writes, onBlocked: (request) => tell('blocked', request) })) return
+          } catch (error) {
+            return next(error)
+          }
+        }
+        const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
+        if (shared && !project.isModule(shared) && project.edits.some((e) => e.file === shared)) {
+          res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+          return res.end(project.text(shared))
+        }
+        return next()
+      }
+      const name = route.slice('/__tasweer'.length).replace(/^\//, '')
+      const send = (status, type, body) => {
+        res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })
+        res.end(body)
+      }
+      try {
+        if (!allowed(req.headers.host)) return send(403, 'text/plain; charset=utf-8', `Tasweer: адреса ${req.headers.host} нет в списке urls файла tasweer.json`)
+        if (route === '/__tasweer') {
+          res.writeHead(302, { location: `${base}/__tasweer/${url.search}` })
+          return res.end()
+        }
+        const asset = name || 'index.html'
+        if (/^(index\.html|assets\/[\w.-]+)$/.test(asset)) {
+          const file = path.join(EDITOR, asset)
+          if (!fs.existsSync(file)) return send(503, 'text/plain; charset=utf-8', 'Интерфейс Tasweer не собран. Выполните: npm run build:editor')
+          return send(200, TYPES[path.extname(asset)] ?? 'text/html; charset=utf-8', fs.readFileSync(file))
+        }
+        if (name === 'stage') {
+          const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage"></div><script type="module" src="/@id/__x00__${STAGE}"></script></body></html>`
+          return send(200, 'text/html; charset=utf-8', await server.transformIndexHtml('/__tasweer/stage', html))
+        }
+        if (name === 'events') {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+          res.write(':\n\n')
+          listeners.add(res)
+          return req.on('close', () => listeners.delete(res))
+        }
+        const handler = Object.hasOwn(routes, name) ? routes[name] : null
+        if (!handler) return next()
+        let body = {}
+        if (req.method === 'POST') {
+          // These calls write files: only the editor page itself may make them.
+          const origin = req.headers.origin && new URL(req.headers.origin).host
+          if (origin !== req.headers.host || !req.headers['content-type']?.startsWith('application/json')) return send(403, 'text/plain', 'Forbidden')
+          let raw = ''
+          for await (const chunk of req) raw += chunk
+          body = JSON.parse(raw || '{}')
+        } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
+        const result = name === 'project-open' ? handler(body) : queue.then(() => handler(body))
+        if (name !== 'project-open') queue = result.catch(() => {})
+        send(200, 'application/json', JSON.stringify(await result))
+      } catch (error) {
+        if (!(error instanceof EditError)) config.logger.error(`[tasweer] ${error.stack}`)
+        send(error instanceof EditError ? 422 : 500, 'application/json', JSON.stringify({ error: error.message }))
+      }
+    })
+
+    server.httpServer?.once('listening', () => {
+      setTimeout(() => {
+        const local = server.resolvedUrls?.local[0]
+        address = local ?? null
+        if (local) register({ name: path.basename(config.root), root: config.root, url: local })
+        if (local) config.logger.info(`  \x1b[35m➜\x1b[0m  \x1b[1mTasweer\x1b[0m: ${local}__tasweer/`)
+      }, 50)
+    })
+  }
+
+  return plugin
+}
+
+const launcher = (base) => `
+if (window.top === window) {
+  const a = document.createElement('a')
+  a.textContent = 'Редактировать'
+  a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search)
+  a.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 16px;border-radius:8px;background:#1e1e1e;color:#fff;font:500 14px/20px system-ui;text-decoration:none'
+  a.onclick = () => { a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search) }
+  document.body.append(a)
+}`

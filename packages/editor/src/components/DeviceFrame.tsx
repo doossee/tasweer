@@ -1,0 +1,348 @@
+import * as React from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { cva, type VariantProps } from "class-variance-authority"
+import { MessageSquare } from "lucide-react"
+
+import { Badge } from "@/components/ui/badge"
+import { findPhrases, type EditInput, type Model } from "@/lib/api"
+import { canMove, chainOf, findDrop, isOpen, reachable, readTree, rectOf, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { cn } from "@/lib/utils"
+import { isComponent, labelOf, nameOf } from "@/lib/words"
+
+export type Device = { name: string; width: number }
+
+type Props = {
+  device: Device
+  path: string
+  model: Model
+  entered: string | null
+  selected: string | null
+  marks: boolean
+  /** Elements with an open task. */
+  pins: string[]
+  interactive: boolean
+  height: number
+  scale: number
+  onSelect(id: string | null, options?: { open?: boolean }): void
+  onStage(edit: EditInput): void
+  onNavigate(path: string): void
+  onReady(device: string, doc: Document, tree: Tree): void
+  onLocked(message: string): void
+}
+
+const QUIET = "tasweer-quiet"
+
+const outlineVariants = cva("pointer-events-none absolute", {
+  variants: {
+    tone: { plain: "border-mark", component: "border-mark-component", custom: "border-mark-custom" },
+    kind: {
+      hover: "border",
+      selected: "border-2",
+      scope: "border border-dashed border-mark-component",
+      mark: "border-2 border-dashed border-mark-custom bg-mark-custom/10",
+    },
+  },
+})
+const labelVariants = cva("absolute left-0 rounded-sm px-1.5 text-xs whitespace-nowrap text-mark-foreground", {
+  variants: {
+    tone: { plain: "bg-mark", component: "bg-mark-component", custom: "bg-mark-custom" },
+    inside: { true: "top-0.5", false: "bottom-full mb-1" },
+  },
+})
+type Tone = NonNullable<VariantProps<typeof outlineVariants>["tone"]>
+type OutlineKind = NonNullable<VariantProps<typeof outlineVariants>["kind"]>
+
+function Outline({ kind, tone, label, inside, style }: { kind: OutlineKind; tone: Tone; label?: string; inside: boolean; style: React.CSSProperties }) {
+  return (
+    <div className={outlineVariants({ kind, tone })} style={style}>
+      {label && <span className={labelVariants({ tone, inside })}>{label}</span>}
+    </div>
+  )
+}
+
+const toneOf = (model: Model, id: string): Tone =>
+  model.custom.some((c) => c.id === id) ? "custom" : isComponent(model, model.elements[id]) ? "component" : "plain"
+
+export function DeviceFrame(props: Props) {
+  const { device, path, model, entered, selected, marks, pins, interactive, height, scale } = props
+  const iframe = useRef<HTMLIFrameElement>(null)
+  const overlay = useRef<HTMLDivElement>(null)
+  const latest = useRef(props)
+  latest.current = props
+  const [tree, setTree] = useState<Tree | null>(null)
+  const [hover, setHover] = useState<TreeNode | null>(null)
+  const [drop, setDrop] = useState<Drop | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [overflow, setOverflow] = useState(false)
+  const [, redraw] = useState(0)
+  const drag = useRef<{ node: TreeNode; x: number; y: number; active: boolean } | null>(null)
+
+  /** Set while the frame loads an address we gave it: until then it still reports the old one. */
+  const moving = useRef(false)
+
+  const doc = () => iframe.current?.contentDocument ?? null
+
+  const onLoad = useCallback(() => {
+    moving.current = false
+    const d = doc()
+    if (!d?.defaultView) return
+    let queued = false
+    const refresh = () => {
+      if (queued) return
+      queued = true
+      requestAnimationFrame(() => {
+        queued = false
+        if (doc() !== d) return
+        const next = readTree(d)
+        setTree(next)
+        setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
+        latest.current.onReady(latest.current.device.name, d, next)
+      })
+    }
+    new MutationObserver(refresh).observe(d, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'] })
+    d.addEventListener('scroll', () => redraw((n) => n + 1), { capture: true, passive: true })
+    d.addEventListener('transitionend', () => redraw((n) => n + 1))
+    // A page that focuses a field of its own would take the editor's shortcuts away.
+    const keepKeys = () => {
+      const field = d.activeElement as HTMLElement | null
+      if (latest.current.interactive || !field || field === d.body || field.isContentEditable) return
+      field.blur()
+      window.focus()
+    }
+    d.addEventListener('focusin', keepKeys)
+    keepKeys()
+    d.fonts.ready.then(refresh)
+    refresh()
+  }, [])
+
+  // Follow links clicked in "use the site" mode, so both frames stay on one page.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const location = iframe.current?.contentWindow?.location
+      if (moving.current || !location || location.href === 'about:blank') return
+      const now = location.pathname + location.search
+      if (now !== latest.current.path) latest.current.onNavigate(now)
+    }, 400)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    const win = iframe.current?.contentWindow
+    if (win && win.location.href !== 'about:blank' && win.location.pathname + win.location.search !== path) {
+      moving.current = true
+      win.location.replace(path)
+    }
+  }, [path])
+
+  // Disabled controls ignore the pointer; while editing they must still be selectable.
+  useLayoutEffect(() => {
+    const d = doc()
+    if (!d) return
+    const present = d.getElementById(QUIET)
+    if (interactive) return present?.remove()
+    // Adding it again on every change would itself be a change, and loop.
+    if (present) return
+    const style = d.createElement('style')
+    style.id = QUIET
+    style.textContent = ':disabled,[aria-disabled=true],[data-disabled]{pointer-events:auto!important}'
+    d.head?.append(style)
+  }, [interactive, tree])
+
+  // Show the selection in the other frame too, if it is scrolled out of sight there.
+  useEffect(() => {
+    const d = doc()
+    const nodes = tree?.all.filter((n) => n.id === selected) ?? []
+    const rect = rectOf(nodes.slice(0, 1))
+    if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) nodes[0].doms[0].scrollIntoView({ block: 'center' })
+  }, [selected])
+
+  const point = (e: React.MouseEvent) => {
+    const box = overlay.current!.getBoundingClientRect()
+    return { x: (e.clientX - box.left) / scale, y: (e.clientY - box.top) / scale }
+  }
+  const nodeAt = (e: React.MouseEvent): TreeNode | null => {
+    const { x, y } = point(e)
+    let dom: Element | null = doc()?.elementFromPoint(x, y) ?? null
+    while (dom && !tree?.byDom.has(dom)) dom = dom.parentElement
+    return dom ? tree!.byDom.get(dom)! : null
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return
+    const node = reachable(model, nodeAt(e), entered)
+    props.onSelect(node?.id ?? null)
+    if (node) {
+      drag.current = { node, ...point(e), active: false }
+      overlay.current!.setPointerCapture(e.pointerId)
+    }
+  }
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current
+    if (!d) return setHover(reachable(model, nodeAt(e), entered))
+    const { x, y } = point(e)
+    if (!d.active) {
+      if (Math.hypot(x - d.x, y - d.y) * scale < 5) return
+      const el = model.elements[d.node.id]
+      if (!canMove(el)) {
+        drag.current = null
+        props.onLocked(el.loop ? 'Этот блок повторяется из списка данных: порядок задают данные.' : el.list ? 'Этот блок показывается по условию в коде, перенести его нельзя.' : 'Это корень компонента, отдельно его не перенести.')
+        return
+      }
+      d.active = true
+    }
+    setDrop(findDrop(model, tree!, entered, d.node, nodeAt(e), x, y))
+  }
+  const onPointerUp = () => {
+    const d = drag.current
+    drag.current = null
+    if (d?.active && drop?.place) props.onStage({ type: 'move', id: d.node.id, place: drop.place, name: labelOf(model, d.node.id) })
+    setDrop(null)
+  }
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const hit = nodeAt(e)
+    const picked = reachable(model, hit, entered)
+    if (!picked) return
+    const { x, y } = point(e)
+    const node = doc()!.caretRangeFromPoint(x, y)?.startContainer
+    if (node?.nodeType === 3 && editText(node as Text, hit)) return
+    const source = chainOf(hit).find((n) => {
+      const el = model.elements[n.id]
+      return el && isOpen(model, el.owner, entered) && (el.dynamicText || el.phrases.length)
+    })
+    const phrases = source && model.elements[source.id].phrases.length > 0
+    if (node?.nodeType === 3 && phrases) return void editPhrase(node as Text, source)
+    const component = model.elements[picked.id].component
+    if (component && model.components[component].kind !== 'single') props.onSelect(picked.id, { open: true })
+    else if (node?.nodeType === 3 && source) editPhrase(node as Text, source)
+  }
+
+  /** Type right on the page. The DOM goes back to what React rendered before the draft arrives. */
+  const editText = (text: Text, hit: TreeNode | null) => {
+    const value = (text.nodeValue ?? '').trim()
+    const owner = chainOf(hit).find((n) => {
+      const el = model.elements[n.id]
+      return el && isOpen(model, el.owner, entered) && el.texts.some((t) => t.value === value)
+    })
+    if (!owner) return false
+    const index = model.elements[owner.id].texts.find((t) => t.value === value)!.index
+    typeOver(text, value, (next) => latest.current.onStage({ type: 'text', id: owner.id, index, value: next }))
+    return true
+  }
+
+  /** The same for a phrase from the translation files: the language on screen changes. */
+  const editPhrase = async (text: Text, node: TreeNode) => {
+    const value = (text.nodeValue ?? '').replace(/\s+/g, ' ').trim()
+    const { phrases } = await findPhrases({ keys: model.elements[node.id].phrases, texts: [value] })
+    const same = phrases.filter((p) => Object.values(p.values).includes(value))
+    if (same.length === 1 && text.isConnected) {
+      const locales = Object.keys(same[0].values).filter((l) => same[0].values[l] === value)
+      const locale = locales.find((l) => l === text.ownerDocument.documentElement.lang) ?? locales[0]
+      typeOver(text, value, (next) => latest.current.onStage({ type: 'locale', space: same[0].space, path: same[0].path, locale, value: next }))
+    } else if (phrases.length) props.onLocked('Фраза стоит в нескольких местах или собирается из частей. Измените её в панели справа.')
+    else props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.')
+  }
+
+  const typeOver = (text: Text, value: string, onSave: (next: string) => void) => {
+    const d = text.ownerDocument
+    const box = d.createElement('span')
+    box.contentEditable = 'plaintext-only'
+    box.style.cssText = 'outline:none;cursor:text;white-space:pre-wrap;min-width:1ch;user-select:text'
+    text.replaceWith(box)
+    box.textContent = value
+    box.focus()
+    d.getSelection()?.selectAllChildren(box)
+    setEditing(true)
+    let done = false
+    const finish = (save: boolean) => {
+      if (done) return
+      done = true
+      const next = (box.textContent ?? '').replace(/\s+/g, ' ').trim()
+      box.replaceWith(text)
+      setEditing(false)
+      // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
+      if (document.activeElement === iframe.current) iframe.current!.blur()
+      window.focus()
+      if (save && next && next !== value) onSave(next)
+    }
+    box.addEventListener('blur', () => finish(true))
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Enter') finish(true)
+      if (e.key === 'Escape') finish(false)
+    })
+    // A button would otherwise swallow the space key and submit its form.
+    box.addEventListener('keyup', (e) => e.key === ' ' && e.preventDefault())
+    box.addEventListener('click', (e) => e.preventDefault())
+  }
+
+  const onWheel = (e: React.WheelEvent) => {
+    if (e.ctrlKey) return
+    const { x, y } = point(e)
+    const win = iframe.current!.contentWindow!
+    let dom = doc()?.elementFromPoint(x, y) ?? null
+    while (dom && dom !== doc()!.documentElement) {
+      const s = win.getComputedStyle(dom)
+      if (/(auto|scroll)/.test(s.overflowY) && dom.scrollHeight > dom.clientHeight) break
+      dom = dom.parentElement
+    }
+    ;(dom ?? win).scrollBy(e.deltaX / scale, e.deltaY / scale)
+  }
+
+  const place = (r: Rect) => ({ left: r.left * scale, top: r.top * scale, width: (r.right - r.left) * scale, height: (r.bottom - r.top) * scale })
+  const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
+  const outline = (id: string, kind: OutlineKind, label?: string) =>
+    tree?.all
+      .filter((n) => n.id === id)
+      .map((n, i) => {
+        const r = rectOf([n])
+        return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={place(r)} label={i === 0 ? label : undefined} inside={r.top * scale < 20} />
+      })
+
+  return (
+    <figure className="flex min-w-0 flex-col gap-2">
+      <figcaption className="flex h-5 items-center gap-2 px-1 text-xs whitespace-nowrap text-muted-foreground">
+        <span className="text-subtle">{device.name}</span>
+        {device.width}
+        {overflow && <Badge variant="destructive">Шире экрана</Badge>}
+      </figcaption>
+      <div className="relative overflow-clip rounded-xl bg-mark-foreground" style={{ width: device.width * scale, height }}>
+        <iframe
+          ref={iframe}
+          src={path}
+          title={device.name}
+          data-device={device.width}
+          onLoad={onLoad}
+          className="origin-top-left border-0"
+          style={{ width: device.width, height: height / scale, transform: `scale(${scale})` }}
+        />
+        {!interactive && (
+          <div
+            ref={overlay}
+            data-overlay={device.width}
+            className={cn("absolute inset-0 touch-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerLeave={() => setHover(null)}
+            onDoubleClick={onDoubleClick}
+            onWheel={onWheel}
+          >
+            {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
+            {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
+            {!editing && !drop && known(hover?.id) && hover.id !== selected && outline(hover.id, "hover")}
+            {!editing && known(selected) && outline(selected, "selected", nameOf(model, model.elements[selected]))}
+            {!editing && !drop && pins.map((id) => tree?.all.filter((n) => n.id === id).map((n, i) => {
+              const r = rectOf([n])
+              return r && (
+                <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: r.right * scale, top: r.top * scale }}>
+                  <MessageSquare className="size-3" />
+                </span>
+              )
+            }))}
+            {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
+          </div>
+        )}
+      </div>
+    </figure>
+  )
+}

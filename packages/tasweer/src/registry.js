@@ -1,0 +1,93 @@
+// Projects seen on this computer, so the home screen can list them. Kept in ~/.tasweer.
+import { fork } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { adoptFile, oldHome } from './legacy.js'
+
+const FILE = path.join(process.env.TASWEER_HOME ?? path.join(os.homedir(), '.tasweer'), 'projects.json')
+
+if (!process.env.TASWEER_HOME) adoptFile(path.join(oldHome, 'projects.json'), FILE)
+
+const read = () => {
+  try {
+    return JSON.parse(fs.readFileSync(FILE, 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+export function register(project) {
+  const list = known()
+  const at = list.findIndex((p) => p.root === project.root)
+  // A project keeps its place, so the list does not jump each time one is started.
+  at < 0 ? list.unshift(project) : list.splice(at, 1, project)
+  try {
+    fs.mkdirSync(path.dirname(FILE), { recursive: true })
+    fs.writeFileSync(FILE, JSON.stringify(list, null, 2))
+  } catch {} // A read-only home folder only costs the list of other projects.
+}
+
+export const known = () => read().filter((p) => fs.existsSync(p.root))
+
+/** The address where a project already runs, whoever started it. */
+export const isRunning = ({ root, url }) =>
+  fetch(new URL('__tasweer/ping', url), { signal: AbortSignal.timeout(400) }).then((r) => r.json()).then((r) => r.root === root, () => false)
+
+/** Other projects, and whether their dev server answers right now. */
+export const others = (root) =>
+  Promise.all(
+    read().filter((p) => p.root !== root).map(async (p) => {
+      const running = await isRunning(p)
+      return { ...p, running }
+    })
+  )
+
+export const forget = (root) => {
+  fs.writeFileSync(FILE, JSON.stringify(read().filter((p) => p.root !== root), null, 2))
+}
+
+/** Children started from the home screen. They end together with this process. */
+const children = new Set()
+process.on('exit', () => children.forEach((c) => c.kill()))
+
+/**
+ * Start a project's dev server with the editor in it.
+ * @param {{ env?: object, execPath?: string, onLog?(text: string): void }} [options]
+ * @returns {{ child: import('node:child_process').ChildProcess, ready: Promise<string> }} ready gives its address
+ */
+export function start(root, { env = process.env, execPath = process.execPath, onLog } = {}) {
+  const child = fork(fileURLToPath(new URL('../bin/tasweer.js', import.meta.url)), [root], { execPath, execArgv: [], env: { ...env, INIT_CWD: '', NODE_ENV: '' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
+  children.add(child)
+  let log = ''
+  for (const out of [child.stdout, child.stderr]) {
+    out.on('data', (d) => {
+      log = (log + String(d).replace(/\x1b\[[\d;]*m/g, '')).slice(-6000)
+      onLog?.(log)
+    })
+  }
+  const ready = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error('Проект не запустился за минуту.'))
+    }, 60_000)
+    child.on('message', (m) => {
+      clearTimeout(timer)
+      m.url ? resolve(m.url) : reject(Object.assign(new Error(m.error[0].toUpperCase() + m.error.slice(1)), { code: m.code }))
+    })
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.on('exit', () => {
+      clearTimeout(timer)
+      children.delete(child)
+      reject(new Error(`Проект не запустился. ${log.trim().slice(-1500)}`))
+    })
+  })
+  return { child, ready }
+}
+
+/** Open a folder named by a person. @returns {Promise<string>} its address */
+export const launch = (folder) => start(path.resolve(folder.trim().replace(/^~(?=\/|$)/, os.homedir()))).ready

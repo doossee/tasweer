@@ -1,0 +1,143 @@
+// Drafts: a list of edits played over the file on disk, one after another.
+// Ids stay with their elements all the way, whatever moves around them, because every element
+// carries its id as an attribute while it is a draft.
+import { applyPatch } from 'diff'
+import MagicString from 'magic-string'
+import { dropImports } from './imports.js'
+import { setPhrase } from './locales.js'
+import { parseModule } from './parse.js'
+import { lineMap } from './rebase.js'
+import { apply, EditError, mark, unmarked } from './render.js'
+
+/** Id of the n-th element that an edit brought to the page. */
+export const bornId = (file, uid, n = 0) => `${file}:+${uid}:${n}`
+
+/** Give every element its id. `uid` names the edit that made the elements without one. */
+function marked(mod, uid) {
+  const s = new MagicString(mod.code)
+  let n = 0
+  let changed = false
+  for (const el of mod.elements.values()) {
+    if (el.mark) continue
+    mark(s, el, uid ? bornId(mod.file, uid, n++) : el.id)
+    changed = true
+  }
+  return changed ? parseModule(mod.file, s.toString()) : mod
+}
+
+const start = (mod) => (mod.start ??= marked(mod))
+
+const patched = (code, patch) => {
+  const next = applyPatch(code, patch, { fuzzFactor: 1 })
+  if (next === false) throw new EditError('Код вокруг этой правки уже другой.')
+  return next
+}
+
+/**
+ * Code rewritten as a whole, by Claude for one. Elements on untouched lines keep their ids; on
+ * rewritten lines an element with the same tag in the same order counts as the same one.
+ */
+function rewrite(draft, edit) {
+  const before = parseModule(draft.file, unmarked(draft.code))
+  const after = parseModule(draft.file, patched(before.code, edit.patch))
+  const ids = [...draft.elements.keys()]
+  const old = [...before.elements.values()].map((el, i) => ({ id: ids[i], tag: el.tag, line: el.node.loc.start.line, column: el.node.loc.start.column }))
+  const lines = new Map([...lineMap(before.code, after.code)].map(([a, b]) => [b, a]))
+  const kept = new Map()
+  const taken = new Set()
+  const keep = (el, was) => {
+    kept.set(el, was.id)
+    taken.add(was)
+  }
+  for (const el of after.elements.values()) {
+    const { line, column } = el.node.loc.start
+    const was = old.find((o) => o.line === lines.get(line) && o.column === column && o.tag === el.tag)
+    if (was) keep(el, was)
+  }
+  let from = 0
+  for (const el of after.elements.values()) {
+    if (kept.has(el)) from = old.findIndex((o) => o.id === kept.get(el)) + 1
+    else {
+      const next = old.slice(from).find((o) => !lines.has(el.node.loc.start.line) && o.tag === el.tag && !taken.has(o))
+      if (next) keep(el, next)
+    }
+  }
+  const s = new MagicString(after.code)
+  for (const [el, id] of kept) mark(s, el, id)
+  return s.toString()
+}
+
+/** One edit over a draft. Throws EditError and changes nothing when it does not fit. */
+export function play(draft, edit) {
+  let next
+  try {
+    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft, edit)
+    if (code === draft.code) return draft
+    next = parseModule(draft.file, code, true)
+  } catch (error) {
+    if (error instanceof EditError) throw error
+    throw new EditError(`Правка ломает код: ${error.message}`)
+  }
+  return marked(next, edit.uid)
+}
+
+/**
+ * @param {ReturnType<typeof parseModule>} mod the file on disk
+ * @param {object[]} edits in the order they were made
+ * @returns the draft as a module, and the edits that no longer fit
+ */
+export function fold(mod, edits) {
+  // Most calls repeat the previous list with one more edit at the end.
+  const steps = (mod.steps ??= [])
+  let draft = start(mod)
+  const failed = new Set()
+  edits.forEach((edit, i) => {
+    const json = JSON.stringify(edit)
+    if (steps[i]?.json !== json) {
+      steps.length = i
+      try {
+        steps.push({ json, draft: play(draft, edit) })
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+        steps.push({ json, draft, error })
+      }
+    }
+    draft = steps[i].draft
+    if (steps[i].error) failed.add(edit)
+  })
+  return { draft, failed }
+}
+
+/** Drafts of a file that is not a component: styles, translations, plain code. */
+export function foldText(file, code, edits) {
+  const failed = new Set()
+  for (const edit of edits) {
+    try {
+      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : patched(code, edit.patch)
+      if (next === null) throw new EditError('Для этого текста нет места в файле перевода.')
+      code = next
+    } catch (error) {
+      if (!(error instanceof EditError)) throw error
+      failed.add(edit)
+    }
+  }
+  return { code, failed }
+}
+
+/** What goes into the file. */
+export function output(mod, draft) {
+  const plain = parseModule(mod.file, unmarked(draft.code))
+  const s = new MagicString(plain.code)
+  dropImports(s, plain, mod)
+  return s.toString()
+}
+
+/** What the browser runs: the module with ids on everything that can carry one. */
+export function preview(mod) {
+  const s = new MagicString(mod.code)
+  for (const el of mod.elements.values()) {
+    if (!el.mark && el.marked) mark(s, el, el.id)
+    if (el.mark && !el.marked) s.remove(el.mark.start - 1, el.mark.end)
+  }
+  return { code: s.toString(), map: s.generateMap({ source: mod.file, hires: 'boundary', includeContent: true }) }
+}

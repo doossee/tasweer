@@ -1,0 +1,317 @@
+// Reads one JSX/TSX module and describes what the editor can address in it.
+import { parse } from '@babel/parser'
+
+const PLUGINS = ['jsx', 'typescript', 'decorators-legacy']
+const SKIP_KEYS = new Set(['loc', 'start', 'end', 'extra', 'leadingComments', 'trailingComments', 'innerComments', 'errors', 'tokens'])
+
+/** Attribute that carries an element's id: into the browser, and from one draft edit to the next. */
+export const MARK = 'data-tsv'
+
+/** Elements React refuses extra props on, or that never produce their own output. */
+const UNMARKED = new Set(['Fragment', 'StrictMode', 'Suspense', 'Profiler', 'Provider', 'Consumer'])
+
+export const parseSource = (code, file = '') =>
+  parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
+
+export function* children(node) {
+  for (const key of Object.keys(node)) {
+    if (SKIP_KEYS.has(key)) continue
+    const value = node[key]
+    if (Array.isArray(value)) {
+      for (const item of value) if (item && typeof item.type === 'string') yield item
+    } else if (value && typeof value.type === 'string') yield value
+  }
+}
+
+const tagName = (node) =>
+  node.type === 'JSXIdentifier' ? node.name
+  : node.type === 'JSXMemberExpression' ? `${tagName(node.object)}.${node.property.name}`
+  : `${node.namespace.name}:${node.name.name}`
+
+/** The first plain string that holds classes: "…", {"…"}, {`…`} or cn("…", …). */
+export function stringNode(node) {
+  if (!node) return null
+  if (node.type === 'StringLiteral') return node
+  if (node.type === 'TemplateLiteral') return node.expressions.length ? null : node
+  if (node.type === 'JSXExpressionContainer') return stringNode(node.expression)
+  if (node.type === 'CallExpression') {
+    const callee = node.callee.name
+    return callee === 'cn' || callee === 'clsx' || callee === 'twMerge' ? stringNode(node.arguments[0]) : null
+  }
+  return null
+}
+
+const isBlank = (node) => node.type === 'JSXText' && node.value.trim() === ''
+
+/** JSXText the way React renders it. */
+export function renderedText(value) {
+  const lines = value.split(/\r\n|\n|\r/)
+  return lines
+    .map((line, i) => {
+      let out = line.replace(/\t/g, ' ')
+      if (i > 0) out = out.replace(/^ +/, '')
+      if (i < lines.length - 1) out = out.replace(/ +$/, '')
+      return out
+    })
+    .filter(Boolean)
+    .join(' ')
+}
+
+export const isComment = (node) => node.type === 'JSXExpressionContainer' && node.expression.type === 'JSXEmptyExpression'
+
+/** Children that can change places: elements, expressions and text, without blank gaps. */
+export const unitsOf = (node) => node.children.filter((c) => !isBlank(c) && !isComment(c))
+
+/** What a file makes available to others, including names it only passes on. */
+export function readExports(ast) {
+  const exports = new Map()
+  const passed = new Map()
+  const stars = []
+  for (const node of ast.program.body) {
+    if (node.type === 'ExportAllDeclaration') stars.push(node.source.value)
+    if (node.type === 'ExportDefaultDeclaration') {
+      const d = node.declaration
+      const inner = d.type === 'CallExpression' ? d.arguments[0] : d
+      const name = inner?.type === 'Identifier' ? inner.name : inner?.id?.name
+      if (name) exports.set('default', name)
+    }
+    if (node.type === 'ExportNamedDeclaration') {
+      const d = node.declaration
+      if (d?.id) exports.set(d.id.name, d.id.name)
+      for (const v of d?.declarations ?? []) if (v.id.name) exports.set(v.id.name, v.id.name)
+      for (const s of node.specifiers) {
+        const name = s.exported.name ?? s.exported.value
+        if (node.source) passed.set(name, { imported: s.local?.name ?? '*', source: node.source.value })
+        else exports.set(name, s.local.name)
+      }
+    }
+  }
+  return { exports, passed, stars }
+}
+
+/** Keys of the phrases an expression takes from translation files: t("home.title"), formatMessage({ id: "…" }). */
+function phraseKeys(node, out = []) {
+  if (!node || node.type === 'JSXElement' || node.type === 'JSXFragment') return out
+  if (node.type === 'CallExpression') {
+    const name = node.callee.name ?? node.callee.property?.name
+    const [first] = node.arguments
+    if (/^(t|tr|\$t|translate)$/.test(name) && first?.type === 'StringLiteral') out.push(first.value)
+    if (name === 'formatMessage' && first?.type === 'ObjectExpression') {
+      const id = first.properties.find((p) => p.key?.name === 'id')?.value
+      if (id?.type === 'StringLiteral') out.push(id.value)
+    }
+  }
+  for (const child of children(node)) phraseKeys(child, out)
+  return out
+}
+
+/** Context of an element that has no siblings to change places with. */
+const ALONE = { parent: null, list: null, listScope: null, unit: -1, unitNode: null }
+
+/** @param {boolean} [draft] every known element carries a mark, so one without it is new */
+export function parseModule(file, code, draft = false) {
+  const ast = parseSource(code)
+  const mod = {
+    file, code, ast,
+    elements: new Map(),
+    imports: [],
+    importNodes: [],
+    ...readExports(ast),
+    names: new Set(),
+    components: new Map(),
+    cvas: new Map(),
+  }
+  const at = (node) => `${file}:${node.loc.start.line}:${node.loc.start.column + 1}`
+  /** A class string and the address edits use for it. Addresses are names, so they outlive edits. */
+  const slotOf = (node, target) => node && { target, classes: code.slice(node.start + 1, node.end - 1), node }
+
+  for (const node of ast.program.body) {
+    if (node.type === 'ImportDeclaration') {
+      mod.importNodes.push(node)
+      for (const s of node.specifiers) {
+        const imported =
+          s.type === 'ImportDefaultSpecifier' ? 'default'
+          : s.type === 'ImportNamespaceSpecifier' ? '*'
+          : s.imported.name ?? s.imported.value
+        mod.imports.push({ local: s.local.name, imported, source: node.source.value, typeOnly: node.importKind === 'type' || s.importKind === 'type' })
+        mod.names.add(s.local.name)
+      }
+    }
+  }
+
+  const readCva = (name, call) => {
+    const [base, options] = call.arguments
+    const id = `${file}#${name}`
+    const cva = { id, name, base: slotOf(stringNode(base), `${id}/base`), groups: {}, defaults: {} }
+    const prop = (obj, key) => obj?.properties?.find((p) => (p.key?.name ?? p.key?.value) === key)?.value
+    for (const g of prop(options, 'variants')?.properties ?? []) {
+      const key = g.key?.name ?? g.key?.value
+      if (!key) continue
+      const group = (cva.groups[key] = {})
+      for (const v of g.value.properties ?? []) {
+        const name = v.key?.name ?? v.key?.value
+        const slot = slotOf(stringNode(v.value), `${id}/${key}/${name}`)
+        if (slot) group[name] = slot
+      }
+    }
+    for (const d of prop(options, 'defaultVariants')?.properties ?? []) {
+      if (d.value.type === 'StringLiteral') cva.defaults[d.key.name ?? d.key.value] = d.value.value
+    }
+    cva.node = options
+    mod.cvas.set(name, cva)
+  }
+
+  const visitElement = (node, ctx) => {
+    const open = node.openingElement
+    const tag = tagName(open.name)
+    const mark = open.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === MARK)
+    const id = mark?.value.value ?? (draft ? `new ${at(node)}` : at(node))
+    const props = {}
+    const dynamic = []
+    const phrases = node.children.flatMap((c) => phraseKeys(c))
+    let className = null
+    let hasClassName = false
+    for (const attr of open.attributes) {
+      if (attr.type !== 'JSXAttribute' || attr === mark) continue
+      const name = tagName(attr.name)
+      if (name === 'className') {
+        hasClassName = true
+        className = slotOf(stringNode(attr.value), id)
+        continue
+      }
+      const value = attr.value
+      const inner = value?.type === 'JSXExpressionContainer' ? value.expression : value
+      if (!value) props[name] = true
+      else if (['StringLiteral', 'NumericLiteral', 'BooleanLiteral'].includes(inner.type)) props[name] = inner.value
+      else {
+        dynamic.push(name)
+        phrases.push(...phraseKeys(value))
+      }
+      if (typeof props[name] === 'string' && (name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage'))) phrases.push(props[name])
+    }
+    const units = unitsOf(node)
+    const element = {
+      id, tag, file,
+      line: node.loc.start.line,
+      owner: ctx.owner,
+      parent: ctx.parent?.id ?? null,
+      // Blocks that can change places share a `list`; `unit` is the place in it.
+      list: ctx.list && `${file}:${ctx.list.start}`,
+      unit: ctx.unit,
+      direct: ctx.unitNode === node,
+      loop: ctx.loop,
+      // Same scope: whatever one block can name, the other can too.
+      scope: ctx.scope,
+      listScope: ctx.listScope,
+      props, dynamic, phrases, className, hasClassName,
+      units: units.length,
+      texts: node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
+      hasElements: node.children.some((c) => c.type !== 'JSXText'),
+      dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && !['JSXEmptyExpression', 'StringLiteral'].includes(c.expression.type)),
+      marked: !UNMARKED.has(tag.split('.').at(-1)),
+      node, mark,
+      listNode: ctx.list,
+      unitNode: ctx.unitNode,
+    }
+    mod.elements.set(id, element)
+    if (ctx.owner) {
+      const component = mod.components.get(ctx.owner)
+      component.root ??= id
+    }
+    // Attributes hold their own trees (icons, route elements): no shared parent with children.
+    visit(open, { ...ctx, ...ALONE })
+    visitChildren(node, { ...ctx, parent: element })
+  }
+
+  const visitChildren = (node, ctx) => {
+    const units = unitsOf(node)
+    for (const child of node.children) visit(child, { ...ctx, list: node, listScope: ctx.scope, unit: units.indexOf(child), unitNode: child })
+  }
+
+  const visit = (node, ctx) => {
+    let next = ctx
+    if (node.type === 'JSXElement') return visitElement(node, ctx)
+    if (node.type === 'JSXFragment') return visitChildren(node, ctx)
+    if (node.type === 'VariableDeclarator' && node.id.name) {
+      mod.names.add(node.id.name)
+      if (node.init?.type === 'CallExpression' && node.init.callee.name === 'cva') readCva(node.id.name, node.init)
+      const init = node.init?.type === 'CallExpression' ? node.init.arguments.find((a) => /Function/.test(a.type)) : node.init
+      if (/^[A-Z]/.test(node.id.name) && init && /Function/.test(init.type)) next = enter(node.id.name, init, ctx)
+    }
+    if (node.type === 'FunctionDeclaration' && node.id) {
+      mod.names.add(node.id.name)
+      if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, ctx)
+    }
+    if (node.type === 'CallExpression' && ['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
+    if (/Function/.test(node.type)) next = { ...next, scope: `${file}:${node.start}` }
+    for (const child of children(node)) visit(child, next)
+  }
+
+  const enter = (name, node, ctx) => {
+    if (ctx.owner) return ctx
+    mod.components.set(name, { name, fn: node, root: null, line: node.loc.start.line, start: node.start, end: node.end })
+    return { ...ctx, owner: name, ...ALONE, loop: false }
+  }
+
+  visit(ast.program, { owner: null, ...ALONE, loop: false, scope: null })
+
+  const types = typeTable(ast)
+  for (const component of mod.components.values()) {
+    const body = code.slice(component.start, component.end)
+    component.options = readOptions(component, types)
+    // Text and children only: safe to put on a page without knowing what else it needs.
+    component.plain = !component.fn.params?.length
+    component.children = /\bchildren\b/.test(body)
+    component.asChild = /\basChild\b/.test(body)
+    component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
+  }
+  return mod
+}
+
+/** Local type aliases and interfaces by name. */
+function typeTable(ast) {
+  const table = new Map()
+  for (const node of ast.program.body) {
+    const d = node.type === 'ExportNamedDeclaration' ? node.declaration : node
+    if (d?.type === 'TSTypeAliasDeclaration') table.set(d.id.name, d.typeAnnotation)
+    if (d?.type === 'TSInterfaceDeclaration') table.set(d.id.name, { type: 'TSTypeLiteral', members: d.body.body })
+  }
+  return table
+}
+
+/**
+ * Variants of a component that does not use cva, read from its props type: every prop that is a
+ * union of plain strings. The values have no classes of their own, so `typed` closes style editing.
+ */
+function readOptions(component, types) {
+  const first = component.fn.params?.[0]
+  const pattern = first?.type === 'AssignmentPattern' ? first.left : first
+  const members = (type) => {
+    if (type?.type === 'TSTypeLiteral') return type.members
+    if (type?.type === 'TSIntersectionType') return type.types.flatMap(members)
+    if (type?.type === 'TSTypeReference') return members(types.get(type.typeName.name))
+    return []
+  }
+  const literals = (type) => {
+    if (type?.type === 'TSTypeReference') return literals(types.get(type.typeName.name))
+    if (type?.type !== 'TSUnionType') return null
+    const values = type.types.map((t) => (t.type === 'TSLiteralType' && t.literal.type === 'StringLiteral' ? t.literal.value : null))
+    return values.includes(null) ? null : values
+  }
+  const annotation = pattern?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
+  const groups = {}
+  const defaults = {}
+  const required = []
+  for (const m of members(annotation)) {
+    const name = m.key?.name
+    const values = name && literals(m.typeAnnotation?.typeAnnotation)
+    // The HTML type of a button is behaviour, not a look.
+    if (!values || name === 'type') continue
+    groups[name] = Object.fromEntries(values.map((v) => [v, null]))
+    const own = pattern?.type === 'ObjectPattern' && pattern.properties.find((p) => p.key?.name === name)?.value
+    const fallback = own?.type === 'AssignmentPattern' && own.right.type === 'StringLiteral' ? own.right.value : null
+    defaults[name] = fallback ?? values[0]
+    if (!fallback) required.push(name)
+  }
+  return Object.keys(groups).length ? { id: null, base: null, typed: true, groups, defaults, required } : null
+}

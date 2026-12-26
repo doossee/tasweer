@@ -1,0 +1,21 @@
+{
+  "name": "@tasweer/desktop",
+  "productName": "Tasweer",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "package": "node scripts/package.js",
+    "smoke": "node scripts/smoke.js"
+  },
+  "dependencies": {
+    "tasweer": "*"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2",
+    "playwright-core": "1.66.1"
+  }
+}

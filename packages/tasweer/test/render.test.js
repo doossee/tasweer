@@ -1,0 +1,417 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { changeClasses, classKey, isToken, layoutClasses } from '../src/classes.js'
+import { parseModule } from '../src/parse.js'
+import { git } from '../src/git.js'
+import { fold, output, play, preview } from '../src/draft.js'
+import { Project } from '../src/project.js'
+import { rebase } from '../src/rebase.js'
+import { EditError } from '../src/render.js'
+import { detect } from '../src/config.js'
+import { slug } from '../src/sessions.js'
+
+const PAGE = `import { Link } from "react-router"
+
+import { Badge } from "@/components/ui/badge"
+
+export function Page() {
+  return (
+    <main>
+      <h1 className="text-4xl md:text-6xl">Hello</h1>
+      <p>
+        One
+        two
+      </p>
+      <Badge variant="secondary">New</Badge>
+      <div>
+        <button type="button" className="mt-2 rounded bg-blue-600 px-4">Go</button>
+        <Link to="/x" className="rounded px-4">Open</Link>
+        {list.map((x) => <i key={x}>{x}</i>)}
+      </div>
+    </main>
+  )
+}
+`
+const BUTTON = `const buttonVariants = cva(
+  "inline-flex rounded-md font-medium",
+  {
+    variants: {
+      variant: {
+        default: "bg-primary hover:bg-primary/90",
+        ghost: "hover:bg-accent",
+      },
+      size: {
+        default: "h-9 px-4",
+        sm: "h-8 rounded-md px-3",
+        pill: "h-8 rounded-full px-3",
+      },
+    },
+    defaultVariants: { variant: "default", size: "default" },
+  }
+)
+export function Button({ className, variant, size, ...props }) {
+  return <button className={cn(buttonVariants({ variant, size, className }))} {...props} />
+}
+`
+const page = parseModule('Page.tsx', PAGE)
+const button = parseModule('button.tsx', BUTTON)
+const el = (tag) => [...page.elements.values()].find((e) => e.tag === tag)
+let uid = 0
+const draft = (mod, edits) => edits.reduce((d, e) => play(d, { uid: `u${++uid}`, ...e }), fold(mod, []).draft)
+const render = (mod, edits) => ({ code: output(mod, draft(mod, edits)) })
+const run = (...edits) => render(page, edits).code
+const swap = (id, extra) => ({ type: 'replace', id, component: 'Button', importPath: '@/components/ui/button', props: { variant: 'outline' }, ...extra })
+
+test('no edits leave the source untouched', () => assert.equal(run(), PAGE))
+
+test('text keeps indentation and escapes JSX', () => {
+  assert.match(run({ type: 'text', id: el('p').id, index: 0, value: 'Three' }), /<p>\n {8}Three\n {6}<\/p>/)
+  assert.match(run({ type: 'text', id: el('h1').id, index: 0, value: 'a < b' }), /\{"a < b"\}/)
+})
+
+test('props are changed, added and removed', () => {
+  const id = el('Badge').id
+  assert.match(run({ type: 'prop', id, name: 'variant', value: 'outline' }), /<Badge variant="outline">/)
+  assert.match(run({ type: 'prop', id, name: 'variant', value: null }), /<Badge>New/)
+  assert.match(run({ type: 'prop', id, name: 'size', value: 'sm' }), /<Badge size="sm" variant="secondary">/)
+})
+
+const move = (tag, place) => ({ type: 'move', id: el(tag).id, place })
+const inOrder = (code, seq) => {
+  const places = seq.map((x) => code.indexOf(x))
+  assert.ok(places.every((p) => p > 0), code)
+  assert.deepEqual(places, [...places].sort((a, b) => a - b), code)
+  parseModule('x.tsx', code)
+}
+
+test('blocks change places and carry their edits', () => {
+  const code = run(
+    move('div', { before: el('h1').id }),
+    move('button', { after: el('Link').id }),
+    { type: 'text', id: el('h1').id, index: 0, value: 'Hi' },
+    { type: 'text', id: el('button').id, index: 0, value: 'Run' }
+  )
+  inOrder(code, ['<div>', '<Link', 'Run</button>', 'list.map', '</div>', 'Hi</h1>', '<p>', '<Badge'])
+})
+
+test('a block moves into another container and takes its indentation', () => {
+  assert.match(run(move('p', { into: el('div').id })), /\{x\}<\/i>\)\}\n {8}<p>\n {10}One\n {10}two\n {8}<\/p>\n {6}<\/div>/)
+  assert.match(run(move('Badge', { into: el('div').id, first: true })), /<div>\n {8}<Badge variant="secondary">New<\/Badge>\n {8}<button/)
+  assert.equal(run(move('button', { after: el('div').id }), move('button', { before: el('Link').id })), PAGE)
+})
+
+test('moves that would break the code are refused', () => {
+  assert.throws(() => run(move('div', { into: el('button').id })), EditError)
+  assert.throws(() => run(move('i', { before: el('h1').id })), EditError)
+  const local = parseModule('t.tsx', 'const A = ({ a }) => <p><b>{a}</b></p>\nconst B = () => <i><u>1</u></i>\n')
+  const [, b, i, u] = [...local.elements.keys()]
+  assert.throws(() => render(local, [{ type: 'move', id: b, place: { into: i } }]), /: a\./)
+  assert.match(render(local, [{ type: 'move', id: u, place: { after: b } }]).code, /\{a\}<\/b><u>1<\/u><\/p>/)
+  assert.throws(() => run({ type: 'remove', id: el('main').id }), EditError)
+})
+
+test('blocks without gaps can move too', () => {
+  const tight = parseModule('t.tsx', 'const A = () => <p><b>1</b><i>2</i><u>3</u></p>')
+  const [, b, , u] = [...tight.elements.keys()]
+  assert.match(render(tight, [{ type: 'move', id: u, place: { before: b } }]).code, /<p><u>3<\/u><b>1<\/b><i>2<\/i><\/p>/)
+})
+
+test('a removed block takes its comment and the imports only it needed', () => {
+  const mod = parseModule('t.tsx', `import { A, B } from "./x"
+import C from "./c"
+
+const P = () => (
+  <main>
+    {/* Hero */}
+    <A />
+
+    {/* Rest */}
+    <B />
+
+    <C />
+  </main>
+)
+`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  assert.equal(render(mod, [{ type: 'remove', id: id('A') }, { type: 'remove', id: id('C') }]).code, `import { B } from "./x"
+
+const P = () => (
+  <main>
+    {/* Rest */}
+    <B />
+  </main>
+)
+`)
+  assert.match(render(mod, [{ type: 'move', id: id('C'), place: { before: id('A') } }]).code, /<main>\n {4}<C \/>\n\n {4}\{\/\* Hero \*\/\}\n {4}<A \/>\n\n {4}\{\/\* Rest/)
+})
+
+test('copies and new blocks can be edited like the rest', () => {
+  const copy = { type: 'duplicate', id: el('h1').id, uid: 'c' }
+  const code = run(copy, { type: 'text', id: 'Page.tsx:+c:0', index: 0, value: 'Again' })
+  assert.match(code, /<h1 className="text-4xl md:text-6xl">Hello<\/h1>\n {6}<h1 className="text-4xl md:text-6xl">Again<\/h1>/)
+  const card = { type: 'insert', uid: 'n', place: { after: el('p').id }, code: '<Card>\n  <CardTitle>T</CardTitle>\n</Card>', needs: ['Card', 'CardTitle'].map((component) => ({ component, importPath: '@/components/ui/card' })) }
+  const next = run(card, { type: 'text', id: 'Page.tsx:+n:1', index: 0, value: 'Title' })
+  assert.match(next, /badge"\nimport \{ Card, CardTitle \} from "@\/components\/ui\/card"\n/)
+  assert.match(next, /<\/p>\n {6}<Card>\n {8}<CardTitle>Title<\/CardTitle>\n {6}<\/Card>\n {6}<Badge/)
+})
+
+test('empty and self-closing containers open up', () => {
+  const mod = parseModule('t.tsx', 'const A = () => (\n  <main>\n    <div className="a" />\n    <div></div>\n    <p>x</p>\n  </main>\n)\n')
+  const [, a, b, p] = [...mod.elements.keys()]
+  assert.match(render(mod, [{ type: 'move', id: p, place: { into: a } }]).code, /<div className="a">\n {6}<p>x<\/p>\n {4}<\/div>/)
+  assert.match(render(mod, [{ type: 'move', id: p, place: { into: b } }]).code, /<div>\n {6}<p>x<\/p>\n {4}<\/div>/)
+})
+
+test('a block is wrapped in a row', () =>
+  assert.match(run({ type: 'wrap', id: el('p').id, classes: 'flex gap-4' }), /<div className="flex gap-4">\n {8}<p>\n {10}One\n {10}two\n {8}<\/p>\n {6}<\/div>/))
+
+test('hand-written button becomes the system one and keeps its place', () => {
+  const code = run(swap(el('button').id))
+  assert.match(code, /import \{ Button \} from "@\/components\/ui\/button"\n/)
+  assert.match(code, /<Button variant="outline" type="button" className="mt-2">Go<\/Button>/)
+})
+
+test('new attributes and imports follow the layout of the file', () => {
+  const mod = parseModule('t.tsx', 'const A = () => (\n  <button\n    type="button"\n    className="px-4"\n  >\n    x\n  </button>\n)\n')
+  const code = render(mod, [swap([...mod.elements.keys()][0])]).code
+  assert.equal(code, 'import { Button } from "@/components/ui/button"\n\nconst A = () => (\n  <Button\n    variant="outline"\n    type="button"\n  >\n    x\n  </Button>\n)\n')
+})
+
+test('a link is wrapped, also when it moves', () => {
+  const code = run(swap(el('Link').id, { wrap: true, uid: 'w' }), { type: 'move', id: 'Page.tsx:+w:0', place: { before: el('button').id } })
+  assert.match(code, /<div>\n {8}<Button variant="outline" asChild><Link to="\/x">Open<\/Link><\/Button>\n {8}<button/)
+})
+
+test('class edits touch one property only', () => {
+  assert.equal(changeClasses('a rounded-md hover:bg-x', { '/radius': 'rounded-full' }), 'a rounded-full hover:bg-x')
+  assert.equal(changeClasses('a p-2', { '/p': null, 'md/bg': 'md:bg-y' }), 'a md:bg-y')
+  assert.equal(classKey('[a&]:hover:bg-primary/90'), '[a&]:hover/bg')
+  assert.equal(classKey('text-muted-foreground'), '/color')
+  assert.equal(classKey('text-sm/6'), '/fontSize')
+  assert.equal(classKey('border-t'), null)
+  assert.ok(isToken('primary/[0.04]', ['primary']) && isToken('primary/90', ['primary']) && !isToken('blue-600', ['primary']))
+  assert.equal(layoutClasses('mt-2 px-4 md:w-full bg-x'), 'mt-2 md:w-full')
+})
+
+test('a base change also updates sizes that repeated it', () => {
+  const cva = button.cvas.get('buttonVariants')
+  const code = render(button, [{ type: 'class', target: cva.base.target, changes: { '/radius': 'rounded-xl' } }]).code
+  assert.match(code, /"inline-flex rounded-xl font-medium"/)
+  assert.match(code, /sm: "h-8 rounded-xl px-3"/)
+  assert.match(code, /pill: "h-8 rounded-full px-3"/)
+})
+
+test('a new variant lands next to the others', () => {
+  const code = render(button, [{ type: 'variant', cva: 'button.tsx#buttonVariants', group: 'variant', name: 'promo', classes: 'bg-accent' }]).code
+  assert.match(code, /ghost: "hover:bg-accent",\n {8}promo: "bg-accent",\n/)
+  assert.ok(parseModule('b.tsx', code).cvas.get('buttonVariants').groups.variant.promo)
+})
+
+test('marks go before spreads so the page instance wins', () => {
+  assert.match(preview(button).code, /<button data-tsv="button\.tsx:\d+:\d+" className/)
+})
+
+test('loops, owners and dynamic text are recognised', () => {
+  assert.equal(el('i').loop, true)
+  assert.equal(el('i').direct, false)
+  assert.equal(el('i').dynamicText, true)
+  assert.equal(el('h1').owner, 'Page')
+  assert.equal(el('p').texts[0].value, 'One two')
+})
+
+test('drafts follow code that moved, and stop when it is gone', () => {
+  const edits = [
+    { type: 'text', uid: 'a', id: el('h1').id, index: 0, value: 'Hi', rev: 'a' },
+    { type: 'move', uid: 'b', id: el('p').id, place: { into: el('div').id }, rev: 'a' },
+  ]
+  const shifted = parseModule('Page.tsx', PAGE.replace('export function', '// note\n\nexport function'))
+  const moved = rebase(edits, page, shifted)
+  const code = render(shifted, moved).code
+  assert.match(code, /Hi<\/h1>/)
+  assert.match(code, /<\/p>\n {6}<\/div>/)
+  assert.deepEqual(rebase(edits, page, parseModule('Page.tsx', PAGE.replace('Hello', 'Other'))).map(Boolean), [false, true])
+})
+
+/** A small project on disk. */
+function project(files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tsv-test-'))
+  for (const [file, code] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    fs.writeFileSync(path.join(root, file), code)
+  }
+  const resolve = async (source, importer) => {
+    const base = source.startsWith('@/') ? path.join(root, 'src', source.slice(2)) : path.resolve(path.dirname(importer), source)
+    return ['', '.tsx', '.ts', '/index.ts'].map((x) => base + x).find((f) => fs.existsSync(f) && fs.statSync(f).isFile()) ?? null
+  }
+  return { root, p: new Project({ root, resolve, options: detect(root) }), read: (f) => fs.readFileSync(path.join(root, f), 'utf8') }
+}
+const stage = async (p, edit) => (await p.track(() => p.stage(edit))).select
+const HOME = `import { Button } from "@/components/ui/button"
+
+export function Home() {
+  return (
+    <main>
+      <h1 className="text-xl">Hello</h1>
+      <Button>Go</Button>
+    </main>
+  )
+}
+`
+const files = {
+  'src/Home.tsx': HOME,
+  'src/components/ui/button/button.tsx': 'export const Button = ({ children }) => <button className="px-2">{children}</button>\n',
+  'src/components/ui/button/index.ts': "export * from './button'\n",
+  'src/components/ui/card.tsx': 'export function Card(p) { return <div {...p} /> }\nexport function CardContent(p) { return <div {...p} /> }\n',
+  'src/components/ui/dialog.tsx': `import { Dialog as Primitive } from "radix-ui"
+const Dialog = Primitive.Root
+const DialogTrigger = Primitive.Trigger
+function DialogContent(p) { return <div {...p} /> }
+function DialogHeader(p) { return <div {...p} /> }
+function DialogTitle(p) { return <div {...p} /> }
+export { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle }
+`,
+  'src/components/ui/tabs.tsx': 'export function Tabs(p) { return <div {...p} /> }\nexport function TabsTrigger(p) { return <button {...p} /> }\n',
+}
+
+test('drafts merge, vanish when they cancel out, and leave one by one', async () => {
+  const { p } = project(files)
+  const model = await p.model()
+  const id = (tag, m = model) => Object.values(m.elements).find((e) => e.file === 'src/Home.tsx' && e.tag === tag).id
+  assert.equal(p.uiDir, 'src/components/ui')
+  assert.equal(model.elements[id('Button')].component, 'src/components/ui/button/button.tsx#Button')
+  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-2xl' } })
+  await stage(p, { type: 'class', target: id('h1'), changes: { '/weight': 'font-bold' } })
+  assert.equal(p.edits.length, 1)
+  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-xl', '/weight': null } })
+  assert.equal(p.edits.length, 0)
+  const copy = await stage(p, { type: 'duplicate', id: id('h1') })
+  await stage(p, { type: 'text', id: copy, index: 0, value: 'Two' })
+  await stage(p, { type: 'text', id: id('h1'), index: 0, value: 'One' })
+  assert.match((await p.output())[0].after, /One<\/h1>\n {6}<h1 className="text-xl">Two/)
+  p.unstage(p.edits[0].uid)
+  assert.deepEqual(p.edits.map((e) => e.value), ['One'])
+})
+
+test('components are inserted with their parts, or not offered at all', async () => {
+  const { p } = project(files)
+  const { insertable, elements } = await p.model()
+  assert.deepEqual(insertable.map((c) => c.name).sort(), ['Button', 'Card', 'Dialog'])
+  const h1 = Object.values(elements).find((e) => e.tag === 'h1').id
+  await stage(p, { type: 'insert', componentKey: 'src/components/ui/card.tsx#Card', place: { after: h1 } })
+  const [{ after }] = await p.output()
+  assert.match(after, /<Card>\n {8}<CardContent>Текст<\/CardContent>\n {6}<\/Card>/)
+  assert.match(after, /import \{ Card, CardContent \} from "\.\/components\/ui\/card"\n\nexport/)
+})
+
+test('a dialog comes with its trigger and content', async () => {
+  const { p } = project(files)
+  const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
+  await stage(p, { type: 'insert', componentKey: 'src/components/ui/dialog.tsx#Dialog', place: { after: h1 } })
+  const [{ after }] = await p.output()
+  assert.match(after, /<DialogTrigger asChild><Button>Открыть<\/Button><\/DialogTrigger>/)
+  assert.doesNotMatch(after, /DialogDescription/)
+  assert.match(after, /import \{ Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger \}/)
+})
+
+test('a block moves to another file with its imports, and back as one step', async () => {
+  const { p } = project({ ...files, 'src/parts/Side.tsx': 'export const Side = () => (\n  <aside>\n    <p>x</p>\n  </aside>\n)\n', 'src/Home.tsx': HOME.replace('</main>', '<Side /></main>').replace('import', 'import { Side } from "./parts/Side"\nimport') })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const born = await stage(p, { type: 'move', id: id('Button'), place: { into: id('aside') } })
+  const out = Object.fromEntries((await p.output()).map((o) => [o.file, o.after]))
+  assert.doesNotMatch(out['src/Home.tsx'], /Button/)
+  assert.match(out['src/parts/Side.tsx'], /import \{ Button \} from "@\/components\/ui\/button"\n[\s\S]*<\/p>\n {4}<Button>Go<\/Button>\n {2}<\/aside>/)
+  await stage(p, { type: 'text', id: born, index: 0, value: 'Run' })
+  assert.match((await p.output()).find((o) => o.file.includes('Side')).after, /Run<\/Button>/)
+  p.unstage(p.edits[0].uid)
+  assert.equal(p.edits.length, 0)
+})
+
+test('rewritten code keeps the ids of what stayed', async () => {
+  const { p, read } = project(files)
+  const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
+  await stage(p, { type: 'text', id: h1, index: 0, value: 'Hi' })
+  const drafted = p.drafted()[0].code
+  const after = drafted.replace('<h1 className="text-xl">Hi</h1>', '<p>New</p>\n      <h1 className="text-3xl">Hi</h1>\n      <Extra />').replace('import', 'import { Extra } from "./Extra"\nimport')
+  await p.track(() => p.stagePatches([{ file: 'src/Home.tsx', before: drafted, after }, { file: 'src/Extra.tsx', before: null, after: 'export const Extra = () => <b>E</b>\n' }], 'task', 'T'))
+  const { elements } = await p.model()
+  assert.deepEqual([elements[h1].tag, elements[h1].className.classes, elements[h1].texts[0].value], ['h1', 'text-3xl', 'Hi'])
+  assert.ok(Object.values(elements).some((e) => e.file === 'src/Extra.tsx' && e.tag === 'b'))
+  await p.write()
+  assert.match(read('src/Extra.tsx'), /<b>E/)
+  p.travel('past', 'future', true)
+  assert.equal(fs.existsSync(path.join(p.root, 'src/Extra.tsx')), false)
+  p.unstage(p.edits.at(-1).uid)
+  assert.deepEqual(p.edits.map((e) => e.type), ['text'])
+})
+
+test('phrases are found and changed in every kind of translation file', async () => {
+  const { p } = project({
+    ...files,
+    'public/locales/ru/common.json': '{\n  "home": {\n    "title": "Привет, {{name}}"\n  }\n}\n',
+    'public/locales/en/common.json': '{\n  "home": {}\n}\n',
+    'src/i18n/messages.ts': "export const messages = {\n  ru: { save: 'Сохранить' },\n  en: { save: 'Save' },\n} as const\n",
+    'src/T.tsx': 'export const T = () => <p title={t("save")}>{t("common:home.title")}</p>\n',
+  })
+  const el = Object.values((await p.model()).elements).find((e) => e.file === 'src/T.tsx')
+  assert.deepEqual(el.phrases.sort(), ['common:home.title', 'save'])
+  const [title] = p.findPhrases({ keys: ['common:home.title'] }).phrases
+  assert.deepEqual(title.values, { ru: 'Привет, {{name}}', en: '' })
+  assert.equal(p.findPhrases({ texts: ['Привет, Анна'] }).phrases[0].key, 'home.title')
+  await stage(p, { type: 'locale', space: title.space, path: title.path, locale: 'en', value: 'Hi "all"' })
+  const [save] = p.findPhrases({ texts: ['Save'] }).phrases
+  await stage(p, { type: 'locale', space: save.space, path: save.path, locale: 'ru', value: "Со'хранить" })
+  const out = Object.fromEntries((await p.output()).map((o) => [o.file, o.after]))
+  assert.deepEqual(JSON.parse(out['public/locales/en/common.json']), { home: { title: 'Hi "all"' } })
+  assert.match(out['src/i18n/messages.ts'], /ru: \{ save: 'Со\\'хранить' \}/)
+  assert.equal(p.findPhrases({ texts: ['Hi "all"'] }).phrases.length, 1)
+})
+
+test('applied drafts can be taken back until the file changes', async () => {
+  const { root, p, read } = project(files)
+  const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
+  await stage(p, { type: 'text', id: h1, index: 0, value: 'Hi' })
+  assert.deepEqual(await p.write(), ['src/Home.tsx'])
+  assert.match(read('src/Home.tsx'), /Hi<\/h1>/)
+  p.travel('past', 'future', true)
+  assert.equal(read('src/Home.tsx'), HOME)
+  assert.equal(p.edits.length, 1)
+  p.travel('future', 'past', false)
+  assert.match(read('src/Home.tsx'), /Hi<\/h1>/)
+  assert.equal(p.edits.length, 0)
+  fs.appendFileSync(path.join(root, 'src/Home.tsx'), '// mine\n')
+  assert.throws(() => p.travel('past', 'future', true), EditError)
+})
+
+test('a session branch gets a commit while the working copy stays put', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsv-test-'))
+  const sh = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
+  sh('init', '-q', '-b', 'main')
+  sh('config', 'user.name', 'T')
+  sh('config', 'user.email', 't@example.com')
+  fs.mkdirSync(path.join(dir, 'app'))
+  fs.writeFileSync(path.join(dir, 'app/a.txt'), 'one\n')
+  sh('add', '.')
+  sh('commit', '-qm', 'start')
+  const repo = git(path.join(dir, 'app'))
+  await repo.commitTo('tasweer/x', [{ file: 'a.txt', content: 'two\n' }], 'first')
+  await repo.commitTo('tasweer/x', [{ file: 'a.txt', content: 'three\n' }], 'second')
+  assert.equal(sh('show', 'tasweer/x:app/a.txt'), 'three')
+  assert.equal(sh('rev-list', '--count', 'main..tasweer/x'), '2')
+  assert.equal(sh('status', '--porcelain'), '')
+  await assert.rejects(repo.commitTo('tasweer/x', [{ file: 'a.txt', content: 'three\n' }], 'same'))
+  fs.rmSync(dir, { recursive: true })
+})
+
+test('session names become branch names', () => assert.equal(slug('Новая шапка, v2'), 'novaya-shapka-v2'))
+
+test('variants are read from the props type when there is no cva', () => {
+  const mod = parseModule('b.tsx', `type P = { variant?: "a" | "b"; tone: "x" | "y"; type?: "button" | "submit" }
+export const Btn = ({ variant = "b", tone }: P) => <button className={tone}>{variant}</button>`)
+  const { groups, defaults, required, typed } = mod.components.get('Btn').options
+  assert.deepEqual([Object.keys(groups), defaults, required, typed], [['variant', 'tone'], { variant: 'b', tone: 'x' }, ['tone'], true])
+})

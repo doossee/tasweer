@@ -1,0 +1,295 @@
+// The Tasweer window: projects and sessions on the left, the editor of the open project beside them.
+// Each project keeps its own dev server and its own view, so switching loses nothing.
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, WebContentsView } from 'electron'
+import { createHash } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { adoptFile } from 'tasweer/legacy'
+import { find, loadEnvironment, run } from './environment.js'
+import { buildMenu, projectMenu } from './menu.js'
+import { Projects } from './projects.js'
+
+const MAC = process.platform === 'darwin'
+/** Same numbers as in packages/editor/src/desktop/DesktopApp.tsx. */
+const TITLEBAR = 44
+const SIDEBAR = 264
+const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
+/** Modules do not load from file://, so the window's page has an address of its own. */
+const PAGE = 'tasweer://app/desktop.html'
+
+if (process.env.TASWEER_USER_DATA) app.setPath('userData', process.env.TASWEER_USER_DATA)
+if (!app.requestSingleInstanceLock()) app.exit()
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'tasweer', privileges: { standard: true, secure: true } }])
+
+const settingsFile = path.join(app.getPath('userData'), 'window.json')
+adoptFile(path.join(path.dirname(app.getPath('userData')), 'Tasveer', 'window.json'), settingsFile)
+const settings = { sidebar: true, light: false, active: null, bounds: { width: 1440, height: 900 } }
+try {
+  Object.assign(settings, JSON.parse(fs.readFileSync(settingsFile, 'utf8')))
+} catch {}
+const saveSettings = () => {
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true })
+  fs.writeFileSync(settingsFile, JSON.stringify(settings))
+}
+
+/** @type {BrowserWindow} */
+let window
+/** Editors by project folder. */
+const views = new Map()
+/** A folder with several projects in it, waiting for a choice. */
+let choice = null
+let notice = null
+/** Claude Code: null until looked at. */
+let claude = null
+let quitting = false
+
+const environment = loadEnvironment()
+const projects = new Projects({ env: environment, changed: () => update() })
+if (!projects.map.has(settings.active)) settings.active = null
+
+const state = () => ({ mac: MAC, version: app.getVersion(), sidebar: settings.sidebar, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
+
+let updating = null
+function update() {
+  // Several changes in a row are one redraw.
+  updating ??= setImmediate(() => {
+    updating = null
+    if (!window || window.isDestroyed()) return
+    for (const [root, view] of views) if (projects.map.get(root)?.status !== 'running') closeView(root, view)
+    layout()
+    window.webContents.send('state', state())
+  })
+}
+
+function layout() {
+  const [width, height] = window.getContentSize()
+  const x = settings.sidebar ? SIDEBAR : 0
+  for (const [root, view] of views) {
+    view.setBounds({ x, y: TITLEBAR, width: Math.max(0, width - x), height: Math.max(0, height - TITLEBAR) })
+    view.setVisible(root === settings.active && !choice)
+  }
+}
+
+function closeView(root, view) {
+  views.delete(root)
+  window.contentView.removeChildView(view)
+  view.webContents.close()
+}
+
+const isLocal = (host) => /^(localhost|.+\.localhost|127\.0\.0\.1|\[?::1\]?)$/.test(host)
+const openOutside = (url) => /^(https?|mailto):/.test(url) && shell.openExternal(url)
+
+function createView(root) {
+  // Sites on localhost would otherwise share cookies and storage with each other.
+  const partition = session.fromPartition(`persist:${createHash('sha1').update(root).digest('hex').slice(0, 16)}`)
+  // Self-signed certificates are normal for a local server, and only for it.
+  partition.setCertificateVerifyProc(({ hostname }, done) => done(isLocal(hostname) ? 0 : -3))
+  partition.setPermissionRequestHandler((_, permission, done) => done(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission)))
+  const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true } })
+  view.setBackgroundColor(settings.light ? '#ececee' : '#0a0b0d')
+  const { webContents } = view
+  webContents.setUserAgent(webContents.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ \S*tasweer\S*\/\S+/i, '') + ` Tasweer/${app.getVersion()}`)
+  webContents.setWindowOpenHandler(({ url }) => {
+    openOutside(url)
+    return { action: 'deny' }
+  })
+  webContents.on('will-navigate', (event) => {
+    const { url } = projects.map.get(root) ?? {}
+    if (url && new URL(event.url).origin === new URL(url).origin) return
+    event.preventDefault()
+    openOutside(event.url)
+  })
+  views.set(root, view)
+  window.contentView.addChildView(view)
+  return view
+}
+
+/** Shows a project. With a session it opens that one, with "home" the page where a new one starts. */
+async function open(root, { id, home } = {}) {
+  const project = projects.map.get(root)
+  if (!project) return
+  choice = null
+  notice = null
+  settings.active = root
+  saveSettings()
+  update()
+  await projects.start(root)
+  if (project.status !== 'running') return
+  const existing = views.get(root)
+  const view = existing ?? createView(root)
+  if (!existing || id || home) {
+    const url = new URL('__tasweer/', project.url)
+    if (settings.light) url.searchParams.set('theme', 'light')
+    if (id) url.searchParams.set('session', id)
+    if (home) url.searchParams.set('home', '')
+    await view.webContents.loadURL(url.href).catch(() => {})
+  }
+  update()
+  if (settings.active === root) view.webContents.focus()
+}
+
+function add(folder) {
+  notice = null
+  const apps = projects.add(folder)
+  if (apps.length === 1) return open(apps[0])
+  if (apps.length) choice = { folder, apps }
+  else notice = `В папке ${path.basename(folder)} нет проекта на Vite. Tasweer пока работает с проектами на React и Vite 5 или новее.`
+  update()
+}
+
+async function checkClaude() {
+  const env = await environment
+  const file = find('claude', env)
+  let signedIn = false
+  try {
+    signedIn = JSON.parse(await run(file, ['auth', 'status'], { env })).loggedIn
+  } catch {} // Not installed, or a version without this command.
+  claude = { installed: Boolean(file), signedIn: Boolean(signedIn), busy: false }
+  update()
+}
+
+const calls = {
+  async pick() {
+    const { filePaths } = await dialog.showOpenDialog(window, { title: 'Папка проекта', buttonLabel: 'Открыть', properties: ['openDirectory'] })
+    if (filePaths[0]) return add(filePaths[0])
+  },
+  add: ({ folder }) => {
+    if (fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return add(folder)
+  },
+  open: ({ root, id, home }) => open(root, { id, home }),
+  stop: ({ root }) => projects.stop(root),
+  async install({ root }) {
+    await projects.install(root)
+    if (projects.map.get(root)?.status === 'running' && settings.active === root) return open(root)
+  },
+  cancel() {
+    choice = null
+    notice = null
+    update()
+  },
+  menu: ({ root }) => {
+    const project = projects.map.get(root)
+    if (project) projectMenu(project, calls).popup({ window })
+  },
+  reveal: ({ root }) => shell.openPath(root),
+  outside: ({ root }) => projects.map.get(root)?.url && shell.openExternal(projects.map.get(root).url),
+  async remove({ root }) {
+    await projects.remove(root)
+    if (settings.active === root) settings.active = null
+    saveSettings()
+    update()
+  },
+  sidebar() {
+    settings.sidebar = !settings.sidebar
+    saveSettings()
+    update()
+  },
+  theme() {
+    settings.light = !settings.light
+    nativeTheme.themeSource = settings.light ? 'light' : 'dark'
+    for (const view of views.values()) view.webContents.executeJavaScript(`document.documentElement.classList.toggle('light', ${settings.light})`)
+    saveSettings()
+    update()
+  },
+  node: () => shell.openExternal('https://nodejs.org/'),
+  async claude() {
+    if (claude && !claude.installed) return shell.openExternal('https://code.claude.com/docs/en/setup')
+    if (claude?.busy) return
+    const env = await environment
+    claude = { ...claude, busy: true }
+    update()
+    // Opens the sign-in page in the browser and ends when that is done.
+    const child = spawn(find('claude', env), ['auth', 'login'], { env, stdio: ['ignore', 'ignore', 'ignore'] })
+    app.once('will-quit', () => child.kill())
+    child.on('error', checkClaude)
+    child.on('exit', checkClaude)
+  },
+}
+
+/** What the menu needs of the open project. */
+const menuActions = {
+  ...calls,
+  newSession: () => (settings.active ? open(settings.active, { home: true }) : calls.pick()),
+  reload: () => (views.get(settings.active)?.webContents ?? window.webContents).reload(),
+  devTools: () => (views.get(settings.active)?.webContents ?? window.webContents).toggleDevTools(),
+}
+
+function createWindow() {
+  window = new BrowserWindow({
+    ...settings.bounds,
+    minWidth: 960,
+    minHeight: 600,
+    title: 'Tasweer',
+    backgroundColor: settings.light ? '#ececee' : '#0a0b0d',
+    titleBarStyle: MAC ? 'hidden' : 'default',
+    trafficLightPosition: { x: 16, y: 15 },
+    webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true },
+  })
+  const page = new URL(PAGE)
+  if (settings.light) page.searchParams.set('theme', 'light')
+  window.loadURL(page.href)
+  // The window's own page never leaves: a folder dropped beside the target would replace it.
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.on('resize', layout)
+  window.on('focus', () => {
+    projects.refresh()
+    if (!claude?.busy) checkClaude()
+  })
+  window.on('close', (event) => {
+    settings.bounds = window.getNormalBounds()
+    saveSettings()
+    if (quitting) return
+    event.preventDefault()
+    // As usual on a Mac, a closed window waits in the Dock.
+    if (MAC) window.hide()
+    else app.quit()
+  })
+}
+
+const only = (handler) => (event, ...args) => {
+  // Pages of the sites never get here: they have no preload. This is a second lock.
+  if (event.sender !== window.webContents) throw new Error('Forbidden')
+  return handler(...args)
+}
+ipcMain.handle('state', only(state))
+ipcMain.handle('call', only((name, body = {}) => (Object.hasOwn(calls, name) ? Promise.resolve(calls[name](body)).then(() => null) : null)))
+
+let dropped = null
+app.on('open-file', (event, folder) => {
+  event.preventDefault()
+  if (window) calls.add({ folder })
+  else dropped = folder
+})
+const show = () => {
+  if (window.isMinimized()) window.restore()
+  window.show()
+}
+app.on('second-instance', show)
+app.on('activate', () => window && show())
+app.on('before-quit', (event) => {
+  if (quitting) return
+  quitting = true
+  event.preventDefault()
+  projects.stopAll().finally(() => app.quit())
+})
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.quit())
+
+// Electron gets ready only after this module has been read to the end, so it cannot be awaited here.
+app.whenReady().then(() => {
+  nativeTheme.themeSource = settings.light ? 'light' : 'dark'
+  protocol.handle('tasweer', ({ url }) => {
+    const file = path.join(UI, path.normalize(decodeURIComponent(new URL(url).pathname)))
+    return file.startsWith(UI + path.sep) ? net.fetch(pathToFileURL(file).href) : new Response(null, { status: 404 })
+  })
+  buildMenu(menuActions)
+  createWindow()
+  setInterval(() => window.isVisible() && projects.refresh(), 1500)
+  checkClaude()
+  if (dropped) calls.add({ folder: dropped })
+  else if (settings.active) open(settings.active)
+})

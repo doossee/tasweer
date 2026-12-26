@@ -1,0 +1,45 @@
+name: Release
+
+# A tag such as v1.1.0 builds the Mac app, starts it on a real Mac and publishes both archives.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    # Minutes on a Mac cost more, so everything happens in one job.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The tag names the version of the app
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./packages/desktop/package.json').version")"
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run package -w @tasweer/desktop
+      - name: Check the signatures
+        run: |
+          for app in packages/desktop/out/*/Tasweer.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+          done
+      - name: Start the app and open a project in it
+        run: npm run smoke -w @tasweer/desktop
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke
+          path: packages/desktop/out/smoke
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" packages/desktop/out/*.zip --title "Tasweer ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"

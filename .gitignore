@@ -1,0 +1,7 @@
+node_modules
+.tasweer
+packages/tasweer/dist
+dist
+.DS_Store
+*.log
+packages/desktop/out

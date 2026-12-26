@@ -1,0 +1,190 @@
+export type Slot = { target: string; classes: string }
+
+/** While the editor edits itself, it shows the demo site behind a proxy (scripts/self.js). */
+const API = import.meta.env.DEV ? '/demo/__tasweer/' : new URL('./', location.href).pathname
+/** Where the site being edited starts. */
+export const SITE = API.replace('__tasweer/', '')
+export const STAGE = `${API}stage`
+
+export type Session = {
+  id: string
+  name: string
+  branch: string
+  updated: string
+  edits: number
+  tasks: number
+  commit: string | null
+  status: 'draft' | 'saved' | 'applied' | 'empty'
+}
+
+export type ProjectInfo = { name: string; root: string; url: string | null }
+export type OtherProject = { name: string; root: string; url: string; running: boolean }
+
+export type ElementInfo = {
+  id: string
+  tag: string
+  file: string
+  line: number
+  owner: string | null
+  parent: string | null
+  /** Blocks with the same list stand side by side; `unit` is the place in it. */
+  list: string | null
+  unit: number
+  /** False when an expression such as a loop or a condition puts it on the page. */
+  direct: boolean
+  /** Blocks can only change places where the same data is in reach. */
+  scope: string | null
+  listScope: string | null
+  loop: boolean
+  props: Record<string, string | number | boolean>
+  /** Props whose value is computed in code. */
+  dynamic: string[]
+  /** Keys of the phrases it takes from translation files. */
+  phrases: string[]
+  className: Slot | null
+  hasClassName: boolean
+  texts: { index: number; value: string }[]
+  hasElements: boolean
+  dynamicText: boolean
+  component: string | null
+}
+
+export type Cva = {
+  id: string
+  base: Slot | null
+  groups: Record<string, Record<string, Slot | null>>
+  defaults: Record<string, string>
+  /** Read from the props type: the variants are known, their styles are not. */
+  typed?: boolean
+  /** Props without a default: the value is always written out. */
+  required?: string[]
+}
+
+export type ComponentInfo = {
+  key: string
+  name: string
+  file: string
+  line: number
+  system: boolean
+  exported: boolean
+  kind: 'system' | 'reused' | 'single'
+  usages: string[]
+  cva: Cva | null
+  slot: Slot | null
+  empty: boolean
+}
+
+/** Something the insert menu offers: a component alone or a family that works together. */
+export type Insertable = { key: string; name: string; system: boolean; uses: number }
+
+/** A text from the translation files, by language. */
+export type Phrase = { space: string; path: string[]; key: string; values: Record<string, string> }
+
+export type FilePatch = { file: string; patch: string }
+
+export type Task = {
+  id: string
+  element: string
+  file: string
+  line: number
+  label: string
+  text: string
+  /** Later remarks to the same task. */
+  more: string[]
+  status: 'waiting' | 'running' | 'review' | 'answered' | 'done' | 'failed'
+  /** What Claude is doing right now. */
+  step: string
+  answer: string
+  files: FilePatch[]
+}
+
+export type DataSource = { name?: string; url: string; paths?: string[] }
+
+export type Changes = Record<string, string | null>
+
+/** Where a block goes. The id may stand for a block that code produces: then it is next to all of them. */
+export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
+
+/** `name` is what the block is called in the list of changes, where it may be gone from the page. */
+export type EditInput =
+  | { type: 'text'; id: string; index: number; value: string }
+  | { type: 'prop'; id: string; name: string; value: string | number | boolean | null }
+  | { type: 'move'; id: string; place: Place; name: string }
+  | { type: 'remove' | 'duplicate'; id: string; name: string; to?: string }
+  | { type: 'locale'; space: string; path: string[]; locale: string; value: string }
+  | { type: 'wrap'; id: string; direction: 'row' | 'column'; name: string }
+  | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
+  | { type: 'class'; target: string; changes: Changes }
+  | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
+  | { type: 'variant'; cva: string; group: string; name: string; classes: string }
+
+/** Edits the server makes itself: a block that came from another file, and code written by Claude. */
+type ServerEdit =
+  | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
+  | { type: 'patch'; name: string; created?: boolean }
+
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean }
+
+export type Model = {
+  elements: Record<string, ElementInfo>
+  components: Record<string, ComponentInfo>
+  insertable: Insertable[]
+  tasks: Task[]
+  data: { url: string | null; writes: boolean; sources: DataSource[] }
+  project: ProjectInfo
+  session: string | null
+  sessions: Session[]
+  /** Colours written past the tokens. */
+  strays: { id: string; classes: string[] }[]
+  custom: { id: string; component: string }[]
+  broken: { file: string; message: string }[]
+  colors: string[]
+  /** The CSS behind each colour token. */
+  colorValues: Record<string, string>
+  /** What the last edit put on the page. */
+  select?: string | null
+  edits: Edit[]
+  showOriginal: boolean
+  canUndo: boolean
+  canRedo: boolean
+  git: { repo: boolean; branch: string | null }
+  /** Files written since the last commit. */
+  written: string[]
+  applied?: string[]
+  commit?: string
+  /** Set when the commit went to the session branch. */
+  branch?: string
+  commitError?: string
+}
+
+export type CommitTarget = 'session' | 'current'
+
+export type Diff = { files: FilePatch[]; dirty: string[] }
+
+async function call<T>(name: string, body?: object): Promise<T> {
+  const init = body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+  const res = await fetch(API + name, init)
+  const data = await res.json().catch(() => ({ error: `Сервер ответил ${res.status}` }))
+  if (!res.ok || data.error) throw new Error(data.error)
+  return data
+}
+
+export const getModel = () => call<Model>('model')
+export const getDiff = () => call<Diff>('diff')
+export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
+export const findPhrases = (query: { keys: string[]; texts: string[] }) => call<{ locales: string[]; phrases: Phrase[] }>('phrases', query)
+export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
+export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })
+export const post = (name: string, body: object = {}) => call<Model>(name, body)
+export const watch = (onChange: () => void, onInterface: () => void, onBlocked: (request: { method: string; path: string }) => void) => {
+  const events = new EventSource(`${API}events`)
+  events.onmessage = onChange
+  events.addEventListener('interface', onInterface)
+  events.addEventListener('blocked', (e) => onBlocked(JSON.parse(e.data)))
+  return () => events.close()
+}
+
+/** Opens the line in the developer's own editor (built into Vite). */
+export const openInEditor = (file: string, line: number) =>
+  void fetch(`${SITE}__open-in-editor?file=${encodeURIComponent(`${file}:${line}`)}`)

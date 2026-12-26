@@ -1,0 +1,176 @@
+// Maps what is on screen to source ids by walking React's own tree inside a frame.
+import type { ElementInfo, Model, Place } from './api'
+
+export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[] }
+export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode> }
+export type Rect = { left: number; top: number; right: number; bottom: number }
+
+type Fiber = {
+  tag: number
+  memoizedProps: Record<string, unknown> | null
+  stateNode: unknown
+  child: Fiber | null
+  sibling: Fiber | null
+}
+
+const HOST_TAGS = new Set([5, 26, 27])
+
+export function readTree(doc: Document): Tree {
+  const tree: Tree = { roots: [], all: [], byDom: new Map() }
+
+  const walk = (first: Fiber | null, parent: TreeNode | null, pending: TreeNode[]) => {
+    for (let fiber = first; fiber; fiber = fiber.sibling) {
+      let node = parent
+      let waiting = pending
+      const id = fiber.memoizedProps?.['data-tsv']
+      // A component hands its id down to its own root element: that is still the same node.
+      if (typeof id === 'string' && parent?.id !== id) {
+        node = { id, parent, children: [], doms: [] }
+        ;(parent ? parent.children : tree.roots).push(node)
+        tree.all.push(node)
+        waiting = [...pending, node]
+      }
+      if (HOST_TAGS.has(fiber.tag)) {
+        const dom = fiber.stateNode as Element
+        for (const n of waiting) n.doms.push(dom)
+        if (node) tree.byDom.set(dom, node)
+        waiting = []
+      }
+      walk(fiber.child, node, waiting)
+    }
+  }
+
+  for (const el of doc.querySelectorAll('body, body > *')) {
+    const key = Object.keys(el).find((k) => k.startsWith('__reactContainer$'))
+    if (!key) continue
+    const container = (el as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]
+    walk(container.stateNode.current.child, null, [])
+  }
+  return tree
+}
+
+export const chainOf = (node: TreeNode | null) => {
+  const chain: TreeNode[] = []
+  for (let n = node; n; n = n.parent) chain.push(n)
+  return chain
+}
+
+export function rectOf(nodes: TreeNode[]): Rect | null {
+  const rects = nodes.flatMap((n) => n.doms).map((d) => d.getBoundingClientRect()).filter((r) => r.width || r.height)
+  if (!rects.length) return null
+  return {
+    left: Math.min(...rects.map((r) => r.left)),
+    top: Math.min(...rects.map((r) => r.top)),
+    right: Math.max(...rects.map((r) => r.right)),
+    bottom: Math.max(...rects.map((r) => r.bottom)),
+  }
+}
+
+/**
+ * The Figma rule. On a page you reach what the page itself lays out; the insides of a reused
+ * component are closed until that component is entered.
+ */
+export function isOpen(model: Model, owner: string | null, entered: string | null): boolean {
+  if (owner === entered) return true
+  if (!owner) return false
+  const c = model.components[owner]
+  if (!c || c.kind !== 'single') return false
+  if (!c.usages.length) return entered === null
+  return isOpen(model, model.elements[c.usages[0]]?.owner ?? null, entered)
+}
+
+/** What a click on this node selects. */
+export function reachable(model: Model, node: TreeNode | null, entered: string | null): TreeNode | null {
+  for (let n = node; n; n = n.parent) {
+    const el = model.elements[n.id]
+    if (!el || !isOpen(model, el.owner, entered)) continue
+    // <Button asChild><a/></Button> is one thing on screen: take the button.
+    const wrapper = el.parent && model.elements[el.parent]
+    if (wrapper && wrapper.props.asChild && n.parent?.id === wrapper.id) continue
+    return n
+  }
+  return null
+}
+
+/** The block that holds this one on screen, whatever components are in between. */
+const holderOf = (model: Model, node: TreeNode) => {
+  const { parent } = model.elements[node.id]
+  return parent ? (chainOf(node).find((p) => p.id === parent) ?? null) : node.parent
+}
+
+type Sibling = { id: string; unit: number; rect: Rect }
+
+/** What a list shows, in one rendered copy of its holder. */
+function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | null): Sibling[] {
+  const units = new Map<number, TreeNode[]>()
+  for (const n of tree.all) {
+    const info = model.elements[n.id]
+    if (info?.list === list && holderOf(model, n) === holder) units.set(info.unit, [...(units.get(info.unit) ?? []), n])
+  }
+  return [...units].flatMap(([unit, nodes]) => {
+    const rect = rectOf(nodes)
+    return rect ? [{ id: nodes[0].id, unit, rect }] : []
+  })
+}
+
+/** Neighbours in the code, in order. */
+export const neighbours = (model: Model, el: ElementInfo) =>
+  Object.values(model.elements)
+    .filter((e) => el.list && e.list === el.list)
+    .sort((a, b) => a.unit - b.unit)
+
+export const canMove = (el: ElementInfo) => Boolean(el.direct && el.list)
+
+const HOLDERS = new Set(['div', 'section', 'main', 'header', 'footer', 'nav', 'aside', 'article', 'form', 'ul', 'ol', 'li', 'fieldset'])
+/** Boxes made to hold other blocks. Texts, buttons and the like are not. */
+export const canHold = (el: ElementInfo) => (el.component ? el.hasElements : HOLDERS.has(el.tag) && !el.texts.length)
+
+/** Texts this node itself puts on screen, without those of the blocks in it. */
+export function shownBy(tree: Tree, node: TreeNode): string[] {
+  const own = (dom: Node | null): TreeNode | undefined => (dom ? (tree.byDom.get(dom as Element) ?? own(dom.parentNode)) : undefined)
+  const found = node.doms.flatMap((dom) => {
+    const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
+    const texts: string[] = []
+    while (walker.nextNode()) if (own(walker.currentNode.parentNode) === node) texts.push(walker.currentNode.nodeValue ?? '')
+    return [...texts, texts.join(''), ...['placeholder', 'title', 'alt', 'aria-label'].map((a) => dom.getAttribute(a) ?? '')]
+  })
+  return [...new Set(found.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 20)
+}
+
+export type Drop = { place: Place | null; line: Rect; into: boolean }
+
+const EDGE = 10
+const near = (r: Rect, x: number, y: number) =>
+  Math.min(x - r.left, r.right - x) < Math.min(EDGE, (r.right - r.left) / 5) || Math.min(y - r.top, r.bottom - y) < Math.min(EDGE, (r.bottom - r.top) / 5)
+
+/** Where a dragged block would land: the box under the pointer and the closest gap in it. */
+export function findDrop(model: Model, tree: Tree, entered: string | null, node: TreeNode, over: TreeNode | null, x: number, y: number): Drop | null {
+  const el = model.elements[node.id]
+  const own = chainOf(over).find((n) => n.id === node.id)
+  const start = own ? own.parent : over
+  const boxes = chainOf(start).filter((n) => {
+    const e = model.elements[n.id]
+    return e && isOpen(model, e.owner, entered) && canHold(e)
+  })
+  const holder = boxes.find((n, i) => {
+    const rect = rectOf([n])
+    return i === boxes.length - 1 || (rect && !near(rect, x, y))
+  })
+  const list = holder ? Object.values(model.elements).find((e) => e.parent === holder.id && e.list)?.list : el.list
+  const blocks = list ? blocksOf(model, tree, list, holder ?? holderOf(model, node)) : []
+  if (!blocks.length) {
+    const rect = holder && rectOf([holder])
+    return rect ? { place: { into: holder.id }, line: rect, into: true } : null
+  }
+
+  const gap = (r: Rect) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
+  const target = [...blocks].sort((a, b) => gap(a.rect) - gap(b.rect))[0]
+  const r = target.rect
+  const inRow = blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
+  const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
+  const line = inRow
+    ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
+    : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
+  const same = list === el.list && target.unit === el.unit
+  return { line, into: false, place: same ? null : after ? { after: target.id } : { before: target.id } }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "tasweer-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "prepare": "npm run build:editor",
+    "start": "npm run dev",
+    "dev": "npm run dev -w demo",
+    "open": "node packages/tasweer/bin/tasweer.js",
+    "dev:self": "node scripts/self.js",
+    "desktop": "npm run build:editor && npm start -w @tasweer/desktop",
+    "app": "npm run build:editor && npm run package -w @tasweer/desktop",
+    "build:editor": "npm run build -w @tasweer/editor",
+    "build": "npm run build -w demo",
+    "typecheck": "tsc -p packages/editor && tsc -p apps/demo",
+    "test": "node --test packages/tasweer/test/*.test.js"
+  }
+}

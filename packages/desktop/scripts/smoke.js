@@ -1,0 +1,69 @@
+// Starts the packed app the way a person would and goes through the first minute with it:
+// a project is opened, a session begun, a heading changed, the app quit.
+import { execSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { _electron } from 'playwright-core'
+
+const desktop = path.join(import.meta.dirname, '..')
+const demo = path.join(desktop, '../../apps/demo')
+const shots = path.join(desktop, 'out/smoke')
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-smoke-'))
+fs.mkdirSync(shots, { recursive: true })
+
+// The app itself on a Mac; elsewhere the same files run by the Electron from node_modules.
+const launch =
+  process.platform === 'darwin'
+    ? { executablePath: path.join(desktop, `out/Tasweer-darwin-${process.arch}/Tasweer.app/Contents/MacOS/Tasweer`), args: [] }
+    : { args: ['--no-sandbox', path.join(desktop, 'out/app')] }
+// Finder gives an app next to nothing, so neither does this.
+const env = { HOME: os.homedir(), USER: os.userInfo().username, SHELL: process.env.SHELL ?? '/bin/bash', PATH: '/usr/bin:/bin', TMPDIR: os.tmpdir(), TASWEER_HOME: home, TASWEER_USER_DATA: path.join(home, 'app') }
+if (process.env.DISPLAY) Object.assign(env, { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY ?? '' })
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+async function until(what, check, time = 60_000) {
+  const end = Date.now() + time
+  while (Date.now() < end) {
+    const found = await Promise.resolve().then(check).catch(() => null)
+    if (found) return console.log(`ok  ${what}`), found
+    await wait(250)
+  }
+  throw new Error(`Не дождались: ${what}`)
+}
+const servers = () => execSync('ps ax -o command').toString().split('\n').filter((l) => /^\S*(node|Tasweer|electron)\S* .*bin\/tasweer\.js/.test(l))
+
+const app = await _electron.launch({ ...launch, env, timeout: 60_000 })
+let failed = null
+const window = await app.firstWindow()
+try {
+  await until('окно открылось', () => window.getByRole('heading', { name: 'Что меняем?' }).isVisible())
+  await window.screenshot({ path: path.join(shots, 'window.png') })
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, demo)
+  await window.getByRole('button', { name: 'Открыть проект' }).last().click()
+  const editor = await until('проект запустился', () => app.windows().find((p) => new URL(p.url()).pathname.endsWith('/__tasweer/')))
+  await until('редактор открылся', () => editor.getByLabel('Название новой сессии').isVisible())
+  await editor.getByLabel('Название новой сессии').fill('Проба')
+  await editor.getByRole('button', { name: 'Начать' }).click()
+  const heading = editor.frameLocator('iframe[data-device="1280"]').first().locator('h1')
+  await until('сайт виден в редакторе', () => heading.isVisible())
+  await until('сессия видна слева', () => window.locator('[data-session]').isVisible())
+  await editor.locator('[data-slot=row-button]').filter({ hasText: 'Свежий кофе' }).first().click()
+  const field = editor.getByLabel('Текст', { exact: true }).first()
+  await field.fill('Проверка на Mac')
+  await field.press('Enter')
+  await until('правка видна на сайте', async () => (await heading.innerText()) === 'Проверка на Mac')
+  await editor.screenshot({ path: path.join(shots, 'editor.png') })
+  console.log(`    серверы: ${servers().join(' | ')}`)
+} catch (error) {
+  failed = error
+  await window.screenshot({ path: path.join(shots, 'failed.png') }).catch(() => {})
+  console.error(await window.locator('main').innerText().catch(() => ''))
+}
+await app.evaluate(({ app }) => app.quit()).catch(() => {})
+await until('серверы остановлены', () => servers().length === 0, 10_000).catch((error) => (failed ??= error))
+fs.rmSync(path.join(demo, '.tasweer'), { recursive: true, force: true })
+if (failed) console.error(failed)
+process.exit(failed ? 1 : 0)

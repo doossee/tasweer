@@ -1,0 +1,6 @@
+{
+  "urls": [
+    { "url": "http://localhost:5273", "mode": "code" },
+    { "url": "http://localhost:5274", "mode": "code" }
+  ]
+}

@@ -1,0 +1,150 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant light (&:is(.light *));
+
+/* Dark graphite is the default: the site being edited should be the brightest thing on screen. */
+:root {
+  color-scheme: dark;
+  --background: #0a0b0d;
+  --foreground: #f2f2f4;
+  --card: #131416;
+  --card-foreground: #f2f2f4;
+  --popover: #1b1c1f;
+  --popover-foreground: #f2f2f4;
+  --primary: #f2f2f4;
+  --primary-foreground: #0a0b0d;
+  --secondary: #26272c;
+  --secondary-foreground: #f2f2f4;
+  --muted: #1b1c1f;
+  --muted-foreground: #92949c;
+  --subtle: #b9bbc2;
+  --accent: #222328;
+  --accent-foreground: #f2f2f4;
+  --input: #0c0d0f;
+  --border: rgb(255 255 255 / 0.08);
+  --ring: #8a74ee;
+  --destructive: #ea8b99;
+  --success: #74c4a0;
+  --component: #ab9cf6;
+  --component-muted: #241f3d;
+  --custom: #e6ad62;
+  --custom-muted: #2f2414;
+  --added: #14291f;
+  --removed: #321a1f;
+}
+
+.light {
+  color-scheme: light;
+  --background: #ececee;
+  --foreground: #17181b;
+  --card: #ffffff;
+  --card-foreground: #17181b;
+  --popover: #ffffff;
+  --popover-foreground: #17181b;
+  --primary: #17181b;
+  --primary-foreground: #ffffff;
+  --secondary: #e6e6e9;
+  --secondary-foreground: #17181b;
+  --muted: #f3f3f5;
+  --muted-foreground: #63656d;
+  --subtle: #45474e;
+  --accent: #efeff1;
+  --accent-foreground: #17181b;
+  --input: #f5f5f6;
+  --border: rgb(0 0 0 / 0.1);
+  --ring: #6d4fe0;
+  --destructive: #b3364a;
+  --success: #1c7550;
+  --component: #6344d6;
+  --component-muted: #efeafe;
+  --custom: #96560d;
+  --custom-muted: #fdf1dd;
+  --added: #ddf4e7;
+  --removed: #fbe3e6;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
+  --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 0.5);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-component: var(--component);
+  --color-component-muted: var(--component-muted);
+  --color-custom: var(--custom);
+  --color-custom-muted: var(--custom-muted);
+  --color-added: var(--added);
+  --color-removed: var(--removed);
+}
+
+/* Marks drawn over the site. They do not follow the theme: the site decides what is behind them. */
+@theme {
+  --color-mark: #2f7cf6;
+  --color-mark-component: #8a5cf6;
+  --color-mark-custom: #f59e0b;
+  --color-mark-foreground: #ffffff;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+    scrollbar-width: thin;
+    scrollbar-color: var(--secondary) transparent;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  /* Showing an element in a frame must never scroll the editor around it. */
+  html {
+    overflow: hidden;
+  }
+  body {
+    overflow: clip;
+    @apply bg-background font-sans text-sm text-foreground antialiased;
+  }
+  button {
+    cursor: pointer;
+  }
+  svg.lucide {
+    stroke-width: 1.6;
+  }
+}
+
+/* The Mac app has no title bar of its own: the window is dragged by its top strip. */
+@utility app-drag {
+  -webkit-app-region: drag;
+}
+@utility app-no-drag {
+  -webkit-app-region: no-drag;
+}

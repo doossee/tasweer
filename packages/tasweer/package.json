@@ -1,0 +1,26 @@
+{
+  "name": "tasweer",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/plugin.js",
+    "./classes": "./src/classes.js",
+    "./apps": "./src/apps.js",
+    "./legacy": "./src/legacy.js",
+    "./registry": "./src/registry.js",
+    "./sessions": "./src/sessions.js",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@babel/parser": "7.29.21",
+    "diff": "8.0.4",
+    "magic-string": "1.5.3"
+  },
+  "peerDependencies": {
+    "vite": ">=5"
+  },
+  "bin": {
+    "tasweer": "./bin/tasweer.js"
+  }
+}

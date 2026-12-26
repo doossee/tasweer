@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { adoptProject } from '../src/legacy.js'
+import { forward } from '../src/remote.js'
+import { Sessions } from '../src/sessions.js'
+import { Tasks, plainTask } from '../src/tasks.js'
+
+const listen = (handler) =>
+  new Promise((resolve) => {
+    const server = http.createServer(handler)
+    server.listen(0, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}` }))
+  })
+
+test('данные другого сервера открыты для чтения, а запись закрыта', async () => {
+  const seen = []
+  const blocked = []
+  const remote = await listen((req, res) => {
+    seen.push(`${req.method} ${req.url}`)
+    res.setHeader('set-cookie', 'sid=1; Domain=example.com; Secure; SameSite=None')
+    res.end('ok')
+  })
+  let writes = false
+  const local = await listen(async (req, res) => {
+    const done = await forward(req, res, req.url, { url: remote.url }, { writes, onBlocked: (r) => blocked.push(`${r.method} ${r.path}`) })
+    if (!done) res.end('local')
+  })
+  const ask = (route, method = 'GET', body) => fetch(local.url + route, { method, body })
+  try {
+    const read = await ask('/api/items?page=2')
+    assert.equal(await read.text(), 'ok')
+    assert.equal(read.headers.get('set-cookie'), 'sid=1; SameSite=Lax')
+    assert.equal(await (await ask('/src/main.tsx')).text(), 'local')
+    assert.equal(await (await ask('/apix')).text(), 'local')
+    assert.equal((await ask('/api/items/1', 'DELETE')).status, 403)
+    assert.equal((await ask('/api/user/token', 'POST', '{}')).status, 403)
+    assert.equal((await ask('/api/graphql', 'POST', '{"query":"mutation { drop }"}')).status, 403)
+    assert.equal((await ask('/api/graphql', 'POST', '{"query":"{ items { id } }"}')).status, 200)
+    assert.equal((await ask('/api/auth/login', 'POST', '{}')).status, 200)
+    assert.deepEqual(blocked, ['DELETE /api/items/1', 'POST /api/user/token', 'POST /api/graphql'])
+    assert.deepEqual(seen, ['GET /api/items?page=2', 'POST /api/graphql', 'POST /api/auth/login'])
+    writes = true
+    assert.equal((await ask('/api/items/1', 'DELETE')).status, 200)
+  } finally {
+    for (const { server } of [remote, local]) {
+      server.closeAllConnections()
+      server.close()
+    }
+  }
+})
+
+/** Runs one task with a stand-in for Claude Code that does what the script says. */
+async function runTask(script) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-test-'))
+  const file = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+  file('src/Page.tsx', 'export const Page = () => <h1>На диске</h1>\n')
+  file('.env', 'SECRET=1')
+  const bin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-bin-')), 'claude')
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nimport('node:fs').then(({ default: fs }) => {\n  const result = (r) => console.log(JSON.stringify({ type: 'result', ...r }))\n${script}\n})\n`, { mode: 0o755 })
+  const before = process.env.TASWEER_CLAUDE
+  process.env.TASWEER_CLAUDE = bin
+  try {
+    return await new Promise((resolve) => {
+      const drafted = [{ file: 'src/Page.tsx', code: 'export const Page = () => <h1>Черновик</h1>\n' }]
+      const host = { root, uiDir: () => 'src/ui', drafted: () => drafted, changed: () => ['review', 'answered', 'failed'].includes(task.status) && resolve({ task, root, disk: fs.readFileSync(path.join(root, 'src/Page.tsx'), 'utf8') }) }
+      const tasks = new Tasks(host)
+      const task = tasks.create({ file: 'src/Page.tsx', line: 1, label: 'Заголовок', code: '<h1>', text: 'Измени' })
+      tasks.start(task)
+    })
+  } finally {
+    if (before === undefined) delete process.env.TASWEER_CLAUDE
+    else process.env.TASWEER_CLAUDE = before
+  }
+}
+
+test('Claude правит копию с черновиками, а файлы проекта не меняются', async () => {
+  const { task, disk } = await runTask(`
+    if (fs.existsSync('.env')) return result({ is_error: true, result: 'секреты попали в копию' })
+    fs.writeFileSync('src/Page.tsx', fs.readFileSync('src/Page.tsx', 'utf8').replace('Черновик', 'Готово'))
+    fs.writeFileSync('src/New.tsx', 'export const New = 1\\n')
+    result({ is_error: false, result: 'Сделано' })`)
+  assert.equal(task.status, 'review', task.answer)
+  assert.equal(task.answer, 'Сделано')
+  assert.match(disk, /На диске/)
+  const { files } = plainTask(task)
+  assert.deepEqual(files.map((f) => f.file).sort(), ['src/New.tsx', 'src/Page.tsx'])
+  assert.match(files.find((f) => f.file === 'src/Page.tsx').patch, /-.*Черновик[^]*\+.*Готово/)
+})
+
+test('ошибка Claude видна в задаче, ответ без изменений тоже', async () => {
+  const failed = await runTask(`result({ is_error: true, result: 'Нужно войти' })`)
+  assert.equal(failed.task.status, 'failed')
+  assert.equal(failed.task.answer, 'Нужно войти')
+  const answered = await runTask(`result({ is_error: false, result: 'Так нельзя' })`)
+  assert.equal(answered.task.status, 'answered')
+})
+
+test('черновики и настройки под старым именем находятся', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-old-'))
+  fs.mkdirSync(path.join(root, '.tasveer'))
+  const session = { id: 'shapka', name: 'Шапка', branch: 'tasveer/shapka', edits: [{ uid: '1', type: 'text' }] }
+  fs.writeFileSync(path.join(root, '.tasveer/sessions.json'), JSON.stringify({ current: 'shapka', list: [session] }))
+  fs.writeFileSync(path.join(root, 'tasveer.json'), '{"ui":"src/ui"}')
+  adoptProject(root)
+  const { current } = new Sessions(root)
+  assert.equal(current.branch, 'tasveer/shapka')
+  assert.equal(current.edits.length, 1)
+  assert.equal(fs.readFileSync(path.join(root, 'tasweer.json'), 'utf8'), '{"ui":"src/ui"}')
+  // What is already there is never replaced.
+  fs.writeFileSync(path.join(root, 'tasveer.json'), '{}')
+  adoptProject(root)
+  assert.equal(fs.readFileSync(path.join(root, 'tasweer.json'), 'utf8'), '{"ui":"src/ui"}')
+})
