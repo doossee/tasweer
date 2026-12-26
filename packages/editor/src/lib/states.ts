@@ -1,0 +1,23 @@
+/** The page's code reads this key before the site starts, see packages/tasweer/src/states.js. */
+const KEY = "tasweer-state"
+
+export type PageState = "usual" | "empty" | "error" | "loading"
+
+export const STATES: Record<PageState, { label: string; note: string }> = {
+  usual: { label: "Как есть", note: "Данные приходят как обычно" },
+  empty: { label: "Пусто", note: "Списки приходят без записей" },
+  error: { label: "Ошибка", note: "Сервер отвечает ошибкой" },
+  loading: { label: "Загрузка", note: "Ответ не приходит" },
+}
+export const ORDER = Object.keys(STATES) as PageState[]
+
+export function keepState(state: PageState) {
+  if (state === "usual") sessionStorage.removeItem(KEY)
+  else sessionStorage.setItem(KEY, state)
+}
+
+/** How many requests of the page were answered this way. Null while the page is still in another state. */
+export function caught(doc: Document | undefined, state: PageState): number | null {
+  const seen = (doc?.defaultView as (Window & { tasweerState?: { state: PageState; caught: number } }) | null | undefined)?.tasweerState
+  return seen?.state === state ? seen.caught : null
+}

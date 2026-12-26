@@ -60,7 +60,7 @@ function TaskForm({ label, placeholder, button, focus, onSubmit }: { label: stri
 }
 
 /** A comment on the selected element that Claude Code turns into code. */
-export function NewTask({ id, name, usages, focus, send }: { id: string; name: string; usages: number; focus: number; send: Send }) {
+export function NewTask({ id, name, usages, focus, send, onSent }: { id: string; name: string; usages: number; focus: number; send: Send; onSent?(): void }) {
   return (
     <PanelSection data-section="task">
       <PanelTitle>Задача для Claude</PanelTitle>
@@ -69,7 +69,11 @@ export function NewTask({ id, name, usages, focus, send }: { id: string; name: s
         placeholder="Что изменить в этом элементе?"
         button="Поручить"
         focus={focus}
-        onSubmit={async (text) => Boolean(await send("task-new", { id, text, label: name }))}
+        onSubmit={async (text) => {
+          const sent = Boolean(await send("task-new", { id, text, label: name }))
+          if (sent) onSent?.()
+          return sent
+        }}
       />
       <PanelNote>
         Claude Code работает с копией проекта. Сначала вы увидите изменения, потом решите.

@@ -21,6 +21,8 @@ export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
   open(key: string, look?: Record<string, string>): void
   resolveColor(token: string): string
+  /** Put the design system's component in place of hand-written markup. */
+  swap(id: string, match: Match | null): void
 }
 
 function SourceLink({ file, line }: { file: string; line: number }) {
@@ -130,10 +132,7 @@ export function ElementInspector({ model, id, match, shown, asking, actions, sen
           )}
           <Button
             variant="custom"
-            onClick={() => {
-              const props = Object.fromEntries(Object.entries(match?.props ?? {}).map(([k, v]) => [k, v === target.cva?.defaults[k] && !target.cva?.required?.includes(k) ? null : v]))
-              stage({ type: "replace", id, componentKey: target.key, props })
-            }}
+            onClick={() => actions.swap(id, match)}
           >
             <Replace />
             Заменить на {target.name}

@@ -6,7 +6,7 @@ import { Field } from "@/components/Field"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot } from "@/lib/api"
-import { ADDABLE, conditionLabel, PROPERTIES, splitKey } from "@/lib/properties"
+import { ADDABLE, conditionLabel, PROPERTIES, splitKey, type Property } from "@/lib/properties"
 
 const REMOVE = "—"
 const ALWAYS = "всегда"
@@ -18,6 +18,52 @@ type Props = {
   /** Limit the list, e.g. to placement for instances of a component. */
   only?: string[]
   onChange(changes: Changes): void
+}
+
+type ControlProps = {
+  def: Property
+  /** The class as it is, without its condition. Empty when there is none. */
+  util: string
+  /** When it applies, for controls without a label of their own. */
+  note?: string
+  colors: string[]
+  resolveColor(token: string): string
+  look?: "field" | "bare"
+  onChange(util: string | null): void
+}
+
+/** Picks one step of the design system for one property. */
+export function ClassControl({ def, util, note, colors, resolveColor, look = "field", onChange }: ControlProps) {
+  const title = look === "bare" ? def.label + (note && ` ${note}`) : undefined
+  if (def.color)
+    return <ColorField label={def.label} title={title} look={look} value={util.replace(/^[a-z]+-/, "")} colors={colors} resolveColor={resolveColor} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+  if (def.icons)
+    return (
+      <Segmented aria-label={def.label} value={util} onValueChange={onChange}>
+        {Object.entries(def.icons).map(([value, [Icon, name]]) => (
+          <SegmentedItem key={value} value={value} aria-label={name} title={name} className={look === "bare" ? "h-6 px-1.5" : "px-0"}>
+            <Icon />
+          </SegmentedItem>
+        ))}
+      </Segmented>
+    )
+  const options = def.options!
+  return (
+    <Select value={util} onValueChange={(v) => onChange(v === REMOVE ? null : v)}>
+      <SelectTrigger look={look} title={title} aria-label={def.label}>
+        {look === "bare" ? def.label : "Выберите"}
+      </SelectTrigger>
+      <SelectContent>
+        {util && !options.includes(util) && <SelectItem value={util}>{util}</SelectItem>}
+        {options.map((o) => (
+          <SelectItem key={o} value={o}>
+            {o}
+          </SelectItem>
+        ))}
+        {util && <SelectItem value={REMOVE}>Убрать</SelectItem>}
+      </SelectContent>
+    </Select>
+  )
 }
 
 /** Edits a class string property by property. */
@@ -44,44 +90,10 @@ export function ClassFields({ slot, colors, resolveColor, only, onChange }: Prop
           setAdding(null)
           onChange({ [key]: next && (condition ? `${condition}:${next}` : next) })
         }
-        const note = conditionLabel(condition)
-        if (def.color) {
-          const value = util.replace(/^[a-z]+-/, "")
-          const stray = value && !isToken(value, colors)
-          return (
-            <Field key={key} label={def.label} note={stray ? <span className="text-custom">не из токенов</span> : note}>
-              <ColorField label={def.label} value={value} colors={colors} resolveColor={resolveColor} onChange={(c) => set(c && `${def.color}-${c}`)} />
-            </Field>
-          )
-        }
-        if (def.icons) {
-          return (
-            <Field key={key} label={def.label} note={note}>
-              <Segmented aria-label={def.label} value={util} onValueChange={set}>
-                {Object.entries(def.icons).map(([value, [Icon, name]]) => (
-                  <SegmentedItem key={value} value={value} aria-label={name} title={name} className="px-0">
-                    <Icon />
-                  </SegmentedItem>
-                ))}
-              </Segmented>
-            </Field>
-          )
-        }
-        const options = def.options!
+        const stray = def.color && util && !isToken(util.replace(/^[a-z]+-/, ""), colors)
         return (
-          <Field key={key} label={def.label} note={note}>
-            <Select value={util} onValueChange={(v) => set(v === REMOVE ? null : v)}>
-              <SelectTrigger aria-label={def.label}>Выберите</SelectTrigger>
-              <SelectContent>
-                {util && !options.includes(util) && <SelectItem value={util}>{util}</SelectItem>}
-                {options.map((o) => (
-                  <SelectItem key={o} value={o}>
-                    {o}
-                  </SelectItem>
-                ))}
-                {util && <SelectItem value={REMOVE}>Убрать</SelectItem>}
-              </SelectContent>
-            </Select>
+          <Field key={key} label={def.label} note={stray ? <span className="text-custom">не из токенов</span> : conditionLabel(condition)}>
+            <ClassControl def={def} util={util} colors={colors} resolveColor={resolveColor} onChange={set} />
           </Field>
         )
       })}

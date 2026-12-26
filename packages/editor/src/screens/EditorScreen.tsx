@@ -8,20 +8,23 @@ import { DeviceFrame, type Device } from "@/components/DeviceFrame"
 import { InsertMenu, type Piece } from "@/components/InsertMenu"
 import { ComponentInspector, ElementInspector, type Actions } from "@/components/Inspector"
 import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
+import { QuickBar } from "@/components/QuickBar"
 import { ReviewDialog } from "@/components/ReviewDialog"
 import { SessionMenu } from "@/components/SessionMenu"
 import { TaskDialog, TaskList } from "@/components/TaskPanel"
+import { StateMenu, StateNote } from "@/components/StateMenu"
 import { ThemeButton } from "@/components/ThemeButton"
 import { WidthsDialog } from "@/components/WidthsDialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Panel } from "@/components/ui/panel"
+import { CanvasNote, Panel } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { SITE, STAGE, type CommitTarget, type EditInput, type Model, type Place } from "@/lib/api"
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
 import { canHold, canMove, isOpen, rectOf, shownBy, type Tree } from "@/lib/tree"
+import { keepState, ORDER, type PageState } from "@/lib/states"
 import { cn } from "@/lib/utils"
 import { checkWidths, problemKey, type Problem } from "@/lib/widths"
 import { labelOf, places, plural } from "@/lib/words"
@@ -36,6 +39,9 @@ type Tool = "select" | "view" | "check"
 type Tab = "layers" | "components" | "tasks" | "check"
 
 const CAPTION = 28
+/** Longer than this, a key is held rather than pressed. */
+const HOLD = 350
+const HINT = 12_000
 const GAP = 16
 /** Width of the properties panel (w-70) with the gap around it. */
 const PROPERTIES = 296
@@ -62,7 +68,21 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   const [left, setLeft] = useKept("left", false)
   /** Properties float over the site, or stand beside it when pinned. */
   const [pinned, setPinned] = useKept("pinned", false)
+  /** The bar by the element is enough for most edits, so the whole list opens only when asked for. */
+  const [full, setFull] = useState(false)
+  /** The screen that was pressed last: the bar stands there. */
+  const [active, setActive] = useState<string | null>(null)
+  const [pageState, setPageState] = useState<PageState>(() => {
+    keepState("usual")
+    return "usual"
+  })
   const [greeted, setGreeted] = useKept("greeted", false)
+  /** The hint gives way to the site after a while, and comes back next time until something is selected. */
+  const [hinting, setHinting] = useState(true)
+  useEffect(() => {
+    const timer = setTimeout(() => setHinting(false), HINT)
+    return () => clearTimeout(timer)
+  }, [tool])
   const [selected, setSelected] = useState<string | null>(null)
   const [entered, setEntered] = useState<string | null>(null)
   const [look, setLook] = useState<Look>({})
@@ -127,6 +147,11 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
       setLook({ ...model.components[key].cva?.defaults, ...cell })
       setSelected(null)
       if (tool === "view") setTool("select")
+    },
+    swap(id, match) {
+      const target = model.components[model.custom.find((c) => c.id === id)!.component]
+      const props = Object.fromEntries(Object.entries(match?.props ?? {}).map(([k, v]) => [k, v === target.cva?.defaults[k] && !target.cva?.required?.includes(k) ? null : v]))
+      actions.stage({ type: "replace", id, componentKey: target.key, props })
     },
     resolveColor(token) {
       const doc = Object.values(frames)[0]?.doc
@@ -194,8 +219,25 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
     else finish(next.branch ? `Коммит ${next.commit} в ветке ${next.branch}. Ваши файлы не менялись.` : `Коммит ${next.commit} создан`)
   }
 
+  /** One press of B leaves the page as it was before the edits, another brings them back. Held down, it shows the old page only until it is let go. */
+  const pressed = useRef(0)
+  const compare = (on: boolean) => {
+    if (on === model.showOriginal || (on && !model.edits.length)) return
+    send("original", { on })
+  }
+  const onCompareKey = (e: KeyboardEvent) => {
+    if (e.type === "keyup") {
+      if (pressed.current && Date.now() - pressed.current > HOLD) send("original", { on: false })
+      pressed.current = 0
+    } else if (!e.repeat) {
+      pressed.current = model.showOriginal ? 0 : Date.now()
+      compare(!model.showOriginal)
+    }
+  }
+
   /** While the site is in use the keyboard is its own, except for the few keys that lead back to the tools. */
   const onSiteKey = (e: KeyboardEvent) => {
+    if (e.type === "keyup") return void (e.code === "KeyB" && onCompareKey(e))
     if (e.defaultPrevented || e.altKey || tool !== "view") return
     const at = (e.composedPath()[0] ?? e.target) as HTMLElement
     if (at.isContentEditable || at.closest?.("input, textarea, select, iframe, [role=textbox], [role=menu], [role=listbox], [role=combobox]")) return
@@ -205,6 +247,8 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
     } else if (e.code === "KeyV") pickTool("select")
     else if (e.code === "KeyX") pickTool("check")
     else if (e.code === "KeyL") setLeft((on) => !on)
+    else if (e.code === "KeyS") nextState()
+    else if (e.code === "KeyB" && model.edits.length) onCompareKey(e)
     else return
     e.preventDefault()
   }
@@ -227,6 +271,9 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
         return
       }
       if (key === "KeyL") setLeft((on) => !on)
+      if (key === "KeyB") onCompareKey(e)
+      if (key === "KeyS" && !e.repeat && !staged) nextState()
+      if (key === "Escape" && model.showOriginal) return compare(false)
       if (key === "Escape") selected ? setSelected(null) : setEntered(null)
       if ((key === "Delete" || key === "Backspace") && target) {
         e.preventDefault()
@@ -236,17 +283,25 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
         e.preventDefault()
         setInserting(true)
       }
+      if (key === "KeyE" && target && !staged) {
+        pinned || full ? closeFull() : setFull(true)
+        setPanels(true)
+      }
       if (key === "KeyC" && target) {
         e.preventDefault()
-        setPanels(true)
         setAsking((n) => n + 1)
       }
       if (key === "KeyV") pickTool("select")
       if (key === "KeyP") pickTool("view")
       if (key === "KeyX") pickTool("check")
     }
+    const onUp = (e: KeyboardEvent) => e.code === "KeyB" && onCompareKey(e)
     window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    window.addEventListener("keyup", onUp)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("keyup", onUp)
+    }
   })
 
   useEffect(() => {
@@ -313,10 +368,22 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   const reload = () => {
     for (const { doc } of Object.values(frames)) doc.defaultView?.location.reload()
   }
+  const pickState = (next: PageState) => {
+    keepState(next)
+    setPageState(next)
+    reload()
+  }
+  /** S goes through all the states and back to the usual page. */
+  const nextState = () => pickState(ORDER[(ORDER.indexOf(pageState) + 1) % ORDER.length])
 
   /** Selecting shows properties, using the site does not. */
-  const inspected = panels && tool !== "view" && Boolean(staged || current)
+  const inspected = panels && tool !== "view" && Boolean(staged || (current && (pinned || full && !model.showOriginal)))
   const beside = pinned || Boolean(staged)
+  const closeFull = () => {
+    setFull(false)
+    setPinned(false)
+  }
+  const barOn = devices.find((d) => d.name === active)?.name ?? devices[0].name
   const properties = inspected && (
     <Panel data-properties="" className={cn("w-70 shrink-0", beside && "relative", !beside && "absolute top-2 z-20 max-h-[calc(100%-1rem)] shadow-lg", !beside && (onLeft ? "left-2" : "right-2"))}>
       <div className="absolute top-3.5 right-2.5 z-10 flex">
@@ -327,8 +394,8 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
             </Button>
           </Tooltip>
         )}
-        <Tooltip label="Закрыть" keys="Esc">
-          <Button variant="ghost" size="icon-sm" aria-label="Закрыть свойства" onClick={staged ? leave : () => setSelected(null)}>
+        <Tooltip label="Закрыть" keys={staged ? "Esc" : "E"}>
+          <Button variant="ghost" size="icon-sm" aria-label="Закрыть свойства" onClick={staged ? leave : closeFull}>
             <X />
           </Button>
         </Tooltip>
@@ -394,6 +461,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
                 </Button>
               </Tooltip>
               <AddressInput path={path} onGo={setPath} />
+              <StateMenu state={pageState} onPick={pickState} />
               <DataMenu model={model} send={send} />
             </>
           )}
@@ -427,7 +495,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
               <Redo2 />
             </Button>
           </Tooltip>
-          <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать без правок"}>
+          <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать, как было до правок"} keys="B">
             <Button
               variant="ghost"
               size="icon"
@@ -435,7 +503,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
               className="max-lg:hidden"
               aria-pressed={model.showOriginal}
               disabled={!model.edits.length}
-              onClick={() => send("original", { on: !model.showOriginal })}
+              onClick={() => compare(!model.showOriginal)}
             >
               <SplitSquareHorizontal />
             </Button>
@@ -522,7 +590,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
           </Panel>
         )}
         <div className="relative min-h-0 min-w-0 flex-1">
-          <div ref={canvas} className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
+          <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
             {size.width > 0 &&
               devices.map((device) => (
                 <DeviceFrame
@@ -531,14 +599,22 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
                   path={path}
                   model={model}
                   entered={entered}
-                  selected={current}
+                  selected={model.showOriginal ? null : current}
                   pins={tool === "view" ? [] : open.map((t) => t.element)}
                   marks={tool === "check" && !entered}
                   interactive={tool === "view"}
                   height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0))}
                   caption={devices.length > 1}
                   scale={scale}
-                  onSelect={select}
+                  bar={
+                    current && !pinned && !staged && !model.showOriginal && device.name === barOn && (
+                      <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} asking={full ? 0 : asking} full={full} actions={actions} send={send} onFull={() => (full ? closeFull() : (setFull(true), setPanels(true)))} />
+                    )
+                  }
+                  onSelect={(id, options) => {
+                    setActive(device.name)
+                    select(id, options)
+                  }}
                   onStage={actions.stage}
                   onNavigate={(next) => {
                     setPath(next)
@@ -555,13 +631,22 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
             <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
           )}
           {!beside && properties}
-          {panels && !greeted && !staged && frame && (
-            <Panel className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 flex-row items-center gap-2 rounded-full py-1 pr-1 pl-4 shadow-lg">
-              <span className="whitespace-nowrap">{tool === "view" ? "Это просмотр: сайт работает как обычно. Клавиша V включает правку." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
+          {model.showOriginal && !checking && (
+            <CanvasNote data-before="">
+              <span>Так было до правок</span>
+              <Button size="sm" variant="secondary" onClick={() => compare(false)}>
+                Вернуть правки <kbd className="text-muted-foreground">B</kbd>
+              </Button>
+            </CanvasNote>
+          )}
+          {pageState !== "usual" && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
+          {panels && hinting && !greeted && pageState === "usual" && !model.showOriginal && !staged && frame && (
+            <CanvasNote>
+              <span>{tool === "view" ? "Это просмотр: сайт работает как обычно. Клавиша V включает правку." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
               <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>
                 <X />
               </Button>
-            </Panel>
+            </CanvasNote>
           )}
         </div>
         {beside && properties}

@@ -1,8 +1,10 @@
 import * as React from "react"
+import type { ReactNode } from "react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
+import { Floating } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { findPhrases, type EditInput, type Model } from "@/lib/api"
 import { canMove, chainOf, findDrop, isOpen, reachable, readTree, rectOf, sameTree, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -25,6 +27,8 @@ type Props = {
   /** Several screens side by side are named. */
   caption: boolean
   scale: number
+  /** Tools that stand by the selected element. */
+  bar?: ReactNode
   onSelect(id: string | null, options?: { open?: boolean }): void
   onStage(edit: EditInput): void
   onNavigate(path: string): void
@@ -154,7 +158,7 @@ export function DeviceFrame(props: Props) {
     }
     d.addEventListener('focusin', keepKeys)
     // The site goes first: a key that it uses is not a shortcut.
-    d.defaultView.addEventListener('keydown', (e) => latest.current.onKey(e))
+    for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()
@@ -208,6 +212,9 @@ export function DeviceFrame(props: Props) {
     if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) nodes[0].doms[0].scrollIntoView({ block: 'center' })
   }, [selected])
 
+  /** Which of the copies of a repeated element was pressed. */
+  const copy = useRef(0)
+
   const point = (e: React.MouseEvent) => {
     const box = overlay.current!.getBoundingClientRect()
     return { x: (e.clientX - box.left) / scale, y: (e.clientY - box.top) / scale }
@@ -223,6 +230,7 @@ export function DeviceFrame(props: Props) {
     if (e.button !== 0) return
     const node = reachable(model, nodeAt(e), entered)
     props.onSelect(node?.id ?? null)
+    copy.current = node ? Math.max(0, tree!.byId.get(node.id)!.indexOf(node)) : 0
     if (node) {
       drag.current = { node, ...point(e), active: false }
       overlay.current!.setPointerCapture(e.pointerId)
@@ -369,6 +377,10 @@ export function DeviceFrame(props: Props) {
     outlined.current = !interactive && Boolean(marks || entered || hover || selected || pins.length)
   })
 
+  const copies = tree?.byId.get(selected ?? '') ?? []
+  const anchor = props.bar && !editing && !drop ? rectOf([copies[copy.current] ?? copies[0]].filter(Boolean)) : null
+  const near = anchor && { left: anchor.left * scale, right: anchor.right * scale, top: anchor.top * scale, bottom: anchor.bottom * scale }
+
   return (
     <figure className="flex min-w-0 flex-col gap-2">
       {caption && (
@@ -378,47 +390,54 @@ export function DeviceFrame(props: Props) {
           {overflow && <Badge variant="destructive">Шире экрана</Badge>}
         </figcaption>
       )}
-      <div className="relative overflow-clip rounded-xl bg-mark-foreground" style={{ width: device.width * scale, height }}>
-        <iframe
-          ref={iframe}
-          src={path}
-          title={device.name}
-          data-device={device.width}
-          onLoad={onLoad}
-          className="origin-top-left border-0"
-          style={{ width: device.width, height: height / scale, transform: `scale(${scale})` }}
-        />
-        {!caption && overflow && (
-          <Badge variant="destructive" className="absolute top-2 left-2 z-10">
-            Шире экрана
-          </Badge>
-        )}
-        {!interactive && (
-          <div
-            ref={overlay}
-            data-overlay={device.width}
-            className={cn("absolute inset-0 touch-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerLeave={() => setHover(null)}
-            onDoubleClick={onDoubleClick}
-            onWheel={onWheel}
-          >
-            {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
-            {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
-            {!editing && !drop && known(hover?.id) && hover.id !== selected && outline(hover.id, "hover")}
-            {!editing && known(selected) && outline(selected, "selected", nameOf(model, model.elements[selected]))}
-            {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
-              const r = rectOf([n])
-              return r && (
-                <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: r.right * scale, top: r.top * scale }}>
-                  <MessageSquare className="size-3" />
-                </span>
-              )
-            }))}
-            {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
-          </div>
+      <div className="relative">
+        <div className="relative overflow-clip rounded-xl bg-mark-foreground" style={{ width: device.width * scale, height }}>
+          <iframe
+            ref={iframe}
+            src={path}
+            title={device.name}
+            data-device={device.width}
+            onLoad={onLoad}
+            className="origin-top-left border-0"
+            style={{ width: device.width, height: height / scale, transform: `scale(${scale})` }}
+          />
+          {!caption && overflow && (
+            <Badge variant="destructive" className="absolute top-2 left-2 z-10">
+              Шире экрана
+            </Badge>
+          )}
+          {!interactive && (
+            <div
+              ref={overlay}
+              data-overlay={device.width}
+              className={cn("absolute inset-0 touch-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerLeave={() => setHover(null)}
+              onDoubleClick={onDoubleClick}
+              onWheel={onWheel}
+            >
+              {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
+              {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
+              {!editing && !drop && known(hover?.id) && hover.id !== selected && outline(hover.id, "hover")}
+              {!editing && known(selected) && outline(selected, "selected", near ? undefined : nameOf(model, model.elements[selected]))}
+              {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
+                const r = rectOf([n])
+                return r && (
+                  <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: r.right * scale, top: r.top * scale }}>
+                    <MessageSquare className="size-3" />
+                  </span>
+                )
+              }))}
+              {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
+            </div>
+          )}
+        </div>
+        {near && near.bottom > 0 && near.top < height && (
+          <Floating rect={near} height={height}>
+            {props.bar}
+          </Floating>
         )}
       </div>
     </figure>

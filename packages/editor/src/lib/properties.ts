@@ -19,7 +19,7 @@ export const PROPERTIES: Record<string, Property> = {
   borderColor: { label: "Цвет рамки", color: "border" },
   fontSize: { label: "Размер", options: range("text", ["xs", "sm", "base", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl"]) },
   weight: { label: "Жирность", options: range("font", ["normal", "medium", "semibold", "bold"]) },
-  align: { label: "Текст", icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
+  align: { label: "Выравнивание", icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
   radius: { label: "Скругление", options: range("rounded", ["none", "sm", "md", "lg", "xl", "2xl", "full"]) },
   borderWidth: { label: "Рамка", options: ["border-0", "border", "border-2"] },
   shadow: { label: "Тень", options: range("shadow", ["none", "xs", "sm", "md", "lg", "xl"]) },

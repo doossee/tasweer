@@ -1,19 +1,27 @@
 import * as React from "react"
 import { Check, ChevronDown } from "lucide-react"
+import { cva, type VariantProps } from "class-variance-authority"
 import { Select as Primitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 
 const Select = Primitive.Root
 
-function SelectTrigger({ className, children, ...props }: React.ComponentProps<typeof Primitive.Trigger>) {
+const triggerVariants = cva("flex min-w-0 items-center gap-2 outline-none data-placeholder:text-muted-foreground disabled:opacity-40 [&>span]:truncate", {
+  variants: {
+    look: {
+      field: "h-8 w-full justify-between rounded-lg border bg-input px-2.5 text-sm hover:bg-accent focus-visible:border-ring",
+      bare: "h-7 max-w-40 gap-1 rounded-full px-2 text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+    },
+  },
+  defaultVariants: { look: "field" },
+})
+
+function SelectTrigger({ className, look, children, ...props }: React.ComponentProps<typeof Primitive.Trigger> & VariantProps<typeof triggerVariants>) {
   return (
     <Primitive.Trigger
       data-slot="select-trigger"
-      className={cn(
-        "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border bg-input px-2.5 text-sm outline-none hover:bg-accent focus-visible:border-ring data-placeholder:text-muted-foreground [&>span]:truncate",
-        className
-      )}
+      className={cn(triggerVariants({ look, className }))}
       {...props}
     >
       <Primitive.Value placeholder={children} />

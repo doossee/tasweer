@@ -52,6 +52,8 @@ try {
   await until('V включает правку', () => editor.locator('[data-overlay]').isVisible())
   await editor.getByRole('button', { name: 'Слои' }).click()
   await editor.locator('[data-slot=row-button]').filter({ hasText: 'Свежий кофе' }).first().click()
+  await until('у элемента появляется панель', () => editor.locator('[data-quick]').isVisible())
+  await editor.keyboard.press('e')
   const field = editor.getByLabel('Текст', { exact: true }).first()
   await field.fill('Проверка на Mac')
   await field.press('Enter')

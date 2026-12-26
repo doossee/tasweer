@@ -14,6 +14,7 @@ import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions } from './sessions.js'
 import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
+import { FAILED, states } from './states.js'
 import { plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
@@ -123,6 +124,8 @@ export default function tasweer(given = {}) {
       return [
         { tag: 'script', injectTo: 'body', children: launcher(config.base) },
         ...(source ? [{ tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : []),
+        // After the one above, so that it is asked first.
+        { tag: 'script', injectTo: 'head-prepend', children: states(config.base) },
       ]
     },
   }
@@ -203,26 +206,32 @@ export default function tasweer(given = {}) {
       }
     }
     /** Drafts live in the session: note the time and save after every change. */
+    /** Any new step shows the page with its edits again. Returns the files that were shown without them. */
+    const reveal = () => {
+      const files = project.showOriginal ? project.edits.map((e) => e.file) : []
+      project.showOriginal = false
+      return files
+    }
     const change = async (run) => {
       if (!sessions.current) sessions.create()
       let select = null
-      await refresh(
-        await project.track(async () => {
-          const result = await run()
-          select = result.select ?? null
-          return result.files ?? result
-        })
-      )
+      const files = await project.track(async () => {
+        const result = await run()
+        select = result.select ?? null
+        return result.files ?? result
+      })
+      await refresh([...new Set([...files, ...reveal()])])
       const next = await state()
       sessions.current.updated = new Date().toISOString()
       sessions.save()
       return { ...next, select }
     }
     const travel = async (from, to, back) => {
+      const hidden = reveal()
       const { drafts, files } = project.travel(from, to, back)
       const dirty = await repo.dirty(files).catch(() => files)
       for (const file of files) dirty.includes(file) ? written.add(file) : written.delete(file)
-      await refresh(drafts)
+      await refresh([...new Set([...drafts, ...hidden])])
       const next = await state()
       sessions.save()
       return next
@@ -468,6 +477,7 @@ export default function tasweer(given = {}) {
           res.writeHead(302, { location: `${base}/__tasweer/${url.search}` })
           return res.end()
         }
+        if (name === 'failing') return send(500, 'application/json', JSON.stringify(FAILED))
         const asset = name || 'index.html'
         if (/^(index\.html|assets\/[\w.-]+)$/.test(asset)) {
           const file = path.join(EDITOR, asset)

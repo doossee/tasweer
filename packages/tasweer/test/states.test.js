@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import vm from 'node:vm'
+import { states, STATE_KEY } from '../src/states.js'
+
+/** A page with the script in it, whose server always has two records. */
+function page(state, { framed = true } = {}) {
+  const asked = []
+  class XMLHttpRequest {
+    get responseText() { return '' }
+    get response() { return '' }
+    open() {}
+    send() {}
+  }
+  const window = {
+    parent: null,
+    fetch: async (url) => (asked.push(url), Response.json({ total: 2, hasMore: true, items: [{ id: 1 }, { id: 2 }], owner: { name: 'A', roles: ['x'] } })),
+  }
+  window.parent = framed ? {} : window
+  vm.runInNewContext(states('/'), {
+    window, XMLHttpRequest, Response, Request, Headers, URL,
+    location: { href: 'http://localhost:5173/list', origin: 'http://localhost:5173' },
+    sessionStorage: { getItem: (key) => (key === STATE_KEY ? state : null) },
+  })
+  return { window, asked }
+}
+
+test('пустое состояние: списки без записей, остальное на месте', async () => {
+  const { window } = page('empty')
+  assert.deepEqual(await (await window.fetch('/api/items')).json(), { total: 0, hasMore: false, items: [], owner: { name: 'A', roles: [] } })
+  assert.equal(window.tasweerState.caught, 1)
+})
+
+test('ошибка не доходит до сервера, даже когда форму отправляют', async () => {
+  const { window, asked } = page('error')
+  assert.equal((await window.fetch('/api/items', { method: 'POST' })).status, 500)
+  assert.deepEqual(asked, [])
+})
+
+test('загрузка не кончается, но её можно прервать', async () => {
+  const { window } = page('loading')
+  const stop = new AbortController()
+  const wait = window.fetch('https://api.example.com/items', { signal: stop.signal })
+  assert.equal(await Promise.race([wait, new Promise((done) => setTimeout(done, 20, 'ждём'))]), 'ждём')
+  stop.abort(new Error('стоп'))
+  await assert.rejects(wait, /стоп/)
+})
+
+test('вход, файлы сайта и страница вне редактора не затронуты', async () => {
+  for (const url of ['/api/auth/me', '/api/v1/session', '/src/main.tsx', '/locales/ru.json', '/logo.svg', '/__tasweer/model']) {
+    const { window, asked } = page('error')
+    await window.fetch(url)
+    assert.deepEqual(asked, [url])
+  }
+  const { window, asked } = page('error', { framed: false })
+  await window.fetch('/api/items')
+  assert.equal(asked.length, 1)
+})
