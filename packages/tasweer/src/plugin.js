@@ -178,7 +178,10 @@ export default function tasweer(given = {}) {
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
       for (const file of targets) {
         const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
-        for (const mod of mods ?? []) await env.reloadModule(mod)
+        for (const mod of mods ?? []) {
+          // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
+          if (mod.id) await env.reloadModule(mod)
+        }
         if (config.publicDir && file.startsWith(config.publicDir + path.sep)) server.ws.send({ type: 'full-reload' })
       }
     }
@@ -199,7 +202,7 @@ export default function tasweer(given = {}) {
     }
     /** Drafts live in the session: note the time and save after every change. */
     const change = async (run) => {
-      if (!sessions.current) sessions.create('Без названия')
+      if (!sessions.current) sessions.create()
       let select = null
       await refresh(
         await project.track(async () => {
@@ -260,6 +263,11 @@ export default function tasweer(given = {}) {
       redo: () => travel('future', 'past', false),
       'session-new': ({ name }) => switchTo(sessions.create(name)),
       'session-open': ({ id }) => switchTo(sessions.open(id)),
+      'session-rename'({ id, name }) {
+        sessions.rename(id, name)
+        sessions.save()
+        return state()
+      },
       'session-remove'({ id }) {
         sessions.remove(id)
         return switchTo(sessions.current)
@@ -305,7 +313,7 @@ export default function tasweer(given = {}) {
         const mod = project.isModule(file) && project.live(project.read(file))
         const element = mod && mod.elements.get(id)
         if (!element) throw new EditError('Элемент не найден.')
-        if (!sessions.current) sessions.create('Без названия')
+        if (!sessions.current) sessions.create()
         const plain = project.drafted().find((d) => d.file === file)?.code ?? mod.code
         const code = unmarked(mod.code.slice(element.node.start, element.node.end))
         // Imports dropped on the way out shift the lines Claude will see.

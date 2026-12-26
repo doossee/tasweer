@@ -73,7 +73,7 @@ export function describe(model: Model, e: Edit): string {
 export const STATUS: Record<Session["status"], { label: string; tone: "default" | "component" | "custom" | "success" }> = {
   draft: { label: "В работе", tone: "custom" },
   saved: { label: "В ветке", tone: "component" },
-  applied: { label: "Применена", tone: "success" },
+  applied: { label: "Применён", tone: "success" },
   empty: { label: "Без правок", tone: "default" },
 }
 

@@ -1,5 +1,5 @@
 import { cva } from "class-variance-authority"
-import { Ellipsis, FolderPlus, LoaderCircle, Moon, Plus, Sparkles, Sun } from "lucide-react"
+import { Ellipsis, FolderPlus, LoaderCircle, Moon, Sparkles, Sun } from "lucide-react"
 
 import { StatusDot } from "@/components/StatusDot"
 import { Button } from "@/components/ui/button"
@@ -27,19 +27,20 @@ function ProjectItem({ project, active }: { project: DesktopProject; active: boo
   return (
     <section data-project={project.name}>
       <div className="group flex items-center gap-0.5" onContextMenu={() => desktop.call("menu", { root })}>
-        <RowButton title={`${LAMP[project.status]} · ${root}`} aria-selected={active && !project.session} onClick={() => desktop.call("open", { root })}>
+        <RowButton size="lg" title={`${LAMP[project.status]} · ${root}`} aria-selected={active} onClick={() => desktop.call("open", { root })}>
           <Lamp status={project.status} />
-          <span className="truncate font-medium text-foreground">{project.name}</span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate font-medium text-foreground">{project.name}</span>
+            <span className="truncate text-xs text-muted-foreground">{root}</span>
+          </span>
         </RowButton>
         <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Действия с ${project.name}`} title="Действия" onClick={() => desktop.call("menu", { root })}>
           <Ellipsis />
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label={`Новая сессия в ${project.name}`} title="Новая сессия" onClick={() => desktop.call("open", { root, home: true })}>
-          <Plus />
-        </Button>
       </div>
-      {project.sessions.map((s) => (
-        <RowButton key={s.id} data-session={s.id} className="pl-8" title={STATUS[s.status].label} aria-selected={active && s.id === project.session} onClick={() => desktop.call("open", { root, id: s.id })}>
+      {/* A single set needs no line of its own: the project opens on it anyway. */}
+      {project.sessions.length > 1 && project.sessions.map((s) => (
+        <RowButton key={s.id} data-session={s.id} className="pl-10" title={STATUS[s.status].label} onClick={() => desktop.call("open", { root, id: s.id })}>
           <span className="min-w-0 flex-1 truncate">{s.name}</span>
           {s.tasks > 0 && <span className="text-xs text-component tabular-nums">{s.tasks}</span>}
           <StatusDot status={s.status} />
@@ -50,41 +51,46 @@ function ProjectItem({ project, active }: { project: DesktopProject; active: boo
 }
 
 /** Tasks need Claude Code, and signing in must not take a terminal. */
-function ClaudeRow({ claude }: { claude: NonNullable<DesktopState["claude"]> }) {
+function ClaudeButton({ claude }: { claude: NonNullable<DesktopState["claude"]> }) {
   if (claude.signedIn) return null
   const text = claude.busy ? "Войдите в браузере" : claude.installed ? "Войти в Claude Code" : "Установить Claude Code"
   return (
-    <RowButton variant="component" disabled={claude.busy} title="Нужен для задач Claude" onClick={() => desktop.call("claude")}>
+    <Button variant="component" size="sm" disabled={claude.busy} title="Нужен для задач Claude" onClick={() => desktop.call("claude")}>
       {claude.busy ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-      <span className="truncate">{text}</span>
-    </RowButton>
+      {text}
+    </Button>
+  )
+}
+
+export function Settings({ state }: { state: DesktopState }) {
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      {state.claude && <ClaudeButton claude={state.claude} />}
+      <Button variant="ghost" size="sm" onClick={() => desktop.call("theme")}>
+        {state.light ? <Moon /> : <Sun />}
+        {state.light ? "Тёмная тема" : "Светлая тема"}
+      </Button>
+      <PanelNote className="px-2">Tasweer {state.version}</PanelNote>
+    </div>
   )
 }
 
 export function ProjectList({ state }: { state: DesktopState }) {
   return (
-    <aside className="flex w-66 shrink-0 flex-col">
-      <div className="px-2 pb-2">
-        <RowButton onClick={() => desktop.call("pick")}>
+    <div className="my-auto flex w-full max-w-xl flex-col gap-6 py-6">
+      <div className="flex items-center gap-3 px-3">
+        <h1 className="flex-1 text-xl font-medium">Проекты</h1>
+        <Button variant="secondary" onClick={() => desktop.call("pick")}>
           <FolderPlus />
           Открыть проект
-        </RowButton>
+        </Button>
       </div>
-      <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-3">
-        {state.projects.length > 0 && <PanelNote className="px-2 pt-1">Проекты</PanelNote>}
+      <nav className="flex flex-col gap-1">
         {state.projects.map((p) => (
           <ProjectItem key={p.root} project={p} active={p.root === state.active} />
         ))}
       </nav>
-      <footer className="flex flex-col gap-1 p-2">
-        {state.claude && <ClaudeRow claude={state.claude} />}
-        <div className="flex items-center">
-          <PanelNote className="flex-1 px-2">Tasweer {state.version}</PanelNote>
-          <Button variant="ghost" size="icon" aria-label={state.light ? "Тёмная тема" : "Светлая тема"} title={state.light ? "Тёмная тема" : "Светлая тема"} onClick={() => desktop.call("theme")}>
-            {state.light ? <Moon /> : <Sun />}
-          </Button>
-        </div>
-      </footer>
-    </aside>
+      <Settings state={state} />
+    </div>
   )
 }

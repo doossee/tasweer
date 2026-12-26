@@ -1,5 +1,5 @@
 // Starts the packed app the way a person would and goes through the first minute with it:
-// a project is opened, a session begun, a heading changed, the app quit.
+// a project is opened on its site, a heading changed, the app quit.
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -44,18 +44,24 @@ try {
   }, demo)
   await window.getByRole('button', { name: 'Открыть проект' }).last().click()
   const editor = await until('проект запустился', () => app.windows().find((p) => new URL(p.url()).pathname.endsWith('/__tasweer/')))
-  await until('редактор открылся', () => editor.getByLabel('Название новой сессии').isVisible())
-  await editor.getByLabel('Название новой сессии').fill('Проба')
-  await editor.getByRole('button', { name: 'Начать' }).click()
-  const heading = editor.frameLocator('iframe[data-device="1280"]').first().locator('h1')
+  const heading = editor.frameLocator('iframe[data-device]').first().locator('h1')
   await until('сайт виден в редакторе', () => heading.isVisible())
-  await until('сессия видна слева', () => window.locator('[data-session]').isVisible())
+  // The site has the keyboard now, and V must still turn editing on.
+  await heading.click()
+  await editor.keyboard.press('v')
+  await until('V включает правку', () => editor.locator('[data-overlay]').isVisible())
+  await editor.getByRole('button', { name: 'Слои' }).click()
   await editor.locator('[data-slot=row-button]').filter({ hasText: 'Свежий кофе' }).first().click()
   const field = editor.getByLabel('Текст', { exact: true }).first()
   await field.fill('Проверка на Mac')
   await field.press('Enter')
   await until('правка видна на сайте', async () => (await heading.innerText()) === 'Проверка на Mac')
   await editor.screenshot({ path: path.join(shots, 'editor.png') })
+  await window.getByRole('button', { name: 'Все проекты' }).click()
+  await until('список проектов открывается', () => window.locator('[data-project]').isVisible())
+  await window.screenshot({ path: path.join(shots, 'projects.png') })
+  await window.locator('[data-project] button').first().click()
+  await until('проект снова на экране', () => editor.evaluate(() => document.visibilityState === 'visible'))
   console.log(`    серверы: ${servers().join(' | ')}`)
 } catch (error) {
   failed = error

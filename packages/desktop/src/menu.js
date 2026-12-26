@@ -20,7 +20,7 @@ export function buildMenu(actions) {
         label: 'Файл',
         submenu: [
           { label: 'Открыть проект…', accelerator: 'CmdOrCtrl+O', click: () => actions.pick() },
-          { label: 'Новая сессия', accelerator: 'CmdOrCtrl+N', click: () => actions.newSession() },
+          { label: 'Новый набор правок', accelerator: 'CmdOrCtrl+N', click: () => actions.newSession() },
           line,
           { role: 'close', label: 'Закрыть окно' },
           ...(MAC ? [] : [{ role: 'quit', label: 'Выйти' }]),
@@ -37,7 +37,7 @@ export function buildMenu(actions) {
       {
         label: 'Вид',
         submenu: [
-          { label: 'Боковая панель', accelerator: MAC ? 'Ctrl+Cmd+S' : 'Ctrl+B', click: () => actions.sidebar() },
+          { label: 'Все проекты', accelerator: 'CmdOrCtrl+Shift+O', click: () => actions.home() },
           { label: 'Обновить', accelerator: 'CmdOrCtrl+R', click: () => actions.reload() },
           { role: 'togglefullscreen', label: 'Во весь экран' }, line,
           { label: 'Инструменты разработчика', accelerator: MAC ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', click: () => actions.devTools() },
@@ -48,10 +48,18 @@ export function buildMenu(actions) {
   )
 }
 
+export const switchMenu = ({ projects, active }, actions) =>
+  Menu.buildFromTemplate([
+    ...projects.map(({ root, name }) => ({ label: name, type: 'checkbox', checked: root === active, click: () => actions.open({ root }) })),
+    line,
+    { label: 'Открыть проект…', click: () => actions.pick() },
+    { label: 'Все проекты', click: () => actions.home() },
+  ])
+
 export const projectMenu = ({ root, status, own }, actions) => {
   const running = status === 'running'
   return Menu.buildFromTemplate([
-    { label: 'Новая сессия', click: () => actions.open({ root, home: true }) },
+    { label: 'Новый набор правок', click: () => actions.open({ root, fresh: true }) },
     { label: 'Открыть сайт в браузере', enabled: running, click: () => actions.outside({ root }) },
     { label: MAC ? 'Показать в Finder' : 'Открыть папку', click: () => actions.reveal({ root }) },
     line,

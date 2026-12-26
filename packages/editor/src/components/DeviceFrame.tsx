@@ -5,7 +5,7 @@ import { MessageSquare } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { findPhrases, type EditInput, type Model } from "@/lib/api"
-import { canMove, chainOf, findDrop, isOpen, reachable, readTree, rectOf, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { canMove, chainOf, findDrop, isOpen, reachable, readTree, rectOf, sameTree, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 
@@ -22,12 +22,16 @@ type Props = {
   pins: string[]
   interactive: boolean
   height: number
+  /** Several screens side by side are named. */
+  caption: boolean
   scale: number
   onSelect(id: string | null, options?: { open?: boolean }): void
   onStage(edit: EditInput): void
   onNavigate(path: string): void
   onReady(device: string, doc: Document, tree: Tree): void
   onLocked(message: string): void
+  /** Keys pressed while the site itself has the keyboard. */
+  onKey(e: KeyboardEvent): void
 }
 
 const QUIET = "tasweer-quiet"
@@ -64,7 +68,7 @@ const toneOf = (model: Model, id: string): Tone =>
   model.custom.some((c) => c.id === id) ? "custom" : isComponent(model, model.elements[id]) ? "component" : "plain"
 
 export function DeviceFrame(props: Props) {
-  const { device, path, model, entered, selected, marks, pins, interactive, height, scale } = props
+  const { device, path, model, entered, selected, marks, pins, interactive, height, caption, scale } = props
   const iframe = useRef<HTMLIFrameElement>(null)
   const overlay = useRef<HTMLDivElement>(null)
   const latest = useRef(props)
@@ -77,6 +81,10 @@ export function DeviceFrame(props: Props) {
   const [, redraw] = useState(0)
   const drag = useRef<{ node: TreeNode; x: number; y: number; active: boolean } | null>(null)
 
+  /** Whether anything is drawn over the page that has to follow it. */
+  const outlined = useRef(false)
+  const read = useRef<Tree | null>(null)
+
   /** Set while the frame loads an address we gave it: until then it still reports the old one. */
   const moving = useRef(false)
 
@@ -87,21 +95,46 @@ export function DeviceFrame(props: Props) {
     const d = doc()
     if (!d?.defaultView) return
     let queued = false
+    /** The page is not read again before this moment, however often it changes. */
+    let rest = 0
     const refresh = () => {
       if (queued) return
       queued = true
+      const run = () =>
+        requestAnimationFrame(() => {
+          queued = false
+          if (doc() !== d) return
+          const start = performance.now()
+          const next = readTree(d)
+          const tree = read.current && sameTree(read.current, next) ? read.current : next
+          read.current = tree
+          setTree(tree)
+          setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
+          latest.current.onReady(latest.current.device.name, d, tree)
+          follow()
+          const now = performance.now()
+          rest = now + Math.max(200, (now - start) * 10)
+        })
+      const wait = rest - performance.now()
+      if (wait > 0) setTimeout(run, wait)
+      else run()
+    }
+    let moved = false
+    /** Only the outlines go after an element that has moved. */
+    const follow = () => {
+      if (moved || !outlined.current) return
+      moved = true
       requestAnimationFrame(() => {
-        queued = false
-        if (doc() !== d) return
-        const next = readTree(d)
-        setTree(next)
-        setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
-        latest.current.onReady(latest.current.device.name, d, next)
+        moved = false
+        redraw((n) => n + 1)
       })
     }
-    new MutationObserver(refresh).observe(d, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'] })
-    d.addEventListener('scroll', () => redraw((n) => n + 1), { capture: true, passive: true })
-    d.addEventListener('transitionend', () => redraw((n) => n + 1))
+    // Animations write to "style" on every frame. That moves blocks, but never makes new ones.
+    new MutationObserver((records) => (records.some((r) => r.attributeName !== 'style') ? refresh() : follow())).observe(d, {
+      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'],
+    })
+    d.addEventListener('scroll', follow, { capture: true, passive: true })
+    d.addEventListener('transitionend', follow)
     // A page that focuses a field of its own would take the editor's shortcuts away.
     const keepKeys = () => {
       const field = d.activeElement as HTMLElement | null
@@ -110,6 +143,8 @@ export function DeviceFrame(props: Props) {
       window.focus()
     }
     d.addEventListener('focusin', keepKeys)
+    // The site goes first: a key that it uses is not a shortcut.
+    d.defaultView.addEventListener('keydown', (e) => latest.current.onKey(e))
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()
@@ -147,10 +182,18 @@ export function DeviceFrame(props: Props) {
     d.head?.append(style)
   }, [interactive, tree])
 
+  // The keyboard comes back from the site together with the tools.
+  useEffect(() => {
+    if (interactive) return
+    ;(doc()?.activeElement as HTMLElement | null)?.blur()
+    if (document.activeElement === iframe.current) iframe.current!.blur()
+    window.focus()
+  }, [interactive])
+
   // Show the selection in the other frame too, if it is scrolled out of sight there.
   useEffect(() => {
     const d = doc()
-    const nodes = tree?.all.filter((n) => n.id === selected) ?? []
+    const nodes = tree?.byId.get(selected ?? '') ?? []
     const rect = rectOf(nodes.slice(0, 1))
     if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) nodes[0].doms[0].scrollIntoView({ block: 'center' })
   }, [selected])
@@ -275,36 +318,54 @@ export function DeviceFrame(props: Props) {
     box.addEventListener('click', (e) => e.preventDefault())
   }
 
+  const wheel = useRef({ x: 0, y: 0, waiting: false })
   const onWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey) return
-    const { x, y } = point(e)
-    const win = iframe.current!.contentWindow!
+    const sum = wheel.current
+    sum.x += e.deltaX / scale
+    sum.y += e.deltaY / scale
+    if (sum.waiting) return
+    sum.waiting = true
+    const at = point(e)
+    // A trackpad sends several of these in one frame.
+    requestAnimationFrame(() => {
+      scrollAt(at, sum.x, sum.y)
+      wheel.current = { x: 0, y: 0, waiting: false }
+    })
+  }
+  const scrollAt = ({ x, y }: { x: number; y: number }, dx: number, dy: number) => {
+    if (!iframe.current) return
+    const win = iframe.current.contentWindow!
     let dom = doc()?.elementFromPoint(x, y) ?? null
     while (dom && dom !== doc()!.documentElement) {
       const s = win.getComputedStyle(dom)
       if (/(auto|scroll)/.test(s.overflowY) && dom.scrollHeight > dom.clientHeight) break
       dom = dom.parentElement
     }
-    ;(dom ?? win).scrollBy(e.deltaX / scale, e.deltaY / scale)
+    ;(dom ?? win).scrollBy(dx, dy)
   }
 
   const place = (r: Rect) => ({ left: r.left * scale, top: r.top * scale, width: (r.right - r.left) * scale, height: (r.bottom - r.top) * scale })
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   const outline = (id: string, kind: OutlineKind, label?: string) =>
-    tree?.all
-      .filter((n) => n.id === id)
-      .map((n, i) => {
+    tree?.byId.get(id)?.map((n, i) => {
         const r = rectOf([n])
         return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={place(r)} label={i === 0 ? label : undefined} inside={r.top * scale < 20} />
       })
 
+  useLayoutEffect(() => {
+    outlined.current = !interactive && Boolean(marks || entered || hover || selected || pins.length)
+  })
+
   return (
     <figure className="flex min-w-0 flex-col gap-2">
-      <figcaption className="flex h-5 items-center gap-2 px-1 text-xs whitespace-nowrap text-muted-foreground">
-        <span className="text-subtle">{device.name}</span>
-        {device.width}
-        {overflow && <Badge variant="destructive">Шире экрана</Badge>}
-      </figcaption>
+      {caption && (
+        <figcaption className="flex h-5 items-center gap-2 px-1 text-xs whitespace-nowrap text-muted-foreground">
+          <span className="text-subtle">{device.name}</span>
+          {device.width}
+          {overflow && <Badge variant="destructive">Шире экрана</Badge>}
+        </figcaption>
+      )}
       <div className="relative overflow-clip rounded-xl bg-mark-foreground" style={{ width: device.width * scale, height }}>
         <iframe
           ref={iframe}
@@ -315,6 +376,11 @@ export function DeviceFrame(props: Props) {
           className="origin-top-left border-0"
           style={{ width: device.width, height: height / scale, transform: `scale(${scale})` }}
         />
+        {!caption && overflow && (
+          <Badge variant="destructive" className="absolute top-2 left-2 z-10">
+            Шире экрана
+          </Badge>
+        )}
         {!interactive && (
           <div
             ref={overlay}
@@ -331,7 +397,7 @@ export function DeviceFrame(props: Props) {
             {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
             {!editing && !drop && known(hover?.id) && hover.id !== selected && outline(hover.id, "hover")}
             {!editing && known(selected) && outline(selected, "selected", nameOf(model, model.elements[selected]))}
-            {!editing && !drop && pins.map((id) => tree?.all.filter((n) => n.id === id).map((n, i) => {
+            {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
               const r = rectOf([n])
               return r && (
                 <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: r.right * scale, top: r.top * scale }}>

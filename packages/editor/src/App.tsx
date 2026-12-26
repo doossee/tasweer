@@ -17,13 +17,13 @@ const toastVariants = cva("fixed bottom-20 flex items-center gap-3 left-1/2 z-50
 /** The button on the site itself opens the editor on the page it was pressed on. */
 const params = new URLSearchParams(location.search)
 const from = params.get("path")
-/** The app's sidebar opens the editor on a certain session, or where a new one starts. */
+/** The app opens the editor on a certain set of edits, or on a new one. */
 const wanted = params.get("session")
-const atHome = params.has("home")
+const fresh = params.has("new")
 
 export function App() {
   const [model, setModel] = useState<Model | null>(null)
-  const [home, setHome] = useState<boolean | null>(null)
+  const [home, setHome] = useState(false)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
 
@@ -50,13 +50,12 @@ export function App() {
 
   useEffect(() => {
     const load = () => getModel().then(setModel, (e) => say(e.message, true))
-    const begin = wanted ? post("session-open", { id: wanted }).catch(getModel) : getModel()
+    const begin = wanted ? post("session-open", { id: wanted }).catch(getModel) : fresh ? post("session-new") : getModel()
     begin.then(
       (first) => {
         // Reloading the page must not switch sessions once more.
-        if (wanted || atHome) history.replaceState(null, "", location.pathname)
+        if (wanted || fresh) history.replaceState(null, "", location.pathname)
         setModel(first)
-        setHome(atHome || (!first.session && !from))
       },
       (e) => say(e.message, true)
     )
@@ -77,10 +76,10 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={400}>
-      {model && home === true && (
-        <HomeScreen model={model} onOpen={(id) => enter("session-open", { id })} onCreate={(name) => enter("session-new", { name })} onRemove={(id) => send("session-remove", { id })} say={say} />
+      {model && home && (
+        <HomeScreen model={model} onOpen={(id) => (id ? enter("session-open", { id }) : setHome(false))} onRemove={(id) => send("session-remove", { id })} say={say} />
       )}
-      {model && home === false && <EditorScreen key={model.session} model={model} busy={busy} start={from} send={send} say={say} onHome={() => setHome(true)} />}
+      {model && !home && <EditorScreen model={model} busy={busy} start={from} send={send} say={say} onHome={() => setHome(true)} />}
       {toast && (
         <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })}>
           {toast.text}

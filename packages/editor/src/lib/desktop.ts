@@ -20,7 +20,8 @@ export type DesktopProject = {
 export type DesktopState = {
   mac: boolean
   version: string
-  sidebar: boolean
+  /** The list of projects is shown, not the open one. */
+  home: boolean
   light: boolean
   active: string | null
   projects: DesktopProject[]
@@ -43,7 +44,7 @@ export const inDesktop = navigator.userAgent.includes("Tasweer/")
 function sample(): Desktop {
   const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, commit: null })
   let state: DesktopState = {
-    mac: true, version: "1.2.0", sidebar: true, light: false, active: null, choice: null, notice: null,
+    mac: true, version: "1.3.0", home: true, light: false, active: null, choice: null, notice: null,
     claude: { installed: true, signedIn: false, busy: false },
     projects: [
       { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },
@@ -54,8 +55,8 @@ function sample(): Desktop {
   return {
     state: async () => state,
     async call(name, body) {
-      if (name === "open") state = { ...state, active: (body as { root: string }).root }
-      if (name === "sidebar") state = { ...state, sidebar: !state.sidebar }
+      if (name === "open") state = { ...state, home: false, active: (body as { root: string }).root }
+      if (name === "home") state = { ...state, home: !state.home || !state.active }
       listeners.forEach((l) => l(state))
     },
     drop: async () => {},

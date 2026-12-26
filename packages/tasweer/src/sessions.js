@@ -33,23 +33,37 @@ export class Sessions {
     fs.renameSync(`${this.file}.tmp`, this.file)
   }
 
+  /** Without a name it is called by the day, so nobody has to think of one. */
   create(name) {
-    const title = name?.trim()
-    if (!title) throw new EditError('Назовите сессию.')
+    const title = name?.trim() || `Правки ${new Date().toLocaleDateString('ru', { day: 'numeric', month: 'long' })}`
     const base = slug(title)
     let id = base
-    for (let n = 2; this.list.some((s) => s.id === id); n++) id = `${base}-${n}`
+    for (let n = 2; this.list.some((s) => s.id === id || s.branch === `tasweer/${id}`); n++) id = `${base}-${n}`
     const now = new Date().toISOString()
     this.current = { id, name: title, branch: `tasweer/${id}`, created: now, updated: now, edits: [], sources: {}, past: [], future: [], tasks: [], saved: null, applied: 0 }
     this.list.unshift(this.current)
     return this.current
   }
 
-  open(id) {
+  find(id) {
     const found = this.list.find((s) => s.id === id)
-    if (!found) throw new EditError('Сессия не найдена.')
-    this.current = found
+    if (!found) throw new EditError('Набор правок не найден.')
     return found
+  }
+
+  open(id) {
+    return (this.current = this.find(id))
+  }
+
+  /** The branch follows the name until something has been committed to it. */
+  rename(id, name) {
+    const session = this.find(id)
+    if (!name?.trim()) throw new EditError('Назовите набор правок.')
+    session.name = name.trim()
+    if (session.saved) return
+    const base = `tasweer/${slug(session.name)}`
+    session.branch = base
+    for (let n = 2; this.list.some((s) => s !== session && s.branch === session.branch); n++) session.branch = `${base}-${n}`
   }
 
   remove(id) {

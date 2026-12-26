@@ -133,7 +133,7 @@ export function TaskDialog({ task, busy, send, onClose }: { task: Task; busy: bo
             ))}
             {!task.files.length && (
               <PanelNote className="m-auto">
-                {working ? task.step || "Ждёт своей очереди" : task.status === "done" ? "Изменения приняты и лежат в списке правок сессии" : "Изменений в коде нет"}
+                {working ? task.step || "Ждёт своей очереди" : task.status === "done" ? "Изменения приняты и лежат в списке изменений" : "Изменений в коде нет"}
               </PanelNote>
             )}
           </div>

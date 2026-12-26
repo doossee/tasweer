@@ -2,7 +2,7 @@
 import type { ElementInfo, Model, Place } from './api'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[] }
-export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode> }
+export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]> }
 export type Rect = { left: number; top: number; right: number; bottom: number }
 
 type Fiber = {
@@ -16,7 +16,7 @@ type Fiber = {
 const HOST_TAGS = new Set([5, 26, 27])
 
 export function readTree(doc: Document): Tree {
-  const tree: Tree = { roots: [], all: [], byDom: new Map() }
+  const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
 
   const walk = (first: Fiber | null, parent: TreeNode | null, pending: TreeNode[]) => {
     for (let fiber = first; fiber; fiber = fiber.sibling) {
@@ -28,6 +28,9 @@ export function readTree(doc: Document): Tree {
         node = { id, parent, children: [], doms: [] }
         ;(parent ? parent.children : tree.roots).push(node)
         tree.all.push(node)
+        const same = tree.byId.get(id)
+        if (same) same.push(node)
+        else tree.byId.set(id, [node])
         waiting = [...pending, node]
       }
       if (HOST_TAGS.has(fiber.tag)) {
@@ -48,6 +51,14 @@ export function readTree(doc: Document): Tree {
   }
   return tree
 }
+
+/** Whether the page still consists of the same blocks, whatever happened to their looks and texts. */
+export const sameTree = (a: Tree, b: Tree) =>
+  a.all.length === b.all.length &&
+  a.all.every((n, i) => {
+    const m = b.all[i]
+    return n.id === m.id && n.parent?.id === m.parent?.id && n.doms.length === m.doms.length && n.doms.every((d, j) => d === m.doms[j])
+  })
 
 export const chainOf = (node: TreeNode | null) => {
   const chain: TreeNode[] = []

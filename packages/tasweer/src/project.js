@@ -318,14 +318,17 @@ export class Project {
     for (const mod of mods.values()) {
       const live = this.live(mod)
       const cvas = [...live.cvas.values()].flatMap((cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)])
-      const slots = [...cvas, ...[...live.elements.values()].map((el) => el.className)]
-      if (live !== mod) for (const slot of slots) for (const cls of tokens(slot?.classes ?? '')) out.add(cls)
+      const needed = new Set(cvas.flatMap((slot) => tokens(slot?.classes ?? '')))
+      if (live !== mod) {
+        // Only what the file on disk does not have: otherwise a changed word would rebuild all the CSS.
+        const known = new Set(mod.code.match(/[^\s"'`]+/g))
+        const fresh = [...needed, ...[...live.elements.values()].flatMap((el) => tokens(el.className?.classes ?? ''))].filter((cls) => !known.has(cls))
+        for (const cls of fresh) out.add(cls), needed.add(cls)
+      }
       // The component stage shows the hover state without a mouse, so it needs these unprefixed.
-      for (const slot of live === mod ? cvas : slots) {
-        for (const cls of tokens(slot?.classes ?? '')) {
-          const { mod: condition, util } = splitClass(cls)
-          if (/(^|:)hover$/.test(condition)) out.add(util)
-        }
+      for (const cls of needed) {
+        const { mod: condition, util } = splitClass(cls)
+        if (/(^|:)hover$/.test(condition)) out.add(util)
       }
     }
     return [...out]

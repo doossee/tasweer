@@ -14,7 +14,7 @@ const rowButtonVariants = cva(
       },
       size: {
         default: "h-8 px-2",
-        layer: "h-7 pr-2",
+        layer: "h-7 pr-2 focus-visible:ring-inset",
         lg: "min-h-14 gap-3 px-3 py-2",
         text: "h-auto w-auto rounded-sm",
       },

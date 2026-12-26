@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { Box, ChevronDown, ChevronRight, Component, Layers as LayersIcon, Type } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -11,8 +11,7 @@ import { isComponent, nameOf } from "@/lib/words"
 
 type LayerRow = { node: TreeNode; key: string; depth: number; parent: boolean }
 
-export function Layers({ model, tree, entered, selected, onSelect }: { model: Model; tree?: Tree; entered: string | null; selected: string | null; onSelect(id: string): void }) {
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+function layerRows(model: Model, tree: Tree | undefined, entered: string | null, closed: ReadonlySet<string>) {
   const rows: LayerRow[] = []
   const shown = (node: TreeNode) => {
     const el = model.elements[node.id]
@@ -32,6 +31,13 @@ export function Layers({ model, tree, entered, selected, onSelect }: { model: Mo
       if (closed.has(key)) rows.length = before
     })
   walk(tree?.roots ?? [], 0, "")
+  return rows
+}
+
+/** Long lists: nothing here is worked out again unless the page or its blocks have changed. */
+export const Layers = memo(function Layers({ model, tree, entered, selected, onSelect }: { model: Model; tree?: Tree; entered: string | null; selected: string | null; onSelect(id: string): void }) {
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+  const rows = useMemo(() => layerRows(model, tree, entered, closed), [model, tree, entered, closed])
   const toggle = (key: string) =>
     setClosed((old) => {
       const next = new Set(old)
@@ -48,7 +54,7 @@ export function Layers({ model, tree, entered, selected, onSelect }: { model: Mo
         const Icon = component ? Component : el.texts.length ? Type : parent ? LayersIcon : Box
         const text = el.texts[0]?.value
         return (
-          <li key={key} className="flex items-center" style={{ paddingLeft: depth * 10 }}>
+          <li key={key} className="flex items-center [contain-intrinsic-height:--spacing(7)] [content-visibility:auto]" style={{ paddingLeft: depth * 10 }}>
             {parent ? (
               <RowButton size="text" className="p-1 text-muted-foreground" aria-label={closed.has(key) ? "Развернуть" : "Свернуть"} onClick={() => toggle(key)}>
                 {closed.has(key) ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
@@ -66,7 +72,7 @@ export function Layers({ model, tree, entered, selected, onSelect }: { model: Mo
       })}
     </ul>
   )
-}
+})
 
 export function ComponentList({ model, entered, onOpen }: { model: Model; entered: string | null; onOpen(key: string): void }) {
   const all = Object.values(model.components)

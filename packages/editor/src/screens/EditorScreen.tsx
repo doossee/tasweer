@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, Check, Columns2, Eye, GitBranch, Monitor, MousePointer2, PanelLeft, Redo2, RotateCw, ScanSearch, Smartphone, SplitSquareHorizontal, Tablet, Undo2 } from "lucide-react"
+import { ArrowLeft, Check, Columns2, Eye, EyeOff, Layers as LayersIcon, Monitor, MousePointer2, PanelRight, Redo2, RotateCw, ScanSearch, Smartphone, SplitSquareHorizontal, Tablet, Undo2, X } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ComponentStage, type Look } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
 import { DeviceFrame, type Device } from "@/components/DeviceFrame"
 import { InsertMenu, type Piece } from "@/components/InsertMenu"
-import { ComponentInspector, ElementInspector, EmptyInspector, type Actions } from "@/components/Inspector"
+import { ComponentInspector, ElementInspector, type Actions } from "@/components/Inspector"
 import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
 import { ReviewDialog } from "@/components/ReviewDialog"
 import { SessionMenu } from "@/components/SessionMenu"
@@ -21,7 +21,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { SITE, STAGE, type CommitTarget, type EditInput, type Model, type Place } from "@/lib/api"
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
-import { canHold, canMove, isOpen, shownBy, type Tree } from "@/lib/tree"
+import { canHold, canMove, isOpen, rectOf, shownBy, type Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { checkWidths, problemKey, type Problem } from "@/lib/widths"
 import { labelOf, places, plural } from "@/lib/words"
@@ -37,15 +37,32 @@ type Tab = "layers" | "components" | "tasks" | "check"
 
 const CAPTION = 28
 const GAP = 16
+/** Width of the properties panel (w-70) with the gap around it. */
+const PROPERTIES = 296
+
+/** Small habits of this developer, kept between visits. */
+function useKept<T>(name: string, initial: T) {
+  const key = `tasweer-${name}`
+  const [value, setValue] = useState<T>(() => JSON.parse(localStorage.getItem(key) ?? "null") ?? initial)
+  useEffect(() => localStorage.setItem(key, JSON.stringify(value)), [key, value])
+  return [value, setValue] as const
+}
 
 type Props = { model: Model; busy: boolean; start: string | null; send: Send; say(text: string, bad?: boolean): void; onHome(): void }
 
 export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   const [path, setPath] = useState(start?.startsWith(SITE) && !start.startsWith("//") ? start : SITE)
-  const [view, setView] = useState<View>("both")
-  const [tool, setTool] = useState<Tool>("select")
+  const [kept, setKept] = useKept<keyof typeof VIEWS>("view", "desktop")
+  const [probe, setProbe] = useState<number | null>(null)
+  const view: View = probe ?? kept
+  const [tool, setTool] = useState<Tool>(start ? "select" : "view")
   const [tab, setTab] = useState<Tab>("layers")
   const [panels, setPanels] = useState(true)
+  /** The column with layers takes room from the site, so it is there only while it is wanted. */
+  const [left, setLeft] = useKept("left", false)
+  /** Properties float over the site, or stand beside it when pinned. */
+  const [pinned, setPinned] = useKept("pinned", false)
+  const [greeted, setGreeted] = useKept("greeted", false)
   const [selected, setSelected] = useState<string | null>(null)
   const [entered, setEntered] = useState<string | null>(null)
   const [look, setLook] = useState<Look>({})
@@ -59,7 +76,9 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   const accepted = useRef(new Set<string>())
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [allFrames, setFrames] = useState<Record<string, { doc: Document; tree: Tree }>>({})
-  const devices = useMemo<Device[]>(() => (typeof view === "number" ? [{ name: "Ширина", width: view }] : VIEWS[view]), [view])
+  // Alone on a large display, the computer's screen takes all the room there is.
+  const wide = Math.max(DESKTOP.width, Math.floor(size.width))
+  const devices = useMemo<Device[]>(() => (typeof view === "number" ? [{ name: "Ширина", width: view }] : view === "desktop" ? [{ ...DESKTOP, width: wide }] : VIEWS[view]), [view, wide])
   /** A device that left the screen leaves an empty document behind. */
   const frames = useMemo(() => Object.fromEntries(Object.entries(allFrames).filter(([name]) => devices.some((d) => d.name === name))), [allFrames, devices])
   const [matches, setMatches] = useState<Record<string, Match>>({})
@@ -81,8 +100,10 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   }
   const pickTool = (next: Tool) => {
     setTool(next)
-    if (next === "check") setTab("check")
-    else if (tab === "check") setTab("layers")
+    if (next === "check") {
+      setTab("check")
+      setLeft(true)
+    } else if (tab === "check") setTab("layers")
     if (next === "view") leave()
   }
   const pickTab = (next: Tab) => {
@@ -120,8 +141,11 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
     const el = model.elements[id]
     actions.open(el.component!, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))
   }
+  /** Pointing at something in a list means working on it, not using the site. */
+  const work = () => setTool((t) => (t === "view" ? "select" : t))
   /** Hand-written markup may sit inside a reused component: enter it first. */
   const reveal = (id: string) => {
+    work()
     const { owner } = model.elements[id]
     setEntered(owner && !isOpen(model, owner, null) ? owner : null)
     setSelected(id)
@@ -156,7 +180,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   const show = (p: Problem) => {
     setProblems(null)
     setEntered(null)
-    setView(p.width)
+    setProbe(p.width)
     if (p.id && model.elements[p.id]) reveal(p.id)
   }
   const apply = async () => {
@@ -168,6 +192,21 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
     if (!next) return
     if (next.commitError) finish(`Файлы записаны, но коммит не создан. ${next.commitError}`, true)
     else finish(next.branch ? `Коммит ${next.commit} в ветке ${next.branch}. Ваши файлы не менялись.` : `Коммит ${next.commit} создан`)
+  }
+
+  /** While the site is in use the keyboard is its own, except for the few keys that lead back to the tools. */
+  const onSiteKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.altKey || tool !== "view") return
+    const at = (e.composedPath()[0] ?? e.target) as HTMLElement
+    if (at.isContentEditable || at.closest?.("input, textarea, select, iframe, [role=textbox], [role=menu], [role=listbox], [role=combobox]")) return
+    if (e.metaKey || e.ctrlKey) {
+      if (e.code !== "Backslash") return
+      setPanels((on) => !on)
+    } else if (e.code === "KeyV") pickTool("select")
+    else if (e.code === "KeyX") pickTool("check")
+    else if (e.code === "KeyL") setLeft((on) => !on)
+    else return
+    e.preventDefault()
   }
 
   useEffect(() => {
@@ -187,6 +226,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
         }
         return
       }
+      if (key === "KeyL") setLeft((on) => !on)
       if (key === "Escape") selected ? setSelected(null) : setEntered(null)
       if ((key === "Delete" || key === "Backspace") && target) {
         e.preventDefault()
@@ -219,24 +259,27 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   const lookalikes = [...new Set(model.custom.map((c) => c.component))]
   const labCells = lookalikes.flatMap((key) => samples(model.components[key]))
   const labKey = labCells.map((c) => c.id).join()
+  // It is one more copy of the project, so it loads only when there is something to compare.
+  const comparing = labCells.length > 0 && (labReady || tool === "check" || model.custom.some((c) => c.id === current))
   useEffect(() => {
+    if (!comparing || labReady) return
     const timer = setInterval(() => {
       if ((lab.current?.contentWindow as StageWindow | null)?.tasweerStage?.ready) setLabReady(true)
     }, 100)
     return () => clearInterval(timer)
-  }, [])
+  }, [comparing, labReady])
   useEffect(() => {
-    if (labReady && labCells.length) (lab.current!.contentWindow as StageWindow).tasweerStage!.render({ sections: [{ title: "", cells: labCells }] })
+    if (labReady && lab.current && labCells.length) (lab.current.contentWindow as StageWindow).tasweerStage!.render({ sections: [{ title: "", cells: labCells }] })
   }, [labReady, labKey])
   useEffect(() => {
     const frame = Object.values(frames)[0]
-    if (!labReady || !frame) return
+    if (!labReady || !frame || !lab.current) return
     // Wait for styles of the latest draft and for colour transitions to settle.
     const timer = setTimeout(() => {
       const found: Record<string, Match> = {}
       for (const c of model.custom) {
-        const dom = frame.tree.all.find((n) => n.id === c.id)?.doms[0]
-        const match = dom?.isConnected && bestMatch(dom, model.components[c.component], lab.current!.contentDocument!)
+        const dom = frame.tree.byId.get(c.id)?.[0]?.doms[0]
+        const match = dom?.isConnected && lab.current && bestMatch(dom, model.components[c.component], lab.current.contentDocument!)
         if (match) found[c.id] = match
       }
       setMatches((old) => ({ ...old, ...found }))
@@ -245,108 +288,108 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   }, [labReady, labKey, model, frames])
 
   const frame = Object.values(frames)[0]
-  const chosen = current && frame?.tree.all.find((n) => n.id === current && n.doms[0]?.isConnected)
+  const chosen = current && frame?.tree.byId.get(current)?.find((n) => n.doms[0]?.isConnected)
   const shown = chosen ? shownBy(frame.tree, chosen) : []
+
+  /** The panel stands on the right, and moves over when it would cover what was just selected. */
+  const onLeft = useMemo(() => {
+    const rect = chosen && rectOf([chosen])
+    return Boolean(rect && rect.right * scale > size.width - PROPERTIES && rect.left * scale > PROPERTIES)
+  }, [current])
+  useEffect(() => {
+    if (current) setGreeted(true)
+  }, [current])
+
+  /** Components that are opened on a stage of their own, not on the page. */
+  const systems = useRef(new Set<string>())
+  const pickLayer = useCallback((id: string) => {
+    work()
+    setEntered((key) => (key && systems.current.has(key) ? null : key))
+    setSelected(id)
+  }, [])
+  systems.current = useMemo(() => new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.key)), [model.components])
 
   const onReady = useCallback((device: string, doc: Document, tree: Tree) => setFrames((f) => ({ ...f, [device]: { doc, tree } })), [])
   const reload = () => {
     for (const { doc } of Object.values(frames)) doc.defaultView?.location.reload()
   }
 
-  return (
-    <div className="flex h-full gap-2 p-2">
-      {panels && (
-        <Panel className="w-72 shrink-0">
-          <div className="p-1.5">
-            <SessionMenu model={model} onHome={onHome} onOpen={(id) => send("session-open", { id })} onCreate={(name) => send("session-new", { name })} />
-          </div>
-          <Segmented aria-label="Список" className="mx-2 mb-2" value={tab} onValueChange={(v) => pickTab(v as Tab)}>
-            <SegmentedItem value="layers">Слои</SegmentedItem>
-            <SegmentedItem value="components" title="Компоненты">
-              Система
-            </SegmentedItem>
-            <SegmentedItem value="tasks">
-              Задачи
-              {open.length > 0 && <span className="text-component tabular-nums">{open.length}</span>}
-            </SegmentedItem>
-            <SegmentedItem value="check">
-              Проверка
-              {findings > 0 && <span className="text-custom tabular-nums">{findings}</span>}
-            </SegmentedItem>
-          </Segmented>
-          <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
-            {tab === "layers" && (
-              <Layers
-                model={model}
-                tree={Object.values(frames)[0]?.tree}
-                entered={staged ? null : entered}
-                selected={current}
-                onSelect={(id) => {
-                  if (staged) setEntered(null)
-                  setSelected(id)
-                }}
-              />
-            )}
-            {tab === "components" && <ComponentList model={model} entered={entered} onOpen={(key) => actions.open(key)} />}
-            {tab === "tasks" && (
-              <TaskList
-                model={model}
-                onOpen={(t) => {
-                  setOpened(t.id)
-                  if (model.elements[t.element]) reveal(t.element)
-                }}
-              />
-            )}
-            {tab === "check" && (
-              <Button
-                variant="secondary"
-                size="sm"
-                className="mb-2 w-full"
-                disabled={checking}
-                onClick={async () => {
-                  setChecking(true)
-                  const found = await check()
-                  setChecking(false)
-                  if (found.length) setProblems(found)
-                  else say("Страница держится на всех ширинах: от 320 до 1536")
-                }}
-              >
-                {checking ? "Проверяю ширины" : "Проверить на всех ширинах"}
-              </Button>
-            )}
-            {tab === "check" && <Findings model={model} matches={matches} selected={current} onReveal={reveal} />}
-          </div>
-          <div className="flex h-10 items-center gap-2 border-t pr-1 pl-3 text-xs text-muted-foreground">
-            <GitBranch className="size-3.5" />
-            <span className="flex-1 truncate">{model.git.branch || "без git"}</span>
-            <ThemeButton />
-          </div>
-        </Panel>
-      )}
+  /** Selecting shows properties, using the site does not. */
+  const inspected = panels && tool !== "view" && Boolean(staged || current)
+  const beside = pinned || Boolean(staged)
+  const properties = inspected && (
+    <Panel data-properties="" className={cn("w-70 shrink-0", beside && "relative", !beside && "absolute top-2 z-20 max-h-[calc(100%-1rem)] shadow-lg", !beside && (onLeft ? "left-2" : "right-2"))}>
+      <div className="absolute top-3.5 right-2.5 z-10 flex">
+        {!staged && (
+          <Tooltip label={pinned ? "Показывать поверх сайта" : "Закрепить сбоку"}>
+            <Button variant="ghost" size="icon-sm" aria-label="Закрепить сбоку" aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
+              <PanelRight />
+            </Button>
+          </Tooltip>
+        )}
+        <Tooltip label="Закрыть" keys="Esc">
+          <Button variant="ghost" size="icon-sm" aria-label="Закрыть свойства" onClick={staged ? leave : () => setSelected(null)}>
+            <X />
+          </Button>
+        </Tooltip>
+      </div>
+      <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {staged ? (
+          <ComponentInspector model={model} component={staged} look={look} actions={actions} />
+        ) : (
+          <ElementInspector key={current} model={model} id={current!} match={matches[current!] ?? null} shown={shown} asking={asking} actions={actions} send={send} />
+        )}
+      </div>
+    </Panel>
+  )
 
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
+  return (
+    <div className="flex h-full flex-col gap-2 p-2">
+      {panels ? (
         <Panel className="h-11 shrink-0 flex-row items-center gap-1 rounded-full px-1.5">
+          <Tooltip label="Слои, компоненты и задачи" keys="L">
+            <Button variant="ghost" size={open.length ? "default" : "icon"} className={open.length ? "px-2.5" : undefined} aria-label="Слои" aria-pressed={left} onClick={() => setLeft(!left)}>
+              <LayersIcon />
+              {open.length > 0 && <span className="text-xs text-component tabular-nums">{open.length}</span>}
+            </Button>
+          </Tooltip>
+          <SessionMenu model={model} send={send} onHome={onHome} onSwitch={leave} />
+          <Separator />
+          <ToolButton label="Правка" keys="V" on={tool === "select"} onClick={() => pickTool("select")}>
+            <MousePointer2 />
+          </ToolButton>
+          <ToolButton label="Просмотр" keys="P" on={tool === "view"} onClick={() => pickTool("view")}>
+            <Eye />
+          </ToolButton>
+          <ToolButton label="Проверка" keys="X" on={tool === "check"} onClick={() => pickTool("check")}>
+            <ScanSearch />
+          </ToolButton>
+          {!staged && tool !== "view" && (
+            <InsertMenu
+              model={model}
+              owner={target?.owner ?? null}
+              where={place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null}
+              open={inserting}
+              onOpenChange={setInserting}
+              onInsert={insert}
+            />
+          )}
+          <Separator />
           {component ? (
             <>
               <Button variant="component" size="sm" onClick={leave}>
                 <ArrowLeft />
                 На сайт
               </Button>
-              <span className="truncate px-2">
+              <span className="min-w-0 flex-1 truncate px-2" title={`Правки изменят ${component.name} в ${places(component.usages.length)}`}>
                 {component.name}
                 <span className="text-muted-foreground"> · правки изменят его в {places(component.usages.length)}</span>
               </span>
-              <span className="flex-1" />
             </>
           ) : (
             <>
-              <Tooltip label="Боковые панели" keys="⌘\">
-                <Button variant="ghost" size="icon" aria-label="Боковые панели" aria-pressed={!panels} onClick={() => setPanels(!panels)}>
-                  <PanelLeft />
-                </Button>
-              </Tooltip>
               <Tooltip label="Обновить страницу">
-                <Button variant="ghost" size="icon" aria-label="Обновить страницу" onClick={reload}>
+                <Button variant="ghost" size="icon" aria-label="Обновить страницу" className="max-lg:hidden" onClick={reload}>
                   <RotateCw />
                 </Button>
               </Tooltip>
@@ -355,7 +398,10 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
             </>
           )}
           {!staged && (
-            <Segmented aria-label="Экраны" value={String(view)} onValueChange={(v) => setView(v as View)}>
+            <Segmented aria-label="Экраны" value={String(view)} onValueChange={(v) => {
+                setProbe(null)
+                setKept(v as keyof typeof VIEWS)
+              }}>
               <SegmentedItem value="both" aria-label="Оба экрана" title="Оба экрана">
                 <Columns2 />
               </SegmentedItem>
@@ -370,9 +416,112 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
               </SegmentedItem>
             </Segmented>
           )}
+          <Separator />
+          <Tooltip label="Отменить" keys="⌘Z">
+            <Button variant="ghost" size="icon" aria-label="Отменить" disabled={!model.canUndo || busy} onClick={() => send("undo")}>
+              <Undo2 />
+            </Button>
+          </Tooltip>
+          <Tooltip label="Вернуть" keys="⇧⌘Z">
+            <Button variant="ghost" size="icon" aria-label="Вернуть" disabled={!model.canRedo || busy} onClick={() => send("redo")}>
+              <Redo2 />
+            </Button>
+          </Tooltip>
+          <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать без правок"}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Показать без правок"
+              className="max-lg:hidden"
+              aria-pressed={model.showOriginal}
+              disabled={!model.edits.length}
+              onClick={() => send("original", { on: !model.showOriginal })}
+            >
+              <SplitSquareHorizontal />
+            </Button>
+          </Tooltip>
+          <Tooltip label="Скрыть всё, кроме сайта" keys="⌘\">
+            <Button variant="ghost" size="icon" aria-label="Скрыть панели" className="max-lg:hidden" onClick={() => setPanels(false)}>
+              <EyeOff />
+            </Button>
+          </Tooltip>
+          <ThemeButton />
+          <Button variant="secondary" size="sm" disabled={!model.edits.length && !model.written.length} onClick={() => setReview(true)}>
+            Изменения
+            {model.edits.length > 0 && <Badge variant="component">{model.edits.length}</Badge>}
+          </Button>
+          <Button size="sm" disabled={!model.edits.some((e) => !e.stale) || busy || checking} onClick={tryApply}>
+            <Check />
+            {checking ? "Проверяю" : "Применить"}
+          </Button>
         </Panel>
+      ) : (
+        <Tooltip label="Показать панели" keys="⌘\">
+          <Button variant="secondary" size="icon" aria-label="Показать панели" className="fixed top-3 right-3 z-30 shadow-lg" onClick={() => setPanels(true)}>
+            <Eye />
+          </Button>
+        </Tooltip>
+      )}
 
-        <div className="relative min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 gap-2">
+        {panels && left && (
+          <Panel className="w-66 shrink-0">
+            <Segmented aria-label="Список" className="m-2" value={tab} onValueChange={(v) => pickTab(v as Tab)}>
+              <SegmentedItem value="layers">Слои</SegmentedItem>
+              <SegmentedItem value="components" title="Компоненты">
+                Система
+              </SegmentedItem>
+              <SegmentedItem value="tasks">
+                Задачи
+                {open.length > 0 && <span className="text-component tabular-nums">{open.length}</span>}
+              </SegmentedItem>
+              <SegmentedItem value="check">
+                Проверка
+                {findings > 0 && <span className="text-custom tabular-nums">{findings}</span>}
+              </SegmentedItem>
+            </Segmented>
+            <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
+              {tab === "layers" && (
+                <Layers
+                  model={model}
+                  tree={Object.values(frames)[0]?.tree}
+                  entered={staged ? null : entered}
+                  selected={current}
+                  onSelect={pickLayer}
+                />
+              )}
+              {tab === "components" && <ComponentList model={model} entered={entered} onOpen={(key) => actions.open(key)} />}
+              {tab === "tasks" && (
+                <TaskList
+                  model={model}
+                  onOpen={(t) => {
+                    setOpened(t.id)
+                    if (model.elements[t.element]) reveal(t.element)
+                  }}
+                />
+              )}
+              {tab === "check" && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="mb-2 w-full"
+                  disabled={checking}
+                  onClick={async () => {
+                    setChecking(true)
+                    const found = await check()
+                    setChecking(false)
+                    if (found.length) setProblems(found)
+                    else say("Страница держится на всех ширинах: от 320 до 1536")
+                  }}
+                >
+                  {checking ? "Проверяю ширины" : "Проверить на всех ширинах"}
+                </Button>
+              )}
+              {tab === "check" && <Findings model={model} matches={matches} selected={current} onReveal={reveal} />}
+            </div>
+          </Panel>
+        )}
+        <div className="relative min-h-0 min-w-0 flex-1">
           <div ref={canvas} className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
             {size.width > 0 &&
               devices.map((device) => (
@@ -386,7 +535,8 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
                   pins={tool === "view" ? [] : open.map((t) => t.element)}
                   marks={tool === "check" && !entered}
                   interactive={tool === "view"}
-                  height={Math.max(100, size.height - CAPTION)}
+                  height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0))}
+                  caption={devices.length > 1}
                   scale={scale}
                   onSelect={select}
                   onStage={actions.stage}
@@ -396,84 +546,26 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
                   }}
                   onReady={onReady}
                   onLocked={say}
+                  onKey={onSiteKey}
                 />
               ))}
           </div>
           {staged && <ComponentStage key={staged.key} component={staged} look={look} onPick={setLook} />}
-          <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
+          {comparing && (
+            <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
+          )}
+          {!beside && properties}
+          {panels && !greeted && !staged && frame && (
+            <Panel className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 flex-row items-center gap-2 rounded-full py-1 pr-1 pl-4 shadow-lg">
+              <span className="whitespace-nowrap">{tool === "view" ? "Это просмотр: сайт работает как обычно. Клавиша V включает правку." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
+              <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>
+                <X />
+              </Button>
+            </Panel>
+          )}
         </div>
-
-        <div className="flex shrink-0 justify-center">
-          <Panel className="flex-row items-center gap-1 rounded-full p-1">
-            <ToolButton label="Правка" keys="V" on={tool === "select"} onClick={() => pickTool("select")}>
-              <MousePointer2 />
-            </ToolButton>
-            <ToolButton label="Просмотр" keys="P" on={tool === "view"} onClick={() => pickTool("view")}>
-              <Eye />
-            </ToolButton>
-            <ToolButton label="Проверка" keys="X" on={tool === "check"} onClick={() => pickTool("check")}>
-              <ScanSearch />
-            </ToolButton>
-            <span className="mx-1 h-4 w-px bg-border" />
-            {!staged && tool !== "view" && (
-              <InsertMenu
-                model={model}
-                owner={target?.owner ?? null}
-                where={place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null}
-                open={inserting}
-                onOpenChange={setInserting}
-                onInsert={insert}
-              />
-            )}
-            <Tooltip label="Отменить" keys="⌘Z">
-              <Button variant="ghost" size="icon" aria-label="Отменить" disabled={!model.canUndo || busy} onClick={() => send("undo")}>
-                <Undo2 />
-              </Button>
-            </Tooltip>
-            <Tooltip label="Вернуть" keys="⇧⌘Z">
-              <Button variant="ghost" size="icon" aria-label="Вернуть" disabled={!model.canRedo || busy} onClick={() => send("redo")}>
-                <Redo2 />
-              </Button>
-            </Tooltip>
-            <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать без правок"}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Показать без правок"
-                aria-pressed={model.showOriginal}
-                disabled={!model.edits.length}
-                onClick={() => send("original", { on: !model.showOriginal })}
-              >
-                <SplitSquareHorizontal />
-              </Button>
-            </Tooltip>
-          </Panel>
-        </div>
+        {beside && properties}
       </div>
-
-      {panels && (
-        <Panel className="w-70 shrink-0">
-          <div className="flex h-14 shrink-0 items-center gap-2 border-b px-2.5">
-            <Button variant="secondary" className="flex-1" disabled={!model.edits.length && !model.written.length} onClick={() => setReview(true)}>
-              Изменения
-              {model.edits.length > 0 && <Badge variant="component">{model.edits.length}</Badge>}
-            </Button>
-            <Button disabled={!model.edits.some((e) => !e.stale) || busy || checking} onClick={tryApply}>
-              <Check />
-              {checking ? "Проверяю" : "Применить"}
-            </Button>
-          </div>
-          <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            {staged ? (
-              <ComponentInspector model={model} component={staged} look={look} actions={actions} />
-            ) : current ? (
-              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} shown={shown} asking={asking} actions={actions} send={send} />
-            ) : (
-              <EmptyInspector />
-            )}
-          </div>
-        </Panel>
-      )}
 
       {review && (
         <ReviewDialog
@@ -503,12 +595,14 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   )
 }
 
+const Separator = () => <span className="mx-1 h-4 w-px shrink-0 bg-border" />
+
 function ToolButton({ label, keys, on, onClick, children }: { label: string; keys: string; on: boolean; onClick(): void; children: React.ReactNode }) {
   return (
     <Tooltip label={label} keys={keys}>
-      <Button variant="ghost" aria-label={label} aria-pressed={on} onClick={onClick}>
+      <Button variant="ghost" size={on ? "default" : "icon"} className={on ? "px-2.5" : undefined} aria-label={label} aria-pressed={on} onClick={onClick}>
         {children}
-        {on && label}
+        {on && <span className="max-lg:hidden">{label}</span>}
       </Button>
     </Tooltip>
   )
@@ -521,7 +615,7 @@ function AddressInput({ path, onGo }: { path: string; onGo(path: string): void }
   useEffect(() => setDraft(shown), [shown])
   return (
     <form
-      className="mx-1 flex min-w-0 flex-1 items-center"
+      className="mx-1 flex min-w-24 flex-1 items-center"
       onSubmit={(e) => {
         e.preventDefault()
         onGo(SITE + draft.replace(/^\/+/, ""))

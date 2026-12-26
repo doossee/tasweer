@@ -6,6 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { adoptProject } from '../src/legacy.js'
 import { forward } from '../src/remote.js'
+import { Project } from '../src/project.js'
 import { Sessions } from '../src/sessions.js'
 import { Tasks, plainTask } from '../src/tasks.js'
 
@@ -116,4 +117,35 @@ test('черновики и настройки под старым именем 
   fs.writeFileSync(path.join(root, 'tasveer.json'), '{}')
   adoptProject(root)
   assert.equal(fs.readFileSync(path.join(root, 'tasweer.json'), 'utf8'), '{"ui":"src/ui"}')
+})
+
+test('набор правок называется сам и переименовывается вместе с веткой', () => {
+  const sessions = new Sessions(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-names-')))
+  const first = sessions.create()
+  assert.match(first.name, /^Правки \d+ /)
+  const second = sessions.create()
+  assert.notEqual(first.branch, second.branch)
+  sessions.rename(first.id, 'Новая шапка')
+  assert.equal(first.branch, 'tasweer/novaya-shapka')
+  sessions.rename(second.id, 'Новая шапка')
+  assert.equal(second.branch, 'tasweer/novaya-shapka-2')
+  // The branch already exists in git, so only the name changes.
+  first.saved = { commit: 'abc', edits: '' }
+  sessions.rename(first.id, 'Шапка и меню')
+  assert.equal(first.branch, 'tasweer/novaya-shapka')
+  assert.throws(() => sessions.rename(first.id, ' '))
+})
+
+test('правка текста не трогает стили, новый класс добавляет только себя', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-css-'))
+  fs.mkdirSync(path.join(root, 'src'))
+  fs.writeFileSync(path.join(root, 'src/Page.tsx'), 'export function Page() {\n  return <h1 className="text-xl hover:underline">Привет</h1>\n}\n')
+  const project = new Project({ root, resolve: async () => null })
+  const id = Object.keys((await project.model()).elements)[0]
+  await project.stage({ type: 'text', id, index: 0, value: 'Пока' })
+  assert.deepEqual(project.draftClasses(), [])
+  const { target } = (await project.model()).elements[id].className
+  await project.stage({ type: 'class', target, changes: { text: 'text-3xl' } })
+  assert.ok(!project.draftClasses().includes('text-xl'))
+  assert.equal(project.draftClasses().length, 1)
 })

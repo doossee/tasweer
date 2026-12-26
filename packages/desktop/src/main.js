@@ -1,4 +1,4 @@
-// The Tasweer window: projects and sessions on the left, the editor of the open project beside them.
+// The Tasweer window: the list of projects, and over it the editor of the open one.
 // Each project keeps its own dev server and its own view, so switching loses nothing.
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, WebContentsView } from 'electron'
 import { createHash } from 'node:crypto'
@@ -9,13 +9,12 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { adoptFile } from 'tasweer/legacy'
 import { find, loadEnvironment, run } from './environment.js'
-import { buildMenu, projectMenu } from './menu.js'
+import { buildMenu, projectMenu, switchMenu } from './menu.js'
 import { Projects } from './projects.js'
 
 const MAC = process.platform === 'darwin'
-/** Same numbers as in packages/editor/src/desktop/DesktopApp.tsx. */
+/** Same number as in packages/editor/src/desktop/DesktopApp.tsx. */
 const TITLEBAR = 44
-const SIDEBAR = 264
 const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
 /** Modules do not load from file://, so the window's page has an address of its own. */
 const PAGE = 'tasweer://app/desktop.html'
@@ -27,7 +26,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'tasweer', privileges: { standar
 
 const settingsFile = path.join(app.getPath('userData'), 'window.json')
 adoptFile(path.join(path.dirname(app.getPath('userData')), 'Tasveer', 'window.json'), settingsFile)
-const settings = { sidebar: true, light: false, active: null, bounds: { width: 1440, height: 900 } }
+const settings = { light: false, active: null, bounds: { width: 1440, height: 900 } }
 try {
   Object.assign(settings, JSON.parse(fs.readFileSync(settingsFile, 'utf8')))
 } catch {}
@@ -43,6 +42,8 @@ const views = new Map()
 /** A folder with several projects in it, waiting for a choice. */
 let choice = null
 let notice = null
+/** The list of projects is shown instead of the open one. */
+let home = false
 /** Claude Code: null until looked at. */
 let claude = null
 let quitting = false
@@ -51,7 +52,7 @@ const environment = loadEnvironment()
 const projects = new Projects({ env: environment, changed: () => update() })
 if (!projects.map.has(settings.active)) settings.active = null
 
-const state = () => ({ mac: MAC, version: app.getVersion(), sidebar: settings.sidebar, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
+const state = () => ({ mac: MAC, version: app.getVersion(), home: home || !settings.active, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
 
 let updating = null
 function update() {
@@ -67,10 +68,9 @@ function update() {
 
 function layout() {
   const [width, height] = window.getContentSize()
-  const x = settings.sidebar ? SIDEBAR : 0
   for (const [root, view] of views) {
-    view.setBounds({ x, y: TITLEBAR, width: Math.max(0, width - x), height: Math.max(0, height - TITLEBAR) })
-    view.setVisible(root === settings.active && !choice)
+    view.setBounds({ x: 0, y: TITLEBAR, width, height: Math.max(0, height - TITLEBAR) })
+    view.setVisible(root === settings.active && !choice && !home)
   }
 }
 
@@ -108,12 +108,13 @@ function createView(root) {
   return view
 }
 
-/** Shows a project. With a session it opens that one, with "home" the page where a new one starts. */
-async function open(root, { id, home } = {}) {
+/** Shows a project, right on its site. With an id it opens that set of edits, with "fresh" a new one. */
+async function open(root, { id, fresh } = {}) {
   const project = projects.map.get(root)
   if (!project) return
   choice = null
   notice = null
+  home = false
   settings.active = root
   saveSettings()
   update()
@@ -121,11 +122,11 @@ async function open(root, { id, home } = {}) {
   if (project.status !== 'running') return
   const existing = views.get(root)
   const view = existing ?? createView(root)
-  if (!existing || id || home) {
+  if (!existing || id || fresh) {
     const url = new URL('__tasweer/', project.url)
     if (settings.light) url.searchParams.set('theme', 'light')
     if (id) url.searchParams.set('session', id)
-    if (home) url.searchParams.set('home', '')
+    if (fresh) url.searchParams.set('new', '')
     await view.webContents.loadURL(url.href).catch(() => {})
   }
   update()
@@ -134,10 +135,14 @@ async function open(root, { id, home } = {}) {
 
 function add(folder) {
   notice = null
+  home = false
   const apps = projects.add(folder)
   if (apps.length === 1) return open(apps[0])
   if (apps.length) choice = { folder, apps }
-  else notice = `В папке ${path.basename(folder)} нет проекта на Vite. Tasweer пока работает с проектами на React и Vite 5 или новее.`
+  else {
+    home = true
+    notice = `В папке ${path.basename(folder)} нет проекта на Vite. Tasweer пока работает с проектами на React и Vite 5 или новее.`
+  }
   update()
 }
 
@@ -160,7 +165,7 @@ const calls = {
   add: ({ folder }) => {
     if (fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return add(folder)
   },
-  open: ({ root, id, home }) => open(root, { id, home }),
+  open: ({ root, id, fresh }) => open(root, { id, fresh }),
   stop: ({ root }) => projects.stop(root),
   async install({ root }) {
     await projects.install(root)
@@ -183,11 +188,13 @@ const calls = {
     saveSettings()
     update()
   },
-  sidebar() {
-    settings.sidebar = !settings.sidebar
-    saveSettings()
+  home() {
+    home = !home && Boolean(settings.active)
     update()
+    if (!home) views.get(settings.active)?.webContents.focus()
   },
+  /** A menu of the system: anything drawn by the page would be under the editor. */
+  switch: () => switchMenu({ projects: projects.list(), active: settings.active }, calls).popup({ window, x: 84, y: TITLEBAR - 6 }),
   theme() {
     settings.light = !settings.light
     nativeTheme.themeSource = settings.light ? 'light' : 'dark'
@@ -213,7 +220,7 @@ const calls = {
 /** What the menu needs of the open project. */
 const menuActions = {
   ...calls,
-  newSession: () => (settings.active ? open(settings.active, { home: true }) : calls.pick()),
+  newSession: () => (settings.active ? open(settings.active, { fresh: true }) : calls.pick()),
   reload: () => (views.get(settings.active)?.webContents ?? window.webContents).reload(),
   devTools: () => (views.get(settings.active)?.webContents ?? window.webContents).toggleDevTools(),
 }
@@ -238,7 +245,8 @@ function createWindow() {
   window.on('resize', layout)
   window.on('focus', () => {
     projects.refresh()
-    if (!claude?.busy) checkClaude()
+    // Asking starts Claude Code, so it stops once the answer is yes.
+    if (!claude?.busy && !claude?.signedIn) checkClaude()
   })
   window.on('close', (event) => {
     settings.bounds = window.getNormalBounds()

@@ -33,12 +33,11 @@ export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" aria-label="Вставить" title="Вставить (I)">
+        <Button variant="ghost" size="icon" aria-label="Вставить" title="Вставить (I)">
           <Plus />
-          Вставить
         </Button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="center" className="max-h-96 w-64 overflow-y-auto">
+      <PopoverContent className="max-h-96 w-64 overflow-y-auto">
         <PanelNote className="px-2 py-1.5">{where ?? "Сначала выберите на сайте блок, рядом с которым вставить."}</PanelNote>
         {where && (
           <>

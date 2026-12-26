@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react"
 import { ArrowUpRight, ChevronRight, Component, Folder, FolderPlus, GitBranch, LoaderCircle, Palette, Play, ScanSearch, Trash2 } from "lucide-react"
 
-import { NewSession } from "@/components/SessionMenu"
 import { StatusDot } from "@/components/StatusDot"
 import { ThemeButton } from "@/components/ThemeButton"
 import { Badge } from "@/components/ui/badge"
@@ -14,9 +13,10 @@ import { inDesktop } from "@/lib/desktop"
 import { forgetProject, getProjects, openProject, type Model, type OtherProject } from "@/lib/api"
 import { plural, STATUS, when } from "@/lib/words"
 
-type Props = { model: Model; onOpen(id: string): void; onCreate(name: string): void; onRemove(id: string): void; say(text: string, bad?: boolean): void }
+type Props = { model: Model; /** Without an id: go on where the site was left. */
+  onOpen(id?: string): void; onRemove(id: string): void; say(text: string, bad?: boolean): void }
 
-export function HomeScreen({ model, onOpen, onCreate, onRemove, say }: Props) {
+export function HomeScreen({ model, onOpen, onRemove, say }: Props) {
   const [projects, setProjects] = useState<OtherProject[]>([])
   useEffect(() => {
     getProjects().then((r) => setProjects(r.projects), () => {})
@@ -56,7 +56,9 @@ export function HomeScreen({ model, onOpen, onCreate, onRemove, say }: Props) {
             </div>
             <Badge variant="success">{model.project.url?.replace(/^https?:\/\/|\/$/g, "") ?? "запущен"}</Badge>
           </div>
-          <NewSession autoFocus onCreate={onCreate} />
+          <Button size="lg" onClick={() => onOpen()}>
+            Открыть сайт
+          </Button>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <Component className="size-3.5" />
@@ -81,7 +83,7 @@ export function HomeScreen({ model, onOpen, onCreate, onRemove, say }: Props) {
 
         {model.sessions.length > 0 && (
           <section className="flex flex-col gap-1">
-            <PanelNote className="px-3 pb-1">Продолжить</PanelNote>
+            <PanelNote className="px-3 pb-1">Наборы правок</PanelNote>
             {model.sessions.map((s) => (
               <div key={s.id} className="flex items-center gap-1">
                 <RowButton data-session={s.id} size="lg" onClick={() => onOpen(s.id)}>
@@ -98,7 +100,7 @@ export function HomeScreen({ model, onOpen, onCreate, onRemove, say }: Props) {
                   <ChevronRight className="text-muted-foreground" />
                 </RowButton>
                 <Tooltip label={s.edits ? "Удалить вместе с правками" : "Удалить"}>
-                  <Button variant="ghost" size="icon" aria-label={`Удалить сессию ${s.name}`} onClick={() => onRemove(s.id)}>
+                  <Button variant="ghost" size="icon" aria-label={`Удалить ${s.name}`} onClick={() => onRemove(s.id)}>
                     <Trash2 />
                   </Button>
                 </Tooltip>

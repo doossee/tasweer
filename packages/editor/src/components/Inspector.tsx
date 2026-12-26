@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, MousePointer2, Plus, Replace, Rows2, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
@@ -37,7 +37,8 @@ function SourceLink({ file, line }: { file: string; line: number }) {
 function InspectorHeader({ title, kind, file, line }: { title: string; kind?: "component" | "custom"; file: string; line: number }) {
   return (
     <PanelSection className="gap-1">
-      <div className="flex items-center gap-2">
+      {/* The panel's own buttons stand in this corner. */}
+      <div className="flex min-h-7 items-center gap-2 pr-14">
         <h2 className="truncate text-base font-medium">{title}</h2>
         {kind === "component" && <Badge variant="component">Компонент</Badge>}
         {kind === "custom" && <Badge variant="custom">Самописное</Badge>}
@@ -78,16 +79,6 @@ function NewVariant({ component, from, el, actions }: { component: ComponentInfo
         </Button>
       </form>
     </PanelSection>
-  )
-}
-
-export function EmptyInspector() {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-      <MousePointer2 className="size-5 text-muted-foreground" />
-      <PanelTitle>Выберите элемент на сайте</PanelTitle>
-      <PanelNote>Двойное нажатие меняет текст или открывает компонент. Перетаскивание переносит блок. Клавиша C поручает правку Claude.</PanelNote>
-    </div>
   )
 }
 

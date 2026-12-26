@@ -33,7 +33,7 @@ export function ReviewDialog({ model, busy, onClose, onDrop, onClear, onApply, o
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent title="Изменения сессии">
+      <DialogContent title="Изменения">
         <div className="grid min-h-0 flex-1 grid-cols-3">
           <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto border-r p-2">
             {model.edits.map((e) => (
@@ -78,7 +78,7 @@ export function ReviewDialog({ model, busy, onClose, onDrop, onClear, onApply, o
             >
               <Segmented aria-label="Куда коммитить" value={target} onValueChange={(v) => setTarget(v as CommitTarget)}>
                 <SegmentedItem value="session" title={`Ветка ${session?.branch}. Ваши файлы не изменятся.`}>
-                  В ветку сессии
+                  В отдельную ветку
                 </SegmentedItem>
                 <SegmentedItem value="current" title="Файлы будут записаны и закоммичены в текущую ветку.">
                   В {model.git.branch || "текущую"}
