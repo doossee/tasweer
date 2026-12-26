@@ -4,7 +4,7 @@ import { changeClasses, layoutClasses, tokens } from './classes.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, remove, startOf } from './layout.js'
 import { freeNames, topNames } from './names.js'
-import { MARK } from './parse.js'
+import { children, MARK, VOID } from './parse.js'
 
 export class EditError extends Error {}
 
@@ -75,6 +75,22 @@ export function checkReach(mod, node) {
   if (local.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${local.join(', ')}.`)
 }
 
+/** `{user && <Card>{user.name}</Card>}`: outside of that condition there may be no user to read from. */
+export function checkGuards(mod, node, target) {
+  const inside = (outer, inner) => outer.start <= inner.start && inner.end <= outer.end
+  const code = mod.code.slice(node.start, node.end)
+  const visit = (n) => {
+    const branches = n.type === 'ConditionalExpression' ? [n.consequent, n.alternate] : n.type === 'LogicalExpression' && n.operator === '&&' ? [n.right] : []
+    const branch = branches.find((b) => inside(b, node))
+    if (branch && !(target && inside(branch, target))) {
+      const name = freeNames(n.test ?? n.left).find((x) => new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}\\s*[.[]`).test(code))
+      if (name) throw new EditError(`Блок показывается, только когда есть ${name}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
+    }
+    for (const child of children(n)) if (inside(child, node)) visit(child)
+  }
+  visit(mod.ast.program)
+}
+
 function put(s, mod, place, text) {
   if (place.into) {
     const { node, tag } = need(mod.elements, place.into)
@@ -85,7 +101,6 @@ function put(s, mod, place, text) {
   if (!list) throw new EditError('Рядом с корнем компонента нет места для других блоков.')
   beside(s, mod, list, node, place.before ? 'before' : 'after', text)
 }
-const VOID = new Set(['input', 'img', 'br', 'hr', 'textarea', 'select', 'video', 'iframe', 'svg'])
 
 const change = {
   text(s, mod, edit) {
@@ -127,6 +142,7 @@ const change = {
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
     if ((edit.place.into ? goal.scope : goal.listScope) !== element.listScope) checkReach(mod, element.node)
+    checkGuards(mod, element.node, edit.place.into ? goal.node : goal.listNode)
     const text = cut(mod, element.node, startOf(mod, element.listNode, element.node))
     remove(s, mod, element.listNode, element.node)
     put(s, mod, edit.place, text)

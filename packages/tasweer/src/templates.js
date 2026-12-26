@@ -160,7 +160,7 @@ const tagsOf = (code) => [...new Set([...code.matchAll(/<([A-Z]\w*)/g)].map((m) 
 export function template(name, mod, button = null) {
   const names = [...new Set(mod.exports.values())].filter((n) => /^[A-Z][a-z]/.test(n))
   const has = (n) => names.includes(n)
-  if (Object.hasOwn(FAMILIES, name)) {
+  if (Object.hasOwn(FAMILIES, name) && !mod.components.get(name)?.needs.length) {
     // Base UI takes the element to render as a prop, Radix takes it as the only child.
     const baseUi = /@base-ui/.test(mod.code)
     const code = FAMILIES[name].split('\n')
@@ -183,9 +183,14 @@ export function template(name, mod, button = null) {
   if (!component || /(Provider|Toaster|Portal|Boundary)$/.test(name) || !names.every((n) => n.startsWith(name))) return null
   const own = names.filter((n) => n !== name).map((n) => n.slice(name.length))
   if (own.some((n) => /(Trigger|Item|Provider|Portal|Root)$/.test(n))) return null
+  if (component.needs.length) return null
   const root = mod.elements.get(component.root)
-  const attrs = (component.options?.required ?? []).map((g) => ` ${g}="${component.options.defaults[g]}"`).join('')
-  const closed = isVoid.has(root?.tag) || (root?.units > 0 && !component.children) || /(Separator|Skeleton|Slider|Progress|Switch|Spinner|Checkbox)$/.test(name) || (component.plain && !component.children)
+  // A whole widget from a package, such as a calendar, has no place for a text.
+  const widget = !component.children && mod.imports.some((i) => i.local === root?.tag && !/^[.@~#]\//.test(i.source))
+  const linked = root && mod.imports.find((i) => i.local === root.tag && /^(Nav)?Link$/.test(i.imported))
+  const target = linked ? (linked.source.startsWith('next') ? ' href="/"' : ' to="/"') : ''
+  const attrs = target + (component.options?.required ?? []).map((g) => ` ${g}="${component.options.defaults[g]}"`).join('')
+  const closed = widget || isVoid.has(root?.tag) || (root?.units > 0 && !component.children) || /(Separator|Skeleton|Slider|Progress|Switch|Spinner|Checkbox)$/.test(name) || (component.plain && !component.children)
   if (closed) return { code: `<${name}${attrs} />`, parts: [name], button: false }
   const parts = [name]
   const part = (suffix, inner) => {

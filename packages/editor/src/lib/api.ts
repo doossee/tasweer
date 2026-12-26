@@ -74,6 +74,9 @@ export type ComponentInfo = {
   cva: Cva | null
   slot: Slot | null
   empty: boolean
+  /** False when it drops a className given from outside. */
+  takesClass: boolean
+  takesChildren: boolean
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */
@@ -164,12 +167,35 @@ export type CommitTarget = 'session' | 'current'
 
 export type Diff = { files: FilePatch[]; dirty: string[] }
 
+type Delta = { number: number; base: number; gone: string[]; files: Record<string, Model['elements']>; components: Model['components'] }
+
+/** The last whole model. Parts that did not change stay the same objects. */
+const held = { number: 0, files: {} as Delta['files'], components: {} as Model['components'] }
+
+function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { delta: Delta }): Model | null {
+  if (delta.base && delta.base !== held.number) return null
+  const files = { ...(delta.base ? held.files : {}), ...delta.files }
+  const components = { ...(delta.base ? held.components : {}), ...delta.components }
+  for (const name of delta.gone) {
+    const at = name.indexOf(' ')
+    delete (name.startsWith('files') ? files : components)[name.slice(at + 1)]
+  }
+  Object.assign(held, { number: delta.number, files, components })
+  return { ...rest, elements: Object.assign({}, ...Object.values(files)), components }
+}
+
 async function call<T>(name: string, body?: object): Promise<T> {
-  const init = body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
-  const res = await fetch(API + name, init)
+  const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json' }) }
+  const res = await fetch(API + name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) })
   const data = await res.json().catch(() => ({ error: `Сервер ответил ${res.status}` }))
   if (!res.ok || data.error) throw new Error(data.error)
-  return data
+  if (!data.delta) return data
+  const model = unpack(data)
+  if (model) return model as T
+  // Answers came out of order: ask for everything, but keep what only this answer knows.
+  held.number = 0
+  const { delta: _, ...own } = data
+  return { ...own, ...(await call<Model>('model')) } as T
 }
 
 export const getModel = () => call<Model>('model')

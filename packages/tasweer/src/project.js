@@ -13,7 +13,7 @@ import { findPhrases, readLocales } from './locales.js'
 import { freeNames } from './names.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
-import { checkReach, EditError, unmarked } from './render.js'
+import { checkGuards, checkReach, EditError, unmarked } from './render.js'
 import { template } from './templates.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
@@ -238,7 +238,9 @@ export class Project {
           exported: exported.has(c.name),
           usages: [], cva,
           slot: !cva && root?.className ? plainSlot(root.className) : null,
-          empty: isVoid.has(root?.tag),
+          empty: !c.takesChildren || isVoid.has(root?.tag),
+          takesClass: c.takesClass,
+          takesChildren: c.takesChildren,
         }
       }
     }
@@ -380,6 +382,7 @@ const mod = address && mods.get(fileOf(address))
     const element = live.elements.get(input.id)
     if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
     checkReach(live, element.node)
+    checkGuards(live, element.node, null)
     const target = fileOf(input.place.into ?? input.place.before ?? input.place.after)
     const home = mods.get(target)
     if (!home) throw new EditError('Файл не найден в проекте.')
@@ -489,6 +492,16 @@ const mod = address && mods.get(fileOf(address))
 
   /** Fill in what the server knows and the editor does not. */
   async prepare(edit, live, mods) {
+    const styled = edit.type === 'class' && live.elements.get(edit.target)
+    if (styled && !styled.hasClassName) {
+      const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []
+      if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`${name} не принимает классы снаружи. Откройте его или оберните в ряд.`)
+    }
+    const holder = edit.place?.into && live.elements.get(edit.place.into)
+    if (holder) {
+      const [file, name] = (await this.componentKey(holder.tag, live, mods))?.split('#') ?? []
+      if (mods.get(file)?.components.get(name)?.takesChildren === false) throw new EditError(`Внутрь ${name} ничего не положить: этот компонент не показывает вложенное.`)
+    }
     if (edit.type === 'variant') {
       const cva = [...live.cvas.values()].find((c) => c.id === edit.cva)
       if (cva?.groups[edit.group]?.[edit.name]) throw new EditError(`Вариант «${edit.name}» уже есть.`)
@@ -537,11 +550,18 @@ const mod = address && mods.get(fileOf(address))
     // Without an example in the project: the alias it uses for the folder next door, or a relative path.
     const cousin = [...this.importedAs].find(([k]) => path.posix.dirname(k.split('#')[0]) === path.posix.dirname(file))
     const base = (f) => path.posix.basename(f).replace(/\.[jt]sx?$/, '')
-    const folder = cousin && base(cousin[0].split('#')[0]) === cousin[1].source.split('/').at(-1) && path.posix.dirname(cousin[1].source)
     const alias = this.options.alias && file.startsWith(`${this.uiDir}/`) && this.options.alias + file.slice(this.uiDir.length).replace(/\.[jt]sx$/, '')
     const exports = mods.get(file).exports
     const imported = known?.imported ?? (exports.get(name) === name ? name : [...exports].find(([, local]) => local === name)?.[0]) ?? name
-    return { component: name, imported, importPath: known?.source ?? (folder ? `${folder}/${base(file)}` : alias || relativeImport(live.file, file)), resolved }
+    const guesses = [known?.source, cousin && `${path.posix.dirname(cousin[1].source)}/${base(file)}`, cousin && `${cousin[1].source}/${base(file)}`, alias]
+    let importPath = relativeImport(live.file, file)
+    // A guess counts only if it leads to this very component.
+    for (const source of guesses.filter(Boolean)) {
+      if ((await this.exported(await this.resolveFile(source, live.file), imported, mods, true)) !== key) continue
+      importPath = source
+      break
+    }
+    return { component: name, imported, importPath, resolved }
   }
 
   /** Run a change to the drafts and remember the state before it. */

@@ -12,7 +12,10 @@ import { Project } from '../src/project.js'
 import { rebase } from '../src/rebase.js'
 import { EditError } from '../src/render.js'
 import { detect } from '../src/config.js'
+import { addImports } from '../src/imports.js'
 import { slug } from '../src/sessions.js'
+import { template } from '../src/templates.js'
+import MagicString from 'magic-string'
 
 const PAGE = `import { Link } from "react-router"
 
@@ -414,4 +417,64 @@ test('variants are read from the props type when there is no cva', () => {
 export const Btn = ({ variant = "b", tone }: P) => <button className={tone}>{variant}</button>`)
   const { groups, defaults, required, typed } = mod.components.get('Btn').options
   assert.deepEqual([Object.keys(groups), defaults, required, typed], [['variant', 'tone'], { variant: 'b', tone: 'x' }, ['tone'], true])
+})
+
+test('компонент с именем встроенного объекта не подменяет его', () => {
+  const mod = parseModule('a.tsx', `import x from './x'\n\nexport const A = () => {\n  if (!x) throw new Error('no')\n  return <div>{x}</div>\n}\n`)
+  const s = new MagicString(mod.code)
+  assert.equal(addImports(s, mod, [{ component: 'Error', importPath: './error' }]).get('Error'), 'UiError')
+  assert.match(s.toString(), /import \{ Error as UiError \} from '.\/error'/)
+})
+
+test('без обязательных данных компонент не предлагается, готовый виджет вставляется без текста', () => {
+  const mod = parseModule('a.tsx', `import { DayPicker } from 'react-day-picker'
+type P = { options: string[]; label?: string }
+export function Pick({ options }: P) { return <ul className="p-2">{options}</ul> }`)
+  assert.deepEqual(mod.components.get('Pick').needs, ['options'])
+  assert.equal(mod.components.get('Pick').takesClass, false)
+  assert.equal(template('Pick', mod), null)
+  const calendar = parseModule('c.tsx', `import { DayPicker } from 'react-day-picker'\nexport function Calendar({ className, ...props }) { return <DayPicker className={className} {...props} /> }`)
+  assert.equal(calendar.components.get('Calendar').takesClass, true)
+  assert.equal(template('Calendar', calendar).code, '<Calendar />')
+})
+
+test('блок не уезжает из условия, от которого зависят его данные', () => {
+  const mod = parseModule('a.tsx', `export function A({ user, open }) {
+  return (
+    <main>
+      <h1>Hi</h1>
+      {user && (
+        <section>
+          <p>{user.name}</p>
+          <i>{user?.name}</i>
+          <b>{open}</b>
+        </section>
+      )}
+    </main>
+  )
+}`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const move = (what, place) => play(mod, { type: 'move', uid: '1', id: id(what), place, name: 'x' })
+  assert.throws(() => move('p', { after: id('h1') }), /user/)
+  assert.ok(move('p', { after: id('b') }))
+  assert.ok(move('i', { after: id('h1') }))
+  assert.ok(move('b', { after: id('h1') }))
+})
+
+test('в другую ветку условия блок тоже не переносится', () => {
+  const mod = parseModule('a.tsx', `export function A({ user }) {
+  return <main>{user ? <section><p>{user.name}</p></section> : <aside><b>Hi</b></aside>}</main>
+}`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  assert.throws(() => play(mod, { type: 'move', uid: '1', id: id('p'), place: { after: id('b') }, name: 'x' }), /user/)
+})
+
+test('компонент знает, показывает ли он вложенное', () => {
+  const mod = parseModule('a.tsx', `
+export function Card(props) { return <div {...props} /> }
+export function Input({ label, ...props }) { return <label>{label}<input {...props} /></label> }
+export function Check(props) { return <Root {...props}><Icon /></Root> }
+export function Row({ children }) { return <div>{children}</div> }
+export function Page() { return <main /> }`)
+  assert.deepEqual([...mod.components.values()].map((c) => [c.name, c.takesChildren]), [['Card', true], ['Input', false], ['Check', false], ['Row', true], ['Page', false]])
 })

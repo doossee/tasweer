@@ -108,7 +108,8 @@ export function ElementInspector({ model, id, match, shown, asking, actions, sen
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
   const fields = Object.entries(el.props).filter(([k, v]) => typeof v === "string" && !(k in look) && !["key", "type", "role", "id", "htmlFor", "path"].includes(k))
-  const slot: Slot | null = el.className ?? (el.hasClassName ? null : { target: el.id, classes: "" })
+  const deaf = !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
+  const slot: Slot | null = el.className ?? (el.hasClassName || deaf ? null : { target: el.id, classes: "" })
 
   return (
     <>
@@ -200,7 +201,7 @@ export function ElementInspector({ model, id, match, shown, asking, actions, sen
       )}
       {!custom && !slot && (
         <PanelSection>
-          <PanelNote>Вид этого элемента собирается в коде, здесь его не изменить.</PanelNote>
+          <PanelNote>{deaf ? `${nameOf(model, el)} не принимает размещение снаружи. Измените его внутри компонента или оберните в ряд.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
         </PanelSection>
       )}
 

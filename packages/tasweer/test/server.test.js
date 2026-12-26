@@ -6,6 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { adoptProject } from '../src/legacy.js'
 import { forward } from '../src/remote.js'
+import { Delta } from '../src/delta.js'
 import { Project } from '../src/project.js'
 import { Sessions } from '../src/sessions.js'
 import { Tasks, plainTask } from '../src/tasks.js'
@@ -148,4 +149,19 @@ test('правка текста не трогает стили, новый кл�
   await project.stage({ type: 'class', target, changes: { text: 'text-3xl' } })
   assert.ok(!project.draftClasses().includes('text-xl'))
   assert.equal(project.draftClasses().length, 1)
+})
+
+test('после первого ответа приходит только то, что изменилось', () => {
+  const delta = new Delta()
+  const model = (text) => ({
+    edits: [],
+    elements: { 'a:1:1': { file: 'a', text }, 'b:1:1': { file: 'b' } },
+    components: { 'a#A': { usages: [] }, ...(text === 'раз' && { 'a#B': {} }) },
+  })
+  const first = JSON.parse(delta.pack(model('раз'), 0))
+  assert.deepEqual(Object.keys(first.delta.files), ['a', 'b'])
+  const second = JSON.parse(delta.pack(model('два'), 1))
+  assert.deepEqual(second, { delta: { number: 2, base: 1, gone: ['components a#B'], files: { a: { 'a:1:1': { file: 'a', text: 'два' } } }, components: {} }, edits: [] })
+  // An editor that has missed an answer gets everything.
+  assert.equal(JSON.parse(delta.pack(model('два'), 1)).delta.base, 0)
 })

@@ -28,7 +28,8 @@ type Props = {
   onSelect(id: string | null, options?: { open?: boolean }): void
   onStage(edit: EditInput): void
   onNavigate(path: string): void
-  onReady(device: string, doc: Document, tree: Tree): void
+  /** `texts`: words on the page have changed too. */
+  onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   onLocked(message: string): void
   /** Keys pressed while the site itself has the keyboard. */
   onKey(e: KeyboardEvent): void
@@ -84,6 +85,7 @@ export function DeviceFrame(props: Props) {
   /** Whether anything is drawn over the page that has to follow it. */
   const outlined = useRef(false)
   const read = useRef<Tree | null>(null)
+  const typing = useRef(false)
 
   /** Set while the frame loads an address we gave it: until then it still reports the old one. */
   const moving = useRef(false)
@@ -95,6 +97,7 @@ export function DeviceFrame(props: Props) {
     const d = doc()
     if (!d?.defaultView) return
     let queued = false
+    let texts = false
     /** The page is not read again before this moment, however often it changes. */
     let rest = 0
     const refresh = () => {
@@ -110,7 +113,8 @@ export function DeviceFrame(props: Props) {
           read.current = tree
           setTree(tree)
           setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
-          latest.current.onReady(latest.current.device.name, d, tree)
+          latest.current.onReady(latest.current.device.name, d, tree, texts)
+          texts = false
           follow()
           const now = performance.now()
           rest = now + Math.max(200, (now - start) * 10)
@@ -130,7 +134,13 @@ export function DeviceFrame(props: Props) {
       })
     }
     // Animations write to "style" on every frame. That moves blocks, but never makes new ones.
-    new MutationObserver((records) => (records.some((r) => r.attributeName !== 'style') ? refresh() : follow())).observe(d, {
+    const changed = (records: MutationRecord[]) => {
+      // While someone types, the page is not what it will be. The end of typing counts as a change.
+      if (typing.current || records.every((r) => r.attributeName === 'style')) return follow()
+      texts ||= records.some((r) => r.type === 'characterData' || r.type === 'childList')
+      refresh()
+    }
+    new MutationObserver(changed).observe(d, {
       childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'],
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
@@ -295,10 +305,12 @@ export function DeviceFrame(props: Props) {
     box.focus()
     d.getSelection()?.selectAllChildren(box)
     setEditing(true)
+    typing.current = true
     let done = false
     const finish = (save: boolean) => {
       if (done) return
       done = true
+      typing.current = false
       const next = (box.textContent ?? '').replace(/\s+/g, ' ').trim()
       box.replaceWith(text)
       setEditing(false)

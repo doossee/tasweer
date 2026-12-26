@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
 import { changeConfig, readConfig } from './config.js'
+import { Delta } from './delta.js'
 import { preview } from './draft.js'
 import { git } from './git.js'
 import { adoptProject } from './legacy.js'
@@ -165,6 +166,7 @@ export default function tasweer(given = {}) {
       for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
     }
     reopen()
+    const delta = new Delta()
     let address = null
     // Local addresses always work. Any other one has to be listed in tasweer.json.
     const urls = (options.urls ?? []).filter((u) => u.mode === 'code').map((u) => new URL(u.url).host)
@@ -495,7 +497,9 @@ export default function tasweer(given = {}) {
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         const result = name === 'project-open' ? handler(body) : queue.then(() => handler(body))
         if (name !== 'project-open') queue = result.catch(() => {})
-        send(200, 'application/json', JSON.stringify(await result))
+        const answer = await result
+        const have = req.headers['x-tasweer-have']
+        send(200, 'application/json', have !== undefined && answer.elements ? delta.pack(answer, Number(have)) : JSON.stringify(answer))
       } catch (error) {
         if (!(error instanceof EditError)) config.logger.error(`[tasweer] ${error.stack}`)
         send(error instanceof EditError ? 422 : 500, 'application/json', JSON.stringify({ error: error.message }))

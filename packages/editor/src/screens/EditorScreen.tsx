@@ -309,7 +309,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
   }, [])
   systems.current = useMemo(() => new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.key)), [model.components])
 
-  const onReady = useCallback((device: string, doc: Document, tree: Tree) => setFrames((f) => ({ ...f, [device]: { doc, tree } })), [])
+  const onReady = useCallback((device: string, doc: Document, tree: Tree, texts: boolean) => setFrames((f) => (!texts && f[device]?.tree === tree && f[device].doc === doc ? f : { ...f, [device]: { doc, tree } })), [])
   const reload = () => {
     for (const { doc } of Object.values(frames)) doc.defaultView?.location.reload()
   }

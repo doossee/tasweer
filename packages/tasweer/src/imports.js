@@ -17,12 +17,14 @@ const common = (a, b) => {
  */
 export function addImports(s, mod, wanted) {
   const locals = new Map()
+  // A component called Error or Map would take the place of the built-in one this file uses.
+  const taken = used(mod.ast)
   const missing = new Map()
   for (const { component, imported = component, importPath, resolved = [] } of wanted) {
     const sources = [importPath, ...resolved]
     const known = mod.imports.find((i) => i.imported === imported && sources.includes(i.source) && !i.typeOnly)
     // Without a path the component lives in this very file.
-    const local = known?.local ?? (importPath && mod.names.has(component) ? `Ui${component}` : component)
+    const local = known?.local ?? (importPath && (mod.names.has(component) || taken.has(component)) ? `Ui${component}` : component)
     locals.set(component, local)
     if (known || !importPath) continue
     const from = missing.get(importPath) ?? { named: [], sources }

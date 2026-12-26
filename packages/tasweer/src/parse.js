@@ -263,9 +263,32 @@ export function parseModule(file, code, draft = false) {
     component.plain = !component.fn.params?.length
     component.children = /\bchildren\b/.test(body)
     component.asChild = /\basChild\b/.test(body)
+    component.takesClass = takesClass(component.fn.params?.[0], body)
+    component.takesChildren = takesChildren(component, mod)
+    component.needs = requiredProps(component, types)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
   }
   return mod
+}
+
+/** Whether a className given from outside gets anywhere. */
+function takesClass(param, body) {
+  const pattern = param?.type === 'AssignmentPattern' ? param.left : param
+  if (!pattern) return false
+  if (pattern.type !== 'ObjectPattern') return /\bclassName\b|\{\s*\.\.\./.test(body)
+  return pattern.properties.some((p) => p.type === 'RestElement' || p.key?.name === 'className')
+}
+
+/** Elements that hold no markup of their own. */
+export const VOID = new Set(['input', 'img', 'br', 'hr', 'textarea', 'select', 'video', 'iframe', 'svg'])
+
+/** Whether markup put between its tags gets anywhere. */
+function takesChildren(component, mod) {
+  if (!component.fn.params?.length) return false
+  if (component.children) return true
+  return [...mod.elements.values()].some(({ owner, tag, node }) => owner === component.name && !VOID.has(tag)
+    && !node.children.some((c) => c.type !== 'JSXText' || c.value.trim())
+    && node.openingElement.attributes.some((a) => a.type === 'JSXSpreadAttribute'))
 }
 
 /** Local type aliases and interfaces by name. */
@@ -279,6 +302,27 @@ function typeTable(ast) {
   return table
 }
 
+const membersOf = (type, types) => {
+  if (type?.type === 'TSTypeLiteral') return type.members
+  if (type?.type === 'TSIntersectionType') return type.types.flatMap((t) => membersOf(t, types))
+  if (type?.type === 'TSTypeReference') return membersOf(types.get(type.typeName.name), types)
+  return []
+}
+const propsType = (component, types) => {
+  const first = component.fn.params?.[0]
+  const pattern = first?.type === 'AssignmentPattern' ? first.left : first
+  return pattern?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
+}
+
+/** Props that a new instance could not do without, and that nobody but the developer can fill in. */
+function requiredProps(component, types) {
+  return membersOf(propsType(component, types), types).filter((m) => {
+    const name = m.key?.name
+    if (!name || m.optional || name in (component.options?.groups ?? {})) return false
+    return name !== 'children' || m.typeAnnotation?.typeAnnotation.type === 'TSFunctionType'
+  }).map((m) => m.key.name)
+}
+
 /**
  * Variants of a component that does not use cva, read from its props type: every prop that is a
  * union of plain strings. The values have no classes of their own, so `typed` closes style editing.
@@ -286,23 +330,16 @@ function typeTable(ast) {
 function readOptions(component, types) {
   const first = component.fn.params?.[0]
   const pattern = first?.type === 'AssignmentPattern' ? first.left : first
-  const members = (type) => {
-    if (type?.type === 'TSTypeLiteral') return type.members
-    if (type?.type === 'TSIntersectionType') return type.types.flatMap(members)
-    if (type?.type === 'TSTypeReference') return members(types.get(type.typeName.name))
-    return []
-  }
   const literals = (type) => {
     if (type?.type === 'TSTypeReference') return literals(types.get(type.typeName.name))
     if (type?.type !== 'TSUnionType') return null
     const values = type.types.map((t) => (t.type === 'TSLiteralType' && t.literal.type === 'StringLiteral' ? t.literal.value : null))
     return values.includes(null) ? null : values
   }
-  const annotation = pattern?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
   const groups = {}
   const defaults = {}
   const required = []
-  for (const m of members(annotation)) {
+  for (const m of membersOf(propsType(component, types), types)) {
     const name = m.key?.name
     const values = name && literals(m.typeAnnotation?.typeAnnotation)
     // The HTML type of a button is behaviour, not a look.

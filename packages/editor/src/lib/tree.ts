@@ -124,11 +124,28 @@ function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | nul
   })
 }
 
+type Lists = { byList: Map<string, ElementInfo[]>; byParent: Map<string, string> }
+const known = new WeakMap<Model['elements'], Lists>()
+
+/** Thousands of elements are sorted into their lists once for each model, not on each click. */
+function listsOf({ elements }: Model): Lists {
+  const hit = known.get(elements)
+  if (hit) return hit
+  const lists: Lists = { byList: new Map(), byParent: new Map() }
+  for (const e of Object.values(elements)) {
+    if (!e.list) continue
+    const same = lists.byList.get(e.list)
+    if (same) same.push(e)
+    else lists.byList.set(e.list, [e])
+    if (e.parent && !lists.byParent.has(e.parent)) lists.byParent.set(e.parent, e.list)
+  }
+  for (const list of lists.byList.values()) list.sort((a, b) => a.unit - b.unit)
+  known.set(elements, lists)
+  return lists
+}
+
 /** Neighbours in the code, in order. */
-export const neighbours = (model: Model, el: ElementInfo) =>
-  Object.values(model.elements)
-    .filter((e) => el.list && e.list === el.list)
-    .sort((a, b) => a.unit - b.unit)
+export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf(model).byList.get(el.list) ?? []) : [])
 
 export const canMove = (el: ElementInfo) => Boolean(el.direct && el.list)
 
@@ -167,7 +184,7 @@ export function findDrop(model: Model, tree: Tree, entered: string | null, node:
     const rect = rectOf([n])
     return i === boxes.length - 1 || (rect && !near(rect, x, y))
   })
-  const list = holder ? Object.values(model.elements).find((e) => e.parent === holder.id && e.list)?.list : el.list
+  const list = holder ? listsOf(model).byParent.get(holder.id) : el.list
   const blocks = list ? blocksOf(model, tree, list, holder ?? holderOf(model, node)) : []
   if (!blocks.length) {
     const rect = holder && rectOf([holder])
