@@ -27,6 +27,8 @@ export type DesktopState = {
   projects: DesktopProject[]
   choice: { folder: string; apps: string[] } | null
   notice: string | null
+  /** A newer version: ready to start, or waiting for the person to do something. */
+  update: { status: "ready" | "move" | "manual" | "failed"; version: string } | null
   claude: { installed: boolean; signedIn: boolean; busy: boolean } | null
 }
 
@@ -42,9 +44,9 @@ export const inDesktop = navigator.userAgent.includes("Tasweer/")
 
 /** Lets the app's window be opened, and edited in Tasweer, as an ordinary page. */
 function sample(): Desktop {
-  const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, commit: null })
+  const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, working: false, commit: null })
   let state: DesktopState = {
-    mac: true, version: "1.3.0", home: true, light: false, active: null, choice: null, notice: null,
+    mac: true, version: "1.4.0", home: true, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
     claude: { installed: true, signedIn: false, busy: false },
     projects: [
       { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },

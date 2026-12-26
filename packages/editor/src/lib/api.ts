@@ -13,6 +13,8 @@ export type Session = {
   updated: string
   edits: number
   tasks: number
+  /** Claude is busy with one of its tasks. */
+  working: boolean
   commit: string | null
   status: 'draft' | 'saved' | 'applied' | 'empty'
 }

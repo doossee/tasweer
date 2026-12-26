@@ -10,7 +10,7 @@ export function buildMenu(actions) {
         ? [{
             label: app.name,
             submenu: [
-              { role: 'about', label: 'О программе Tasweer' }, line,
+              { role: 'about', label: 'О программе Tasweer' }, { label: 'Проверить обновления…', click: () => actions.checkUpdates() }, line,
               { role: 'hide', label: 'Скрыть Tasweer' }, { role: 'hideOthers', label: 'Скрыть остальные' }, { role: 'unhide', label: 'Показать все' }, line,
               { role: 'quit', label: 'Завершить Tasweer' },
             ],

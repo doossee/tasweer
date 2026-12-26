@@ -11,6 +11,7 @@ import { adoptFile } from 'tasweer/legacy'
 import { find, loadEnvironment, run } from './environment.js'
 import { buildMenu, projectMenu, switchMenu } from './menu.js'
 import { Projects } from './projects.js'
+import { RELEASES, Updater } from './updater.js'
 
 const MAC = process.platform === 'darwin'
 /** Same number as in packages/editor/src/desktop/DesktopApp.tsx. */
@@ -52,7 +53,22 @@ const environment = loadEnvironment()
 const projects = new Projects({ env: environment, changed: () => update() })
 if (!projects.map.has(settings.active)) settings.active = null
 
-const state = () => ({ mac: MAC, version: app.getVersion(), home: home || !settings.active, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
+const HOUR = 3_600_000
+/** Only a packed Mac app can be replaced. */
+const updater = MAC && app.isPackaged
+  ? new Updater({
+      version: app.getVersion(),
+      arch: process.arch,
+      bundle: path.resolve(process.execPath, '../../..'),
+      dir: path.join(app.getPath('userData'), 'update'),
+      fetch: (...args) => net.fetch(...args),
+      changed: () => update(),
+      // The smoke test keeps a release of its own on this computer.
+      ...(process.env.TASWEER_FEED && { feed: process.env.TASWEER_FEED, files: new URL('.', process.env.TASWEER_FEED).href }),
+    })
+  : null
+
+const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), home: home || !settings.active, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
 
 let updating = null
 function update() {
@@ -202,6 +218,18 @@ const calls = {
     saveSettings()
     update()
   },
+  async update() {
+    const { status } = updater?.offer ?? {}
+    if (status === 'move') return app.moveToApplicationsFolder()
+    if (status !== 'ready') return shell.openExternal(RELEASES)
+    // Edits are saved as they are made. Only Claude would be cut short.
+    if (projects.list().some((p) => p.own && p.sessions.some((s) => s.working))) {
+      const { response } = await dialog.showMessageBox(window, { message: 'Claude ещё работает над задачей', detail: 'После перезапуска её придётся запустить снова. Правки сохранятся.', buttons: ['Подождать', 'Обновить сейчас'], defaultId: 0, cancelId: 0 })
+      if (response !== 1) return
+    }
+    updater.swap()
+    app.quit()
+  },
   node: () => shell.openExternal('https://nodejs.org/'),
   async claude() {
     if (claude && !claude.installed) return shell.openExternal('https://code.claude.com/docs/en/setup')
@@ -222,6 +250,13 @@ const menuActions = {
   ...calls,
   newSession: () => (settings.active ? open(settings.active, { fresh: true }) : calls.pick()),
   reload: () => (views.get(settings.active)?.webContents ?? window.webContents).reload(),
+  async checkUpdates() {
+    if (!updater) return shell.openExternal(RELEASES)
+    const found = await updater.check()
+    if (found === 'offered') return
+    const message = found === 'latest' ? 'У вас последняя версия' : 'Не получилось проверить обновления'
+    dialog.showMessageBox(window, { message, detail: found === 'latest' ? `Tasweer ${app.getVersion()}` : 'Проверьте соединение и попробуйте ещё раз.', buttons: ['Понятно'] })
+  },
   devTools: () => (views.get(settings.active)?.webContents ?? window.webContents).toggleDevTools(),
 }
 
@@ -239,6 +274,7 @@ function createWindow() {
   const page = new URL(PAGE)
   if (settings.light) page.searchParams.set('theme', 'light')
   window.loadURL(page.href)
+  window.webContents.once('did-finish-load', () => updater?.started())
   // The window's own page never leaves: a folder dropped beside the target would replace it.
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -298,6 +334,10 @@ app.whenReady().then(() => {
   createWindow()
   setInterval(() => window.isVisible() && projects.refresh(), 1500)
   checkClaude()
+  if (updater) {
+    setTimeout(() => updater.check(), 5000)
+    setInterval(() => updater.check(), 4 * HOUR)
+  }
   if (dropped) calls.add({ folder: dropped })
   else if (settings.active) open(settings.active)
 })

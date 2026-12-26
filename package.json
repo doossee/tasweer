@@ -20,6 +20,6 @@
     "build:editor": "npm run build -w @tasweer/editor",
     "build": "npm run build -w demo",
     "typecheck": "tsc -p packages/editor && tsc -p apps/demo",
-    "test": "node --test packages/tasweer/test/*.test.js"
+    "test": "node --test packages/tasweer/test/*.test.js packages/desktop/test/*.test.js"
   }
 }

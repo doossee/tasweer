@@ -74,7 +74,7 @@ export class Sessions {
   /** What the UI shows in lists. */
   summary() {
     return this.list.map(({ id, name, branch, updated, edits, saved, applied, tasks }) => ({
-      id, name, branch, updated, edits: edits.length, tasks: tasks.filter((t) => t.status !== 'done').length, commit: saved?.commit ?? null,
+      id, name, branch, updated, edits: edits.length, tasks: tasks.filter((t) => t.status !== 'done').length, working: tasks.some((t) => ['running', 'waiting'].includes(t.status)), commit: saved?.commit ?? null,
       status: edits.length && fingerprint(edits) !== saved?.edits ? 'draft' : saved && edits.length ? 'saved' : applied ? 'applied' : 'empty',
     }))
   }
