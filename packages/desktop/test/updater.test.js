@@ -29,6 +29,13 @@ test('берётся архив для своего процессора, тол
   assert.equal(pickRelease(release({ browser_download_url: 'https://example.com/a.zip' }), 'arm64'), null)
 })
 
+test('образ .dmg рядом с архивами обновлению не мешает', () => {
+  const both = release()
+  both.assets = both.assets.flatMap((a) => [{ ...a, name: a.name.replace('.zip', '.dmg'), browser_download_url: a.browser_download_url.replace('.zip', '.dmg') }, a])
+  assert.match(pickRelease(both, 'arm64').url, /apple-silicon\.zip$/)
+  assert.match(pickRelease(both, 'x64').url, /intel\.zip$/)
+})
+
 test('из «Загрузок» приложение сначала переезжает', () => {
   assert.equal(obstacle('/private/var/folders/x/AppTranslocation/1/d/Tasweer.app'), 'move')
   assert.equal(obstacle('/nowhere/Tasweer.app'), 'manual')

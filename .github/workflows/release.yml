@@ -1,6 +1,6 @@
 name: Release
 
-# New notes in docs/releases build the Mac app, start it on a real Mac and publish both archives.
+# New notes in docs/releases build the Mac app, start it on a real Mac and publish it.
 on:
   push:
     branches: [main]
@@ -42,6 +42,8 @@ jobs:
           done
       - name: Start the app and open a project in it
         run: npm run smoke -w @tasweer/desktop
+      - name: Make the disk images
+        run: npm run dmg -w @tasweer/desktop
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -52,4 +54,4 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" packages/desktop/out/*.zip --target "$GITHUB_SHA" --title "Tasweer ${TAG#v}" --notes-file "docs/releases/$TAG.md"
+        run: gh release create "$TAG" packages/desktop/out/*.dmg packages/desktop/out/*.zip --target "$GITHUB_SHA" --title "Tasweer ${TAG#v}" --notes-file "docs/releases/$TAG.md"
