@@ -1,0 +1,28 @@
+name: Quit check (temporary)
+on:
+  push:
+    branches: [claude/mac-quit-check]
+permissions:
+  contents: read
+jobs:
+  quit:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: new-a, ref: 9b4b94fd51aeecc00f028f463e3877113a9be2cd }
+          - { name: new-b, ref: 9b4b94fd51aeecc00f028f463e3877113a9be2cd }
+          - { name: old, ref: 6735a77 }
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: cp -R diag /tmp/diag && git checkout -q ${{ matrix.ref }} && npm ci
+      - run: npm run package -w @tasweer/desktop
+      - run: node /tmp/diag/diag.mjs packages/desktop 25
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "diag-${{ matrix.name }}", path: diag-out, retention-days: 2, if-no-files-found: ignore }
