@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
-import { contentIn, Floating } from "@/components/QuickBar"
+import { contentIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
@@ -12,6 +12,7 @@ import { findLiterals, findPhrases, type EditInput, type Literal, type Model } f
 import { canMove, chainOf, findDrop, isOpen, reachable, readTree, rectOf, sameTree, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
+import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
 
 export type Device = { name: string; width: number }
 
@@ -80,6 +81,9 @@ const toneOf = (model: Model, id: string): Tone =>
 
 export function DeviceFrame(props: Props) {
   const { device, path, model, entered, selected, marks, pins, interactive, height, caption, scale } = props
+  const zoom = useZoom(device.name)
+  /** Pixels of the canvas in one pixel of the page. */
+  const shown = scale * zoom.by
   const iframe = useRef<HTMLIFrameElement>(null)
   const overlay = useRef<HTMLDivElement>(null)
   const latest = useRef(props)
@@ -169,6 +173,7 @@ export function DeviceFrame(props: Props) {
     d.addEventListener('focusin', keepKeys)
     // The site goes first: a key that it uses is not a shortcut.
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
+    d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
     keepKeys()
     d.fonts.ready.then(refresh)
@@ -221,14 +226,31 @@ export function DeviceFrame(props: Props) {
     const nodes = tree?.byId.get(selected ?? '') ?? []
     const rect = rectOf(nodes.slice(0, 1))
     if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) nodes[0].doms[0].scrollIntoView({ block: 'center' })
+    const now = rectOf(nodes.slice(0, 1))
+    if (now) showIn(device.name, atScale(now))
   }, [selected])
+
+  /** At usual size, as the closer look counts it. */
+  const atScale = (r: Rect): Rect => ({ left: r.left * scale, top: r.top * scale, right: r.right * scale, bottom: r.bottom * scale })
+  useLayoutEffect(() =>
+    keepFrame(device.name, {
+      width: device.width * scale,
+      height,
+      target() {
+        const at = tree?.byId.get(selected ?? '') ?? []
+        const rect = rectOf([at[copy.current] ?? at[0]].filter(Boolean))
+        return rect && atScale(rect)
+      },
+    })
+  )
+  useEffect(() => () => dropFrame(device.name), [device.name])
 
   /** Which of the copies of a repeated element was pressed. */
   const copy = useRef(0)
 
   const point = (e: React.MouseEvent) => {
     const box = overlay.current!.getBoundingClientRect()
-    return { x: (e.clientX - box.left) / scale, y: (e.clientY - box.top) / scale }
+    return { x: (e.clientX - box.left - zoom.x) / shown, y: (e.clientY - box.top - zoom.y) / shown }
   }
   const nodeAt = (e: React.MouseEvent): TreeNode | null => {
     const { x, y } = point(e)
@@ -253,7 +275,7 @@ export function DeviceFrame(props: Props) {
     if (!d) return setHover(reachable(model, nodeAt(e), entered))
     const { x, y } = point(e)
     if (!d.active) {
-      if (Math.hypot(x - d.x, y - d.y) * scale < 5) return
+      if (Math.hypot(x - d.x, y - d.y) * shown < 5) return
       const el = model.elements[d.node.id]
       if (!canMove(el)) {
         drag.current = null
@@ -379,21 +401,38 @@ export function DeviceFrame(props: Props) {
   useEffect(() => setChoice(null), [selected, interactive, path])
 
   const wheel = useRef({ x: 0, y: 0, waiting: false })
-  const onWheel = (e: React.WheelEvent) => {
-    if (e.ctrlKey) return
+  const onWheel = (e: WheelEvent) => {
     setChoice(null)
+    const box = overlay.current!.getBoundingClientRect()
+    const own = { x: e.clientX - box.left, y: e.clientY - box.top }
+    const { dx, dy } = onZoomWheel(device.name, e, own)
+    if (!dx && !dy) return
     const sum = wheel.current
-    sum.x += e.deltaX / scale
-    sum.y += e.deltaY / scale
+    sum.x += dx / shown
+    sum.y += dy / shown
     if (sum.waiting) return
     sum.waiting = true
-    const at = point(e)
     // A trackpad sends several of these in one frame.
     requestAnimationFrame(() => {
-      scrollAt(at, sum.x, sum.y)
+      scrollAt({ x: (own.x - zoom.x) / shown, y: (own.y - zoom.y) / shown }, sum.x, sum.y)
       wheel.current = { x: 0, y: 0, waiting: false }
     })
   }
+  /** While the site is in use it gets the wheel itself, after what the closer look has taken. */
+  const onSiteWheel = (e: WheelEvent) => {
+    if (e.defaultPrevented) return
+    const { dx, dy } = onZoomWheel(device.name, e, { x: e.clientX * shown + zoom.x, y: e.clientY * shown + zoom.y })
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) e.preventDefault()
+  }
+  const wheels = useRef({ onWheel, onSiteWheel })
+  wheels.current = { onWheel, onSiteWheel }
+  // React listens without the right to stop the browser's own zoom.
+  useEffect(() => {
+    const at = overlay.current
+    const listener = (e: WheelEvent) => wheels.current.onWheel(e)
+    at?.addEventListener('wheel', listener, { passive: false })
+    return () => at?.removeEventListener('wheel', listener)
+  }, [interactive])
   const scrollAt = ({ x, y }: { x: number; y: number }, dx: number, dy: number) => {
     if (!iframe.current) return
     const win = iframe.current.contentWindow!
@@ -406,12 +445,16 @@ export function DeviceFrame(props: Props) {
     ;(dom ?? win).scrollBy(dx, dy)
   }
 
-  const place = (r: Rect) => ({ left: r.left * scale, top: r.top * scale, width: (r.right - r.left) * scale, height: (r.bottom - r.top) * scale })
+  const onCanvas = (r: Rect): Rect => ({ left: r.left * shown + zoom.x, top: r.top * shown + zoom.y, right: r.right * shown + zoom.x, bottom: r.bottom * shown + zoom.y })
+  const place = (r: Rect) => {
+    const { left, top, right, bottom } = onCanvas(r)
+    return { left, top, width: right - left, height: bottom - top }
+  }
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   const outline = (id: string, kind: OutlineKind, label?: string) =>
     tree?.byId.get(id)?.map((n, i) => {
         const r = rectOf([n])
-        return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={place(r)} label={i === 0 ? label : undefined} inside={r.top * scale < 20} />
+        return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={place(r)} label={i === 0 ? label : undefined} inside={onCanvas(r).top < 20} />
       })
 
   useLayoutEffect(() => {
@@ -420,7 +463,7 @@ export function DeviceFrame(props: Props) {
 
   const copies = tree?.byId.get(selected ?? '') ?? []
   const anchor = props.bar && !editing && !drop && !choice ? rectOf([copies[copy.current] ?? copies[0]].filter(Boolean)) : null
-  const near = anchor && { left: anchor.left * scale, right: anchor.right * scale, top: anchor.top * scale, bottom: anchor.bottom * scale }
+  const near = anchor && onCanvas(anchor)
 
   return (
     <figure className="flex min-w-0 flex-col gap-2">
@@ -440,7 +483,7 @@ export function DeviceFrame(props: Props) {
             data-device={device.width}
             onLoad={onLoad}
             className="origin-top-left border-0"
-            style={{ width: device.width, height: height / scale, transform: `scale(${scale})` }}
+            style={{ width: device.width, height: height / scale, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
           />
           {!caption && overflow && (
             <Badge variant="destructive" className="absolute top-2 left-2 z-10">
@@ -451,13 +494,12 @@ export function DeviceFrame(props: Props) {
             <div
               ref={overlay}
               data-overlay={device.width}
-              className={cn("absolute inset-0 touch-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
+              className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerLeave={() => setHover(null)}
               onDoubleClick={onDoubleClick}
-              onWheel={onWheel}
             >
               {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
               {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
@@ -466,7 +508,7 @@ export function DeviceFrame(props: Props) {
               {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
                 const r = rectOf([n])
                 return r && (
-                  <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: r.right * scale, top: r.top * scale }}>
+                  <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: onCanvas(r).right, top: onCanvas(r).top }}>
                     <MessageSquare className="size-3" />
                   </span>
                 )
@@ -476,7 +518,7 @@ export function DeviceFrame(props: Props) {
           )}
         </div>
         {choice && !interactive && (
-          <Floating rect={{ left: choice.rect.left * scale, right: choice.rect.right * scale, top: choice.rect.top * scale, bottom: choice.rect.bottom * scale }} height={height}>
+          <Floating rect={onCanvas(choice.rect)} height={height}>
             <Panel data-choice="" className="w-80 gap-0.5 p-1.5 shadow-lg">
               <PanelNote className="px-2 py-1.5">Этот текст есть в коде в нескольких местах. Какое изменить?</PanelNote>
               <div className="max-h-60 overflow-y-auto">
@@ -495,14 +537,14 @@ export function DeviceFrame(props: Props) {
             </Panel>
           </Floating>
         )}
-        {near && near.bottom > 0 && near.top < height && (
+        {near && near.bottom > 0 && near.top < height && near.right > 0 && near.left < device.width * scale && (
           <Floating
             key={selected}
             rect={near}
             height={height}
             hides={(b) => {
               const page = doc()
-              return page ? contentIn(page, { left: b.left / scale, top: b.top / scale, right: b.right / scale, bottom: b.bottom / scale }) : 0
+              return page ? contentIn(page, { left: (b.left - zoom.x) / shown, top: (b.top - zoom.y) / shown, right: (b.right - zoom.x) / shown, bottom: (b.bottom - zoom.y) / shown }, STEP / shown) : 0
             }}
           >
             {props.bar}

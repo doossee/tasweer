@@ -25,6 +25,10 @@ export const COMMANDS = [
   { id: "view", label: "Просмотр", group: "Режимы", key: "KeyP", anywhere: true },
   { id: "state", label: "Состояния страницы по кругу", group: "Режимы", key: "KeyS", anywhere: true },
   { id: "original", label: "Как было до правок", group: "Режимы", key: "KeyB", anywhere: true },
+  { id: "closer", label: "Ближе", group: "Режимы", key: "Mod+Equal", anywhere: true },
+  { id: "farther", label: "Дальше", group: "Режимы", key: "Mod+Minus", anywhere: true },
+  { id: "whole", label: "Обычный размер", group: "Режимы", key: "Mod+Digit0", anywhere: true },
+  { id: "closer-selected", label: "Приблизить выбранное", group: "Режимы", key: "KeyZ" },
   { id: "layers", label: "Слои", group: "Панели", key: "KeyL", anywhere: true },
   { id: "props", label: "Свойства", group: "Панели", key: "KeyE" },
   { id: "claude", label: "Чат с Claude", group: "Панели", key: "KeyC", anywhere: true },
@@ -52,6 +56,7 @@ export const FIXED = [
   ["Стрелки", "Переставить блок"],
   ["Esc", "Снять выделение"],
   ["1, 2, 3 и 0", "Примерить варианты"],
+  ["Щипок или ⌘ и прокрутка", "Приблизить и отдалить"],
 ] as const
 const WALK = ["Enter", "Shift+Enter", "Tab", "Shift+Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Escape", "Space", "Digit0", "Digit1", "Digit2", "Digit3"]
 const SYSTEM = [..."OQWNRHMCXVA"].map((c) => `Mod+Key${c}`).concat("Mod+Alt+KeyI", "Mod+Alt+KeyH", "Mod+Tab", "Mod+Space")

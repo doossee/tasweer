@@ -21,6 +21,8 @@ if (process.argv[1] === import.meta.filename) {
       CMAKE_BUILD_TYPE: 'Release', CMAKE_OSX_ARCHITECTURES: cpu, CMAKE_OSX_DEPLOYMENT_TARGET: '12.0', CMAKE_SYSTEM_PROCESSOR: cpu,
       // One file that needs nothing next to it, for any Mac and not only the one it is built on.
       BUILD_SHARED_LIBS: 'OFF', GGML_NATIVE: 'OFF', GGML_OPENMP: 'OFF', GGML_METAL: arch === 'arm64' ? 'ON' : 'OFF', GGML_METAL_EMBED_LIBRARY: 'ON',
+      // What every Apple chip has had since the first one.
+      ...(arch === 'arm64' && { GGML_CPU_ARM_ARCH: 'armv8.2-a+dotprod+fp16' }),
       WHISPER_BUILD_TESTS: 'OFF', WHISPER_BUILD_SERVER: 'OFF', WHISPER_SDL2: 'OFF',
     }
     run('cmake', '-S', source, '-B', build, ...Object.entries(options).map(([k, v]) => `-D${k}=${v}`))

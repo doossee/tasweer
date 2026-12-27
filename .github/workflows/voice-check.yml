@@ -1,6 +1,6 @@
 # Temporary: dictation in the packed app on both kinds of Mac. Removed before the merge.
 name: Voice check (temporary)
-on: { push: { branches: [claude/voice] } }
+on: { push: { branches: [claude/zoom] } }
 permissions: { contents: read }
 jobs:
   mac:
@@ -14,6 +14,5 @@ jobs:
       - run: npm ci
       - run: time node packages/desktop/scripts/whisper.js
       - run: npm run package -w @tasweer/desktop -- ${{ matrix.arch }}
-      - run: npm run smoke -w @tasweer/desktop
       - if: always()
         run: bash scripts/voice-check.sh ${{ matrix.arch }}

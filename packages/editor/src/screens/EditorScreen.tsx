@@ -16,6 +16,7 @@ import { ChatPanel, requestsOf, VariantNote } from "@/components/TaskPanel"
 import { SidePanel, type TabInfo } from "@/components/SidePanel"
 import { StateMenu, StateNote } from "@/components/StateMenu"
 import { ViewMenu } from "@/components/ViewMenu"
+import { ZoomButton } from "@/components/ZoomButton"
 import { WidthsDialog } from "@/components/WidthsDialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -32,6 +33,7 @@ import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
 import { around, canHold, canMove, isOpen, neighbours, shownBy, step, type Tree } from "@/lib/tree"
 import { keepState, ORDER, type PageState } from "@/lib/states"
 import { cn } from "@/lib/utils"
+import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { checkWidths, problemKey, type Problem } from "@/lib/widths"
 import { labelOf, places, plural, usagesOf } from "@/lib/words"
 
@@ -360,6 +362,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return staged ? false : nextState()
       case "original":
         return model.edits.length || model.showOriginal ? compare(!model.showOriginal) : false
+      case "closer":
+      case "farther":
+        return staged ? false : zoomStep(barOn, id === "closer")
+      case "whole":
+        return staged ? false : zoomOut(barOn)
+      case "closer-selected":
+        return staged ? false : zoomToSelected(barOn)
       case "props":
         return staged ? false : toggleTab("props")
       case "claude":
@@ -705,6 +714,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   <AddressInput path={path} onGo={setPath} />
                   <StateMenu state={pageState} onPick={pickState} />
                   <DataMenu model={model} send={send} />
+                  {!staged && <ZoomButton name={barOn} />}
                   <ViewMenu
                     views={SCREENS}
                     value={String(view)}

@@ -15,5 +15,6 @@ try() {
   rm -rf "$W/u"; open -n -a "$APP" --env TASWEER_USER_DATA="$W/u" --env TASWEER_HOME="$W/h" "$ROOT/apps/demo" --args --remote-debugging-port=9333 --use-fake-device-for-media-stream --use-file-for-fake-audio-capture="$W/s.wav%noloop"
   node scripts/voice-check.mjs "$2"; echo "== $1: exit $?"; pkill -x Tasweer; sleep 3
 }
-allow 'cdhash H"0000000000000000000000000000000000000001"'; try "allowed to another cdhash, the old way" refuse
-allow 'identifier "dev.tasweer.desktop"'; try "allowed to an earlier version, the new way" text
+allow 'identifier "dev.tasweer.desktop"'; try "allowed to an earlier version" text
+MODEL=$(ls "$W"/h/speech/*.bin); afconvert -f WAVE -d LEI16@16000 -c 1 "$W/s.aiff" "$W/s16.wav"
+time "$APP/Contents/Resources/whisper-cli" -m "$MODEL" -f "$W/s16.wav" -l ru -nt 2>&1 | grep -v "^$" | tail -60
