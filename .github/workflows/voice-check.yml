@@ -13,6 +13,5 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: time node packages/desktop/scripts/whisper.js
-      - run: npm run package -w @tasweer/desktop -- ${{ matrix.arch }}
       - if: always()
         run: bash scripts/voice-check.sh ${{ matrix.arch }}
