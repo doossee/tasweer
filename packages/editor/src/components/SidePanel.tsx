@@ -40,7 +40,7 @@ export function SidePanel({ dock, tabs, onChange, children }: Props) {
         <header className="flex h-10 shrink-0 items-center gap-0.5 border-b px-1.5">
           <div role="tablist" className="flex min-w-0 items-center gap-0.5 overflow-hidden">
             {dock.tabs.map((t) => {
-              const { label, icon: Icon, count } = tabs[t]
+              const { label, icon: Icon } = tabs[t]
               const on = t === dock.active
               // With many tabs only the open one keeps its name.
               const named = on || dock.wide || dock.tabs.length < 3
@@ -49,7 +49,6 @@ export function SidePanel({ dock, tabs, onChange, children }: Props) {
                   <button type="button" role="tab" aria-selected={on} aria-label={label} title={label} className="flex h-full min-w-0 items-center gap-1.5 rounded-lg pl-2 outline-none last:pr-2 focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onChange((d) => show(d, t))}>
                     <Icon className="size-3.5 shrink-0" />
                     {named && <span className="truncate">{label}</span>}
-                    {on && Boolean(count) && <span className="text-muted-foreground tabular-nums">{count}</span>}
                   </button>
                   {on && (
                     <button type="button" aria-label={`Закрыть вкладку ${label}`} className="mx-1 rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onChange((d) => close(d, t))}>
