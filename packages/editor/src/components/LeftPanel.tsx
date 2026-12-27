@@ -6,7 +6,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
 import type { Match } from "@/lib/match"
-import { isOpen, type Tree, type TreeNode } from "@/lib/tree"
+import { firstWords, isOpenNode, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent, nameOf } from "@/lib/words"
 
 type LayerRow = { node: TreeNode; key: string; depth: number; parent: boolean }
@@ -17,7 +17,7 @@ function layerRows(model: Model, tree: Tree | undefined, entered: string | null,
     const el = model.elements[node.id]
     // Routers and providers from packages only wrap what is inside.
     if (el && !el.component && /^[A-Z]/.test(el.tag) && !el.hasClassName && node.children.length) return false
-    return Boolean(el && isOpen(model, el.owner, entered) && !(el.component && !isComponent(model, el)) && !(el.parent && model.elements[el.parent].props.asChild))
+    return Boolean(el && isOpenNode(model, node, entered) && !(el.component && !isComponent(model, el)) && !(el.parent && model.elements[el.parent].props.asChild))
   }
   const walk = (nodes: TreeNode[], depth: number, prefix: string) =>
     nodes.forEach((node, i) => {
@@ -34,8 +34,10 @@ function layerRows(model: Model, tree: Tree | undefined, entered: string | null,
   return rows
 }
 
+type LayersProps = { model: Model; tree?: Tree; entered: string | null; selected: string | null; onSelect(id: string): void; onOpen(id: string): void }
+
 /** Long lists: nothing here is worked out again unless the page or its blocks have changed. */
-export const Layers = memo(function Layers({ model, tree, entered, selected, onSelect }: { model: Model; tree?: Tree; entered: string | null; selected: string | null; onSelect(id: string): void }) {
+export const Layers = memo(function Layers({ model, tree, entered, selected, onSelect, onOpen }: LayersProps) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
   const rows = useMemo(() => layerRows(model, tree, entered, closed), [model, tree, entered, closed])
   const toggle = (key: string) =>
@@ -53,6 +55,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, onS
         const component = isComponent(model, el)
         const Icon = component ? Component : el.texts.length ? Type : parent ? LayersIcon : Box
         const text = el.texts[0]?.value
+        const hint = component && text ? text : text || parent ? "" : firstWords(node)
         return (
           <li key={key} className="flex items-center [contain-intrinsic-height:--spacing(7)] [content-visibility:auto]" style={{ paddingLeft: depth * 10 }}>
             {parent ? (
@@ -62,10 +65,10 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, onS
             ) : (
               <span className="w-5 shrink-0" />
             )}
-            <RowButton size="layer" variant={component ? "component" : "default"} className="px-1.5" aria-selected={selected === node.id} onClick={() => onSelect(node.id)}>
+            <RowButton size="layer" variant={component ? "component" : "default"} className="px-1.5" aria-selected={selected === node.id} onClick={() => onSelect(node.id)} onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}>
               <Icon className="size-3.5 opacity-70" />
-              <span className={text && component ? "max-w-32 shrink-0 truncate" : "truncate"}>{text && !component ? text : nameOf(model, el)}</span>
-              {text && component && <span className="truncate text-muted-foreground">{text}</span>}
+              <span className={hint ? "max-w-32 shrink-0 truncate" : "truncate"}>{text && !component ? text : nameOf(model, el)}</span>
+              {hint && <span className="truncate text-muted-foreground">{hint}</span>}
             </RowButton>
           </li>
         )

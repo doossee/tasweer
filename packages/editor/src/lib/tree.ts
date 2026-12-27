@@ -90,11 +90,45 @@ export function isOpen(model: Model, owner: string | null, entered: string | nul
   return isOpen(model, model.elements[c.usages[0]]?.owner ?? null, entered)
 }
 
+const isIcon = ({ doms }: TreeNode) =>
+  doms.length > 0 && doms.every((d) => d.localName === 'svg' || (d.childElementCount === 1 && d.firstElementChild!.localName === 'svg' && !d.textContent!.trim()))
+
+/** Whether nothing in the code says where this component stands: neither it nor the one it is the inside of is ever written as a tag. */
+function passedAsValue(model: Model, owner: string | null): boolean {
+  if (!owner) return true
+  const seen = new Set<string>()
+  for (let key: string | null = owner; key && !seen.has(key); ) {
+    seen.add(key)
+    const usages: string[] = model.components[key]?.usages ?? []
+    if (!usages.length) return true
+    if (usages.length > 1) return false
+    key = model.elements[usages[0]]?.owner ?? null
+  }
+  return false
+}
+
+/**
+ * An icon handed over as a value, `icon: CarIcon`, has no usages in the code, just like a page of a router.
+ * Its insides belong to whoever shows it, or a menu would spill its icons onto the page.
+ */
+function insideIcon(model: Model, node: TreeNode): boolean {
+  if (!node.parent || !isIcon(node)) return false
+  const owner = model.elements[node.id]?.owner ?? null
+  return (passedAsValue(model, owner) && model.elements[node.parent.id]?.owner !== owner) || insideIcon(model, node.parent)
+}
+
+/** The same rule for a block on screen. */
+export function isOpenNode(model: Model, node: TreeNode, entered: string | null): boolean {
+  const el = model.elements[node.id]
+  if (!el || !isOpen(model, el.owner, entered)) return false
+  return Boolean(entered && el.owner === entered) || !insideIcon(model, node)
+}
+
 /** What a click on this node selects. */
 export function reachable(model: Model, node: TreeNode | null, entered: string | null): TreeNode | null {
   for (let n = node; n; n = n.parent) {
     const el = model.elements[n.id]
-    if (!el || !isOpen(model, el.owner, entered)) continue
+    if (!isOpenNode(model, n, entered)) continue
     // <Button asChild><a/></Button> is one thing on screen: take the button.
     const wrapper = el.parent && model.elements[el.parent]
     if (wrapper && wrapper.props.asChild && n.parent?.id === wrapper.id) continue
@@ -169,6 +203,18 @@ export const canMove = (el: ElementInfo) => Boolean(el.direct && el.list)
 const HOLDERS = new Set(['div', 'section', 'main', 'header', 'footer', 'nav', 'aside', 'article', 'form', 'ul', 'ol', 'li', 'fieldset'])
 /** Boxes made to hold other blocks. Texts, buttons and the like are not. */
 export const canHold = (el: ElementInfo) => (el.component ? el.hasElements : HOLDERS.has(el.tag) && !el.texts.length)
+
+/** The first words a block shows, to tell it from others with the same name. */
+export function firstWords({ doms }: TreeNode): string {
+  for (const dom of doms) {
+    const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const text = walker.currentNode.nodeValue?.trim()
+      if (text) return text.slice(0, 60)
+    }
+  }
+  return ''
+}
 
 /** Texts this node itself puts on screen, without those of the blocks in it. */
 export function shownBy(tree: Tree, node: TreeNode): string[] {

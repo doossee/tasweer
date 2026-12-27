@@ -212,6 +212,8 @@ export function EditorScreen({ model, busy, start, send, say, onSidebar, onRoom,
     const el = model.elements[id]
     actions.open(el.component!, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))
   }
+  const latestSelect = useRef(select)
+  useEffect(() => void (latestSelect.current = select))
   /** Pointing at something in a list means working on it, not using the site. */
   const work = () => setTool((t) => (t === "view" ? "select" : t))
   /** Hand-written markup may sit inside a reused component: enter it first. */
@@ -422,6 +424,7 @@ export function EditorScreen({ model, busy, start, send, say, onSidebar, onRoom,
     setEntered((key) => (key && systems.current.has(key) ? null : key))
     setSelected(id)
   }, [])
+  const openLayer = useCallback((id: string) => latestSelect.current(id, { open: true }), [])
   systems.current = useMemo(() => new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.key)), [model.components])
 
   const onReady = useCallback((device: string, doc: Document, tree: Tree, texts: boolean) => setFrames((f) => (!texts && f[device]?.tree === tree && f[device].doc === doc ? f : { ...f, [device]: { doc, tree } })), [])
@@ -481,7 +484,7 @@ export function EditorScreen({ model, busy, start, send, say, onSidebar, onRoom,
       case "layers":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={current} onSelect={pickLayer} />
+            <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={current} onSelect={pickLayer} onOpen={openLayer} />
           </div>
         )
       case "props":
