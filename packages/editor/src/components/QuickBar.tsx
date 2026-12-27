@@ -18,7 +18,7 @@ import type { Match } from "@/lib/match"
 import { conditionLabel, PROPERTIES, splitKey } from "@/lib/properties"
 import type { Rect } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, labelOf, nameOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf, usagesOf } from "@/lib/words"
 
 const WIDTHS: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, "2xl": 1536 }
 const SPACE = 8
@@ -98,7 +98,7 @@ export function QuickBar({ model, id, width, match, asking, full, actions, send,
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
 
   return (
-    <Panel data-quick="" className="max-w-full flex-row items-center gap-0.5 rounded-full p-1 shadow-lg">
+    <Panel data-quick="" className="max-w-full flex-row items-center gap-0.5 rounded-xl p-1 shadow-lg">
       <Popover>
         <Tooltip label="Выбрать блок вокруг" keys="⇧Enter">
           <PopoverTrigger asChild>
@@ -185,7 +185,7 @@ export function QuickBar({ model, id, width, match, asking, full, actions, send,
           </PopoverTrigger>
         </Tooltip>
         <PopoverContent className="w-80 p-0">
-          <NewTask id={id} name={labelOf(model, id)} usages={el.owner ? (model.components[el.owner]?.usages.length ?? 0) : 0} focus={0} send={send} onSent={() => setTask(false)} />
+          <NewTask className="border-0" subject={{ id, name: labelOf(model, id), usages: usagesOf(model, id) }} focus={0} send={send} onSent={() => setTask(false)} />
         </PopoverContent>
       </Popover>
       <Tooltip label="Все свойства" keys="E">

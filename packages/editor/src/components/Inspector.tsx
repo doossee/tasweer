@@ -5,7 +5,6 @@ import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
 import { PhraseFields } from "@/components/PhraseFields"
-import { NewTask } from "@/components/TaskPanel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -39,8 +38,7 @@ function SourceLink({ file, line }: { file: string; line: number }) {
 function InspectorHeader({ title, kind, file, line }: { title: string; kind?: "component" | "custom"; file: string; line: number }) {
   return (
     <PanelSection className="gap-1">
-      {/* The panel's own buttons stand in this corner. */}
-      <div className="flex min-h-7 items-center gap-2 pr-14">
+      <div className="flex min-h-7 items-center gap-2">
         <h2 className="truncate text-base font-medium">{title}</h2>
         {kind === "component" && <Badge variant="component">Компонент</Badge>}
         {kind === "custom" && <Badge variant="custom">Самописное</Badge>}
@@ -90,13 +88,11 @@ type ElementProps = {
   match: Match | null
   /** Its texts as they are on screen. */
   shown: string[]
-  /** Grows each time the comment shortcut is pressed. */
-  asking: number
   actions: Actions
   send: Send
 }
 
-export function ElementInspector({ model, id, match, shown, asking, actions, send }: ElementProps) {
+export function ElementInspector({ model, id, match, shown, actions, send }: ElementProps) {
   const el = model.elements[id]
   const { stage } = actions
   const instance = isComponent(model, el) ? model.components[el.component!] : null
@@ -203,8 +199,6 @@ export function ElementInspector({ model, id, match, shown, asking, actions, sen
           <PanelNote>{deaf ? `${nameOf(model, el)} не принимает размещение снаружи. Измените его внутри компонента или оберните в ряд.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
         </PanelSection>
       )}
-
-      <NewTask id={id} name={name} usages={el.owner ? model.components[el.owner]?.usages.length ?? 0 : 0} focus={asking} send={send} />
 
       {canMove(el) && (
         <PanelSection>

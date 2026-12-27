@@ -1,0 +1,30 @@
+name: Look
+
+# Temporary: pictures of the window on a real Mac while its design changes.
+on:
+  push:
+    branches: [claude/desktop-look]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run package -w @tasweer/desktop -- arm64
+      - run: brew install cliclick
+      - run: node packages/desktop/scripts/look.js
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: look
+          path: packages/desktop/out/smoke
+          retention-days: 3

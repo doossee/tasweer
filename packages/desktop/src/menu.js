@@ -37,7 +37,7 @@ export function buildMenu(actions) {
       {
         label: 'Вид',
         submenu: [
-          { label: 'Все проекты', accelerator: 'CmdOrCtrl+Shift+O', click: () => actions.home() },
+          { label: 'Проекты и наборы правок', accelerator: MAC ? 'Ctrl+Cmd+S' : 'Ctrl+Alt+S', click: () => actions.sidebar() },
           { label: 'Обновить', accelerator: 'CmdOrCtrl+R', click: () => actions.reload() },
           { role: 'togglefullscreen', label: 'Во весь экран' }, line,
           { label: 'Инструменты разработчика', accelerator: MAC ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', click: () => actions.devTools() },
@@ -47,14 +47,6 @@ export function buildMenu(actions) {
     ])
   )
 }
-
-export const switchMenu = ({ projects, active }, actions) =>
-  Menu.buildFromTemplate([
-    ...projects.map(({ root, name }) => ({ label: name, type: 'checkbox', checked: root === active, click: () => actions.open({ root }) })),
-    line,
-    { label: 'Открыть проект…', click: () => actions.pick() },
-    { label: 'Все проекты', click: () => actions.home() },
-  ])
 
 export const projectMenu = ({ root, status, own }, actions) => {
   const running = status === 'running'

@@ -9,13 +9,15 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { adoptFile } from 'tasweer/legacy'
 import { find, loadEnvironment, run } from './environment.js'
-import { buildMenu, projectMenu, switchMenu } from './menu.js'
+import { buildMenu, projectMenu } from './menu.js'
 import { Projects } from './projects.js'
 import { RELEASES, Updater } from './updater.js'
 
 const MAC = process.platform === 'darwin'
-/** Same number as in packages/editor/src/desktop/DesktopApp.tsx. */
-const TITLEBAR = 44
+/** Width of the list of projects: w-60 in packages/editor/src/components/Sidebar.tsx. */
+const SIDEBAR = 240
+/** In a narrower window the list steps aside while panels are open. Same as in packages/editor/src/App.tsx. */
+const TIGHT = 1560
 const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
 /** Modules do not load from file://, so the window's page has an address of its own. */
 const PAGE = 'tasweer://app/desktop.html'
@@ -27,7 +29,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'tasweer', privileges: { standar
 
 const settingsFile = path.join(app.getPath('userData'), 'window.json')
 adoptFile(path.join(path.dirname(app.getPath('userData')), 'Tasveer', 'window.json'), settingsFile)
-const settings = { light: false, active: null, bounds: { width: 1440, height: 900 } }
+const settings = { light: false, active: null, sidebar: true, bounds: { width: 1440, height: 900 } }
 try {
   Object.assign(settings, JSON.parse(fs.readFileSync(settingsFile, 'utf8')))
 } catch {}
@@ -43,8 +45,10 @@ const views = new Map()
 /** A folder with several projects in it, waiting for a choice. */
 let choice = null
 let notice = null
-/** The list of projects is shown instead of the open one. */
-let home = false
+/** The list has given its room to the panels of the editor. */
+let aside = false
+/** Nothing but the site is on screen. */
+let bare = false
 /** Claude Code: null until looked at. */
 let claude = null
 let quitting = false
@@ -68,7 +72,10 @@ const updater = MAC && app.isPackaged
     })
   : null
 
-const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), home: home || !settings.active, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
+// With no project on screen the list is all there is to press.
+const sidebarShown = () => (settings.sidebar && !aside && !bare) || !settings.active || Boolean(choice)
+
+const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), sidebar: sidebarShown(), light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
 
 let updating = null
 function update() {
@@ -84,10 +91,39 @@ function update() {
 
 function layout() {
   const [width, height] = window.getContentSize()
+  const x = sidebarShown() ? SIDEBAR : 0
   for (const [root, view] of views) {
-    view.setBounds({ x: 0, y: TITLEBAR, width, height: Math.max(0, height - TITLEBAR) })
-    view.setVisible(root === settings.active && !choice && !home)
+    view.setBounds({ x, y: 0, width: Math.max(0, width - x), height })
+    view.setVisible(root === settings.active && !choice)
+    tellFrame(view)
   }
+}
+
+/** What the editor's top line has to know: it is the title bar of the window. */
+function tellFrame({ webContents }) {
+  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen() })
+  if (webContents.isLoading() || webContents.tasweerFrame === frame) return
+  webContents.tasweerFrame = frame
+  webContents.executeJavaScript(`window.tasweerFrame = ${frame}; window.dispatchEvent(new Event('tasweer-frame'))`).catch(() => {})
+}
+
+/** The few words an editor may say to the window. */
+const words = {
+  sidebar: () => calls.sidebar(),
+  'room/on'() {
+    aside = window.getContentSize()[0] < TIGHT
+  },
+  'room/off'() {
+    aside = false
+  },
+  'bare/on'() {
+    bare = true
+    if (MAC) window.setWindowButtonVisibility(false)
+  },
+  'bare/off'() {
+    bare = false
+    if (MAC) window.setWindowButtonVisibility(true)
+  },
 }
 
 function closeView(root, view) {
@@ -106,11 +142,17 @@ function createView(root) {
   partition.setCertificateVerifyProc(({ hostname }, done) => done(isLocal(hostname) ? 0 : -3))
   partition.setPermissionRequestHandler((_, permission, done) => done(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission)))
   const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true } })
-  view.setBackgroundColor(settings.light ? '#ececee' : '#0a0b0d')
+  view.setBackgroundColor(settings.light ? '#f3f1ea' : '#201f1d')
   const { webContents } = view
   webContents.setUserAgent(webContents.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ \S*tasweer\S*\/\S+/i, '') + ` Tasweer/${app.getVersion()}`)
   webContents.setWindowOpenHandler(({ url }) => {
-    openOutside(url)
+    const word = url.match(/^tasweer:\/\/(.+?)\/?$/)?.[1]
+    if (!word) openOutside(url)
+    // Only the editor on screen: the others are loading or waiting out of sight.
+    else if (Object.hasOwn(words, word) && root === settings.active) {
+      words[word]()
+      update()
+    }
     return { action: 'deny' }
   })
   webContents.on('will-navigate', (event) => {
@@ -118,6 +160,10 @@ function createView(root) {
     if (url && new URL(event.url).origin === new URL(url).origin) return
     event.preventDefault()
     openOutside(event.url)
+  })
+  webContents.on('did-stop-loading', () => {
+    webContents.tasweerFrame = null
+    tellFrame(view)
   })
   views.set(root, view)
   window.contentView.addChildView(view)
@@ -130,7 +176,7 @@ async function open(root, { id, fresh } = {}) {
   if (!project) return
   choice = null
   notice = null
-  home = false
+  if (settings.active !== root) aside = false
   settings.active = root
   saveSettings()
   update()
@@ -138,7 +184,10 @@ async function open(root, { id, fresh } = {}) {
   if (project.status !== 'running') return
   const existing = views.get(root)
   const view = existing ?? createView(root)
-  if (!existing || id || fresh) {
+  if (existing && (id || fresh)) {
+    // Already open: it changes the set by itself, without loading the site again.
+    if (fresh || id !== project.session) await view.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('tasweer-session', { detail: ${JSON.stringify({ id })} }))`).catch(() => {})
+  } else if (!existing) {
     const url = new URL('__tasweer/', project.url)
     if (settings.light) url.searchParams.set('theme', 'light')
     if (id) url.searchParams.set('session', id)
@@ -151,12 +200,11 @@ async function open(root, { id, fresh } = {}) {
 
 function add(folder) {
   notice = null
-  home = false
   const apps = projects.add(folder)
   if (apps.length === 1) return open(apps[0])
   if (apps.length) choice = { folder, apps }
   else {
-    home = true
+    settings.active = null
     notice = `В папке ${path.basename(folder)} нет проекта на Vite. Tasweer пока работает с проектами на React и Vite 5 или новее.`
   }
   update()
@@ -204,13 +252,13 @@ const calls = {
     saveSettings()
     update()
   },
-  home() {
-    home = !home && Boolean(settings.active)
+  sidebar() {
+    const shown = sidebarShown()
+    aside = false
+    settings.sidebar = !shown
+    saveSettings()
     update()
-    if (!home) views.get(settings.active)?.webContents.focus()
   },
-  /** A menu of the system: anything drawn by the page would be under the editor. */
-  switch: () => switchMenu({ projects: projects.list(), active: settings.active }, calls).popup({ window, x: 84, y: TITLEBAR - 6 }),
   theme() {
     settings.light = !settings.light
     nativeTheme.themeSource = settings.light ? 'light' : 'dark'
@@ -266,7 +314,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 600,
     title: 'Tasweer',
-    backgroundColor: settings.light ? '#ececee' : '#0a0b0d',
+    backgroundColor: settings.light ? '#f3f1ea' : '#201f1d',
     titleBarStyle: MAC ? 'hidden' : 'default',
     trafficLightPosition: { x: 16, y: 15 },
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true },
@@ -279,6 +327,7 @@ function createWindow() {
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.on('resize', layout)
+  for (const name of ['enter-full-screen', 'leave-full-screen']) window.on(name, layout)
   window.on('focus', () => {
     projects.refresh()
     // Asking starts Claude Code, so it stops once the answer is yes.

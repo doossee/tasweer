@@ -1,4 +1,6 @@
 // The bridge to the Mac app: packages/desktop/src/preload.cjs.
+import { useEffect, useState } from "react"
+
 import type { Session } from "@/lib/api"
 
 export type DesktopProject = {
@@ -20,8 +22,8 @@ export type DesktopProject = {
 export type DesktopState = {
   mac: boolean
   version: string
-  /** The list of projects is shown, not the open one. */
-  home: boolean
+  /** The list of projects is in sight. */
+  sidebar: boolean
   light: boolean
   active: string | null
   projects: DesktopProject[]
@@ -39,14 +41,35 @@ export type Desktop = {
   onState(listener: (state: DesktopState) => void): () => void
 }
 
-/** Inside the app there is one list of projects and one theme button, both outside the editor. */
+/** Inside the app the list of projects and the theme button belong to the window, not to the editor. */
 export const inDesktop = navigator.userAgent.includes("Tasweer/")
+
+/** What the app's window tells the editor in it: is the list of projects in sight, and do the Mac's window buttons stand over the corner. */
+export type Frame = { sidebar: boolean; lights: boolean }
+const frame = () => (window as { tasweerFrame?: Frame }).tasweerFrame ?? { sidebar: true, lights: false }
+
+export function useFrame() {
+  const [value, setValue] = useState(frame)
+  useEffect(() => {
+    const onFrame = () => setValue(frame())
+    onFrame()
+    window.addEventListener("tasweer-frame", onFrame)
+    return () => window.removeEventListener("tasweer-frame", onFrame)
+  }, [])
+  return value
+}
+
+/**
+ * The editor shares its page's origin with the site, so it gets no bridge to the app: only these few
+ * harmless words, which the window takes from an address that never opens.
+ */
+export const tell = (word: "sidebar" | "room/on" | "room/off" | "bare/on" | "bare/off") => void (inDesktop && window.open(`tasweer://${word}`))
 
 /** Lets the app's window be opened, and edited in Tasweer, as an ordinary page. */
 function sample(): Desktop {
   const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, working: false, commit: null })
   let state: DesktopState = {
-    mac: true, version: "1.4.0", home: true, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
+    mac: true, version: "1.4.0", sidebar: true, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
     claude: { installed: true, signedIn: false, busy: false },
     projects: [
       { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },
@@ -57,8 +80,8 @@ function sample(): Desktop {
   return {
     state: async () => state,
     async call(name, body) {
-      if (name === "open") state = { ...state, home: false, active: (body as { root: string }).root }
-      if (name === "home") state = { ...state, home: !state.home || !state.active }
+      if (name === "open") state = { ...state, active: (body as { root: string }).root }
+      if (name === "sidebar") state = { ...state, sidebar: !state.sidebar }
       listeners.forEach((l) => l(state))
     },
     drop: async () => {},

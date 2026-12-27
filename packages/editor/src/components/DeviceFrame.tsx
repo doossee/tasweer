@@ -153,6 +153,8 @@ export function DeviceFrame(props: Props) {
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)
+    // Panels come and go beside the site, and it takes another width.
+    d.defaultView.addEventListener('resize', follow)
     // A page that focuses a field of its own would take the editor's shortcuts away.
     const keepKeys = () => {
       const field = d.activeElement as HTMLElement | null

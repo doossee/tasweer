@@ -36,6 +36,9 @@ export function labelOf(model: Model, id: string) {
 
 export const isComponent = (model: Model, el: ElementInfo) => Boolean(el.component && model.components[el.component].kind !== "single")
 
+/** In how many places a change of this element shows. */
+export const usagesOf = (model: Model, id: string) => model.components[model.elements[id].owner ?? ""]?.usages.length ?? 0
+
 const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 export function describe(model: Model, e: Edit): string {

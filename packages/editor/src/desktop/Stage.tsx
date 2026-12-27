@@ -3,7 +3,6 @@ import { Download, ExternalLink, Folder, FolderOpen, LoaderCircle, Play, RotateC
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { Settings } from "@/desktop/ProjectList"
 import { desktop, type DesktopProject, type DesktopState } from "@/lib/desktop"
 
 export function Notice({ text }: { text: string }) {
@@ -14,7 +13,7 @@ export function Notice({ text }: { text: string }) {
   )
 }
 
-export function Welcome({ state }: { state: DesktopState }) {
+export function Welcome() {
   return (
     <div className="my-auto flex max-w-md flex-col items-center gap-5 text-center">
       <h1 className="text-4xl font-light tracking-tight">Что меняем?</h1>
@@ -24,7 +23,6 @@ export function Welcome({ state }: { state: DesktopState }) {
         Открыть проект
       </Button>
       <PanelNote>React и Vite 5 или новее</PanelNote>
-      <Settings state={state} />
     </div>
   )
 }

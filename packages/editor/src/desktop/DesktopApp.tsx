@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react"
-import { ChevronsUpDown, Download, LayoutGrid } from "lucide-react"
+import { Download, FolderPlus, LoaderCircle, Moon, PanelLeft, Sparkles, Sun } from "lucide-react"
 
+import { Sidebar, type SidebarProject } from "@/components/Sidebar"
 import { Button } from "@/components/ui/button"
+import { PanelNote } from "@/components/ui/panel"
+import { RowButton } from "@/components/ui/row-button"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { ProjectList } from "@/desktop/ProjectList"
 import { Choice, Notice, ProjectStatus, Welcome } from "@/desktop/Stage"
-import { desktop, type DesktopState } from "@/lib/desktop"
+import { desktop, type DesktopProject, type DesktopState } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
 
 const UPDATE = {
@@ -22,9 +24,7 @@ function UpdateButton({ update }: { update: NonNullable<DesktopState["update"]> 
   return (
     <Button
       variant="component"
-      size="sm"
-      className="app-no-drag"
-      title={`Tasweer ${update.version}. ${hint}.`}
+      title={`${hint}.`}
       disabled={pressed}
       onClick={async () => {
         setPressed(true)
@@ -35,13 +35,33 @@ function UpdateButton({ update }: { update: NonNullable<DesktopState["update"]> 
     >
       <Download />
       {label}
+      <span className="text-xs opacity-70">{update.version}</span>
     </Button>
   )
 }
 
+/** Tasks for Claude need Claude Code with an account in it. Once it is there, this has nothing to say. */
+function ClaudeRow({ claude }: { claude: NonNullable<DesktopState["claude"]> }) {
+  if (claude.signedIn) return null
+  return (
+    <RowButton disabled={claude.busy} title="Нужен для задач Claude" onClick={() => desktop.call("claude")}>
+      {claude.busy ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
+      {claude.busy ? "Войдите в браузере" : claude.installed ? "Войти в Claude Code" : "Установить Claude Code"}
+    </RowButton>
+  )
+}
+
+const TONE: Record<DesktopProject["status"], [SidebarProject["tone"], string]> = {
+  running: ["on", "Запущен"],
+  failed: ["bad", "Не запустился"],
+  stopped: ["off", "Остановлен"],
+  starting: ["busy", "Запускается"],
+  installing: ["busy", "Ставятся зависимости"],
+}
+
 /**
- * The app's window. The editor of a running project is a separate page laid over everything below
- * the title bar, so its height (h-11) is repeated in packages/desktop/src/main.js.
+ * The app's window. The editor of a running project is a separate page laid over everything beside
+ * the list, so the width of the list (w-60) is repeated in packages/desktop/src/main.js.
  */
 export function DesktopApp() {
   const [state, setState] = useState<DesktopState | null>(null)
@@ -55,42 +75,64 @@ export function DesktopApp() {
   if (!state) return null
 
   const project = state.projects.find((p) => p.root === state.active)
+  const projects = state.projects.map(({ root, name, status, sessions, session }): SidebarProject => ({ root, name, tone: TONE[status][0], note: TONE[status][1], sessions, session }))
 
   return (
     <TooltipProvider delayDuration={400}>
       <div
-        className="flex h-full flex-col select-none"
+        className="flex h-full select-none"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault()
           if (e.dataTransfer.files[0]) desktop.drop(e.dataTransfer.files[0])
         }}
       >
-        <header className={cn("app-drag flex h-11 shrink-0 items-center gap-1 pr-3", state.mac ? "pl-20" : "pl-2")}>
-          <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Все проекты" title="Все проекты" aria-pressed={state.home} disabled={!project} onClick={() => desktop.call("home")}>
-            <LayoutGrid />
-          </Button>
-          {project && !state.home && (
-            <Button variant="ghost" size="sm" className="app-no-drag min-w-0 shrink text-sm" title="Другой проект" onClick={() => desktop.call("switch")}>
-              <span className="truncate">{project.name}</span>
-              <ChevronsUpDown className="text-muted-foreground" />
-            </Button>
-          )}
-          <span className="flex-1" />
-          {state.update && <UpdateButton update={state.update} />}
-        </header>
-        <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto p-6">
-          {state.choice ? (
-            <Choice choice={state.choice} />
-          ) : project && !state.home ? (
-            <ProjectStatus project={project} />
-          ) : (
-            <>
-              {state.notice && <Notice text={state.notice} />}
-              {state.projects.length ? <ProjectList state={state} /> : <Welcome state={state} />}
-            </>
-          )}
-        </main>
+        {state.sidebar && (
+          <Sidebar
+            projects={projects}
+            active={state.active}
+            lights={state.mac}
+            onOpen={(root, target) => desktop.call("open", { root, ...target })}
+            onMenu={(root) => desktop.call("menu", { root })}
+            onHide={() => desktop.call("sidebar")}
+            add={
+              <RowButton onClick={() => desktop.call("pick")}>
+                <FolderPlus />
+                Открыть проект
+              </RowButton>
+            }
+          >
+            {state.update && <UpdateButton update={state.update} />}
+            {state.claude && <ClaudeRow claude={state.claude} />}
+            <div className="flex items-center gap-1">
+              <PanelNote className="flex-1 pl-2">Tasweer {state.version}</PanelNote>
+              <Button variant="ghost" size="icon-sm" aria-label={state.light ? "Тёмная тема" : "Светлая тема"} title={state.light ? "Тёмная тема" : "Светлая тема"} onClick={() => desktop.call("theme")}>
+                {state.light ? <Moon /> : <Sun />}
+              </Button>
+            </div>
+          </Sidebar>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className={cn("app-drag flex h-11 shrink-0 items-center px-2", state.mac && !state.sidebar && "pl-20")}>
+            {!state.sidebar && (
+              <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Показать список" title="Проекты и наборы правок" onClick={() => desktop.call("sidebar")}>
+                <PanelLeft />
+              </Button>
+            )}
+          </header>
+          <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-11">
+            {state.choice ? (
+              <Choice choice={state.choice} />
+            ) : project ? (
+              <ProjectStatus project={project} />
+            ) : (
+              <>
+                {state.notice && <Notice text={state.notice} />}
+                <Welcome />
+              </>
+            )}
+          </main>
+        </div>
       </div>
     </TooltipProvider>
   )

@@ -7,7 +7,7 @@ function Segmented({ className, onValueChange, ...props }: Omit<React.ComponentP
   return (
     <ToggleGroup.Root
       data-slot="segmented"
-      className={cn("flex rounded-full bg-input p-0.5", className)}
+      className={cn("flex rounded-lg bg-input p-0.5", className)}
       {...props}
       type="single"
       // Clicking the active item would clear it: one item is always on.
@@ -21,7 +21,7 @@ function SegmentedItem({ className, ...props }: React.ComponentProps<typeof Togg
     <ToggleGroup.Item
       data-slot="segmented-item"
       className={cn(
-        "flex h-7 min-w-0 flex-auto items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=on]:bg-secondary data-[state=on]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0",
+        "flex h-7 min-w-0 flex-auto items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=on]:bg-secondary data-[state=on]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0",
         className
       )}
       {...props}

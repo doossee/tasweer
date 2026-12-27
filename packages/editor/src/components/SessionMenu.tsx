@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, ChevronsUpDown, House, Pencil, Plus, Trash2 } from "lucide-react"
+import { Check, ChevronDown, EyeOff, Pencil, Plus, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
 import { StatusDot } from "@/components/StatusDot"
@@ -9,7 +9,6 @@ import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model, Session } from "@/lib/api"
-import { inDesktop } from "@/lib/desktop"
 import { plural, STATUS } from "@/lib/words"
 
 type RowProps = { session: Session; current: boolean; onOpen(): void; send: Send }
@@ -66,7 +65,7 @@ function SessionRow({ session: s, current, onOpen, send }: RowProps) {
 }
 
 /** Sets of edits. One is made by itself with the first edit; the rest are for those who want several. */
-export function SessionMenu({ model, send, onHome, onSwitch }: { model: Model; send: Send; onHome(): void; onSwitch(): void }) {
+export function SessionMenu({ model, send, onSwitch, onBare }: { model: Model; send: Send; onSwitch(): void; onBare(): void }) {
   const current = model.sessions.find((s) => s.id === model.session)
   const go = async (name: string, body?: object) => {
     onSwitch()
@@ -75,9 +74,9 @@ export function SessionMenu({ model, send, onHome, onSwitch }: { model: Model; s
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" className="max-w-48 min-w-20 shrink px-2.5" aria-label="Наборы правок" title="Наборы правок">
-          <span className="truncate">{inDesktop ? (current?.name ?? "Без правок") : model.project.name}</span>
-          <ChevronsUpDown className="text-muted-foreground" />
+        <Button variant="ghost" size="sm" className="max-w-56 min-w-16 shrink gap-1 px-2 text-sm" aria-label="Наборы правок" title={`${model.project.name}: ${current?.name ?? "без правок"}`}>
+          <span className="truncate">{current?.name ?? model.project.name}</span>
+          <ChevronDown className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent>
@@ -97,12 +96,13 @@ export function SessionMenu({ model, send, onHome, onSwitch }: { model: Model; s
               Начать новый набор
             </RowButton>
           </PopoverClose>
-          {!inDesktop && (
-            <RowButton onClick={onHome}>
-              <House />
-              Все проекты
+          <PopoverClose asChild>
+            <RowButton onClick={onBare}>
+              <EyeOff />
+              <span className="flex-1">Оставить только сайт</span>
+              <kbd className="font-sans text-xs text-muted-foreground">⌘\</kbd>
             </RowButton>
-          )}
+          </PopoverClose>
         </div>
       </PopoverContent>
     </Popover>

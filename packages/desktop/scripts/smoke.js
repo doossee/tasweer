@@ -59,11 +59,18 @@ try {
   await field.press('Enter')
   await until('правка видна на сайте', async () => (await heading.innerText()) === 'Проверка на Mac')
   await editor.screenshot({ path: path.join(shots, 'editor.png') })
-  await window.getByRole('button', { name: 'Все проекты' }).click()
-  await until('список проектов открывается', () => window.locator('[data-project]').isVisible())
+  // The list has given its room to the properties and comes back after them.
+  await editor.getByRole('button', { name: 'Закрыть панель' }).click()
+  await until('набор правок появился в списке', () => window.locator('[data-session][aria-selected=true]').isVisible())
   await window.screenshot({ path: path.join(shots, 'projects.png') })
-  await window.locator('[data-project] button').first().click()
+  const width = () => editor.evaluate(() => innerWidth)
+  const narrow = await width()
+  await window.getByRole('button', { name: 'Скрыть список' }).click()
+  await until('без списка сайту больше места', async () => (await width()) > narrow)
+  await editor.getByRole('button', { name: 'Показать список' }).click()
+  await until('список вернулся', async () => (await window.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Показать список' }).count()) === 0)
   await until('проект снова на экране', () => editor.evaluate(() => document.visibilityState === 'visible'))
+  if (process.env.SHOT) execSync(process.env.SHOT)
   console.log(`    серверы: ${servers().join(' | ')}`)
 } catch (error) {
   failed = error

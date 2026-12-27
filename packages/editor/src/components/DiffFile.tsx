@@ -1,7 +1,9 @@
 import { cva } from "class-variance-authority"
-import { FileDiff } from "lucide-react"
+import { useState } from "react"
+import { ChevronRight } from "lucide-react"
 
 import type { FilePatch } from "@/lib/api"
+import { cn } from "@/lib/utils"
 
 type Line = { kind: "same" | "added" | "removed" | "gap"; old?: number; now?: number; text: string }
 
@@ -30,15 +32,22 @@ const lineVariants = cva("flex w-max min-w-full", {
   variants: { kind: { same: "", added: "bg-added", removed: "bg-removed", gap: "my-1 h-px bg-border" } },
 })
 
-export function DiffFile({ file, patch }: FilePatch) {
+/** A changed file: its name with the size of the change, and under it the code. */
+export function DiffFile({ file, patch, folded = false }: FilePatch & { folded?: boolean }) {
+  const [open, setOpen] = useState(!folded)
+  const lines = parsePatch(patch)
+  const count = (kind: Line["kind"]) => lines.filter((l) => l.kind === kind).length
   return (
-    <section className="min-w-0 shrink-0 overflow-hidden rounded-xl border">
-      <h3 className="flex items-center gap-2 border-b px-3 py-2 font-mono text-xs text-subtle">
-        <FileDiff className="size-3.5" />
-        {file}
-      </h3>
-      <div className="overflow-x-auto py-1.5 font-mono text-xs leading-5">
-        {parsePatch(patch).map((line, i) => (
+    <section data-diff="" className="min-w-0 shrink-0 overflow-hidden rounded-lg border">
+      <button type="button" aria-expanded={open} title={file} className="flex h-8 w-full items-center gap-2 px-2.5 text-left font-mono text-xs text-subtle outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => setOpen(!open)}>
+        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        {/* The end of a path says more than its beginning. */}
+        <span className="min-w-0 flex-1 truncate">{file.split("/").slice(-2).join("/")}</span>
+        <span className="text-success tabular-nums">+{count("added")}</span>
+        <span className="text-destructive tabular-nums">−{count("removed")}</span>
+      </button>
+      {open && <div className="overflow-x-auto border-t py-1.5 font-mono text-xs leading-5">
+        {lines.map((line, i) => (
           <div key={i} className={lineVariants({ kind: line.kind })}>
             {line.kind !== "gap" && (
               <>
@@ -48,7 +57,7 @@ export function DiffFile({ file, patch }: FilePatch) {
             )}
           </div>
         ))}
-      </div>
+      </div>}
     </section>
   )
 }

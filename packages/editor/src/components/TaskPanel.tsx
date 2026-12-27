@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState } from "react"
-import { Check, CircleAlert, Code, Layers2, LoaderCircle, MessageSquare, RotateCw, Sparkles, Square, Trash2, X } from "lucide-react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { ArrowLeft, ArrowUp, Check, CircleAlert, Code, Layers2, LoaderCircle, MessageSquare, RotateCw, Sparkles, Square, SquareDashedMousePointer, Trash2, X } from "lucide-react"
 
 import type { Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
-import { CanvasNote, PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
+import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Textarea } from "@/components/ui/textarea"
 import type { Model, Task } from "@/lib/api"
+import { cn } from "@/lib/utils"
 import { places } from "@/lib/words"
 
 const STATUS: Record<Task["status"], { label: string; tone: "default" | "component" | "custom" | "success" | "destructive" }> = {
@@ -27,7 +27,21 @@ const isWorking = (t: Task) => t.status === "running" || t.status === "waiting"
 /** One task for each request: of several variants only the first. */
 export const requestsOf = (tasks: Task[]) => tasks.filter((t, i) => !t.group || tasks.findIndex((o) => o.group === t.group) === i)
 
-function TaskForm({ label, placeholder, button, focus, onSubmit, onVariants }: { label: string; placeholder: string; button: string; focus?: number; onSubmit(text: string): Promise<boolean>; onVariants?(text: string): Promise<boolean> }) {
+type ComposerProps = {
+  label: string
+  placeholder: string
+  /** What the words are about, shown under them. */
+  about?: string
+  focus?: number
+  /** Claude is at work: the round button stops it. */
+  onStop?(): void
+  onSubmit(text: string): Promise<boolean>
+  onVariants?(text: string): Promise<boolean>
+  className?: string
+}
+
+/** The field where Claude is told what to do. Enter sends, Shift+Enter starts a new line. */
+export function Composer({ label, placeholder, about, focus, onStop, onSubmit, onVariants, className }: ComposerProps) {
   const [text, setText] = useState("")
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -38,7 +52,7 @@ function TaskForm({ label, placeholder, button, focus, onSubmit, onVariants }: {
   }
   return (
     <form
-      className="flex flex-col gap-2"
+      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className)}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
@@ -49,6 +63,7 @@ function TaskForm({ label, placeholder, button, focus, onSubmit, onVariants }: {
         value={text}
         aria-label={label}
         placeholder={placeholder}
+        className="min-h-14 border-0 bg-transparent px-3 pt-2.5"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -57,15 +72,27 @@ function TaskForm({ label, placeholder, button, focus, onSubmit, onVariants }: {
           }
         }}
       />
-      <div className="flex gap-2">
-        <Button type="submit" variant="component" className="flex-1" disabled={!text.trim()}>
-          <Sparkles />
-          {button}
-        </Button>
+      <div className="flex items-center gap-1 p-1.5">
+        {about && (
+          <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground" title={about}>
+            <SquareDashedMousePointer className="size-3.5 shrink-0" />
+            <span className="truncate">{about}</span>
+          </span>
+        )}
+        <span className="flex-1" />
         {onVariants && (
-          <Button variant="secondary" title="Можно без слов: Claude сам предложит, как сделать лучше" onClick={async () => (await onVariants(text.trim())) && setText("")}>
+          <Button variant="ghost" size="sm" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={async () => (await onVariants(text.trim())) && setText("")}>
             <Layers2 />
             Три варианта
+          </Button>
+        )}
+        {onStop ? (
+          <Button size="icon-sm" aria-label="Остановить" title="Остановить" onClick={onStop}>
+            <Square />
+          </Button>
+        ) : (
+          <Button type="submit" size="icon-sm" aria-label="Поручить" title="Поручить (Enter)" disabled={!text.trim()}>
+            <ArrowUp />
           </Button>
         )}
       </div>
@@ -73,124 +100,155 @@ function TaskForm({ label, placeholder, button, focus, onSubmit, onVariants }: {
   )
 }
 
-/** A comment on the selected element that Claude Code turns into code. */
-export function NewTask({ id, name, usages, focus, send, onSent }: { id: string; name: string; usages: number; focus: number; send: Send; onSent?(): void }) {
+type Subject = { id: string; name: string; usages: number }
+
+/** A request about an element of the page that Claude Code turns into code. */
+export function NewTask({ subject, focus, send, onSent, className }: { subject: Subject; focus: number; send: Send; onSent?(model: Model): void; className?: string }) {
+  const { id, name, usages } = subject
   const ask = async (text: string, variants: boolean) => {
-    const sent = Boolean(await send("task-new", { id, text, label: name, variants }))
-    if (sent) onSent?.()
-    return sent
+    const next = await send("task-new", { id, text, label: name, variants })
+    if (next) onSent?.(next)
+    return Boolean(next)
   }
   return (
-    <PanelSection data-section="task">
-      <PanelTitle>Задача для Claude</PanelTitle>
-      <TaskForm
-        label="Задача для Claude"
-        placeholder="Что изменить в этом элементе?"
-        button="Поручить"
-        focus={focus}
-        onSubmit={(text) => ask(text, false)}
-        onVariants={(text) => ask(text, true)}
-      />
-      <PanelNote>
-        Claude Code работает с копией проекта. Сначала вы увидите изменения, потом решите. Три варианта – это три отдельные задачи.
-        {usages > 1 && ` Элемент стоит в ${places(usages)}.`}
-      </PanelNote>
-    </PanelSection>
+    <Composer
+      className={className}
+      label="Задача для Claude"
+      placeholder="Что изменить?"
+      about={name + (usages > 1 ? ` · в ${places(usages)}` : "")}
+      focus={focus}
+      onSubmit={(text) => ask(text, false)}
+      onVariants={(text) => ask(text, true)}
+    />
   )
 }
 
-export function TaskList({ model, onOpen }: { model: Model; onOpen(task: Task): void }) {
-  if (!model.tasks.length) return <PanelNote className="p-3">Выберите элемент на сайте, нажмите C и напишите, что изменить. Задачу выполнит Claude Code.</PanelNote>
+function TaskLine({ task: t, model, onOpen }: { task: Task; model: Model; onOpen(): void }) {
   // Variants of one request are one line.
-  return requestsOf(model.tasks).map((t) => {
-    const variants = t.group ? model.tasks.filter((o) => o.group === t.group) : []
-    const ready = variants.filter((o) => o.status === "review").length
-    const running = variants.some(isWorking) || t.status === "running"
-    return (
-      <RowButton key={t.id} data-task={t.status} size="lg" className="items-start px-2" onClick={() => onOpen(t)}>
-        {running ? <LoaderCircle className="mt-0.5 animate-spin" /> : t.group ? <Layers2 className="mt-0.5" /> : <MessageSquare className="mt-0.5" />}
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="line-clamp-2 text-foreground">{t.text}</span>
-          <span className="truncate text-xs text-muted-foreground">{t.step || t.label}</span>
-        </span>
-        {t.group ? <Badge variant={ready ? "custom" : "component"}>{ready ? `Готово ${ready} из ${variants.length}` : "Варианты"}</Badge> : <Badge variant={STATUS[t.status].tone}>{STATUS[t.status].label}</Badge>}
-      </RowButton>
-    )
-  })
+  const variants = t.group ? model.tasks.filter((o) => o.group === t.group) : []
+  const ready = variants.filter((o) => o.status === "review").length
+  const running = variants.some(isWorking) || t.status === "running"
+  return (
+    <RowButton data-task={t.status} size="lg" className="items-start px-2" onClick={onOpen}>
+      {running ? <LoaderCircle className="mt-0.5 animate-spin" /> : t.group ? <Layers2 className="mt-0.5" /> : <MessageSquare className="mt-0.5" />}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="line-clamp-2 text-foreground">{t.text}</span>
+        <span className="truncate text-xs text-muted-foreground">{t.step || t.label}</span>
+      </span>
+      {t.group ? <Badge variant={ready ? "custom" : "component"}>{ready ? `Готово ${ready} из ${variants.length}` : "Варианты"}</Badge> : <Badge variant={STATUS[t.status].tone}>{STATUS[t.status].label}</Badge>}
+    </RowButton>
+  )
 }
 
-export function TaskDialog({ task, busy, send, onClose }: { task: Task; busy: boolean; send: Send; onClose(): void }) {
+const Said = ({ children }: { children: ReactNode }) => <p className="ml-8 self-end rounded-xl bg-secondary px-3 py-2 wrap-break-word whitespace-pre-wrap">{children}</p>
+
+/** One request as a conversation: what was asked, what Claude did and said, what to do with it. */
+function Conversation({ task, busy, focus, send, onBack }: { task: Task; busy: boolean; focus: number; send: Send; onBack(): void }) {
   const working = isWorking(task)
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => void end.current?.scrollIntoView({ block: "nearest" }), [task.status, task.more.length, task.step])
   const act = async (name: string) => {
-    if (await send(name, { id: task.id, group: task.group })) onClose()
+    if (await send(name, { id: task.id, group: task.group })) onBack()
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent title={task.variant ? `${task.label}: вариант ${task.variant}` : task.label}>
-        <div className="grid min-h-0 flex-1 grid-cols-3">
-          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto border-r p-4">
-            <Badge variant={STATUS[task.status].tone}>{STATUS[task.status].label}</Badge>
-            {[task.text, ...task.more].map((text, i) => (
-              <p key={i} className="wrap-break-word whitespace-pre-wrap">
-                {text}
-              </p>
-            ))}
-            <PanelNote className="font-mono break-all">
-              {task.file}:{task.line}
-            </PanelNote>
-            {task.answer && (
-              <div className="flex flex-col gap-1 border-t pt-4">
-                <PanelNote>{task.status === "failed" ? "Причина" : "Ответ Claude"}</PanelNote>
-                <p className="wrap-break-word whitespace-pre-wrap">{task.answer}</p>
-              </div>
-            )}
-            {!working && (
-              <TaskForm
-                label="Уточнение"
-                placeholder="Что сделать иначе?"
-                button={task.status === "done" ? "Поручить ещё" : "Уточнить и повторить"}
-                onSubmit={async (text) => Boolean(await send("task-more", { id: task.id, text }))}
-              />
-            )}
-          </div>
-          <div className="col-span-2 flex min-h-60 min-w-0 flex-col gap-3 overflow-y-auto p-3">
-            {task.files.map((f) => (
-              <DiffFile key={f.file} {...f} />
-            ))}
-            {!task.files.length && (
-              <PanelNote className="m-auto">
-                {working ? task.step || "Ждёт своей очереди" : task.status === "done" ? "Изменения приняты и лежат в списке изменений" : "Изменений в коде нет"}
-              </PanelNote>
-            )}
-          </div>
-        </div>
-        <footer className="flex items-center gap-2 border-t p-3">
-          <Button variant="destructive" disabled={busy} onClick={() => act("task-remove")}>
-            <Trash2 />
-            {task.status === "review" ? "Отклонить" : "Удалить"}
+    <>
+      <div className="flex shrink-0 items-center gap-1 px-1.5 pt-1.5">
+        <Button variant="ghost" size="icon-sm" aria-label="Все задачи" title="Все задачи" onClick={onBack}>
+          <ArrowLeft />
+        </Button>
+        <span className="min-w-0 flex-1 truncate font-medium" title={`${task.file}:${task.line}`}>
+          {task.variant ? `${task.label}: вариант ${task.variant}` : task.label}
+        </span>
+        <Badge variant={STATUS[task.status].tone}>{STATUS[task.status].label}</Badge>
+        <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={task.status === "review" ? "Отклонить" : "Удалить"} title={task.status === "review" ? "Отклонить" : "Удалить"} onClick={() => act("task-remove")}>
+          <Trash2 />
+        </Button>
+      </div>
+      <div data-conversation="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        {[task.text, ...task.more].map((text, i) => (
+          <Said key={i}>{text}</Said>
+        ))}
+        {working && (
+          <p className="flex items-center gap-2 text-muted-foreground">
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-component" />
+            <span className="truncate">{task.step || "Ждёт своей очереди"}</span>
+          </p>
+        )}
+        {task.answer && <p className={cn("wrap-break-word whitespace-pre-wrap select-text", task.status === "failed" && "text-destructive")}>{task.answer}</p>}
+        {task.files.map((f) => (
+          <DiffFile key={f.file} folded {...f} />
+        ))}
+        {task.status === "done" && <PanelNote>Изменения приняты и лежат в списке правок.</PanelNote>}
+        {task.status === "review" && (
+          <Button className="self-start" disabled={busy} onClick={() => act(task.group ? "variant-try" : "task-accept")}>
+            <Check />
+            Показать на сайте
           </Button>
-          <span className="flex-1" />
-          {working && (
-            <Button variant="secondary" onClick={() => send("task-stop", { id: task.id })}>
-              <Square />
-              Остановить
-            </Button>
-          )}
-          {task.status === "failed" && (
-            <Button variant="secondary" onClick={() => send("task-more", { id: task.id })}>
-              <RotateCw />
-              Повторить
-            </Button>
-          )}
-          {task.status === "review" && (
-            <Button disabled={busy} onClick={() => act(task.group ? "variant-try" : "task-accept")}>
-              <Check />
-              Показать на сайте
-            </Button>
-          )}
-        </footer>
-      </DialogContent>
-    </Dialog>
+        )}
+        {task.status === "failed" && (
+          <Button variant="secondary" className="self-start" onClick={() => send("task-more", { id: task.id })}>
+            <RotateCw />
+            Повторить
+          </Button>
+        )}
+        <div ref={end} />
+      </div>
+      <Composer
+        className="m-2 shrink-0"
+        label="Уточнение"
+        placeholder={working ? "Claude работает" : "Что сделать иначе?"}
+        focus={focus}
+        onStop={working ? () => send("task-stop", { id: task.id }) : undefined}
+        onSubmit={async (text) => !working && Boolean(await send("task-more", { id: task.id, text }))}
+      />
+    </>
+  )
+}
+
+type ClaudeProps = {
+  model: Model
+  busy: boolean
+  /** The selected element, or the page when nothing is selected. */
+  subject: Subject | null
+  opened: string | null
+  focus: number
+  send: Send
+  onOpen(task: Task | null): void
+}
+
+/** Everything said to Claude about this site, next to the site itself. */
+export function ClaudePanel({ model, busy, subject, opened, focus, send, onOpen }: ClaudeProps) {
+  const task = model.tasks.find((t) => t.id === opened)
+  if (task) return <Conversation key={task.id} task={task} busy={busy} focus={focus} send={send} onBack={() => onOpen(null)} />
+  const requests = requestsOf(model.tasks)
+  return (
+    <>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5">
+        {requests.map((t) => (
+          <TaskLine key={t.id} task={t} model={model} onOpen={() => onOpen(t)} />
+        ))}
+        {!requests.length && (
+          <div className="m-auto flex max-w-60 flex-col items-center gap-2 p-4 text-center">
+            <Sparkles className="size-5 text-component" />
+            <p className="font-medium">Что поручить Claude?</p>
+            <PanelNote>Выберите элемент на сайте или пишите сразу про всю страницу. Claude работает с копией проекта: сначала вы увидите результат, потом решите.</PanelNote>
+          </div>
+        )}
+      </div>
+      {subject && (
+        <NewTask
+          className="m-2 shrink-0"
+          subject={subject}
+          focus={focus}
+          send={send}
+          onSent={(next) => {
+            const added = next.tasks.find((t) => !model.tasks.some((o) => o.id === t.id))
+            // Variants are tried on the site itself.
+            if (added && !added.group) onOpen(added)
+          }}
+        />
+      )}
+    </>
   )
 }
 
