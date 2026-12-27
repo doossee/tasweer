@@ -29,7 +29,7 @@ for (const e of ['before-quit', 'will-quit', 'quit', 'window-all-closed']) app.o
 process.on('exit', () => __n('exit'))
 `
 const master = path.join(root, 'master.app'), broken = path.join(root, 'broken/Tasweer.app'), zip = path.join(root, 'b.zip')
-copy(master, '0.0.1', (i) => fs.appendFileSync(path.join(i, 'src/main.js'), probe))
+copy(master, '0.0.1', (i) => { const f = path.join(i, 'src/main.js'), t = fs.readFileSync(f, 'utf8'); if (!t.includes('refresh(), 1500)')) throw new Error('no timer'); fs.writeFileSync(f, t.replace('refresh(), 1500)', 'refresh(), 5)') + probe) })
 copy(broken, '99.0.0', (i) => fs.writeFileSync(path.join(i, 'src/main.js'), 'process.exit(1)\n'))
 run('ditto', '-c', '-k', '--keepParent', broken, zip)
 const digest = 'sha256:' + createHash('sha256').update(fs.readFileSync(zip)).digest('hex')

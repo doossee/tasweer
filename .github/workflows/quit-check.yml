@@ -12,9 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: new-a, ref: 9b4b94fd51aeecc00f028f463e3877113a9be2cd }
-          - { name: new-b, ref: 9b4b94fd51aeecc00f028f463e3877113a9be2cd }
-          - { name: old, ref: 6735a77 }
+          - { name: before, ref: 9b4b94fd51aeecc00f028f463e3877113a9be2cd }
+          - { name: after, ref: cc0b8d3541c2029b124a58c86d0259efb2ef0cbf }
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -22,7 +21,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: cp -R diag /tmp/diag && git checkout -q ${{ matrix.ref }} && npm ci
       - run: npm run package -w @tasweer/desktop
-      - run: node /tmp/diag/diag.mjs packages/desktop 25
+      - run: node /tmp/diag/diag.mjs packages/desktop 12
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: "diag-${{ matrix.name }}", path: diag-out, retention-days: 2, if-no-files-found: ignore }
