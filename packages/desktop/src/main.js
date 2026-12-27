@@ -420,11 +420,12 @@ app.on('open-file', (event, folder) => {
   else dropped = folder
 })
 const show = () => {
+  if (!window || window.isDestroyed()) return
   if (window.isMinimized()) window.restore()
   window.show()
 }
 app.on('second-instance', show)
-app.on('activate', () => window && show())
+app.on('activate', show)
 app.on('before-quit', (event) => {
   if (quitting) return
   quitting = true
@@ -445,7 +446,8 @@ app.whenReady().then(() => {
   })
   buildMenu(menuActions)
   createWindow()
-  setInterval(() => window.isVisible() && refresh(), 1500)
+  // The app outlives its window for a moment, and an error in that moment would keep it from quitting.
+  setInterval(() => !window.isDestroyed() && window.isVisible() && refresh(), 1500)
   checkClaude()
   if (updater) {
     setTimeout(() => updater.check(), 5000)
