@@ -55,6 +55,20 @@ export function buildMenu(actions) {
   )
 }
 
+/** What belongs to the app and not to a project. */
+export const appMenu = ({ claude, light, version }, actions) =>
+  Menu.buildFromTemplate([
+    claude?.signedIn
+      ? { label: 'Claude Code подключён', enabled: false }
+      : { label: claude?.busy ? 'Войдите в браузере' : claude?.installed ? 'Войти в Claude Code…' : 'Установить Claude Code…', enabled: Boolean(claude) && !claude.busy, click: () => actions.claude() },
+    line,
+    { label: light ? 'Тёмная тема' : 'Светлая тема', click: () => actions.theme() },
+    { label: 'Клавиши…', enabled: actions.opened(), click: () => actions.key({ id: 'keys' }) },
+    line,
+    { label: `Tasweer ${version}`, enabled: false },
+    { label: 'Проверить обновления…', click: () => actions.checkUpdates() },
+  ])
+
 export const projectMenu = ({ root, status, own }, actions) => {
   const running = status === 'running'
   return Menu.buildFromTemplate([

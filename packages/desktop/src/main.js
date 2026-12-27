@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readKeys } from 'tasweer/keys'
 import { adoptFile } from 'tasweer/legacy'
 import { find, loadEnvironment, run } from './environment.js'
-import { buildMenu, projectMenu } from './menu.js'
+import { appMenu, buildMenu, projectMenu } from './menu.js'
 import { Projects } from './projects.js'
 import { RELEASES, Updater } from './updater.js'
 
@@ -324,6 +324,7 @@ const calls = {
     updater.swap()
     app.quit()
   },
+  about: () => appMenu({ claude, light: settings.light, version: app.getVersion() }, menuActions).popup({ window }),
   node: () => shell.openExternal('https://nodejs.org/'),
   async claude() {
     if (claude && !claude.installed) return shell.openExternal('https://code.claude.com/docs/en/setup')
@@ -342,6 +343,7 @@ const calls = {
 /** What the menu needs of the open project. */
 const menuActions = {
   ...calls,
+  opened: () => projects.map.get(settings.active)?.status === 'running',
   newSession: () => (settings.active ? open(settings.active, { fresh: true }) : calls.pick()),
   reload: () => (views.get(settings.active)?.webContents ?? window.webContents).reload(),
   async checkUpdates() {

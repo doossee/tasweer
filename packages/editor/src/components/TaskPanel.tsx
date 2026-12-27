@@ -99,9 +99,9 @@ function Composer({ label, placeholder, about, focus, voice, onStop, onSubmit, o
         )}
         {!row && <span className="flex-1" />}
         {onVariants && (
-          <Button variant="ghost" size="sm" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={async () => (await onVariants(text.trim())) && setText("")}>
+          <Button variant="ghost" size="sm" aria-label="Три варианта" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={async () => (await onVariants(text.trim())) && setText("")}>
             <Layers2 />
-            Три варианта
+            <span className="@max-[640px]:hidden">Три варианта</span>
           </Button>
         )}
         {voice && <VoiceButton {...voice} onText={onSpoken} />}

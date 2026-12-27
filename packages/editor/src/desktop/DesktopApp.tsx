@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import { Download, FolderPlus, LoaderCircle, LogIn, Moon, PanelLeft, Sun } from "lucide-react"
+import { ChevronsUpDown, Download, FolderPlus, PanelLeft } from "lucide-react"
 
 import { Sidebar, type SidebarProject } from "@/components/Sidebar"
 import { Button } from "@/components/ui/button"
-import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Choice, Notice, ProjectStatus, Welcome } from "@/desktop/Stage"
@@ -42,13 +41,14 @@ function UpdateButton({ update }: { update: NonNullable<DesktopState["update"]> 
   )
 }
 
-/** Tasks for Claude need Claude Code with an account in it. Once it is there, this has nothing to say. */
-function ClaudeRow({ claude }: { claude: NonNullable<DesktopState["claude"]> }) {
-  if (claude.signedIn) return null
+/** The app's own line. Tasks for Claude need Claude Code with an account in it, so its state is always in sight. */
+function AppRow({ claude }: { claude: DesktopState["claude"] }) {
+  const state = !claude ? "" : claude.busy ? "войдите в браузере" : claude.signedIn ? "подключён" : claude.installed ? "войти" : "установить"
   return (
-    <RowButton className="gap-3 px-3 text-foreground" disabled={claude.busy} title="Нужен для задач Claude" onClick={() => desktop.call("claude")}>
-      {claude.busy ? <LoaderCircle className="animate-spin" /> : <LogIn />}
-      {claude.busy ? "Войдите в браузере" : claude.installed ? "Войти в Claude Code" : "Установить Claude Code"}
+    <RowButton className="px-3 text-foreground" title="Claude Code, тема, клавиши и обновления" onClick={() => desktop.call("about")}>
+      <span className="flex-1 truncate">Claude Code</span>
+      <span className={cn("text-xs", claude && !claude.signedIn ? "text-component" : "text-muted-foreground")}>{state}</span>
+      <ChevronsUpDown className="text-muted-foreground" />
     </RowButton>
   )
 }
@@ -122,13 +122,7 @@ export function DesktopApp() {
               }
             >
               {state.update && <UpdateButton update={state.update} />}
-              {state.claude && <ClaudeRow claude={state.claude} />}
-              <div className="flex items-center gap-1 pr-1">
-                <PanelNote className="flex-1 pl-3">Tasweer {state.version}</PanelNote>
-                <Button variant="ghost" size="icon-sm" aria-label={state.light ? "Тёмная тема" : "Светлая тема"} title={state.light ? "Тёмная тема" : "Светлая тема"} onClick={() => desktop.call("theme")}>
-                  {state.light ? <Moon /> : <Sun />}
-                </Button>
-              </div>
+              <AppRow claude={state.claude} />
             </Sidebar>
           )}
           <div className="flex min-w-0 flex-1 flex-col">

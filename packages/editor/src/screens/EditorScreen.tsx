@@ -67,6 +67,8 @@ function useKept<T>(name: string, initial: T) {
 
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say(text: string, bad?: boolean): void }
 
+const LATE = 400
+
 export function EditorScreen({ model, busy, start, list, keys, send, say }: Props) {
   const [path, setPath] = useState(start?.startsWith(SITE) && !start.startsWith("//") ? start : SITE)
   const [kept, setKept] = useKept<keyof typeof VIEWS>("view", "desktop")
@@ -95,8 +97,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => void list.room(crowded), [crowded])
   // The list and a panel take turns: a panel sends the list away, and the list, when it is asked for, a panel.
   const listed = useRef(list.shown)
+  const dockedAt = useRef(0)
   useEffect(() => {
-    if (list.shown && !listed.current && list.tight && docked) setDock(hide)
+    if (docked) dockedAt.current = performance.now()
+  }, [docked])
+  useEffect(() => {
+    // The window tells of the list a little late: a panel opened meanwhile is the newer wish.
+    if (list.shown && !listed.current && list.tight && docked) performance.now() - dockedAt.current < LATE ? list.room(true) : setDock(hide)
     listed.current = list.shown
   }, [list.shown])
   useEffect(() => void list.bare(!panels), [panels])
@@ -658,6 +665,48 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     />
   )
 
+  /** What the site is worked with stands beside the chat's line. Without the line it goes to the top, so it is never lost. */
+  const low = chatting && chat.place === "line"
+  const modeTools = (
+    <>
+      <Segmented aria-label="Режим" value={tool} onValueChange={(v) => pickTool(v as Tool)}>
+        <SegmentedItem value="view" aria-label="Просмотр" title={`Просмотр: сайт работает как обычно${hint("view")}`}>
+          <Eye />
+          {tool === "view" && <span className="@max-[1024px]:hidden">Просмотр</span>}
+        </SegmentedItem>
+        <SegmentedItem value="select" aria-label="Правка" title={`Правка${hint("edit")}`}>
+          <MousePointer2 />
+          {tool === "select" && <span className="@max-[1024px]:hidden">Правка</span>}
+        </SegmentedItem>
+      </Segmented>
+      {!staged && tool !== "view" && (
+        <InsertMenu
+          model={model}
+          owner={target?.owner ?? null}
+          where={place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null}
+          open={inserting}
+          onOpenChange={setInserting}
+          onInsert={insert}
+        />
+      )}
+    </>
+  )
+  const screenTools = (
+    <>
+      <StateMenu state={pageState} onPick={pickState} />
+      <DataMenu model={model} send={send} />
+      {!staged && <ZoomButton name={barOn} />}
+      <ViewMenu
+        views={SCREENS}
+        value={String(view)}
+        onPick={(v) => {
+          setProbe(null)
+          setKept(v as keyof typeof VIEWS)
+        }}
+      />
+    </>
+  )
+
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       {panels ? (
@@ -672,26 +721,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Tooltip>
               )}
               <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} />
-              <Segmented aria-label="Режим" value={tool} onValueChange={(v) => pickTool(v as Tool)}>
-                <SegmentedItem value="view" aria-label="Просмотр" title={`Просмотр: сайт работает как обычно${hint("view")}`}>
-                  <Eye />
-                  {tool === "view" && <span className="@max-[1024px]:hidden">Просмотр</span>}
-                </SegmentedItem>
-                <SegmentedItem value="select" aria-label="Правка" title={`Правка${hint("edit")}`}>
-                  <MousePointer2 />
-                  {tool === "select" && <span className="@max-[1024px]:hidden">Правка</span>}
-                </SegmentedItem>
-              </Segmented>
-              {!staged && tool !== "view" && (
-                <InsertMenu
-                  model={model}
-                  owner={target?.owner ?? null}
-                  where={place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null}
-                  open={inserting}
-                  onOpenChange={setInserting}
-                  onInsert={insert}
-                />
-              )}
+              {!low && modeTools}
             </div>
             <div className="flex min-w-52 flex-1 justify-center">
               {component ? (
@@ -713,17 +743,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     </Button>
                   </Tooltip>
                   <AddressInput path={path} onGo={setPath} />
-                  <StateMenu state={pageState} onPick={pickState} />
-                  <DataMenu model={model} send={send} />
-                  {!staged && <ZoomButton name={barOn} />}
-                  <ViewMenu
-                    views={SCREENS}
-                    value={String(view)}
-                    onPick={(v) => {
-                      setProbe(null)
-                      setKept(v as keyof typeof VIEWS)
-                    }}
-                  />
+                  {!low && screenTools}
                 </div>
               )}
             </div>
@@ -844,14 +864,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
             {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (
               <CanvasNote>
-                <span>{tool === "view" ? keys.edit ? `Это просмотр: сайт работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : "Это просмотр: сайт работает как обычно. Правка включается наверху." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
+                <span>{tool === "view" ? keys.edit ? `Это просмотр: сайт работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : "Это просмотр: сайт работает как обычно. Правка включается рядом со строкой чата." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
                 <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>
                   <X />
                 </Button>
               </CanvasNote>
             )}
           </div>
-          {chat.place === "line" && talk}
+          {low && (
+            <div data-tools="" className="@container">
+              <div className="grid grid-cols-[minmax(max-content,1fr)_minmax(0,42rem)_minmax(max-content,1fr)] items-center gap-2">
+                <div className="flex items-center gap-1">{modeTools}</div>
+                {talk}
+                <div className="flex items-center justify-end gap-0.5">{!component && screenTools}</div>
+              </div>
+            </div>
+          )}
         </div>
         {docked && (
           <SidePanel dock={dock} on={area === "panel"} onGrow={() => grow("panel")} tabs={tabs} onChange={setDock} onOpen={(tab) => (tab === "check" ? toggleCheck() : showTab(tab))}>
