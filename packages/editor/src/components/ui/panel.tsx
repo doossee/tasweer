@@ -20,7 +20,7 @@ function PanelNote({ className, ...props }: React.ComponentProps<"p">) {
 
 /** A line over the bottom of the site. The site stays in use under it, only its buttons take the pointer. */
 function CanvasNote({ className, ...props }: React.ComponentProps<"section">) {
-  return <Panel data-slot="canvas-note" className={cn("pointer-events-none absolute bottom-4 left-1/2 z-20 group-data-chat-over/site:top-4 group-data-chat-over/site:bottom-auto -translate-x-1/2 flex-row items-center gap-2 rounded-xl py-1 pr-1 pl-3.5 whitespace-nowrap shadow-lg *:data-[slot=button]:pointer-events-auto", className)} {...props} />
+  return <Panel data-slot="canvas-note" className={cn("pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 flex-row items-center gap-2 rounded-xl py-1 pr-1 pl-3.5 whitespace-nowrap shadow-lg *:data-[slot=button]:pointer-events-auto", className)} {...props} />
 }
 
 export { CanvasNote, Panel, PanelSection, PanelTitle, PanelNote }

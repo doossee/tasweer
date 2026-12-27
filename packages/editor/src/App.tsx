@@ -29,6 +29,8 @@ export function App() {
   const list = useList()
   const keys = useMemo(() => keysWith(model?.keys ?? {}), [model?.keys])
   const [busy, setBusy] = useState(false)
+  /** Why there is nothing to show yet. */
+  const [failed, setFailed] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
 
   const say = useCallback((text: string, bad = false) => setToast({ text, bad }), [])
@@ -53,6 +55,10 @@ export function App() {
   }, [])
 
   useEffect(() => {
+    if (model) setFailed(null)
+  }, [model])
+
+  useEffect(() => {
     const load = () => getModel().then(setModel, (e) => say(e.message, true))
     const begin = wanted ? post("session-open", { id: wanted }).catch(getModel) : fresh ? post("session-new") : getModel()
     begin.then(
@@ -61,7 +67,7 @@ export function App() {
         if (wanted || fresh) history.replaceState(null, "", location.pathname)
         setModel(first)
       },
-      (e) => say(e.message, true)
+      (e) => setFailed(e.message)
     )
     let timer = 0
     const stop = watch(() => {
@@ -108,6 +114,15 @@ export function App() {
             />
           )}
         </div>
+        {!model && failed && (
+          <main className="fixed inset-0 m-auto flex h-fit max-w-md flex-col items-center gap-3 p-6 text-center">
+            <h1 className="text-base font-medium">Проект не открылся</h1>
+            <p className="text-pretty wrap-break-word text-muted-foreground">{failed}</p>
+            <Button variant="secondary" onClick={() => location.reload()}>
+              Попробовать снова
+            </Button>
+          </main>
+        )}
         {toast && (
           <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })}>
             {toast.text}

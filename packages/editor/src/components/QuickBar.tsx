@@ -42,19 +42,65 @@ function acting(classes: string, property: string, width: number) {
   return found
 }
 
-/** Stands by the selected element, and stays inside the canvas when the element does not. */
-export function Floating({ rect, height, children }: { rect: Rect; height: number; children: ReactNode }) {
+const CONTENT = "a, button, input, select, textarea, img, svg, video, canvas, [role=button], [role=tab]"
+const STEP = 14
+
+/** How much of what a page shows lies in a box of it: links, pictures and words, but not the empty room between them. */
+export function contentIn(doc: Document, { left, top, right, bottom }: Rect) {
+  let found = 0
+  for (let y = top + 2; y < bottom; y += STEP) {
+    for (let x = left + 2; x < right; x += STEP) {
+      if (doc.elementFromPoint(x, y)?.closest(CONTENT)) found++
+      else {
+        const caret = doc.caretRangeFromPoint(x, y)
+        if (!caret?.startContainer.nodeValue?.trim()) continue
+        const at = caret.getBoundingClientRect()
+        if (Math.abs(at.left - x) < STEP && at.top <= y && at.bottom >= y) found++
+      }
+    }
+  }
+  return found
+}
+
+const SETTLE = 400
+
+/** Stands by the selected element on the side where it hides the least of the page, and stays inside the canvas when the element does not. */
+export function Floating({ rect, height, hides, children }: { rect: Rect; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
+  /** The side is chosen once: a bar that jumps while the element changes is hard to use. */
+  const side = useRef({ name: "", since: 0 })
   const place = () => {
     const bar = box.current
     if (!bar?.offsetParent) return
     const frame = bar.offsetParent.getBoundingClientRect()
     const area = bar.closest("[data-canvas]")!.getBoundingClientRect()
-    const left = Math.max(area.left, Math.min(frame.left + rect.left, area.right - bar.offsetWidth))
-    const above = rect.top - bar.offsetHeight - SPACE
+    const { offsetWidth: w, offsetHeight: h } = bar
+    const least = area.left - frame.left
+    const most = area.right - frame.left - w
+    const within = (left: number) => Math.max(least, Math.min(left, most))
+    const above = rect.top - h - SPACE
     const below = rect.bottom + SPACE
-    const top = above >= 0 ? above : below + bar.offsetHeight <= height ? below : height - bar.offsetHeight - SPACE
-    bar.style.transform = `translate(${Math.round(left - frame.left)}px, ${Math.round(top)}px)`
+    const middle = Math.max(0, Math.min((rect.top + rect.bottom - h) / 2, height - h))
+    const sides = [
+      { name: "above", left: within(rect.left), top: above },
+      { name: "below", left: within(rect.left), top: below },
+      { name: "after", left: rect.right + SPACE, top: middle },
+      { name: "before", left: rect.left - w - SPACE, top: middle },
+      { name: "above-end", left: within(rect.right - w), top: above },
+      { name: "below-end", left: within(rect.right - w), top: below },
+    ].filter((s) => s.top >= 0 && s.top + h <= height && s.left >= least && s.left <= Math.max(least, most))
+    let at = sides.find((s) => s.name === side.current.name)
+    if (!at || Date.now() - side.current.since < SETTLE) {
+      let fewest = Infinity
+      for (const s of sides) {
+        const hidden = hides?.({ left: s.left, top: s.top, right: s.left + w, bottom: s.top + h }) ?? 0
+        if (hidden < fewest) [at, fewest] = [s, hidden]
+        if (!hidden) break
+      }
+      side.current = { name: at?.name ?? "", since: side.current.since || Date.now() }
+    }
+    const { left, top } = at ?? { left: within(rect.left), top: height - h - SPACE }
+    bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
   }
   const latest = useRef(place)
   useLayoutEffect(() => {

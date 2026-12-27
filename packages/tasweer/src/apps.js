@@ -11,9 +11,23 @@ const foldersIn = (dir) => {
   }
 }
 
+const isApp = (dir) => VITE.some((f) => fs.existsSync(path.join(dir, f)))
+
+/** A monorepo may say in its tasweer.json which of its apps is meant: { "app": "packages/web" }. */
+function chosenApp(dir) {
+  try {
+    const { app } = JSON.parse(fs.readFileSync(path.join(dir, 'tasweer.json'), 'utf8'))
+    return app && isApp(path.join(dir, app)) ? path.join(dir, app) : null
+  } catch {
+    return null
+  }
+}
+
 /** Folders that hold a Vite app: this one, or the ones below it in a monorepo. */
 export function findApps(dir, depth = 0) {
-  if (VITE.some((f) => fs.existsSync(path.join(dir, f)))) return [dir]
+  if (isApp(dir)) return [dir]
+  const chosen = depth === 0 && chosenApp(dir)
+  if (chosen) return [chosen]
   if (depth > 3) return []
   return foldersIn(dir).flatMap((e) => findApps(path.join(dir, e.name), depth + 1))
 }

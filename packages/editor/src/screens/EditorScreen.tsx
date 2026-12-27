@@ -758,75 +758,77 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
       <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", !panels && "pt-2")}>
         {chat.place === "left" && talk}
-        <div data-chat-over={chatting && chat.place === "line" ? "" : undefined} className="group/site relative min-h-0 min-w-0 flex-1">
-          <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
-            {size.width > 0 &&
-              devices.map((device) => (
-                <DeviceFrame
-                  key={device.name}
-                  device={device}
-                  path={path}
-                  model={model}
-                  entered={entered}
-                  selected={model.showOriginal ? null : current}
-                  pins={tool === "view" ? [] : open.map((t) => t.element)}
-                  marks={checkOn && tool !== "view" && !entered}
-                  interactive={tool === "view"}
-                  height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0))}
-                  caption={devices.length > 1}
-                  scale={scale}
-                  bar={
-                    current && !staged && !model.showOriginal && device.name === barOn && (
-                      <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} onAsk={askClaude} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => toggleTab("props")} />
-                    )
-                  }
-                  onSelect={(id, options) => {
-                    setActive(device.name)
-                    select(id, options)
-                  }}
-                  onStage={actions.stage}
-                  onNavigate={(next) => {
-                    setPath(next)
-                    setSelected(null)
-                  }}
-                  onReady={onReady}
-                  onLocked={say}
-                  onKey={onSiteKey}
-                  onTouch={() => enter("site")}
-                  on={panels && area === "site"}
-                />
-              ))}
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="relative min-h-0 flex-1">
+            <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
+              {size.width > 0 &&
+                devices.map((device) => (
+                  <DeviceFrame
+                    key={device.name}
+                    device={device}
+                    path={path}
+                    model={model}
+                    entered={entered}
+                    selected={model.showOriginal ? null : current}
+                    pins={tool === "view" ? [] : open.map((t) => t.element)}
+                    marks={checkOn && tool !== "view" && !entered}
+                    interactive={tool === "view"}
+                    height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0))}
+                    caption={devices.length > 1}
+                    scale={scale}
+                    bar={
+                      current && !staged && !model.showOriginal && device.name === barOn && (
+                        <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} onAsk={askClaude} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => toggleTab("props")} />
+                      )
+                    }
+                    onSelect={(id, options) => {
+                      setActive(device.name)
+                      select(id, options)
+                    }}
+                    onStage={actions.stage}
+                    onNavigate={(next) => {
+                      setPath(next)
+                      setSelected(null)
+                    }}
+                    onReady={onReady}
+                    onLocked={say}
+                    onKey={onSiteKey}
+                    onTouch={() => enter("site")}
+                    on={panels && area === "site"}
+                  />
+                ))}
+            </div>
+            {staged && <ComponentStage key={staged.key} component={staged} look={look} onPick={setLook} />}
+            {comparing && (
+              <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
+            )}
+            {model.showOriginal && !checking && (
+              <CanvasNote data-before="">
+                <span>Так было до правок</span>
+                <Button size="sm" variant="secondary" onClick={() => compare(false)}>
+                  Вернуть правки <kbd className="text-muted-foreground">{nameKeys(keys.original)}</kbd>
+                </Button>
+              </CanvasNote>
+            )}
+            {carried && !staged && (
+              <CanvasNote data-carried="">
+                <span>Нажмите на блок, рядом с которым вставить «{"componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»</span>
+                <Button size="sm" variant="secondary" onClick={() => setCarried(null)}>
+                  Отмена
+                </Button>
+              </CanvasNote>
+            )}
+            {choice && !carried && !model.showOriginal && !staged && <VariantNote model={model} group={choice} busy={busy} send={sendVariant} onCode={(t) => openTask(t.id)} onClose={() => setChoosing(null)} />}
+            {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
+            {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (
+              <CanvasNote>
+                <span>{tool === "view" ? keys.edit ? `Это просмотр: сайт работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : "Это просмотр: сайт работает как обычно. Правка включается наверху." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
+                <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>
+                  <X />
+                </Button>
+              </CanvasNote>
+            )}
           </div>
-          {staged && <ComponentStage key={staged.key} component={staged} look={look} onPick={setLook} />}
-          {comparing && (
-            <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
-          )}
-          {model.showOriginal && !checking && (
-            <CanvasNote data-before="">
-              <span>Так было до правок</span>
-              <Button size="sm" variant="secondary" onClick={() => compare(false)}>
-                Вернуть правки <kbd className="text-muted-foreground">{nameKeys(keys.original)}</kbd>
-              </Button>
-            </CanvasNote>
-          )}
-          {carried && !staged && (
-            <CanvasNote data-carried="">
-              <span>Нажмите на блок, рядом с которым вставить «{"componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»</span>
-              <Button size="sm" variant="secondary" onClick={() => setCarried(null)}>
-                Отмена
-              </Button>
-            </CanvasNote>
-          )}
-          {choice && !carried && !model.showOriginal && !staged && <VariantNote model={model} group={choice} busy={busy} send={sendVariant} onCode={(t) => openTask(t.id)} onClose={() => setChoosing(null)} />}
-          {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
-          {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (
-            <CanvasNote>
-              <span>{tool === "view" ? keys.edit ? `Это просмотр: сайт работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : "Это просмотр: сайт работает как обычно. Правка включается наверху." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
-              <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>
-                <X />
-              </Button>
-            </CanvasNote>
-          )}
           {chat.place === "line" && talk}
         </div>
         {docked && (

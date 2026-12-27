@@ -151,11 +151,11 @@ function TaskLine({ task: t, model, on, onOpen }: { task: Task; model: Model; on
 const Said = ({ children }: { children: ReactNode }) => <p className="ml-8 self-end rounded-xl bg-secondary px-3 py-2 wrap-break-word whitespace-pre-wrap">{children}</p>
 
 /** One request as a conversation: what was asked, what Claude did and said, what to do with it. */
-function Conversation({ task, busy, send, onBack, tools, alone }: { task: Task; busy: boolean; send: Send; onBack(): void; tools?: ReactNode; /** The other tasks are not in sight, so there is a way back to them. */ alone?: boolean }) {
+function Conversation({ task, busy, send, onBack, onDone, tools, alone }: { task: Task; busy: boolean; send: Send; onBack(): void; /** The answer has been dealt with. */ onDone(): void; tools?: ReactNode; /** The other tasks are not in sight, so there is a way back to them. */ alone?: boolean }) {
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => void end.current?.scrollIntoView({ block: "nearest" }), [task.status, task.more.length, task.step])
   const act = async (name: string) => {
-    if (await send(name, { id: task.id, group: task.group })) onBack()
+    if (await send(name, { id: task.id, group: task.group })) onDone()
   }
   return (
     <>
@@ -177,33 +177,33 @@ function Conversation({ task, busy, send, onBack, tools, alone }: { task: Task; 
       </div>
       <div data-conversation="" className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-2">
-        {[task.text, ...task.more].map((text, i) => (
-          <Said key={i}>{text}</Said>
-        ))}
-        {isWorking(task) && (
-          <p className="flex items-center gap-2 text-muted-foreground">
-            <LoaderCircle className="size-4 shrink-0 animate-spin text-component" />
-            <span className="truncate">{task.step || "Ждёт своей очереди"}</span>
-          </p>
-        )}
-        {task.answer && <p className={cn("wrap-break-word whitespace-pre-wrap select-text", task.status === "failed" && "text-destructive")}>{task.answer}</p>}
-        {task.files.map((f) => (
-          <DiffFile key={f.file} folded {...f} />
-        ))}
-        {task.status === "done" && <PanelNote>Изменения приняты и лежат в списке правок.</PanelNote>}
-        {task.status === "review" && (
-          <Button className="self-start" disabled={busy} onClick={() => act(task.group ? "variant-try" : "task-accept")}>
-            <Check />
-            Показать на сайте
-          </Button>
-        )}
-        {task.status === "failed" && (
-          <Button variant="secondary" className="self-start" onClick={() => send("task-more", { id: task.id })}>
-            <RotateCw />
-            Повторить
-          </Button>
-        )}
-        <div ref={end} />
+          {[task.text, ...task.more].map((text, i) => (
+            <Said key={i}>{text}</Said>
+          ))}
+          {isWorking(task) && (
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <LoaderCircle className="size-4 shrink-0 animate-spin text-component" />
+              <span className="truncate">{task.step || "Ждёт своей очереди"}</span>
+            </p>
+          )}
+          {task.answer && <p className={cn("wrap-break-word whitespace-pre-wrap select-text", task.status === "failed" && "text-destructive")}>{task.answer}</p>}
+          {task.files.map((f) => (
+            <DiffFile key={f.file} folded {...f} />
+          ))}
+          {task.status === "done" && <PanelNote>Изменения приняты и лежат в списке правок.</PanelNote>}
+          {task.status === "review" && (
+            <Button className="self-start" disabled={busy} onClick={() => act(task.group ? "variant-try" : "task-accept")}>
+              <Check />
+              Показать на сайте
+            </Button>
+          )}
+          {task.status === "failed" && (
+            <Button variant="secondary" className="self-start" onClick={() => send("task-more", { id: task.id })}>
+              <RotateCw />
+              Повторить
+            </Button>
+          )}
+          <div ref={end} />
         </div>
       </div>
     </>
@@ -232,30 +232,53 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
   const box = useRef<HTMLDivElement>(null)
   const task = model.tasks.find((t) => t.id === opened)
   const requests = requestsOf(model.tasks)
-  /** Over the site only the field stands, until there is something to read. */
+  /** Under the site only the field stands, until there is something to read. */
   const [unfolded, setUnfolded] = useState(false)
   useEffect(() => {
     if (opened) setUnfolded(true)
   }, [opened])
+  /** The call to the field that ended with folding. A field that appears after it leaves the keyboard to the page. */
+  const [answered, setAnswered] = useState(0)
+  const call = focus === answered ? 0 : focus
+  // Back to the site: it is seen whole again.
+  useEffect(() => {
+    if (on) return
+    setUnfolded(false)
+    setAnswered(focus)
+  }, [on])
+  /** Answers that have been on screen. The others call for attention. */
+  const [read, setRead] = useState<string[]>([])
+  const mark = (t: Task) => `${t.id}/${t.status}/${t.more.length}`
+  const reading = task && unfolded ? mark(task) : ""
+  useEffect(() => {
+    if (reading) setRead((r) => (r.includes(reading) ? r : [...r, reading]))
+  }, [reading])
+  /** The keyboard goes back to the page together with the look. */
+  const fold = () => {
+    setUnfolded(false)
+    setAnswered(focus)
+    ;(document.activeElement as HTMLElement | null)?.blur()
+  }
+  const waiting = requests.some((t) => !t.group && ["review", "answered", "failed"].includes(t.status) && !read.includes(mark(t)))
 
   const menu = (
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="Место чата" title="Место чата">
-            <Ellipsis />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-56">
-          <PanelNote className="px-2 py-1">Место чата</PanelNote>
-          {PLACES.map(({ id, label }) => (
-            <PopoverClose asChild key={id}>
-              <RowButton aria-selected={id === place} onClick={() => onChange((c) => ({ ...c, place: id, wide: false }))}>
-                {label}
-              </RowButton>
-            </PopoverClose>
-          ))}
-        </PopoverContent>
-      </Popover>
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label="Место чата" title="Место чата">
+          <Ellipsis />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-56">
+        <PanelNote className="px-2 py-1">Место чата</PanelNote>
+        {PLACES.map(({ id, label }) => (
+          <PopoverClose asChild key={id}>
+            <RowButton aria-selected={id === place} onClick={() => onChange((c) => ({ ...c, place: id, wide: false }))}>
+              {label}
+            </RowButton>
+          </PopoverClose>
+        ))}
+      </PopoverContent>
+    </Popover>
   )
   const tools = (
     <>
@@ -268,20 +291,21 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
         </Tooltip>
       )}
       <Tooltip label={place === "line" ? "Свернуть" : "Закрыть чат"}>
-        <Button variant="ghost" size="icon-sm" aria-label={place === "line" ? "Свернуть чат" : "Закрыть чат"} onClick={() => (place === "line" ? setUnfolded(false) : onChange((c) => ({ ...c, open: false, wide: false })))}>
+        <Button variant="ghost" size="icon-sm" aria-label={place === "line" ? "Свернуть чат" : "Закрыть чат"} onClick={() => (place === "line" ? fold() : onChange((c) => ({ ...c, open: false, wide: false })))}>
           {place === "line" ? <ChevronDown /> : <X />}
         </Button>
       </Tooltip>
     </>
   )
-  const list = requests.map((t) => <TaskLine key={t.id} task={t} model={model} on={Boolean(task) && (t === task || (t.group !== null && t.group === task!.group))} onOpen={() => onOpen(t)} />)
+  // Variants are chosen on the site, which the list would cover.
+  const list = requests.map((t) => <TaskLine key={t.id} task={t} model={model} on={Boolean(task) && (t === task || (t.group !== null && t.group === task!.group))} onOpen={() => (onOpen(t), t.group && fold())} />)
   const start = (
     <div className="m-auto flex max-w-sm flex-col items-center gap-1.5 p-4 text-center">
       <p className="font-medium">Что поручить Claude?</p>
       <PanelNote>Выберите элемент на сайте или пишите сразу про всю страницу. Сначала вы увидите результат, потом решите.</PanelNote>
     </div>
   )
-  const talk = task && <Conversation key={task.id} task={task} busy={busy} send={send} onBack={() => onOpen(null)} tools={tools} alone={place !== "bottom"} />
+  const talk = task && <Conversation key={task.id} task={task} busy={busy} send={send} onBack={() => onOpen(null)} onDone={() => (onOpen(null), fold())} tools={tools} alone={place !== "bottom"} />
   const row = place !== "left"
   const working = Boolean(task && isWorking(task))
   const field = (className: string) =>
@@ -292,7 +316,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
         row={row}
         label="Уточнение"
         placeholder={working ? "Claude работает" : "Что сделать иначе?"}
-        focus={focus}
+        focus={call}
         onStop={working ? () => send("task-stop", { id: task.id }) : undefined}
         onSubmit={async (text) => !working && Boolean(await send("task-more", { id: task.id, text }))}
       />
@@ -302,7 +326,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
           className={className}
           row={row}
           subject={subject}
-          focus={focus}
+          focus={call}
           send={send}
           onSent={(next) => {
             const added = next.tasks.find((t) => !model.tasks.some((o) => o.id === t.id))
@@ -315,33 +339,36 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
 
   if (place === "line") {
     return (
-      <div data-chat="line" className="pointer-events-none absolute inset-x-4 bottom-4 top-4 z-20 flex flex-col items-center justify-end gap-2 *:pointer-events-auto">
-        {unfolded && (task || requests.length > 0) && (
-          <Panel className="max-h-3/5 w-full max-w-2xl shadow-lg">
-            {talk ?? (
-              <>
-                <header className="flex h-10 shrink-0 items-center gap-1 pr-1.5 pl-3.5">
-                  <span className="flex-1 font-medium">Задачи</span>
-                  {tools}
-                </header>
-                <div className="min-h-0 overflow-y-auto p-1.5 pt-0">{list}</div>
-              </>
-            )}
-          </Panel>
-        )}
-        <Panel data-on={on || undefined} className="w-full max-w-2xl flex-row items-end rounded-xl bg-popover p-1 shadow-lg">
-          {requests.length > 0 ? (
-            <Tooltip label={unfolded ? "Свернуть" : "Задачи"}>
-              <Button variant="ghost" size="sm" className="mb-1.5 gap-1 px-1.5" aria-label={unfolded ? "Свернуть задачи" : "Показать задачи"} onClick={() => setUnfolded(!unfolded)}>
-                <MessageSquare />
-                <span className="text-xs tabular-nums">{requests.length}</span>
-              </Button>
-            </Tooltip>
-          ) : (
-            <span className="mb-1.5 flex">{menu}</span>
+      // A strip of its own under the site, so nothing of the site is ever behind the field. What there is to read stands over it only while it is being read.
+      <div data-chat="line" className="relative z-20 h-12 shrink-0">
+        <div className="absolute bottom-0 left-1/2 flex w-full max-w-2xl -translate-x-1/2 flex-col gap-2">
+          {unfolded && (task || requests.length > 0) && (
+            <Panel className="max-h-[55vh] shadow-lg">
+              {talk ?? (
+                <>
+                  <header className="flex h-10 shrink-0 items-center gap-1 pr-1.5 pl-3.5">
+                    <span className="flex-1 font-medium">Задачи</span>
+                    {tools}
+                  </header>
+                  <div className="min-h-0 overflow-y-auto p-1.5 pt-0">{list}</div>
+                </>
+              )}
+            </Panel>
           )}
-          {field("min-w-0 flex-1 border-0 bg-transparent")}
-        </Panel>
+          <Panel data-on={on || undefined} className="flex-row items-end p-0.5">
+            {requests.length > 0 ? (
+              <Tooltip label={unfolded ? "Свернуть" : "Задачи"}>
+                <Button variant="ghost" size="sm" className="mb-1.5 gap-1 px-1.5" aria-label={unfolded ? "Свернуть задачи" : "Показать задачи"} onClick={() => (unfolded ? fold() : setUnfolded(true))}>
+                  {model.tasks.some(isWorking) ? <LoaderCircle className="animate-spin text-component" /> : <MessageSquare />}
+                  <span className={cn("text-xs tabular-nums", waiting && "text-custom")}>{waiting ? "Проверьте" : requests.length}</span>
+                </Button>
+              </Tooltip>
+            ) : (
+              <span className="mb-1.5 flex">{menu}</span>
+            )}
+            {field("min-w-0 flex-1 border-0 bg-transparent")}
+          </Panel>
+        </div>
       </div>
     )
   }

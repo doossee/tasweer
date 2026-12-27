@@ -32,8 +32,9 @@ const clientOf = (server) =>
 /**
  * Vite plugin: visual editing of the running app, written back to its source. Dev server only.
  * @param {import('./config.js').Options} given settings that win over tasweer.json
+ * @param {boolean} chosen this copy was asked for by the command or the app, so it works and not the one from the project's config
  */
-export default function tasweer(given = {}) {
+export default function tasweer(given = {}, chosen = false) {
   /** @type {Project} */
   let project
   /** @type {Sessions} */
@@ -49,10 +50,20 @@ export default function tasweer(given = {}) {
     enforce: 'pre',
     apply: 'serve',
 
-    configResolved(resolved) {
-      config = resolved
-      spare = resolved.plugins.find((p) => p.name === 'tasweer') !== plugin
-      classFile = path.join(resolved.cacheDir, 'tasweer-classes.txt')
+    configResolved: {
+      order: chosen ? 'pre' : null,
+      handler(resolved) {
+        config = resolved
+        const { plugins } = resolved
+        // Every copy looks for the first one, those of other versions too.
+        const first = plugins.findIndex((p) => p.name === 'tasweer')
+        if (chosen && plugins[first] !== plugin) {
+          plugins.splice(plugins.indexOf(plugin), 1)
+          plugins.splice(first, 0, plugin)
+        }
+        spare = plugins.find((p) => p.name === 'tasweer') !== plugin
+        classFile = path.join(resolved.cacheDir, 'tasweer-classes.txt')
+      },
     },
 
     async configureServer(server) {

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
-import { Floating } from "@/components/QuickBar"
+import { contentIn, Floating } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
@@ -496,7 +496,15 @@ export function DeviceFrame(props: Props) {
           </Floating>
         )}
         {near && near.bottom > 0 && near.top < height && (
-          <Floating rect={near} height={height}>
+          <Floating
+            key={selected}
+            rect={near}
+            height={height}
+            hides={(b) => {
+              const page = doc()
+              return page ? contentIn(page, { left: b.left / scale, top: b.top / scale, right: b.right / scale, bottom: b.bottom / scale }) : 0
+            }}
+          >
             {props.bar}
           </Floating>
         )}

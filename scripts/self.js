@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { createServer } from 'vite'
+import { startDemo } from '../packages/tasweer/src/self.js'
 
 const at = (dir) => path.join(import.meta.dirname, '..', dir)
 
@@ -14,7 +15,7 @@ const start = async (root, options) => {
   return server
 }
 
-await start(at('apps/demo'), { base: '/demo/', logLevel: 'warn', server: { port: 5274, open: false } })
+await startDemo(at('apps/demo'))
 const editor = await start(at('packages/editor'), { base: '/', server: { open: process.env.CI ? false : '/__tasweer/' } })
 
 // What gets applied here is the editor's own source, so the running editor is rebuilt after it.

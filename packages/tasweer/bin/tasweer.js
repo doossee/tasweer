@@ -10,6 +10,7 @@ import { CONFIG, detect, writeConfig } from '../src/config.js'
 import tasweer from '../src/plugin.js'
 import { adoptProject } from '../src/legacy.js'
 import { Project } from '../src/project.js'
+import { demoOf, startDemo } from '../src/self.js'
 
 const args = process.argv.slice(2)
 const onlyInit = args[0] === 'init'
@@ -87,8 +88,13 @@ if (!onlyInit) {
   // Configs often count on being started from the project's own folder.
   process.chdir(root)
   const { createServer } = await vite.load()
+  const { TASWEER_BASE: base, TASWEER_PORT: port } = process.env
+  delete process.env.TASWEER_BASE
+  delete process.env.TASWEER_PORT
+  const demo = demoOf(root)
+  if (demo) await startDemo(demo).catch((error) => fail(`не запустился демо-сайт, который показывает редактор. ${error.message}`))
   // The site often runs already on the port that its config insists on. The next free one does as well.
-  const server = await createServer({ root, plugins: [tasweer()], server: { strictPort: false, open: process.env.CI || process.send ? false : '/__tasweer/' } })
+  const server = await createServer({ root, ...(base && { base }), plugins: [tasweer({}, true)], server: { ...(port && { port: Number(port) }), strictPort: Boolean(port), open: process.env.CI || process.send ? false : '/__tasweer/' } })
   await server.listen()
   server.printUrls()
   process.send?.({ url: server.resolvedUrls.local[0] })

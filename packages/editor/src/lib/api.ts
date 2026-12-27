@@ -190,10 +190,14 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
   return { ...rest, elements: Object.assign({}, ...Object.values(files)), components }
 }
 
+const SILENT = "Сервер проекта не отвечает. Возможно, он ещё запускается или остановился."
+
 async function call<T>(name: string, body?: object): Promise<T> {
   const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json' }) }
-  const res = await fetch(API + name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) })
-  const data = await res.json().catch(() => ({ error: `Сервер ответил ${res.status}` }))
+  const res = await fetch(API + name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).catch(() => {
+    throw new Error(SILENT)
+  })
+  const data = await res.json().catch(() => ({ error: res.status >= 502 && res.status <= 504 ? SILENT : `Сервер ответил ${res.status}` }))
   if (!res.ok || data.error) throw new Error(data.error)
   if (!data.delta) return data
   const model = unpack(data)

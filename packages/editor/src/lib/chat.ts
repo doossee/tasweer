@@ -1,7 +1,7 @@
 // Where the talk with Claude stands, and how much room it takes.
 export const PLACES = [
-  { id: "bottom", label: "Внизу" },
-  { id: "line", label: "Строкой над сайтом" },
+  { id: "line", label: "Строкой под сайтом" },
+  { id: "bottom", label: "Внизу во всю ширину" },
   { id: "left", label: "Слева от сайта" },
 ] as const
 export type ChatPlace = (typeof PLACES)[number]["id"]
@@ -15,6 +15,6 @@ export type Chat = {
   wide: boolean
 }
 
-export const CHAT: Chat = { open: false, place: "bottom", height: 240, width: 340, wide: false }
+export const CHAT: Chat = { open: false, place: "line", height: 240, width: 340, wide: false }
 export const MIN_HEIGHT = 180
 export const MIN_WIDTH = 300
