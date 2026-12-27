@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { Download, FolderPlus, LoaderCircle, Moon, PanelLeft, Sparkles, Sun } from "lucide-react"
+import { Download, FolderPlus, LoaderCircle, LogIn, Moon, PanelLeft, Sun } from "lucide-react"
 
 import { Sidebar, type SidebarProject } from "@/components/Sidebar"
 import { Button } from "@/components/ui/button"
@@ -47,7 +47,7 @@ function ClaudeRow({ claude }: { claude: NonNullable<DesktopState["claude"]> }) 
   if (claude.signedIn) return null
   return (
     <RowButton className="gap-3 px-3 text-foreground" disabled={claude.busy} title="Нужен для задач Claude" onClick={() => desktop.call("claude")}>
-      {claude.busy ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
+      {claude.busy ? <LoaderCircle className="animate-spin" /> : <LogIn />}
       {claude.busy ? "Войдите в браузере" : claude.installed ? "Войти в Claude Code" : "Установить Claude Code"}
     </RowButton>
   )

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
-import { ChevronUp, Component, Replace, SlidersHorizontal, Sparkles } from "lucide-react"
+import { ChevronUp, Component, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
 import type { Actions } from "@/components/Inspector"
@@ -129,7 +129,6 @@ type Props = {
   match: Match | null
   full: boolean
   actions: Actions
-  onAsk(): void
   onFull(): void
   /** Ids of the blocks around this one, nearest first. */
   outside: string[]
@@ -137,7 +136,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, width, match, full, actions, onAsk, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, width, match, full, actions, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const custom = model.custom.find((c) => c.id === id)
@@ -225,11 +224,6 @@ export function QuickBar({ model, id, width, match, full, actions, onAsk, onFull
           )
         })}
 
-      <Tooltip label="Поручить Claude" command="claude">
-        <Button variant="ghost" size="icon-sm" aria-label="Поручить Claude" onClick={onAsk}>
-          <Sparkles />
-        </Button>
-      </Tooltip>
       <Tooltip label="Все свойства" command="props">
         <Button variant="ghost" size="icon-sm" aria-label="Все свойства" aria-pressed={full} onClick={onFull}>
           <SlidersHorizontal />

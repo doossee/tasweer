@@ -50,7 +50,7 @@ export type Desktop = {
 export const inDesktop = navigator.userAgent.includes("Tasweer/")
 
 /** What the app's window tells the editor in it: is the list of projects in sight, and do the Mac's window buttons stand over the corner. */
-export type Frame = { sidebar: boolean; lights: boolean; /** The list has the keyboard. */ list?: boolean }
+export type Frame = { sidebar: boolean; lights: boolean; /** The list has the keyboard. */ list?: boolean; /** No room for the list and a panel together. */ tight?: boolean }
 const frame = () => (window as { tasweerFrame?: Frame }).tasweerFrame ?? { sidebar: true, lights: false }
 
 export function useFrame() {

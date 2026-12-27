@@ -91,7 +91,12 @@ try {
   await editor.keyboard.press(`${mod}+KeyB`)
   await until('список открыт клавишей', () => window.locator('[data-sidebar][data-on]').count())
   // The talk with Claude, in the window and with the keyboard in its field.
-  await editor.getByRole('button', { name: 'Чат с Claude' }).click()
+  // The window is not wide enough for the list and a panel at once.
+  await editor.locator('body').press('ControlOrMeta+Alt+KeyB')
+  await until('панель справа сменила список', async () => (await window.locator('[data-sidebar]').count()) === 0)
+  await editor.getByRole('button', { name: 'Показать список' }).click()
+  await until('список сменил панель справа', async () => (await window.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Панель справа' }).getAttribute('aria-pressed')) === 'false')
+  await editor.locator('body').press('c')
   await until('чат открывается готовым к письму', () => editor.locator('[data-chat] textarea').evaluate((e) => e === document.activeElement))
   await editor.screenshot({ path: path.join(shots, 'chat.png') })
   if (process.env.SHOT) execSync(process.env.SHOT)

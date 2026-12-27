@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, Tablet, Undo2, X } from "lucide-react"
+import { ArrowLeft, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ChangesPanel } from "@/components/ChangesPanel"
@@ -90,9 +90,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setDock((d) => (panels ? toggle(d, tab) : put(d, tab)))
   }
   const docked = panels && dock.open
-  const chatting = panels && chat.open
+  const chatting = panels && !chat.hidden
   const crowded = docked || (chatting && chat.place === "left")
   useEffect(() => void list.room(crowded), [crowded])
+  // The list and a panel take turns: a panel sends the list away, and the list, when it is asked for, a panel.
+  const listed = useRef(list.shown)
+  useEffect(() => {
+    if (list.shown && !listed.current && list.tight && docked) setDock(hide)
+    listed.current = list.shown
+  }, [list.shown])
   useEffect(() => void list.bare(!panels), [panels])
   /** Which was used last. The list, when it is used, stands before all of them. */
   const [last, setLast] = useState<Area>("site")
@@ -549,13 +555,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (current && old && (old.element !== current || old.status === "done")) setOpened(null)
     enter("chat")
     setPanels(true)
-    setChat((c) => ({ ...c, open: true }))
+    setChat((c) => ({ ...c, hidden: false }))
     setAsking((n) => n + 1)
-  }
-  const toggleChat = () => {
-    if (!chatting) return askClaude()
-    enter("site")
-    setChat((c) => ({ ...c, open: false, wide: false }))
   }
   const openTask = (id: string) => {
     askClaude()
@@ -741,12 +742,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   </Button>
                 </Tooltip>
               )}
-              <Tooltip label="Чат с Claude" command="claude">
-                <Button variant="ghost" size={open.length ? "sm" : "icon-sm"} className={cn(open.length > 0 && "gap-1 px-1.5")} aria-label="Чат с Claude" aria-pressed={chatting} onClick={toggleChat}>
-                  <Sparkles />
-                  {open.length > 0 && <span className="text-xs text-component tabular-nums">{open.length}</span>}
-                </Button>
-              </Tooltip>
+              {!chatting && (
+                <Tooltip label="Вернуть чат с Claude" command="claude">
+                  <Button variant="ghost" size={open.length ? "sm" : "icon-sm"} className={cn(open.length > 0 && "gap-1 px-1.5")} aria-label="Чат с Claude" onClick={askClaude}>
+                    <MessageSquare />
+                    {open.length > 0 && <span className="text-xs text-component tabular-nums">{open.length}</span>}
+                  </Button>
+                </Tooltip>
+              )}
               <Tooltip label="Панель справа" command="panel">
                 <Button variant="ghost" size="icon-sm" aria-label="Панель справа" aria-pressed={docked} onClick={togglePanel}>
                   <PanelRight />
@@ -797,7 +800,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     scale={scale}
                     bar={
                       current && !staged && !model.showOriginal && device.name === barOn && (
-                        <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} onAsk={askClaude} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => toggleTab("props")} />
                       )
                     }
                     onSelect={(id, options) => {

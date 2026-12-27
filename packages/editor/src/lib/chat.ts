@@ -7,7 +7,8 @@ export const PLACES = [
 export type ChatPlace = (typeof PLACES)[number]["id"]
 
 export type Chat = {
-  open: boolean
+  /** It stands in sight unless it was sent away. */
+  hidden: boolean
   place: ChatPlace
   height: number
   width: number
@@ -15,6 +16,6 @@ export type Chat = {
   wide: boolean
 }
 
-export const CHAT: Chat = { open: false, place: "line", height: 240, width: 340, wide: false }
+export const CHAT: Chat = { hidden: false, place: "line", height: 240, width: 340, wide: false }
 export const MIN_HEIGHT = 180
 export const MIN_WIDTH = 300

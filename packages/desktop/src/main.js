@@ -18,7 +18,7 @@ const MAC = process.platform === 'darwin'
 /** Width of the list of projects: w-64 in packages/editor/src/components/Sidebar.tsx. */
 const SIDEBAR = 256
 /** In a narrower window the list steps aside while panels are open. Same as in packages/editor/src/lib/list.ts. */
-const TIGHT = 1560
+const TIGHT = 1760
 const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
 /** Modules do not load from file://, so the window's page has an address of its own. */
 const PAGE = 'tasweer://app/desktop.html'
@@ -107,7 +107,7 @@ function layout() {
 
 /** What the editor's top line has to know: it is the title bar of the window. */
 function tellFrame({ webContents }) {
-  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen(), list: inList })
+  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen(), list: inList, tight: window.getContentSize()[0] < TIGHT })
   if (webContents.isLoading() || webContents.tasweerFrame === frame) return
   webContents.tasweerFrame = frame
   webContents.executeJavaScript(`window.tasweerFrame = ${frame}; window.dispatchEvent(new Event('tasweer-frame'))`).catch(() => {})

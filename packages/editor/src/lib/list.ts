@@ -17,10 +17,12 @@ export type List = {
   room(taken: boolean): void
   /** Nothing but the site is left on screen. */
   bare(on: boolean): void
+  /** The window has no room for the list and a panel together. */
+  tight: boolean
 }
 
 /** Same as in the app's window (packages/desktop/src/main.js). */
-const TIGHT = 1560
+const TIGHT = 1760
 
 /** The list steps aside while panels need the room, unless it was asked back. */
 function usePageList(): List {
@@ -44,11 +46,12 @@ function usePageList(): List {
     leave: () => setActive(false),
     room,
     bare: setBare,
+    tight: window.innerWidth < TIGHT,
   }
 }
 
 function useWindowList(): List {
-  const { sidebar, list } = useFrame()
+  const { sidebar, list, tight } = useFrame()
   return {
     shown: sidebar,
     active: sidebar && Boolean(list),
@@ -57,6 +60,7 @@ function useWindowList(): List {
     leave: () => tell("list/leave"),
     room: (taken) => tell(taken ? "room/on" : "room/off"),
     bare: (on) => tell(on ? "bare/on" : "bare/off"),
+    tight: Boolean(tight),
   }
 }
 

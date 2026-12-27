@@ -13,6 +13,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Model, Task } from "@/lib/api"
+import { useKeyName } from "@/lib/keys"
 import { MIN_HEIGHT, MIN_WIDTH, PLACES, type Chat } from "@/lib/chat"
 import { cn } from "@/lib/utils"
 import { places } from "@/lib/words"
@@ -243,6 +244,7 @@ type ChatProps = {
 /** Everything said to Claude about this site, next to the site itself. */
 export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, talking, send, say, onOpen }: ChatProps) {
   const { place, wide } = chat
+  const nameOf = useKeyName()
   const voice = model.speech && { speech: model.speech, words: [...new Set(model.insertable.map((c) => c.name))], call: talking, say }
   const box = useRef<HTMLDivElement>(null)
   const task = model.tasks.find((t) => t.id === opened)
@@ -292,6 +294,14 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
             </RowButton>
           </PopoverClose>
         ))}
+        <div className="mt-1.5 border-t pt-1.5">
+          <PopoverClose asChild>
+            <RowButton onClick={() => onChange((c) => ({ ...c, hidden: true, wide: false }))}>
+              <span className="flex-1">Скрыть чат</span>
+              <span className="text-xs text-muted-foreground">вернёт {nameOf("claude") || "кнопка наверху"}</span>
+            </RowButton>
+          </PopoverClose>
+        </div>
       </PopoverContent>
     </Popover>
   )
@@ -305,9 +315,9 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
           </Button>
         </Tooltip>
       )}
-      <Tooltip label={place === "line" ? "Свернуть" : "Закрыть чат"}>
-        <Button variant="ghost" size="icon-sm" aria-label={place === "line" ? "Свернуть чат" : "Закрыть чат"} onClick={() => (place === "line" ? fold() : onChange((c) => ({ ...c, open: false, wide: false })))}>
-          {place === "line" ? <ChevronDown /> : <X />}
+      <Tooltip label={place === "line" ? "Свернуть" : "Свернуть в строку"}>
+        <Button variant="ghost" size="icon-sm" aria-label="Свернуть чат" onClick={() => (place === "line" ? fold() : onChange((c) => ({ ...c, place: "line", wide: false })))}>
+          <ChevronDown />
         </Button>
       </Tooltip>
     </>
