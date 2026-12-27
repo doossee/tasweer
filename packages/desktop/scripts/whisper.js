@@ -29,5 +29,6 @@ if (process.argv[1] === import.meta.filename) {
     run('cmake', '--build', build, '--target', 'whisper-cli', '--config', 'Release', '-j', String(os.availableParallelism()))
     fs.mkdirSync(path.dirname(whisper(arch)), { recursive: true })
     fs.copyFileSync(path.join(build, 'bin/whisper-cli'), whisper(arch))
+    fs.copyFileSync(path.join(source, 'LICENSE'), `${whisper(arch)}.LICENSE`)
   }
 }

@@ -37,11 +37,18 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - run: npm test
       - run: npm run typecheck
+      - uses: actions/cache@v5
+        with:
+          path: packages/desktop/whisper/*/whisper-cli*
+          key: whisper-${{ hashFiles('packages/desktop/scripts/whisper.js') }}
+      - name: Build the speech recogniser
+        run: node packages/desktop/scripts/whisper.js
       - run: npm run package -w @tasweer/desktop
       - name: Check the signatures
         run: |
           for app in packages/desktop/out/*/Tasweer.app; do
             codesign --verify --deep --strict --verbose=2 "$app"
+            test -x "$app/Contents/Resources/whisper-cli"
           done
       - name: Start the app and open a project in it
         run: npm run smoke -w @tasweer/desktop

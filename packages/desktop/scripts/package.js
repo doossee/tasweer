@@ -48,7 +48,7 @@ for (const arch of archs) {
     // The developer's own Node runs the plugin, and it cannot read inside an archive.
     asar: false,
     // Built by whisper.js. Without it the app has no microphone button.
-    extraResource: [whisper(arch)].filter((f) => fs.existsSync(f)),
+    extraResource: [whisper(arch), `${whisper(arch)}.LICENSE`].filter((f) => fs.existsSync(f)),
     prune: false,
     extendInfo: {
       CFBundleDocumentTypes: [{ CFBundleTypeName: 'Folder', CFBundleTypeRole: 'Editor', LSHandlerRank: 'None', LSItemContentTypes: ['public.folder'] }],
