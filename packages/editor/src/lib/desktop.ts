@@ -35,7 +35,7 @@ export type DesktopState = {
   choice: { folder: string; apps: string[] } | null
   notice: string | null
   /** A newer version: ready to start, or waiting for the person to do something. */
-  update: { status: "ready" | "move" | "manual" | "failed"; version: string } | null
+  update: { status: "loading" | "ready" | "move" | "manual" | "failed"; version: string; percent?: number } | null
   claude: { installed: boolean; signedIn: boolean; busy: boolean } | null
 }
 
