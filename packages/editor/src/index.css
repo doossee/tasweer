@@ -136,12 +136,20 @@
   button {
     cursor: pointer;
   }
+  /* The area of the window that was used last. */
+  [data-on] {
+    outline: 1px solid color-mix(in srgb, var(--foreground) 32%, transparent);
+  }
   svg.lucide {
     stroke-width: 1.6;
   }
 }
 
 /* The Mac app has no title bar of its own: the window is dragged by its top strip. */
+/* The list of projects when it is expanded. Same as in packages/desktop/src/main.js. */
+@utility w-grown {
+  width: round(min(50vw, 100vw - 640px), 1px);
+}
 @utility app-drag {
   -webkit-app-region: drag;
 }

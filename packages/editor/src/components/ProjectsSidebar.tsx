@@ -10,9 +10,10 @@ import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { forgetProject, getProjects, openProject, type Model, type OtherProject } from "@/lib/api"
+import type { List } from "@/lib/list"
 
 /** The list of projects when Tasweer is open in a browser: each project is a site of its own there. */
-export function ProjectsSidebar({ model, send, say, onHide }: { model: Model; send: Send; say(text: string, bad?: boolean): void; onHide(): void }) {
+export function ProjectsSidebar({ model, list, send, say }: { model: Model; list: List; send: Send; say(text: string, bad?: boolean): void }) {
   const [others, setOthers] = useState<OtherProject[]>([])
   const [folder, setFolder] = useState("")
   const [starting, setStarting] = useState<string | null>(null)
@@ -39,8 +40,13 @@ export function ProjectsSidebar({ model, send, say, onHide }: { model: Model; se
     <Sidebar
       projects={projects}
       active={root}
-      onHide={onHide}
+      grown={list.grown}
+      on={list.active}
+      onHide={list.toggle}
+      onGrow={list.grow}
       onOpen={(at, { id, fresh } = {}) => {
+        // What was chosen is to be seen.
+        list.shrink()
         if (at === root) {
           if (fresh) send("session-new")
           else if (id && id !== model.session) send("session-open", { id })

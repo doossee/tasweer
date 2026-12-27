@@ -7,16 +7,18 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { close, lower, MIN, raise, show, type Dock, type Tab } from "@/lib/dock"
+import { useKeyName } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
-export type TabInfo = { label: string; icon: LucideIcon; keys?: string; /** Something in it is waiting. */ count?: number }
+export type TabInfo = { label: string; icon: LucideIcon; command: Tab; /** Something in it is waiting. */ count?: number }
 
-type Props = { dock: Dock; tabs: Record<Tab, TabInfo>; onChange(change: (dock: Dock) => Dock): void; children(tab: Tab): ReactNode }
+type Props = { dock: Dock; /** The active area of the window. */ on: boolean; onGrow(): void; tabs: Record<Tab, TabInfo>; onChange(change: (dock: Dock) => Dock): void; children(tab: Tab): ReactNode }
 
 /** The least that is left for the site. */
 const SITE_ROOM = 360
 
-export function SidePanel({ dock, tabs, onChange, children }: Props) {
+export function SidePanel({ dock, on, onGrow, tabs, onChange, children }: Props) {
+  const nameOf = useKeyName()
   const panel = useRef<HTMLDivElement>(null)
   const others = (Object.keys(tabs) as Tab[]).filter((t) => !dock.tabs.includes(t) && t !== dock.below)
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -36,7 +38,7 @@ export function SidePanel({ dock, tabs, onChange, children }: Props) {
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={drag}
       />
-      <Panel className="flex-1" data-pane={dock.active}>
+      <Panel className="flex-1" data-on={on || undefined} data-pane={dock.active}>
         <header className="flex h-10 shrink-0 items-center gap-0.5 border-b px-1.5">
           <div role="tablist" className="flex min-w-0 items-center gap-0.5 overflow-hidden">
             {dock.tabs.map((t) => {
@@ -68,13 +70,13 @@ export function SidePanel({ dock, tabs, onChange, children }: Props) {
               </PopoverTrigger>
               <PopoverContent className="w-52">
                 {others.map((t) => {
-                  const { label, icon: Icon, keys } = tabs[t]
+                  const { label, icon: Icon, command } = tabs[t]
                   return (
                     <PopoverClose asChild key={t}>
                       <RowButton onClick={() => onChange((d) => show(d, t))}>
                         <Icon />
                         <span className="flex-1">{label}</span>
-                        <kbd className="font-sans text-xs text-muted-foreground">{keys}</kbd>
+                        <kbd className="font-sans text-xs text-muted-foreground">{nameOf(command)}</kbd>
                       </RowButton>
                     </PopoverClose>
                   )
@@ -88,12 +90,12 @@ export function SidePanel({ dock, tabs, onChange, children }: Props) {
               <SquareSplitVertical />
             </Button>
           </Tooltip>
-          <Tooltip label={dock.wide ? "Уменьшить" : "Развернуть"}>
-            <Button variant="ghost" size="icon-sm" aria-label={dock.wide ? "Уменьшить панель" : "Развернуть панель"} onClick={() => onChange((d) => ({ ...d, wide: !d.wide }))}>
+          <Tooltip label={dock.wide ? "Уменьшить" : "Расширить"} command="grow">
+            <Button variant="ghost" size="icon-sm" aria-label={dock.wide ? "Уменьшить панель" : "Расширить панель"} onClick={onGrow}>
               {dock.wide ? <Minimize2 /> : <Maximize2 />}
             </Button>
           </Tooltip>
-          <Tooltip label="Закрыть панель">
+          <Tooltip label="Закрыть панель" command="panel">
             <Button variant="ghost" size="icon-sm" aria-label="Закрыть панель" onClick={() => onChange((d) => ({ ...d, open: false, wide: false }))}>
               <X />
             </Button>
@@ -102,7 +104,7 @@ export function SidePanel({ dock, tabs, onChange, children }: Props) {
         {children(dock.active)}
       </Panel>
       {dock.below && (
-        <Panel className="flex-1" data-pane={dock.below}>
+        <Panel className="flex-1" data-on={on || undefined} data-pane={dock.below}>
           <header className="flex h-10 shrink-0 items-center gap-1 border-b pr-1.5 pl-3.5 text-xs font-medium">
             <span className="flex-1">{tabs[dock.below].label}</span>
             <Tooltip label="Вернуть во вкладки">

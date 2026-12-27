@@ -190,7 +190,7 @@ export function QuickBar({ model, id, width, match, asking, full, actions, send,
         })}
 
       <Popover open={task} onOpenChange={setTask}>
-        <Tooltip label="Задача для Claude" keys="C">
+        <Tooltip label="Задача для Claude" command="claude">
           <PopoverTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label="Задача для Claude">
               <Sparkles />
@@ -201,7 +201,7 @@ export function QuickBar({ model, id, width, match, asking, full, actions, send,
           <NewTask className="border-0" subject={{ id, name: labelOf(model, id), usages: usagesOf(model, id) }} focus={0} send={send} onSent={() => setTask(false)} />
         </PopoverContent>
       </Popover>
-      <Tooltip label="Все свойства" keys="E">
+      <Tooltip label="Все свойства" command="props">
         <Button variant="ghost" size="icon-sm" aria-label="Все свойства" aria-pressed={full} onClick={onFull}>
           <SlidersHorizontal />
         </Button>

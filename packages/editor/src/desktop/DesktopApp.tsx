@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Download, FolderPlus, LoaderCircle, Moon, PanelLeft, Sparkles, Sun } from "lucide-react"
 
 import { Sidebar, type SidebarProject } from "@/components/Sidebar"
@@ -8,6 +8,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Choice, Notice, ProjectStatus, Welcome } from "@/desktop/Stage"
 import { desktop, type DesktopProject, type DesktopState } from "@/lib/desktop"
+import { commandOf, isTyping, KeysContext, keysWith, pressOf } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 const UPDATE = {
@@ -72,68 +73,87 @@ export function DesktopApp() {
   useEffect(() => {
     if (state) document.documentElement.classList.toggle("light", state.light)
   }, [state?.light])
+  const keys = useMemo(() => keysWith(state?.keys ?? {}), [state?.keys])
+  useEffect(() => {
+    // The list is a page of its own: what it cannot do itself goes to the editor beside it.
+    const onKey = (e: KeyboardEvent) => {
+      const command = commandOf(e, keys)
+      if (!command || !("anywhere" in command) || e.repeat || isTyping(e, pressOf(e))) return
+      e.preventDefault()
+      if (command.id === "list") desktop.call("sidebar")
+      else if (command.id === "grow") desktop.call("grow")
+      else if (command.id !== "go-list") desktop.call("key", { id: command.id })
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [keys])
   if (!state) return null
 
   const project = state.projects.find((p) => p.root === state.active)
   const projects = state.projects.map(({ root, name, status, sessions, session }): SidebarProject => ({ root, name, tone: TONE[status][0], note: TONE[status][1], sessions, session }))
 
   return (
-    <TooltipProvider delayDuration={400}>
-      <div
-        className="flex h-full select-none"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault()
-          if (e.dataTransfer.files[0]) desktop.drop(e.dataTransfer.files[0])
-        }}
-      >
-        {state.sidebar && (
-          <Sidebar
-            projects={projects}
-            active={state.active}
-            lights={state.mac}
-            onOpen={(root, target) => desktop.call("open", { root, ...target })}
-            onMenu={(root) => desktop.call("menu", { root })}
-            onHide={() => desktop.call("sidebar")}
-            add={
-              <RowButton onClick={() => desktop.call("pick")}>
-                <FolderPlus />
-                Открыть проект
-              </RowButton>
-            }
-          >
-            {state.update && <UpdateButton update={state.update} />}
-            {state.claude && <ClaudeRow claude={state.claude} />}
-            <div className="flex items-center gap-1">
-              <PanelNote className="flex-1 pl-2">Tasweer {state.version}</PanelNote>
-              <Button variant="ghost" size="icon-sm" aria-label={state.light ? "Тёмная тема" : "Светлая тема"} title={state.light ? "Тёмная тема" : "Светлая тема"} onClick={() => desktop.call("theme")}>
-                {state.light ? <Moon /> : <Sun />}
-              </Button>
-            </div>
-          </Sidebar>
-        )}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className={cn("app-drag flex h-11 shrink-0 items-center px-2", state.mac && !state.sidebar && "pl-20")}>
-            {!state.sidebar && (
-              <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Показать список" title="Проекты и наборы правок" onClick={() => desktop.call("sidebar")}>
-                <PanelLeft />
-              </Button>
-            )}
-          </header>
-          <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-11">
-            {state.choice ? (
-              <Choice choice={state.choice} />
-            ) : project ? (
-              <ProjectStatus project={project} />
-            ) : (
-              <>
-                {state.notice && <Notice text={state.notice} />}
-                <Welcome />
-              </>
-            )}
-          </main>
+    <KeysContext value={keys}>
+      <TooltipProvider delayDuration={400}>
+        <div
+          className="flex h-full select-none"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            if (e.dataTransfer.files[0]) desktop.drop(e.dataTransfer.files[0])
+          }}
+        >
+          {state.sidebar && (
+            <Sidebar
+              projects={projects}
+              active={state.active}
+              lights={state.mac}
+              onOpen={(root, target) => desktop.call("open", { root, ...target })}
+              onMenu={(root) => desktop.call("menu", { root })}
+              grown={state.grown}
+              on={state.list && Boolean(state.active)}
+              onHide={() => desktop.call("sidebar")}
+              onGrow={() => desktop.call("grow")}
+              add={
+                <RowButton onClick={() => desktop.call("pick")}>
+                  <FolderPlus />
+                  Открыть проект
+                </RowButton>
+              }
+            >
+              {state.update && <UpdateButton update={state.update} />}
+              {state.claude && <ClaudeRow claude={state.claude} />}
+              <div className="flex items-center gap-1">
+                <PanelNote className="flex-1 pl-2">Tasweer {state.version}</PanelNote>
+                <Button variant="ghost" size="icon-sm" aria-label={state.light ? "Тёмная тема" : "Светлая тема"} title={state.light ? "Тёмная тема" : "Светлая тема"} onClick={() => desktop.call("theme")}>
+                  {state.light ? <Moon /> : <Sun />}
+                </Button>
+              </div>
+            </Sidebar>
+          )}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <header className={cn("app-drag flex h-11 shrink-0 items-center px-2", state.mac && !state.sidebar && "pl-20")}>
+              {!state.sidebar && (
+                <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Показать список" title="Проекты и наборы правок" onClick={() => desktop.call("sidebar")}>
+                  <PanelLeft />
+                </Button>
+              )}
+            </header>
+            <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-11">
+              {state.choice ? (
+                <Choice choice={state.choice} />
+              ) : project ? (
+                <ProjectStatus project={project} />
+              ) : (
+                <>
+                  {state.notice && <Notice text={state.notice} />}
+                  <Welcome />
+                </>
+              )}
+            </main>
+          </div>
         </div>
-      </div>
-    </TooltipProvider>
+      </TooltipProvider>
+    </KeysContext>
   )
 }

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { cva } from "class-variance-authority"
 
 import { Button } from "@/components/ui/button"
 import { ProjectsSidebar } from "@/components/ProjectsSidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { inDesktop, tell, useFrame } from "@/lib/desktop"
+import { inDesktop } from "@/lib/desktop"
+import { KeysContext, keysWith } from "@/lib/keys"
+import { useList } from "@/lib/list"
 import { getModel, post, watch, type Model } from "@/lib/api"
 import { EditorScreen } from "@/screens/EditorScreen"
 
@@ -22,28 +24,10 @@ const from = params.get("path")
 const wanted = params.get("session")
 const fresh = params.has("new")
 
-/** Same as in the app's window (packages/desktop/src/main.js). */
-const TIGHT = 1560
-
-/** The list of projects steps aside while panels need the room, unless it was asked back. */
-function useSidebar() {
-  const [wanted, setWanted] = useState(() => localStorage.getItem("tasweer-sidebar") !== "off")
-  const [bare, setBare] = useState(false)
-  const [aside, setAside] = useState(false)
-  const setRoom = useCallback((taken: boolean) => setAside(taken && window.innerWidth < TIGHT), [])
-  const shown = wanted && !bare && !aside
-  const toggle = () => {
-    setAside(false)
-    setWanted(!shown)
-    localStorage.setItem("tasweer-sidebar", shown ? "off" : "on")
-  }
-  return { shown, toggle, setRoom, setBare }
-}
-
 export function App() {
   const [model, setModel] = useState<Model | null>(null)
-  const frame = useFrame()
-  const sidebar = useSidebar()
+  const list = useList()
+  const keys = useMemo(() => keysWith(model?.keys ?? {}), [model?.keys])
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
 
@@ -96,39 +80,45 @@ export function App() {
       const { id } = (e as CustomEvent<{ id?: string }>).detail
       id ? send("session-open", { id }) : send("session-new")
     }
+    // Shortcuts are shared by all projects, and may have been changed in another one.
+    const onKeys = () => void getModel().then(setModel, () => {})
     window.addEventListener("tasweer-session", onSession)
-    return () => window.removeEventListener("tasweer-session", onSession)
+    window.addEventListener("tasweer-keys", onKeys)
+    return () => {
+      window.removeEventListener("tasweer-session", onSession)
+      window.removeEventListener("tasweer-keys", onKeys)
+    }
   }, [])
 
-  const hidden = inDesktop ? !frame.sidebar : !sidebar.shown
   return (
-    <TooltipProvider delayDuration={400}>
-      <div className="flex h-full">
-        {model && !inDesktop && sidebar.shown && <ProjectsSidebar model={model} send={send} say={say} onHide={sidebar.toggle} />}
-        {model && (
-          <EditorScreen
-            key={model.project.root}
-            model={model}
-            busy={busy}
-            start={from}
-            send={send}
-            say={say}
-            onSidebar={hidden ? (inDesktop ? () => tell("sidebar") : sidebar.toggle) : undefined}
-            onRoom={(taken) => (inDesktop ? tell(taken ? "room/on" : "room/off") : sidebar.setRoom(taken))}
-            onBare={(bare) => (inDesktop ? tell(bare ? "bare/on" : "bare/off") : sidebar.setBare(bare))}
-          />
-        )}
-      </div>
-      {toast && (
-        <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })}>
-          {toast.text}
-          {toast.reload && (
-            <Button size="sm" onClick={() => location.reload()}>
-              Обновить
-            </Button>
+    <KeysContext value={keys}>
+      <TooltipProvider delayDuration={400}>
+        <div className="flex h-full">
+          {model && !inDesktop && list.shown && <ProjectsSidebar model={model} list={list} send={send} say={say} />}
+          {model && (
+            <EditorScreen
+              key={model.project.root}
+              model={model}
+              busy={busy}
+              start={from}
+              send={send}
+              say={say}
+              list={list}
+              keys={keys}
+            />
           )}
         </div>
-      )}
-    </TooltipProvider>
+        {toast && (
+          <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })}>
+            {toast.text}
+            {toast.reload && (
+              <Button size="sm" onClick={() => location.reload()}>
+                Обновить
+              </Button>
+            )}
+          </div>
+        )}
+      </TooltipProvider>
+    </KeysContext>
   )
 }

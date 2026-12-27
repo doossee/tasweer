@@ -37,7 +37,11 @@ export function buildMenu(actions) {
       {
         label: 'Вид',
         submenu: [
-          { label: 'Проекты и наборы правок', accelerator: MAC ? 'Ctrl+Cmd+S' : 'Ctrl+Alt+S', click: () => actions.sidebar() },
+          // Their keys can be changed, so they are taken by the pages and not by this menu.
+          { label: 'Список проектов', click: () => actions.sidebar() },
+          { label: 'Панель справа', click: () => actions.key({ id: 'panel' }) },
+          { label: 'Только сайт', click: () => actions.key({ id: 'bare' }) },
+          { label: 'Клавиши…', click: () => actions.key({ id: 'keys' }) }, line,
           { label: 'Обновить', accelerator: 'CmdOrCtrl+R', click: () => actions.reload() },
           { role: 'togglefullscreen', label: 'Во весь экран' }, line,
           { label: 'Инструменты разработчика', accelerator: MAC ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', click: () => actions.devTools() },

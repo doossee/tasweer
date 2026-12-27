@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readKeys } from 'tasweer/keys'
 import { adoptFile } from 'tasweer/legacy'
 import { find, loadEnvironment, run } from './environment.js'
 import { buildMenu, projectMenu } from './menu.js'
@@ -16,7 +17,9 @@ import { RELEASES, Updater } from './updater.js'
 const MAC = process.platform === 'darwin'
 /** Width of the list of projects: w-60 in packages/editor/src/components/Sidebar.tsx. */
 const SIDEBAR = 240
-/** In a narrower window the list steps aside while panels are open. Same as in packages/editor/src/App.tsx. */
+/** The expanded list: w-grown in packages/editor/src/index.css. */
+const grownWidth = (width) => Math.round(Math.min(width / 2, width - 640))
+/** In a narrower window the list steps aside while panels are open. Same as in packages/editor/src/lib/list.ts. */
 const TIGHT = 1560
 const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
 /** Modules do not load from file://, so the window's page has an address of its own. */
@@ -49,6 +52,12 @@ let notice = null
 let aside = false
 /** Nothing but the site is on screen. */
 let bare = false
+/** The list takes half of the window. */
+let grown = false
+/** The keyboard was last used in the list, not in the editor. */
+let inList = false
+/** Shortcuts the person has changed, the same in all projects. */
+let keys = readKeys()
 /** Claude Code: null until looked at. */
 let claude = null
 let quitting = false
@@ -75,7 +84,7 @@ const updater = MAC && app.isPackaged
 // With no project on screen the list is all there is to press.
 const sidebarShown = () => (settings.sidebar && !aside && !bare) || !settings.active || Boolean(choice)
 
-const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), sidebar: sidebarShown(), light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
+const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), sidebar: sidebarShown(), grown, list: inList, keys, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
 
 let updating = null
 function update() {
@@ -91,7 +100,7 @@ function update() {
 
 function layout() {
   const [width, height] = window.getContentSize()
-  const x = sidebarShown() ? SIDEBAR : 0
+  const x = !sidebarShown() ? 0 : grown ? grownWidth(width) : SIDEBAR
   for (const [root, view] of views) {
     view.setBounds({ x, y: 0, width: Math.max(0, width - x), height })
     view.setVisible(root === settings.active && !choice)
@@ -101,7 +110,7 @@ function layout() {
 
 /** What the editor's top line has to know: it is the title bar of the window. */
 function tellFrame({ webContents }) {
-  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen() })
+  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen(), grown, list: inList })
   if (webContents.isLoading() || webContents.tasweerFrame === frame) return
   webContents.tasweerFrame = frame
   webContents.executeJavaScript(`window.tasweerFrame = ${frame}; window.dispatchEvent(new Event('tasweer-frame'))`).catch(() => {})
@@ -110,8 +119,15 @@ function tellFrame({ webContents }) {
 /** The few words an editor may say to the window. */
 const words = {
   sidebar: () => calls.sidebar(),
+  'list/grow': () => calls.grow(),
+  'list/shrink'() {
+    grown = false
+  },
+  'list/enter': () => enterList(),
+  'list/leave': () => enterEditor(),
   'room/on'() {
     aside = window.getContentSize()[0] < TIGHT
+    if (aside) grown = false
   },
   'room/off'() {
     aside = false
@@ -124,6 +140,22 @@ const words = {
     bare = false
     if (MAC) window.setWindowButtonVisibility(true)
   },
+}
+
+/** Brings the list into sight, with the keyboard in it. */
+function enterList() {
+  aside = false
+  settings.sidebar = true
+  saveSettings()
+  inList = true
+  window.webContents.focus()
+  update()
+}
+
+function enterEditor() {
+  inList = false
+  views.get(settings.active)?.webContents.focus()
+  update()
 }
 
 function closeView(root, view) {
@@ -161,6 +193,10 @@ function createView(root) {
     event.preventDefault()
     openOutside(event.url)
   })
+  webContents.on('focus', () => {
+    inList = false
+    update()
+  })
   webContents.on('did-stop-loading', () => {
     webContents.tasweerFrame = null
     tellFrame(view)
@@ -177,6 +213,7 @@ async function open(root, { id, fresh } = {}) {
   choice = null
   notice = null
   if (settings.active !== root) aside = false
+  if (settings.active !== root || id || fresh) grown = false
   settings.active = root
   saveSettings()
   update()
@@ -253,11 +290,21 @@ const calls = {
     update()
   },
   sidebar() {
-    const shown = sidebarShown()
+    if (!sidebarShown()) return enterList()
     aside = false
-    settings.sidebar = !shown
+    grown = false
+    settings.sidebar = false
     saveSettings()
-    update()
+    enterEditor()
+  },
+  grow() {
+    grown = !(grown && sidebarShown())
+    enterList()
+  },
+  /** A shortcut pressed in the list, but meant for the editor beside it. */
+  key({ id }) {
+    enterEditor()
+    return views.get(settings.active)?.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('tasweer-key', { detail: ${JSON.stringify({ id: String(id) })} }))`).catch(() => {})
   },
   theme() {
     settings.light = !settings.light
@@ -322,6 +369,10 @@ function createWindow() {
   const page = new URL(PAGE)
   if (settings.light) page.searchParams.set('theme', 'light')
   window.loadURL(page.href)
+  window.webContents.on('focus', () => {
+    inList = true
+    update()
+  })
   window.webContents.once('did-finish-load', () => updater?.started())
   // The window's own page never leaves: a folder dropped beside the target would replace it.
   window.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -342,6 +393,16 @@ function createWindow() {
     if (MAC) window.hide()
     else app.quit()
   })
+}
+
+/** What other processes write: the servers of the projects keep their sessions and the shortcuts in files. */
+function refresh() {
+  projects.refresh()
+  const now = readKeys()
+  if (JSON.stringify(now) === JSON.stringify(keys)) return
+  keys = now
+  for (const { webContents } of views.values()) webContents.executeJavaScript("window.dispatchEvent(new Event('tasweer-keys'))").catch(() => {})
+  update()
 }
 
 const only = (handler) => (event, ...args) => {
@@ -384,7 +445,7 @@ app.whenReady().then(() => {
   })
   buildMenu(menuActions)
   createWindow()
-  setInterval(() => window.isVisible() && projects.refresh(), 1500)
+  setInterval(() => window.isVisible() && refresh(), 1500)
   checkClaude()
   if (updater) {
     setTimeout(() => updater.check(), 5000)

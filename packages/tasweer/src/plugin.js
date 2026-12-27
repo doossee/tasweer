@@ -7,6 +7,7 @@ import { changeConfig, readConfig } from './config.js'
 import { Delta } from './delta.js'
 import { preview } from './draft.js'
 import { git } from './git.js'
+import { readKeys, saveKeys } from './keys.js'
 import { adoptProject } from './legacy.js'
 import { Project } from './project.js'
 import { needsReload } from './reload.js'
@@ -232,6 +233,7 @@ export default function tasweer(given = {}) {
         sessions: sessions.summary(),
         tasks: (current?.tasks ?? []).map(plainTask),
         data: { ...sessions.data, sources: options.data ?? [] },
+        keys: readKeys(),
         project: { name: path.basename(config.root), root: config.root, url: address },
       }
     }
@@ -312,6 +314,10 @@ export default function tasweer(given = {}) {
       'session-remove'({ id }) {
         sessions.remove(id)
         return switchTo(sessions.current)
+      },
+      keys({ keys }) {
+        saveKeys(keys)
+        return state()
       },
       projects: async () => ({ projects: await others(config.root) }),
       /** Another project may take a while to start, so nothing else waits for it. */

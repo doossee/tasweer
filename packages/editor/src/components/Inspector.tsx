@@ -12,6 +12,7 @@ import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { openInEditor, type Changes, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
+import { useKeyName } from "@/lib/keys"
 import type { Match } from "@/lib/match"
 import { canMove, neighbours } from "@/lib/tree"
 import { isComponent, labelOf, nameOf, places, plural } from "@/lib/words"
@@ -93,6 +94,7 @@ type ElementProps = {
 }
 
 export function ElementInspector({ model, id, match, shown, actions, send }: ElementProps) {
+  const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
   const instance = isComponent(model, el) ? model.components[el.component!] : null
@@ -218,7 +220,7 @@ export function ElementInspector({ model, id, match, shown, actions, send }: Ele
             <Button variant="secondary" title="Обернуть в колонку" onClick={() => stage({ type: "wrap", id, name, direction: "column" })}>
               <Rows2 />В колонку
             </Button>
-            <Button variant="secondary" title="⌘D" onClick={() => stage({ type: "duplicate", id, name })}>
+            <Button variant="secondary" title={keyName("duplicate")} onClick={() => stage({ type: "duplicate", id, name })}>
               <Copy />
               Копия
             </Button>

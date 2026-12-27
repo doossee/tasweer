@@ -9,6 +9,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model, Session } from "@/lib/api"
+import { useKeyName } from "@/lib/keys"
 import { plural, STATUS } from "@/lib/words"
 
 type RowProps = { session: Session; current: boolean; onOpen(): void; send: Send }
@@ -66,6 +67,7 @@ function SessionRow({ session: s, current, onOpen, send }: RowProps) {
 
 /** Sets of edits. One is made by itself with the first edit; the rest are for those who want several. */
 export function SessionMenu({ model, send, onSwitch, onBare }: { model: Model; send: Send; onSwitch(): void; onBare(): void }) {
+  const nameOf = useKeyName()
   const current = model.sessions.find((s) => s.id === model.session)
   const go = async (name: string, body?: object) => {
     onSwitch()
@@ -100,7 +102,7 @@ export function SessionMenu({ model, send, onSwitch, onBare }: { model: Model; s
             <RowButton onClick={onBare}>
               <EyeOff />
               <span className="flex-1">Оставить только сайт</span>
-              <kbd className="font-sans text-xs text-muted-foreground">⌘\</kbd>
+              <kbd className="font-sans text-xs text-muted-foreground">{nameOf("bare")}</kbd>
             </RowButton>
           </PopoverClose>
         </div>

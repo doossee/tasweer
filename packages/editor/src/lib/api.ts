@@ -141,6 +141,8 @@ export type Model = {
   insertable: Insertable[]
   tasks: Task[]
   data: { url: string | null; writes: boolean; sources: DataSource[] }
+  /** Shortcuts the person has changed. */
+  keys: Record<string, string>
   project: ProjectInfo
   session: string | null
   sessions: Session[]

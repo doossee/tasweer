@@ -1,5 +1,5 @@
 // The panels on the right: which are open as tabs, which is in sight, which stands under it.
-export type Tab = "layers" | "props" | "claude" | "changes" | "check" | "system"
+export type Tab = "layers" | "props" | "claude" | "changes" | "check" | "system" | "keys"
 
 export type Dock = {
   open: boolean

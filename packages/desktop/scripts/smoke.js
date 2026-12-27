@@ -70,6 +70,23 @@ try {
   await editor.getByRole('button', { name: 'Показать список' }).click()
   await until('список вернулся', async () => (await window.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Показать список' }).count()) === 0)
   await until('проект снова на экране', () => editor.evaluate(() => document.visibilityState === 'visible'))
+  // The three areas of the window and the keys that rule them.
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const listWidth = () => window.locator('[data-sidebar]').evaluate((e) => e.offsetWidth)
+  await window.keyboard.press('Shift+Escape')
+  await until('⇧Esc расширяет список', async () => (await listWidth()) > 300)
+  await window.keyboard.press('Shift+Escape')
+  await until('и возвращает его', async () => (await listWidth()) === 240)
+  await window.keyboard.press(`${mod}+Digit2`)
+  await until('клавиша из списка ведёт к сайту', () => editor.locator('[data-canvas] [data-on]').isVisible())
+  await editor.keyboard.press('Shift+Escape')
+  await until('⇧Esc оставляет только сайт', async () => (await window.locator('[data-sidebar]').count()) === 0 && (await editor.locator('[data-bar]').count()) === 0)
+  await editor.keyboard.press('Shift+Escape')
+  await until('и возвращает окно', async () => (await window.locator('[data-sidebar]').isVisible()) && (await editor.locator('[data-bar]').isVisible()))
+  await editor.keyboard.press(`${mod}+KeyB`)
+  await until('список скрыт клавишей', async () => (await window.locator('[data-sidebar]').count()) === 0)
+  await editor.keyboard.press(`${mod}+KeyB`)
+  await until('список открыт клавишей', () => window.locator('[data-sidebar] [data-on]').count())
   if (process.env.SHOT) execSync(process.env.SHOT)
   console.log(`    серверы: ${servers().join(' | ')}`)
 } catch (error) {

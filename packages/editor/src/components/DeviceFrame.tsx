@@ -39,6 +39,10 @@ type Props = {
   onLocked(message: string): void
   /** Keys pressed while the site itself has the keyboard. */
   onKey(e: KeyboardEvent): void
+  /** The site has been pressed while it is in use. */
+  onTouch(): void
+  /** The site is the active area of the window. */
+  on: boolean
 }
 
 const QUIET = "tasweer-quiet"
@@ -165,6 +169,7 @@ export function DeviceFrame(props: Props) {
     d.addEventListener('focusin', keepKeys)
     // The site goes first: a key that it uses is not a shortcut.
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
+    d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()
@@ -427,7 +432,7 @@ export function DeviceFrame(props: Props) {
         </figcaption>
       )}
       <div className="relative">
-        <div className="relative overflow-clip rounded-xl bg-mark-foreground" style={{ width: device.width * scale, height }}>
+        <div data-on={props.on || undefined} className="relative overflow-clip rounded-xl bg-mark-foreground" style={{ width: device.width * scale, height }}>
           <iframe
             ref={iframe}
             src={path}

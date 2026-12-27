@@ -42,7 +42,7 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
           <div className="min-w-0">
             <div className="flex items-center gap-1 pb-1 pl-2">
               <PanelNote className="flex-1">{plural(model.edits.length, "правка", "правки", "правок")}</PanelNote>
-              <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать, как было до правок"} keys="B">
+              <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать, как было до правок"} command="original">
                 <Button variant="ghost" size="icon-sm" aria-label="Показать без правок" aria-pressed={model.showOriginal} disabled={!model.edits.length} onClick={onOriginal}>
                   <SplitSquareHorizontal />
                 </Button>
