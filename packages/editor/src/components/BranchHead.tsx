@@ -1,0 +1,113 @@
+import { useEffect, useState } from "react"
+import { ChevronDown, ChevronRight, GitBranch, LoaderCircle } from "lucide-react"
+
+import type { Send } from "@/App"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { PanelNote } from "@/components/ui/panel"
+import { RowButton } from "@/components/ui/row-button"
+import { lookAtGit, type Branch, type Git, type Model } from "@/lib/api"
+import { inDesktop, tell } from "@/lib/desktop"
+import { plural } from "@/lib/words"
+
+type Props = { model: Model; send: Send; say(text: string, bad?: boolean): void }
+
+const MANY = 8
+const edits = (n: number) => plural(n, "правка", "правки", "правок")
+
+function news({ behind, ahead, upstream, branch, failed }: Git) {
+  if (!branch) return "Открыт отдельный коммит, а не ветка"
+  if (behind) return `${plural(behind, "новое изменение", "новых изменения", "новых изменений")} на сервере`
+  if (failed) return "Не получилось узнать, есть ли новое"
+  if (!upstream) return "Есть только на этом компьютере"
+  return ahead ? `Новее, чем на сервере, на ${plural(ahead, "коммит", "коммита", "коммитов")}` : "Самая свежая версия"
+}
+
+/** The branch the project's folder is on: is there anything new in it, and what other ones there are. */
+export function BranchHead({ model, send, say }: Props) {
+  const { git } = model
+  const [branches, setBranches] = useState<Branch[] | null>(null)
+  const [choosing, setChoosing] = useState(false)
+  const [query, setQuery] = useState("")
+  const [moving, setMoving] = useState(false)
+  const [clash, setClash] = useState<{ files: string[]; branch?: string } | null>(null)
+  useEffect(() => {
+    lookAtGit().then((r) => setBranches(r.branches), () => setBranches([]))
+  }, [])
+
+  const move = async (name: "git-update" | "git-switch", branch?: string) => {
+    setMoving(true)
+    setClash(null)
+    const lost = model.edits.filter((e) => e.stale).length
+    const next = await send(name, { branch })
+    setMoving(false)
+    if (!next) return
+    if (next.clash?.length) return setClash({ files: next.clash, branch })
+    setChoosing(false)
+    const stale = next.edits.filter((e) => e.stale).length - lost
+    const done = branch ? `Открыта ветка ${branch}` : `Ветка ${next.git.branch} обновлена`
+    say(stale > 0 ? `${done}. ${edits(stale)} не на месте: этот код в ней другой. Подробнее в «Изменениях»` : done)
+  }
+
+  const others = (branches ?? []).filter((b) => b.name !== git.branch)
+  const found = others.filter((b) => b.name.toLowerCase().includes(query.trim().toLowerCase()))
+  return (
+    <div data-branch="" className="mb-1.5 border-b pb-1.5">
+      <div className="flex items-center gap-2 px-2 py-1.5">
+        <GitBranch className="size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium" title={git.branch ?? undefined}>
+            {git.branch || "Без ветки"}
+          </p>
+          <PanelNote title={git.failed ?? undefined}>{news(git)}</PanelNote>
+        </div>
+        {(git.behind > 0 || moving) && (
+          <Button size="sm" disabled={moving} onClick={() => move("git-update")}>
+            {moving && <LoaderCircle className="animate-spin" />}
+            Обновить
+          </Button>
+        )}
+      </div>
+      {git.behind > 0 && !clash && <PanelNote className="px-2 pb-1.5">Ваши правки и незаконченные файлы останутся.</PanelNote>}
+      {clash && (
+        <div role="alert" className="mx-0.5 mb-1 rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">
+          <p>{clash.branch ? `Ничего не изменилось. В ветке ${clash.branch} эти файлы другие, а у вас в них есть незакоммиченное:` : "Ничего не изменилось. В этих файлах вы и коллеги поменяли одно и то же место:"}</p>
+          <ul className="max-h-24 overflow-y-auto py-1.5 font-mono wrap-anywhere">
+            {clash.files.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+          <p>{clash.branch ? "Сделайте коммит или уберите эти изменения и попробуйте снова." : "Соедините их в редакторе кода, потом ветка обновится и здесь."}</p>
+        </div>
+      )}
+      {git.dependencies && (
+        <div className="mx-0.5 mb-1 flex items-center gap-2 rounded-lg bg-component-muted px-3 py-2 text-xs text-component">
+          <p className="flex-1">{inDesktop ? "Новой версии нужны другие зависимости." : "Новой версии нужны другие зависимости. Установите их и перезапустите проект."}</p>
+          {inDesktop && (
+            <Button size="sm" variant="component" onClick={() => tell("install")}>
+              Установить
+            </Button>
+          )}
+        </div>
+      )}
+      <RowButton aria-expanded={choosing} disabled={!others.length} className="disabled:opacity-40" onClick={() => setChoosing(!choosing)}>
+        <span className="flex-1">Работать с другой веткой</span>
+        {!branches ? <LoaderCircle className="animate-spin" /> : choosing ? <ChevronDown /> : <ChevronRight />}
+      </RowButton>
+      {choosing && (
+        <>
+          {others.length > MANY && <Input autoFocus className="my-1" aria-label="Найти ветку" placeholder="Найти ветку" value={query} onChange={(e) => setQuery(e.target.value)} />}
+          <div className="max-h-52 overflow-y-auto">
+            {found.map((b) => (
+              <RowButton key={b.name} data-to={b.name} disabled={moving} title={b.remote ? `${b.name}: пока только на сервере` : b.name} onClick={() => move("git-switch", b.name)}>
+                <span className="flex-1 truncate pl-6">{b.name}</span>
+                {b.remote && <span className="text-xs text-muted-foreground">с сервера</span>}
+              </RowButton>
+            ))}
+            {!found.length && <PanelNote className="px-2 py-1.5">Такой ветки нет</PanelNote>}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

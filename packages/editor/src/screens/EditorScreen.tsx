@@ -670,7 +670,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   </Button>
                 </Tooltip>
               )}
-              <SessionMenu model={model} send={send} onSwitch={leave} onBare={() => setPanels(false)} />
+              <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} />
               <Segmented aria-label="Режим" value={tool} onValueChange={(v) => pickTool(v as Tool)}>
                 <SegmentedItem value="view" aria-label="Просмотр" title={`Просмотр: сайт работает как обычно${hint("view")}`}>
                   <Eye />

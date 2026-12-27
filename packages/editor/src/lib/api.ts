@@ -138,6 +138,22 @@ export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
 
+export type Git = {
+  repo: boolean
+  branch: string | null
+  /** The branch on the server that this one follows. */
+  upstream: string | null
+  ahead: number
+  behind: number
+  /** Asking the server right now. */
+  checking: boolean
+  failed: string | null
+  /** The new version needs other packages than those installed. */
+  dependencies: boolean
+}
+/** `remote` is set for a branch that is not on this computer yet. */
+export type Branch = { name: string; remote: string | null }
+
 export type Model = {
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
@@ -163,7 +179,9 @@ export type Model = {
   showOriginal: boolean
   canUndo: boolean
   canRedo: boolean
-  git: { repo: boolean; branch: string | null }
+  git: Git
+  /** Files that kept the branch from being updated or changed. */
+  clash?: string[]
   /** Files written since the last commit. */
   written: string[]
   applied?: string[]
@@ -212,6 +230,7 @@ async function call<T>(name: string, body?: object): Promise<T> {
   return { ...own, ...(await call<Model>('model')) } as T
 }
 
+export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')

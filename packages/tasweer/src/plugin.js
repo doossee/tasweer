@@ -201,6 +201,36 @@ export default function tasweer(given = {}, chosen = false) {
       for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
     }
     reopen()
+    /** What the last look at the server of the repository gave, and whether an update brought other dependencies. */
+    const news = { checking: false, failed: null, dependencies: false }
+    let looked = 0
+    const look = async () => {
+      if (news.checking || Date.now() - looked < 15_000) return
+      looked = Date.now()
+      news.checking = true
+      const before = JSON.stringify([await repo.status(), news.failed])
+      try {
+        await repo.fetch()
+        news.failed = null
+      } catch (error) {
+        news.failed = error.killed ? 'Сервер не ответил за минуту.' : (error.stderr || error.message).trim().split('\n').at(-1)
+      }
+      news.checking = false
+      if (JSON.stringify([await repo.status(), news.failed]) !== before) for (const res of listeners) res.write('data: changed\n\n')
+    }
+    /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
+    const move = async (what, run) => {
+      try {
+        const { clash, dependencies } = await run()
+        news.dependencies ||= dependencies
+        if (!clash.length) await reopen()
+        const next = await state()
+        sessions.save()
+        return { ...next, clash }
+      } catch (error) {
+        throw new EditError(`${what} ${(error.stderr || error.message).trim()}`)
+      }
+    }
     const delta = new Delta()
     let address = null
     // Local addresses always work. Any other one has to be listed in tasweer.json.
@@ -239,7 +269,7 @@ export default function tasweer(given = {}, chosen = false) {
       if (current) Object.assign(current, project.state(), { written: [...written] })
       return {
         ...model,
-        git: await repo.status(),
+        git: { ...(await repo.status()), ...news },
         written: [...written],
         session: current?.id ?? null,
         sessions: sessions.summary(),
@@ -472,6 +502,12 @@ export default function tasweer(given = {}, chosen = false) {
           dirty: await repo.dirty(output.map((o) => o.file).filter((f) => !written.has(f))).catch(() => []),
         }
       },
+      async 'git-look'() {
+        await look()
+        return { branches: await repo.branches() }
+      },
+      'git-update': () => move('Обновить не получилось.', () => repo.update()),
+      'git-switch': ({ branch }) => move('Сменить ветку не получилось.', () => repo.switch(branch)),
       async apply() {
         const files = await write()
         const next = await state()
@@ -506,6 +542,11 @@ export default function tasweer(given = {}, chosen = false) {
           sessions.save()
         }
       },
+    }
+    if (!process.env.TASWEER_OFFLINE) {
+      const timer = setInterval(() => listeners.size && look(), 10 * 60_000)
+      server.httpServer?.once('listening', look)
+      server.httpServer?.once('close', () => clearInterval(timer))
     }
     const write = async () => {
       project.showOriginal = false
@@ -600,7 +641,7 @@ export default function tasweer(given = {}, chosen = false) {
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         // These take long and leave the drafts alone.
-        const apart = name === 'project-open' || name === 'speech-text'
+        const apart = name === 'project-open' || name === 'speech-text' || name === 'git-look'
         const result = apart ? handler(body) : queue.then(() => handler(body))
         if (!apart) queue = result.catch(() => {})
         const answer = await result

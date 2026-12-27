@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { Check, ChevronDown, EyeOff, Pencil, Plus, Trash2 } from "lucide-react"
+import { ArrowDown, Check, ChevronDown, EyeOff, Pencil, Plus, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
+import { BranchHead } from "@/components/BranchHead"
 import { StatusDot } from "@/components/StatusDot"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -66,7 +67,7 @@ function SessionRow({ session: s, current, onOpen, send }: RowProps) {
 }
 
 /** Sets of edits. One is made by itself with the first edit; the rest are for those who want several. */
-export function SessionMenu({ model, send, onSwitch, onBare }: { model: Model; send: Send; onSwitch(): void; onBare(): void }) {
+export function SessionMenu({ model, send, say, onSwitch, onBare }: { model: Model; send: Send; say(text: string, bad?: boolean): void; onSwitch(): void; onBare(): void }) {
   const nameOf = useKeyName()
   const current = model.sessions.find((s) => s.id === model.session)
   const go = async (name: string, body?: object) => {
@@ -76,12 +77,20 @@ export function SessionMenu({ model, send, onSwitch, onBare }: { model: Model; s
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="max-w-56 min-w-16 shrink gap-1 px-2 text-sm" aria-label="Наборы правок" title={`${model.project.name}: ${current?.name ?? "без правок"}`}>
+        <Button variant="ghost" size="sm" className="max-w-72 min-w-16 shrink gap-1 px-2 text-sm" aria-label="Наборы правок" title={`${model.project.name}: ${current?.name ?? "без правок"}${model.git.behind ? `. Новых изменений в ${model.git.branch}: ${model.git.behind}` : ""}`}>
           <span className="truncate">{current?.name ?? model.project.name}</span>
+          {model.git.branch && <span className="min-w-0 shrink-2 truncate font-normal text-muted-foreground @max-[1024px]:hidden">{model.git.branch}</span>}
+          {model.git.behind > 0 && (
+            <span className="flex shrink-0 items-center text-xs text-component tabular-nums">
+              <ArrowDown className="size-3!" />
+              {model.git.behind}
+            </span>
+          )}
           <ChevronDown className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent>
+      <PopoverContent className="w-80">
+        {model.git.repo && <BranchHead model={model} send={send} say={say} />}
         {model.sessions.length > 0 ? (
           <div className="max-h-60 overflow-y-auto">
             {model.sessions.map((s) => (

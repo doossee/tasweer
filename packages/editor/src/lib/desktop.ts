@@ -68,7 +68,7 @@ export function useFrame() {
  * The editor shares its page's origin with the site, so it gets no bridge to the app: only these few
  * harmless words, which the window takes from an address that never opens.
  */
-export const tell = (word: "sidebar" | "list/enter" | "list/leave" | "room/on" | "room/off" | "bare/on" | "bare/off") => void (inDesktop && window.open(`tasweer://${word}`))
+export const tell = (word: "sidebar" | "list/enter" | "list/leave" | "room/on" | "room/off" | "bare/on" | "bare/off" | "install") => void (inDesktop && window.open(`tasweer://${word}`))
 
 /** Lets the app's window be opened, and edited in Tasweer, as an ordinary page. */
 function sample(): Desktop {

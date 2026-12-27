@@ -115,6 +115,8 @@ function tellFrame({ webContents }) {
 
 /** The few words an editor may say to the window. */
 const words = {
+  // Packages that the project itself lists, after its files came from another commit.
+  install: () => calls.renew({ root: settings.active }),
   sidebar: () => calls.sidebar(),
   'list/enter': () => enterList(),
   'list/leave': () => enterEditor(),
@@ -265,6 +267,10 @@ const calls = {
   },
   open: ({ root, id, fresh }) => open(root, { id, fresh }),
   stop: ({ root }) => projects.stop(root),
+  async renew({ root }) {
+    await projects.stop(root)
+    return calls.install({ root })
+  },
   async install({ root }) {
     await projects.install(root)
     if (projects.map.get(root)?.status === 'running' && settings.active === root) return open(root)
