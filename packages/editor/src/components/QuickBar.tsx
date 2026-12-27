@@ -47,16 +47,29 @@ function acting(classes: string, property: string, width: number) {
 /** Stands by the selected element, and stays inside the canvas when the element does not. */
 export function Floating({ rect, height, children }: { rect: Rect; height: number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const bar = box.current!
-    const frame = bar.offsetParent!.getBoundingClientRect()
+  const place = () => {
+    const bar = box.current
+    if (!bar?.offsetParent) return
+    const frame = bar.offsetParent.getBoundingClientRect()
     const area = bar.closest("[data-canvas]")!.getBoundingClientRect()
     const left = Math.max(area.left, Math.min(frame.left + rect.left, area.right - bar.offsetWidth))
     const above = rect.top - bar.offsetHeight - SPACE
     const below = rect.bottom + SPACE
     const top = above >= 0 ? above : below + bar.offsetHeight <= height ? below : height - bar.offsetHeight - SPACE
     bar.style.transform = `translate(${Math.round(left - frame.left)}px, ${Math.round(top)}px)`
+  }
+  const latest = useRef(place)
+  useLayoutEffect(() => {
+    latest.current = place
+    place()
   })
+  // The bar gets its width late: fonts load, a value appears in a list.
+  useEffect(() => {
+    const watch = new ResizeObserver(() => latest.current())
+    watch.observe(box.current!)
+    watch.observe(box.current!.closest("[data-canvas]")!)
+    return () => watch.disconnect()
+  }, [])
   return (
     <div ref={box} className="absolute top-0 left-0 z-10 w-max">
       {children}

@@ -557,96 +557,98 @@ export function EditorScreen({ model, busy, start, send, say, onSidebar, onRoom,
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       {panels ? (
-        <header data-bar="" className={cn("app-drag flex h-11 shrink-0 items-center gap-3 px-2", onSidebar && lights && "pl-20")}>
-          <div className="app-no-drag flex min-w-0 items-center gap-1">
-            {onSidebar && (
-              <Tooltip label="Проекты и наборы правок" keys="⌃⌘S">
-                <Button variant="ghost" size="icon-sm" aria-label="Показать список" onClick={onSidebar}>
-                  <PanelLeft />
+        <header data-bar="" className="app-drag @container h-11 shrink-0">
+          <div className={cn("flex h-full items-center gap-3 px-2 @max-[800px]:gap-1.5", onSidebar && lights && "pl-20")}>
+            <div className="app-no-drag flex min-w-0 items-center gap-1">
+              {onSidebar && (
+                <Tooltip label="Проекты и наборы правок" keys="⌃⌘S">
+                  <Button variant="ghost" size="icon-sm" aria-label="Показать список" onClick={onSidebar}>
+                    <PanelLeft />
+                  </Button>
+                </Tooltip>
+              )}
+              <SessionMenu model={model} send={send} onSwitch={leave} onBare={() => setPanels(false)} />
+              <Segmented aria-label="Режим" value={tool} onValueChange={(v) => pickTool(v as Tool)}>
+                <SegmentedItem value="view" aria-label="Просмотр" title="Просмотр: сайт работает как обычно (P)">
+                  <Eye />
+                  {tool === "view" && <span className="@max-[1024px]:hidden">Просмотр</span>}
+                </SegmentedItem>
+                <SegmentedItem value="select" aria-label="Правка" title="Правка (V)">
+                  <MousePointer2 />
+                  {tool === "select" && <span className="@max-[1024px]:hidden">Правка</span>}
+                </SegmentedItem>
+              </Segmented>
+              {!staged && tool !== "view" && (
+                <InsertMenu
+                  model={model}
+                  owner={target?.owner ?? null}
+                  where={place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null}
+                  open={inserting}
+                  onOpenChange={setInserting}
+                  onInsert={insert}
+                />
+              )}
+            </div>
+            <div className="flex min-w-52 flex-1 justify-center">
+              {component ? (
+                <div className="app-no-drag flex min-w-0 items-center gap-2">
+                  <Button variant="component" size="sm" onClick={leave}>
+                    <ArrowLeft />
+                    На сайт
+                  </Button>
+                  <span className="min-w-0 truncate" title={`Правки изменят ${component.name} в ${places(component.usages.length)}`}>
+                    {component.name}
+                    <span className="text-muted-foreground"> · правки изменят его в {places(component.usages.length)}</span>
+                  </span>
+                </div>
+              ) : (
+                <div data-address="" className="app-no-drag flex h-8 w-full max-w-md min-w-0 items-center rounded-lg bg-input px-0.5">
+                  <Tooltip label="Обновить страницу">
+                    <Button variant="ghost" size="icon-sm" aria-label="Обновить страницу" onClick={reload}>
+                      <RotateCw className="size-3.5" />
+                    </Button>
+                  </Tooltip>
+                  <AddressInput path={path} onGo={setPath} />
+                  <StateMenu state={pageState} onPick={pickState} />
+                  <DataMenu model={model} send={send} />
+                  <ViewMenu
+                    views={SCREENS}
+                    value={String(view)}
+                    onPick={(v) => {
+                      setProbe(null)
+                      setKept(v as keyof typeof VIEWS)
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+            <div className="app-no-drag flex shrink-0 items-center gap-0.5">
+              <Tooltip label="Отменить" keys="⌘Z">
+                <Button variant="ghost" size="icon-sm" aria-label="Отменить" disabled={!model.canUndo || busy} onClick={() => send("undo")}>
+                  <Undo2 />
                 </Button>
               </Tooltip>
-            )}
-            <SessionMenu model={model} send={send} onSwitch={leave} onBare={() => setPanels(false)} />
-            <Segmented aria-label="Режим" value={tool} onValueChange={(v) => pickTool(v as Tool)}>
-              <SegmentedItem value="view" aria-label="Просмотр" title="Просмотр: сайт работает как обычно (P)">
-                <Eye />
-                {tool === "view" && <span className="max-lg:hidden">Просмотр</span>}
-              </SegmentedItem>
-              <SegmentedItem value="select" aria-label="Правка" title="Правка (V)">
-                <MousePointer2 />
-                {tool === "select" && <span className="max-lg:hidden">Правка</span>}
-              </SegmentedItem>
-            </Segmented>
-            {!staged && tool !== "view" && (
-              <InsertMenu
-                model={model}
-                owner={target?.owner ?? null}
-                where={place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null}
-                open={inserting}
-                onOpenChange={setInserting}
-                onInsert={insert}
-              />
-            )}
-          </div>
-          <div className="flex min-w-0 flex-1 justify-center">
-            {component ? (
-              <div className="app-no-drag flex min-w-0 items-center gap-2">
-                <Button variant="component" size="sm" onClick={leave}>
-                  <ArrowLeft />
-                  На сайт
+              <Tooltip label="Вернуть" keys="⇧⌘Z">
+                <Button variant="ghost" size="icon-sm" className="@max-[1024px]:hidden" aria-label="Вернуть" disabled={!model.canRedo || busy} onClick={() => send("redo")}>
+                  <Redo2 />
                 </Button>
-                <span className="min-w-0 truncate" title={`Правки изменят ${component.name} в ${places(component.usages.length)}`}>
-                  {component.name}
-                  <span className="text-muted-foreground"> · правки изменят его в {places(component.usages.length)}</span>
-                </span>
-              </div>
-            ) : (
-              <div data-address="" className="app-no-drag flex h-8 w-full max-w-md min-w-0 items-center rounded-lg bg-input px-0.5">
-                <Tooltip label="Обновить страницу">
-                  <Button variant="ghost" size="icon-sm" aria-label="Обновить страницу" onClick={reload}>
-                    <RotateCw className="size-3.5" />
-                  </Button>
-                </Tooltip>
-                <AddressInput path={path} onGo={setPath} />
-                <StateMenu state={pageState} onPick={pickState} />
-                <DataMenu model={model} send={send} />
-                <ViewMenu
-                  views={SCREENS}
-                  value={String(view)}
-                  onPick={(v) => {
-                    setProbe(null)
-                    setKept(v as keyof typeof VIEWS)
-                  }}
-                />
-              </div>
-            )}
-          </div>
-          <div className="app-no-drag flex shrink-0 items-center gap-0.5">
-            <Tooltip label="Отменить" keys="⌘Z">
-              <Button variant="ghost" size="icon-sm" aria-label="Отменить" disabled={!model.canUndo || busy} onClick={() => send("undo")}>
-                <Undo2 />
+              </Tooltip>
+              <span className="mx-1 h-4 w-px shrink-0 bg-border" />
+              {BUTTONS.map((tab) => {
+                const { label, icon: Icon, keys, count } = tabs[tab]
+                return (
+                  <Tooltip key={tab} label={label} keys={keys}>
+                    <Button variant="ghost" size="icon-sm" className={cn(count && tab !== "check" && "w-auto gap-1 px-1.5", tab === "check" && "@max-[800px]:hidden")} aria-label={label} aria-pressed={seen(tab)} onClick={() => (tab === "check" ? toggleCheck() : toggleTab(tab))}>
+                      <Icon />
+                      {Boolean(count) && tab !== "check" && <span className="text-xs text-component tabular-nums">{count}</span>}
+                    </Button>
+                  </Tooltip>
+                )
+              })}
+              <Button size="sm" className="ml-1.5" disabled={!model.edits.some((e) => !e.stale) || busy || checking} onClick={tryApply}>
+                {checking ? "Проверяю" : "Применить"}
               </Button>
-            </Tooltip>
-            <Tooltip label="Вернуть" keys="⇧⌘Z">
-              <Button variant="ghost" size="icon-sm" className="max-lg:hidden" aria-label="Вернуть" disabled={!model.canRedo || busy} onClick={() => send("redo")}>
-                <Redo2 />
-              </Button>
-            </Tooltip>
-            <span className="mx-1 h-4 w-px shrink-0 bg-border" />
-            {BUTTONS.map((tab) => {
-              const { label, icon: Icon, keys, count } = tabs[tab]
-              return (
-                <Tooltip key={tab} label={label} keys={keys}>
-                  <Button variant="ghost" size="icon-sm" className={count && tab !== "check" ? "w-auto gap-1 px-1.5" : undefined} aria-label={label} aria-pressed={seen(tab)} onClick={() => (tab === "check" ? toggleCheck() : toggleTab(tab))}>
-                    <Icon />
-                    {Boolean(count) && tab !== "check" && <span className="text-xs text-component tabular-nums">{count}</span>}
-                  </Button>
-                </Tooltip>
-              )
-            })}
-            <Button size="sm" className="ml-1.5" disabled={!model.edits.some((e) => !e.stale) || busy || checking} onClick={tryApply}>
-              {checking ? "Проверяю" : "Применить"}
-            </Button>
+            </div>
           </div>
         </header>
       ) : (
