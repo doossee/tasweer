@@ -5,11 +5,11 @@ import Speech
   static func main() async throws {
     let ru = Locale(identifier: "ru_RU")
     print("SpeechTranscriber ru:", await SpeechTranscriber.supportedLocale(equivalentTo: ru) as Any)
-    let locale = await DictationTranscriber.supportedLocale(equivalentTo: ru)
+    let locale = await SpeechTranscriber.supportedLocale(equivalentTo: ru)
     print("DictationTranscriber ru:", locale as Any)
     print("SFSpeechRecognizer on device:", SFSpeechRecognizer(locale: ru)?.supportsOnDeviceRecognition as Any, "auth", SFSpeechRecognizer.authorizationStatus().rawValue)
     guard let locale else { return }
-    let module = DictationTranscriber(locale: locale, preset: .longDictation)
+    let module = SpeechTranscriber(locale: locale, preset: .transcription)
     if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) { try await request.downloadAndInstall() }
     let context = AnalysisContext()
     context.contextualStrings[.general] = ["Button", "Card", "Badge", "outline", "primary"]

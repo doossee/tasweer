@@ -22,12 +22,3 @@ jobs:
         continue-on-error: true
         run: |
           swiftc -parse-as-library -o apple scripts/voice-check.swift && for i in 1 2 3 4; do ./apple w/$i.wav; done
-      - name: Whisper
-        run: |
-          brew install whisper-cpp >/dev/null 2>&1
-          for m in large-v3-turbo-q5_0 small-q5_1; do
-            curl -sfL -o $m.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$m.bin; ls -l $m.bin; shasum -a 256 $m.bin
-            for i in 1 2 3 4; do
-              s=$(date +%s); whisper-cli -m $m.bin -l ru -nt -np -f w/$i.wav --prompt "Правка сайта. Button, Card, Badge, Dialog, Input, outline, primary, ghost."; echo "  $(( $(date +%s) - s )) s"
-            done
-          done
