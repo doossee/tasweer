@@ -17,8 +17,6 @@ import { RELEASES, Updater } from './updater.js'
 const MAC = process.platform === 'darwin'
 /** Width of the list of projects: w-60 in packages/editor/src/components/Sidebar.tsx. */
 const SIDEBAR = 240
-/** The expanded list: w-grown in packages/editor/src/index.css. */
-const grownWidth = (width) => Math.round(Math.min(width / 2, width - 640))
 /** In a narrower window the list steps aside while panels are open. Same as in packages/editor/src/lib/list.ts. */
 const TIGHT = 1560
 const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
@@ -52,8 +50,6 @@ let notice = null
 let aside = false
 /** Nothing but the site is on screen. */
 let bare = false
-/** The list takes half of the window. */
-let grown = false
 /** The keyboard was last used in the list, not in the editor. */
 let inList = false
 /** Shortcuts the person has changed, the same in all projects. */
@@ -84,7 +80,7 @@ const updater = MAC && app.isPackaged
 // With no project on screen the list is all there is to press.
 const sidebarShown = () => (settings.sidebar && !aside && !bare) || !settings.active || Boolean(choice)
 
-const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), sidebar: sidebarShown(), grown, list: inList, keys, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
+const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), sidebar: sidebarShown(), list: inList, keys, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
 
 let updating = null
 function update() {
@@ -100,7 +96,7 @@ function update() {
 
 function layout() {
   const [width, height] = window.getContentSize()
-  const x = !sidebarShown() ? 0 : grown ? grownWidth(width) : SIDEBAR
+  const x = sidebarShown() ? SIDEBAR : 0
   for (const [root, view] of views) {
     view.setBounds({ x, y: 0, width: Math.max(0, width - x), height })
     view.setVisible(root === settings.active && !choice)
@@ -110,7 +106,7 @@ function layout() {
 
 /** What the editor's top line has to know: it is the title bar of the window. */
 function tellFrame({ webContents }) {
-  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen(), grown, list: inList })
+  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen(), list: inList })
   if (webContents.isLoading() || webContents.tasweerFrame === frame) return
   webContents.tasweerFrame = frame
   webContents.executeJavaScript(`window.tasweerFrame = ${frame}; window.dispatchEvent(new Event('tasweer-frame'))`).catch(() => {})
@@ -119,15 +115,10 @@ function tellFrame({ webContents }) {
 /** The few words an editor may say to the window. */
 const words = {
   sidebar: () => calls.sidebar(),
-  'list/grow': () => calls.grow(),
-  'list/shrink'() {
-    grown = false
-  },
   'list/enter': () => enterList(),
   'list/leave': () => enterEditor(),
   'room/on'() {
     aside = window.getContentSize()[0] < TIGHT
-    if (aside) grown = false
   },
   'room/off'() {
     aside = false
@@ -213,7 +204,6 @@ async function open(root, { id, fresh } = {}) {
   choice = null
   notice = null
   if (settings.active !== root) aside = false
-  if (settings.active !== root || id || fresh) grown = false
   settings.active = root
   saveSettings()
   update()
@@ -292,14 +282,9 @@ const calls = {
   sidebar() {
     if (!sidebarShown()) return enterList()
     aside = false
-    grown = false
     settings.sidebar = false
     saveSettings()
     enterEditor()
-  },
-  grow() {
-    grown = !(grown && sidebarShown())
-    enterList()
   },
   /** A shortcut pressed in the list, but meant for the editor beside it. */
   key({ id }) {

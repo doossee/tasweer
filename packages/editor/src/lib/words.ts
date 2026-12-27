@@ -82,10 +82,3 @@ export const STATUS: Record<Session["status"], { label: string; tone: "default" 
   applied: { label: "Применён", tone: "success" },
   empty: { label: "Без правок", tone: "default" },
 }
-
-export function when(iso: string) {
-  const date = new Date(iso)
-  const time = date.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" })
-  if (date.toDateString() === new Date().toDateString()) return `сегодня, ${time}`
-  return `${date.toLocaleDateString("ru", { day: "numeric", month: "long" })}, ${time}`
-}

@@ -81,7 +81,8 @@ export function DesktopApp() {
       if (!command || !("anywhere" in command) || e.repeat || isTyping(e, pressOf(e))) return
       e.preventDefault()
       if (command.id === "list") desktop.call("sidebar")
-      else if (command.id === "grow") desktop.call("grow")
+      // The list itself has nothing to grow for, so the room goes to the site.
+      else if (command.id === "grow") desktop.call("key", { id: "bare" })
       else if (command.id !== "go-list") desktop.call("key", { id: command.id })
     }
     window.addEventListener("keydown", onKey)
@@ -110,10 +111,8 @@ export function DesktopApp() {
               lights={state.mac}
               onOpen={(root, target) => desktop.call("open", { root, ...target })}
               onMenu={(root) => desktop.call("menu", { root })}
-              grown={state.grown}
               on={state.list && Boolean(state.active)}
               onHide={() => desktop.call("sidebar")}
-              onGrow={() => desktop.call("grow")}
               add={
                 <RowButton onClick={() => desktop.call("pick")}>
                   <FolderPlus />

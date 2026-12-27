@@ -40,13 +40,9 @@ export function ProjectsSidebar({ model, list, send, say }: { model: Model; list
     <Sidebar
       projects={projects}
       active={root}
-      grown={list.grown}
       on={list.active}
       onHide={list.toggle}
-      onGrow={list.grow}
       onOpen={(at, { id, fresh } = {}) => {
-        // What was chosen is to be seen.
-        list.shrink()
         if (at === root) {
           if (fresh) send("session-new")
           else if (id && id !== model.session) send("session-open", { id })

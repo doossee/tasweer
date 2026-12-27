@@ -1,12 +1,10 @@
 import type { ReactNode } from "react"
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 import { ChevronUp, Component, Replace, SlidersHorizontal, Sparkles } from "lucide-react"
 
-import type { Send } from "@/App"
 import { ClassControl } from "@/components/ClassFields"
 import type { Actions } from "@/components/Inspector"
-import { NewTask } from "@/components/TaskPanel"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -18,7 +16,7 @@ import type { Match } from "@/lib/match"
 import { conditionLabel, PROPERTIES, splitKey } from "@/lib/properties"
 import type { Rect } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, labelOf, nameOf, usagesOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf } from "@/lib/words"
 
 const WIDTHS: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, "2xl": 1536 }
 const SPACE = 8
@@ -83,11 +81,9 @@ type Props = {
   /** Width of the screen it is changed on. */
   width: number
   match: Match | null
-  /** Grows each time the comment shortcut is pressed. */
-  asking: number
   full: boolean
   actions: Actions
-  send: Send
+  onAsk(): void
   onFull(): void
   /** Ids of the blocks around this one, nearest first. */
   outside: string[]
@@ -95,17 +91,11 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, width, match, asking, full, actions, send, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, width, match, full, actions, onAsk, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
-  const [task, setTask] = useState(false)
-  const asked = useRef(asking)
-  useEffect(() => {
-    if (asking !== asked.current) setTask(true)
-    asked.current = asking
-  }, [asking])
 
   const slot = instance || (el.component && !model.components[el.component].takesClass) ? null : (el.className ?? (el.hasClassName ? null : { target: el.id, classes: "" }))
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
@@ -189,18 +179,11 @@ export function QuickBar({ model, id, width, match, asking, full, actions, send,
           )
         })}
 
-      <Popover open={task} onOpenChange={setTask}>
-        <Tooltip label="Задача для Claude" command="claude">
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Задача для Claude">
-              <Sparkles />
-            </Button>
-          </PopoverTrigger>
-        </Tooltip>
-        <PopoverContent className="w-80 p-0">
-          <NewTask className="border-0" subject={{ id, name: labelOf(model, id), usages: usagesOf(model, id) }} focus={0} send={send} onSent={() => setTask(false)} />
-        </PopoverContent>
-      </Popover>
+      <Tooltip label="Поручить Claude" command="claude">
+        <Button variant="ghost" size="icon-sm" aria-label="Поручить Claude" onClick={onAsk}>
+          <Sparkles />
+        </Button>
+      </Tooltip>
       <Tooltip label="Все свойства" command="props">
         <Button variant="ghost" size="icon-sm" aria-label="Все свойства" aria-pressed={full} onClick={onFull}>
           <SlidersHorizontal />

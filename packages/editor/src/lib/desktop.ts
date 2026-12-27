@@ -25,8 +25,6 @@ export type DesktopState = {
   version: string
   /** The list of projects is in sight. */
   sidebar: boolean
-  /** The list takes half of the window. */
-  grown: boolean
   /** The keyboard was last used in the list, not in the editor. */
   list: boolean
   /** Shortcuts the person has changed. */
@@ -52,7 +50,7 @@ export type Desktop = {
 export const inDesktop = navigator.userAgent.includes("Tasweer/")
 
 /** What the app's window tells the editor in it: is the list of projects in sight, and do the Mac's window buttons stand over the corner. */
-export type Frame = { sidebar: boolean; lights: boolean; /** The list takes half of the window. */ grown?: boolean; /** The list has the keyboard. */ list?: boolean }
+export type Frame = { sidebar: boolean; lights: boolean; /** The list has the keyboard. */ list?: boolean }
 const frame = () => (window as { tasweerFrame?: Frame }).tasweerFrame ?? { sidebar: true, lights: false }
 
 export function useFrame() {
@@ -70,13 +68,13 @@ export function useFrame() {
  * The editor shares its page's origin with the site, so it gets no bridge to the app: only these few
  * harmless words, which the window takes from an address that never opens.
  */
-export const tell = (word: "sidebar" | "list/grow" | "list/shrink" | "list/enter" | "list/leave" | "room/on" | "room/off" | "bare/on" | "bare/off") => void (inDesktop && window.open(`tasweer://${word}`))
+export const tell = (word: "sidebar" | "list/enter" | "list/leave" | "room/on" | "room/off" | "bare/on" | "bare/off") => void (inDesktop && window.open(`tasweer://${word}`))
 
 /** Lets the app's window be opened, and edited in Tasweer, as an ordinary page. */
 function sample(): Desktop {
   const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, working: false, commit: null })
   let state: DesktopState = {
-    mac: true, version: "1.4.0", sidebar: true, grown: false, list: true, keys: {}, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
+    mac: true, version: "1.4.0", sidebar: true, list: true, keys: {}, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
     claude: { installed: true, signedIn: false, busy: false },
     projects: [
       { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },
@@ -88,8 +86,7 @@ function sample(): Desktop {
     state: async () => state,
     async call(name, body) {
       if (name === "open") state = { ...state, active: (body as { root: string }).root }
-      if (name === "sidebar") state = { ...state, sidebar: !state.sidebar, grown: false }
-      if (name === "grow") state = { ...state, sidebar: true, grown: !state.grown }
+      if (name === "sidebar") state = { ...state, sidebar: !state.sidebar }
       listeners.forEach((l) => l(state))
     },
     drop: async () => {},

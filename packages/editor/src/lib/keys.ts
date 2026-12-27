@@ -27,7 +27,7 @@ export const COMMANDS = [
   { id: "original", label: "Как было до правок", group: "Режимы", key: "KeyB", anywhere: true },
   { id: "layers", label: "Слои", group: "Панели", key: "KeyL", anywhere: true },
   { id: "props", label: "Свойства", group: "Панели", key: "KeyE" },
-  { id: "claude", label: "Claude", group: "Панели", key: "KeyC", anywhere: true },
+  { id: "claude", label: "Чат с Claude", group: "Панели", key: "KeyC", anywhere: true },
   { id: "changes", label: "Изменения", group: "Панели", key: "" },
   { id: "check", label: "Проверка", group: "Панели", key: "KeyX", anywhere: true },
   { id: "system", label: "Компоненты", group: "Панели", key: "" },

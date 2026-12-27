@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft, ArrowUp, Check, CircleAlert, Code, Layers2, LoaderCircle, MessageSquare, RotateCw, Sparkles, Square, SquareDashedMousePointer, Trash2, X } from "lucide-react"
+import { ArrowLeft, ArrowUp, Check, ChevronDown, CircleAlert, Code, Ellipsis, Layers2, LoaderCircle, Maximize2, MessageSquare, Minimize2, Plus, RotateCw, Square, SquareDashedMousePointer, Trash2, X } from "lucide-react"
 
 import type { Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { CanvasNote, PanelNote } from "@/components/ui/panel"
+import { CanvasNote, Panel, PanelNote } from "@/components/ui/panel"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Textarea } from "@/components/ui/textarea"
+import { Tooltip } from "@/components/ui/tooltip"
 import type { Model, Task } from "@/lib/api"
+import { MIN_HEIGHT, MIN_WIDTH, PLACES, type Chat } from "@/lib/chat"
 import { cn } from "@/lib/utils"
 import { places } from "@/lib/words"
 
@@ -37,11 +40,13 @@ type ComposerProps = {
   onStop?(): void
   onSubmit(text: string): Promise<boolean>
   onVariants?(text: string): Promise<boolean>
+  /** Everything in one row, where there is width for it. */
+  row?: boolean
   className?: string
 }
 
 /** The field where Claude is told what to do. Enter sends, Shift+Enter starts a new line. */
-export function Composer({ label, placeholder, about, focus, onStop, onSubmit, onVariants, className }: ComposerProps) {
+function Composer({ label, placeholder, about, focus, onStop, onSubmit, onVariants, row, className }: ComposerProps) {
   const [text, setText] = useState("")
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -52,7 +57,7 @@ export function Composer({ label, placeholder, about, focus, onStop, onSubmit, o
   }
   return (
     <form
-      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className)}
+      className={cn("flex rounded-xl border bg-input focus-within:border-ring", row ? "items-end" : "flex-col", className)}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
@@ -63,23 +68,25 @@ export function Composer({ label, placeholder, about, focus, onStop, onSubmit, o
         value={text}
         aria-label={label}
         placeholder={placeholder}
-        className="min-h-14 border-0 bg-transparent px-3 pt-2.5"
+        className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
             submit()
           }
+          // From an empty field the keyboard goes back to the page.
+          if (e.key === "Escape" && !e.shiftKey && !text) e.currentTarget.blur()
         }}
       />
-      <div className="flex items-center gap-1 p-1.5">
+      <div className={cn("flex items-center gap-1 p-1.5", row && "max-w-3/5 shrink-0")}>
         {about && (
           <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground" title={about}>
             <SquareDashedMousePointer className="size-3.5 shrink-0" />
             <span className="truncate">{about}</span>
           </span>
         )}
-        <span className="flex-1" />
+        {!row && <span className="flex-1" />}
         {onVariants && (
           <Button variant="ghost" size="sm" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={async () => (await onVariants(text.trim())) && setText("")}>
             <Layers2 />
@@ -103,7 +110,7 @@ export function Composer({ label, placeholder, about, focus, onStop, onSubmit, o
 type Subject = { id: string; name: string; usages: number }
 
 /** A request about an element of the page that Claude Code turns into code. */
-export function NewTask({ subject, focus, send, onSent, className }: { subject: Subject; focus: number; send: Send; onSent?(model: Model): void; className?: string }) {
+function NewTask({ subject, focus, send, onSent, row, className }: { subject: Subject; focus: number; send: Send; onSent?(model: Model): void; row?: boolean; className?: string }) {
   const { id, name, usages } = subject
   const ask = async (text: string, variants: boolean) => {
     const next = await send("task-new", { id, text, label: name, variants })
@@ -113,6 +120,7 @@ export function NewTask({ subject, focus, send, onSent, className }: { subject: 
   return (
     <Composer
       className={className}
+      row={row}
       label="Задача для Claude"
       placeholder="Что изменить?"
       about={name + (usages > 1 ? ` · в ${places(usages)}` : "")}
@@ -123,13 +131,13 @@ export function NewTask({ subject, focus, send, onSent, className }: { subject: 
   )
 }
 
-function TaskLine({ task: t, model, onOpen }: { task: Task; model: Model; onOpen(): void }) {
+function TaskLine({ task: t, model, on, onOpen }: { task: Task; model: Model; on: boolean; onOpen(): void }) {
   // Variants of one request are one line.
   const variants = t.group ? model.tasks.filter((o) => o.group === t.group) : []
   const ready = variants.filter((o) => o.status === "review").length
   const running = variants.some(isWorking) || t.status === "running"
   return (
-    <RowButton data-task={t.status} size="lg" className="items-start px-2" onClick={onOpen}>
+    <RowButton data-task={t.status} aria-selected={on} size="lg" className="items-start px-2" onClick={onOpen}>
       {running ? <LoaderCircle className="mt-0.5 animate-spin" /> : t.group ? <Layers2 className="mt-0.5" /> : <MessageSquare className="mt-0.5" />}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="line-clamp-2 text-foreground">{t.text}</span>
@@ -143,8 +151,7 @@ function TaskLine({ task: t, model, onOpen }: { task: Task; model: Model; onOpen
 const Said = ({ children }: { children: ReactNode }) => <p className="ml-8 self-end rounded-xl bg-secondary px-3 py-2 wrap-break-word whitespace-pre-wrap">{children}</p>
 
 /** One request as a conversation: what was asked, what Claude did and said, what to do with it. */
-function Conversation({ task, busy, focus, send, onBack }: { task: Task; busy: boolean; focus: number; send: Send; onBack(): void }) {
-  const working = isWorking(task)
+function Conversation({ task, busy, send, onBack, tools, alone }: { task: Task; busy: boolean; send: Send; onBack(): void; tools?: ReactNode; /** The other tasks are not in sight, so there is a way back to them. */ alone?: boolean }) {
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => void end.current?.scrollIntoView({ block: "nearest" }), [task.status, task.more.length, task.step])
   const act = async (name: string) => {
@@ -152,23 +159,28 @@ function Conversation({ task, busy, focus, send, onBack }: { task: Task; busy: b
   }
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1 px-1.5 pt-1.5">
-        <Button variant="ghost" size="icon-sm" aria-label="Все задачи" title="Все задачи" onClick={onBack}>
-          <ArrowLeft />
-        </Button>
-        <span className="min-w-0 flex-1 truncate font-medium" title={`${task.file}:${task.line}`}>
+      <div className={cn("flex h-10 shrink-0 items-center gap-1 px-1.5", !alone && "pl-3.5")}>
+        {alone && (
+          <Button variant="ghost" size="icon-sm" aria-label="Все задачи" title="Все задачи" onClick={onBack}>
+            <ArrowLeft />
+          </Button>
+        )}
+        <span className="min-w-0 truncate font-medium" title={`${task.file}:${task.line}`}>
           {task.variant ? `${task.label}: вариант ${task.variant}` : task.label}
         </span>
         <Badge variant={STATUS[task.status].tone}>{STATUS[task.status].label}</Badge>
+        <span className="flex-1" />
         <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={task.status === "review" ? "Отклонить" : "Удалить"} title={task.status === "review" ? "Отклонить" : "Удалить"} onClick={() => act("task-remove")}>
           <Trash2 />
         </Button>
+        {tools}
       </div>
-      <div data-conversation="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+      <div data-conversation="" className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-2">
         {[task.text, ...task.more].map((text, i) => (
           <Said key={i}>{text}</Said>
         ))}
-        {working && (
+        {isWorking(task) && (
           <p className="flex items-center gap-2 text-muted-foreground">
             <LoaderCircle className="size-4 shrink-0 animate-spin text-component" />
             <span className="truncate">{task.step || "Ждёт своей очереди"}</span>
@@ -192,20 +204,18 @@ function Conversation({ task, busy, focus, send, onBack }: { task: Task; busy: b
           </Button>
         )}
         <div ref={end} />
+        </div>
       </div>
-      <Composer
-        className="m-2 shrink-0"
-        label="Уточнение"
-        placeholder={working ? "Claude работает" : "Что сделать иначе?"}
-        focus={focus}
-        onStop={working ? () => send("task-stop", { id: task.id }) : undefined}
-        onSubmit={async (text) => !working && Boolean(await send("task-more", { id: task.id, text }))}
-      />
     </>
   )
 }
 
-type ClaudeProps = {
+type ChatProps = {
+  chat: Chat
+  onChange(change: (chat: Chat) => Chat): void
+  onGrow(): void
+  /** The active area of the window. */
+  on: boolean
   model: Model
   busy: boolean
   /** The selected element, or the page when nothing is selected. */
@@ -217,27 +227,80 @@ type ClaudeProps = {
 }
 
 /** Everything said to Claude about this site, next to the site itself. */
-export function ClaudePanel({ model, busy, subject, opened, focus, send, onOpen }: ClaudeProps) {
+export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, send, onOpen }: ChatProps) {
+  const { place, wide } = chat
+  const box = useRef<HTMLDivElement>(null)
   const task = model.tasks.find((t) => t.id === opened)
-  if (task) return <Conversation key={task.id} task={task} busy={busy} focus={focus} send={send} onBack={() => onOpen(null)} />
   const requests = requestsOf(model.tasks)
-  return (
+  /** Over the site only the field stands, until there is something to read. */
+  const [unfolded, setUnfolded] = useState(false)
+  useEffect(() => {
+    if (opened) setUnfolded(true)
+  }, [opened])
+
+  const menu = (
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Место чата" title="Место чата">
+            <Ellipsis />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-56">
+          <PanelNote className="px-2 py-1">Место чата</PanelNote>
+          {PLACES.map(({ id, label }) => (
+            <PopoverClose asChild key={id}>
+              <RowButton aria-selected={id === place} onClick={() => onChange((c) => ({ ...c, place: id, wide: false }))}>
+                {label}
+              </RowButton>
+            </PopoverClose>
+          ))}
+        </PopoverContent>
+      </Popover>
+  )
+  const tools = (
     <>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5">
-        {requests.map((t) => (
-          <TaskLine key={t.id} task={t} model={model} onOpen={() => onOpen(t)} />
-        ))}
-        {!requests.length && (
-          <div className="m-auto flex max-w-60 flex-col items-center gap-2 p-4 text-center">
-            <Sparkles className="size-5 text-component" />
-            <p className="font-medium">Что поручить Claude?</p>
-            <PanelNote>Выберите элемент на сайте или пишите сразу про всю страницу. Claude работает с копией проекта: сначала вы увидите результат, потом решите.</PanelNote>
-          </div>
-        )}
-      </div>
-      {subject && (
+      {menu}
+      {place !== "line" && (
+        <Tooltip label={wide ? "Уменьшить" : "Расширить"} command="grow">
+          <Button variant="ghost" size="icon-sm" aria-label={wide ? "Уменьшить чат" : "Расширить чат"} onClick={onGrow}>
+            {wide ? <Minimize2 /> : <Maximize2 />}
+          </Button>
+        </Tooltip>
+      )}
+      <Tooltip label={place === "line" ? "Свернуть" : "Закрыть чат"}>
+        <Button variant="ghost" size="icon-sm" aria-label={place === "line" ? "Свернуть чат" : "Закрыть чат"} onClick={() => (place === "line" ? setUnfolded(false) : onChange((c) => ({ ...c, open: false, wide: false })))}>
+          {place === "line" ? <ChevronDown /> : <X />}
+        </Button>
+      </Tooltip>
+    </>
+  )
+  const list = requests.map((t) => <TaskLine key={t.id} task={t} model={model} on={Boolean(task) && (t === task || (t.group !== null && t.group === task!.group))} onOpen={() => onOpen(t)} />)
+  const start = (
+    <div className="m-auto flex max-w-sm flex-col items-center gap-1.5 p-4 text-center">
+      <p className="font-medium">Что поручить Claude?</p>
+      <PanelNote>Выберите элемент на сайте или пишите сразу про всю страницу. Сначала вы увидите результат, потом решите.</PanelNote>
+    </div>
+  )
+  const talk = task && <Conversation key={task.id} task={task} busy={busy} send={send} onBack={() => onOpen(null)} tools={tools} alone={place !== "bottom"} />
+  const row = place !== "left"
+  const working = Boolean(task && isWorking(task))
+  const field = (className: string) =>
+    task && (place !== "line" || unfolded) ? (
+      <Composer
+        key={`${task.id}/more`}
+        className={className}
+        row={row}
+        label="Уточнение"
+        placeholder={working ? "Claude работает" : "Что сделать иначе?"}
+        focus={focus}
+        onStop={working ? () => send("task-stop", { id: task.id }) : undefined}
+        onSubmit={async (text) => !working && Boolean(await send("task-more", { id: task.id, text }))}
+      />
+    ) : (
+      subject && (
         <NewTask
-          className="m-2 shrink-0"
+          className={className}
+          row={row}
           subject={subject}
           focus={focus}
           send={send}
@@ -247,8 +310,95 @@ export function ClaudePanel({ model, busy, subject, opened, focus, send, onOpen 
             if (added && !added.group) onOpen(added)
           }}
         />
-      )}
-    </>
+      )
+    )
+
+  if (place === "line") {
+    return (
+      <div data-chat="line" className="pointer-events-none absolute inset-x-4 bottom-4 top-4 z-20 flex flex-col items-center justify-end gap-2 *:pointer-events-auto">
+        {unfolded && (task || requests.length > 0) && (
+          <Panel className="max-h-3/5 w-full max-w-2xl shadow-lg">
+            {talk ?? (
+              <>
+                <header className="flex h-10 shrink-0 items-center gap-1 pr-1.5 pl-3.5">
+                  <span className="flex-1 font-medium">Задачи</span>
+                  {tools}
+                </header>
+                <div className="min-h-0 overflow-y-auto p-1.5 pt-0">{list}</div>
+              </>
+            )}
+          </Panel>
+        )}
+        <Panel data-on={on || undefined} className="w-full max-w-2xl flex-row items-end rounded-xl bg-popover p-1 shadow-lg">
+          {requests.length > 0 ? (
+            <Tooltip label={unfolded ? "Свернуть" : "Задачи"}>
+              <Button variant="ghost" size="sm" className="mb-1.5 gap-1 px-1.5" aria-label={unfolded ? "Свернуть задачи" : "Показать задачи"} onClick={() => setUnfolded(!unfolded)}>
+                <MessageSquare />
+                <span className="text-xs tabular-nums">{requests.length}</span>
+              </Button>
+            </Tooltip>
+          ) : (
+            <span className="mb-1.5 flex">{menu}</span>
+          )}
+          {field("min-w-0 flex-1 border-0 bg-transparent")}
+        </Panel>
+      </div>
+    )
+  }
+
+  const bottom = place === "bottom"
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const own = box.current!.getBoundingClientRect()
+    const size = bottom ? own.bottom - e.clientY : e.clientX - own.left
+    const most = bottom ? window.innerHeight * 0.7 : box.current!.parentElement!.offsetWidth * 0.6
+    const next = Math.round(Math.max(bottom ? MIN_HEIGHT : MIN_WIDTH, Math.min(size, most)))
+    onChange((c) => ({ ...c, wide: false, [bottom ? "height" : "width"]: next }))
+  }
+  const header = (
+    <header className="flex h-10 shrink-0 items-center gap-1 pr-1.5 pl-3.5">
+      <span className="flex-1 font-medium">{bottom && requests.length ? "Новая задача" : "Claude"}</span>
+      {tools}
+    </header>
+  )
+  return (
+    <div
+      ref={box}
+      data-chat={place}
+      className={cn("relative flex min-h-0 shrink-0", bottom ? "max-h-7/10 px-2 pb-2" : "max-w-3/5", wide && (bottom ? "h-3/5" : "w-1/2"))}
+      style={wide ? undefined : bottom ? { height: chat.height } : { width: chat.width }}
+    >
+      <div
+        role="separator"
+        aria-orientation={bottom ? "horizontal" : "vertical"}
+        aria-label={bottom ? "Высота чата" : "Ширина чата"}
+        className={cn("absolute z-10 rounded-sm hover:bg-secondary", bottom ? "inset-x-5 -top-2 h-2 cursor-row-resize" : "inset-y-3 -right-2 w-2 cursor-col-resize")}
+        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={drag}
+      />
+      <Panel data-on={on || undefined} className={cn("flex-1", bottom && "flex-row")}>
+        {bottom && requests.length > 0 && (
+          <div className="flex w-72 shrink-0 flex-col border-r">
+            <header className="flex h-10 shrink-0 items-center gap-1 pr-1.5 pl-3.5">
+              <span className="flex-1 font-medium">Задачи</span>
+              <Button variant="ghost" size="icon-sm" aria-label="Новая задача" title="Новая задача" disabled={!task} onClick={() => onOpen(null)}>
+                <Plus />
+              </Button>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto p-1.5 pt-0">{list}</div>
+          </div>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {talk ?? (
+            <>
+              {header}
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 pt-0">{!bottom && requests.length ? list : start}</div>
+            </>
+          )}
+          <div className="mx-auto w-full max-w-3xl shrink-0 px-2 pb-2">{field("")}</div>
+        </div>
+      </Panel>
+    </div>
   )
 }
 

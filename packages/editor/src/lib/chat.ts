@@ -1,0 +1,20 @@
+// Where the talk with Claude stands, and how much room it takes.
+export const PLACES = [
+  { id: "bottom", label: "Внизу" },
+  { id: "line", label: "Строкой над сайтом" },
+  { id: "left", label: "Слева от сайта" },
+] as const
+export type ChatPlace = (typeof PLACES)[number]["id"]
+
+export type Chat = {
+  open: boolean
+  place: ChatPlace
+  height: number
+  width: number
+  /** Takes about half of the window. */
+  wide: boolean
+}
+
+export const CHAT: Chat = { open: false, place: "bottom", height: 240, width: 340, wide: false }
+export const MIN_HEIGHT = 180
+export const MIN_WIDTH = 300

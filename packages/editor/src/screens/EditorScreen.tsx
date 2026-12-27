@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, Monitor, MousePointer2, PanelLeft, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, Tablet, Undo2, X } from "lucide-react"
+import { ArrowLeft, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, Tablet, Undo2, X } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ChangesPanel } from "@/components/ChangesPanel"
@@ -12,7 +12,7 @@ import { ComponentInspector, ElementInspector, type Actions } from "@/components
 import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
 import { QuickBar } from "@/components/QuickBar"
 import { SessionMenu } from "@/components/SessionMenu"
-import { ClaudePanel, requestsOf, VariantNote } from "@/components/TaskPanel"
+import { ChatPanel, requestsOf, VariantNote } from "@/components/TaskPanel"
 import { SidePanel, type TabInfo } from "@/components/SidePanel"
 import { StateMenu, StateNote } from "@/components/StateMenu"
 import { ViewMenu } from "@/components/ViewMenu"
@@ -26,7 +26,8 @@ import { SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type 
 import { useFrame } from "@/lib/desktop"
 import { commandOf, isTyping, nameKeys, pressOf, type CommandId, type COMMANDS, type Keys } from "@/lib/keys"
 import type { Area, List } from "@/lib/list"
-import { CLOSED, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
+import { CHAT, type Chat } from "@/lib/chat"
+import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
 import { around, canHold, canMove, isOpen, neighbours, shownBy, step, type Tree } from "@/lib/tree"
 import { keepState, ORDER, type PageState } from "@/lib/states"
@@ -48,9 +49,6 @@ const SCREENS = [
   { value: "phone", label: "Телефон", icon: Smartphone },
   { value: "both", label: "Компьютер и телефон", icon: Columns2 },
 ]
-/** Panels with a button of their own. The rest are under the plus of the panel. */
-const BUTTONS: Tab[] = ["layers", "props", "claude", "changes", "check"]
-
 const CAPTION = 28
 /** Longer than this, a key is held rather than pressed. */
 const HOLD = 350
@@ -76,7 +74,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [panels, setPanels] = useState(true)
   const { lights } = useFrame()
   /** Panels take room from the site, so there are none until one is asked for. */
-  const [dock, setDock] = useKept<Dock>("dock", CLOSED)
+  const [dock, setDock] = useKept<Dock>("panel", CLOSED)
+  const [chat, setChat] = useKept<Chat>("chat", CHAT)
   const seen = (tab: Tab) => panels && inSight(dock, tab)
   const showTab = (tab: Tab) => {
     enter("panel")
@@ -89,31 +88,35 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setDock((d) => (panels ? toggle(d, tab) : put(d, tab)))
   }
   const docked = panels && dock.open
-  useEffect(() => void list.room(docked), [docked])
+  const chatting = panels && chat.open
+  const crowded = docked || (chatting && chat.place === "left")
+  useEffect(() => void list.room(crowded), [crowded])
   useEffect(() => void list.bare(!panels), [panels])
-  /** Of the site and the panel, the one that was used last. The list, when it is used, stands before both. */
-  const [inPanel, setInPanel] = useState(false)
-  const area: Area = !panels ? "site" : list.active ? "list" : inPanel && docked ? "panel" : "site"
+  /** Which was used last. The list, when it is used, stands before all of them. */
+  const [last, setLast] = useState<Area>("site")
+  const area: Area = !panels ? "site" : list.active ? "list" : (last === "panel" && docked) || (last === "chat" && chatting) ? last : "site"
   const enter = (next: Area) => {
     if (next === "list") return list.enter()
     if (list.active) list.leave()
-    setInPanel(next === "panel")
+    setLast(next)
   }
-  /** Gives the active area the room of the others, and takes it back. The site is left alone in the window, the rest take about half of it. */
+  /** Gives the active area the room of the others, and takes it back. The site is left alone in the window, a panel or the chat takes about half of it. The list needs no more than it has, so from there the room goes to the site. */
   const grow = (which: Area = area) => {
-    if (which === "list") return list.grow()
-    if (which === "site") return setPanels((on) => !on)
-    if (!dock.wide) list.shrink()
-    setDock((d) => ({ ...d, wide: !d.wide }))
+    if (which === "panel") {
+      setChat((c) => (c.place === "left" ? { ...c, wide: false } : c))
+      return setDock((d) => ({ ...d, wide: !d.wide }))
+    }
+    if (which === "chat" && chat.place !== "line") {
+      if (chat.place === "left") setDock((d) => ({ ...d, wide: false }))
+      return setChat((c) => ({ ...c, wide: !c.wide }))
+    }
+    enter("site")
+    setPanels((on) => !on)
   }
-  // Both cannot have half of the window.
-  useEffect(() => {
-    if (list.grown) setDock((d) => (d.wide ? { ...d, wide: false } : d))
-  }, [list.grown])
   const togglePanel = () => {
     enter(docked ? "site" : "panel")
     setPanels(true)
-    setDock((d) => (docked ? { ...d, open: false, wide: false } : { ...d, open: true }))
+    setDock((d) => (docked ? hide(d) : { ...d, open: true }))
   }
   /** The screen that was pressed last: the bar stands there. */
   const [active, setActive] = useState<string | null>(null)
@@ -132,8 +135,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [entered, setEntered] = useState<string | null>(null)
   const [look, setLook] = useState<Look>({})
   const [inserting, setInserting] = useState(false)
-  /** Counts presses of C: in the panel when it is open, else by the element. */
-  const [asking, setAsking] = useState({ bar: 0, panel: 0 })
+  /** Counts the times the chat was asked for: its field takes the keyboard each time. */
+  const [asking, setAsking] = useState(0)
   const [opened, setOpened] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [problems, setProblems] = useState<Problem[] | null>(null)
@@ -175,7 +178,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!busy && (n === 0 || wanted?.status === "review")) sendVariant("variant-try", { group: choice, id: wanted?.id ?? null })
   }
   const scale = Math.min(1, Math.max(1, size.width - GAP * (devices.length - 1)) / devices.reduce((sum, d) => sum + d.width, 0))
-  const findings = new Set([...model.custom, ...model.strays].map((c) => c.id)).size
 
   const leave = () => {
     setEntered(null)
@@ -425,6 +427,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const at = e.target as HTMLElement
       if (!at.closest) return
       if (at.closest("[data-dock]")) enter("panel")
+      else if (at.closest("[data-chat]")) enter("chat")
       else if (at.closest("[data-canvas]")) enter("site")
       else if (at.closest("[data-sidebar]") && !list.active) list.enter()
     }
@@ -525,26 +528,32 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }, [frame, model])
   const subject = current ? { id: current, name: labelOf(model, current), usages: usagesOf(model, current) } : page ? { id: page, name: "Вся страница", usages: 0 } : null
   const askClaude = () => {
-    if (target && !seen("claude")) setAsking((n) => ({ ...n, bar: n.bar + 1 }))
-    else {
-      showTab("claude")
-      setAsking((n) => ({ ...n, panel: n.panel + 1 }))
-    }
+    // Asking about something else, or about what is finished, starts a new talk.
+    const old = model.tasks.find((t) => t.id === opened)
+    if (current && old && (old.element !== current || old.status === "done")) setOpened(null)
+    enter("chat")
+    setPanels(true)
+    setChat((c) => ({ ...c, open: true }))
+    setAsking((n) => n + 1)
+  }
+  const toggleChat = () => {
+    if (!chatting) return askClaude()
+    enter("site")
+    setChat((c) => ({ ...c, open: false, wide: false }))
   }
   const openTask = (id: string) => {
+    askClaude()
     setOpened(id)
-    showTab("claude")
   }
 
   const hint = (id: CommandId) => (keys[id] ? ` (${nameKeys(keys[id])})` : "")
   const tabs: Record<Tab, TabInfo> = {
-    layers: { command: "layers", label: "Слои", icon: LayersIcon },
-    props: { command: "props", label: "Свойства", icon: SlidersHorizontal },
-    claude: { command: "claude", label: "Claude", icon: Sparkles, count: open.length },
-    changes: { command: "changes", label: "Изменения", icon: FileDiff, count: model.edits.length },
-    check: { command: "check", label: "Проверка", icon: ScanSearch, count: findings },
-    system: { command: "system", label: "Компоненты", icon: Component },
-    keys: { command: "keys", label: "Клавиши", icon: Keyboard },
+    props: { label: "Свойства", icon: SlidersHorizontal },
+    layers: { label: "Слои", icon: LayersIcon },
+    changes: { label: "Изменения", icon: FileDiff },
+    check: { label: "Проверка", icon: ScanSearch },
+    system: { label: "Компоненты", icon: Component },
+    keys: { label: "Клавиши", icon: Keyboard },
   }
   const pane = (tab: Tab) => {
     switch (tab) {
@@ -565,22 +574,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
           </div>
-        )
-      case "claude":
-        return (
-          <ClaudePanel
-            model={model}
-            busy={busy}
-            subject={subject}
-            opened={opened}
-            focus={asking.panel}
-            send={send}
-            onOpen={(t) => {
-              if (!t) return setOpened(null)
-              t.group ? setChoosing(t.group) : setOpened(t.id)
-              if (model.elements[t.element] && t.element !== page) reveal(t.element)
-            }}
-          />
         )
       case "changes":
         return (
@@ -625,6 +618,26 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return <KeysPanel own={model.keys} send={send} />
     }
   }
+
+  const talk = chatting && (
+    <ChatPanel
+      chat={chat}
+      onChange={setChat}
+      onGrow={() => grow("chat")}
+      on={area === "chat"}
+      model={model}
+      busy={busy}
+      subject={subject}
+      opened={opened}
+      focus={asking}
+      send={send}
+      onOpen={(t) => {
+        if (!t) return setOpened(null)
+        t.group ? setChoosing(t.group) : setOpened(t.id)
+        if (model.elements[t.element] && t.element !== page) reveal(t.element)
+      }}
+    />
+  )
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
@@ -695,31 +708,43 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               )}
             </div>
             <div className="app-no-drag flex shrink-0 items-center gap-0.5">
-              <Tooltip label="Отменить" command="undo">
-                <Button variant="ghost" size="icon-sm" aria-label="Отменить" disabled={!model.canUndo || busy} onClick={() => send("undo")}>
-                  <Undo2 />
+              {(model.canUndo || model.canRedo) && (
+                <Tooltip label="Отменить" command="undo">
+                  <Button variant="ghost" size="icon-sm" aria-label="Отменить" disabled={!model.canUndo || busy} onClick={() => send("undo")}>
+                    <Undo2 />
+                  </Button>
+                </Tooltip>
+              )}
+              {model.canRedo && (
+                <Tooltip label="Вернуть" command="redo">
+                  <Button variant="ghost" size="icon-sm" aria-label="Вернуть" disabled={busy} onClick={() => send("redo")}>
+                    <Redo2 />
+                  </Button>
+                </Tooltip>
+              )}
+              <Tooltip label="Чат с Claude" command="claude">
+                <Button variant="ghost" size={open.length ? "sm" : "icon-sm"} className={cn(open.length > 0 && "gap-1 px-1.5")} aria-label="Чат с Claude" aria-pressed={chatting} onClick={toggleChat}>
+                  <Sparkles />
+                  {open.length > 0 && <span className="text-xs text-component tabular-nums">{open.length}</span>}
                 </Button>
               </Tooltip>
-              <Tooltip label="Вернуть" command="redo">
-                <Button variant="ghost" size="icon-sm" className="@max-[1024px]:hidden" aria-label="Вернуть" disabled={!model.canRedo || busy} onClick={() => send("redo")}>
-                  <Redo2 />
+              <Tooltip label="Панель справа" command="panel">
+                <Button variant="ghost" size="icon-sm" aria-label="Панель справа" aria-pressed={docked} onClick={togglePanel}>
+                  <PanelRight />
                 </Button>
               </Tooltip>
-              <span className="mx-1 h-4 w-px shrink-0 bg-border" />
-              {BUTTONS.map((tab) => {
-                const { label, icon: Icon, count } = tabs[tab]
-                return (
-                  <Tooltip key={tab} label={label} command={tab}>
-                    <Button variant="ghost" size="icon-sm" className={cn(count && tab !== "check" && "w-auto gap-1 px-1.5", tab === "check" && "@max-[800px]:hidden")} aria-label={label} aria-pressed={seen(tab)} onClick={() => (tab === "check" ? toggleCheck() : toggleTab(tab))}>
-                      <Icon />
-                      {Boolean(count) && tab !== "check" && <span className="text-xs text-component tabular-nums">{count}</span>}
+              {model.edits.length > 0 && (
+                <>
+                  <Tooltip label="Изменения" command="changes">
+                    <Button variant="ghost" size="sm" className="ml-1 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground" aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
+                      {plural(model.edits.length, "правка", "правки", "правок")}
                     </Button>
                   </Tooltip>
-                )
-              })}
-              <Button size="sm" className="ml-1.5" disabled={!model.edits.some((e) => !e.stale) || busy || checking} onClick={tryApply}>
-                {checking ? "Проверяю" : "Применить"}
-              </Button>
+                  <Button size="sm" className="ml-1" disabled={!model.edits.some((e) => !e.stale) || busy || checking} onClick={tryApply}>
+                    {checking ? "Проверяю" : "Применить"}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </header>
@@ -732,7 +757,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       )}
 
       <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", !panels && "pt-2")}>
-        <div className="relative min-h-0 min-w-0 flex-1">
+        {chat.place === "left" && talk}
+        <div data-chat-over={chatting && chat.place === "line" ? "" : undefined} className="group/site relative min-h-0 min-w-0 flex-1">
           <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
             {size.width > 0 &&
               devices.map((device) => (
@@ -751,7 +777,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   scale={scale}
                   bar={
                     current && !staged && !model.showOriginal && device.name === barOn && (
-                      <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} asking={asking.bar} full={seen("props")} actions={actions} send={send} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => toggleTab("props")} />
+                      <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} onAsk={askClaude} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => toggleTab("props")} />
                     )
                   }
                   onSelect={(id, options) => {
@@ -801,13 +827,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               </Button>
             </CanvasNote>
           )}
+          {chat.place === "line" && talk}
         </div>
         {docked && (
-          <SidePanel dock={dock} on={area === "panel"} onGrow={() => grow("panel")} tabs={tabs} onChange={setDock}>
+          <SidePanel dock={dock} on={area === "panel"} onGrow={() => grow("panel")} tabs={tabs} onChange={setDock} onOpen={(tab) => (tab === "check" ? toggleCheck() : showTab(tab))}>
             {pane}
           </SidePanel>
         )}
       </div>
+      {chat.place === "bottom" && talk}
 
       {problems && (
         <WidthsDialog
