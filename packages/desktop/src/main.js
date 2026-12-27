@@ -172,7 +172,7 @@ function createView(root) {
     systemPreferences.askForMediaAccess('microphone').then(done, () => done(false))
   })
   const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true } })
-  view.setBackgroundColor(settings.light ? '#f3f1ea' : '#201f1d')
+  view.setBackgroundColor(settings.light ? '#ececee' : '#0a0b0d')
   const { webContents } = view
   webContents.setUserAgent(webContents.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ \S*tasweer\S*\/\S+/i, '') + ` Tasweer/${app.getVersion()}`)
   webContents.setWindowOpenHandler(({ url }) => {
@@ -354,7 +354,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 600,
     title: 'Tasweer',
-    backgroundColor: settings.light ? '#f3f1ea' : '#201f1d',
+    backgroundColor: settings.light ? '#ececee' : '#0a0b0d',
     titleBarStyle: MAC ? 'hidden' : 'default',
     trafficLightPosition: { x: 16, y: 15 },
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true },
