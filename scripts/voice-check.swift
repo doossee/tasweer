@@ -10,6 +10,8 @@ import Speech
     print("SFSpeechRecognizer on device:", SFSpeechRecognizer(locale: ru)?.supportsOnDeviceRecognition as Any, "auth", SFSpeechRecognizer.authorizationStatus().rawValue)
     guard let locale else { return }
     let module = SpeechTranscriber(locale: locale, preset: .transcription)
+    for l in await AssetInventory.reservedLocales { _ = await AssetInventory.release(reservedLocale: l) }
+    print("reserved", try await AssetInventory.reserve(locale: locale), "status", await AssetInventory.status(forModules: [module]))
     if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) { try await request.downloadAndInstall() }
     let context = AnalysisContext()
     context.contextualStrings[.general] = ["Button", "Card", "Badge", "outline", "primary"]
