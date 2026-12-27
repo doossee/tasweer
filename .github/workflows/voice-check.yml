@@ -1,0 +1,33 @@
+# Temporary: which recogniser on a Mac understands Russian with English words. Removed before the merge.
+name: Voice check (temporary)
+on: { push: { branches: [claude/voice] } }
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Phrases
+        run: |
+          sw_vers; say -v '?' | grep ru_RU
+          mkdir w; cd w
+          p() { say -v Milena -o $1.aiff "$2"; afconvert -f WAVE -d LEI16@16000 -c 1 $1.aiff $1.wav; }
+          p 1 "Сделай заголовок крупнее и добавь под ним строку про доставку."
+          p 2 "Замени эту кнопку на компонент Button из дизайн-системы, вариант outline."
+          p 3 "Поставь Card в три колонки, а на телефоне в одну, и убери Badge рядом с заголовком."
+          p 4 "Сделай отступы как в соседнем блоке, цвет возьми из токена primary, а не чёрный."
+      - name: Apple
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          swiftc -parse-as-library -o apple scripts/voice-check.swift && for i in 1 2 3 4; do ./apple w/$i.wav; done
+      - name: Whisper
+        run: |
+          brew install whisper-cpp >/dev/null 2>&1
+          for m in large-v3-turbo-q5_0 small-q5_1; do
+            curl -sfL -o $m.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$m.bin; ls -l $m.bin; shasum -a 256 $m.bin
+            for i in 1 2 3 4; do
+              s=$(date +%s); whisper-cli -m $m.bin -l ru -nt -np -f w/$i.wav --prompt "Правка сайта. Button, Card, Badge, Dialog, Input, outline, primary, ghost."; echo "  $(( $(date +%s) - s )) s"
+            done
+          done
