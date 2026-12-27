@@ -46,7 +46,7 @@ function UpdateButton({ update }: { update: NonNullable<DesktopState["update"]> 
 function ClaudeRow({ claude }: { claude: NonNullable<DesktopState["claude"]> }) {
   if (claude.signedIn) return null
   return (
-    <RowButton disabled={claude.busy} title="Нужен для задач Claude" onClick={() => desktop.call("claude")}>
+    <RowButton className="gap-3 px-3 text-foreground" disabled={claude.busy} title="Нужен для задач Claude" onClick={() => desktop.call("claude")}>
       {claude.busy ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
       {claude.busy ? "Войдите в браузере" : claude.installed ? "Войти в Claude Code" : "Установить Claude Code"}
     </RowButton>
@@ -63,7 +63,7 @@ const TONE: Record<DesktopProject["status"], [SidebarProject["tone"], string]> =
 
 /**
  * The app's window. The editor of a running project is a separate page laid over everything beside
- * the list, so the width of the list (w-60) is repeated in packages/desktop/src/main.js.
+ * the list, so the width of the list (w-64) is repeated in packages/desktop/src/main.js.
  */
 export function DesktopApp() {
   const [state, setState] = useState<DesktopState | null>(null)
@@ -115,7 +115,7 @@ export function DesktopApp() {
               on={state.list && Boolean(state.active)}
               onHide={() => desktop.call("sidebar")}
               add={
-                <RowButton onClick={() => desktop.call("pick")}>
+                <RowButton className="gap-3 px-3 text-foreground" onClick={() => desktop.call("pick")}>
                   <FolderPlus />
                   Открыть проект
                 </RowButton>
@@ -123,8 +123,8 @@ export function DesktopApp() {
             >
               {state.update && <UpdateButton update={state.update} />}
               {state.claude && <ClaudeRow claude={state.claude} />}
-              <div className="flex items-center gap-1">
-                <PanelNote className="flex-1 pl-2">Tasweer {state.version}</PanelNote>
+              <div className="flex items-center gap-1 pr-1">
+                <PanelNote className="flex-1 pl-3">Tasweer {state.version}</PanelNote>
                 <Button variant="ghost" size="icon-sm" aria-label={state.light ? "Тёмная тема" : "Светлая тема"} title={state.light ? "Тёмная тема" : "Светлая тема"} onClick={() => desktop.call("theme")}>
                   {state.light ? <Moon /> : <Sun />}
                 </Button>

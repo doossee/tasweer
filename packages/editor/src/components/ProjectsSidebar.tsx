@@ -62,7 +62,7 @@ export function ProjectsSidebar({ model, list, send, say }: { model: Model; list
       add={
         <Popover>
           <PopoverTrigger asChild>
-            <RowButton>
+            <RowButton className="gap-3 px-3 text-foreground">
               <FolderPlus />
               Открыть проект
             </RowButton>

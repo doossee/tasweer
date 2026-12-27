@@ -15,8 +15,8 @@ import { Projects } from './projects.js'
 import { RELEASES, Updater } from './updater.js'
 
 const MAC = process.platform === 'darwin'
-/** Width of the list of projects: w-60 in packages/editor/src/components/Sidebar.tsx. */
-const SIDEBAR = 240
+/** Width of the list of projects: w-64 in packages/editor/src/components/Sidebar.tsx. */
+const SIDEBAR = 256
 /** In a narrower window the list steps aside while panels are open. Same as in packages/editor/src/lib/list.ts. */
 const TIGHT = 1560
 const UI = path.join(path.dirname(createRequire(import.meta.url).resolve('tasweer/package.json')), 'dist')
