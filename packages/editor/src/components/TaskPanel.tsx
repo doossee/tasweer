@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUp, Check, ChevronDown, CircleAlert, Code, Ellipsis, La
 
 import type { Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
+import { VoiceButton, type VoiceButtonProps } from "@/components/VoiceButton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { CanvasNote, Panel, PanelNote } from "@/components/ui/panel"
@@ -30,12 +31,16 @@ const isWorking = (t: Task) => t.status === "running" || t.status === "waiting"
 /** One task for each request: of several variants only the first. */
 export const requestsOf = (tasks: Task[]) => tasks.filter((t, i) => !t.group || tasks.findIndex((o) => o.group === t.group) === i)
 
+type VoiceProps = Pick<VoiceButtonProps, "speech" | "words" | "call" | "say">
+
 type ComposerProps = {
   label: string
   placeholder: string
   /** What the words are about, shown under them. */
   about?: string
   focus?: number
+  /** Nothing where speech cannot be recognised. */
+  voice?: VoiceProps | null
   /** Claude is at work: the round button stops it. */
   onStop?(): void
   onSubmit(text: string): Promise<boolean>
@@ -46,12 +51,17 @@ type ComposerProps = {
 }
 
 /** The field where Claude is told what to do. Enter sends, Shift+Enter starts a new line. */
-function Composer({ label, placeholder, about, focus, onStop, onSubmit, onVariants, row, className }: ComposerProps) {
+function Composer({ label, placeholder, about, focus, voice, onStop, onSubmit, onVariants, row, className }: ComposerProps) {
   const [text, setText] = useState("")
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (focus) field.current?.focus()
   }, [focus])
+  /** What was said joins what is written, and can be corrected before it is sent. */
+  const onSpoken = (said: string) => {
+    setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said))
+    field.current?.focus()
+  }
   const submit = async () => {
     if (text.trim() && (await onSubmit(text.trim()))) setText("")
   }
@@ -93,6 +103,7 @@ function Composer({ label, placeholder, about, focus, onStop, onSubmit, onVarian
             Три варианта
           </Button>
         )}
+        {voice && <VoiceButton {...voice} onText={onSpoken} />}
         {onStop ? (
           <Button size="icon-sm" aria-label="Остановить" title="Остановить" onClick={onStop}>
             <Square />
@@ -110,7 +121,7 @@ function Composer({ label, placeholder, about, focus, onStop, onSubmit, onVarian
 type Subject = { id: string; name: string; usages: number }
 
 /** A request about an element of the page that Claude Code turns into code. */
-function NewTask({ subject, focus, send, onSent, row, className }: { subject: Subject; focus: number; send: Send; onSent?(model: Model): void; row?: boolean; className?: string }) {
+function NewTask({ subject, focus, voice, send, onSent, row, className }: { subject: Subject; focus: number; voice: VoiceProps | null; send: Send; onSent?(model: Model): void; row?: boolean; className?: string }) {
   const { id, name, usages } = subject
   const ask = async (text: string, variants: boolean) => {
     const next = await send("task-new", { id, text, label: name, variants })
@@ -125,6 +136,7 @@ function NewTask({ subject, focus, send, onSent, row, className }: { subject: Su
       placeholder="Что изменить?"
       about={name + (usages > 1 ? ` · в ${places(usages)}` : "")}
       focus={focus}
+      voice={voice}
       onSubmit={(text) => ask(text, false)}
       onVariants={(text) => ask(text, true)}
     />
@@ -222,13 +234,16 @@ type ChatProps = {
   subject: Subject | null
   opened: string | null
   focus: number
+  talking: number
   send: Send
+  say(text: string, bad?: boolean): void
   onOpen(task: Task | null): void
 }
 
 /** Everything said to Claude about this site, next to the site itself. */
-export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, send, onOpen }: ChatProps) {
+export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, talking, send, say, onOpen }: ChatProps) {
   const { place, wide } = chat
+  const voice = model.speech && { speech: model.speech, words: [...new Set(model.insertable.map((c) => c.name))], call: talking, say }
   const box = useRef<HTMLDivElement>(null)
   const task = model.tasks.find((t) => t.id === opened)
   const requests = requestsOf(model.tasks)
@@ -317,6 +332,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
         label="Уточнение"
         placeholder={working ? "Claude работает" : "Что сделать иначе?"}
         focus={call}
+        voice={voice}
         onStop={working ? () => send("task-stop", { id: task.id }) : undefined}
         onSubmit={async (text) => !working && Boolean(await send("task-more", { id: task.id, text }))}
       />
@@ -327,6 +343,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
           row={row}
           subject={subject}
           focus={call}
+          voice={voice}
           send={send}
           onSent={(next) => {
             const added = next.tasks.find((t) => !model.tasks.some((o) => o.id === t.id))

@@ -1,24 +1,19 @@
-# Temporary: which recogniser on a Mac understands Russian with English words. Removed before the merge.
+# Temporary: dictation in the packed app on both kinds of Mac. Removed before the merge.
 name: Voice check (temporary)
 on: { push: { branches: [claude/voice] } }
 permissions: { contents: read }
 jobs:
   mac:
-    runs-on: macos-26
-    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-latest, arch: arm64 }, { os: macos-15-intel, arch: x64 }] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - name: Phrases
-        run: |
-          sw_vers; say -v '?' | grep ru_RU
-          mkdir w; cd w
-          p() { say -v Milena -o $1.aiff "$2"; afconvert -f WAVE -d LEI16@16000 -c 1 $1.aiff $1.wav; }
-          p 1 "Сделай заголовок крупнее и добавь под ним строку про доставку."
-          p 2 "Замени эту кнопку на компонент Button из дизайн-системы, вариант outline."
-          p 3 "Поставь Card в три колонки, а на телефоне в одну, и убери Badge рядом с заголовком."
-          p 4 "Сделай отступы как в соседнем блоке, цвет возьми из токена primary, а не чёрный."
-      - name: Apple
-        timeout-minutes: 6
-        continue-on-error: true
-        run: |
-          swiftc -parse-as-library -o apple scripts/voice-check.swift && for i in 1 2 3 4; do ./apple w/$i.wav; done
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: time node packages/desktop/scripts/whisper.js
+      - run: npm run package -w @tasweer/desktop -- ${{ matrix.arch }}
+      - run: npm run smoke -w @tasweer/desktop
+      - if: always()
+        run: bash scripts/voice-check.sh ${{ matrix.arch }}

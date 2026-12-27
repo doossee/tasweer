@@ -1,6 +1,6 @@
 // The Tasweer window: the list of projects, and over it the editor of the open one.
 // Each project keeps its own dev server and its own view, so switching loses nothing.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, WebContentsView } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -58,11 +58,12 @@ let keys = readKeys()
 let claude = null
 let quitting = false
 
-const environment = loadEnvironment()
+const WHISPER = path.join(process.resourcesPath, 'whisper-cli')
+const environment = loadEnvironment().then((env) => ({ ...env, ...(fs.existsSync(WHISPER) && { TASWEER_WHISPER: WHISPER }) }))
 const projects = new Projects({ env: environment, changed: () => update() })
 if (!projects.map.has(settings.active)) settings.active = null
 
-const HOUR = 3_600_000
+const MINUTE = 60_000
 /** Only a packed Mac app can be replaced. */
 const updater = MAC && app.isPackaged
   ? new Updater({
@@ -163,7 +164,13 @@ function createView(root) {
   const partition = session.fromPartition(`persist:${createHash('sha1').update(root).digest('hex').slice(0, 16)}`)
   // Self-signed certificates are normal for a local server, and only for it.
   partition.setCertificateVerifyProc(({ hostname }, done) => done(isLocal(hostname) ? 0 : -3))
-  partition.setPermissionRequestHandler((_, permission, done) => done(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission)))
+  partition.setPermissionRequestHandler((_, permission, done, details) => {
+    if (permission !== 'media') return done(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
+    // The microphone is for dictating to Claude. The site inside the editor does not get it, and nobody gets the camera.
+    const editor = details.isMainFrame && /\/__tasweer\/$/.test(new URL(details.requestingUrl).pathname) && details.mediaTypes?.join() === 'audio'
+    if (!editor || !MAC) return done(editor)
+    systemPreferences.askForMediaAccess('microphone').then(done, () => done(false))
+  })
   const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true } })
   view.setBackgroundColor(settings.light ? '#f3f1ea' : '#201f1d')
   const { webContents } = view
@@ -300,6 +307,7 @@ const calls = {
   },
   async update() {
     const { status } = updater?.offer ?? {}
+    if (status === 'loading') return
     if (status === 'move') return app.moveToApplicationsFolder()
     if (status !== 'ready') return shell.openExternal(RELEASES)
     // Edits are saved as they are made. Only Claude would be cut short.
@@ -435,8 +443,15 @@ app.whenReady().then(() => {
   setInterval(() => !window.isDestroyed() && window.isVisible() && refresh(), 1500)
   checkClaude()
   if (updater) {
-    setTimeout(() => updater.check(), 5000)
-    setInterval(() => updater.check(), 4 * HOUR)
+    let asked = 0
+    const check = () => {
+      asked = Date.now()
+      updater.check()
+    }
+    setTimeout(check, 5000)
+    setInterval(check, 30 * MINUTE)
+    // Whoever comes back to the window for the new version finds it there.
+    app.on('browser-window-focus', () => asked && Date.now() - asked > 5 * MINUTE && check())
   }
   if (dropped) calls.add({ folder: dropped })
   else if (settings.active) open(settings.active)

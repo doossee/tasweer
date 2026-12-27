@@ -15,6 +15,7 @@ import { forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
 import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions } from './sessions.js'
+import { getSpeech, recognise, speech } from './speech.js'
 import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
@@ -245,6 +246,7 @@ export default function tasweer(given = {}, chosen = false) {
         tasks: (current?.tasks ?? []).map(plainTask),
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
+        speech: speech(),
         project: { name: path.basename(config.root), root: config.root, url: address },
       }
     }
@@ -343,6 +345,18 @@ export default function tasweer(given = {}, chosen = false) {
       'project-forget': async ({ root }) => {
         forget(root)
         return { projects: await others(config.root) }
+      },
+      /** The answer comes at once, and the download is followed through events. */
+      'speech-get'() {
+        getSpeech(() => tell('speech', speech())).catch((error) => tell('speech', { ...speech(), error: error.message }))
+        return { speech: speech() }
+      },
+      'speech-text': async ({ audio, words }) => {
+        try {
+          return { text: await recognise(audio, words) }
+        } catch (error) {
+          throw new EditError(error.message)
+        }
       },
       phrases: ({ keys, texts }) => project.findPhrases({ keys, texts }),
       literals: ({ text }) => ({ literals: project.findLiterals(text) }),
@@ -585,8 +599,10 @@ export default function tasweer(given = {}, chosen = false) {
           for await (const chunk of req) raw += chunk
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
-        const result = name === 'project-open' ? handler(body) : queue.then(() => handler(body))
-        if (name !== 'project-open') queue = result.catch(() => {})
+        // These take long and leave the drafts alone.
+        const apart = name === 'project-open' || name === 'speech-text'
+        const result = apart ? handler(body) : queue.then(() => handler(body))
+        if (!apart) queue = result.catch(() => {})
         const answer = await result
         const have = req.headers['x-tasweer-have']
         send(200, 'application/json', have !== undefined && answer.elements ? delta.pack(answer, Number(have)) : JSON.stringify(answer))

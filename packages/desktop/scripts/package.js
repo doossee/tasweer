@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { whisper } from './whisper.js'
 
 const desktop = path.join(import.meta.dirname, '..')
 const out = path.join(desktop, 'out')
@@ -31,6 +32,7 @@ function pack(name, from) {
 pack('tasweer', desktop)
 if (!fs.existsSync(path.join(stage, 'node_modules/tasweer/dist/desktop.html'))) throw new Error('Сначала соберите интерфейс: npm run build:editor')
 
+const id = 'dev.tasweer.desktop'
 const why = 'Tasweer открывает проекты, которые лежат в этой папке.'
 for (const arch of archs) {
   const [dir] = await packager({
@@ -40,22 +42,30 @@ for (const arch of archs) {
     arch,
     name: own.productName,
     electronVersion: readPackage(path.dirname(createRequire(import.meta.url).resolve('electron/package.json'))).version,
-    appBundleId: 'dev.tasweer.desktop',
+    appBundleId: id,
     appCategoryType: 'public.app-category.developer-tools',
     icon: path.join(desktop, 'assets/icon.icns'),
     // The developer's own Node runs the plugin, and it cannot read inside an archive.
     asar: false,
+    // Built by whisper.js. Without it the app has no microphone button.
+    extraResource: [whisper(arch)].filter((f) => fs.existsSync(f)),
     prune: false,
     extendInfo: {
       CFBundleDocumentTypes: [{ CFBundleTypeName: 'Folder', CFBundleTypeRole: 'Editor', LSHandlerRank: 'None', LSItemContentTypes: ['public.folder'] }],
       NSDocumentsFolderUsageDescription: why,
       NSDesktopFolderUsageDescription: why,
       NSDownloadsFolderUsageDescription: why,
+      NSMicrophoneUsageDescription: 'Чтобы диктовать задачи для Claude. Речь распознаётся на этом Mac.',
     },
   })
   const app = path.join(dir, `${own.productName}.app`)
   // Packing changes the bundle, and Apple silicon starts nothing with a broken signature.
-  if (process.platform === 'darwin') execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' })
+  if (process.platform === 'darwin') {
+    const sign = (...options) => execFileSync('codesign', ['--force', '--sign', '-', ...options, app], { stdio: 'inherit' })
+    sign('--deep')
+    // Without a certificate macOS would take every version for another app and forget what this one was allowed, the microphone too.
+    sign(`-r=designated => identifier "${id}"`)
+  }
   else execFileSync(process.env.RCODESIGN ?? 'rcodesign', ['sign', app], { stdio: ['ignore', 'ignore', 'inherit'] })
   const zip = path.join(out, `Tasweer-${own.version}-${arch === 'arm64' ? 'apple-silicon' : 'intel'}.zip`)
   if (process.platform === 'darwin') execFileSync('ditto', ['-c', '-k', '--keepParent', app, zip])

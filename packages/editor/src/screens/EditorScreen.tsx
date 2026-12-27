@@ -137,6 +137,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [inserting, setInserting] = useState(false)
   /** Counts the times the chat was asked for: its field takes the keyboard each time. */
   const [asking, setAsking] = useState(0)
+  /** Counts the presses of the microphone's key. */
+  const [talking, setTalking] = useState(0)
   const [opened, setOpened] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [problems, setProblems] = useState<Problem[] | null>(null)
@@ -362,6 +364,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return staged ? false : toggleTab("props")
       case "claude":
         return askClaude()
+      case "voice":
+        if (!model.speech) return false
+        if (!chatting) askClaude()
+        // The chat has to be there to hear it.
+        return void setTimeout(() => setTalking((n) => n + 1))
       case "check":
         return toggleCheck()
       case "layers":
@@ -630,6 +637,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       subject={subject}
       opened={opened}
       focus={asking}
+      talking={talking}
+      say={say}
       send={send}
       onOpen={(t) => {
         if (!t) return setOpened(null)

@@ -54,7 +54,7 @@ export class Updater {
    */
   constructor(host) {
     this.host = host
-    /** @type {{ status: 'ready' | 'move' | 'manual' | 'failed', version: string } | null} what the window offers */
+    /** @type {{ status: 'loading' | 'ready' | 'move' | 'manual' | 'failed', version: string, percent?: number } | null} what the window offers */
     this.offer = null
     this.checking = null
   }
@@ -93,7 +93,15 @@ export class Updater {
     if (this.offer?.version === release.version && this.offer.status === 'ready') return 'offered'
     const failed = fs.existsSync(this.file('failed')) && fs.readFileSync(this.file('failed'), 'utf8').trim()
     const status = failed === release.version ? 'failed' : obstacle(bundle)
-    if (!status) await this.prepare(release)
+    if (!status) {
+      this.set({ status: 'loading', version: release.version, percent: 0 })
+      try {
+        await this.prepare(release)
+      } catch (error) {
+        this.set(null)
+        throw error
+      }
+    }
     this.set({ status: status ?? 'ready', version: release.version })
     return 'offered'
   }
@@ -106,7 +114,17 @@ export class Updater {
     if (!fs.existsSync(zip)) {
       const response = await this.host.fetch(url)
       if (!response.ok) throw new Error(`the download answered ${response.status}`)
-      await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(`${zip}.part`))
+      const size = Number(response.headers.get('content-length'))
+      let got = 0
+      const count = async function* (chunks) {
+        for await (const chunk of chunks) {
+          got += chunk.length
+          const percent = size ? Math.min(99, Math.floor((got / size) * 100)) : 0
+          if (percent > this.offer.percent) this.set({ ...this.offer, percent })
+          yield chunk
+        }
+      }.bind(this)
+      await pipeline(Readable.fromWeb(response.body), count, fs.createWriteStream(`${zip}.part`))
       fs.renameSync(`${zip}.part`, zip)
     }
     const hash = createHash('sha256')

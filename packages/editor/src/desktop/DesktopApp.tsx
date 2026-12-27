@@ -12,6 +12,7 @@ import { commandOf, isTyping, KeysContext, keysWith, pressOf } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 const UPDATE = {
+  loading: { label: "Скачиваю обновление", hint: "Можно работать дальше. Когда всё будет готово, здесь появится «Обновить»" },
   ready: { label: "Обновить", hint: "Приложение перезапустится, правки сохранятся" },
   move: { label: "Обновить", hint: "Сначала приложение переедет в «Программы»: из «Загрузок» macOS не даёт ему обновляться" },
   manual: { label: "Скачать обновление", hint: "Приложение лежит в папке, которую ему нельзя менять" },
@@ -26,7 +27,7 @@ function UpdateButton({ update }: { update: NonNullable<DesktopState["update"]> 
     <Button
       variant="component"
       title={`${hint}.`}
-      disabled={pressed}
+      disabled={pressed || update.status === "loading"}
       onClick={async () => {
         setPressed(true)
         await desktop.call("update")
@@ -36,7 +37,7 @@ function UpdateButton({ update }: { update: NonNullable<DesktopState["update"]> 
     >
       <Download />
       {label}
-      <span className="text-xs opacity-70">{update.version}</span>
+      <span className="text-xs opacity-70 tabular-nums">{update.status === "loading" ? `${update.percent}%` : update.version}</span>
     </Button>
   )
 }

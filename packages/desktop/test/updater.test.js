@@ -53,6 +53,18 @@ test('подменённый архив не распаковывается', as
   assert.notEqual(createHash('sha256').update('not it').digest('hex'), SUM)
 })
 
+test('пока архив скачивается, видно сколько уже есть', async () => {
+  const dir = temp()
+  fs.mkdirSync(path.join(dir, 'Tasweer.app'))
+  const seen = []
+  const body = () => new ReadableStream({ start(c) { for (let i = 0; i < 4; i++) c.enqueue(new Uint8Array(25)); c.close() } })
+  const updater = new Updater({ version: '1.9.0', arch: 'arm64', dir, bundle: path.join(dir, 'Tasweer.app'), changed: () => seen.push(updater.offer && updater.offer.percent), fetch: async (url) => (url.endsWith('latest') ? Response.json(release()) : new Response(body(), { headers: { 'content-length': '100' } })) })
+  assert.equal(await updater.check(), 'error')
+  assert.equal(seen.at(0), 0)
+  assert.equal(seen.at(-1), null)
+  assert.ok(seen.includes(99))
+})
+
 /** Runs swap.sh on made-up apps, where "open" is a script that does what the new version would. */
 function swap(open) {
   const root = temp()
