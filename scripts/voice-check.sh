@@ -12,7 +12,7 @@ allow() { # what the person allowed to a version that had this requirement
   killall tccd 2>/dev/null; sleep 1
 }
 try() {
-  rm -rf "$W/u"; open -n -a "$APP" --env TASWEER_USER_DATA="$W/u" --env TASWEER_HOME="$W/h" "$ROOT/apps/demo" --args --remote-debugging-port=9333 --use-fake-device-for-media-stream --use-file-for-fake-audio-capture="$W/s.wav%noloop"
+  rm -rf "$W/u"; open -n -a "$APP" --env TASWEER_USER_DATA="$W/u" --env TASWEER_HOME="$W/h" "$ROOT/apps/demo" --args --remote-debugging-port=9333 --use-fake-device-for-media-stream --use-file-for-fake-audio-capture="$W/s.wav" --no-sandbox --disable-features=AudioServiceSandbox
   node scripts/voice-check.mjs "$2"; echo "== $1: exit $?"; pkill -x Tasweer; sleep 3
 }
 allow 'identifier "dev.tasweer.desktop"'; try "allowed to an earlier version" text

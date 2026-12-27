@@ -14,7 +14,7 @@ try {
   if (await get.count()) { await get.click(); const t = Date.now(); await get.waitFor({ state: 'detached' }); await p.getByText('Диктовка для Claude').waitFor({ state: 'detached', timeout: 150000 }); console.log('model in', Date.now() - t, 'ms'); await mic.click() }
   await p.waitForTimeout(process.argv[2] === 'text' ? 7500 : 5000)
   const going = await p.getByRole('timer').count(); console.log('RECORDING', going === 1)
-  if (process.argv[2] === 'text') { const t = Date.now(); await p.getByRole('button', { name: 'Закончить запись' }).click(); for (let i = 0; i < 12; i++) { await p.waitForTimeout(i < 4 ? 700 : 5000); console.log('SEES', await p.locator('[data-chat] button').evaluateAll((b) => b.map((x) => x.ariaLabel)).then(String), await p.locator('[role=status],[role=alert]').allInnerTexts()) }
+  if (process.argv[2] === 'text') { const t = Date.now(); await p.getByRole('button', { name: 'Закончить запись' }).click(); for (let i = 0; i < 9; i++) { await p.waitForTimeout(i < 4 ? 700 : 5000); console.log('SEES', await p.locator('[data-chat] button').evaluateAll((b) => b.map((x) => x.ariaLabel)).then(String), await p.locator('[role=status],[role=alert]').allInnerTexts()) }
  await p.waitForFunction(() => document.querySelector('[aria-label="Задача для Claude"]').value, null, { timeout: 60000 }); console.log('TEXT', await p.getByLabel('Задача для Claude').inputValue(), Date.now() - t, 'ms') }
 } catch (e) { console.log('ERR', e.message, (await p.locator('body').innerText()).slice(-400)) }
 process.exit()
