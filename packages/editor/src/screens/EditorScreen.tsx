@@ -67,8 +67,6 @@ function useKept<T>(name: string, initial: T) {
 
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say(text: string, bad?: boolean): void }
 
-const LATE = 400
-
 export function EditorScreen({ model, busy, start, list, keys, send, say }: Props) {
   const [path, setPath] = useState(start?.startsWith(SITE) && !start.startsWith("//") ? start : SITE)
   const [kept, setKept] = useKept<keyof typeof VIEWS>("view", "desktop")
@@ -95,23 +93,31 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const chatting = panels && !chat.hidden
   const crowded = docked || (chatting && chat.place === "left")
   useEffect(() => void list.room(crowded), [crowded])
-  // The list and a panel take turns: a panel sends the list away, and the list, when it is asked for, a panel.
-  const listed = useRef(list.shown)
-  const dockedAt = useRef(0)
+  /** The list and a panel take turns: a panel sends the list away, and the list, when it is asked for, a panel. */
+  const yieldToList = () => list.tight && setDock((d) => (d.open ? hide(d) : d))
+  const listAsked = useRef(yieldToList)
+  listAsked.current = yieldToList
   useEffect(() => {
-    if (docked) dockedAt.current = performance.now()
-  }, [docked])
-  useEffect(() => {
-    // The window tells of the list a little late: a panel opened meanwhile is the newer wish.
-    if (list.shown && !listed.current && list.tight && docked) performance.now() - dockedAt.current < LATE ? list.room(true) : setDock(hide)
-    listed.current = list.shown
-  }, [list.shown])
+    // Asked for in the app's menu.
+    const onList = () => void listAsked.current()
+    window.addEventListener("tasweer-list", onList)
+    return () => window.removeEventListener("tasweer-list", onList)
+  }, [])
+  const enterList = () => {
+    if (!list.shown) yieldToList()
+    list.enter()
+  }
+  const toggleList = () => {
+    // The window itself knows best whether the list is there: here the word of it comes a little late.
+    if (!list.shown) yieldToList()
+    list.toggle()
+  }
   useEffect(() => void list.bare(!panels), [panels])
   /** Which was used last. The list, when it is used, stands before all of them. */
   const [last, setLast] = useState<Area>("site")
   const area: Area = !panels ? "site" : list.active ? "list" : (last === "panel" && docked) || (last === "chat" && chatting) ? last : "site"
   const enter = (next: Area) => {
-    if (next === "list") return list.enter()
+    if (next === "list") return enterList()
     if (list.active) list.leave()
     setLast(next)
   }
@@ -353,16 +359,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return grow()
       case "list":
         // With only the site on screen, this asks for the list and not for the end of it.
-        if (panels) return list.toggle()
+        if (panels) return toggleList()
         setPanels(true)
-        return list.enter()
+        return enterList()
       case "panel":
         return togglePanel()
       case "bare":
         return setPanels((on) => !on)
       case "go-list":
         setPanels(true)
-        return list.enter()
+        return enterList()
       case "go-site":
         return enter("site")
       case "go-panel":
@@ -715,7 +721,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             <div className="app-no-drag flex min-w-0 items-center gap-1">
               {!list.shown && (
                 <Tooltip label="Проекты и наборы правок" command="list">
-                  <Button variant="ghost" size="icon-sm" aria-label="Показать список" onClick={list.toggle}>
+                  <Button variant="ghost" size="icon-sm" aria-label="Показать список" onClick={toggleList}>
                     <PanelLeft />
                   </Button>
                 </Tooltip>

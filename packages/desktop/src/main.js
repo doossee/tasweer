@@ -343,6 +343,10 @@ const calls = {
 /** What the menu needs of the open project. */
 const menuActions = {
   ...calls,
+  sidebar() {
+    if (!sidebarShown()) views.get(settings.active)?.webContents.executeJavaScript("window.dispatchEvent(new Event('tasweer-list'))").catch(() => {})
+    calls.sidebar()
+  },
   opened: () => projects.map.get(settings.active)?.status === 'running',
   newSession: () => (settings.active ? open(settings.active, { fresh: true }) : calls.pick()),
   reload: () => (views.get(settings.active)?.webContents ?? window.webContents).reload(),
