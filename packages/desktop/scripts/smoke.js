@@ -89,7 +89,7 @@ try {
   await editor.keyboard.press(`${mod}+KeyB`)
   await until('список скрыт клавишей', async () => (await window.locator('[data-sidebar]').count()) === 0)
   await editor.keyboard.press(`${mod}+KeyB`)
-  await until('список открыт клавишей', () => window.locator('[data-sidebar] [data-on]').count())
+  await until('список открыт клавишей', () => window.locator('[data-sidebar][data-on]').count())
   // The talk with Claude, in the window and with the keyboard in its field.
   await editor.getByRole('button', { name: 'Чат с Claude' }).click()
   await until('чат открывается готовым к письму', () => editor.locator('[data-chat] textarea').evaluate((e) => e === document.activeElement))
