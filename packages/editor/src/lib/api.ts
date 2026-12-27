@@ -120,6 +120,7 @@ export type EditInput =
   | { type: 'move'; id: string; place: Place; name: string }
   | { type: 'remove' | 'duplicate'; id: string; name: string; to?: string }
   | { type: 'locale'; space: string; path: string[]; locale: string; value: string }
+  | { type: 'literal'; file: string; index: number; was: string; value: string }
   | { type: 'wrap'; id: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
@@ -130,7 +131,7 @@ export type EditInput =
 /** Edits the server makes itself: a block that came from another file, and code written by Claude. */
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
-  | { type: 'patch'; name: string; created?: boolean }
+  | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
 
 export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string }
 
@@ -205,6 +206,9 @@ export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
 export const findPhrases = (query: { keys: string[]; texts: string[] }) => call<{ locales: string[]; phrases: Phrase[] }>('phrases', query)
+/** A string of the code: `name` is the property or attribute it belongs to. */
+export type Literal = { file: string; line: number; name: string | null; index: number }
+export const findLiterals = (text: string) => call<{ literals: Literal[] }>('literals', { text }).then((r) => r.literals)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })
 export const post = (name: string, body: object = {}) => call<Model>(name, body)

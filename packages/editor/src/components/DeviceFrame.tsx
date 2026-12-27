@@ -6,7 +6,9 @@ import { MessageSquare } from "lucide-react"
 
 import { Floating } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
-import { findPhrases, type EditInput, type Model } from "@/lib/api"
+import { Panel, PanelNote } from "@/components/ui/panel"
+import { RowButton } from "@/components/ui/row-button"
+import { findLiterals, findPhrases, type EditInput, type Literal, type Model } from "@/lib/api"
 import { canMove, chainOf, findDrop, isOpen, reachable, readTree, rectOf, sameTree, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -82,6 +84,8 @@ export function DeviceFrame(props: Props) {
   const [hover, setHover] = useState<TreeNode | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const [editing, setEditing] = useState(false)
+  /** The words under the pointer stand in several places of the code. */
+  const [choice, setChoice] = useState<{ found: Literal[]; rect: Rect; write(at: Literal): void } | null>(null)
   const [overflow, setOverflow] = useState(false)
   const [, redraw] = useState(0)
   const drag = useRef<{ node: TreeNode; x: number; y: number; active: boolean } | null>(null)
@@ -228,6 +232,7 @@ export function DeviceFrame(props: Props) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return
+    setChoice(null)
     const node = reachable(model, nodeAt(e), entered)
     props.onSelect(node?.id ?? null)
     copy.current = node ? Math.max(0, tree!.byId.get(node.id)!.indexOf(node)) : 0
@@ -273,8 +278,10 @@ export function DeviceFrame(props: Props) {
     const phrases = source && model.elements[source.id].phrases.length > 0
     if (node?.nodeType === 3 && phrases) return void editPhrase(node as Text, source)
     const component = model.elements[picked.id].component
-    if (component && model.components[component].kind !== 'single') props.onSelect(picked.id, { open: true })
-    else if (node?.nodeType === 3 && source) editPhrase(node as Text, source)
+    const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true }) : null
+    // Words under the pointer are what a double click is about. The component opens where there are none, or none to change.
+    if (node?.nodeType === 3 && over(node as Text, x, y)) return void editLiteral(node as Text, open ?? (() => source && editPhrase(node as Text, source)))
+    open?.()
   }
 
   /** Type right on the page. The DOM goes back to what React rendered before the draft arrives. */
@@ -288,6 +295,29 @@ export function DeviceFrame(props: Props) {
     const index = model.elements[owner.id].texts.find((t) => t.value === value)!.index
     typeOver(text, value, (next) => latest.current.onStage({ type: 'text', id: owner.id, index, value: next }))
     return true
+  }
+
+  /** The browser finds the nearest text, even when it is far from the pointer. */
+  const over = (text: Text, x: number, y: number) => {
+    const range = text.ownerDocument.createRange()
+    range.selectNodeContents(text)
+    return [...range.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+  }
+
+  /** Words that the code keeps apart from the markup, in a list of menu items for one. */
+  const editLiteral = async (text: Text, otherwise: () => void) => {
+    const value = (text.nodeValue ?? '').replace(/\s+/g, ' ').trim()
+    const found = await findLiterals(value).catch(() => [])
+    if (!text.isConnected) return
+    const write = (at: Literal) => {
+      setChoice(null)
+      typeOver(text, value, (next) => latest.current.onStage({ type: 'literal', file: at.file, index: at.index, was: value, value: next }))
+    }
+    if (!found.length) return otherwise()
+    if (found.length === 1) return write(found[0])
+    const range = text.ownerDocument.createRange()
+    range.selectNodeContents(text)
+    setChoice({ found, rect: range.getBoundingClientRect(), write })
   }
 
   /** The same for a phrase from the translation files: the language on screen changes. */
@@ -338,9 +368,13 @@ export function DeviceFrame(props: Props) {
     box.addEventListener('click', (e) => e.preventDefault())
   }
 
+  // The question goes away together with the selection it was about.
+  useEffect(() => setChoice(null), [selected, interactive, path])
+
   const wheel = useRef({ x: 0, y: 0, waiting: false })
   const onWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey) return
+    setChoice(null)
     const sum = wheel.current
     sum.x += e.deltaX / scale
     sum.y += e.deltaY / scale
@@ -378,7 +412,7 @@ export function DeviceFrame(props: Props) {
   })
 
   const copies = tree?.byId.get(selected ?? '') ?? []
-  const anchor = props.bar && !editing && !drop ? rectOf([copies[copy.current] ?? copies[0]].filter(Boolean)) : null
+  const anchor = props.bar && !editing && !drop && !choice ? rectOf([copies[copy.current] ?? copies[0]].filter(Boolean)) : null
   const near = anchor && { left: anchor.left * scale, right: anchor.right * scale, top: anchor.top * scale, bottom: anchor.bottom * scale }
 
   return (
@@ -434,6 +468,26 @@ export function DeviceFrame(props: Props) {
             </div>
           )}
         </div>
+        {choice && !interactive && (
+          <Floating rect={{ left: choice.rect.left * scale, right: choice.rect.right * scale, top: choice.rect.top * scale, bottom: choice.rect.bottom * scale }} height={height}>
+            <Panel data-choice="" className="w-80 gap-0.5 p-1.5 shadow-lg">
+              <PanelNote className="px-2 py-1.5">Этот текст есть в коде в нескольких местах. Какое изменить?</PanelNote>
+              <div className="max-h-60 overflow-y-auto">
+                {choice.found.map((at) => (
+                  <RowButton key={`${at.file}${at.index}`} size="lg" onClick={() => choice.write(at)}>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate text-foreground">{at.file.split('/').at(-1)}</span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        строка {at.line}
+                        {at.name && `, ${at.name}`}
+                      </span>
+                    </span>
+                  </RowButton>
+                ))}
+              </div>
+            </Panel>
+          </Floating>
+        )}
         {near && near.bottom > 0 && near.top < height && (
           <Floating rect={near} height={height}>
             {props.bar}

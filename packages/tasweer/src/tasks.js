@@ -16,6 +16,7 @@ export const DIRECTIONS = [
   'выразительнее: другой акцент и расстановка, чтобы главное было видно сразу',
   'смело: другая композиция того же содержимого, непохожая на нынешнюю',
 ]
+const SIGN_IN = 'Claude Code не вошёл в аккаунт. Откройте терминал, выполните claude и войдите, затем повторите задачу. В приложении Tasweer есть кнопка входа на экране проектов.'
 const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep']
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.tasweer'])
 const LIMIT = 1 << 20
@@ -188,7 +189,8 @@ export class Tasks {
       child.on('close', () => {
         if (signal.aborted) return resolve('')
         if (result && !result.is_error) return resolve(String(result.result ?? '').trim())
-        reject(new Error(String(result?.result || errors || 'Claude Code завершился без ответа.').trim()))
+        const reason = String(result?.result || errors || 'Claude Code завершился без ответа.').trim()
+        reject(new Error(/not logged in|n't signed in|authentication error|\/login\b|invalid api key|authentication_error|OAuth token/i.test(reason) ? SIGN_IN : reason))
       })
     })
   }

@@ -109,6 +109,23 @@ const holderOf = (model: Model, node: TreeNode) => {
   return parent ? (chainOf(node).find((p) => p.id === parent) ?? null) : node.parent
 }
 
+/** What stands around a node, of what can be selected at all: nearest first. */
+export function around(model: Model, node: TreeNode, entered: string | null): TreeNode[] {
+  const found: TreeNode[] = []
+  for (let n = reachable(model, node.parent, entered); n; n = reachable(model, n.parent, entered)) if (n.id !== node.id) found.push(n)
+  return found
+}
+
+/** One step through the page from the keyboard: into the block, out of it, or along its row. */
+export function step(model: Model, tree: Tree, node: TreeNode, entered: string | null, way: 'in' | 'out' | 'next' | 'previous'): TreeNode | null {
+  const parent = around(model, node, entered)[0] ?? null
+  if (way === 'out') return parent
+  const holder = way === 'in' ? node : parent
+  const row = tree.all.filter((n) => reachable(model, n, entered) === n && (around(model, n, entered)[0] ?? null) === holder && rectOf([n]))
+  if (way === 'in') return row[0] ?? null
+  return row[row.indexOf(node) + (way === 'next' ? 1 : -1)] ?? null
+}
+
 type Sibling = { id: string; unit: number; rect: Rect }
 
 /** What a list shows, in one rendered copy of its holder. */

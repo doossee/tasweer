@@ -1,0 +1,52 @@
+// Words on the page that the markup does not hold: `{ title: 'Orders' }` in a list, or
+// `<Header title="Orders" />`. Finds them in the code and puts other words in their place.
+import { children, parseSource } from './parse.js'
+
+/** Attributes and calls whose strings are never read by a visitor. */
+const TECHNICAL = new Set(['className', 'class', 'id', 'key', 'type', 'href', 'to', 'src', 'role', 'htmlFor', 'variant', 'size', 'rel', 'target', 'method', 'path'])
+const CLASSES = new Set(['cn', 'clsx', 'cx', 'cva', 'twMerge', 'require', 'import'])
+
+export const plainText = (text) => text.replace(/\s+/g, ' ').trim()
+const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
+
+/** Every string of the code that says exactly this, in order. */
+export function findLiterals(file, code, text) {
+  // Most files do not have the words at all, and parsing them all would take a second.
+  const longest = text.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0]
+  if (!longest || !code.includes(longest)) return []
+  let ast
+  try {
+    ast = parseSource(code, file)
+  } catch {
+    return [] // The page shows what is wrong with the file.
+  }
+  const found = []
+  const visit = (node, name, attribute) => {
+    if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
+    if (node.type === 'JSXAttribute') {
+      if (node.value && !TECHNICAL.has(nameOf(node.name))) visit(node.value, nameOf(node.name), node.value.type === 'StringLiteral')
+      return
+    }
+    if (node.type === 'ObjectProperty') {
+      if (node.computed) visit(node.key, null, false)
+      if (!TECHNICAL.has(nameOf(node.key))) visit(node.value, nameOf(node.key), false)
+      return
+    }
+    if (node.type === 'CallExpression' && CLASSES.has(nameOf(node.callee))) return
+    const value = node.type === 'StringLiteral' ? node.value : node.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null
+    if (value !== null && plainText(value) === text) found.push({ start: node.start, end: node.end, line: node.loc.start.line, name, attribute })
+    for (const child of children(node)) visit(child, node.type === 'ArrayExpression' ? name : nameOf(node.id) ?? name, false)
+  }
+  visit(ast.program, null, false)
+  return found
+}
+
+/** Written with the quotes that were there. */
+export function writeLiteral(code, { start, end, attribute }, value) {
+  const quote = code[start]
+  let text
+  if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
+  else if (quote === '`') text = `\`${value.replace(/[`\\]|\$(?=\{)/g, '\\$&')}\``
+  else text = quote + JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replaceAll(quote, `\\${quote}`) + quote
+  return code.slice(0, start) + text + code.slice(end)
+}

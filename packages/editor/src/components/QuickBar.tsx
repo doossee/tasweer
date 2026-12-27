@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
-import { Component, Replace, SlidersHorizontal, Sparkles } from "lucide-react"
+import { ChevronUp, Component, Replace, SlidersHorizontal, Sparkles } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ClassControl } from "@/components/ClassFields"
@@ -9,7 +9,8 @@ import type { Actions } from "@/components/Inspector"
 import { NewTask } from "@/components/TaskPanel"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ElementInfo, Model } from "@/lib/api"
@@ -75,10 +76,13 @@ type Props = {
   actions: Actions
   send: Send
   onFull(): void
+  /** Ids of the blocks around this one, nearest first. */
+  outside: string[]
+  onSelect(id: string): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, width, match, asking, full, actions, send, onFull }: Props) {
+export function QuickBar({ model, id, width, match, asking, full, actions, send, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const custom = model.custom.find((c) => c.id === id)
@@ -94,8 +98,26 @@ export function QuickBar({ model, id, width, match, asking, full, actions, send,
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
 
   return (
-    <Panel data-quick="" className="max-w-full flex-row items-center gap-0.5 rounded-full p-1 pl-3 shadow-lg">
-      <span className={cn("max-w-40 truncate pr-1.5 text-xs font-medium", instance && "text-component", custom && "text-custom")}>{nameOf(model, el)}</span>
+    <Panel data-quick="" className="max-w-full flex-row items-center gap-0.5 rounded-full p-1 shadow-lg">
+      <Popover>
+        <Tooltip label="Выбрать блок вокруг" keys="⇧Enter">
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="sm" disabled={!outside.length} className={cn("max-w-44 gap-1 px-2 disabled:opacity-100", instance && "text-component", custom && "text-custom")}>
+              <span className="truncate">{nameOf(model, el)}</span>
+              {outside.length > 0 && <ChevronUp className="text-muted-foreground" />}
+            </Button>
+          </PopoverTrigger>
+        </Tooltip>
+        <PopoverContent side="top" className="max-h-80 w-60 overflow-y-auto">
+          {outside.map((id) => (
+            <PopoverClose asChild key={id}>
+              <RowButton variant={isComponent(model, model.elements[id]) ? "component" : undefined} onClick={() => onSelect(id)}>
+                <span className="truncate">{labelOf(model, id)}</span>
+              </RowButton>
+            </PopoverClose>
+          ))}
+        </PopoverContent>
+      </Popover>
 
       {custom && target && (
         <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>

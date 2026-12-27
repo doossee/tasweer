@@ -61,9 +61,12 @@ export function describe(model: Model, e: Edit): string {
       return Object.entries(e.changes).map(([key, value]) => `${describeKey(key)}: ${value ?? "убрано"}`).join(", ")
     case "replace":
       return `Самописный элемент заменён на ${e.componentKey.split("#")[1]}`
+    case "literal":
+      return `Текст: ${quote(e.value)}`
     case "locale":
       return `Перевод ${e.locale}: ${quote(e.value)}`
     case "patch":
+      if (e.literal) return `Текст: ${quote(e.literal.value)}`
       return `Claude: ${quote(e.name)}`
     case "variant":
       return `Новый вариант ${e.name}`

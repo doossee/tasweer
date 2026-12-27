@@ -87,7 +87,8 @@ if (!onlyInit) {
   // Configs often count on being started from the project's own folder.
   process.chdir(root)
   const { createServer } = await vite.load()
-  const server = await createServer({ root, plugins: [tasweer()], server: { open: process.env.CI || process.send ? false : '/__tasweer/' } })
+  // The site often runs already on the port that its config insists on. The next free one does as well.
+  const server = await createServer({ root, plugins: [tasweer()], server: { strictPort: false, open: process.env.CI || process.send ? false : '/__tasweer/' } })
   await server.listen()
   server.printUrls()
   process.send?.({ url: server.resolvedUrls.local[0] })

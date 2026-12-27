@@ -20,7 +20,7 @@ type Props = {
   model: Model
   /** The component being edited: it cannot hold itself. */
   owner: string | null
-  /** Where the piece will go, in words. Null when nothing is selected. */
+  /** Where the piece will go, in words. Null when nothing is selected: then the place is asked for afterwards. */
   where: string | null
   open: boolean
   onOpenChange(open: boolean): void
@@ -38,29 +38,28 @@ export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }
         </Button>
       </PopoverTrigger>
       <PopoverContent className="max-h-96 w-64 overflow-y-auto">
-        <PanelNote className="px-2 py-1.5">{where ?? "Сначала выберите на сайте блок, рядом с которым вставить."}</PanelNote>
-        {where && (
-          <>
-            {components.map((c) => (
-              <PopoverClose asChild key={c.key}>
-                <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
-                  <Component />
-                  <span className="truncate">{c.name}</span>
-                </RowButton>
-              </PopoverClose>
-            ))}
-            <div className="my-1.5 h-px bg-border" />
-            {BLOCKS.map(([block, name, Icon]) => (
-              <PopoverClose asChild key={block}>
-                <RowButton onClick={() => onInsert({ block })}>
-                  <Icon />
-                  {name}
-                </RowButton>
-              </PopoverClose>
-            ))}
-          </>
-        )}
+        <PanelNote className="px-2 py-1.5">{where ?? "Выберите, что вставить, потом покажите место на сайте."}</PanelNote>
+        {components.map((c) => (
+          <PopoverClose asChild key={c.key}>
+            <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
+              <Component />
+              <span className="truncate">{c.name}</span>
+            </RowButton>
+          </PopoverClose>
+        ))}
+        <div className="my-1.5 h-px bg-border" />
+        {BLOCKS.map(([block, name, Icon]) => (
+          <PopoverClose asChild key={block}>
+            <RowButton onClick={() => onInsert({ block })}>
+              <Icon />
+              {name}
+            </RowButton>
+          </PopoverClose>
+        ))}
       </PopoverContent>
     </Popover>
   )
 }
+
+/** Names of the plain blocks. */
+export const PIECES = Object.fromEntries(BLOCKS.map(([block, name]) => [block, name])) as Record<NonNullable<Insert["block"]>, string>

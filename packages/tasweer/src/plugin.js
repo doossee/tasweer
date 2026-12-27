@@ -9,6 +9,7 @@ import { preview } from './draft.js'
 import { git } from './git.js'
 import { adoptProject } from './legacy.js'
 import { Project } from './project.js'
+import { needsReload } from './reload.js'
 import { forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
 import { EditError, unmarked } from './render.js'
@@ -199,17 +200,25 @@ export default function tasweer(given = {}) {
       const env = clientOf(server)
       const targets = files.map((f) => path.join(config.root, f))
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
+      const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
+      let whole = false
       for (const file of targets) {
         const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
         for (const mod of mods ?? []) {
           // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
           if (!mod.id) continue
+          if (/\.[jt]sx?$/.test(file) && needsReload(mod, read)) {
+            whole = true
+            env.moduleGraph.invalidateModule(mod)
+            continue
+          }
           // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
           if (project.exists(project.rel(file)) || project.created().includes(project.rel(file))) await env.reloadModule(mod)
           else env.moduleGraph.invalidateModule(mod)
         }
-        if (config.publicDir && file.startsWith(config.publicDir + path.sep)) server.ws.send({ type: 'full-reload' })
+        if (config.publicDir && file.startsWith(config.publicDir + path.sep)) whole = true
       }
+      if (whole) server.ws.send({ type: 'full-reload' })
     }
     const state = async () => {
       const model = await project.model()
@@ -319,6 +328,7 @@ export default function tasweer(given = {}) {
         return { projects: await others(config.root) }
       },
       phrases: ({ keys, texts }) => project.findPhrases({ keys, texts }),
+      literals: ({ text }) => ({ literals: project.findLiterals(text) }),
       /** Where the page takes data from: a server from the project's list, or null for the project's own setup. */
       async data({ url = null, writes = false, add, drop }) {
         if (add) {

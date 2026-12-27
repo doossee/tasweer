@@ -5,7 +5,7 @@ import type { Send } from "@/App"
 import { ComponentStage, type Look } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
 import { DeviceFrame, type Device } from "@/components/DeviceFrame"
-import { InsertMenu, type Piece } from "@/components/InsertMenu"
+import { InsertMenu, PIECES, type Piece } from "@/components/InsertMenu"
 import { ComponentInspector, ElementInspector, type Actions } from "@/components/Inspector"
 import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
 import { QuickBar } from "@/components/QuickBar"
@@ -21,9 +21,9 @@ import { Input } from "@/components/ui/input"
 import { CanvasNote, Panel } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { SITE, STAGE, type CommitTarget, type EditInput, type Model, type Place } from "@/lib/api"
+import { SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place } from "@/lib/api"
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
-import { canHold, canMove, isOpen, rectOf, shownBy, type Tree } from "@/lib/tree"
+import { around, canHold, canMove, isOpen, neighbours, rectOf, shownBy, step, type Tree } from "@/lib/tree"
 import { keepState, ORDER, type PageState } from "@/lib/states"
 import { cn } from "@/lib/utils"
 import { checkWidths, problemKey, type Problem } from "@/lib/widths"
@@ -143,7 +143,10 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
       setTab("check")
       setLeft(true)
     } else if (tab === "check") setTab("layers")
-    if (next === "view") leave()
+    if (next === "view") {
+      leave()
+      setCarried(null)
+    }
   }
   const pickTab = (next: Tab) => {
     setTab(next)
@@ -180,7 +183,17 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },
   }
+  /** A piece picked before its place: the next block that is pressed says where. */
+  const [carried, setCarried] = useState<Piece | null>(null)
+  const placeBy = (el: ElementInfo): Place | null => (canHold(el) ? { into: el.id } : el.list ? { after: el.id } : null)
   const select = (id: string | null, options?: { open?: boolean }) => {
+    if (id && carried) {
+      const place = placeBy(model.elements[id])
+      if (!place) return say("Рядом с этим блоком вставить нельзя, выберите другой")
+      setCarried(null)
+      setSelected(id)
+      return void actions.stage({ type: "insert", place, ...carried } as EditInput)
+    }
     if (!id || !options?.open) return setSelected(id)
     const el = model.elements[id]
     actions.open(el.component!, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))
@@ -197,8 +210,8 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
 
   /** New blocks go into a selected box, or right after any other selected block. */
   const target = current ? model.elements[current] : null
-  const place: Place | null = target && (canHold(target) ? { into: target.id } : target.list ? { after: target.id } : null)
-  const insert = (piece: Piece) => place && actions.stage({ type: "insert", place, ...piece } as EditInput)
+  const place = target && placeBy(target)
+  const insert = (piece: Piece) => (place ? actions.stage({ type: "insert", place, ...piece } as EditInput) : setCarried(piece))
 
   const finish = (text: string, bad = false) => {
     setSelected(null)
@@ -254,6 +267,25 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
     }
   }
 
+  /** Keys that walk over the page and change the order of its blocks. Returns whether the key was one of them. */
+  const onWalk = (e: KeyboardEvent) => {
+    // A focused button or list has its own use for these keys.
+    if (!target || staged || tool === "view" || (document.activeElement && document.activeElement !== document.body)) return false
+    const way = e.code === "Enter" ? (e.shiftKey ? "out" : "in") : e.code === "Tab" ? (e.shiftKey ? "previous" : "next") : null
+    if (way) {
+      const next = chosen && step(model, frame.tree, chosen, entered, way)
+      if (next) setSelected(next.id)
+      return true
+    }
+    const back = e.code === "ArrowUp" || e.code === "ArrowLeft"
+    if (!back && e.code !== "ArrowDown" && e.code !== "ArrowRight") return false
+    if (!canMove(target)) return true
+    const row = neighbours(model, target)
+    const other = back ? row.findLast((o) => o.unit < target.unit) : row.find((o) => o.unit > target.unit)
+    if (other && !busy) actions.stage({ type: "move", id: target.id, name: labelOf(model, target.id), place: back ? { before: other.id } : { after: other.id } })
+    return true
+  }
+
   /** While the site is in use the keyboard is its own, except for the few keys that lead back to the tools. */
   const onSiteKey = (e: KeyboardEvent) => {
     if (e.type === "keyup") return void (e.code === "KeyB" && onCompareKey(e))
@@ -290,10 +322,12 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
         }
         return
       }
+      if (onWalk(e)) return e.preventDefault()
       if (key === "KeyL") setLeft((on) => !on)
       if (key === "KeyB") onCompareKey(e)
       if (choice && /^Digit[0-3]$/.test(key)) tryVariant(Number(key.at(-1)))
       if (key === "KeyS" && !e.repeat && !staged) nextState()
+      if (key === "Escape" && carried) return setCarried(null)
       if (key === "Escape" && model.showOriginal) return compare(false)
       if (key === "Escape") selected ? setSelected(null) : setEntered(null)
       if ((key === "Delete" || key === "Backspace") && target) {
@@ -629,7 +663,7 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
                   scale={scale}
                   bar={
                     current && !pinned && !staged && !model.showOriginal && device.name === barOn && (
-                      <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} asking={full ? 0 : asking} full={full} actions={actions} send={send} onFull={() => (full ? closeFull() : (setFull(true), setPanels(true)))} />
+                      <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} asking={full ? 0 : asking} full={full} actions={actions} send={send} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => (full ? closeFull() : (setFull(true), setPanels(true)))} />
                     )
                   }
                   onSelect={(id, options) => {
@@ -660,9 +694,17 @@ export function EditorScreen({ model, busy, start, send, say, onHome }: Props) {
               </Button>
             </CanvasNote>
           )}
-          {choice && !model.showOriginal && !staged && <VariantNote model={model} group={choice} busy={busy} send={sendVariant} onCode={(t) => setOpened(t.id)} onClose={() => setChoosing(null)} />}
-          {pageState !== "usual" && !choice && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
-          {panels && hinting && !greeted && !choice && pageState === "usual" && !model.showOriginal && !staged && frame && (
+          {carried && !staged && (
+            <CanvasNote data-carried="">
+              <span>Нажмите на блок, рядом с которым вставить «{"componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»</span>
+              <Button size="sm" variant="secondary" onClick={() => setCarried(null)}>
+                Отмена
+              </Button>
+            </CanvasNote>
+          )}
+          {choice && !carried && !model.showOriginal && !staged && <VariantNote model={model} group={choice} busy={busy} send={sendVariant} onCode={(t) => setOpened(t.id)} onClose={() => setChoosing(null)} />}
+          {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
+          {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (
             <CanvasNote>
               <span>{tool === "view" ? "Это просмотр: сайт работает как обычно. Клавиша V включает правку." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
               <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>

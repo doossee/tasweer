@@ -9,6 +9,7 @@ import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { cut, startOf } from './layout.js'
+import { findLiterals, plainText, writeLiteral } from './literals.js'
 import { findPhrases, readLocales } from './locales.js'
 import { freeNames } from './names.js'
 import { parseModule, parseSource, readExports } from './parse.js'
@@ -342,6 +343,7 @@ export class Project {
    */
   async stage(input) {
     if (input.type === 'locale') return this.stagePhrase(input)
+    if (input.type === 'literal') return this.stageLiteral(input)
     const { mods } = this.scan()
     const place = input.place?.into ?? input.place?.before ?? input.place?.after
     const address = input.id ?? input.target ?? input.cva ?? place
@@ -464,6 +466,44 @@ const mod = address && mods.get(fileOf(address))
     }
     this.edits = next
     return { files: edits.map((e) => e.file), select: null }
+  }
+
+  /** What a file holds now, drafts included and marks left out. */
+  current(file) {
+    return this.drafted().find((d) => d.file === file)?.code ?? this.disk(file)
+  }
+
+  /** Where in the code the words are that a page shows. */
+  findLiterals(text) {
+    const wanted = plainText(text ?? '')
+    if (!wanted) return []
+    const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
+    const files = [...walk(this.src)].filter((f) => /\.[jt]sx?$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
+    return [...new Set([...files, ...this.created()])].flatMap((file) =>
+      findLiterals(file, drafted.get(file) ?? this.disk(file), wanted).map(({ line, name }, index) => ({ file, line, name, index })))
+  }
+
+  /** Other words in a string of the code. Changing the same string again goes on with the same edit. */
+  stageLiteral({ file, index, was, value }) {
+    const next = plainText(String(value ?? ''))
+    if (!next) throw new EditError('Текст не может быть пустым.')
+    const same = this.edits.findLast((e) => e.file === file)
+    const again = same?.literal && same.literal.index === index && same.literal.value === was ? same : null
+    const before = this.edits
+    try {
+      if (again) this.edits = this.edits.filter((e) => e !== again)
+      const start = again ? again.literal.was : was
+      if (start === next) return { files: [file], select: null }
+      const code = this.current(file)
+      const place = findLiterals(file, code, start)[index]
+      if (!place) throw new EditError('Этот текст в коде уже другой. Обновите страницу редактора.')
+      const done = this.stagePatches([{ file, before: code, after: writeLiteral(code, place, next) }], null, next)
+      this.edits.at(-1).literal = { index, was: start, value: next }
+      return done
+    } catch (error) {
+      this.edits = before
+      throw error
+    }
   }
 
   /** Every file of the drafts with its drafted contents. Edits that came from the tasks in `without` are left out. */
