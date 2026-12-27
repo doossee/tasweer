@@ -2,12 +2,13 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-function Panel({ className, ...props }: React.ComponentProps<"section">) {
-  return <section data-slot="panel" className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground", className)} {...props} />
+/** A docked panel is a part of the window: nothing sets it apart but its place. The others stand over the site. */
+function Panel({ docked, className, ...props }: React.ComponentProps<"section"> & { docked?: boolean }) {
+  return <section data-slot="panel" className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden", !docked && "rounded-xl border bg-card text-card-foreground", className)} {...props} />
 }
 
 function PanelSection({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="panel-section" className={cn("flex flex-col gap-2.5 border-b p-4 last:border-b-0", className)} {...props} />
+  return <div data-slot="panel-section" className={cn("flex flex-col gap-2.5 px-4 py-3", className)} {...props} />
 }
 
 function PanelTitle({ className, ...props }: React.ComponentProps<"h3">) {

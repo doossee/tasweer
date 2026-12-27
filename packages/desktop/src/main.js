@@ -1,6 +1,6 @@
 // The Tasweer window: the list of projects, and over it the editor of the open one.
 // Each project keeps its own dev server and its own view, so switching loses nothing.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, WebContentsView } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, systemPreferences, WebContentsView } from 'electron'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -58,7 +58,8 @@ let keys = readKeys()
 let claude = null
 let quitting = false
 
-const environment = loadEnvironment()
+const WHISPER = path.join(process.resourcesPath, 'whisper-cli')
+const environment = loadEnvironment().then((env) => ({ ...env, ...(fs.existsSync(WHISPER) && { TASWEER_WHISPER: WHISPER }) }))
 const projects = new Projects({ env: environment, changed: () => update() })
 if (!projects.map.has(settings.active)) settings.active = null
 
@@ -163,9 +164,15 @@ function createView(root) {
   const partition = session.fromPartition(`persist:${createHash('sha1').update(root).digest('hex').slice(0, 16)}`)
   // Self-signed certificates are normal for a local server, and only for it.
   partition.setCertificateVerifyProc(({ hostname }, done) => done(isLocal(hostname) ? 0 : -3))
-  partition.setPermissionRequestHandler((_, permission, done) => done(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission)))
+  partition.setPermissionRequestHandler((_, permission, done, details) => {
+    if (permission !== 'media') return done(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
+    // The microphone is for dictating to Claude. The site inside the editor does not get it, and nobody gets the camera.
+    const editor = details.isMainFrame && /\/__tasweer\/$/.test(new URL(details.requestingUrl).pathname) && details.mediaTypes?.join() === 'audio'
+    if (!editor || !MAC) return done(editor)
+    systemPreferences.askForMediaAccess('microphone').then(done, () => done(false))
+  })
   const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true } })
-  view.setBackgroundColor(settings.light ? '#ececee' : '#0a0b0d')
+  view.setBackgroundColor(settings.light ? '#f3f1ea' : '#201f1d')
   const { webContents } = view
   webContents.setUserAgent(webContents.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ \S*tasweer\S*\/\S+/i, '') + ` Tasweer/${app.getVersion()}`)
   webContents.setWindowOpenHandler(({ url }) => {
@@ -347,7 +354,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 600,
     title: 'Tasweer',
-    backgroundColor: settings.light ? '#ececee' : '#0a0b0d',
+    backgroundColor: settings.light ? '#f3f1ea' : '#201f1d',
     titleBarStyle: MAC ? 'hidden' : 'default',
     trafficLightPosition: { x: 16, y: 15 },
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true },

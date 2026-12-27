@@ -73,7 +73,10 @@ export function App() {
     const stop = watch(() => {
       clearTimeout(timer)
       timer = window.setTimeout(load, 120)
-    }, () => setToast({ text: "Интерфейс Tasweer изменился", reload: true }), ({ method, path }) => setToast({ text: `Остановлен запрос ${method} ${path}: данные открыты только для чтения` }))
+    }, () => setToast({ text: "Интерфейс Tasweer изменился", reload: true }), ({ method, path }) => setToast({ text: `Остановлен запрос ${method} ${path}: данные открыты только для чтения` }), ({ error, ...speech }) => {
+      setModel((m) => m && { ...m, speech })
+      if (error) say(error, true)
+    })
     return () => {
       clearTimeout(timer)
       stop()

@@ -43,19 +43,19 @@ function acting(classes: string, property: string, width: number) {
 }
 
 const CONTENT = "a, button, input, select, textarea, img, svg, video, canvas, [role=button], [role=tab]"
-const STEP = 14
+export const STEP = 14
 
 /** How much of what a page shows lies in a box of it: links, pictures and words, but not the empty room between them. */
-export function contentIn(doc: Document, { left, top, right, bottom }: Rect) {
+export function contentIn(doc: Document, { left, top, right, bottom }: Rect, step = STEP) {
   let found = 0
-  for (let y = top + 2; y < bottom; y += STEP) {
-    for (let x = left + 2; x < right; x += STEP) {
+  for (let y = top + 2; y < bottom; y += step) {
+    for (let x = left + 2; x < right; x += step) {
       if (doc.elementFromPoint(x, y)?.closest(CONTENT)) found++
       else {
         const caret = doc.caretRangeFromPoint(x, y)
         if (!caret?.startContainer.nodeValue?.trim()) continue
         const at = caret.getBoundingClientRect()
-        if (Math.abs(at.left - x) < STEP && at.top <= y && at.bottom >= y) found++
+        if (Math.abs(at.left - x) < step && at.top <= y && at.bottom >= y) found++
       }
     }
   }

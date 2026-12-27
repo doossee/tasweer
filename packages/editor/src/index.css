@@ -4,65 +4,65 @@
 
 @custom-variant light (&:is(.light *));
 
-/* Dark graphite is the default: the site being edited should be the brightest thing on screen. */
+/* Warm greys, quieter than any site. The site being edited should be the brightest thing on screen. */
 :root {
   color-scheme: dark;
-  --background: #0a0b0d;
-  --foreground: #f2f2f4;
-  --card: #131416;
-  --card-foreground: #f2f2f4;
-  --popover: #1b1c1f;
-  --popover-foreground: #f2f2f4;
-  --primary: #f2f2f4;
-  --primary-foreground: #0a0b0d;
-  --secondary: #26272c;
-  --secondary-foreground: #f2f2f4;
-  --muted: #1b1c1f;
-  --muted-foreground: #92949c;
-  --subtle: #b9bbc2;
-  --accent: #222328;
-  --accent-foreground: #f2f2f4;
-  --input: #0c0d0f;
-  --border: rgb(255 255 255 / 0.08);
+  --background: #201f1d;
+  --foreground: #f5f4ee;
+  --card: #2a2927;
+  --card-foreground: #f5f4ee;
+  --popover: #33322f;
+  --popover-foreground: #f5f4ee;
+  --primary: #f5f4ee;
+  --primary-foreground: #1a1917;
+  --secondary: #403f3b;
+  --secondary-foreground: #f5f4ee;
+  --muted: #2f2e2b;
+  --muted-foreground: #a6a49a;
+  --subtle: #cbc9be;
+  --accent: #363531;
+  --accent-foreground: #f5f4ee;
+  --input: #1a1917;
+  --border: rgb(232 228 214 / 0.1);
   --ring: #8a74ee;
-  --destructive: #ea8b99;
-  --success: #74c4a0;
-  --component: #ab9cf6;
-  --component-muted: #241f3d;
-  --custom: #e6ad62;
-  --custom-muted: #2f2414;
-  --added: #14291f;
-  --removed: #321a1f;
+  --destructive: #ee8f8b;
+  --success: #83c17d;
+  --component: #b3a5f8;
+  --component-muted: #332d4d;
+  --custom: #e3ae63;
+  --custom-muted: #3b2f1a;
+  --added: #223322;
+  --removed: #42262a;
 }
 
 .light {
   color-scheme: light;
-  --background: #ececee;
-  --foreground: #17181b;
-  --card: #ffffff;
-  --card-foreground: #17181b;
+  --background: #f3f1ea;
+  --foreground: #1b1a18;
+  --card: #fdfcf9;
+  --card-foreground: #1b1a18;
   --popover: #ffffff;
-  --popover-foreground: #17181b;
-  --primary: #17181b;
-  --primary-foreground: #ffffff;
-  --secondary: #e6e6e9;
-  --secondary-foreground: #17181b;
-  --muted: #f3f3f5;
-  --muted-foreground: #63656d;
-  --subtle: #45474e;
-  --accent: #efeff1;
-  --accent-foreground: #17181b;
-  --input: #f5f5f6;
-  --border: rgb(0 0 0 / 0.1);
+  --popover-foreground: #1b1a18;
+  --primary: #1b1a18;
+  --primary-foreground: #fdfcf9;
+  --secondary: #e4e1d7;
+  --secondary-foreground: #1b1a18;
+  --muted: #f7f5ef;
+  --muted-foreground: #68665e;
+  --subtle: #46453f;
+  --accent: #ebe8de;
+  --accent-foreground: #1b1a18;
+  --input: #f5f3ec;
+  --border: rgb(40 37 28 / 0.13);
   --ring: #6d4fe0;
-  --destructive: #b3364a;
-  --success: #1c7550;
-  --component: #6344d6;
-  --component-muted: #efeafe;
-  --custom: #96560d;
-  --custom-muted: #fdf1dd;
-  --added: #ddf4e7;
-  --removed: #fbe3e6;
+  --destructive: #a3322f;
+  --success: #33691f;
+  --component: #5f41cf;
+  --component-muted: #ece6fc;
+  --custom: #87500c;
+  --custom-muted: #faeed8;
+  --added: #e2f0d8;
+  --removed: #f9e2df;
 }
 
 @theme inline {
@@ -135,10 +135,6 @@
   }
   button {
     cursor: pointer;
-  }
-  /* The area of the window that was used last. */
-  [data-on] {
-    outline: 1px solid color-mix(in srgb, var(--foreground) 32%, transparent);
   }
   svg.lucide {
     stroke-width: 1.6;

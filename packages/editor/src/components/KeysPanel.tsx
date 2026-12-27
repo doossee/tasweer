@@ -9,7 +9,7 @@ import { COMMANDS, FIXED, GROUPS, keysWith, nameKeys, pressOf, refusal, type Com
 type Asked = { id: CommandId; press: string; note: string; from?: CommandId }
 
 /** All shortcuts in one place. Press one to give the command other keys. */
-export function KeysPanel({ own, send }: { own: OwnKeys; send: Send }) {
+export function KeysPanel({ own, voice, send }: { own: OwnKeys; /** Speech can be recognised here. */ voice: boolean; send: Send }) {
   const keys = keysWith(own)
   const [waiting, setWaiting] = useState<CommandId | null>(null)
   /** Keys that are taken: the person decides who gets them. */
@@ -53,7 +53,7 @@ export function KeysPanel({ own, send }: { own: OwnKeys; send: Send }) {
       {GROUPS.map((group) => (
         <section key={group}>
           <h3 className="px-1 pb-1 text-xs font-medium text-muted-foreground">{group}</h3>
-          {COMMANDS.filter((c) => c.group === group).map(({ id, label, key }) => (
+          {COMMANDS.filter((c) => c.group === group && (voice || c.id !== "voice")).map(({ id, label, key }) => (
             <div key={id} data-command={id}>
               <div className="group flex h-8 items-center gap-1 pl-1">
                 <span className="min-w-0 flex-1 truncate" title={label}>

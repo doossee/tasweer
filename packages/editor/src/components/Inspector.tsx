@@ -249,7 +249,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   return (
     <>
       <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
-      <PanelSection className="bg-component-muted">
+      <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
         <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
       </PanelSection>
       {Object.entries(cva?.groups ?? {}).map(([group, values]) => {

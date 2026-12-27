@@ -135,6 +135,9 @@ type ServerEdit =
 
 export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string }
 
+/** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
+export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
+
 export type Model = {
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
@@ -143,6 +146,7 @@ export type Model = {
   data: { url: string | null; writes: boolean; sources: DataSource[] }
   /** Shortcuts the person has changed. */
   keys: Record<string, string>
+  speech: Speech | null
   project: ProjectInfo
   session: string | null
   sessions: Session[]
@@ -217,12 +221,15 @@ export type Literal = { file: string; line: number; name: string | null; index: 
 export const findLiterals = (text: string) => call<{ literals: Literal[] }>('literals', { text }).then((r) => r.literals)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })
+export const getSpeech = () => call<{ speech: Speech }>('speech-get', {})
+export const speechToText = (audio: string, words: string[]) => call<{ text: string }>('speech-text', { audio, words })
 export const post = (name: string, body: object = {}) => call<Model>(name, body)
-export const watch = (onChange: () => void, onInterface: () => void, onBlocked: (request: { method: string; path: string }) => void) => {
+export const watch = (onChange: () => void, onInterface: () => void, onBlocked: (request: { method: string; path: string }) => void, onSpeech: (speech: Speech) => void) => {
   const events = new EventSource(`${API}events`)
   events.onmessage = onChange
   events.addEventListener('interface', onInterface)
   events.addEventListener('blocked', (e) => onBlocked(JSON.parse(e.data)))
+  events.addEventListener('speech', (e) => onSpeech(JSON.parse(e.data)))
   return () => events.close()
 }
 

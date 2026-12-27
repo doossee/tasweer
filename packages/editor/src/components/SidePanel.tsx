@@ -50,7 +50,7 @@ export function SidePanel({ dock, on, onGrow, tabs, onChange, onOpen, children }
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={drag}
       />
-      <Panel className="flex-1" data-on={on || undefined} data-pane={both ? "layers" : dock.active}>
+      <Panel docked className="flex-1" data-on={on || undefined} data-pane={both ? "layers" : dock.active}>
         <header className="flex h-10 shrink-0 items-center gap-1 px-2">
           {both ? (
             <span className={TITLE}>{tabs.layers.label}</span>
@@ -90,7 +90,7 @@ export function SidePanel({ dock, on, onGrow, tabs, onChange, onOpen, children }
         {children(both ? "layers" : dock.active)}
       </Panel>
       {both && (
-        <Panel className="flex-1" data-on={on || undefined} data-pane="props">
+        <Panel docked className="flex-1" data-on={on || undefined} data-pane="props">
           <header className="flex h-10 shrink-0 items-center px-2">
             <span className={TITLE}>{tabs.props.label}</span>
           </header>

@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 
 const Popover = Primitive.Root
 const PopoverTrigger = Primitive.Trigger
+const PopoverAnchor = Primitive.Anchor
 const PopoverClose = Primitive.Close
 
 function PopoverContent({ className, align = "start", sideOffset = 6, ...props }: React.ComponentProps<typeof Primitive.Content>) {
@@ -21,4 +22,4 @@ function PopoverContent({ className, align = "start", sideOffset = 6, ...props }
   )
 }
 
-export { Popover, PopoverTrigger, PopoverContent, PopoverClose }
+export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent, PopoverClose }

@@ -103,8 +103,7 @@ function ProjectGroup({ project, active, onOpen, onMenu, menu }: { project: Side
 /** The only column on the left: projects, and in each of them its sets of edits. */
 export function Sidebar({ projects, active, lights, on, onHide, add, children, ...rest }: Props) {
   return (
-    <aside data-sidebar="" className="relative flex w-60 shrink-0 flex-col select-none">
-      <span data-on={on || undefined} className="pointer-events-none absolute inset-1 rounded-xl" />
+    <aside data-sidebar="" data-on={on || undefined} className="relative flex w-60 shrink-0 flex-col select-none">
       <div className={cn("app-drag flex h-11 shrink-0 items-center justify-end gap-0.5 px-2", lights && "pl-20")}>
         <Tooltip label="Скрыть список" command="list">
           <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Скрыть список" onClick={onHide}>

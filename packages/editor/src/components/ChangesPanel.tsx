@@ -73,9 +73,9 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
         </div>
       </div>
       {diff && diff.dirty.length > 0 && (
-        <p className="shrink-0 border-t bg-custom-muted px-3 py-2 text-xs text-custom">В этих файлах есть ваши незакоммиченные правки, они тоже попадут в коммит: {diff.dirty.join(", ")}</p>
+        <p className="mx-2.5 shrink-0 rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">В этих файлах есть ваши незакоммиченные правки, они тоже попадут в коммит: {diff.dirty.join(", ")}</p>
       )}
-      <footer className="flex shrink-0 flex-col gap-2 border-t p-2.5">
+      <footer className="flex shrink-0 flex-col gap-2 p-2.5">
         {model.git.repo ? (
           <form
             className="flex flex-col gap-2"
