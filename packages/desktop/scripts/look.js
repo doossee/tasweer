@@ -23,6 +23,8 @@ const window = await app.firstWindow()
 const shot = async (name) => {
   await wait(800)
   run('screencapture', '-x', path.join(shots, `${name}.png`))
+  run('sips', '-Z', '1100', '-s', 'format', 'jpeg', '-s', 'formatOptions', '45', path.join(shots, `${name}.png`), '--out', path.join(shots, `${name}.jpg`))
+  console.log(`PIC ${name} ${fs.readFileSync(path.join(shots, `${name}.jpg`)).toString('base64')}`)
 }
 const bounds = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds())
 const dragAt = async (name, dx, dy) => {
