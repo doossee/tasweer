@@ -58,8 +58,10 @@ export function Search({ start, middle, look, lookFurther, onClose }: Props) {
   const items = groups.flatMap((g) => g.items)
   const [picked, setPicked] = useState<string | null>(null)
   useEffect(() => setPicked(null), [typed])
-  const on = items.find((i) => i.id === picked) ?? items[0]
+  // Before anything is typed it stands on what is open, so that Enter does not lead away from there.
+  const on = items.find((i) => i.id === picked) ?? (typed ? undefined : items.find((i) => i.on)) ?? items[0]
   const box = useRef<HTMLDivElement>(null)
+  useEffect(() => void box.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }), [])
   const move = (by: number) => {
     const next = items[(items.indexOf(on) + by + items.length) % items.length]
     if (!next) return

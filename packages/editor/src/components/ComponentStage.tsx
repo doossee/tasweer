@@ -1,6 +1,7 @@
-import { useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { STAGE, type ComponentInfo } from "@/lib/api"
+import { PRESS } from "@/lib/keys"
 import type { Cell } from "@/lib/match"
 import { propName, valueName } from "@/lib/names"
 import { useStage, type Section } from "@/lib/stage"
@@ -30,9 +31,22 @@ function sections(c: ComponentInfo, look: Look): Section[] {
   return [{ title: "Состояния", cells: states }, ...groups.map(([group, values]) => ({ title: propName(group), cells: Object.keys(values).map((v) => cell(group, { ...look, [group]: v }, v, valueName(v))) }))]
 }
 
+/** It gets its look a little after its props. */
+const SETTLED = 400
+/** Whether every sample has nothing but its caption: a window that is closed, say. */
+const isBlank = (doc: Document | null | undefined) => {
+  const cells = [...(doc?.querySelectorAll("[data-cell]") ?? [])]
+  return cells.length > 0 && cells.every((cell) => cell.children.length < 2)
+}
+
 export function ComponentStage({ component, look, onPick }: { component: ComponentInfo; look: Look; onPick(look: Look): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
   const ready = useStage(iframe, sections(component, look))
+  const [blank, setBlank] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setBlank(ready && isBlank(iframe.current?.contentDocument)), SETTLED)
+    return () => clearTimeout(timer)
+  }, [ready, component, look])
 
   const pick = (e: React.MouseEvent) => {
     const box = iframe.current!.getBoundingClientRect()
@@ -45,6 +59,11 @@ export function ComponentStage({ component, look, onPick }: { component: Compone
       <iframe ref={iframe} src={STAGE} data-stage="" title={`Компонент ${component.name}`} className="size-full border-0" />
       <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} onWheel={(e) => iframe.current?.contentDocument?.querySelector("[data-scroll]")?.scrollBy(e.deltaX, e.deltaY)} />
       {!ready && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Готовлю компонент…</p>}
+      {blank && (
+        <p className="absolute inset-0 grid place-items-center bg-card p-8 text-center text-sm text-pretty text-muted-foreground">
+          <span className="max-w-sm">{component.name} открывается поверх страницы, отдельно от неё его не видно. Откройте его на сайте: {PRESS} по кнопке, которая его показывает.</span>
+        </p>
+      )}
     </div>
   )
 }

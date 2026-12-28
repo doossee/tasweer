@@ -643,11 +643,11 @@ export default function tasweer(given = {}, chosen = false) {
     /** All of it or nothing. */
     const together = (run, title, page) =>
       change(async () => {
-        const before = project.edits
+        const { edits, sources } = project
         try {
           return await run()
         } catch (error) {
-          project.edits = before
+          Object.assign(project, { edits, sources })
           throw error
         }
       }, title, page)
