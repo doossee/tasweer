@@ -39,8 +39,16 @@ const saveSettings = () => {
   fs.writeFileSync(settingsFile, JSON.stringify(settings))
 }
 
+/** The list leaves the screen in so many milliseconds: DURATION in packages/editor/src/lib/slide.ts, and a little more. */
+const SLIDE = 300
+
 /** @type {BrowserWindow} */
 let window
+/** The list of projects, a page over the editors. They keep the place under it free, so both move together. @type {WebContentsView} */
+let list
+/** The list is on its way out until this time. */
+let leaving = 0
+let listSeen = false
 /** Editors by project folder. */
 const views = new Map()
 /** A folder with several projects in it, waiting for a choice. */
@@ -81,7 +89,10 @@ const updater = MAC && app.isPackaged
 // With no project on screen the list is all there is to press.
 const sidebarShown = () => (settings.sidebar && !aside && !bare) || !settings.active || Boolean(choice)
 
-const state = () => ({ mac: MAC, update: updater?.offer ?? null, version: app.getVersion(), sidebar: sidebarShown(), list: inList, keys, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
+/** The Mac's own buttons stand in the corner of the window, but not in full screen. */
+const lights = () => MAC && !window.isFullScreen()
+
+const state = () => ({ lights: lights(), update: updater?.offer ?? null, version: app.getVersion(), sidebar: sidebarShown(), list: inList, keys, light: settings.light, active: settings.active, projects: projects.list(), choice, notice, claude })
 
 let updating = null
 function update() {
@@ -91,15 +102,22 @@ function update() {
     if (!window || window.isDestroyed()) return
     for (const [root, view] of views) if (projects.map.get(root)?.status !== 'running') closeView(root, view)
     layout()
-    window.webContents.send('state', state())
+    for (const { webContents } of [window, list]) webContents.send('state', state())
   })
 }
 
 function layout() {
   const [width, height] = window.getContentSize()
-  const x = sidebarShown() ? SIDEBAR : 0
+  const shown = sidebarShown()
+  if (listSeen && !shown) {
+    leaving = Date.now() + SLIDE
+    setTimeout(() => !window.isDestroyed() && layout(), SLIDE)
+  }
+  listSeen = shown
+  list.setBounds({ x: 0, y: 0, width: SIDEBAR, height })
+  list.setVisible(shown || Date.now() < leaving)
   for (const [root, view] of views) {
-    view.setBounds({ x, y: 0, width: Math.max(0, width - x), height })
+    view.setBounds({ x: 0, y: 0, width, height })
     view.setVisible(root === settings.active && !choice)
     tellFrame(view)
   }
@@ -107,7 +125,7 @@ function layout() {
 
 /** What the editor's top line has to know: it is the title bar of the window. */
 function tellFrame({ webContents }) {
-  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: MAC && !window.isFullScreen(), list: inList, tight: window.getContentSize()[0] < TIGHT })
+  const frame = JSON.stringify({ sidebar: sidebarShown(), lights: lights(), list: inList, tight: window.getContentSize()[0] < TIGHT })
   if (webContents.isLoading() || webContents.tasweerFrame === frame) return
   webContents.tasweerFrame = frame
   webContents.executeJavaScript(`window.tasweerFrame = ${frame}; window.dispatchEvent(new Event('tasweer-frame'))`).catch(() => {})
@@ -142,7 +160,9 @@ function enterList() {
   settings.sidebar = true
   saveSettings()
   inList = true
-  window.webContents.focus()
+  // Out of sight it would not take the keyboard.
+  layout()
+  list.webContents.focus()
   update()
 }
 
@@ -202,7 +222,8 @@ function createView(root) {
     tellFrame(view)
   })
   views.set(root, view)
-  window.contentView.addChildView(view)
+  // Under the list.
+  window.contentView.addChildView(view, 0)
   return view
 }
 
@@ -361,6 +382,7 @@ const menuActions = {
 }
 
 function createWindow() {
+  const webPreferences = { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true }
   window = new BrowserWindow({
     ...settings.bounds,
     minWidth: 960,
@@ -369,21 +391,29 @@ function createWindow() {
     backgroundColor: settings.light ? '#f3f1ea' : '#201f1d',
     titleBarStyle: MAC ? 'hidden' : 'default',
     trafficLightPosition: { x: 16, y: 15 },
-    webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true },
+    webPreferences,
   })
-  const page = new URL(PAGE)
-  if (settings.light) page.searchParams.set('theme', 'light')
-  window.loadURL(page.href)
-  window.webContents.on('focus', () => {
-    inList = true
-    update()
-  })
+  list = new WebContentsView({ webPreferences })
+  // Where the list has already gone, the editor shows through.
+  list.setBackgroundColor('#00000000')
+  window.contentView.addChildView(list)
+  for (const [part, { webContents }] of [['window', window], ['list', list]]) {
+    const page = new URL(PAGE)
+    page.searchParams.set('part', part)
+    if (settings.light) page.searchParams.set('theme', 'light')
+    webContents.loadURL(page.href)
+    webContents.on('focus', () => {
+      inList = true
+      update()
+    })
+    // The window's own pages never leave: a folder dropped beside the target would replace them.
+    webContents.on('will-navigate', (event) => event.preventDefault())
+    webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  }
   window.webContents.once('did-finish-load', () => updater?.started())
-  // The window's own page never leaves: a folder dropped beside the target would replace it.
-  window.webContents.on('will-navigate', (event) => event.preventDefault())
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  layout()
   window.on('resize', layout)
-  for (const name of ['enter-full-screen', 'leave-full-screen']) window.on(name, layout)
+  for (const name of ['enter-full-screen', 'leave-full-screen']) window.on(name, update)
   window.on('focus', () => {
     projects.refresh()
     // Asking starts Claude Code, so it stops once the answer is yes.
@@ -412,7 +442,7 @@ function refresh() {
 
 const only = (handler) => (event, ...args) => {
   // Pages of the sites never get here: they have no preload. This is a second lock.
-  if (event.sender !== window.webContents) throw new Error('Forbidden')
+  if (event.sender !== window.webContents && event.sender !== list.webContents) throw new Error('Forbidden')
   return handler(...args)
 }
 ipcMain.handle('state', only(state))

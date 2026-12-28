@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft, ArrowUp, Check, ChevronDown, CircleAlert, Code, Ellipsis, Layers2, LoaderCircle, Maximize2, MessageSquare, Minimize2, Plus, RotateCw, Square, SquareDashedMousePointer, Trash2, X } from "lucide-react"
+import { ArrowLeft, ArrowUp, Check, ChevronDown, CircleAlert, Code, Ellipsis, ImagePlus, Layers2, LoaderCircle, Maximize2, MessageSquare, Minimize2, Plus, RotateCw, Square, SquareDashedMousePointer, Trash2, X } from "lucide-react"
 
 import type { Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
@@ -12,9 +12,10 @@ import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { Model, Task } from "@/lib/api"
+import { pictureUrl, type Model, type Task } from "@/lib/api"
 import { useKeyName } from "@/lib/keys"
 import { MIN_HEIGHT, MIN_WIDTH, PLACES, type Chat } from "@/lib/chat"
+import { bytesOf, type Pictures } from "@/lib/pictures"
 import { cn } from "@/lib/utils"
 import { places } from "@/lib/words"
 
@@ -42,6 +43,8 @@ type ComposerProps = {
   focus?: number
   /** Nothing where speech cannot be recognised. */
   voice?: VoiceProps | null
+  /** Shown to Claude together with the words. */
+  pictures: Pictures
   /** Claude is at work: the round button stops it. */
   onStop?(): void
   onSubmit(text: string): Promise<boolean>
@@ -52,7 +55,7 @@ type ComposerProps = {
 }
 
 /** The field where Claude is told what to do. Enter sends, Shift+Enter starts a new line. */
-function Composer({ label, placeholder, about, focus, voice, onStop, onSubmit, onVariants, row, className }: ComposerProps) {
+function Composer({ label, placeholder, about, focus, voice, pictures, onStop, onSubmit, onVariants, row, className }: ComposerProps) {
   const [text, setText] = useState("")
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -63,57 +66,94 @@ function Composer({ label, placeholder, about, focus, voice, onStop, onSubmit, o
     setText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said))
     field.current?.focus()
   }
-  const submit = async () => {
-    if (text.trim() && (await onSubmit(text.trim()))) setText("")
+  const picker = useRef<HTMLInputElement>(null)
+  const { list, dragged } = pictures
+  const ready = Boolean(text.trim() || list.length)
+  const send = async (how: (text: string) => Promise<boolean>) => {
+    if (!(await how(text.trim()))) return
+    setText("")
+    pictures.clear()
   }
+  const submit = () => void (ready && send(onSubmit))
   return (
     <form
-      className={cn("flex rounded-xl border bg-input focus-within:border-ring", row ? "items-end" : "flex-col", className)}
+      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className, dragged && "ring-2 ring-ring")}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
       }}
     >
-      <Textarea
-        ref={field}
-        value={text}
-        aria-label={label}
-        placeholder={placeholder}
-        className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault()
-            submit()
-          }
-          // From an empty field the keyboard goes back to the page.
-          if (e.key === "Escape" && !e.shiftKey && !text) e.currentTarget.blur()
-        }}
-      />
-      <div className={cn("flex items-center gap-1 p-1.5", row && "max-w-3/5 shrink-0")}>
-        {about && (
-          <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground" title={about}>
-            <SquareDashedMousePointer className="size-3.5 shrink-0" />
-            <span className="truncate">{about}</span>
-          </span>
-        )}
-        {!row && <span className="flex-1" />}
-        {onVariants && (
-          <Button variant="ghost" size="sm" aria-label="Три варианта" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={async () => (await onVariants(text.trim())) && setText("")}>
-            <Layers2 />
-            <span className="@max-[640px]:hidden">Три варианта</span>
-          </Button>
-        )}
-        {voice && <VoiceButton {...voice} onText={onSpoken} />}
-        {onStop ? (
-          <Button size="icon-sm" aria-label="Остановить" title="Остановить" onClick={onStop}>
-            <Square />
-          </Button>
-        ) : (
-          <Button type="submit" size="icon-sm" aria-label="Поручить" title="Поручить (Enter)" disabled={!text.trim()}>
-            <ArrowUp />
-          </Button>
-        )}
+      {list.length > 0 && (
+        <ul aria-label="Картинки для Claude" className="flex flex-wrap gap-2 px-3 pt-2.5">
+          {list.map((p) => (
+            <li key={p.id} className="relative">
+              <img src={p.url} alt={p.name} title={p.name} className="h-14 max-w-32 rounded-lg border object-cover" />
+              <Button variant="secondary" size="icon-xs" className="absolute -top-1.5 -right-1.5 rounded-full" aria-label={`Убрать ${p.name}`} title="Убрать" onClick={() => pictures.remove(p.id)}>
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={cn("flex min-w-0", row ? "items-end" : "flex-col")}>
+        <Textarea
+          ref={field}
+          value={text}
+          aria-label={label}
+          placeholder={dragged ? "Отпустите картинку, и Claude её увидит" : placeholder}
+          className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              submit()
+            }
+            // From an empty field the keyboard goes back to the page.
+            if (e.key === "Escape" && !e.shiftKey && !text) e.currentTarget.blur()
+          }}
+        />
+        <div className={cn("flex items-center gap-1 p-1.5", row && "max-w-3/5 shrink-0")}>
+          {about && (
+            <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground" title={about}>
+              <SquareDashedMousePointer className="size-3.5 shrink-0" />
+              <span className="truncate">{about}</span>
+            </span>
+          )}
+          {!row && <span className="flex-1" />}
+          {onVariants && (
+            <Button variant="ghost" size="sm" aria-label="Три варианта" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={() => send(onVariants)}>
+              <Layers2 />
+              <span className="@max-[640px]:hidden">Три варианта</span>
+            </Button>
+          )}
+          <input
+            ref={picker}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              pictures.add([...e.target.files!])
+              // The same file can be picked again.
+              e.target.value = ""
+            }}
+          />
+          <Tooltip label="Показать картинку. Её можно и вставить, и перетащить">
+            <Button variant="ghost" size="icon-sm" aria-label="Приложить картинку" onClick={() => picker.current?.click()}>
+              <ImagePlus />
+            </Button>
+          </Tooltip>
+          {voice && <VoiceButton {...voice} onText={onSpoken} />}
+          {onStop ? (
+            <Button size="icon-sm" aria-label="Остановить" title="Остановить" onClick={onStop}>
+              <Square />
+            </Button>
+          ) : (
+            <Button type="submit" size="icon-sm" aria-label="Поручить" title="Поручить (Enter)" disabled={!ready}>
+              <ArrowUp />
+            </Button>
+          )}
+        </div>
       </div>
     </form>
   )
@@ -122,10 +162,10 @@ function Composer({ label, placeholder, about, focus, voice, onStop, onSubmit, o
 type Subject = { id: string; name: string; usages: number }
 
 /** A request about an element of the page that Claude Code turns into code. */
-function NewTask({ subject, focus, voice, send, onSent, row, className }: { subject: Subject; focus: number; voice: VoiceProps | null; send: Send; onSent?(model: Model): void; row?: boolean; className?: string }) {
+function NewTask({ subject, focus, voice, pictures, send, onSent, row, className }: { subject: Subject; focus: number; voice: VoiceProps | null; pictures: Pictures; send: Send; onSent?(model: Model): void; row?: boolean; className?: string }) {
   const { id, name, usages } = subject
   const ask = async (text: string, variants: boolean) => {
-    const next = await send("task-new", { id, text, label: name, variants })
+    const next = await send("task-new", { id, text, label: name, variants, pictures: bytesOf(pictures.list) })
     if (next) onSent?.(next)
     return Boolean(next)
   }
@@ -138,6 +178,7 @@ function NewTask({ subject, focus, voice, send, onSent, row, className }: { subj
       about={name + (usages > 1 ? ` · в ${places(usages)}` : "")}
       focus={focus}
       voice={voice}
+      pictures={pictures}
       onSubmit={(text) => ask(text, false)}
       onVariants={(text) => ask(text, true)}
     />
@@ -161,7 +202,18 @@ function TaskLine({ task: t, model, on, onOpen }: { task: Task; model: Model; on
   )
 }
 
-const Said = ({ children }: { children: ReactNode }) => <p className="ml-8 self-end rounded-xl bg-secondary px-3 py-2 wrap-break-word whitespace-pre-wrap">{children}</p>
+const Said = ({ pictures = [], children }: { pictures?: string[]; children: ReactNode }) => (
+  <div className="ml-8 flex flex-col items-end gap-1.5 self-end">
+    {pictures.length > 0 && (
+      <div className="flex flex-wrap justify-end gap-1.5">
+        {pictures.map((name) => (
+          <img key={name} src={pictureUrl(name)} alt="Картинка для Claude" className="max-h-28 max-w-56 rounded-xl border object-contain" />
+        ))}
+      </div>
+    )}
+    <p className="rounded-xl bg-secondary px-3 py-2 wrap-break-word whitespace-pre-wrap">{children}</p>
+  </div>
+)
 
 /** One request as a conversation: what was asked, what Claude did and said, what to do with it. */
 function Conversation({ task, busy, send, onBack, onDone, tools, alone }: { task: Task; busy: boolean; send: Send; onBack(): void; /** The answer has been dealt with. */ onDone(): void; tools?: ReactNode; /** The other tasks are not in sight, so there is a way back to them. */ alone?: boolean }) {
@@ -191,7 +243,9 @@ function Conversation({ task, busy, send, onBack, onDone, tools, alone }: { task
       <div data-conversation="" className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-2">
           {[task.text, ...task.more].map((text, i) => (
-            <Said key={i}>{text}</Said>
+            <Said key={i} pictures={task.pictures?.[i]}>
+              {text}
+            </Said>
           ))}
           {isWorking(task) && (
             <p className="flex items-center gap-2 text-muted-foreground">
@@ -236,13 +290,14 @@ type ChatProps = {
   opened: string | null
   focus: number
   talking: number
+  pictures: Pictures
   send: Send
   say(text: string, bad?: boolean): void
   onOpen(task: Task | null): void
 }
 
 /** Everything said to Claude about this site, next to the site itself. */
-export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, talking, send, say, onOpen }: ChatProps) {
+export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, talking, pictures, send, say, onOpen }: ChatProps) {
   const { place, wide } = chat
   const nameOf = useKeyName()
   const voice = model.speech && { speech: model.speech, words: [...new Set(model.insertable.map((c) => c.name))], call: talking, say }
@@ -343,8 +398,9 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
         placeholder={working ? "Claude работает" : "Что сделать иначе?"}
         focus={call}
         voice={voice}
+        pictures={pictures}
         onStop={working ? () => send("task-stop", { id: task.id }) : undefined}
-        onSubmit={async (text) => !working && Boolean(await send("task-more", { id: task.id, text }))}
+        onSubmit={async (text) => !working && Boolean(await send("task-more", { id: task.id, text, pictures: bytesOf(pictures.list) }))}
       />
     ) : (
       subject && (
@@ -354,6 +410,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
           subject={subject}
           focus={call}
           voice={voice}
+          pictures={pictures}
           send={send}
           onSent={(next) => {
             const added = next.tasks.find((t) => !model.tasks.some((o) => o.id === t.id))

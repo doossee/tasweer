@@ -20,6 +20,8 @@ const SIGN_IN = 'Claude Code не вошёл в аккаунт. Откройте
 const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep']
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.tasweer'])
 const LIMIT = 1 << 20
+/** Where the pictures of a request lie in the copy: a folder that is never compared, so they do not count as changes. */
+const SHOWN = '.tasweer'
 
 function* walk(root, dir = '') {
   for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
@@ -69,7 +71,12 @@ function changesIn(dir, before) {
   return changes
 }
 
+/** The request and the later remarks to it, each with its pictures. */
+const messages = ({ text, more = [], pictures = [] }) => [text, ...more].map((said, i) => ({ said, pictures: pictures[i] ?? [] }))
+
 export function prompt(task, { uiDir }) {
+  const said = messages(task).map(({ said, pictures }) => said + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : ''))
+  const shown = messages(task).some((m) => m.pictures.length)
   return `Ты правишь код сайта на React по комментарию, который оставили прямо на элементе страницы.
 
 Элемент: ${task.label}
@@ -78,13 +85,13 @@ export function prompt(task, { uiDir }) {
 ${task.code}
 
 Комментарий:
-${[task.text, ...(task.more ?? [])].join('\n\nУточнение: ')}
+${said.join('\n\nУточнение: ')}
 
 ${task.variant ? `Это вариант ${task.variant} из ${DIRECTIONS.length}, остальные делают другие. Твоё направление – ${DIRECTIONS[task.variant - 1]}. Содержание и смысл сохрани.\n\n` : ''}Правила:
 - Сделай только то, о чём просит комментарий. Остальной код не меняй.
 - Используй готовые компоненты из ${uiDir} и токены проекта. Не пиши свои кнопки, поля и цвета, если такие уже есть.
 - Вид должен работать и на телефоне, и на компьютере: без отступов и размеров в пикселях.
-- Не добавляй зависимости и не меняй настройки сборки.
+${shown ? `- Сначала открой приложенные картинки инструментом Read. Они показывают, что имеется в виду: снимок этого сайта или образец. Самих файлов на сайте не будет, не ссылайся на них в коде.\n` : ''}- Не добавляй зависимости и не меняй настройки сборки.
 - Если просьбу нельзя выполнить, ничего не меняй и коротко объясни почему.
 - В конце напиши одним-двумя предложениями простыми словами, что изменилось. На языке комментария.
 `
@@ -93,6 +100,7 @@ ${task.variant ? `Это вариант ${task.variant} из ${DIRECTIONS.length
 /** What a tool call looks like to someone who just waits. */
 const progress = ({ name, input }, dir) => {
   const file = String(input?.file_path ?? input?.path ?? '').replace(`${dir}/`, '')
+  if (file.startsWith(`${SHOWN}/`)) return 'Смотрит картинку'
   return name === 'Edit' || name === 'Write' ? `Меняет ${file}` : name === 'Read' ? `Читает ${file}` : 'Ищет в коде'
 }
 
@@ -102,7 +110,7 @@ process.on('exit', () => children.forEach((c) => c.kill()))
 
 export class Tasks {
   /**
-   * @param {{ root: string, uiDir: () => string, drafted: (task: object) => { file: string, code: string }[], changed: () => void }} host
+   * @param {{ root: string, uiDir: () => string, drafted: (task: object) => { file: string, code: string }[], picture?: (name: string) => string, changed: () => void }} host
    */
   constructor(host) {
     this.host = host
@@ -111,7 +119,7 @@ export class Tasks {
   }
 
   create(input) {
-    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', answer: '', changes: [], more: [], ...input }
+    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', answer: '', changes: [], more: [], pictures: [], ...input }
   }
 
   start(task) {
@@ -148,6 +156,10 @@ export class Tasks {
     this.host.changed()
     const { dir, before } = await copyProject(this.host.root, this.host.drafted(task))
     try {
+      for (const name of messages(task).flatMap((m) => m.pictures)) {
+        fs.mkdirSync(path.join(dir, SHOWN), { recursive: true })
+        fs.copyFileSync(this.host.picture(name), path.join(dir, SHOWN, name))
+      }
       const answer = await this.ask(prompt(task, { uiDir: this.host.uiDir() }), dir, signal, (step) => {
         task.step = step
         this.host.changed()

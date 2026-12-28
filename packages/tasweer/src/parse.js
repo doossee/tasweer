@@ -43,6 +43,25 @@ export function stringNode(node) {
 
 const isBlank = (node) => node.type === 'JSXText' && node.value.trim() === ''
 
+/** Whether an expression among the children may put words there, and not only other blocks: a condition around a block does not. */
+function givesText(node) {
+  switch (node?.type) {
+    case 'JSXElement': case 'JSXFragment': case 'JSXEmptyExpression': case 'NullLiteral': case 'BooleanLiteral':
+      return false
+    case 'LogicalExpression':
+      return givesText(node.right) || (node.operator !== '&&' && givesText(node.left))
+    case 'ConditionalExpression':
+      return givesText(node.consequent) || givesText(node.alternate)
+    case 'ParenthesizedExpression':
+      return givesText(node.expression)
+    case 'CallExpression': {
+      const made = ['map', 'flatMap'].includes(node.callee.property?.name) && node.arguments[0]?.body
+      return !made || made.type === 'BlockStatement' || givesText(made)
+    }
+  }
+  return true
+}
+
 /** JSXText the way React renders it. */
 export function renderedText(value) {
   const lines = value.split(/\r\n|\n|\r/)
@@ -207,7 +226,7 @@ export function parseModule(file, code, draft = false) {
       units: units.length,
       texts: node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
       hasElements: node.children.some((c) => c.type !== 'JSXText'),
-      dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && !['JSXEmptyExpression', 'StringLiteral'].includes(c.expression.type)),
+      dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)),
       marked: !UNMARKED.has(tag.split('.').at(-1)),
       node, mark,
       listNode: ctx.list,

@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
 
+import { propertyOf, splitClass, tokens } from "tasweer/classes"
+
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
@@ -16,6 +18,11 @@ import { useKeyName } from "@/lib/keys"
 import type { Match } from "@/lib/match"
 import { canMove, neighbours } from "@/lib/tree"
 import { isComponent, labelOf, nameOf, places, plural } from "@/lib/words"
+
+/** What a place decides for a component that stands in it. */
+const PLACING = ["display", "w", "maxW", "self", "mt", "mb", "items", "justify"]
+/** What this copy has already been given of its own. It wins over the component, so it can only be changed here. */
+const ownLook = (classes: string) => tokens(classes).flatMap((cls: string) => propertyOf(splitClass(cls).util) ?? [])
 
 export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
@@ -162,7 +169,7 @@ export function ElementInspector({ model, id, match, shown, actions, send }: Ele
             <Component />
             Открыть компонент
           </Button>
-          <PanelNote>Цвет и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+          <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
         </PanelSection>
       )}
 
@@ -191,7 +198,8 @@ export function ElementInspector({ model, id, match, shown, actions, send }: Ele
             slot={slot}
             colors={model.colors}
             resolveColor={actions.resolveColor}
-            only={instance ? ["display", "w", "maxW", "self", "mt", "mb", "items", "justify"] : undefined}
+            always={instance ? undefined : ["radius"]}
+            only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
             onChange={(changes: Changes) => stage({ type: "class", target: slot.target, changes })}
           />
         </PanelSection>
@@ -244,7 +252,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   const using = (group: string, value: string) => usages.filter((u) => (u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fields = (slot: Slot) => (
-    <ClassFields key={slot.target} slot={slot} colors={model.colors} resolveColor={actions.resolveColor} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
+    <ClassFields key={slot.target} slot={slot} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
   )
   return (
     <>

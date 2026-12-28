@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Tooltip as Primitive } from "radix-ui"
 
+import { menuRoom } from "@/lib/desktop"
 import { useKeyName, type CommandId } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
@@ -14,7 +15,7 @@ function Tooltip({ label, command, keys, children }: { label: string; command?: 
     <Primitive.Root>
       <Primitive.Trigger asChild>{children}</Primitive.Trigger>
       <Primitive.Portal>
-        <Primitive.Content data-slot="tooltip" sideOffset={6} className={cn("z-50 flex items-center gap-2 rounded-lg border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-lg")}>
+        <Primitive.Content data-slot="tooltip" sideOffset={6} collisionPadding={menuRoom()} className={cn("z-50 flex items-center gap-2 rounded-lg border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-lg")}>
           {label}
           {shown && <kbd className="font-sans text-muted-foreground">{shown}</kbd>}
         </Primitive.Content>

@@ -24,11 +24,18 @@ const SPACE = 8
 /** What is changed most often in an element of this kind. */
 function quick(el: ElementInfo): string[] {
   const classes: string[] = tokens(el.className?.classes ?? "")
-  if (el.texts.length || el.dynamicText || el.phrases.length) return ["fontSize", "weight", "color", "align"]
-  if (classes.includes("grid")) return ["cols", "gap", "p"]
-  if (classes.includes("flex") || classes.includes("inline-flex")) return ["direction", "gap", "items"]
+  const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
+  const grid = classes.includes("grid")
+  const flex = classes.includes("flex") || classes.includes("inline-flex")
+  // What a row takes from code is more often another block than words.
+  if (el.texts.length || el.phrases.length || (el.dynamicText && !flex && !grid)) {
+    const box = ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius")
+    return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]
+  }
+  if (grid) return ["cols", "gap", "p", "radius"]
+  if (flex) return ["direction", "gap", "items", "radius"]
   if (["img", "svg", "video"].includes(el.tag)) return ["w", "radius"]
-  return ["bg", "p", classes.some((cls) => propertyOf(cls) === "maxW") ? "maxW" : "radius"]
+  return ["bg", "p", ...(has("maxW") ? ["maxW"] : []), "radius"]
 }
 
 /** The class that decides how a property looks on a screen of this width. */
@@ -142,7 +149,9 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
 
-  const slot = instance || (el.component && !model.components[el.component].takesClass) ? null : (el.className ?? (el.hasClassName ? null : { target: el.id, classes: "" }))
+  /** Corners that this copy has of its own win over those of the component. */
+  const ownCorners = instance && el.className && tokens(el.className.classes).some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
+  const slot = (instance && !ownCorners) || (el.component && !model.components[el.component].takesClass) ? null : (el.className ?? (el.hasClassName ? null : { target: el.id, classes: "" }))
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
 
   return (
@@ -198,16 +207,17 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
           )
         })}
       {instance && (
-        <Tooltip label="Открыть компонент: цвет и форма меняются сразу у всех копий">
-          <Button variant="ghost" size="icon-sm" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
+        <Tooltip label="Цвет, скругление и форма меняются в компоненте, сразу у всех копий">
+          <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
             <Component />
+            Вид
           </Button>
         </Tooltip>
       )}
 
       {!custom &&
         slot &&
-        quick(el).map((property) => {
+        (instance ? ["radius"] : quick(el)).map((property) => {
           const { key, util } = acting(slot.classes, property, width)
           const { condition } = splitKey(key)
           return (

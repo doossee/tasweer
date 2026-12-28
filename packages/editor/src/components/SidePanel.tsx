@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react"
+import type { ReactNode, RefObject } from "react"
 import { Ellipsis, Maximize2, Minimize2, Rows2, X, type LucideIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -12,22 +12,20 @@ import { cn } from "@/lib/utils"
 
 export type TabInfo = { label: string; icon: LucideIcon }
 
-type Props = { dock: Dock; /** The active area of the window. */ on: boolean; onGrow(): void; tabs: Record<Tab, TabInfo>; onChange(change: (dock: Dock) => Dock): void; onOpen(tab: Tab): void; children(tab: Tab): ReactNode }
+type Props = { box: RefObject<HTMLDivElement | null>; dock: Dock; /** The active area of the window. */ on: boolean; onGrow(): void; tabs: Record<Tab, TabInfo>; onChange(change: (dock: Dock) => Dock): void; onOpen(tab: Tab): void; children(tab: Tab): ReactNode }
 
 /** The least that is left for the site. */
 const SITE_ROOM = 360
 
 const TITLE = "rounded-md px-2 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
-export function SidePanel({ dock, on, onGrow, tabs, onChange, onOpen, children }: Props) {
+export function SidePanel({ box, dock, on, onGrow, tabs, onChange, onOpen, children }: Props) {
   const nameOf = useKeyName()
-  const panel = useRef<HTMLDivElement>(null)
   const both = isBoth(dock)
   const passing = MAIN.includes(dock.active) ? null : dock.active
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-    const box = panel.current!
-    const room = box.parentElement!.getBoundingClientRect()
+    const room = box.current!.parentElement!.getBoundingClientRect()
     const width = Math.round(Math.max(MIN, Math.min(room.right - e.clientX, room.width - SITE_ROOM)))
     onChange((d) => ({ ...d, width, wide: false }))
   }
@@ -41,7 +39,7 @@ export function SidePanel({ dock, on, onGrow, tabs, onChange, onOpen, children }
     </PopoverClose>
   )
   return (
-    <div ref={panel} data-dock="" className={cn("relative flex min-h-0 max-w-3/5 shrink-0 flex-col gap-2", dock.wide && "w-3/5")} style={dock.wide ? undefined : { width: dock.width }}>
+    <div ref={box} data-dock="" className={cn("relative flex min-h-0 max-w-3/5 shrink-0 flex-col gap-2", dock.wide && "w-3/5")} style={dock.wide ? undefined : { width: dock.width }}>
       <div
         role="separator"
         aria-orientation="vertical"

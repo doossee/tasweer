@@ -66,7 +66,9 @@ const env = { ...process.env, TASWEER_USER_DATA: data, TASWEER_HOME: path.join(r
 /** Presses the button the way a person would. */
 async function update(shot) {
   const started = await _electron.launch({ executablePath: path.join(app, 'Contents/MacOS/Tasweer'), args: [], env, timeout: 60_000 })
-  const window = await started.firstWindow()
+  await started.firstWindow()
+  // The button stands in the list of projects, which is a page of its own.
+  const window = await until('список проектов', () => started.windows().find((p) => p.url().includes('part=list')))
   const button = window.getByRole('button', { name: 'Обновить' })
   await until(`предлагается ${offered.version}`, () => button.isVisible())
   await window.screenshot({ path: path.join(shots, shot) })

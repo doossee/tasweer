@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { ChevronsUpDown, Download, FolderPlus, PanelLeft } from "lucide-react"
 
 import { Sidebar, type SidebarProject } from "@/components/Sidebar"
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { RowButton } from "@/components/ui/row-button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Choice, Notice, ProjectStatus, Welcome } from "@/desktop/Stage"
+import { useSlide } from "@/lib/slide"
 import { desktop, type DesktopProject, type DesktopState } from "@/lib/desktop"
 import { commandOf, isTyping, KeysContext, keysWith, pressOf } from "@/lib/keys"
 import { cn } from "@/lib/utils"
@@ -61,11 +62,18 @@ const TONE: Record<DesktopProject["status"], [SidebarProject["tone"], string]> =
   installing: ["busy", "Ставятся зависимости"],
 }
 
+/** The app shows this page twice: under everything, and as the list alone, which lies over the editor. */
+const part = new URLSearchParams(location.search).get("part")
+
 /**
- * The app's window. The editor of a running project is a separate page laid over everything beside
- * the list, so the width of the list (w-64) is repeated in packages/desktop/src/main.js.
+ * The app's window. The editor of a running project is a separate page laid over all of it, with the list on
+ * top, so the width of the list (w-64) is repeated in packages/desktop/src/main.js and in App.tsx.
  */
 export function DesktopApp() {
+  useLayoutEffect(() => {
+    // Where the list has already gone, the editor under it shows through.
+    if (part === "list") document.body.style.background = "transparent"
+  }, [])
   const [state, setState] = useState<DesktopState | null>(null)
   useEffect(() => {
     desktop.state().then(setState)
@@ -89,6 +97,7 @@ export function DesktopApp() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [keys])
+  const [listDrawn, listBox] = useSlide<HTMLDivElement>(state && state.sidebar, "left")
   if (!state) return null
 
   const project = state.projects.find((p) => p.root === state.active)
@@ -105,47 +114,52 @@ export function DesktopApp() {
             if (e.dataTransfer.files[0]) desktop.drop(e.dataTransfer.files[0])
           }}
         >
-          {state.sidebar && (
-            <Sidebar
-              projects={projects}
-              active={state.active}
-              lights={state.mac}
-              onOpen={(root, target) => desktop.call("open", { root, ...target })}
-              onMenu={(root) => desktop.call("menu", { root })}
-              on={state.list && Boolean(state.active)}
-              onHide={() => desktop.call("sidebar")}
-              add={
-                <RowButton className="gap-3 px-3 text-foreground" onClick={() => desktop.call("pick")}>
-                  <FolderPlus />
-                  Открыть проект
-                </RowButton>
-              }
-            >
-              {state.update && <UpdateButton update={state.update} />}
-              <AppRow claude={state.claude} />
-            </Sidebar>
+          {listDrawn && part === "window" && <div ref={listBox} className="w-64 shrink-0" />}
+          {listDrawn && part !== "window" && (
+            <div ref={listBox} className="flex shrink-0 bg-background">
+              <Sidebar
+                projects={projects}
+                active={state.active}
+                lights={state.lights}
+                onOpen={(root, target) => desktop.call("open", { root, ...target })}
+                onMenu={(root) => desktop.call("menu", { root })}
+                on={state.list && Boolean(state.active)}
+                onHide={() => desktop.call("sidebar")}
+                add={
+                  <RowButton className="gap-3 px-3 text-foreground" onClick={() => desktop.call("pick")}>
+                    <FolderPlus />
+                    Открыть проект
+                  </RowButton>
+                }
+              >
+                {state.update && <UpdateButton update={state.update} />}
+                <AppRow claude={state.claude} />
+              </Sidebar>
+            </div>
           )}
-          <div className="flex min-w-0 flex-1 flex-col">
-            <header className={cn("app-drag flex h-11 shrink-0 items-center px-2", state.mac && !state.sidebar && "pl-20")}>
-              {!state.sidebar && (
-                <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Показать список" title="Проекты и наборы правок" onClick={() => desktop.call("sidebar")}>
-                  <PanelLeft />
-                </Button>
-              )}
-            </header>
-            <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-11">
-              {state.choice ? (
-                <Choice choice={state.choice} />
-              ) : project ? (
-                <ProjectStatus project={project} />
-              ) : (
-                <>
-                  {state.notice && <Notice text={state.notice} />}
-                  <Welcome />
-                </>
-              )}
-            </main>
-          </div>
+          {part !== "list" && (
+            <div className="flex min-w-0 flex-1 flex-col">
+              <header className={cn("app-drag flex h-11 shrink-0 items-center px-2", state.lights && !state.sidebar && "pl-20")}>
+                {!state.sidebar && (
+                  <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Показать список" title="Проекты и наборы правок" onClick={() => desktop.call("sidebar")}>
+                    <PanelLeft />
+                  </Button>
+                )}
+              </header>
+              <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-11">
+                {state.choice ? (
+                  <Choice choice={state.choice} />
+                ) : project ? (
+                  <ProjectStatus project={project} />
+                ) : (
+                  <>
+                    {state.notice && <Notice text={state.notice} />}
+                    <Welcome />
+                  </>
+                )}
+              </main>
+            </div>
+          )}
         </div>
       </TooltipProvider>
     </KeysContext>

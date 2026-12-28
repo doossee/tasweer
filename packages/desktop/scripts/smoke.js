@@ -35,10 +35,15 @@ const servers = () => execSync('ps ax -o command').toString().split('\n').filter
 
 const app = await _electron.launch({ ...launch, env, timeout: 60_000 })
 let failed = null
-const window = await app.firstWindow()
+await app.firstWindow()
+/** The window shows two pages of its own: one under everything, and the list of projects over the editor. */
+const own = (part) => until(`страница ${part}`, () => app.windows().find((p) => p.url().includes(`part=${part}`)))
+const window = await own('window')
+const list = await own('list')
 try {
   await until('окно открылось', () => window.getByRole('heading', { name: 'Что меняем?' }).isVisible())
-  await window.screenshot({ path: path.join(shots, 'window.png') })
+  // Only to look at: a page that has just been covered may have no picture.
+  await window.screenshot({ path: path.join(shots, 'window.png') }).catch(() => {})
   await app.evaluate(({ dialog }, folder) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
   }, demo)
@@ -62,43 +67,54 @@ try {
   await editor.screenshot({ path: path.join(shots, 'editor.png') })
   // The list has given its room to the properties and comes back after them.
   await editor.getByRole('button', { name: 'Панель справа' }).click()
-  await until('набор правок появился в списке', () => window.locator('[data-session][aria-selected=true]').isVisible())
-  await window.screenshot({ path: path.join(shots, 'projects.png') })
-  const width = () => editor.evaluate(() => innerWidth)
+  await until('набор правок появился в списке', () => list.locator('[data-session][aria-selected=true]').isVisible())
+  await list.screenshot({ path: path.join(shots, 'projects.png') })
+  const width = () => editor.evaluate(() => document.querySelector('[data-canvas]').clientWidth)
   const narrow = await width()
-  await window.getByRole('button', { name: 'Скрыть список' }).click()
+  await list.getByRole('button', { name: 'Скрыть список' }).click()
   await until('без списка сайту больше места', async () => (await width()) > narrow)
   await editor.getByRole('button', { name: 'Показать список' }).click()
-  await until('список вернулся', async () => (await window.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Показать список' }).count()) === 0)
+  await until('список вернулся', async () => (await list.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Показать список' }).count()) === 0)
   await until('проект снова на экране', () => editor.evaluate(() => document.visibilityState === 'visible'))
   // The three areas of the window and the keys that rule them.
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
-  const alone = async () => (await window.locator('[data-sidebar]').count()) === 0 && (await editor.locator('[data-bar]').count()) === 0
-  await window.locator('[data-sidebar]').click({ position: { x: 120, y: 500 } })
-  await window.keyboard.press('Shift+Escape')
+  const alone = async () => (await list.locator('[data-sidebar]').count()) === 0 && (await editor.locator('[data-bar]').count()) === 0
+  await list.locator('[data-sidebar]').click({ position: { x: 120, y: 500 } })
+  await list.keyboard.press('Shift+Escape')
   await until('⇧Esc из списка отдаёт место сайту', alone)
   await editor.keyboard.press('Shift+Escape')
-  await until('и возвращает список', () => window.locator('[data-sidebar]').isVisible())
-  await window.locator('[data-sidebar]').click({ position: { x: 120, y: 500 } })
-  await window.keyboard.press(`${mod}+Digit2`)
+  await until('и возвращает список', () => list.locator('[data-sidebar]').isVisible())
+  await list.locator('[data-sidebar]').click({ position: { x: 120, y: 500 } })
+  await list.keyboard.press(`${mod}+Digit2`)
   await until('клавиша из списка ведёт к сайту', () => editor.locator('[data-canvas] [data-on]').isVisible())
   await editor.keyboard.press('Shift+Escape')
   await until('⇧Esc оставляет только сайт', alone)
   await editor.keyboard.press('Shift+Escape')
-  await until('и возвращает окно', async () => (await window.locator('[data-sidebar]').isVisible()) && (await editor.locator('[data-bar]').isVisible()))
+  await until('и возвращает окно', async () => (await list.locator('[data-sidebar]').isVisible()) && (await editor.locator('[data-bar]').isVisible()))
   await editor.keyboard.press(`${mod}+KeyB`)
-  await until('список скрыт клавишей', async () => (await window.locator('[data-sidebar]').count()) === 0)
+  await until('список скрыт клавишей', async () => (await list.locator('[data-sidebar]').count()) === 0)
   await editor.keyboard.press(`${mod}+KeyB`)
-  await until('список открыт клавишей', () => window.locator('[data-sidebar][data-on]').count())
+  await until('список открыт клавишей', () => list.locator('[data-sidebar][data-on]').count())
   // The window is not wide enough for the list and a panel at once.
   await editor.locator('body').press('ControlOrMeta+Alt+KeyB')
-  await until('панель справа сменила список', async () => (await window.locator('[data-sidebar]').count()) === 0)
+  await until('панель справа сменила список', async () => (await list.locator('[data-sidebar]').count()) === 0)
   await editor.getByRole('button', { name: 'Показать список' }).click()
-  await until('список сменил панель справа', async () => (await window.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Панель справа' }).getAttribute('aria-pressed')) === 'false')
+  await until('список сменил панель справа', async () => (await list.locator('[data-sidebar]').isVisible()) && (await editor.getByRole('button', { name: 'Панель справа' }).getAttribute('aria-pressed')) === 'false')
   // The talk with Claude, with the keyboard in its field.
   await editor.locator('body').press('c')
   await until('чат открывается готовым к письму', () => editor.locator('[data-chat] textarea').evaluate((e) => e === document.activeElement))
   await editor.screenshot({ path: path.join(shots, 'chat.png') })
+  if (process.platform === 'darwin') {
+    // Full screen has no window buttons, so nothing keeps the place for them. A machine without a display may refuse it.
+    if (!(await list.locator('[data-sidebar]').count())) await editor.getByRole('button', { name: 'Показать список' }).click()
+    const left = async () => (await list.getByRole('button', { name: 'Скрыть список' }).boundingBox()).x
+    const full = (on) => app.evaluate(({ BrowserWindow }, on) => BrowserWindow.getAllWindows()[0].setFullScreen(on), on)
+    await until('кнопка списка стоит за кнопками окна', async () => (await left()) >= 72)
+    await full(true)
+    await until('во весь экран она у края', async () => (await left()) < 20, 15_000).catch((error) => console.log(`??  ${error.message}`))
+    await full(false)
+    await wait(2000)
+  }
   if (process.env.SHOT) execSync(process.env.SHOT)
   console.log(`    серверы: ${servers().join(' | ')}`)
 } catch (error) {

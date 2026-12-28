@@ -19,6 +19,7 @@ import { getSpeech, recognise, speech } from './speech.js'
 import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
+import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { DIRECTIONS, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
@@ -163,8 +164,11 @@ export default function tasweer(given = {}, chosen = false) {
     const tell = (event, data = {}) => {
       for (const res of listeners) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
     }
+    const pictures = new Pictures(config.root)
+    const sweep = () => pictures.sweep(sessions.list.flatMap((s) => s.tasks))
     const tasks = new Tasks({
       root: config.root,
+      picture: (name) => pictures.file(name),
       uiDir: () => project.uiDir,
       // A variant starts from the page as it was, not from another variant that is being tried on.
       drafted: (task) => project.drafted(task.group ? variantsOf(task.group).map((t) => t.id) : []),
@@ -193,6 +197,7 @@ export default function tasweer(given = {}, chosen = false) {
       for (const task of variantsOf(group)) if (task !== chosen) tasks.stop(task)
       Object.assign(chosen, { status: 'done', changes: [], group: null })
       sessions.current.tasks = sessions.current.tasks.filter((t) => t.group !== group)
+      sweep()
     }
     const reopen = async () => {
       written.clear()
@@ -356,6 +361,7 @@ export default function tasweer(given = {}, chosen = false) {
       },
       'session-remove'({ id }) {
         sessions.remove(id)
+        sweep()
         return switchTo(sessions.current)
       },
       keys({ keys }) {
@@ -410,7 +416,8 @@ export default function tasweer(given = {}, chosen = false) {
         server.ws.send({ type: 'full-reload' })
         return state()
       },
-      async 'task-new'({ id, text, label, variants }) {
+      async 'task-new'({ id, text, label, variants, pictures: shown }) {
+        if (shown?.length && !text?.trim()) text = 'Сделай как на картинке.'
         if (variants && !text?.trim()) text = 'Сделай этот элемент лучше.'
         if (!text?.trim()) throw new EditError('Напишите, что нужно изменить.')
         const file = id.replace(/:[^:]+:\d+$/, '')
@@ -423,7 +430,7 @@ export default function tasweer(given = {}, chosen = false) {
         // Imports dropped on the way out shift the lines Claude will see.
         const place = plain.indexOf(code)
         const line = place < 0 ? element.line : plain.slice(0, place).split('\n').length
-        const asked = { element: id, file, line, label: String(label ?? element.tag), text: text.trim(), code: code.slice(0, 4000) }
+        const asked = { element: id, file, line, label: String(label ?? element.tag), text: text.trim(), code: code.slice(0, 4000), pictures: [pictures.keep(shown)] }
         const group = variants ? randomUUID() : null
         const made = variants ? DIRECTIONS.map((_, i) => tasks.create({ ...asked, group, variant: i + 1 })) : [tasks.create(asked)]
         sessions.current.tasks.unshift(...made)
@@ -431,9 +438,17 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      'task-more'({ id, text }) {
+      'task-more'({ id, text, pictures: shown }) {
         const task = taskOf(id)
-        if (text?.trim()) task.more.push(text.trim())
+        const kept = pictures.keep(shown)
+        if (kept.length && !text?.trim()) text = 'Посмотри на картинку.'
+        if (text?.trim()) {
+          task.more.push(text.trim())
+          // Tasks of earlier versions have none.
+          task.pictures ??= []
+          task.pictures[task.more.length] = kept
+          for (let i = 0; i < task.more.length; i++) task.pictures[i] ??= []
+        }
         tasks.start(task)
         sessions.save()
         return state()
@@ -477,12 +492,14 @@ export default function tasweer(given = {}, chosen = false) {
           const files = takeOff(group)
           variantsOf(group).forEach((task) => tasks.stop(task))
           sessions.current.tasks = sessions.current.tasks.filter((t) => t.group !== group)
+          sweep()
           return files
         }),
       'task-remove'({ id }) {
         const task = taskOf(id)
         tasks.stop(task)
         sessions.current.tasks = sessions.current.tasks.filter((t) => t !== task)
+        sweep()
         sessions.save()
         return state()
       },
@@ -619,6 +636,12 @@ export default function tasweer(given = {}, chosen = false) {
           if (!fs.existsSync(file)) return send(503, 'text/plain; charset=utf-8', 'Интерфейс Tasweer не собран. Выполните: npm run build:editor')
           return send(200, TYPES[path.extname(asset)] ?? 'text/html; charset=utf-8', fs.readFileSync(file))
         }
+        const picture = name.match(/^picture\/(.+)$/)?.[1]
+        if (picture) {
+          const file = PICTURE.test(picture) && pictures.file(picture)
+          if (!file || !fs.existsSync(file)) return send(404, 'text/plain', 'Not found')
+          return send(200, PICTURE_TYPES[path.extname(file)], fs.readFileSync(file))
+        }
         if (name === 'stage') {
           const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage"></div><script type="module" src="/@id/__x00__${STAGE}"></script></body></html>`
           return send(200, 'text/html; charset=utf-8', await server.transformIndexHtml('/__tasweer/stage', html))
@@ -637,6 +660,8 @@ export default function tasweer(given = {}, chosen = false) {
           const origin = req.headers.origin && new URL(req.headers.origin).host
           if (origin !== req.headers.host || !req.headers['content-type']?.startsWith('application/json')) return send(403, 'text/plain', 'Forbidden')
           let raw = ''
+          // A letter may be cut in two between pieces of the request.
+          req.setEncoding('utf8')
           for await (const chunk of req) raw += chunk
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')

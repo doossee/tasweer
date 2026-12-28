@@ -3,6 +3,7 @@ import { Check, ChevronDown } from "lucide-react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Select as Primitive } from "radix-ui"
 
+import { menuRoom } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
 
 const Select = Primitive.Root
@@ -35,6 +36,7 @@ function SelectContent({ className, children, ...props }: React.ComponentProps<t
     <Primitive.Portal>
       <Primitive.Content
         data-slot="select-content"
+        collisionPadding={menuRoom()}
         position="popper"
         sideOffset={4}
         className={cn("z-50 max-h-80 min-w-(--radix-select-trigger-width) overflow-hidden rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg", className)}

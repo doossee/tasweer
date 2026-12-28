@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X } from "lucide-react"
 
-import type { Send } from "@/App"
+import type { Say, Send } from "@/App"
 import { ChangesPanel } from "@/components/ChangesPanel"
 import { ComponentStage, type Look } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
@@ -31,8 +31,11 @@ import { CHAT, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
 import { around, canHold, canMove, isOpen, neighbours, shownBy, step, type Tree } from "@/lib/tree"
+import { usePictures } from "@/lib/pictures"
+import { useSlide } from "@/lib/slide"
 import { keepState, ORDER, type PageState } from "@/lib/states"
 import { cn } from "@/lib/utils"
+import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { checkWidths, problemKey, type Problem } from "@/lib/widths"
 import { labelOf, places, plural, usagesOf } from "@/lib/words"
@@ -55,7 +58,11 @@ const CAPTION = 28
 /** Longer than this, a key is held rather than pressed. */
 const HOLD = 350
 const HINT = 12_000
+/** By this time an edit has reached the page. */
+const LANDED = 600
 const GAP = 16
+/** The width of the site stays as it is for so long after the room for it has last changed. */
+const SETTLE = 90
 
 /** Small habits of this developer, kept between visits. */
 function useKept<T>(name: string, initial: T) {
@@ -65,7 +72,7 @@ function useKept<T>(name: string, initial: T) {
   return [value, setValue] as const
 }
 
-type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say(text: string, bad?: boolean): void }
+type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say: Say }
 
 export function EditorScreen({ model, busy, start, list, keys, send, say }: Props) {
   const [path, setPath] = useState(start?.startsWith(SITE) && !start.startsWith("//") ? start : SITE)
@@ -91,6 +98,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const docked = panels && dock.open
   const chatting = panels && !chat.hidden
+  const [dockDrawn, dockBox] = useSlide<HTMLDivElement>(docked, "right", 8)
   const crowded = docked || (chatting && chat.place === "left")
   useEffect(() => void list.room(crowded), [crowded])
   /** The list and a panel take turns: a panel sends the list away, and the list, when it is asked for, a panel. */
@@ -166,9 +174,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Problems the developer has seen and let through. */
   const accepted = useRef(new Set<string>())
   const [size, setSize] = useState({ width: 0, height: 0 })
+  const measured = useRef(false)
   const [allFrames, setFrames] = useState<Record<string, { doc: Document; tree: Tree }>>({})
   // Alone on a large display, the computer's screen takes all the room there is.
-  const wide = Math.max(DESKTOP.width, Math.floor(size.width))
+  const [wide, setWide] = useState(DESKTOP.width)
+  // The site is laid out anew once the panels have come to rest, and until then only its picture grows or shrinks.
+  useEffect(() => {
+    if (!size.width) return
+    const settle = () => setWide(Math.max(DESKTOP.width, Math.floor(size.width)))
+    if (!measured.current) {
+      measured.current = true
+      return settle()
+    }
+    const timer = setTimeout(settle, SETTLE)
+    return () => clearTimeout(timer)
+  }, [size.width])
   const devices = useMemo<Device[]>(() => (typeof view === "number" ? [{ name: "Ширина", width: view }] : view === "desktop" ? [{ ...DESKTOP, width: wide }] : VIEWS[view]), [view, wide])
   /** A device that left the screen leaves an empty document behind. */
   const frames = useMemo(() => Object.fromEntries(Object.entries(allFrames).filter(([name]) => devices.some((d) => d.name === name))), [allFrames, devices])
@@ -227,6 +247,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       // What appeared becomes selected; after a removal, the box it was in.
       if (next.select) setSelected(next.select)
       else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
+      const only = Array.isArray(edit) ? null : edit
+      if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key === "/radius" && value && value !== "rounded-none")) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
     },
     open(key, cell = {}) {
@@ -516,6 +538,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const chosen = current && frame?.tree.byId.get(current)?.find((n) => n.doms[0]?.isConnected)
   const shown = chosen ? shownBy(frame.tree, chosen) : []
 
+  /** Corners were rounded, and it may not be seen. */
+  const cornersSeen = useRef((_target: string) => {})
+  cornersSeen.current = (target) => {
+    if (target !== current) return
+    const why = hiddenCorners(chosen ? chosen.doms[0] : undefined)
+    if (why === "covered") say("Углы скруглены, но их закрывает то, что внутри", false, { label: "Обрезать", run: () => void actions.stage({ type: "class", target, changes: { "/overflow": "overflow-hidden" } }) })
+    if (why === "empty") say("Углы скруглены, но это не видно: у блока нет ни фона, ни рамки", false, { label: "Добавить рамку", run: () => void actions.stage({ type: "class", target, changes: { "/borderWidth": "border" } }) })
+  }
+
   useEffect(() => {
     if (current) setGreeted(true)
   }, [current])
@@ -571,6 +602,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setChat((c) => ({ ...c, hidden: false }))
     setAsking((n) => n + 1)
   }
+  const pictures = usePictures(say, () => askClaude())
   const openTask = (id: string) => {
     askClaude()
     setOpened(id)
@@ -661,6 +693,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       opened={opened}
       focus={asking}
       talking={talking}
+      pictures={pictures}
       say={say}
       send={send}
       onOpen={(t) => {
@@ -717,7 +750,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     <div className="flex h-full min-w-0 flex-1 flex-col">
       {panels ? (
         <header data-bar="" className="app-drag @container h-11 shrink-0">
-          <div className={cn("flex h-full items-center gap-3 px-2 @max-[800px]:gap-1.5", !list.shown && lights && "pl-20")}>
+          <div className={cn("flex h-full items-center gap-3 px-2 transition-[padding] duration-200 motion-reduce:transition-none @max-[800px]:gap-1.5", !list.shown && lights && "pl-20")}>
             <div className="app-no-drag flex min-w-0 items-center gap-1">
               {!list.shown && (
                 <Tooltip label="Проекты и наборы правок" command="list">
@@ -842,6 +875,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onLocked={say}
                     onKey={onSiteKey}
                     onTouch={() => enter("site")}
+                    onHanded={pictures.onEvent}
                     on={panels && area === "site"}
                   />
                 ))}
@@ -887,8 +921,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             </div>
           )}
         </div>
-        {docked && (
-          <SidePanel dock={dock} on={area === "panel"} onGrow={() => grow("panel")} tabs={tabs} onChange={setDock} onOpen={(tab) => (tab === "check" ? toggleCheck() : showTab(tab))}>
+        {dockDrawn && (
+          <SidePanel box={dockBox} dock={dock} on={area === "panel"} onGrow={() => grow("panel")} tabs={tabs} onChange={setDock} onOpen={(tab) => (tab === "check" ? toggleCheck() : showTab(tab))}>
             {pane}
           </SidePanel>
         )}

@@ -99,6 +99,8 @@ export type Task = {
   variant?: number
   /** Later remarks to the same task. */
   more: string[]
+  /** Pictures of the request, and then of each remark. Older tasks have none. */
+  pictures?: string[][]
   status: 'waiting' | 'running' | 'review' | 'answered' | 'done' | 'failed'
   /** What Claude is doing right now. */
   step: string
@@ -251,6 +253,9 @@ export const watch = (onChange: () => void, onInterface: () => void, onBlocked: 
   events.addEventListener('speech', (e) => onSpeech(JSON.parse(e.data)))
   return () => events.close()
 }
+
+/** Where the page finds a picture shown to Claude. */
+export const pictureUrl = (name: string) => `${API}picture/${name}`
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

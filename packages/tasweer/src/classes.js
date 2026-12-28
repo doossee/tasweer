@@ -32,6 +32,7 @@ const RULES = [
   ['mb', /^mb-/],
   ['h', /^h-/],
   ['w', /^w-/],
+  ['overflow', /^overflow-(hidden|clip|visible|auto|scroll)$/],
   ['display', /^(block|flex|grid|inline-flex|hidden)$/],
   ['direction', /^flex-(row|col)$/],
   ['cols', /^grid-cols-/],

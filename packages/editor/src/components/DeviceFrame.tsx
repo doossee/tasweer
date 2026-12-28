@@ -42,6 +42,8 @@ type Props = {
   onKey(e: KeyboardEvent): void
   /** The site has been pressed while it is in use. */
   onTouch(): void
+  /** Something is dropped or pasted on the site, and the site has left it alone. */
+  onHanded(e: Event): void
   /** The site is the active area of the window. */
   on: boolean
 }
@@ -175,6 +177,7 @@ export function DeviceFrame(props: Props) {
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
+    for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()

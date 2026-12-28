@@ -9,6 +9,7 @@ import { forward } from '../src/remote.js'
 import { Delta } from '../src/delta.js'
 import { Project } from '../src/project.js'
 import { Sessions } from '../src/sessions.js'
+import { Pictures } from '../src/pictures.js'
 import { DIRECTIONS, Tasks, plainTask, prompt } from '../src/tasks.js'
 
 const listen = (handler) =>
@@ -55,7 +56,7 @@ test('данные другого сервера открыты для чтен�
 })
 
 /** Runs one task with a stand-in for Claude Code that does what the script says. */
-async function runTask(script) {
+async function runTask(script, { pictures = [], picture } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-test-'))
   const file = (name, text) => {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
@@ -70,9 +71,9 @@ async function runTask(script) {
   try {
     return await new Promise((resolve) => {
       const drafted = [{ file: 'src/Page.tsx', code: 'export const Page = () => <h1>Черновик</h1>\n' }]
-      const host = { root, uiDir: () => 'src/ui', drafted: () => drafted, changed: () => ['review', 'answered', 'failed'].includes(task.status) && resolve({ task, root, disk: fs.readFileSync(path.join(root, 'src/Page.tsx'), 'utf8') }) }
+      const host = { root, picture, uiDir: () => 'src/ui', drafted: () => drafted, changed: () => ['review', 'answered', 'failed'].includes(task.status) && resolve({ task, root, disk: fs.readFileSync(path.join(root, 'src/Page.tsx'), 'utf8') }) }
       const tasks = new Tasks(host)
-      const task = tasks.create({ file: 'src/Page.tsx', line: 1, label: 'Заголовок', code: '<h1>', text: 'Измени' })
+      const task = tasks.create({ file: 'src/Page.tsx', line: 1, label: 'Заголовок', code: '<h1>', text: 'Измени', pictures })
       tasks.start(task)
     })
   } finally {
@@ -171,4 +172,27 @@ test('у каждого варианта своё направление', () =>
   const texts = DIRECTIONS.map((_, i) => prompt({ ...task, variant: i + 1 }, { uiDir: 'src/ui' }))
   DIRECTIONS.forEach((direction, i) => assert.deepEqual(texts.map((t) => t.includes(direction)), DIRECTIONS.map((_, j) => i === j)))
   assert.doesNotMatch(prompt(task, { uiDir: 'src/ui' }), /вариант/)
+})
+
+test('картинки доходят до Claude и не считаются правками', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-pictures-'))
+  const pictures = new Pictures(root)
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const [name] = pictures.keep([png.toString('base64')])
+  assert.match(name, /\.png$/)
+  assert.throws(() => pictures.keep([Buffer.from('<svg onload="x"/>').toString('base64')]), /PNG/)
+  assert.throws(() => pictures.keep(Array(7).fill(png.toString('base64'))), /не больше/)
+  const { task } = await runTask(
+    `const [shown] = fs.readdirSync('.tasweer'); result({ is_error: false, result: shown + ' ' + fs.statSync('.tasweer/' + shown).size })`,
+    { pictures: [[name]], picture: (file) => pictures.file(file) }
+  )
+  assert.equal(task.answer, `${name} ${png.length}`)
+  assert.equal(task.status, 'answered')
+  const text = prompt(task, { uiDir: 'src/ui' })
+  assert.match(text, new RegExp(`\\.tasweer/${name}`))
+  assert.match(text, /инструментом Read/)
+  pictures.sweep([task])
+  assert.ok(fs.existsSync(pictures.file(name)))
+  pictures.sweep([])
+  assert.ok(!fs.existsSync(pictures.file(name)))
 })

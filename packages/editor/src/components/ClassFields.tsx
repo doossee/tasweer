@@ -17,6 +17,8 @@ type Props = {
   resolveColor(token: string): string
   /** Limit the list, e.g. to placement for instances of a component. */
   only?: string[]
+  /** Shown even when there is no class for them yet. */
+  always?: string[]
   onChange(changes: Changes): void
 }
 
@@ -67,7 +69,7 @@ export function ClassControl({ def, util, note, colors, resolveColor, look = "fi
 }
 
 /** Edits a class string property by property. */
-export function ClassFields({ slot, colors, resolveColor, only, onChange }: Props) {
+export function ClassFields({ slot, colors, resolveColor, only, always = [], onChange }: Props) {
   const [adding, setAdding] = useState<string | null>(null)
   const [when, setWhen] = useState("")
   const allowed = (property: string | null): property is string => Boolean(property && PROPERTIES[property] && (!only || only.includes(property)))
@@ -77,6 +79,7 @@ export function ClassFields({ slot, colors, resolveColor, only, onChange }: Prop
     const { mod, util } = splitClass(cls)
     if (allowed(propertyOf(util)) && conditionLabel(mod) !== null) rows.set(classKey(cls)!, cls)
   }
+  for (const property of always) if (!rows.has(`/${property}`)) rows.set(`/${property}`, "")
   if (adding && !rows.has(adding)) rows.set(adding, "")
   const missing = Object.keys(PROPERTIES).filter((p) => allowed(p) && !rows.has(`${when}/${p}`))
 

@@ -226,6 +226,12 @@ test('loops, owners and dynamic text are recognised', () => {
   assert.equal(el('p').texts[0].value, 'One two')
 })
 
+test('a block that code shows on a condition is not text', () => {
+  const words = (child) => [...parseModule('T.tsx', `export const T = ({ on, name, list }) => <div>{${child}}</div>`).elements.values()].find((e) => e.tag === 'div').dynamicText
+  assert.deepEqual(['on && <b />', 'on ? <b /> : null', 'list.map((x) => <b key={x} />)'].map(words), [false, false, false])
+  assert.deepEqual(['name', 'on && name', "on ? 'Да' : <b />", 'list.length', 'list.map((x) => x)'].map(words), [true, true, true, true, true])
+})
+
 test('drafts follow code that moved, and stop when it is gone', () => {
   const edits = [
     { type: 'text', uid: 'a', id: el('h1').id, index: 0, value: 'Hi', rev: 'a' },

@@ -21,7 +21,8 @@ export type DesktopProject = {
 }
 
 export type DesktopState = {
-  mac: boolean
+  /** The Mac's window buttons stand in the corner. In full screen they do not. */
+  lights: boolean
   version: string
   /** The list of projects is in sight. */
   sidebar: boolean
@@ -53,6 +54,9 @@ export const inDesktop = navigator.userAgent.includes("Tasweer/")
 export type Frame = { sidebar: boolean; lights: boolean; /** The list has the keyboard. */ list?: boolean; /** No room for the list and a panel together. */ tight?: boolean }
 const frame = () => (window as { tasweerFrame?: Frame }).tasweerFrame ?? { sidebar: true, lights: false }
 
+/** Where menus may open: in the app the list lies over the left of the page, and would cover them. */
+export const menuRoom = () => ({ top: 8, right: 8, bottom: 8, left: inDesktop && frame().sidebar ? 264 : 8 })
+
 export function useFrame() {
   const [value, setValue] = useState(frame)
   useEffect(() => {
@@ -74,7 +78,7 @@ export const tell = (word: "sidebar" | "list/enter" | "list/leave" | "room/on" |
 function sample(): Desktop {
   const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, working: false, commit: null })
   let state: DesktopState = {
-    mac: true, version: "1.4.0", sidebar: true, list: true, keys: {}, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
+    lights: true, version: "1.4.0", sidebar: true, list: true, keys: {}, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
     claude: { installed: true, signedIn: false, busy: false },
     projects: [
       { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },

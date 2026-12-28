@@ -7,11 +7,14 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { inDesktop } from "@/lib/desktop"
 import { KeysContext, keysWith } from "@/lib/keys"
 import { useList } from "@/lib/list"
+import { useSlide } from "@/lib/slide"
 import { getModel, post, watch, type Model } from "@/lib/api"
 import { EditorScreen } from "@/screens/EditorScreen"
 
 export type Send = (name: string, body?: object) => Promise<Model | null>
-type Toast = { text: string; bad?: boolean; reload?: boolean }
+type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be done about it right away. */ act?: ToastAct }
+export type ToastAct = { label: string; run(): void }
+export type Say = (text: string, bad?: boolean, act?: ToastAct) => void
 
 const toastVariants = cva("fixed bottom-20 flex items-center gap-3 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
   variants: { bad: { true: "bg-removed text-destructive", false: "bg-popover text-popover-foreground" } },
@@ -27,16 +30,17 @@ const fresh = params.has("new")
 export function App() {
   const [model, setModel] = useState<Model | null>(null)
   const list = useList()
+  const [listDrawn, listBox] = useSlide<HTMLDivElement>(list.shown, "left")
   const keys = useMemo(() => keysWith(model?.keys ?? {}), [model?.keys])
   const [busy, setBusy] = useState(false)
   /** Why there is nothing to show yet. */
   const [failed, setFailed] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
 
-  const say = useCallback((text: string, bad = false) => setToast({ text, bad }), [])
+  const say: Say = useCallback((text, bad = false, act) => setToast({ text, bad, act }), [])
   useEffect(() => {
     if (!toast || toast.reload) return
-    const timer = setTimeout(() => setToast(null), toast.bad ? 8000 : 4000)
+    const timer = setTimeout(() => setToast(null), toast.bad || toast.act ? 8000 : 4000)
     return () => clearTimeout(timer)
   }, [toast])
 
@@ -103,7 +107,12 @@ export function App() {
     <KeysContext value={keys}>
       <TooltipProvider delayDuration={400}>
         <div className="flex h-full">
-          {model && !inDesktop && list.shown && <ProjectsSidebar model={model} list={list} send={send} say={say} />}
+          {model && listDrawn && (
+            <div ref={listBox} className="flex w-64 shrink-0">
+              {/* In the app the list is a page of its own, laid over this place. */}
+              {!inDesktop && <ProjectsSidebar model={model} list={list} send={send} say={say} />}
+            </div>
+          )}
           {model && (
             <EditorScreen
               key={model.project.root}
@@ -129,6 +138,18 @@ export function App() {
         {toast && (
           <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })}>
             {toast.text}
+            {toast.act && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setToast(null)
+                  toast.act!.run()
+                }}
+              >
+                {toast.act.label}
+              </Button>
+            )}
             {toast.reload && (
               <Button size="sm" onClick={() => location.reload()}>
                 Обновить
