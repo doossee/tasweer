@@ -261,6 +261,8 @@ export class Delivery {
     }
     this.base = await this.git(['rev-parse', 'HEAD'])
     await this.lay(files)
+    // This is all that goes into the commit: what is brought in later is only for the checks.
+    await this.git(['add', '--all', '--', this.folder])
     await this.furnish()
   }
 
@@ -329,7 +331,8 @@ export class Delivery {
     const ignored = await list('--others', '--ignored', '--exclude-standard', '--', `${this.prefix}src`)
     // The same list that Claude Code goes by when it makes a worktree.
     const wanted = fs.existsSync(path.join(top, '.worktreeinclude')) ? await list('--others', '--ignored', '--exclude-from=.worktreeinclude') : []
-    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|json)$/.test(f)), ...wanted]) {
+    // Generated code often hides itself with a .gitignore of its own, and has to stay hidden from hooks that add everything.
+    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|json|gitignore)$/.test(f)), ...wanted]) {
       const to = path.join(dir, file)
       if (fs.existsSync(to) || !fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })?.isFile()) continue
       fs.mkdirSync(path.dirname(to), { recursive: true })
@@ -343,17 +346,13 @@ export class Delivery {
       this.set('copy', { note: ok ? '' : 'Пакеты новой версии не поставились, проверяю с теми, что есть' })
     }
     for (const file of await list('--', 'package.json', '*/package.json')) linkPackages(top, dir, path.dirname(file))
-    // The folder with the hooks of husky is not kept in git.
+    // Husky keeps the folder with the hooks, or what they call in it, out of git.
     const hooks = await this.git(['config', '--default', '', 'core.hooksPath'])
-    if (hooks && !path.isAbsolute(hooks) && !fs.existsSync(path.join(dir, hooks)) && fs.existsSync(path.join(top, hooks))) {
-      fs.mkdirSync(path.dirname(path.join(dir, hooks)), { recursive: true })
-      fs.symlinkSync(path.join(top, hooks), path.join(dir, hooks))
-    }
+    if (hooks && !path.isAbsolute(hooks) && !/^(\.\/)?\.git\/|node_modules/.test(hooks) && fs.existsSync(path.join(top, hooks))) fs.cpSync(path.join(top, hooks), path.join(dir, hooks), { recursive: true, force: false })
   }
 
   /** The commit is made at once, because checks look at commits. Its words may still change. */
   async commit() {
-    await this.git(['add', '--all', '--', this.folder])
     this.files = names(await this.git(['diff', '--cached', '--name-only', '--no-renames', '-z', this.base], { raw: true }))
     if (!this.files.length && !this.extra) throw new Error(this.open ? 'Всё это уже отправлено.' : `Эти правки уже есть в ветке ${this.target}.`)
     await this.guess()

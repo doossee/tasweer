@@ -205,7 +205,9 @@ test('правки рядом с незаконченным уходят вме�
 })
 
 test('хуки проекта работают при коммите и отправке', async () => {
-  const { mine, edit, start, of } = team({ 'app/.husky/pre-commit': '#!/bin/sh\ngrep -q плохо app/src/b.tsx && echo "нельзя" && exit 1\nexit 0\n' })
+  const { mine, edit, start, of, server } = team({ 'app/.husky/pre-commit': '#!/bin/sh\ngit add -A\ngrep -q плохо app/src/b.tsx && echo "нельзя" && exit 1\nexit 0\n' })
+  mine.put('app/src/gen/.gitignore', '*')
+  mine.put('app/src/gen/messages.js', 'export {}')
   // Husky keeps the folder that git looks into out of git.
   fs.mkdirSync(path.join(mine.root, 'app/.husky/_'))
   fs.writeFileSync(path.join(mine.root, 'app/.husky/_/.gitignore'), '*')
@@ -216,8 +218,14 @@ test('хуки проекта работают при коммите и отпр
   // The person may still decide to send it.
   const sent = await bad.send()
   assert.equal(of(sent.branch, 'app/src/b.tsx'), text({ 3: 'плохо\n' }))
+  // Neither the hooks nor generated code go along.
+  assert.equal(execFileSync('git', ['diff', '--name-only', 'develop', sent.branch], { cwd: server }).toString(), 'app/src/b.tsx\n')
+  // An older husky has its folder in git, all but some files.
+  fs.writeFileSync(path.join(mine.root, 'app/.husky/commit-msg'), '#!/bin/sh\necho "прочитано"\n', { mode: 0o755 })
+  mine.git('config', 'core.hooksPath', 'app/.husky')
   const good = await start([await edit('src/b.tsx', text({ 3: 'хорошо\n' }))])
   assert.equal(step(good, 'hooks').status, 'ok')
+  assert.match(good.logs.get('hooks'), /прочитано$/)
   good.stop()
 })
 
@@ -273,13 +281,14 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
 })
 
 test('пакеты связываются по одному, свои пакеты ведут в копию, а чужие записи остаются отдельно', async () => {
-  const { mine, edit, start } = team({ 'packages/ui/package.json': '{ "name": "ui" }', 'packages/ui/index.js': '1', '.worktreeinclude': 'local.md\n', '.gitignore': 'node_modules\nlocal.md\n*.gen.ts\n' })
+  const { mine, edit, start } = team({ 'packages/ui/package.json': '{ "name": "ui" }', 'packages/ui/index.js': '1', '.worktreeinclude': 'local.md\n.env.local\n', '.gitignore': 'node_modules\nlocal.md\n*.gen.ts\n' })
   const at = (file) => path.join(mine.root, file)
   mine.put('app/node_modules/react/index.js', 'react')
   mine.put('app/node_modules/@scope/one/index.js', 'one')
   mine.put('app/node_modules/.vite/cache', 'x')
   fs.symlinkSync('../../packages/ui', at('app/node_modules/ui'))
   mine.put('local.md', 'своё')
+  mine.put('app/.env.local', 'TOKEN=1')
   mine.put('app/src/routes.gen.ts', 'export {}')
   const delivery = await start([await edit('src/b.tsx', text({ 3: 'правка\n' }))])
   const real = (file) => fs.realpathSync(path.join(delivery.dir, file))
@@ -287,7 +296,7 @@ test('пакеты связываются по одному, свои пакет
   assert.equal(real('app/node_modules/@scope/one'), at('app/node_modules/@scope/one'))
   assert.equal(real('app/node_modules/ui'), path.join(delivery.dir, 'packages/ui'))
   assert.equal(fs.existsSync(path.join(delivery.dir, 'app/node_modules/.vite')), false)
-  assert.deepEqual(['local.md', 'app/src/routes.gen.ts'].map((f) => fs.readFileSync(path.join(delivery.dir, f), 'utf8')), ['своё', 'export {}'])
+  assert.deepEqual(['local.md', 'app/.env.local', 'app/src/routes.gen.ts'].map((f) => fs.readFileSync(path.join(delivery.dir, f), 'utf8')), ['своё', 'TOKEN=1', 'export {}'])
   assert.deepEqual(delivery.files, ['app/src/b.tsx'])
   delivery.stop()
   assert.equal(fs.readFileSync(at('app/node_modules/react/index.js'), 'utf8'), 'react')
