@@ -746,6 +746,7 @@ export default function tasweer(given = {}, chosen = false) {
         return state()
       },
       words: (asked) => project.findWords(asked),
+      lists: (asked) => project.findLists(asked),
       pages: (asked) => project.pages(asked),
       search: (asked) => project.search(asked),
       /** Where the page takes data from: a server from the project's list, or null for the project's own setup. */

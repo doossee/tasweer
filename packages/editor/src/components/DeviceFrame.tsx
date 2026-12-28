@@ -18,6 +18,7 @@ import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { chainOf, findDrops, homeOf, isOpen, line, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
+import { rectOfThing, type Thing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -34,6 +35,8 @@ export type Picking = {
   add?: boolean
   /** The site has only been used: the component that is open stays open. */
   stay?: boolean
+  /** What was pressed: it may be one thing of a list that the element shows. */
+  at?: Element | null
 }
 
 type Props = {
@@ -46,6 +49,8 @@ type Props = {
   copy: number
   /** What is selected together with it. */
   more: string[]
+  /** A part of the selected element that is meant: a column of a table, or a tab. */
+  thing: Thing | null
   marks: boolean
   /** Elements with an open task. */
   pins: string[]
@@ -418,7 +423,7 @@ export function DeviceFrame(props: Props) {
   })
 
   const isPicked = (id: string) => id === selected || more.includes(id)
-  const pick = (node: TreeNode | null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0 })
+  const pick = (node: TreeNode | null, at: Element | null = null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, at })
 
   /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
   const press = ({ x, y }: { x: number; y: number }) => {
@@ -444,9 +449,10 @@ export function DeviceFrame(props: Props) {
     if (e.shiftKey) return void (node && props.onSelect(node.id, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
-    if (!kept) pick(node)
+    const at = point(e)
+    if (!kept) pick(node, doc()!.elementFromPoint(at.x, at.y))
     if (node) {
-      drag.current = hold(node, kept, point(e))
+      drag.current = hold(node, kept, at)
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
@@ -532,8 +538,8 @@ export function DeviceFrame(props: Props) {
     setChoice(null)
     const hit = nodeAt(e)
     const node = aimedAt(hit)
-    if (!node || !isPicked(node.id)) pick(node)
     const { x, y } = point(e)
+    if (!node || !isPicked(node.id) || more.length === 0) pick(node, doc()!.elementFromPoint(x, y))
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
@@ -716,7 +722,8 @@ export function DeviceFrame(props: Props) {
     outlined.current = !interactive && Boolean(marks || entered || hover || pointed || selected || pins.length)
   })
 
-  const anchor = props.bar && !editing && !drop && !choice ? rectOf(chosen) : null
+  const part = props.thing?.inner && props.thing.items[0].ownerDocument === doc() ? rectOfThing(props.thing) : null
+  const anchor = props.bar && !editing && !drop && !choice ? (part ?? rectOf(chosen)) : null
   const near = anchor && onCanvas(anchor)
   const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
 
@@ -767,7 +774,8 @@ export function DeviceFrame(props: Props) {
                   {!editing && !drop && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && more.filter(known).map((id) => outline(id, "selected"))}
-                  {!editing && known(selected) && outline(selected, "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
                     const r = rectOf([n])
                     return r && (
@@ -815,7 +823,7 @@ export function DeviceFrame(props: Props) {
         )}
         {near && near.bottom > 0 && near.top < height && near.right > 0 && near.left < device.width * scale && (
           <Floating
-            key={selected}
+            key={`${selected} ${part ? props.thing!.index : ""}`}
             rect={near}
             around={dialog && onCanvas(dialog.getBoundingClientRect())}
             height={height}

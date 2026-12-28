@@ -3,10 +3,10 @@
 import { children, parseSource } from './parse.js'
 
 /** Attributes and calls whose strings are never read by a visitor. */
-const TECHNICAL = new Set(['className', 'class', 'id', 'key', 'type', 'href', 'to', 'src', 'role', 'htmlFor', 'variant', 'size', 'rel', 'target', 'method', 'path'])
+export const TECHNICAL = new Set(['className', 'class', 'id', 'key', 'type', 'href', 'to', 'src', 'role', 'htmlFor', 'variant', 'size', 'rel', 'target', 'method', 'path'])
 const CLASSES = new Set(['cn', 'clsx', 'cx', 'cva', 'twMerge', 'require', 'import'])
 /** Beside one of these `value` is not what is read: `{ value: '7', label: 'Неделя' }`. */
-const LABELS = new Set(['label', 'title', 'text', 'name', 'children'])
+export const LABELS = new Set(['label', 'title', 'text', 'name', 'children'])
 /** What only chooses or gathers values, and hands them on as they are. */
 const HANDS_ON = /^(ArrayExpression|AssignmentPattern|ConditionalExpression|LogicalExpression|JSXExpressionContainer|TS\w+)$/
 

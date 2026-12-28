@@ -162,6 +162,8 @@ function describe(model: Model, e: Edit): string {
       return `Удаление: ${e.name}`
     case "duplicate":
       return `Копия: ${e.name}`
+    case "list":
+      return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
     case "wrap":
       return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
     case "insert":

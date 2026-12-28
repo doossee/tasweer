@@ -5,6 +5,7 @@ import { ChevronUp, Component, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
 import type { Actions } from "@/components/Inspector"
+import { ThingBar } from "@/components/ThingBar"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -18,6 +19,7 @@ import { inCode, propName, valueName } from "@/lib/names"
 import { acting, chainTo, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
+import type { Thing, ThingDoing } from "@/lib/things"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf, REPEATS, timesOf, type Part } from "@/lib/words"
@@ -127,6 +129,8 @@ type Props = {
   match: Match | null
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** The thing of a list that is selected: a part of the element, or all of it. */
+  thing: { of: Thing; name: string; doing: ThingDoing } | null
   full: boolean
   actions: Actions
   onFull(): void
@@ -136,7 +140,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, part, full, actions, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, part, thing, full, actions, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -150,103 +154,117 @@ export function QuickBar({ model, id, dom, copies, width, match, part, full, act
 
   return (
     <Panel data-quick="" className="max-w-full flex-row items-center gap-0.5 rounded-xl p-1 shadow-lg">
-      <Popover>
-        <Tooltip label="Выбрать блок вокруг" keys="⇧Enter">
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="sm" disabled={!outside.length} className={cn("max-w-44 gap-1 px-2 disabled:opacity-100", instance && "text-component", custom && "text-custom")}>
+      {thing?.of.inner ? (
+        <>
+          <ThingBar thing={thing.of} name={thing.name} doing={thing.doing} />
+          <Tooltip label={`Выбрать ${nameOf(model, el)} целиком`} keys="⇧Enter">
+            <Button variant="ghost" size="sm" className={cn("max-w-32 px-2", instance && "text-component", custom && "text-custom")} onClick={thing.doing.leave}>
               <span className="truncate">{nameOf(model, el)}</span>
-              {copies > 1 && (
-                <span className="text-muted-foreground tabular-nums" title={REPEATS}>
-                  {timesOf(copies)}
-                </span>
-              )}
-              {outside.length > 0 && <ChevronUp className="text-muted-foreground" />}
             </Button>
-          </PopoverTrigger>
-        </Tooltip>
-        <PopoverContent side="top" className="max-h-80 w-60 overflow-y-auto">
-          {outside.map((node) => (
-            <PopoverClose asChild key={node.id}>
-              <RowButton variant={isComponent(model, model.elements[node.id]) ? "component" : undefined} onClick={() => onSelect(node)}>
-                <span className="truncate">{labelOf(model, node.id)}</span>
-              </RowButton>
-            </PopoverClose>
-          ))}
-        </PopoverContent>
-      </Popover>
+          </Tooltip>
+        </>
+      ) : (
+        <>
+          <Popover>
+            <Tooltip label="Выбрать блок вокруг" keys="⇧Enter">
+              <PopoverTrigger asChild>
+                <Button variant="ghost" size="sm" disabled={!outside.length} className={cn("max-w-44 gap-1 px-2 disabled:opacity-100", instance && "text-component", custom && "text-custom")}>
+                  <span className="truncate">{nameOf(model, el)}</span>
+                  {copies > 1 && (
+                    <span className="text-muted-foreground tabular-nums" title={REPEATS}>
+                      {timesOf(copies)}
+                    </span>
+                  )}
+                  {outside.length > 0 && <ChevronUp className="text-muted-foreground" />}
+                </Button>
+              </PopoverTrigger>
+            </Tooltip>
+            <PopoverContent side="top" className="max-h-80 w-60 overflow-y-auto">
+              {outside.map((node) => (
+                <PopoverClose asChild key={node.id}>
+                  <RowButton variant={isComponent(model, model.elements[node.id]) ? "component" : undefined} onClick={() => onSelect(node)}>
+                    <span className="truncate">{labelOf(model, node.id)}</span>
+                  </RowButton>
+                </PopoverClose>
+              ))}
+            </PopoverContent>
+          </Popover>
 
-      {part && (
-        <Tooltip label={`Часть ${part.name}: вид изменится ${part.reach}. Нажмите, чтобы выбрать ${part.name} целиком`}>
-          <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
-            {part.reach}
-          </Button>
-        </Tooltip>
+          {part && (
+            <Tooltip label={`Часть ${part.name}: вид изменится ${part.reach}. Нажмите, чтобы выбрать ${part.name} целиком`}>
+              <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
+                {part.reach}
+              </Button>
+            </Tooltip>
+          )}
+
+          {custom && target && (
+            <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>
+              <Replace />
+              Заменить на {target.name}
+            </Button>
+          )}
+
+          {instance &&
+            groups.map(([group, values]) => {
+              const fallback = instance.cva!.defaults[group]
+              return (
+                <Select
+                  key={group}
+                  disabled={el.dynamic.includes(group)}
+                  value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
+                  onValueChange={(v) => actions.stage({ type: "prop", id, name: group, value: v === fallback && !instance.cva!.required?.includes(group) ? null : v })}
+                >
+                  <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
+                    {propName(group)}
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.keys(values).map((v) => (
+                      <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                        {valueName(v)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )
+            })}
+          {instance && (
+            <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
+              <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
+                <Component />
+                Вид
+              </Button>
+            </Tooltip>
+          )}
+
+          {!custom &&
+            slot &&
+            (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
+              const { classes, target } = slot
+              const sides = sidesOf(property)
+              const find = (properties: string[]) => acting(classes, properties, width, model.theme)
+              const at = sides ? decides(sides, find) : find([property])
+              const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : [property], width, model.theme)
+              return (
+                <ClassControl
+                  key={property}
+                  property={property}
+                  note={conditionLabel(condition, model.theme) ?? ""}
+                  util={at ? (sides ? restated(property, at.util) : at.util) : ""}
+                  shown={shownNow(property, style, model.theme)}
+                  kept={Boolean(at && at.condition !== condition)}
+                  theme={model.theme}
+                  colors={model.colors}
+                  resolveColor={actions.resolveColor}
+                  look="bare"
+                  onPreview={actions.preview}
+                  onChange={(next) => actions.stage({ type: "class", target, changes: sides ? sideChanges(sides, classes, condition, next) : { [`${condition}/${property}`]: next && (condition ? `${condition}:${next}` : next) } })}
+                />
+              )
+            })}
+          {thing && <ThingBar thing={thing.of} name={`${thing.of.index + 1} из ${thing.of.list.things.length}`} doing={thing.doing} />}
+        </>
       )}
-
-      {custom && target && (
-        <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>
-          <Replace />
-          Заменить на {target.name}
-        </Button>
-      )}
-
-      {instance &&
-        groups.map(([group, values]) => {
-          const fallback = instance.cva!.defaults[group]
-          return (
-            <Select
-              key={group}
-              disabled={el.dynamic.includes(group)}
-              value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
-              onValueChange={(v) => actions.stage({ type: "prop", id, name: group, value: v === fallback && !instance.cva!.required?.includes(group) ? null : v })}
-            >
-              <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
-                {propName(group)}
-              </SelectTrigger>
-              <SelectContent>
-                {Object.keys(values).map((v) => (
-                  <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
-                    {valueName(v)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )
-        })}
-      {instance && (
-        <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
-          <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
-            <Component />
-            Вид
-          </Button>
-        </Tooltip>
-      )}
-
-      {!custom &&
-        slot &&
-        (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
-          const { classes, target } = slot
-          const sides = sidesOf(property)
-          const find = (properties: string[]) => acting(classes, properties, width, model.theme)
-          const at = sides ? decides(sides, find) : find([property])
-          const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : [property], width, model.theme)
-          return (
-            <ClassControl
-              key={property}
-              property={property}
-              note={conditionLabel(condition, model.theme) ?? ""}
-              util={at ? (sides ? restated(property, at.util) : at.util) : ""}
-              shown={shownNow(property, style, model.theme)}
-              kept={Boolean(at && at.condition !== condition)}
-              theme={model.theme}
-              colors={model.colors}
-              resolveColor={actions.resolveColor}
-              look="bare"
-              onPreview={actions.preview}
-              onChange={(next) => actions.stage({ type: "class", target, changes: sides ? sideChanges(sides, classes, condition, next) : { [`${condition}/${property}`]: next && (condition ? `${condition}:${next}` : next) } })}
-            />
-          )
-        })}
 
       <Tooltip label="Все свойства" command="props">
         <Button variant="ghost" size="icon-sm" aria-label="Все свойства" aria-pressed={full} onClick={onFull}>
