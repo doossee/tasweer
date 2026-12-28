@@ -240,7 +240,7 @@ export default function tasweer(given = {}, chosen = false) {
       const steps = sessions.list.flatMap((s) => [s, ...s.past, ...s.future])
       const talks = sessions.list.flatMap((s) => s.tasks).flatMap((t) => t.turns)
       const all = [
-        ...steps.flatMap(({ edits, files = {} }) => [...edits, ...Object.values(files).flatMap(({ before, after }) => [before, after])]),
+        ...steps.flatMap(({ edits, files = {} }) => [...edits, ...edits.map((e) => e.picture?.whole), ...Object.values(files).flatMap(({ before, after }) => [before, after])]),
         ...talks.flatMap(({ originals = {}, assets = [] }) => [...Object.values(originals), ...assets]),
       ]
       return new Set(all.map((one) => one?.kept).filter(Boolean))

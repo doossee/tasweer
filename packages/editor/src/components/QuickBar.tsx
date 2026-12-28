@@ -1,10 +1,11 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
-import { ChevronUp, Component, ImageUp, Replace, SlidersHorizontal } from "lucide-react"
+import { ChevronUp, Component, ImageUp, Move, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
 import type { Actions } from "@/components/Inspector"
+import { MOVE } from "@/components/PictureField"
 import { ThingBar } from "@/components/ThingBar"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
@@ -13,6 +14,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
+import { useCut } from "@/lib/framing"
 import { fixedLook, quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
@@ -58,7 +60,7 @@ const SETTLE = 400
 const CLEAR = 6
 
 /** Stands by the selected element on the side where it hides the least of the page, and stays inside the canvas when the element does not. */
-export function Floating({ rect, around, height, press, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** Where the pointer was pressed: a second press there is still for the page. */ press?: { x: number; y: number } | null; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
+export function Floating({ rect, around, height, within: own, press, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** The screen cuts off what goes over its edge. */ within?: boolean; /** Where the pointer was pressed: a second press there is still for the page. */ press?: { x: number; y: number } | null; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   /** The side is chosen once: a bar that jumps while the element changes is hard to use. */
   const side = useRef({ name: "", since: 0 })
@@ -68,8 +70,8 @@ export function Floating({ rect, around, height, press, hides, children }: { rec
     const frame = bar.offsetParent.getBoundingClientRect()
     const area = bar.closest("[data-canvas]")!.getBoundingClientRect()
     const { offsetWidth: w, offsetHeight: h } = bar
-    const least = area.left - frame.left
-    const most = area.right - frame.left - w
+    const least = own ? SPACE : area.left - frame.left
+    const most = (own ? frame.width - SPACE : area.right - frame.left) - w
     const within = (left: number) => Math.max(least, Math.min(left, most))
     const above = rect.top - h - SPACE
     const below = rect.bottom + SPACE
@@ -140,15 +142,18 @@ type Props = {
   /** The blocks around this one, nearest first. */
   outside: TreeNode[]
   onSelect(node: TreeNode): void
-  /** Another picture can be asked for. */
-  onSwap?(): void
+  /** The picture that it is, or only frames. */
+  picture: Element | null
+  onSwap(): void
+  onMove(): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, onSwap }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
+  const cut = useCut(picture, model)
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
 
@@ -203,11 +208,19 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
             </Tooltip>
           )}
 
-          {onSwap && (
+          {picture && (
             <Tooltip label="Другая картинка с компьютера. Её можно и перетащить сюда">
               <Button variant="ghost" size="sm" className="px-2" onClick={onSwap}>
                 <ImageUp />
                 Заменить
+              </Button>
+            </Tooltip>
+          )}
+          {cut && (
+            <Tooltip label={MOVE}>
+              <Button variant="ghost" size="sm" className="px-2" onClick={onMove}>
+                <Move />
+                Сдвинуть
               </Button>
             </Tooltip>
           )}

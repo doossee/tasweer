@@ -24,7 +24,11 @@ export function preview(doms: Element[], look: Look | null) {
 
 /** Sizes that differ by less than this are the same: a share of the width may end in the middle of a pixel. */
 const HAIR = 0.6
-const isSame = (one: string, other: string) => one === other || Math.abs(Number.parseFloat(one) - Number.parseFloat(other)) < HAIR
+/** There may be several in one value: the place of a picture is "50% 21%". */
+const isSame = (one: string, other: string) => {
+  const [parts, others] = [one, other].map((value) => value.split(" "))
+  return one === other || (parts.length === others.length && parts.every((part, i) => Math.abs(Number.parseFloat(part) - Number.parseFloat(others[i])) < HAIR))
+}
 
 /** Whether the page looks like this without our help. */
 function isThere(at: Shown) {
@@ -58,7 +62,7 @@ export function keepPreview(doms: Element[], onLost?: () => void) {
   const from = performance.now()
   let come = Infinity
   const watch = new MutationObserver(() => (come = Math.min(come, performance.now())))
-  for (const dom of doms) watch.observe(dom, { attributes: true, attributeFilter: ["class"] })
+  for (const dom of [...doms, ...mine.elements]) watch.observe(dom, { attributes: true, attributeFilter: ["class"] })
   const timer = setInterval(() => {
     const now = performance.now()
     if (shown === mine && now - from < HELD && now - come < LATE && !isThere(mine)) return

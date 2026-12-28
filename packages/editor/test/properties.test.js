@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { nearestTo, stepBy } = await import('../src/lib/properties.ts')
+const { nearestTo, spotAt, stepBy } = await import('../src/lib/properties.ts')
+const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
   const theme = { any: false, max: true, spacing: { 1: 4, 2: 8, 38: 152, 40: 160 }, maxW: { xs: 320, sm: 384 } }
@@ -13,4 +14,21 @@ test('a size of its own is told the closest step, and only when it is close', ()
   assert.equal(near('maxW', 'max-w-[120px]'), null, 'every step is far from it')
   assert.equal(near('mt', '-mt-[7px]'), '-mt-2')
   assert.equal(near('mt', 'mt-2'), null)
+})
+
+test('which part of a picture is seen has names for its ends, and shares for the rest', () => {
+  const told = (property, x, y) => {
+    const { util, name } = spotAt(property, x, y)
+    // Whatever is written is read back as the same place.
+    assert.deepEqual([propertyOf(util), stepBy(property, util, {})?.css], [property, `${x}% ${y}%`])
+    return [util, name]
+  }
+  assert.deepEqual(told('fitAt', 50, 100), ['object-bottom', 'Низ'])
+  assert.deepEqual(told('fitAt', 100, 0), ['object-right-top', 'Справа сверху'])
+  assert.deepEqual(told('fitAt', 50, 21), ['object-[50%_21%]', '21% сверху'])
+  assert.deepEqual(told('fitAt', 0, 50), ['object-left', 'Левый край'])
+  assert.deepEqual(told('bgAt', 50, 50), ['bg-center', 'Середина'])
+  assert.deepEqual(told('bgAt', 12, 80), ['bg-[position:12%_80%]', '12% слева, 80% сверху'])
+  assert.equal(stepBy('fitAt', 'object-top-left', {}).name, 'Слева сверху', 'the newer name of a corner')
+  for (const [cls, property] of Object.entries({ 'object-cover': 'fit', 'bg-cover': null, 'bg-red-500': 'bg', 'bg-[#fff]': 'bg', 'bg-[url(/a.jpg)]': null })) assert.equal(propertyOf(cls), property, cls)
 })

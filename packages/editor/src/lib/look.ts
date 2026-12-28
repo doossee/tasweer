@@ -8,8 +8,8 @@ import { isComponent, nameOf } from "@/lib/words"
 export type Taken = { name: string; component: string | null; classes: string; /** Variants of a component. */ props: Record<string, string> }
 
 const inGroups = (...groups: string[]) => Object.keys(PROPERTIES).filter((p) => groups.includes(PROPERTIES[p].group))
-/** Given as a whole: what the first one does not have, the others lose. */
-const OWN = [...inGroups("text", "look"), "p", "px", "py", "pt", "pr", "pb", "pl"]
+/** Given as a whole: what the first one does not have, the others lose. Which part of a picture is seen is up to the picture. */
+const OWN = [...inGroups("text", "look").filter((p) => p !== "fitAt" && p !== "bgAt"), "p", "px", "py", "pt", "pr", "pb", "pl"]
 /** How the blocks in a box stand. It only suits a box of the same kind. */
 const INSIDE = inGroups("inside")
 

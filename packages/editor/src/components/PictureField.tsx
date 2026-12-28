@@ -1,26 +1,22 @@
 import { useEffect, useState } from "react"
-import { Feather, ImageUp } from "lucide-react"
+import { Feather, ImageUp, Move } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
-import { weighPicture } from "@/lib/api"
+import { weighPicture, type Model } from "@/lib/api"
+import { useCut } from "@/lib/framing"
 import { lighter } from "@/lib/lighter"
-import { sourceOf, widthOn } from "@/lib/photos"
+import { fileName, sourceOf, widthOn } from "@/lib/photos"
 import { weightOf } from "@/lib/words"
+
+/** What the button that moves a picture is for. */
+export const MOVE = "Картинка не помещается в рамку целиком. Выберите, что в ней видно"
 
 type Size = { width: number; height: number }
 type Weight = { bytes: number | null; /** The same picture in a file that does not hold the page back. */ light: File | null }
 const UNKNOWN: Weight = { bytes: null, light: null }
 /** The page takes one of several files for its screen, so the one that is seen says little of the others. */
 const isOneOfMany = (dom: Element) => dom.hasAttribute("srcset") || dom.parentElement?.localName === "picture"
-function fileName(src: string): string {
-  const name = src.startsWith("data:") ? "" : src.split(/[?#]/)[0].split("/").at(-1)!
-  try {
-    return decodeURIComponent(name)
-  } catch {
-    return name // It has a sign of its own in it: `100%.jpg`.
-  }
-}
 
 /** The file behind a picture of the page, also after the site has put another one there. */
 function useSource(dom: Element) {
@@ -59,17 +55,20 @@ function useWeight(dom: Element, src: string | null, size: Size | null): Weight 
 }
 
 type Props = {
+  model: Model
   dom: Element
   onSwap(): void
+  onMove(): void
   onLighten(src: string, file: File): void
 }
 
 /** The picture that the selected block shows, with what its file is like, and the ways to put another one there. */
-export function PictureField({ dom, onSwap, onLighten }: Props) {
+export function PictureField({ model, dom, onSwap, onMove, onLighten }: Props) {
   const src = useSource(dom)
   const [size, setSize] = useState<Size | null>(null)
   useEffect(() => setSize(null), [src])
   const { bytes, light } = useWeight(dom, src, size)
+  const cut = useCut(dom, model)
   if (!src) return null
   const name = fileName(src)
   const about = [size?.width && size.height && `${size.width} × ${size.height}`, bytes !== null && weightOf(bytes)].filter(Boolean).join(" · ")
@@ -89,10 +88,18 @@ export function PictureField({ dom, onSwap, onLighten }: Props) {
           {name}
         </PanelNote>
         {about && <PanelNote className="tabular-nums">{about}</PanelNote>}
-        <Button variant="secondary" size="sm" onClick={onSwap}>
-          <ImageUp />
-          Заменить…
-        </Button>
+        <div className="flex flex-wrap gap-1.5">
+          <Button variant="secondary" size="sm" onClick={onSwap}>
+            <ImageUp />
+            Заменить…
+          </Button>
+          {cut && (
+            <Button variant="secondary" size="sm" title={MOVE} onClick={onMove}>
+              <Move />
+              Сдвинуть
+            </Button>
+          )}
+        </div>
         {light && (
           <Button variant="secondary" size="sm" title="Страница с такой картинкой открывается дольше. На глаз она останется прежней." onClick={() => onLighten(src, light)}>
             <Feather />

@@ -148,6 +148,54 @@ test('у карточек из списка картинка меняется в
   })
 })
 
+test('сдвинутая картинка помнит, из какой она вырезана, а сдвинутая обратно пропадает из правок', async (t) => {
+  const site = await gallery(t, CARDS)
+  const ids = [site.by('img'), site.by('Card')]
+  const page = async () => (await (await fetch(`${site.url}/src/data/coffee.ts`)).text()).match(/assets\/[\w-]+\.\w+/)[0]
+  const put = (name, bytes, whole, src = '/src/assets/efiopia.jpg') => site.replace(src, ids, name, bytes, { nth: [[0, 3]], whole })
+  const about = ({ edits }) => edits.filter((e) => e.picture).map(({ picture: { name, whole, moved } }) => [name, whole?.at.y, moved])
+  const whole = async (bytes, y) => ({ kept: await site.keep(bytes), name: 'efiopia.jpg', width: 800, height: 600, at: { x: 50, y } })
+  assert.equal(await page(), 'assets/efiopia.jpg')
+
+  assert.deepEqual(about(await put('efiopia.webp', webp(1), await whole(jpg(1), 20))), [['efiopia-2.webp', 20, true]])
+  assert.equal(await page(), 'assets/efiopia-2.webp')
+  const again = '/src/assets/efiopia-2.webp'
+  assert.deepEqual(about(await put('efiopia.webp', webp(2), await whole(jpg(1), 0), again)), [['efiopia-2.webp', 0, true]])
+  assert.deepEqual((await put('efiopia.jpg', jpg(1), undefined, again)).edits, [])
+  assert.equal(await page(), 'assets/efiopia.jpg', 'страница получает прежнюю')
+
+  // One that the person has brought is another picture, whatever is seen of it.
+  assert.deepEqual(about(await put('Зёрна.jpg', jpg(5))), [['zerna.jpg', undefined, undefined]])
+  assert.deepEqual(about(await put('Зёрна.webp', webp(3), await whole(jpg(5), 80), '/src/assets/zerna.jpg')), [['zerna.webp', 80, false]])
+  await assert.rejects(put('Зёрна.webp', webp(4), { ...(await whole(jpg(5), 1)), kept: 'нет' }, '/src/assets/zerna.webp'), /уже нет/)
+})
+
+test('сдвинутая ещё раз картинка в теге помнит последний сдвиг', async (t) => {
+  const site = await gallery(t, { 'src/Page.tsx': `export function Page() {\n  return <img src="/tea.jpg" alt="" />\n}\n`, 'public/tea.jpg': jpg(1) })
+  const move = async (src, bytes, y) => {
+    const whole = { kept: await site.keep(jpg(1)), name: 'tea.jpg', width: 800, height: 600, at: { x: 50, y } }
+    const { edits } = await site.replace(src, site.by('img'), 'tea.webp', bytes, { whole })
+    return edits.filter((e) => e.picture).map((e) => [e.picture.name, e.picture.whole.at.y, e.picture.moved])
+  }
+  assert.deepEqual(await move('/tea.jpg', webp(1), 20), [['tea-2.webp', 20, true]])
+  assert.deepEqual(await move('/tea-2.webp', webp(2), 90), [['tea-2.webp', 90, true]])
+  assert.deepEqual(Buffer.from(await (await fetch(`${site.url}/tea-2.webp`)).arrayBuffer()), webp(2))
+})
+
+test('картинка, которая стала легче, меняется в одном месте, а в других остаётся лёгкой', async (t) => {
+  const site = await gallery(t, CARDS)
+  await site.lighten(['/images/kenya.jpg', webp(1)])
+  const model = await site.replace('/images/kenya.webp', [site.by('img'), site.by('Card')], 'пачка.png', png(3), { nth: [[2, 3]] })
+  assert.deepEqual(model.edits.filter((e) => e.stale), [])
+  assert.deepEqual(await site.changes(), {
+    code: `-  { name: 'Кения', image: '/images/kenya.jpg' },
+-  { name: 'Бразилия', image: '/images/kenya.jpg' },
++  { name: 'Кения', image: '/images/kenya.webp' },
++  { name: 'Бразилия', image: '/images/pachka.png' },`,
+    pictures: ['public/images/kenya.webp', 'public/images/pachka.png'],
+  })
+})
+
 test('с прежней картинкой в данных правка пропадает, и страница получает её обратно', async (t) => {
   const site = await gallery(t, CARDS)
   const ids = [site.by('img'), site.by('Card')]
@@ -446,6 +494,25 @@ test('лёгкий файл встаёт на место тяжёлого, бу�
   await site.call('apply', {})
   assert.deepEqual([site.read('src/assets/gora.webp'), site.has('src/assets/gora.jpg'), site.has('public/chashka.png')], [webp(4), false, false])
   await assert.rejects(site.lighten(['/src/assets/net.png', webp(5)]), /уже нет/)
+})
+
+test('лёгкий файл не путают с картинкой, которая так же называется в другой папке', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import cup from '@/cups/gora.jpg'\n\nexport function Page() {\n  return (\n    <main>\n      <img src="/tea/a.jpg" alt="" />\n      <img src="/coffee/gora.jpg" alt="" />\n      <img src={cup} alt="" />\n    </main>\n  )\n}\n`,
+    'public/tea/a.jpg': jpg(1), 'public/coffee/gora.jpg': jpg(2), 'src/cups/gora.jpg': jpg(3),
+  }, { plugins: [{ name: 'alias', config: ({ root }) => ({ resolve: { alias: { '@': path.join(root, 'src') } } }) }] })
+  await site.replace('/tea/a.jpg', site.by('img'), 'Гора.jpg', jpg(4))
+  await site.replace('/coffee/gora.jpg', site.by('img', 1), 'Река.png', png(1))
+  await site.replace('/src/cups/gora.jpg', site.by('img', 2), 'Чашка.png', png(2))
+  const before = await site.changes()
+  assert.deepEqual(before.pictures, ['public/coffee/reka.png', 'public/tea/gora.jpg', 'src/cups/chashka.png'])
+  const { edits } = await site.lighten(['/tea/gora.jpg', webp(1)])
+  assert.deepEqual(edits.filter((e) => e.stale), [])
+  const after = await site.changes()
+  assert.deepEqual(after.pictures, ['public/coffee/reka.png', 'public/tea/gora.webp', 'src/cups/chashka.png'])
+  assert.equal(after.code, before.code.replace('+      <img src="/tea/gora.jpg"', '+      <img src="/tea/gora.webp"'))
+  await site.call('apply', {})
+  assert.match(site.read('src/Page.tsx').toString(), /cups\/chashka\.png[^]*tea\/gora\.webp[^]*coffee\/reka\.png/)
 })
 
 test('картинка проекта становится легче везде, где код её называет', async (t) => {
