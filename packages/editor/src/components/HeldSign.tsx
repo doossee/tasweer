@@ -20,13 +20,13 @@ const STAY = 500
 
 /** Tells what becomes of a picture that is held over the window: it goes on the site, or Claude looks at it. The other way is one move aside. */
 export function HeldSign({ pictures, viewing, onSite, onStay }: Props) {
-  const { held, hold, take, add } = pictures
+  const { held, moved, hold, take, add } = pictures
   useEffect(() => {
     if (!viewing || held !== "site") return
     const timer = setTimeout(onStay, STAY)
     return () => clearTimeout(timer)
   }, [viewing, held])
-  if (!held) return null
+  if (!held || (moved && !onSite)) return null
   const half = (use: Use, Icon: LucideIcon, words: string, onFiles: (files: File[]) => void) => (
     <div
       data-use={use}
@@ -44,7 +44,7 @@ export function HeldSign({ pictures, viewing, onSite, onStay }: Props) {
       {viewing && held === "claude" && <div className="pointer-events-none absolute inset-0 z-30 rounded-xl bg-background/70 ring-2 ring-ring ring-inset" />}
       <Panel data-dropping="" className="absolute bottom-[calc(1rem+var(--lift,0px))] left-1/2 z-30 w-max -translate-x-1/2 flex-row gap-1 p-1 whitespace-nowrap shadow-lg">
         {onSite && half("site", ImagePlus, "Поставить на сайт", onSite)}
-        {half("claude", MessageSquare, "Показать Claude", add)}
+        {!moved && half("claude", MessageSquare, "Показать Claude", add)}
       </Panel>
     </>
   )

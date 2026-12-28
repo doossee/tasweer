@@ -3,13 +3,14 @@ import { ArrowUp, Camera, ImagePlus, Layers2, Square, SquareDashedMousePointer, 
 
 import { VoiceButton, type VoiceButtonProps } from "@/components/VoiceButton"
 import { Button } from "@/components/ui/button"
+import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { Pictures } from "@/lib/pictures"
+import type { Picture, Pictures } from "@/lib/pictures"
 import { cn } from "@/lib/utils"
-import { REPEATS, timesOf } from "@/lib/words"
+import { REPEATS, timesOf, weightOf } from "@/lib/words"
 
 export type VoiceProps = Pick<VoiceButtonProps, "speech" | "words" | "call" | "say">
 
@@ -28,6 +29,8 @@ type Props = {
   pictures: Pictures
   /** Takes a picture of the page as it is on screen, where that is possible. */
   onShoot?(): void
+  /** They go on the site instead. Nothing where the site cannot take them. */
+  onSite?(files: File[]): void
   /** Claude is at work: with nothing written, the round button stops it. */
   onStop?(): void
   onSubmit(text: string): Promise<boolean>
@@ -38,7 +41,7 @@ type Props = {
 }
 
 /** The field where Claude is told what to do. Enter sends, Shift+Enter starts a new line. */
-export function Composer({ label, placeholder, text, onText, about, copies = 1, focus, voice, pictures, onShoot, onStop, onSubmit, onVariants, row, className }: Props) {
+export function Composer({ label, placeholder, text, onText, about, copies = 1, focus, voice, pictures, onShoot, onSite, onStop, onSubmit, onVariants, row, className }: Props) {
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (focus) field.current?.focus()
@@ -76,14 +79,7 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
       {list.length > 0 && (
         <ul aria-label="Картинки для Claude" className="flex flex-wrap gap-2 px-3 pt-2.5">
           {list.map((p) => (
-            <li key={p.id} className="relative">
-              <span className="flex h-14 max-w-32 min-w-10 items-center justify-center overflow-hidden rounded-lg border">
-                <img src={p.url} alt={p.name} title={p.name} className="see-through max-h-full max-w-full" />
-              </span>
-              <Button variant="secondary" size="icon-xs" className="absolute -top-1.5 -right-1.5 rounded-full" aria-label={`Убрать ${p.name}`} title="Убрать" onClick={() => pictures.remove(p.id)}>
-                <X />
-              </Button>
-            </li>
+            <Attached key={p.id} picture={p} onSite={p.photo ? onSite : undefined} onMove={pictures.move} onRemove={() => pictures.remove(p.id)} />
           ))}
         </ul>
       )}
@@ -141,6 +137,58 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
         </div>
       </div>
     </form>
+  )
+}
+
+type AttachedProps = { picture: Picture; onSite?(files: File[]): void; onMove(picture: Picture | null): void; onRemove(): void }
+
+/** A picture that goes with the words. A press shows it larger. It can also go on the site itself: from there, or dragged out of the chat. */
+function Attached({ picture, onSite, onMove, onRemove }: AttachedProps) {
+  const { name, url, photo, file } = picture
+  const about = photo && `${photo.width} × ${photo.height} · ${weightOf(photo.bytes)}`
+  return (
+    <li className="relative">
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={name}
+            title={onSite ? `${name}. Её можно перетащить на сайт` : name}
+            className="flex h-14 max-w-32 min-w-10 items-center justify-center overflow-hidden rounded-lg border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            draggable={Boolean(onSite)}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "copy"
+              e.dataTransfer.setData("application/x-tasweer", name)
+              // The browser gives the dragging up when the page changes in the same moment.
+              setTimeout(() => onMove(picture))
+            }}
+            onDragEnd={() => onMove(null)}
+          >
+            <img src={url} alt="" draggable={false} className="see-through max-h-full max-w-full" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="top" data-attached="" className="flex w-72 flex-col gap-1.5">
+          <img src={url} alt={name} draggable={false} className="see-through max-h-64 w-full rounded-lg object-contain" />
+          <PanelNote className="flex gap-3 px-2">
+            <span className="min-w-0 flex-1 truncate" title={name}>
+              {name}
+            </span>
+            {about && <span className="shrink-0 tabular-nums">{about}</span>}
+          </PanelNote>
+          {onSite && (
+            <PopoverClose asChild>
+              <RowButton onClick={() => onSite([file])}>
+                <ImagePlus />
+                Поставить на сайт
+              </RowButton>
+            </PopoverClose>
+          )}
+        </PopoverContent>
+      </Popover>
+      <Button variant="secondary" size="icon-xs" className="absolute -top-1.5 -right-1.5 rounded-full" aria-label={`Убрать ${name}`} title="Убрать" onClick={onRemove}>
+        <X />
+      </Button>
+    </li>
   )
 }
 
