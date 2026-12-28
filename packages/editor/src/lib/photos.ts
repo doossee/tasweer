@@ -5,7 +5,7 @@ import type { Say } from "@/App"
 import { addressOf, findPicture, keptUrl, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown, type Whole } from "@/lib/api"
 import { lighter } from "@/lib/lighter"
 import { keep } from "@/lib/pictures"
-import { chainOf, lookOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, chainOf, lookOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { weightOf } from "@/lib/words"
 
 /** A picture on the page. */
@@ -60,16 +60,9 @@ export function fileName(src: string): string {
 
 /** What is selected with a picture: the block that only frames it, and otherwise the picture alone. */
 export function holderOf(model: Model, tree: Tree, dom: Element, entered: string | null): TreeNode | null {
-  const node = nodeOf(dom, tree)
+  const node = blockOf(tree, dom)
   const block = meant(model, tree, node, entered)
   return node && model.elements[node.id] && !(block && pictureIn(block) === dom) ? node : block
-}
-
-/** The block that an element belongs to: one from a library has none of its own. */
-function nodeOf(dom: Element, tree: Tree): TreeNode | null {
-  let at: Element | null = dom
-  while (at && !tree.byDom.has(at)) at = at.parentElement
-  return at && tree.byDom.get(at)!
 }
 
 /** Words that stand with a picture of a list, enough to find it there. */
@@ -78,7 +71,7 @@ const MOST_WORDS = 1000
 /** What the server is asked about: the picture with all that it comes through on its way to the page. */
 export function spotOf(dom: Element, tree: Tree): Spot | null {
   const src = sourceOf(dom)
-  const chain = chainOf(nodeOf(dom, tree))
+  const chain = chainOf(blockOf(tree, dom))
   if (!src || !chain.length) return null
   const rows = chain.flatMap((node) => {
     const same = (node.parent?.children ?? tree.roots).filter((n) => n.id === node.id)

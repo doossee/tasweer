@@ -11,6 +11,7 @@ import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { entryOf, findGate } from './gate.js'
+import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
@@ -246,6 +247,15 @@ export class Project {
     return found
   }
 
+  /** A file of the code with its drafts, also one that holds no markup. Null when it cannot be read: the page shows what is wrong with it. */
+  readable(file) {
+    try {
+      return this.isModule(file) ? this.live(this.read(file)) : parseModule(file, this.text(file) ?? '')
+    } catch {
+      return null
+    }
+  }
+
   /** What a file takes and gives, also when it holds no components. */
   moduleOf(file, mods) {
     const mod = mods.get(file)
@@ -403,6 +413,7 @@ export class Project {
       for (const el of mod.elements.values()) {
         const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
         info.component = await this.componentKey(el.tag, mod, lives)
+        info.icon = iconOf(mod, el.tag)?.source
         info.owner = el.owner ? `${mod.file}#${el.owner}` : null
         info.className = className && plainSlot(className)
         info.line = lineOnDisk(el)
@@ -442,6 +453,7 @@ export class Project {
       colors: Object.keys(colors),
       colorValues: colors,
       theme,
+      icons: setsOf(mods.values()),
       showOriginal: this.showOriginal,
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
@@ -520,12 +532,14 @@ export class Project {
     if (input.type === 'locale') return this.stagePhrase(input)
     if (input.type === 'literal') return this.stageLiteral(input)
     if (input.type === 'list') return this.stageList(input)
+    if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
     if (input.type === 'picture' && !input.code) return new Images(this).replace(input)
     if (isAdding(input)) return new Images(this).add(input)
     const { mods } = this.scan()
     const place = input.place && addressOf(input.place)
     const address = input.id ?? input.target ?? input.cva ?? place
-    const mod = address && mods.get(fileOf(address))
+    // An icon that stands in the data of a file has no address but the file.
+    const mod = mods.get(address ? fileOf(address) : input.file)
     if (!mod) throw new EditError('Файл не найден в проекте.')
     this.writable(mod.file)
     this.follow(new Map([[mod.file, mod]]))
@@ -545,7 +559,7 @@ export class Project {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
       if (edit.type === 'class') Object.assign(joined, { changes: { ...old.changes, ...edit.changes }, was: old.was })
-      if (['text', 'picture'].includes(edit.type)) joined.was = old.was
+      if (['text', 'picture', 'icon'].includes(edit.type)) joined.was = old.was
       const without = mine.filter((e) => e !== old)
       const merged = mine.with(at, joined)
       const { code } = fold(mod, merged).draft
@@ -602,6 +616,16 @@ export class Project {
   /** Whether another picture can take the place of one on the page, and where the code names it. */
   findImage(asked) {
     return placesFor(this, asked)
+  }
+
+  /** A file that takes icons from this package. */
+  iconsIn(source) {
+    return [...this.scan().mods.values()].find((mod) => mod.imports.some((i) => i.source === source))?.file ?? null
+  }
+
+  /** Where the code says which icon this is. */
+  async findIcon(asked) {
+    return { places: await findIcon(this, asked) }
   }
 
   /** Edits that were made as one, in their order. */
@@ -1250,6 +1274,19 @@ export class Project {
     }
   }
 
+  /** Another icon in a file without markup. Changing the same one again goes on with the same edit. */
+  stageIcon({ type, file, way, was, name, source, from }) {
+    this.writable(file)
+    const last = this.edits.findLast((e) => e.file === file)
+    const again = last?.type === 'icon' && last.way === way && last.source === (from ?? source) && last.name === was ? last : null
+    const rest = this.edits.filter((e) => e !== again)
+    const edit = { type, uid: newId(), file, rev: '', way, was, name, source, from, ...(again && { uid: again.uid, v: (again.v ?? 0) + 1, was: again.was, from: again.from ?? again.source }) }
+    changeIconIn(file, foldText(file, this.disk(file), rest.filter((e) => e.file === file)).code, edit)
+    // The one that was there at first is back.
+    this.edits = edit.was === edit.name && (edit.from ?? source) === source ? rest : [...rest, edit]
+    return { files: [file], select: null }
+  }
+
   /** The copy of a thing has words of its own from the start: whoever calls it something else does not mean the other one. What many places say stays one phrase, unless it is the name of the thing. */
   copyWords({ said: labels }, name, pair) {
     const all = this.phrases()
@@ -1289,9 +1326,10 @@ export class Project {
       : edit.type === 'prop' ? e.id === edit.id && e.name === edit.name
       : edit.type === 'class' ? e.target === edit.target
       : edit.type === 'picture' ? e.id === edit.id && e.name === edit.name && e.at === edit.at
+      : edit.type === 'icon' ? e.id === edit.id && e.way === edit.way
       : false)
     const at = edits.findLastIndex(same)
-    const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant', 'picture'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
+    const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant', 'picture', 'icon'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
     if (at > rebuilt) return at
     // Dragging the same block again just changes where it lands.
     return edit.type === 'move' && edits.at(-1)?.type === 'move' && edits.at(-1).id === edit.id ? edits.length - 1 : -1
@@ -1333,7 +1371,11 @@ export class Project {
       // A block carried over from another file comes ready.
       if (edit.needs) return
       edit.needs = []
-      if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
+      if (edit.icon) {
+        const { name, source, props } = edit.icon
+        edit.needs.push({ component: name, imported: name, importPath: source, other: otherName(name) })
+        edit.code = tagOf(name, props)
+      } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
       else {
         const [file, name] = edit.componentKey.split('#')
         const home = mods.get(file)

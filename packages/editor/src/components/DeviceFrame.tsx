@@ -17,13 +17,14 @@ import { distances } from "@/lib/distances"
 import { addressIn, pageOf } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
+import { iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
-import { chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -111,6 +112,8 @@ type Props = {
   onSwap(over: Spot, open?: (() => void) | null): void
   /** One that its frame cuts is to be moved there. */
   onMovePicture(dom: Element): void
+  /** Another icon was asked for in the place of this one. */
+  onIcon(svg: Element, tree: Tree): void
   /** Which place of the code a picture is meant by. */
   question: Question | null
   /** The site is the active area of the window. */
@@ -427,10 +430,7 @@ export function DeviceFrame(props: Props) {
   }
   const nodeAt = (e: Pointer) => nodeOn(point(e))
   const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc()?.elementFromPoint(x, y) ?? null)
-  const nodeOf = (dom: Node | null): TreeNode | null => {
-    while (dom && !tree?.byDom.has(dom as Element)) dom = dom.parentElement
-    return dom && tree!.byDom.get(dom as Element)!
-  }
+  const nodeOf = (dom: Node | null) => blockOf(tree ?? undefined, dom)
 
   /** The part of the selected element that is meant. */
   const seen = props.thing?.inner ? itemOf(props.thing) : null
@@ -591,6 +591,7 @@ export function DeviceFrame(props: Props) {
   const [button, setButton] = useState<{ x: number; y: number } | null>(null)
   const [photo, setPhoto] = useState<Spot | null>(null)
   const cut = useCut(photo?.dom, model)
+  const [icon, setIcon] = useState<Element | null>(null)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
@@ -602,6 +603,7 @@ export function DeviceFrame(props: Props) {
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
     const picture = pictureAt(doc()!, x, y, true)
     setPhoto(picture && spotOf(picture, tree!))
+    setIcon(iconAt(point(e)))
     setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
@@ -609,11 +611,18 @@ export function DeviceFrame(props: Props) {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (!e.shiftKey && !e.altKey) dive(point(e))
   }
-  /** What a double click is for: to write the words at a point, to take another picture, or to open the component there. */
+  /** The icon at a point, when the project has a set to take another one from. */
+  const iconAt = ({ x, y }: { x: number; y: number }) => {
+    const svg = model.icons.length ? doc()?.elementFromPoint(x, y)?.closest("svg") : null
+    return svg ? iconIn([svg]) : null
+  }
+  /** What a double click is for: to write the words at a point, to take another picture or icon, or to open the component there. */
   const dive = ({ x, y }: { x: number; y: number }) => {
     const hit = nodeOn({ x, y })
     const picked = aimedAt(hit)
     if (!picked) return
+    const icon = iconAt({ x, y })
+    if (icon) return props.onIcon(icon, tree!)
     const picture = pictureAt(doc()!, x, y)
     const spot = picture && spotOf(picture, tree!)
     const said = spot ? null : wordsAt(doc()!, x, y)
@@ -889,6 +898,7 @@ export function DeviceFrame(props: Props) {
                   </MenuItem>
                 )}
                 {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{photo.dom.localName === "img" ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
+                {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
                     Нажать на сайте

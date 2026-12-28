@@ -4,6 +4,8 @@ import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Repl
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
+import { IconField } from "@/components/IconField"
+import type { IconDoing } from "@/components/IconSwap"
 import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
@@ -138,6 +140,8 @@ type ElementProps = {
   part: Part | null
   /** The picture that it is, or only frames. */
   picture: Element | null
+  /** The icon that it is, or has. */
+  icon: IconDoing | null
   /** The list of the code that it shows, or that it is in. */
   things: Things | null
   onThing: ThingDoing
@@ -150,7 +154,7 @@ type ElementProps = {
   onLighten(src: string, file: File): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onLighten }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onLighten }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -256,10 +260,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || content.length > 0 || picture) && (
+      {(el.texts.length > 0 || content.length > 0 || picture || icon) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
           {picture && <PictureField model={model} dom={picture} onSwap={onSwap} onMove={onMove} onLighten={onLighten} />}
+          {icon && <IconField model={model} id={id} doing={icon} onStage={(edit) => void stage(edit)} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}
@@ -282,7 +287,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instance ? [] : usualOf(el, dom)}
+            usual={instance ? [] : usualOf(el, dom, model.theme.pair)}
             only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
