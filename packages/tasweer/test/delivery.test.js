@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { checksOf } from '../src/checks.js'
-import { Delivery, pageOf } from '../src/delivery.js'
+import { Delivery, pageOf, sweepCopies } from '../src/delivery.js'
 import { git } from '../src/git.js'
 
 const ME = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' }
@@ -272,6 +272,33 @@ test('хук, который не пропускает, назван, и вто�
   mine.git('config', 'gpg.program', '/nowhere/gpg')
   const none = await start([file])
   assert.deepEqual([none.status, /^Коммит не создан\./.test(none.problem)], ['failed', true])
+})
+
+test('отложенное и другие рабочие папки git остаются у человека', async () => {
+  const { dir, mine, repo, edit, start, server } = team()
+  mine.put('app/src/новый.tsx', 'незаконченное')
+  mine.git('add', '-A')
+  mine.git('stash', 'push', '-q', '-m', 'одно')
+  mine.put('app/src/b.tsx', text({ 9: 'незаконченное\n' }))
+  mine.git('stash', 'push', '-q', '-m', 'другое')
+  const stash = mine.git('stash', 'list')
+  // Meant to test only what is staged. When the title changes there is nothing to put away, and it takes out what was there before.
+  const pop = 'git stash push -q --keep-index; git stash pop -q'
+  fs.writeFileSync(path.join(mine.root, '.git/hooks/pre-commit'), `#!/bin/sh\n${pop}; git checkout -q -- .; ${pop}\n`, { mode: 0o755 })
+  const delivery = await start([await edit('src/b.tsx', text({ 3: 'правка\n' }))])
+  delivery.type({ title: 'другое название' })
+  const sent = await delivery.send()
+  assert.equal(mine.git('stash', 'list'), stash)
+  assert.equal(step(delivery, 'hooks').note, 'Хуки добавили и другие файлы, они не уйдут: app/src/новый.tsx')
+  assert.equal(execFileSync('git', ['diff', '--name-only', 'develop', sent.branch], { cwd: server }).toString(), 'app/src/b.tsx\n')
+
+  // One is on a disk that is not connected, the other was left by a Tasweer that did not close as usual.
+  const [disk, copy] = ['disk/site', 'tasweer-send-1-x/mine'].map((name) => path.join(dir, name))
+  for (const at of [disk, copy]) mine.git('worktree', 'add', '-q', '--detach', at)
+  for (const at of [disk, copy]) fs.renameSync(path.dirname(at), `${path.dirname(at)}-gone`)
+  await sweepCopies(repo)
+  const listed = mine.git('worktree', 'list')
+  assert.deepEqual([listed.includes(disk), listed.includes(copy)], [true, false])
 })
 
 test('в ветке задачи правки ложатся в неё же, вместе с её коммитами', async () => {

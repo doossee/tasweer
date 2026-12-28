@@ -36,13 +36,19 @@ const most = (words) => [...new Set(words)].sort((a, b) => words.filter((w) => w
 /** What a tool said, without the numbers that differ from run to run. */
 const said = (log) => new Set(log.split('\n').map((l) => l.replace(/\d+/g, '#').trim()).filter(Boolean))
 
+/** Something may still be writing there. What cannot be removed now is swept at the next start. */
+const remove = (dir) => {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+  } catch {}
+}
 const copies = new Map()
 function drop(dir) {
   try {
     execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: copies.get(dir), stdio: 'ignore' })
   } catch {}
   copies.delete(dir)
-  fs.rmSync(path.dirname(dir), { recursive: true, force: true })
+  remove(path.dirname(dir))
 }
 process.on('exit', () => [...copies.keys()].forEach(drop))
 
@@ -53,10 +59,14 @@ export async function sweepCopies(repo) {
     try {
       process.kill(Number(name.slice(FOLDER.length).split('-')[0]), 0)
     } catch (error) {
-      if (error.code === 'ESRCH') fs.rmSync(path.join(tmp, name), { recursive: true, force: true })
+      if (error.code === 'ESRCH') remove(path.join(tmp, name))
     }
   }
-  await repo.call(['worktree', 'prune']).catch(() => {})
+  // Only what was made here: a worktree of the person's own may be on a disk that is not connected right now.
+  const listed = await repo.call(['worktree', 'list', '--porcelain']).catch(() => '')
+  for (const [, dir] of listed.matchAll(/^worktree (.*)$/gm)) {
+    if (path.basename(path.dirname(dir)).startsWith(FOLDER) && !fs.existsSync(dir)) await repo.call(['worktree', 'remove', '--force', '--force', dir]).catch(() => {})
+  }
 }
 
 /**
@@ -171,7 +181,16 @@ export class Delivery {
 
   /** A command of the project in the copy, with its output shown as it comes. */
   async run(id, command, folder = '.', signal = this.control.signal, env) {
+    const { repo } = this.host
+    const stash = async () => (await repo.call(['stash', 'list', '--format=%H %gs'])).split('\n').filter(Boolean)
+    const kept = await stash()
     const done = await run(command, { cwd: path.join(this.dir, folder), signal, env, onLine: (line) => this.host.heard(id, line) })
+    // The stash is one for the folder and its copies, and a hook that puts its own things there may take out the person's.
+    const left = kept.length ? await stash() : []
+    for (const entry of kept.filter((e) => !left.includes(e)).reverse()) {
+      const [, commit, words] = entry.match(/^(\S+) (.*)$/)
+      await repo.call(['stash', 'store', '--message', words, commit])
+    }
     if (this.stopped) throw new Stopped()
     return done
   }
@@ -380,13 +399,22 @@ export class Delivery {
     if (!done?.ok) done = await this.write(this.words.title, !this.hooks.length)
     if (!done.ok) throw new Error(`Коммит не создан. ${done.log}`)
     this.tip = await this.git(['rev-parse', 'HEAD'])
+    // The checks look at what goes out, not at what the hooks have left beside it.
+    if (this.hooks.length) await this.checkout(this.tip)
   }
 
   /** `git commit` as the person would run it, or without the hooks. */
-  write(message, hooks, ...flags) {
+  async write(message, hooks, ...flags) {
     const file = path.join(path.dirname(this.dir), 'message')
     fs.writeFileSync(file, `${message}\n`)
-    return this.run(this.step('hooks') ? 'hooks' : 'copy', ['git', ...(hooks ? [] : QUIET), 'commit', '--quiet', ...flags, '-F', file])
+    const commit = (hooked, ...rest) => this.run(this.step('hooks') ? 'hooks' : 'copy', ['git', ...(hooked ? [] : QUIET), 'commit', '--quiet', ...rest])
+    const done = await commit(hooks, ...flags, '-F', file)
+    // A hook that adds everything it finds would send files that nobody has seen.
+    const more = done.ok && hooks ? names(await this.git(['diff', '--name-only', '--no-renames', '-z', this.base, 'HEAD'], { raw: true })).filter((f) => !this.files.includes(f)) : []
+    if (!more.length) return done
+    this.set('hooks', { note: `Хуки добавили и другие файлы, они не уйдут: ${more.slice(0, 5).join(', ')}${more.length > 5 ? ' и ещё' : ''}` })
+    await this.git(['reset', '--quiet', this.base, '--', ...more])
+    return { ...(await commit(false, '--amend', '--no-edit')), log: done.log }
   }
 
   checkout(commit) {
