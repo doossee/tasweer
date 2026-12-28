@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { test } from 'node:test'
+
+registerHooks({
+  resolve: (name, context, next) => next(name.startsWith('@/') ? new URL(`../src/${name.slice(2)}.ts`, import.meta.url).href : /^\.\/\w+$/.test(name) && context.parentURL?.endsWith('.ts') ? `${name}.ts` : name, context),
+})
+const { aroundAll, homesOf, isFrame, meant, partAt } = await import('../src/lib/tree.ts')
+const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
+const { partOf, timesSeen } = await import('../src/lib/words.ts')
+
+/**
+ * A site of two pages in one frame. The router shows `Layout`, which puts `Shell` around each page. A page tells its title to
+ * the frame, so its `Shell` stands there too, under the same id. Tables are of the design system, and `Money` is a page of its own.
+ */
+const components = {
+  Layout: { usages: ['layout'], kind: 'single' },
+  Shell: { usages: ['shell', 'shell-other'], kind: 'reused' },
+  Menu: { usages: ['menu'], kind: 'single' },
+  Link: { usages: ['link', 'link-foot'], kind: 'reused' },
+  Orders: { usages: [], kind: 'single' },
+  Other: { usages: [], kind: 'single' },
+  Table: { usages: ['table', 'table-other'], kind: 'system', system: true },
+  Mark: { usages: ['mark', 'mark-other'], kind: 'reused' },
+}
+const written = [
+  ['layout', null, { component: 'Layout', list: 'routes', moves: true }],
+  ['shell', 'Orders', { component: 'Shell' }],
+  ['shell-other', 'Other', { component: 'Shell' }],
+  ['root', 'Shell'],
+  ['aside', 'Shell', { parent: 'root', list: 'root', moves: true, tag: 'aside' }],
+  ['menu', 'Shell', { parent: 'aside', component: 'Menu', list: 'aside', moves: true }],
+  ['list', 'Menu', { tag: 'ul' }],
+  ['link', 'Menu', { parent: 'list', component: 'Link', loop: true }],
+  ['link-foot', 'Other', { component: 'Link' }],
+  ['a', 'Link', { tag: 'a', dynamicText: true }],
+  ['title', 'Shell', { parent: 'root', tag: 'h1', list: 'root', unit: 1, moves: true, dynamicText: true }],
+  ['page', 'Orders', { parent: 'shell' }],
+  ['filter', 'Orders', { parent: 'page', list: 'page', moves: true }],
+  ['table', 'Orders', { parent: 'page', component: 'Table', list: 'page', unit: 1, moves: true }],
+  ['table-other', 'Other', { component: 'Table' }],
+  ['grid', 'Table', { tag: 'table' }],
+  ['cell', 'Table', { parent: 'grid', tag: 'td', loop: true }],
+  ['mark', 'Orders', { component: 'Mark' }],
+  ['mark-other', 'Other', { component: 'Mark' }],
+  ['dot', 'Mark', { tag: 'span' }],
+].map(([id, owner, more]) => ({ id, owner, tag: more?.component ?? 'div', parent: null, list: null, unit: 0, moves: false, loop: false, component: null, props: {}, dynamic: [], phrases: [], texts: [], hasElements: true, dynamicText: false, className: null, hasClassName: false, file: 'a.tsx', line: 1, ...more }))
+const model = { components: Object.fromEntries(Object.entries(components).map(([key, c]) => [key, { key, name: key, system: false, ...c }])), elements: Object.fromEntries(written.map((el) => [el.id, el])) }
+
+const view = { innerWidth: 1000, innerHeight: 800, getComputedStyle: () => ({ position: 'static' }) }
+const ownerDocument = { documentElement: { clientWidth: 1000, clientHeight: 800 }, defaultView: view, createTreeWalker: () => ({ nextNode: () => false }) }
+ownerDocument.documentElement.ownerDocument = ownerDocument
+globalThis.NodeFilter = { SHOW_TEXT: 4 }
+const tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
+/** `[id, [left, top, right, bottom], ...children]`: without a place of its own a component stands where its root does. */
+function build([id, at, ...inside], parent = null) {
+  const node = { id, parent, children: [], doms: [] }
+  tree.all.push(node)
+  tree.byId.set(id, [...(tree.byId.get(id) ?? []), node])
+  node.children = inside.map((child) => build(child, node))
+  if (at) {
+    const [left, top, right, bottom] = at
+    node.doms = [{ localName: 'div', parentNode: parent, children: [], childElementCount: 0, textContent: '', ownerDocument, matches: () => false, getBoundingClientRect: () => ({ left, top, right, bottom, width: right - left, height: bottom - top }) }]
+    tree.byDom.set(node.doms[0], node)
+  } else node.doms = node.children[0].doms
+  return node
+}
+const row = (n) => ['cell', [220, 300 + n * 40, 980, 340 + n * 40], ['mark', null, ['dot', [230, 310 + n * 40, 260, 330 + n * 40]]]]
+tree.roots = [
+  build(['layout', null, ['shell', null, ['root', [0, 0, 1000, 800],
+    ['aside', [0, 0, 200, 800], ['menu', null, ['list', [0, 100, 200, 400], ['link', null, ['a', [10, 100, 190, 140]]], ['link', null, ['a', [10, 140, 190, 180]]]]]],
+    ['title', [220, 20, 400, 60]],
+    ['shell', null, ['page', [200, 80, 1000, 800], ['filter', [220, 100, 980, 140]], ['table', null, ['grid', [220, 200, 980, 700], row(0), row(1)]]]],
+  ]]]),
+]
+const nodes = (id) => tree.byId.get(id)
+const [title, table, page, filter] = ['title', 'table', 'page', 'filter'].map((id) => nodes(id)[0])
+const [first, second] = nodes('a')
+const pressed = (hit, selected, entered = null) => meant(model, tree, hit, entered, selected)?.id
+
+test('a press in the frame of a site is about that part of it, not about the whole page', () => {
+  assert.equal(isFrame(model, tree, nodes('layout')[0]), true)
+  assert.equal(isFrame(model, tree, page), true)
+  assert.equal(isFrame(model, tree, table), false)
+  assert.equal(pressed(title), 'title')
+  assert.equal(pressed(first), 'link')
+  assert.equal(pressed(nodes('aside')[0]), 'aside')
+  assert.equal(pressed(filter), 'filter')
+})
+
+test('a component on a page is one thing until a part of it is selected', () => {
+  const [dot, other] = nodes('dot')
+  const [cell, next] = nodes('cell')
+  assert.equal(pressed(cell), 'table')
+  assert.equal(pressed(dot), 'mark')
+  // What the page itself has put into the table is reached at once, and the cells after one of them.
+  assert.equal(pressed(next, cell), 'cell')
+  assert.equal(pressed(other, cell), 'mark')
+  assert.equal(pressed(other, dot), 'mark')
+  assert.equal(pressed(first, cell), 'link')
+  assert.equal(pressed(second, first), 'link')
+  assert.equal(partAt(model, table, cell), cell)
+  assert.equal(partAt(model, page, cell), null)
+})
+
+test('beside the component that is open lies the page', () => {
+  const [cell] = nodes('cell')
+  assert.equal(pressed(cell, null, 'Table'), 'cell')
+  assert.equal(pressed(filter, null, 'Table'), 'filter')
+  assert.equal(pressed(title, null, 'Table'), 'title')
+})
+
+test('around a part stand the others of its component, then the component, and so on up to the page', () => {
+  const outside = (node, entered = null) => aroundAll(model, node, entered).map((n) => n.id)
+  assert.deepEqual(outside(nodes('cell')[0]), ['grid', 'table', 'page', 'shell', 'layout'])
+  assert.deepEqual(outside(first), ['link', 'list', 'menu', 'aside', 'root', 'shell', 'layout'])
+  assert.deepEqual(outside(filter), ['page', 'shell', 'layout'])
+  assert.deepEqual(outside(nodes('cell')[0], 'Table'), ['grid'])
+  assert.deepEqual(homesOf(model, first, null).map(({ home, place }) => [home, place.id]), [['Link', 'link'], ['Shell', 'shell']])
+})
+
+test('the list of layers shows the inside of a component while a part of it is worked on', () => {
+  const rows = (selected) => layerRows(model, tree, null, insidesOf(model, selected, null), new Set()).map(({ nodes, depth }) => `${' '.repeat(depth)}${nodes[0].id}`)
+  assert.deepEqual(rows(null), ['shell', ' page', '  filter', '  table', '   mark'])
+  assert.deepEqual(rows(filter), rows(null))
+  assert.deepEqual(rows(nodes('cell')[0]), ['shell', ' page', '  filter', '  table', '   grid', '    cell', '     mark'])
+  assert.deepEqual(rows(title), ['shell', ' root', '  aside', '   list', '    link', '  title', '  page', '   filter', '   table', '    mark'])
+})
+
+test('it is told where else a change of a part is seen', () => {
+  assert.equal(timesSeen(model, 'Shell'), 2)
+  assert.equal(timesSeen(model, 'Link'), 3)
+  assert.equal(timesSeen(model, 'Orders'), 1)
+  const part = (node) => partOf(model, tree, node)
+  assert.deepEqual([part(title).name, part(title).reach], ['Shell', 'на всех страницах'])
+  assert.deepEqual([part(nodes('cell')[0]).name, part(nodes('cell')[0]).reach], ['Table', 'в 2 местах'])
+  assert.equal(part(filter), null)
+})

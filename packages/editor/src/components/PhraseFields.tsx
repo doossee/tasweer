@@ -53,6 +53,7 @@ export function PhraseFields({ model, el, shown, files, page, send, onStage }: P
       </PanelSection>
     ) : null
   const leftOf = (p: Phrase) => leftIn(model.edits.filter((e) => e.type === "locale" && p.at[e.locale]?.space === e.space && p.at[e.locale].path.join() === e.path.join()))
+  const isRead = (l: string) => !locale || l === locale
   const others = [...new Set(phrases.flatMap((p) => Object.keys(p.values)))].filter((l) => l !== locale)
   return (
     <PanelSection data-section="phrases">
@@ -60,15 +61,19 @@ export function PhraseFields({ model, el, shown, files, page, send, onStage }: P
       {phrases.map((p) => {
         const own = locale && locale in p.values ? [locale] : []
         const languages = own.length && !all ? own : [...own, ...others.filter((l) => l in p.values)]
+        const lines = languages.flatMap((locale) => [
+          { name: locale, value: p.values[locale], at: { ...p.at[locale], locale, ...(!isRead(locale) && { aside: true }) } },
+          ...((isRead(locale) && p.forms) || []).map(({ like, value, at }) => ({ name: `для ${like}`, value, at: { ...at, locale } })),
+        ])
         /** The one on the site needs no name when it is alone. */
-        const named = languages.length > 1 || !own.length
+        const named = lines.length > 1 || !own.length
         return (
           <div key={p.key + Object.values(p.at)[0].space} title={p.key} className="flex flex-col gap-1.5">
             <div className={cn(named && "grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1.5")}>
-              {languages.map((l) => (
-                <div key={l} data-field={l} className="contents">
-                  {named && <span className="text-xs text-subtle">{l}</span>}
-                  <TextInput label={`Текст, ${l}`} value={p.values[l]} onCommit={(value) => onStage({ type: "locale", ...p.at[l], locale: l, value, ids: [el.id], ...(locale && l !== locale && { aside: true }) })} />
+              {lines.map(({ name, value, at }) => (
+                <div key={name} data-field={name} className="contents">
+                  {named && <span className="text-xs text-subtle">{name}</span>}
+                  <TextInput label={`Текст, ${name}`} value={value} onCommit={(value) => onStage({ type: "locale", ...at, value, ids: [el.id] })} />
                 </div>
               ))}
             </div>
