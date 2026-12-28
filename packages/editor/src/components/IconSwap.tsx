@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { IconPlace, Model } from "@/lib/api"
-import { lookIn, setOn, tryIcon, usualLook, type Icon, type IconChoice } from "@/lib/icons"
+import { drawnAs, tryIcon, type Icon, type IconChoice } from "@/lib/icons"
 import { places } from "@/lib/words"
 
 export type IconDoing = {
@@ -30,9 +30,8 @@ export function IconSwap({ model, doing: { icon, at, onOpen, put }, by, children
   const show = async (one: IconChoice | null) => {
     const mine = ++turn.current
     if (!one) return tryIcon(null, null)
-    const set = await setOn(doc, one.source)
-    const [drawn] = (await set?.draw([one.name], one.source === icon.source ? icon.look : usualLook(model, one.source))) ?? []
-    if (mine === turn.current) tryIcon(icon.svg, drawn ?? null)
+    const drawn = await drawnAs(model, icon, one)
+    if (mine === turn.current) tryIcon(icon.svg, drawn)
   }
   const change = (open: boolean) => {
     if (!open) void show(null)
@@ -53,7 +52,7 @@ export function IconSwap({ model, doing: { icon, at, onOpen, put }, by, children
         <PopoverTrigger asChild>{children}</PopoverTrigger>
       </Tooltip>
       <PopoverContent className="w-80">
-        <IconPicker doc={doc} sources={[...new Set([...(icon.source ? [icon.source] : []), ...model.icons])]} now={icon.names} lookIn={(source) => lookIn(model, source, icon)} about={icon.about} onTry={(one) => void show(one)} onPick={(one) => void pick(one)}>
+        <IconPicker model={model} doc={doc} icon={icon} onTry={(one) => void show(one)} onPick={(one) => void pick(one)}>
           {icon.places.length > 1 && (
             <div className="flex items-center gap-2 px-1.5">
               <PanelNote className="flex-1">Код называет её в {places(icon.places.length)}. Где сменить?</PanelNote>

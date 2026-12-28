@@ -45,7 +45,7 @@ import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
-import { hasWordsInRow, swapsFor, told as toldTo, tryIcon, useIcon } from "@/lib/icons"
+import { hasWordsInRow, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -416,7 +416,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
         say("Правка записана, но на сайте она не видна: этот вид задаёт код", false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента на сайте были видны классы: ${wanted}`) : undefined)
       })
-      const [first, ...others] = [edit].flat().flatMap((e) => toldTo(model, e, icon))
+      // What comes with another icon is about that one, and not about the one that is still there.
+      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, e, icon))
       const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
@@ -603,8 +604,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** On another page it would go where nobody sees it. */
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
   const insert = (piece: Piece) => {
-    const to = "icon" in piece && target && hasWordsInRow(target, chosen?.doms[0]) ? { into: target.id, first: true } : place
-    void (to ? putInto(to, piece) : setCarried(piece))
+    const row = "icon" in piece && target && hasWordsInRow(target, chosen?.doms[0]) ? chosen!.doms[0] : null
+    if (row && "icon" in piece) return void putInto({ into: target!.id, first: true }, sizesIcons(row) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
+    void (place ? putInto(place, piece) : setCarried(piece))
   }
 
   /** Everything that is selected, or can be: the keys, the menu and the bar all come here. */
@@ -1144,7 +1146,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     at: picking?.id === current ? picking.at : null,
     onOpen: (at) => setPicking(at && { id: current, at }),
     async put(choice, places) {
-      if (places.length && (await actions.stage(swapsFor(model, icon, choice, places)))) return setTimeout(() => tryIcon(null, null), LANDED)
+      if (places.length && (await actions.stage(await swapsFor(model, icon, choice, places)))) return setTimeout(() => tryIcon(null, null), LANDED)
       tryIcon(null, null)
       if (!places.length) askClaude(`Поставь здесь иконку ${choice.name} из ${choice.source}${icon.names[0] ? ` вместо ${icon.names[0]}` : ""}`)
     },

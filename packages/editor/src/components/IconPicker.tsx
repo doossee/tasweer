@@ -3,23 +3,20 @@ import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, t
 import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
-import type { IconLook } from "@/lib/api"
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
+import type { IconLook, Model } from "@/lib/api"
 import { OUT, stepFrom } from "@/lib/grid"
 import { findIcons, iconsAbout } from "@/lib/icon-words"
-import { nameLike, setOn, spaced, type IconChoice, type IconSet } from "@/lib/icons"
+import { calledIn, lookIn, nameIn, setOn, titlesOf, type Icon, type IconChoice, type IconSet } from "@/lib/icons"
 import { cn } from "@/lib/utils"
 import { plural } from "@/lib/words"
 
 type Props = {
+  model: Model
   /** The page whose sets these are. */
   doc: Document
-  sources: string[]
-  /** The names of the one that is there now. */
-  now?: string[]
-  /** How the icons of a set are drawn. */
-  lookIn(source: string): IconLook
-  /** Words that stand beside the place: icons about the same come first. */
-  about?: string
+  /** The one that gives way. Icons about the same as the words beside it come first. */
+  icon?: Icon | null
   /** The one that is pointed at, or none. */
   onTry?(one: IconChoice | null): void
   onPick(one: IconChoice): void
@@ -35,6 +32,8 @@ const CAPTION = 24
 const NEAR = 2
 /** So many rows are ready above and below those that are seen. */
 const SPARE = 4
+/** So many sets stand in one line. */
+const FEW = 3
 
 /** A set may have thousands of icons, so each is drawn when it is about to be seen. Nothing for what turns out to be no icon. */
 function useDrawings(set: IconSet | null, look: IconLook) {
@@ -57,7 +56,8 @@ function useDrawings(set: IconSet | null, look: IconLook) {
 }
 
 /** Icons of the project's sets to choose from, found by typing. */
-export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPick, children }: Props) {
+export function IconPicker({ model, doc, icon = null, onTry, onPick, children }: Props) {
+  const sources = icon?.sources ?? model.icons
   const [source, setSource] = useState(sources[0])
   const [set, setSet] = useState<IconSet | null | undefined>()
   const [typed, setTyped] = useState("")
@@ -71,11 +71,11 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
     void setOn(doc, source).then((set) => on && setSet(set))
     return () => void (on = false)
   }, [doc, source])
-  const look = useMemo(() => lookIn(source), [source])
+  const look = useMemo(() => lookIn(model, source, icon), [source])
   const { drawn, ask } = useDrawings(set ?? null, look)
 
   const all = set?.all ?? []
-  const near = useMemo(() => (typed.trim() ? [] : iconsAbout(all, about, now?.[0], NEAR * COLUMNS)), [all, about, typed])
+  const near = useMemo(() => (typed.trim() ? [] : iconsAbout(all, icon?.about ?? "", icon?.names[0], NEAR * COLUMNS)), [all, icon?.about, typed])
   const rest = useMemo(() => (typed.trim() ? findIcons(all, typed) : all), [all, typed]).filter(([name]) => drawn.get(name) !== null)
   // The nearest ones have lines of their own, however many there are.
   const lines = Math.ceil(near.length / COLUMNS)
@@ -90,8 +90,8 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
   const seen = cells.slice(first, last)
   useEffect(() => ask(seen.flatMap((names) => names?.[0] ?? [])))
 
-  const isNow = (names: string[]) => Boolean(now?.some((name) => names.includes(name)))
-  const choiceOf = (names: string[] | null | undefined) => (names ? { source, name: nameLike(names, now?.[0]) } : null)
+  const isNow = (names: string[]) => icon?.source === source && icon.names.some((name) => names.includes(name))
+  const choiceOf = (names: string[] | null | undefined) => (names ? { source, name: nameIn(model, source, names, icon) } : null)
   const point = (i: number | null) => {
     setAt(i)
     onTry?.(i === null ? null : choiceOf(cells[i]))
@@ -120,6 +120,8 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
     if (top < scrollTop || top + CELL > scrollTop + clientHeight) box.current!.scrollTo(0, top < scrollTop ? top : top + CELL - clientHeight)
   }
 
+  const change = (next: string) => next && (setSource(next), search(""))
+  const titles = titlesOf(sources)
   const called = at === null ? null : cells[at]
   return (
     <form
@@ -130,14 +132,26 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
         if (at !== null || typed.trim()) pick(cells[at ?? 0])
       }}
     >
-      {sources.length > 1 && (
-        <Segmented aria-label="Набор иконок" value={source} onValueChange={(next: string) => next && (setSource(next), search(""))}>
+      {sources.length > 1 && sources.length <= FEW && (
+        <Segmented aria-label="Набор иконок" value={source} onValueChange={change}>
           {sources.map((one) => (
             <SegmentedItem key={one} value={one} title={one}>
-              {titleOf(one)}
+              {titles.get(one)}
             </SegmentedItem>
           ))}
         </Segmented>
+      )}
+      {sources.length > FEW && (
+        <Select value={source} onValueChange={change}>
+          <SelectTrigger aria-label="Набор иконок" />
+          <SelectContent>
+            {sources.map((one) => (
+              <SelectItem key={one} value={one}>
+                {titles.get(one)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
       <Input autoFocus aria-label="Найти иконку" placeholder="Кошелёк, стрелка, arrow" value={typed} onChange={(e) => search(e.target.value)} onKeyDown={onKeyDown} />
       {children}
@@ -168,13 +182,7 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
           ))}
         </div>
       </div>
-      <PanelNote className="truncate px-1.5">{called ? spaced(nameLike(called, now?.[0])) : set ? plural(rest.length, "иконка", "иконки", "иконок") : " "}</PanelNote>
+      <PanelNote className="truncate px-1.5">{called ? calledIn(set!, called[0]) : set ? plural(rest.length, "иконка", "иконки", "иконок") : " "}</PanelNote>
     </form>
   )
-}
-
-/** What a set is called: "Lucide" for `lucide-react`. */
-function titleOf(source: string) {
-  const name = source.replace(/^@/, "").split("/").filter((part) => !/^(react|icons-react)$/.test(part)).join(" ").replace(/-(react(js)?|icons)\b/g, "").replace(/^react-icons /, "")
-  return name[0].toUpperCase() + name.slice(1)
 }

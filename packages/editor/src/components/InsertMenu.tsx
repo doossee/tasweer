@@ -8,7 +8,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { EditInput, Model } from "@/lib/api"
-import { lookIn, usualLook } from "@/lib/icons"
+import { usualLook } from "@/lib/icons"
 import { fits } from "@/lib/search"
 import { calledOf } from "@/lib/words"
 
@@ -70,9 +70,8 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
       {icons ? (
         <PopoverContent className="w-80">
           <IconPicker
+            model={model}
             doc={doc!}
-            sources={model.icons}
-            lookIn={(source) => lookIn(model, source, null)}
             onPick={({ source, name }) => {
               change(false)
               onInsert({ icon: { name, source, props: usualLook(model, source) } })

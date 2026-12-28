@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { EditInput, Model } from "@/lib/api"
-import { looksOf, spaced } from "@/lib/icons"
+import { looksOf } from "@/lib/icons"
 
 /** The icon that the selected block is, or has, and the way in which its set draws it. */
 export function IconField({ model, id, doing, onStage }: { model: Model; id: string; doing: IconDoing; onStage(edit: EditInput): void }) {
@@ -19,7 +19,7 @@ export function IconField({ model, id, doing, onStage }: { model: Model; id: str
           <IconFace face={icon.face} />
         </div>
         <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-          <PanelNote className="max-w-full truncate text-foreground">{icon.names[0] ? spaced(icon.names[0]) : "Нарисована в коде"}</PanelNote>
+          <PanelNote className="max-w-full truncate text-foreground">{icon.called || "Нарисована в коде"}</PanelNote>
           <IconSwap model={model} doing={doing} by="panel">
             <Button variant="secondary" size="sm">
               Сменить…
