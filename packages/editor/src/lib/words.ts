@@ -1,6 +1,6 @@
 import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
 import { describeChange } from "@/lib/properties"
-import { firstWords, type Tree } from "@/lib/tree"
+import { chainOf, firstWords, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
 export function plural(n: number, one: string, few: string, many: string) {
@@ -40,12 +40,13 @@ const CALLED: Record<string, string> = {
 export const calledOf = (name: string) => name.split(/(?=[A-Z])/).flatMap((part) => CALLED[part.toLowerCase()] ?? []).join(" ")
 
 let page: Tree | undefined
-/** The page that is open. A block whose words come from somewhere else is told from others by what it shows there. */
-export const knowPage = (tree: Tree | undefined) => void (page = tree)
+let meant: TreeNode | null = null
+/** The page that is open, and the block that is picked there. A block whose words come from somewhere else is told from others by what it shows there, and each of its copies shows its own. */
+export const knowPage = (tree: Tree | undefined, picked: TreeNode | null) => void ([page, meant] = [tree, picked])
 
 /** The first words of a block, as they stand in the code or on the page. */
 export function wordsOf(model: Model, id: string) {
-  const node = page?.byId.get(id)?.[0]
+  const node = chainOf(meant).find((n) => n.id === id) ?? page?.byId.get(id)?.[0]
   return model.elements[id].texts[0]?.value ?? (node ? firstWords(node) : "")
 }
 /** Name with its text, for lists where the block itself is out of sight. */
@@ -58,6 +59,10 @@ export const isComponent = (model: Model, el: ElementInfo) => Boolean(el.compone
 
 /** One block by its name, several by their number. */
 export const labelAll = (model: Model, ids: string[]) => (ids.length === 1 ? labelOf(model, ids[0]) : plural(ids.length, "блок", "блока", "блоков"))
+
+/** Says that a block repeats: in the code it is one. */
+export const timesOf = (copies: number) => (copies > 1 ? `×${copies}` : "")
+export const REPEATS = "Повторяется на странице. В коде это один блок"
 
 /** In how many places a change of this element shows. */
 export const usagesOf = (model: Model, id: string) => model.components[model.elements[id].owner ?? ""]?.usages.length ?? 0

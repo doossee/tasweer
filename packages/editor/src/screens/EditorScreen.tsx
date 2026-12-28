@@ -244,7 +244,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const frames = useMemo(() => Object.fromEntries(devices.flatMap(({ id }) => (allFrames[id] ? [[id, allFrames[id]]] : []))), [allFrames, devices])
   const [matches, setMatches] = useState<Record<string, Match>>({})
   const frame: { doc: Document; tree: Tree } | undefined = Object.values(frames)[0]
-  knowPage(frame?.tree)
   const canvas = useRef<HTMLDivElement>(null)
   const lab = useRef<HTMLIFrameElement>(null)
 
@@ -252,6 +251,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const staged = component?.system ? component : null
   const current = selected && model.elements[selected] ? selected : null
   const picks = useMemo(() => (current ? [current, ...more.filter((id) => model.elements[id])] : []), [current, more, model])
+  const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
+  const chosen = copies[copy] ?? copies[0]
+  knowPage(frame?.tree, chosen ?? null)
   const asWhole = (id: string) => wholeOf(model, frame?.tree, id, entered)
   const blocks = useMemo(() => outermost(model, picks, asWhole), [picks, model, frame?.tree, entered])
   const busyTasks = requestsOf(model.tasks).filter((t) => (t.group ? model.tasks.some((o) => o.group === t.group && isWorking(o)) : isWorking(t)))
@@ -826,8 +828,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     return () => clearTimeout(timer)
   }, [labReady, labKey, model, frames])
 
-  const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
-  const chosen = copies[copy] ?? copies[0]
   const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
   const selectAll = ([id, ...more]: string[]) => setPicked({ id, copy: id === selected ? copy : 0, more })
   const { clip, ...clipboard } = useClip({ model, tree: frame?.tree, blocks, open: free, say, onCut: doing.remove, onPaste: paste })
@@ -1004,7 +1004,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             ) : picks.length > 1 ? (
               <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} actions={actions} doing={doing} send={send} />
+              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} actions={actions} doing={doing} send={send} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -1236,7 +1236,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={outside} onSelect={pick} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={outside} onSelect={pick} onFull={() => toggleTab("props")} />
                       ))
                     }
                     menu={menu}

@@ -22,7 +22,8 @@ import type { Match } from "@/lib/match"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours } from "@/lib/tree"
-import { isComponent, nameOf, places, plural } from "@/lib/words"
+import { cn } from "@/lib/utils"
+import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf } from "@/lib/words"
 
 export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
@@ -45,11 +46,17 @@ function SourceLink({ file, line }: { file: string; line: number }) {
   )
 }
 
-function InspectorHeader({ title, kind, file, line }: { title: string; kind?: "component" | "custom"; file: string; line: number }) {
+function InspectorHeader({ title, words, copies = 1, kind, file, line }: { title: string; words?: string; copies?: number; kind?: "component" | "custom"; file: string; line: number }) {
   return (
     <PanelSection className="gap-1">
       <div className="flex min-h-7 items-center gap-2">
-        <h2 className="truncate text-base font-medium">{title}</h2>
+        <h2 className={cn("text-base font-medium", words ? "max-w-3/5 shrink-0 truncate" : "truncate")}>{title}</h2>
+        {words && <span className="truncate text-muted-foreground">{words}</span>}
+        {copies > 1 && (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums" title={REPEATS}>
+            {timesOf(copies)}
+          </span>
+        )}
         {kind === "component" && <Badge variant="component">Компонент</Badge>}
         {kind === "custom" && <Badge variant="custom">Самописное</Badge>}
       </div>
@@ -98,8 +105,9 @@ type ElementProps = {
   /** The same with all that goes with it. */
   block: Block
   match: Match | null
-  /** Itself on the page, and the width of that screen. */
+  /** Itself on the page, how many of it are there, and the width of that screen. */
   dom: Element | undefined
+  copies: number
   width: number
   /** Its texts as they are on screen, the files with the code around it, and words from all over the page. */
   shown: string[]
@@ -110,7 +118,7 @@ type ElementProps = {
   send: Send
 }
 
-export function ElementInspector({ model, id, block, match, dom, width, shown, files, page, actions, doing, send }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, actions, doing, send }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -135,7 +143,7 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
 
   return (
     <>
-      <InspectorHeader title={nameOf(model, el)} kind={custom ? "custom" : instance ? "component" : undefined} file={el.file} line={el.line} />
+      <InspectorHeader title={nameOf(model, el)} words={wordsOf(model, id)} copies={copies} kind={custom ? "custom" : instance ? "component" : undefined} file={el.file} line={el.line} />
 
       {custom && target && (
         <PanelSection data-section="swap">

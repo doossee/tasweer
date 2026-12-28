@@ -9,7 +9,7 @@ import { dropAt, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/
 import { point } from "@/lib/pointed"
 import { firstWords, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, nameOf } from "@/lib/words"
+import { isComponent, nameOf, REPEATS, timesOf } from "@/lib/words"
 
 /** Pixels before a press becomes dragging. */
 const PULL = 5
@@ -158,8 +158,8 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
           <span className={hint ? "max-w-32 shrink-0 truncate" : "truncate"}>{text && !component ? text : nameOf(model, el)}</span>
           {hint && <span className="truncate text-muted-foreground">{hint}</span>}
           {nodes.length > 1 && (
-            <span className="ml-auto shrink-0 pl-1 text-xs text-muted-foreground tabular-nums" title="Повторяется на странице. В коде это один блок">
-              ×{nodes.length}
+            <span className="ml-auto shrink-0 pl-1 text-xs text-muted-foreground tabular-nums" title={REPEATS}>
+              {timesOf(nodes.length)}
             </span>
           )}
         </RowButton>

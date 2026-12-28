@@ -18,7 +18,7 @@ import { acting, conditionLabel, shownNow } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, labelOf, nameOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf, REPEATS, timesOf } from "@/lib/words"
 
 const SPACE = 8
 
@@ -105,6 +105,7 @@ type Props = {
   model: Model
   id: string
   dom: Element | undefined
+  copies: number
   /** Width of the screen it is changed on. */
   width: number
   match: Match | null
@@ -117,7 +118,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, width, match, full, actions, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, full, actions, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -136,6 +137,11 @@ export function QuickBar({ model, id, dom, width, match, full, actions, onFull, 
           <PopoverTrigger asChild>
             <Button variant="ghost" size="sm" disabled={!outside.length} className={cn("max-w-44 gap-1 px-2 disabled:opacity-100", instance && "text-component", custom && "text-custom")}>
               <span className="truncate">{nameOf(model, el)}</span>
+              {copies > 1 && (
+                <span className="text-muted-foreground tabular-nums" title={REPEATS}>
+                  {timesOf(copies)}
+                </span>
+              )}
               {outside.length > 0 && <ChevronUp className="text-muted-foreground" />}
             </Button>
           </PopoverTrigger>
