@@ -540,8 +540,15 @@ export default function tasweer(given = {}, chosen = false) {
       choice = null
       return files
     }
-    /** What the person edits meanwhile is their version from now on. */
     const reweigh = (choices) => choice && weigh(choice.about, { ...choice.answers, ...choices }, choice.look)
+    /** What the person edits meanwhile is their version from now on, and the one that they want to see. */
+    const edited = async () => {
+      const mine = () => new Map(choice?.disputes.map((d) => [d.key, JSON.stringify(d.changes?.mine ?? d.mine)]))
+      const before = mine()
+      await reweigh()
+      const other = [...mine()].filter(([key, now]) => before.has(key) && before.get(key) !== now && choice.answers[key] === 'theirs')
+      if (other.length) await reweigh(Object.fromEntries(other.map(([key]) => [key, 'mine'])))
+    }
     /** What it takes to undo the last update, for as long as nothing else has been done. */
     let undoable = null
     const printNow = () => JSON.stringify([sessions.current?.id, project.edits])
@@ -669,12 +676,21 @@ export default function tasweer(given = {}, chosen = false) {
         throw new EditError(`${what} ${(error.stderr || error.message).trim()}`)
       }
     }
-    const bringUp = (answers) =>
-      move('Обновить не получилось.', async () => {
-        const done = await update(answers)
-        if (done.isAsking) await weigh('update', answers)
-        return done
+    /** Without answers nothing is decided yet, and those given before are kept. */
+    const bringUp = (answers) => {
+      const known = answers ?? (choice?.about === 'update' ? choice.answers : {})
+      return move('Обновить не получилось.', async () => {
+        try {
+          const done = await update(answers)
+          if (done.isAsking) await weigh('update', known)
+          return done
+        } catch (error) {
+          // Nobody should have to choose twice.
+          if (answers) await weigh('update', answers).catch(() => {})
+          throw error
+        }
       })
+    }
     const delta = new Delta()
     let address = null
     // Local addresses always work. Any other one has to be listed in tasweer.json.
@@ -759,7 +775,7 @@ export default function tasweer(given = {}, chosen = false) {
         return result.files ?? result
       })
       await refresh([...new Set([...files, ...reveal()])])
-      await reweigh()
+      await edited()
       if (first) sessions.entitle(title)
       const next = await state()
       sessions.current.updated = new Date().toISOString()
@@ -786,7 +802,7 @@ export default function tasweer(given = {}, chosen = false) {
       const dirty = await repo.dirty(files).catch(() => files)
       for (const file of files) dirty.includes(file) && !(back && step.files[file].first) ? written.add(file) : written.delete(file)
       await refresh([...new Set([...drafts, ...hidden])])
-      await reweigh()
+      await edited()
       const next = await state()
       sessions.save()
       return next
@@ -1192,7 +1208,7 @@ export default function tasweer(given = {}, chosen = false) {
         }
         const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
         if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
-        if (shared && !project.isModule(shared) && project.edits.some((e) => e.file === shared)) {
+        if (shared && !project.isModule(shared) && (project.trial.has(shared) || project.edits.some((e) => e.file === shared))) {
           res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
           return res.end(project.shownText(shared))
         }

@@ -44,9 +44,12 @@ function setAttr(s, mod, element, name, value) {
   }
 }
 
+/** Why there is no such block among the drafts: the page may show one that is only being tried on. */
+export const missing = (id) => new EditError(id?.includes(':+trial:') ? 'Этого блока пока нет в коде. Сначала закончите выбор в «Изменениях».' : 'Элемент не найден: файл изменился. Обновите страницу редактора.')
+
 function need(map, id) {
   const found = map.get(id)
-  if (!found) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+  if (!found) throw missing(id)
   return found
 }
 

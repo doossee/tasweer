@@ -71,18 +71,16 @@ export function plainDisputes(disputes, at, authors, isUnseen) {
     }
     return seen.get(file)
   }
-  /** The block on the page, or the closest one that it is in. */
-  const idOf = (d) => {
+  /** The block on the page, or `near`, the closest one around it, while it is not there itself. */
+  const placeOn = (d) => {
     const { tree, ids, met } = pageOf(d.file)
     const [unit] = [d.mine, d.base, d.theirs].flatMap(listOf)
-    if (!tree || !unit?.rows) return null
+    if (!tree || !unit?.rows) return {}
     const root = [...holdersOf(unit)].at(-1) ?? unit
     if (!met.has(root)) met.set(root, pairs(root, tree).to)
-    for (const u of [unit, ...holdersOf(unit)]) {
-      const id = u.kind === 'element' && ids.get(met.get(root).get(u)?.start)
-      if (id) return id
-    }
-    return null
+    const around = [unit, ...holdersOf(unit)].filter((u) => u.kind === 'element').map((u) => ids.get(met.get(root).get(u)?.start))
+    const near = around.find(Boolean)
+    return around[0] ? { id: around[0] } : near ? { near } : {}
   }
   return sorted.map((d) => {
     const [unit] = [d.mine, d.theirs, d.base].flatMap(listOf)
@@ -93,7 +91,8 @@ export function plainDisputes(disputes, at, authors, isUnseen) {
       key: d.key, kind: d.kind, file: d.file, side: d.side, line,
       ...(d.by && { by: d.by }),
       ...(isUnseen(d.file) && { unseen: true }),
-      id: idOf(d),
+      id: null,
+      ...placeOn(d),
       ...(way.length > 0 && { way }),
       ...(d.kind === 'file' && path.posix.extname(d.file).toLowerCase() in VERSION_TYPES && { picture: true }),
       ...(phrase && { phrase }),

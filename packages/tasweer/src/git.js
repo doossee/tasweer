@@ -99,14 +99,16 @@ export function git(root) {
     if (isSame(mine, theirs) || isSame(base, theirs)) return { content: mine, disputes: [] }
     if (isSame(base, mine) || LOCK.test(file)) return { content: theirs, disputes: [] }
     const texts = { base: wordsOf(base), mine: wordsOf(mine), theirs: wordsOf(theirs) }
-    if (Object.values(texts).includes(null)) {
+    const isWhole = Object.values(texts).includes(null)
+    const plain = isWhole ? null : await join(texts.mine, texts.base, texts.theirs)
+    if (plain !== null && isSound(file, plain, texts.mine, texts.theirs)) return { content: Buffer.from(plain), disputes: [] }
+    // Half of one drawing and half of another make no picture.
+    if (isWhole || /\.svg$/i.test(file)) {
       const by = mine === null ? 'mine' : theirs === null ? 'theirs' : undefined
       const key = fileKey(file, by, theirs ?? base)
       const side = pick(key) ?? null
-      return { content: side === 'mine' ? mine : theirs, disputes: [{ key, kind: 'file', side, ...(by && { by }), base: null, mine: null, theirs: null, file, texts, bytes: { mine, theirs } }] }
+      return { content: side === 'mine' ? mine : theirs, disputes: [{ key, kind: 'file', side, ...(by && { by }), base: null, mine: null, theirs: null, file, texts: { base: null, mine: null, theirs: null }, bytes: { mine, theirs } }] }
     }
-    const plain = await join(texts.mine, texts.base, texts.theirs)
-    if (plain !== null && isSound(file, plain, texts.mine, texts.theirs)) return { content: Buffer.from(plain), disputes: [] }
     const { text, disputes } = settle(file, texts, pick)
     return { content: Buffer.from(await shape(file, texts.theirs, text)), disputes: disputes.map((d) => ({ ...d, file, texts })) }
   }

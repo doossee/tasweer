@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
+import { ChoicePanel } from "@/components/ChoicePanel"
 import { DiffFile } from "@/components/DiffFile"
 import { stayed, TranslateButton } from "@/components/RestNote"
 import { gistOf, SendPanel, SentNote } from "@/components/SendPanel"
@@ -15,7 +16,7 @@ import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Mo
 import { valueName } from "@/lib/names"
 import { pageName } from "@/lib/search"
 import { cn } from "@/lib/utils"
-import { labelOf, leftIn, linesOf, madeIn, nameOf, plural, seenAt } from "@/lib/words"
+import { blockOf, leftIn, linesOf, madeIn, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -24,6 +25,9 @@ type Props = {
   page: string
   /** Shows the block of an edit on its page. */
   onShow(edit: Edit): void
+  /** The same for a block by itself. With `here` only when it is on the page that is open. */
+  onBlock(id: string, here?: boolean): void
+  isHere(id: string): boolean
   /** Takes edits back, or only a part of one. */
   onDrop(uid: string | string[], changes?: Changes): void
   onClear(): void
@@ -39,19 +43,11 @@ type Props = {
   say: Say
 }
 
-/** What a person calls the block of an edit. Its words are not said twice, and inside of a component they differ from copy to copy. */
-function blockOf(model: Model, edit: Edit, id: string) {
-  const el = model.elements[id]
-  const home = model.components[el.owner ?? ""]
-  if (home && home.kind !== "single") return `${home.name}: ${nameOf(model, el)}`
-  return ["text", "locale", "literal"].includes(edit.type) ? nameOf(model, el) : labelOf(model, id)
-}
-
 /** What an edit is about: a block, or a component whose look it changes, and the page if it is not the one that is open. */
 function aboutOf(model: Model, edit: Edit, page?: string) {
   const { id, key, look } = seenAt(model, edit)
   return [
-    key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, edit, id),
+    key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, id, ["text", "locale", "literal"].includes(edit.type)),
     edit.page && edit.page !== page && (pageName(edit.page) ?? edit.page),
   ].filter(Boolean).join(" · ")
 }
@@ -83,7 +79,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
       <div className="pointer-events-none relative">
         {lines.map(({ text, back, mark, uid }) => (
           <div key={text + mark} className="flex min-h-7 items-center gap-1">
-            <p className="min-w-0 flex-1 py-0.5 wrap-break-word">
+            <p className={cn("min-w-0 flex-1 py-0.5 wrap-break-word", (edit.present || edit.waits) && "text-muted-foreground")}>
               {text}
               <Mark>{mark}</Mark>
             </p>
@@ -95,14 +91,14 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{[about, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")}</p>
           {drop("Убрать правку", <Trash2 />, edits.map((e) => e.uid))}
         </div>
-        {edit.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
+        {edit.present ? <PanelNote>Уже есть в коде</PanelNote> : edit.waits ? <PanelNote>Ждёт вашего решения</PanelNote> : edit.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
       </div>
     </div>
   )
 }
 
 /** All that differs from the files on disk: the edits, the code they make, and the ways to keep it. */
-export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
+export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
   const session = model.sessions.find((s) => s.id === model.session)
   const { delivery } = model
   /** While the edits are checked one may look at the list again. */
@@ -118,8 +114,14 @@ export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApp
   const edits = madeIn(model)
   const text = message ?? session?.name ?? ""
   const sent = session?.sent
+  const waiting = edits.filter(([e]) => e.waits).length
+  const decide = async () => {
+    const next = await send("choose", { about: "edits" })
+    if (next && !next.choice) say("Выбирать не из чего: этих мест в коде больше нет. Такие правки можно только убрать", true)
+  }
 
-  if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} onBack={() => setAside(delivery.key)} onFix={onFix} />
+  if (model.choice) return <ChoicePanel key={model.choice.about} model={model} choice={model.choice} page={page} isHere={isHere} onShow={onBlock} send={send} say={say} />
+  if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} say={say} onBack={() => setAside(delivery.key)} onFix={onFix} />
   const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
   if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
@@ -141,6 +143,16 @@ export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApp
                 </Button>
               )}
             </div>
+            {waiting > 0 && (
+              <div data-waiting="" className="mb-1 flex items-center gap-2 rounded-lg bg-input py-2 pr-2 pl-3">
+                <PanelNote className="flex-1">
+                  {plural(waiting, "правка ждёт", "правки ждут", "правок ждут")}: код на {waiting > 1 ? "их местах" : "её месте"} уже другой.
+                </PanelNote>
+                <Button variant="secondary" size="sm" disabled={busy} onClick={decide}>
+                  Решить
+                </Button>
+              </div>
+            )}
             {edits.map((e) => (
               <EditRow key={e[0].uid} model={model} edits={e} page={page} onShow={onShow} onDrop={onDrop} />
             ))}

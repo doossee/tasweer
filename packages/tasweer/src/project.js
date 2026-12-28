@@ -17,7 +17,7 @@ import { findPhrases, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, 
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
-import { classesOf, EditError, sourceOf, unmarked } from './render.js'
+import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
 import { fileKey, settle } from './settle.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
@@ -185,13 +185,17 @@ export class Project {
   /** The drafts, and what the person is trying on over them. */
   tried(mod) {
     const live = this.live(mod)
-    const tried = this.trial.get(mod.file)
-    try {
-      return tried ? play(live, { type: 'patch', uid: 'trial', ...tried }) : live
-    } catch (error) {
-      if (error instanceof EditError) return live
-      throw error
+    const by = this.trial.get(mod.file)
+    if (!by) return live
+    if (mod.tried?.live !== live || mod.tried.by !== by) {
+      mod.tried = { live, by, next: live }
+      try {
+        mod.tried.next = play(live, { type: 'patch', uid: 'trial', ...by })
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+      }
     }
+    return mod.tried.next
   }
 
   /** What the page runs. */
@@ -261,6 +265,14 @@ export class Project {
       for (const e of this.pairedWith([...stale])) if (!stale.has(e)) for (const set of [stale, halves]) set.add(e)
     } while (stale.size > found)
     return stale
+  }
+
+  /** Edits of a file that the person can decide about: the code has something else in their places by now. */
+  waitingIn(file) {
+    const isThere = this.exists(file)
+    const mod = isThere && this.isModule(file) ? this.readOrNull(file) : null
+    const isKnown = this.isModule(file) && (!isThere || mod)
+    return { mod, waiting: isKnown ? this.edits.filter((e) => e.file === file && e.rev !== mod?.rev && (e.created ? isThere : this.sources[e.rev])) : [] }
   }
 
   /** Edits that the code has in it already, on a branch that they were sent to for one. */
@@ -457,10 +469,7 @@ export class Project {
     const texts = new Map()
     const refused = new Set()
     for (const file of new Set(this.edits.map((e) => e.file))) {
-      const isThere = this.exists(file)
-      const mod = isThere && this.isModule(file) ? this.readOrNull(file) : null
-      if (!this.isModule(file) || (isThere && !mod)) continue
-      const waiting = next.edits.filter((e) => e.file === file && e.rev !== mod?.rev && (e.created ? isThere : next.sources[e.rev]))
+      const { mod, waiting } = next.waitingIn(file)
       for (const rev of new Set(waiting.map((e) => e.rev))) {
         const own = waiting.filter((e) => e.rev === rev)
         const [{ created }] = own
@@ -516,7 +525,7 @@ export class Project {
   async model() {
     const { mods, broken } = this.scan()
     this.follow(mods)
-    const lives = new Map([...mods].map(([file, mod]) => [file, this.live(mod)]))
+    const lives = new Map([...mods].map(([file, mod]) => [file, this.tried(mod)]))
     const elements = {}
     const components = {}
 
@@ -564,6 +573,8 @@ export class Project {
     const colors = this.colors()
     const stale = this.stale(mods)
     const present = this.present(mods)
+    const waiting = [...new Set([...stale].map((e) => e.file))].flatMap((file) => this.waitingIn(file).waiting)
+    const waits = new Set([...waiting, ...this.pairedWith(waiting)].filter((e) => stale.has(e) && !present.has(e)))
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
@@ -591,7 +602,7 @@ export class Project {
       edits: this.edits.map((e) => {
         const rest = behind.find((p) => p.own.some((o) => o.uid === e.uid))
         const left = rest && [...new Set(rest.left.map(({ locale }) => (rest.own.some((o) => o.locale === locale) ? 'другие числа' : locale)))]
-        return { ...e, stale: stale.has(e), ...(present.has(e) && { present: true }), ...(left && { left }) }
+        return { ...e, stale: stale.has(e), ...(present.has(e) && { present: true }), ...(waits.has(e) && { waits: true }), ...(left && { left }) }
       }),
     }
   }
@@ -753,14 +764,14 @@ export class Project {
    */
   async packed(live, id, place, mods, bare = false) {
     const element = live.elements.get(id)
-    if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    if (!element) throw missing(id)
     const node = (!bare && element.whole) || element.node
     const target = fileOf(addressOf(place))
     const home = mods.get(target)
     if (!home) throw new EditError('Файл не найден в проекте.')
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
-    if (!goal) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    if (!goal) throw missing(addressOf(place))
     const { uses, hooks } = reach(live, node, there, place)
     await this.checkHooks(hooks, live.file, mods)
     const needs = []
@@ -789,7 +800,7 @@ export class Project {
     const blocks = ids.map((id) => {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
-      if (!live?.elements.has(id)) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+      if (!live?.elements.has(id)) throw missing(id)
       return { id, live }
     })
     this.clip = { id: clip, blocks }

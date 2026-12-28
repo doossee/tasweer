@@ -383,6 +383,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** The selected elements with all their copies, on every screen or on those that are narrower than this. */
   const everywhere = (most = Infinity) => devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => picks.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
+  const isHere = (id: string) => !frame || frame.tree.byId.has(id)
   const actions: Actions = {
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
@@ -982,6 +983,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const nextState = () => pickState(ORDER[(ORDER.indexOf(pageState) + 1) % ORDER.length])
 
   const barOn = devices.find((d) => d.id === active)?.id ?? devices[0].id
+  /** The person looks through things that both sides have changed. A bar under each of them would only be in the way. */
+  const choosingNow = Boolean(model.choice) && seen("changes")
 
   /** A component on its stage is changed in the properties. Leaving it brings back what stood there. */
   const wasOpen = useRef(dock)
@@ -1116,6 +1119,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             busy={busy || checking}
             page={where().page}
             onShow={showEdit}
+            // One that has just been chosen gets to the page a little later.
+            onBlock={(id, here) => void (!here ? actions.show(id) : (isHere(id) || id.includes(":+trial:")) && reveal(id))}
+            isHere={isHere}
             onDrop={(uid, changes) => send("unstage", { uid, changes })}
             onClear={() => send("clear")}
             onApply={() => tryApply()}
@@ -1232,7 +1238,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   </Button>
                 </Tooltip>
               )}
-              <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} />
+              <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} onChanges={() => showTab("changes")} />
               {!low && modeTools}
             </div>
             <div className="flex min-w-52 flex-1 justify-center">
@@ -1288,21 +1294,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   <PanelRight />
                 </Button>
               </Tooltip>
-              {(model.edits.length > 0 || model.written.length > 0 || delivery) && (
+              {(model.edits.length > 0 || model.written.length > 0 || delivery || model.choice) && (
                 <Tooltip label="Изменения" command="changes">
-                  <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
-                    {underway && <LoaderCircle className="animate-spin text-component" />}
-                    {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : "Записано"}
+                  <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", model.choice ? "text-component" : delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
+                    {underway && !model.choice && <LoaderCircle className="animate-spin text-component" />}
+                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : "Записано"}
                   </Button>
                 </Tooltip>
               )}
-              {session?.status === "applied" && model.written.length > 0 && model.git.server && !delivery && (
+              {session?.status === "applied" && model.written.length > 0 && model.git.server && !delivery && !model.choice && (
                 <Button size="sm" className="ml-1" disabled={busy || checking} onClick={() => tryApply("send")}>
                   Отправить на проверку
                 </Button>
               )}
               {model.edits.length > 0 && (
-                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking} sent={session?.status === "sent"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
+                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking || Boolean(model.choice)} sent={session?.status === "sent"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
               )}
             </div>
           </div>
@@ -1339,7 +1345,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     caption={devices.length > 1}
                     scale={scale}
                     bar={
-                      current && !staged && !model.showOriginal && device.id === barOn &&
+                      current && !staged && !model.showOriginal && device.id === barOn && !choosingNow &&
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
@@ -1352,7 +1358,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     ))}
                     onSelect={(id, options) => {
                       setActive(device.id)
-                      if (id) setDock(attend)
+                      if (id && !model.choice) setDock(attend)
                       select(id, options)
                     }}
                     onStage={(edit) => {

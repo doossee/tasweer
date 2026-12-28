@@ -215,11 +215,12 @@ export type EditInput =
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
-  | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
+  /** `like` is the edit that it stands for since the code around it has become another one, and `joint` what the changes of others have needed to fit in. */
+  | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string }; like?: Edit; joint?: boolean }
   | { type: 'phrase'; id: string; was: string; value: string }
 
-/** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, and `from` the words that a translation was made from. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string }
+/** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, and `from` the words that a translation was made from. */
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -238,7 +239,45 @@ export type Git = {
   dependencies: boolean
   /** The repository has a server, so edits can be sent to others. */
   server: boolean
+  /** The last update can be taken back. */
+  back: boolean
 }
+
+export type Side = 'mine' | 'theirs' | 'both'
+/** One version of a thing: `said` when it is words or a plain value, `blocks` that it is made of, and its code. */
+export type Version = { said?: string | number | boolean; blocks?: { tag: string; text: string }[]; code: string }
+/** A thing that two sides have changed, each in its own way. A version is null where there is nothing. */
+export type Dispute = {
+  /** The same for as long as the two versions differ. */
+  key: string
+  kind: 'text' | 'value' | 'class' | 'tag' | 'code' | 'gone' | 'added' | 'lines' | 'file'
+  /** From the top of the repository. */
+  file: string
+  line: number | null
+  /** What stays, for now. */
+  side: Side
+  /** Who has removed it. */
+  by?: 'mine' | 'theirs'
+  /** The page cannot show the choice yet. */
+  unseen?: boolean
+  /** The block on the page that it is about, or `near`, the closest one around it, while it is not there itself. */
+  id: string | null
+  near?: string
+  /** Names of attributes and properties on the way to it. */
+  way?: string[]
+  /** Both versions of the file can be looked at. */
+  picture?: boolean
+  phrase?: { key: string; locale: string }
+  /** Classes by property, only those that differ. */
+  changes?: Record<'base' | 'mine' | 'theirs', Changes>
+  base: Version | null
+  mine: Version | null
+  theirs: Version | null
+  /** Who has made the other version, without a name when it was the person. Null when there were several. */
+  who: { name: string | null; at: string } | null
+}
+/** What the person has to choose before the branch is brought up to date, or before edits that wait find their places. */
+export type Choice = { about: 'update' | 'edits'; disputes: Dispute[] }
 /** `remote` is set for a branch that is not on this computer yet. */
 export type Branch = { name: string; remote: string | null }
 
@@ -284,6 +323,8 @@ export type Model = {
   git: Git
   /** Files that kept the branch from being updated or changed. */
   clash?: string[]
+  /** Both sides have changed the same things, and the page shows what is chosen so far. */
+  choice: Choice | null
   /** Files written since the last commit, and the edits that are in them, in words. */
   written: string[]
   told: ({ uid: string; file: string } & Told)[]
@@ -385,6 +426,8 @@ export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Li
 
 /** Where the page finds a picture shown to Claude. */
 export const pictureUrl = (name: string) => `${API}picture/${name}`
+/** One of two pictures that the person is choosing between. */
+export const versionUrl = (key: string, side: 'mine' | 'theirs') => `${API}version/${key}/${side}`
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

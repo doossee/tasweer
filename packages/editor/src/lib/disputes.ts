@@ -1,0 +1,136 @@
+// What two sides have made of one thing, in the words of a person who looks at the site and not at its code.
+import type { Choice, Dispute, Model, Side } from "@/lib/api"
+import { propName, valueName } from "@/lib/names"
+import { classLabel, describeChange, propertyLabel } from "@/lib/properties"
+import { blockOf, quote, TAGS } from "@/lib/words"
+
+type One = "base" | "mine" | "theirs"
+
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
+const fileOf = ({ file }: Dispute) => file.slice(file.lastIndexOf("/") + 1)
+const tagName = (tag: string) => TAGS[tag] ?? tag
+const nameIn = ({ tag, text }: { tag: string; text: string }) => tagName(tag) + (text ? ` ${quote(text)}` : "")
+
+/** Classes that one version has, and all properties that any of them sets. */
+const setIn = ({ changes }: Dispute, side: One) => Object.entries(changes![side]).filter(([, value]) => value)
+const propertiesOf = (d: Dispute) => [...new Set((["base", "mine", "theirs"] as const).flatMap((side) => setIn(d, side).map(([key]) => key)))]
+
+/** One version in words. Nothing when only its code can tell. */
+export function saidIn(model: Model, d: Dispute, side: One): string | null {
+  if (d.kind === "class") {
+    const set = setIn(d, side)
+    if (!set.length) return side === "base" || !setIn(d, "base").length ? "Не задано" : "Убрано"
+    return propertiesOf(d).length === 1 ? upper(classLabel(...set[0], model.theme)) : set.map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
+  }
+  const version = d[side]
+  if (!version) return d.kind === "text" ? "Без текста" : "Не задано"
+  const { said, blocks } = version
+  if (d.kind === "tag" && blocks) return tagName(blocks[0].tag)
+  if (d.kind === "added" && blocks) return blocks.map(nameIn).join(", ")
+  if (typeof said === "boolean") return said ? "Да" : "Нет"
+  return said === undefined ? null : d.kind === "value" && !d.phrase ? valueName(said) : String(said)
+}
+
+/** What the choice is about. `mark` is the language of words. */
+export function titleOf(model: Model, d: Dispute): { text: string; mark?: string } {
+  const name = d.way?.at(-1)
+  const code = `Код в ${fileOf(d)}`
+  const id = [d.id, d.near].find((id) => id && model.elements[id])
+  const of = (what: string) => (id ? `${blockOf(model, id, d.kind === "text")}: ${lower(what)}` : what)
+  if (d.phrase) return { text: "Текст", mark: d.phrase.locale }
+  switch (d.kind) {
+    case "file":
+      return { text: `${d.picture ? "Картинка" : "Файл"} ${fileOf(d)}` }
+    case "lines":
+      return { text: d.line ? `${fileOf(d)}, строка ${d.line}` : fileOf(d) }
+    case "added":
+      return { text: "Новое в одном месте" }
+    case "gone": {
+      const block = (d.base ?? d.mine ?? d.theirs)?.blocks?.[0]
+      return { text: block ? nameIn(block) : name ? propName(name) : code }
+    }
+    case "text":
+      return { text: of("Текст") }
+    case "tag": {
+      const words = d.base?.blocks?.[0]?.text
+      return { text: `Вид блока${words ? ` ${quote(words)}` : ""}` }
+    }
+    case "class": {
+      const [first, ...rest] = propertiesOf(d)
+      return { text: of(rest.length ? "Вид" : propertyLabel(first, model.theme)) }
+    }
+    case "value":
+      return { text: name ? of(propName(name)) : code }
+    case "code":
+      return { text: id ? of("Код") : code }
+  }
+}
+
+/** Whose the other version is. The person may have made it too, on another computer. A first name will do where nobody else has the same. */
+function theirs({ about, disputes }: Choice, { who }: Dispute): string {
+  if (about === "edits") return "сейчас в коде"
+  if (!who) return "от коллег"
+  if (!who.name) return "с сервера"
+  const [first] = who.name.split(" ")
+  return disputes.some((d) => d.who?.name && d.who.name !== who.name && d.who.name.split(" ")[0] === first) ? who.name : first
+}
+/** The same after "а" and "и у вас, и". */
+const there = ({ about }: Choice, { who }: Dispute) => (about === "edits" ? "в коде" : who && !who.name ? "на сервере" : "у коллег")
+
+/** What has happened, where the versions themselves do not tell. */
+export function storyOf(choice: Choice, d: Dispute): string | null {
+  const at = there(choice, d)
+  if (d.kind === "added") return `Здесь новое и у вас, и ${at}.`
+  if (!d.by) return null
+  const what = d.kind === "file" ? "этот файл" : (d.base ?? d.mine ?? d.theirs)?.blocks ? "этот блок" : null
+  if (d.by === "mine") return what ? `Вы убрали ${what}, а ${at} он изменился.` : `Вы это убрали, а ${at} оно изменилось.`
+  return what ? `Вы меняли ${what}, а ${at} его уже нет.` : `Вы это меняли, а ${at} этого уже нет.`
+}
+
+/** What there is to choose from. `text` is null for a version that only its code or its picture can tell about. */
+export function optionsOf(model: Model, choice: Choice, d: Dispute): { side: Side; text: string | null; whose: string }[] {
+  const texts =
+    d.kind === "added" ? [saidIn(model, d, "mine"), saidIn(model, d, "theirs")]
+    : d.by ? (d.by === "mine" ? ["Убрать", "Оставить"] : ["Оставить", "Убрать"])
+    : d.kind === "file" ? (d.picture ? [null, null] : ["Ваш файл", "Новый файл"])
+    : [saidIn(model, d, "mine"), saidIn(model, d, "theirs")]
+  return [
+    ...(d.kind === "added" ? [{ side: "both" as const, text: "Оставить всё", whose: "" }] : []),
+    { side: "mine", text: texts[0], whose: "ваше" },
+    { side: "theirs", text: texts[1], whose: theirs(choice, d) },
+  ]
+}
+
+/** Who has made what the person's version argues with. */
+export function headOf({ about, disputes }: Choice): string {
+  if (about === "edits") return "Правки ждут вашего решения"
+  const names = new Set(disputes.map((d) => (d.who ? d.who.name : "")))
+  const [name] = names
+  if (names.size === 1 && name === null) return "Одно и то же изменилось здесь и на сервере"
+  return `Вы и ${names.size === 1 && name ? name : "коллеги"} меняли одно и то же`
+}
+
+/** All that the others have made, in two words. */
+export const allTheirs = ({ about, disputes }: Choice) => (about === "edits" ? "Везде как в коде" : disputes.every((d) => d.who && !d.who.name) ? "Везде с сервера" : "Везде от коллег")
+
+/** So much of a text has to be as it was for the rest of it to be worth looking for. */
+const ALIKE = 0.4
+const LONG = 400
+/** A text cut where it is as before and where it is new. One part when nearly all of it is new, or when it is short. */
+export function compared(now: string, was: string): { text: string; same: boolean }[] {
+  const [a, b] = [was, now].map((text) => text.match(/\S+\s*/g) ?? [])
+  if (b.length < 4 || Math.max(a.length, b.length) > LONG) return [{ text: now, same: false }]
+  const like = (i: number, j: number) => a[i].trim() === b[j].trim()
+  const best = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) best[i][j] = like(i, j) ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1])
+  if (best[0][0] < Math.max(a.length, b.length) * ALIKE) return [{ text: now, same: false }]
+  const parts: { text: string; same: boolean }[] = []
+  const add = (text: string, same: boolean) => (parts.at(-1)?.same === same ? (parts.at(-1)!.text += text) : parts.push({ text, same }))
+  for (let [i, j] = [0, 0]; j < b.length; ) {
+    if (i < a.length && like(i, j)) add(b[(i++, j++)], true)
+    else if (i < a.length && best[i + 1][j] >= best[i][j + 1]) i++
+    else add(b[j++], false)
+  }
+  return parts
+}

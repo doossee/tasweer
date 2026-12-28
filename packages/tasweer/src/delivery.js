@@ -360,7 +360,7 @@ export class Delivery {
       else if (next !== now) put(full, next)
     }
     if (open) await this.takeBack(open, [...files.map((f) => f.file), ...(this.host.waiting ?? [])])
-    if (this.clash.length) throw new Error('В этих файлах код на сервере уже другой, и правки к нему не подходят. Обновите ветку: правки, которым не нашлось места, будут отмечены в списке.')
+    if (this.clash.length) throw new Error('В этих файлах вы и коллеги изменили одно и то же. Обновите ветку: по дороге можно будет выбрать, что оставить.')
   }
 
   /** The edits over some version of a file. Where they touch changes of the person's own, those come along. */
