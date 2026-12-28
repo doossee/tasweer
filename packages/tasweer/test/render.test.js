@@ -562,6 +562,82 @@ test('applied drafts can be taken back until the file changes', async () => {
   assert.throws(() => p.travel('past', 'future', true), EditError)
 })
 
+const box = (name, inside) => `export function ${name}() {\n  return (\n    <main>\n${inside.map((line) => `      ${line}\n`).join('')}    </main>\n  )\n}\n`
+const boxes = { 'src/A.tsx': box('A', ['<h1>A</h1>', '<p>Block</p>', '<h2>End</h2>']), 'src/B.tsx': box('B', ['<i>B</i>']), 'src/C.tsx': box('C', ['<b>C</b>']) }
+/** Finds an element of the page as it is now. */
+const finder = (p) => (file, tag) => [...p.live(p.read(file)).elements.values()].find((e) => e.tag === tag).id
+
+test('блок, который перенесли несколько раз, не теряется вместе с последним шагом', async () => {
+  const { p } = project(boxes)
+  const at = finder(p)
+  const now = () => Object.keys(boxes).map((file) => p.current(file))
+  const carry = (from, to, tag) => stage(p, { type: 'move', id: at(from, 'p'), place: { after: at(to, tag) }, name: 'p' })
+  await carry('src/A.tsx', 'src/B.tsx', 'i')
+  await carry('src/B.tsx', 'src/A.tsx', 'h2')
+  assert.equal(now()[0], box('A', ['<h1>A</h1>', '<h2>End</h2>', '<p>Block</p>']))
+  p.unstage(p.edits.at(-1).uid)
+  assert.deepEqual(now(), Object.values(boxes))
+  // The same through another file.
+  await carry('src/A.tsx', 'src/B.tsx', 'i')
+  await carry('src/B.tsx', 'src/C.tsx', 'b')
+  p.unstage(p.edits[0].uid)
+  assert.deepEqual([now(), p.edits], [Object.values(boxes), []])
+  // Another edit keeps the first step in its place: then the second one goes with it.
+  await carry('src/A.tsx', 'src/B.tsx', 'i')
+  await stage(p, { type: 'text', id: at('src/B.tsx', 'i'), index: 0, value: 'BB' })
+  await carry('src/B.tsx', 'src/C.tsx', 'b')
+  p.unstage(p.edits[0].uid)
+  assert.deepEqual(now(), [boxes['src/A.tsx'], box('B', ['<i>BB</i>']), boxes['src/C.tsx']])
+})
+
+test('правка, которой нет места, ждёт вместе со своей второй половиной', async () => {
+  const { p, read } = project(boxes)
+  const at = finder(p)
+  await stage(p, { type: 'move', id: at('src/A.tsx', 'p'), place: { after: at('src/B.tsx', 'i') }, name: 'p' })
+  await stage(p, { type: 'text', id: at('src/A.tsx', 'h1'), index: 0, value: 'AA' })
+  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), box('B', ['<u>new</u>']))
+  assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['insert', true], ['remove', true], ['text', false]])
+  assert.deepEqual(await p.write(), ['src/A.tsx'])
+  assert.equal(read('src/A.tsx'), boxes['src/A.tsx'].replace('>A<', '>AA<'))
+  assert.deepEqual(p.edits.map((e) => e.type), ['insert', 'remove'])
+  assert.deepEqual(await p.write(), [])
+})
+
+test('файлы пишутся все или ни одного', async () => {
+  const { p, read } = project(boxes)
+  const at = finder(p)
+  await stage(p, { type: 'move', id: at('src/A.tsx', 'p'), place: { after: at('src/B.tsx', 'i') }, name: 'p' })
+  const locked = (name, run) => {
+    const { put } = p
+    p.put = (file, code) => {
+      if (file === name) throw Object.assign(new Error('no'), { code: 'EACCES' })
+      put.call(p, file, code)
+    }
+    return Promise.resolve().then(run).finally(() => delete p.put)
+  }
+  await assert.rejects(locked('src/B.tsx', () => p.write()), /src\/B\.tsx \(EACCES\)/)
+  assert.deepEqual([read('src/A.tsx'), p.edits.length, p.past.length], [boxes['src/A.tsx'], 2, 1])
+  await p.write()
+  const applied = read('src/A.tsx')
+  await assert.rejects(locked('src/B.tsx', () => p.travel('past', 'future', true)), /EACCES/)
+  assert.equal(read('src/A.tsx'), applied)
+  p.travel('past', 'future', true)
+  assert.equal(read('src/A.tsx'), boxes['src/A.tsx'])
+})
+
+test('правки фраз проверяются за один проход по файлу', async () => {
+  const words = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, `Слово ${i}`]))
+  const { p } = project({ 'src/Page.tsx': 'export const Page = () => <p />\n', 'locales/ru.json': JSON.stringify(words) })
+  for (const key of Object.keys(words)) await stage(p, { type: 'locale', space: 'locales', path: [key], locale: 'ru', value: 'Да' })
+  let reads = 0
+  p.disk = (file) => (reads++, Project.prototype.disk.call(p, file))
+  assert.equal((await p.model()).edits.filter((e) => !e.stale).length, 30)
+  assert.ok(reads < 10, `${reads}`)
+  // Somebody has not finished with the file yet.
+  fs.writeFileSync(path.join(p.root, 'locales/ru.json'), '{ "k1": ')
+  assert.equal((await p.model()).edits.filter((e) => e.stale).length, 30)
+})
+
 test('a session branch gets a commit while the working copy stays put', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsv-test-'))
   const sh = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()

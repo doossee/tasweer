@@ -153,9 +153,24 @@ export class Project {
     return edits.length ? fold(mod, edits).draft : mod
   }
 
-  isStale(edit, mod) {
-    if (!this.isModule(edit.file)) return foldText(edit.file, this.disk(edit.file), this.edits.filter((e) => e.file === edit.file)).failed.has(edit)
-    return !mod || edit.rev !== mod.rev || fold(mod, this.editsFor(mod)).failed.has(edit)
+  /** Edits that the code has no place for any more. What was made together with them waits too: half of a move would lose the block. */
+  stale(mods = { get: (file) => this.readOrNull(file) }) {
+    const stale = new Set()
+    const halves = new Set()
+    let found
+    do {
+      found = stale.size
+      for (const file of new Set(this.edits.map((e) => e.file))) {
+        const edits = this.edits.filter((e) => e.file === file && !halves.has(e))
+        const mod = this.isModule(file) && mods.get(file)
+        const mine = this.isModule(file) ? edits.filter((e) => e.rev === mod?.rev) : edits
+        const { failed } = mod ? fold(mod, mine) : foldText(file, this.disk(file), mine)
+        for (const e of edits) if (failed.has(e) || !mine.includes(e)) stale.add(e)
+      }
+      const pairs = new Set([...stale].map((e) => e.pair).filter(Boolean))
+      for (const e of this.edits) if (pairs.has(e.pair) && !stale.has(e)) for (const set of [stale, halves]) set.add(e)
+    } while (stale.size > found)
+    return stale
   }
 
   async resolveFile(source, file) {
@@ -320,6 +335,7 @@ export class Project {
     }
     const theme = this.theme()
     const colors = this.colors()
+    const stale = this.stale(mods)
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
     const insertable = [...lives.values()].flatMap((mod) =>
@@ -343,7 +359,7 @@ export class Project {
       showOriginal: this.showOriginal,
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
-      edits: this.edits.map((e) => ({ ...e, stale: this.isStale(e, mods.get(e.file)) })),
+      edits: this.edits.map((e) => ({ ...e, stale: stale.has(e) })),
     }
   }
 
@@ -471,8 +487,11 @@ export class Project {
   async carry(input, mod, mods) {
     const live = this.live(mod)
     const ready = await this.packed(live, input.id, input.place, mods)
-    const pair = randomBytes(4).toString('hex')
+    const came = this.edits.find((e) => e.pair && bornId(e.file, e.uid) === input.id)
+    let pair = randomBytes(4).toString('hex')
     const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, to: fileOf(addressOf(input.place)) })
+    // It was only passing through here, so it has come from where it was before.
+    if (came && !this.edits.includes(came)) ({ pair } = came)
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file })
     return { files: [...gone.files, ...born.files], select: born.select }
   }
@@ -892,7 +911,7 @@ export class Project {
         throw new EditError(`Файл ${file} изменился после «Применить», поэтому вернуть его нельзя.`)
       }
     }
-    for (const [file, { before, after }] of Object.entries(step.files ?? {})) this.put(file, back ? before : after)
+    this.putAll(Object.entries(step.files ?? {}).map(([file, { before, after }]) => (back ? { file, before: after, after: before } : { file, before, after })))
     const files = this.edits.map((e) => e.file)
     this[from] = this[from].slice(0, -1)
     this[to] = [...this[to], { ...step, edits: this.edits }]
@@ -914,11 +933,33 @@ export class Project {
     fs.writeFileSync(full, code)
   }
 
-  /** Drop an edit, with the other half if it was made as a pair. */
+  /** Write all of the files or none: a block on its way from one to another would be in both. */
+  putAll(files) {
+    files.forEach(({ file, after }, i) => {
+      try {
+        this.put(file, after)
+      } catch (error) {
+        for (const one of files.slice(0, i + 1)) {
+          try {
+            this.put(one.file, one.before)
+          } catch {} // What could not be written is as it was.
+        }
+        throw new EditError(`Не получилось записать ${file} (${error.code ?? error.message}). Файлы остались как были.`)
+      }
+    })
+  }
+
+  /** Drop an edit, with all that was made together with it, or with what cannot stand without it. */
   unstage(uid) {
-    const pair = this.edits.find((e) => e.uid === uid)?.pair
-    const all = pair ? this.edits.filter((e) => e.pair === pair).map((e) => e.uid) : [uid]
-    return all.reverse().flatMap((one) => this.unstageOne(one))
+    const files = []
+    const next = [uid]
+    while (next.length) {
+      const before = this.edits
+      files.push(...this.unstageOne(next.pop()))
+      const pairs = new Set(before.filter((e) => e.pair && !this.edits.includes(e)).map((e) => e.pair))
+      next.push(...this.edits.filter((e) => pairs.has(e.pair)).map((e) => e.uid))
+    }
+    return files
   }
 
   unstageOne(uid) {
@@ -947,19 +988,18 @@ export class Project {
   /** New contents of every file with live edits. */
   async output() {
     const out = []
+    const stale = this.stale()
     for (const file of new Set(this.edits.map((e) => e.file))) {
+      const edits = this.edits.filter((e) => e.file === file && !stale.has(e))
+      if (!edits.length) continue
       const before = this.exists(file) ? this.disk(file) : null
-      if (before === null && !this.created().includes(file)) continue
       if (!this.isModule(file)) {
-        const after = this.edits.filter((e) => e.file === file).length ? foldText(file, before ?? '', this.edits.filter((e) => e.file === file)).code : before
+        const after = foldText(file, before ?? '', edits).code
         if (after !== before) out.push({ file, before, after })
         continue
       }
       const mod = this.read(file)
-      const edits = this.editsFor(mod)
-      const { draft, failed } = fold(mod, edits)
-      if (failed.size === edits.length) continue
-      out.push({ file, before, after: await this.formatted(file, mod.code, output(mod, draft)) })
+      out.push({ file, before, after: await this.formatted(file, mod.code, output(mod, fold(mod, edits).draft)) })
     }
     return out
   }
@@ -979,11 +1019,12 @@ export class Project {
 
   async write() {
     // Everything is rendered and parsed before the first byte is written.
+    const stale = this.stale()
     const written = await this.output()
     if (!written.length) return []
-    for (const { file, after } of written) this.put(file, after)
+    this.putAll(written)
     this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after }) => [file, { before, after }])) })
-    this.edits = this.edits.filter((e) => !written.some((o) => o.file === e.file))
+    this.edits = this.edits.filter((e) => stale.has(e) || !written.some((o) => o.file === e.file))
     return written.map((o) => o.file)
   }
 }
