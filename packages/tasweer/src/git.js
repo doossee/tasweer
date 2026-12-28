@@ -182,7 +182,7 @@ export function git(root) {
      */
     async update(sent = [], follow) {
       await idle()
-      const { upstream, ahead, behind } = await this.status(follow)
+      const { branch, upstream, ahead, behind } = await this.status(follow)
       if (!behind) return { clash: [], dependencies: false }
       const tip = await ref(`refs/remotes/${upstream}`)
       let tree = tip
@@ -208,22 +208,23 @@ export function git(root) {
         fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true })
         fs.writeFileSync(path.join(top, file), text)
       })
+      let next = tip
+      if (ahead) {
+        const signed = (await call(['config', '--type=bool', '--default=false', 'commit.gpgSign'])) === 'true'
+        next = await call(['commit-tree', tree, '-p', 'HEAD', '-p', tip, ...(signed ? ['-S'] : []), '-m', `Merge remote-tracking branch '${upstream}' into ${branch}`])
+      }
       if (both.length) await backup(both)
       try {
-        const known = new Set(both.length ? await list(['ls-tree', '-r', '--name-only', '-z', '--full-tree', 'HEAD', '--', ...both]) : [])
-        if (known.size) await whole(['restore', '--source=HEAD', '--staged', '--worktree', '--', ...known])
-        for (const file of both) {
-          if (known.has(file)) continue
-          await whole(['rm', '--cached', '--quiet', '--ignore-unmatch', '--', file])
-          fs.rmSync(path.join(top, file))
-        }
-        await whole(['-c', 'merge.autoStash=false', 'merge', '--quiet', ...(ahead ? ['--no-edit'] : ['--ff-only']), tip])
+        // The work of both sides is in the files from here on: a hook of the project may take long, and Tasweer may be closed meanwhile.
+        put(merged)
+        // git leaves files alone that are staged as they will be.
+        if (both.length) await whole(['reset', '--quiet', next, '--', ...both])
+        await whole(['-c', 'merge.autoStash=false', 'merge', '--quiet', '--ff-only', next])
       } catch (error) {
-        if (await ref('MERGE_HEAD')) await whole(['merge', '--abort']).catch(() => {})
         put(before)
+        if (both.length) await whole(['reset', '--quiet', 'HEAD', '--', ...both]).catch(() => {})
         throw error
       }
-      put(merged)
       return { clash: [], dependencies: incoming.some((f) => DEPENDENCIES.test(f)) }
     },
     /** Branches to work with, the freshest first. Those Tasweer makes for its commits are left out. */

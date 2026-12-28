@@ -60,8 +60,10 @@ test('разные строки одного файла соединяются, 
   await repo.fetch()
   mine.put('app/страница.tsx', text({ 15: 'моё\n' }))
   mine.git('add', '-A')
+  // It may install packages for a minute, and Tasweer may be closed before that.
+  fs.writeFileSync(path.join(mine.root, '.git/hooks/post-merge'), '#!/bin/sh\ncp app/страница.tsx .git/seen\n', { mode: 0o755 })
   assert.deepEqual((await repo.update()).clash, [])
-  assert.equal(mine.get('app/страница.tsx'), text({ 1: 'их\n', 15: 'моё\n' }))
+  for (const file of ['app/страница.tsx', '.git/seen']) assert.equal(mine.get(file), text({ 1: 'их\n', 15: 'моё\n' }))
   const kept = mine.git('for-each-ref', '--format=%(refname)', 'refs/tasweer')
   assert.equal(mine.git('show', `${kept}:app/страница.tsx`), text({ 15: 'моё\n' }).trim())
 })
@@ -107,6 +109,7 @@ test('свои коммиты соединяются с новыми, а при 
   assert.deepEqual((await repo.update()).clash, [])
   assert.equal(mine.get('app/страница.tsx'), text({ 1: 'их\n', 10: 'коммит\n', 18: 'не в коммите\n' }))
   assert.equal((await repo.status()).behind, 0)
+  assert.equal(mine.git('log', '-1', '--format=%s'), "Merge remote-tracking branch 'origin/develop' into develop")
   push({ 'app/b.tsx': text({ 5: 'их\n' }) })
   mine.put('app/b.tsx', text({ 5: 'моё\n' }))
   mine.git('commit', '-qm', 'mine', '--', 'app/b.tsx')
@@ -124,12 +127,18 @@ test('если git отказал посреди обновления, файл�
   mine.git('commit', '-qam', 'mine')
   await repo.fetch()
   mine.put('app/страница.tsx', text({ 15: 'моё\n' }))
-  // git does not merge while something is staged.
   mine.put('app/b.tsx', 'в индексе')
   mine.git('add', 'app/b.tsx')
+  // Another git is at work.
+  mine.put('.git/index.lock', '')
+  const head = mine.git('rev-parse', 'HEAD')
   await assert.rejects(repo.update())
-  assert.equal(mine.get('app/страница.tsx'), text({ 15: 'моё\n' }))
-  assert.equal(mine.get('app/b.tsx'), 'в индексе')
+  assert.deepEqual([mine.git('rev-parse', 'HEAD'), mine.get('app/страница.tsx')], [head, text({ 15: 'моё\n' })])
+  fs.rmSync(path.join(mine.root, '.git/index.lock'))
+  assert.deepEqual((await repo.update()).clash, [])
+  assert.equal(mine.get('app/страница.tsx'), text({ 1: 'их\n', 15: 'моё\n' }))
+  // What was staged beside it is staged still.
+  assert.equal(mine.git('diff', '--cached', '--name-only'), 'app/b.tsx')
 })
 
 test('отправленное без правок не считается принятым, пока его коммита нет в ветке', async () => {
