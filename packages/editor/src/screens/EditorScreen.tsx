@@ -1053,6 +1053,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const barOn = devices.find((d) => d.id === active)?.id ?? devices[0].id
   /** The person looks through things that both sides have changed. A bar and handles at each of them would only be in the way. */
   const choosingNow = Boolean(model.choice) && seen("changes")
+  // What was selected to be looked at is let go of with the choice.
+  const isChoosing = Boolean(model.choice)
+  useEffect(() => (isChoosing ? leave : undefined), [isChoosing])
   /** What is pulled by the mouse is written there. A part of the block that is selected by itself is not the block. */
   const slot = target && picks.length === 1 && !thing?.inner && !choosingNow ? slotOf(model, target) : null
 

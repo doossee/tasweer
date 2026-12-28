@@ -48,8 +48,9 @@ type Props = {
 /** What an edit is about: a block, or a component whose look it changes, and the page if it is not the one that is open. */
 function aboutOf(model: Model, edit: Edit, page?: string) {
   const { id, key, look } = seenAt(model, edit)
+  const { type } = (edit.type === "patch" && edit.like) || edit
   return [
-    key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, id, ["text", "locale", "literal"].includes(edit.type)),
+    key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, id, ["text", "locale", "literal"].includes(type)),
     edit.page && edit.page !== page && placeName(edit.page),
   ].filter(Boolean).join(" · ")
 }
