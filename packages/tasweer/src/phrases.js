@@ -132,7 +132,8 @@ function pageScroll(hot) {
     for (; el.parentElement; el = el.parentElement) way.unshift([...el.parentElement.children].indexOf(el))
     return way
   }
-  hot.on('vite:beforeFullReload', () => {
+  hot.on('vite:beforeFullReload', async () => {
+    await window.tasweerTyping
     const places = [document.documentElement, ...document.body.querySelectorAll('*')].filter((el) => el.scrollTop > 0).map((el) => ({ way: wayTo(el), top: el.scrollTop }))
     sessionStorage.setItem(KEY, JSON.stringify({ href: location.href, places }))
   })
@@ -159,6 +160,8 @@ export const pageModule = (base) => `
 if (import.meta.hot) {
   (${pagePhrases})(import.meta.hot, ${JSON.stringify(base)}, (url) => import(/* @vite-ignore */ url), ${JSON.stringify(NEWS)}, ${JSON.stringify(LOST)});
   (${pageScroll})(import.meta.hot);
+  // Nothing changes under the hands of somebody who types right on the page. The editor says when it is over.
+  import.meta.hot.on('vite:beforeUpdate', () => window.tasweerTyped);
   import.meta.hot.accept()
 }
 `

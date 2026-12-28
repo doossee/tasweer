@@ -50,11 +50,16 @@ export function Composer({ label, placeholder, text, onText, about, focus, voice
   const ready = Boolean(text.trim() || list.length)
   /** Nothing has been written since the last words were sent. */
   const [given, setGiven] = useState(true)
+  const sending = useRef(false)
   const send = async (how: (text: string) => Promise<boolean>) => {
-    if (!(await how(text.trim()))) return
-    onText(() => "")
+    if (sending.current) return
+    sending.current = true
     setGiven(true)
-    pictures.clear()
+    const sent = await how(text.trim()).finally(() => (sending.current = false))
+    if (!sent) return
+    // What has been added meanwhile is for the next time.
+    onText((t) => (t.startsWith(text) ? t.slice(text.length) : t))
+    for (const { id } of list) pictures.remove(id)
   }
   const submit = () => void (ready && send(onSubmit))
   return (
@@ -107,7 +112,7 @@ export function Composer({ label, placeholder, text, onText, about, focus, voice
           )}
           {!row && <span className="flex-1" />}
           {onVariants && (
-            <Button variant="ghost" size="sm" aria-label="Три варианта" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={() => send(onVariants)}>
+            <Button variant="ghost" size="sm" aria-label="Три варианта" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={(e) => e.detail < 2 && send(onVariants)}>
               <Layers2 />
               <span className="@max-[640px]:hidden">Три варианта</span>
             </Button>

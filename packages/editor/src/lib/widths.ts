@@ -77,9 +77,9 @@ export async function checkWidths(path: string): Promise<Problem[]> {
   frame.src = path
   document.body.append(frame)
   try {
-    await Promise.race([loaded, wait(8000)])
+    // A picture or a font may never come.
+    await Promise.race([loaded.then(() => frame.contentDocument!.fonts.ready), wait(8000)])
     const doc = frame.contentDocument!
-    await doc.fonts.ready
     // The app draws after the page has loaded, and its data comes later still: wait for it to calm down.
     for (let i = 0, size = -1; i < 15; i++) {
       const next = doc.body.querySelectorAll('*').length

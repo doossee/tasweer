@@ -10,6 +10,7 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model } from "@/lib/api"
+import { addressIn, pageOf } from "@/lib/frame"
 import { usePointed } from "@/lib/pointed"
 import { chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, pullOf } from "@/lib/drag"
@@ -216,11 +217,22 @@ export function DeviceFrame(props: Props) {
       field.blur()
       window.focus()
     }
-    d.addEventListener('focusin', keepKeys)
+    // A window of the site that holds the focus looks after it on the same event, and would take it back without an end.
+    d.addEventListener('focusin', () => setTimeout(keepKeys))
     // The site goes first: a key that it uses is not a shortcut.
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
+    // The site stays in its frame: a link to another one would open it here, or in place of the whole editor.
+    d.defaultView.addEventListener('click', (e) => {
+      const a = (e.target as Element).closest?.<HTMLAnchorElement>('a[href]')
+      // One with a window of its own opens it by itself.
+      if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || !/^(_self|_parent|_top)?$/i.test(a.target)) return
+      const own = a.origin === location.origin
+      if (own ? !/^_(parent|top)$/i.test(a.target) : !a.protocol.startsWith('http')) return
+      e.preventDefault()
+      own ? d.defaultView!.location.assign(a.href) : window.open(a.href, '_blank', 'noopener')
+    })
     for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
     d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
     // React tells of the errors that a boundary has caught only here.
@@ -235,29 +247,32 @@ export function DeviceFrame(props: Props) {
     refresh()
   }, [])
 
-  // Another set of edits is another page. The error may have come a moment before the news of the edit that caused it.
+  // Another set of edits is another page. The error may have come a moment before the news of what has caused it.
   useEffect(() => {
     if (!fault.current || performance.now() - fault.current.at < 1500) return
     fault.current = null
     latest.current.onHealth(null)
-  }, [model.edits])
+  }, [model.edits, path])
 
   // Follow links clicked in "use the site" mode, so both frames stay on one page.
   useEffect(() => {
     const timer = setInterval(() => {
-      const location = iframe.current?.contentWindow?.location
-      if (moving.current || !location || location.href === 'about:blank') return
-      const now = location.pathname + location.search
-      if (now !== latest.current.path) latest.current.onNavigate(now)
+      const now = addressIn(iframe.current!)
+      if (!moving.current && now && now !== pageOf(latest.current.path)) latest.current.onNavigate(now)
     }, 400)
     return () => clearInterval(timer)
   }, [])
+  /** The frame is made with this address. It learns the later ones here, unless the site has gone there by itself: a new "src" would load the page once more. */
+  const [first] = useState(path)
+  const given = useRef(path)
   useEffect(() => {
-    const win = iframe.current?.contentWindow
-    if (win && win.location.href !== 'about:blank' && win.location.pathname + win.location.search !== path) {
-      moving.current = true
-      win.location.replace(path)
-    }
+    if (given.current === path) return
+    given.current = path
+    const now = addressIn(iframe.current!)
+    if (now === path) return
+    // Another place on the same page loads nothing.
+    moving.current = now !== pageOf(path)
+    iframe.current!.contentWindow!.location.replace(path)
   }, [path])
 
   // Disabled controls ignore the pointer; while editing they must still be selectable.
@@ -274,9 +289,9 @@ export function DeviceFrame(props: Props) {
     d.head?.append(style)
   }, [interactive, tree])
 
-  // The keyboard comes back from the site together with the tools.
+  // The keyboard comes back from the site together with the tools. What was carried stays where it was.
   useEffect(() => {
-    if (interactive) return
+    if (interactive) return letGo()
     ;(doc()?.activeElement as HTMLElement | null)?.blur()
     if (document.activeElement === iframe.current) iframe.current!.blur()
     window.focus()
@@ -313,8 +328,8 @@ export function DeviceFrame(props: Props) {
     const box = overlay.current!.getBoundingClientRect()
     return { x: (e.clientX - box.left - zoom.x) / shown, y: (e.clientY - box.top - zoom.y) / shown }
   }
-  const nodeAt = (e: Pointer): TreeNode | null => {
-    const { x, y } = point(e)
+  const nodeAt = (e: Pointer) => nodeOn(point(e))
+  const nodeOn = ({ x, y }: { x: number; y: number }): TreeNode | null => {
     let dom: Element | null = doc()?.elementFromPoint(x, y) ?? null
     while (dom && !tree?.byDom.has(dom)) dom = dom.parentElement
     return dom ? tree!.byDom.get(dom)! : null
@@ -419,13 +434,14 @@ export function DeviceFrame(props: Props) {
     setChoice(null)
     setEditing(true)
     typing.current = true
-    typeOver(said, parts, (next) => {
+    typeOver(said, parts, (next, press) => {
       typing.current = false
       setEditing(false)
       // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
       if (document.activeElement === iframe.current) iframe.current!.blur()
       window.focus()
       if (next) onSave(next)
+      if (press) pick(reachable(model, nodeOn(press), entered))
     })
   }
 
@@ -452,8 +468,10 @@ export function DeviceFrame(props: Props) {
     // What the words come through on their way to the page: closed components, and the block that hands the words to them.
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, entered)) + 1)
     const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument) }
+    const { activeElement } = document
     const { locale, phrases, literals } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [] }))
-    if (!said.isConnected) return
+    // By now the person may be busy with something else, and the keyboard is theirs.
+    if (!said.isConnected || latest.current.interactive || latest.current.selected !== selected || document.activeElement !== activeElement) return
     const stage = (edit: EditInput) => latest.current.onStage(edit)
     const found: Source[] = []
     for (const p of phrases) {
@@ -518,8 +536,8 @@ export function DeviceFrame(props: Props) {
     return () => at?.removeEventListener('wheel', listener)
   }, [interactive])
   const scrollAt = ({ x, y }: { x: number; y: number }, dx: number, dy: number) => {
-    if (!iframe.current) return
-    const win = iframe.current.contentWindow!
+    const win = doc()?.defaultView
+    if (!win) return
     let dom = doc()?.elementFromPoint(x, y) ?? null
     while (dom && dom !== doc()!.documentElement) {
       const s = win.getComputedStyle(dom)
@@ -564,7 +582,7 @@ export function DeviceFrame(props: Props) {
         <div data-on={props.on || undefined} className="relative overflow-clip rounded-xl" style={{ width: device.width * scale, height, background: paper }}>
           <iframe
             ref={iframe}
-            src={path}
+            src={first}
             title={device.name}
             data-device={device.width}
             onLoad={onLoad}

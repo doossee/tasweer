@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { cva } from "class-variance-authority"
 
 import { Button } from "@/components/ui/button"
@@ -138,15 +138,7 @@ export function App() {
             />
           )}
         </div>
-        {!model && failed && (
-          <main className="fixed inset-0 m-auto flex h-fit max-w-md flex-col items-center gap-3 p-6 text-center">
-            <h1 className="text-base font-medium">Проект не открылся</h1>
-            <p className="text-pretty wrap-break-word text-muted-foreground">{failed}</p>
-            <Button variant="secondary" onClick={() => location.reload()}>
-              Попробовать снова
-            </Button>
-          </main>
-        )}
+        {!model && failed && <Stopped title="Проект не открылся" text={failed} act="Попробовать снова" />}
         {toast && (
           // It may cover what the person wants to press next, so a press puts it away.
           <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })} onClick={() => !toast.reload && setToast(null)}>
@@ -173,4 +165,27 @@ export function App() {
       </TooltipProvider>
     </KeysContext>
   )
+}
+
+/** What there is to read in place of the editor. */
+function Stopped({ title, text, act }: { title: string; text: string; act: string }) {
+  return (
+    <main className="fixed inset-0 m-auto flex h-fit max-w-md flex-col items-center gap-3 p-6 text-center">
+      <h1 className="text-base font-medium">{title}</h1>
+      <p className="text-pretty wrap-break-word text-muted-foreground">{text}</p>
+      <Button variant="secondary" onClick={() => location.reload()}>
+        {act}
+      </Button>
+    </main>
+  )
+}
+
+/** An error of the editor itself would leave an empty window. */
+export class Rescue extends Component<{ children: ReactNode }> {
+  state = { failed: false }
+  static getDerivedStateFromError = () => ({ failed: true })
+  render() {
+    if (!this.state.failed) return this.props.children
+    return <Stopped title="В редакторе произошла ошибка" text="Ваши правки сохранены. Откройте редактор заново, и можно продолжать." act="Открыть заново" />
+  }
 }

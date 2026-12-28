@@ -144,6 +144,8 @@ test('ответ приходит в свой набор правок, даже 
   try {
     const first = await site.call('task-new', { id: site.id('h1'), text: 'Крупнее', label: 'Заголовок' })
     await site.call('session-new', { name: 'Другое' })
+    // A press made in one set does nothing to another.
+    await assert.rejects(site.call('apply', { session: first.session }), /открыт уже другой набор/)
     await site.until((m) => m.sessions.every((s) => !s.working))
     let model = await site.call('model')
     assert.equal(model.edits.length, 0)

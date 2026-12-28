@@ -65,6 +65,8 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
   const onPointerMove = (e: PointerEvent) => {
     const d = drag.current
     if (!d) return
+    // The button was let go outside of the list.
+    if (!e.buttons) return letGo()
     if (!d.active) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < PULL) return
       const why = whyFixed([model.elements[d.whole]])

@@ -35,6 +35,7 @@ import { addressOf, SITE, STAGE, type CommitTarget, type EditInput, type Element
 import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
+import { addressIn } from "@/lib/frame"
 import { commandOf, COMMANDS, isTyping, nameKeys, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
@@ -187,7 +188,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     return () => clearTimeout(timer)
   }, [tool])
   /** An element that repeats is on the page several times: `copy` tells which of them was picked. `more` are those that were added to it. */
-  const [{ id: selected, copy, more }, setPicked] = useState<{ id: string | null; copy: number; more: string[] }>({ id: null, copy: 0, more: [] })
+  const [{ id: selected, copy, more }, setNow] = useState<{ id: string | null; copy: number; more: string[] }>({ id: null, copy: 0, more: [] })
+  /** Counts what the person has selected. */
+  const turns = useRef(0)
+  const setPicked: typeof setNow = useCallback((next) => {
+    turns.current++
+    setNow(next)
+  }, [])
+  /** Selects what an answer has brought, unless the person has gone on to another block meanwhile. */
+  const follow = (turn: number, id: string | null) => turn === turns.current && setNow({ id, copy: 0, more: [] })
   const setSelected = useCallback((id: string | null, copy = 0) => setPicked({ id, copy, more: [] }), [])
   /** Adds an element to what is selected, or takes it away from there. */
   const addSelected = useCallback((id: string) => setPicked((p) => {
@@ -220,7 +229,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [lift, setLift] = useState(0)
   const [checking, setChecking] = useState(false)
   /** What breaks at other widths, and what was about to be done with the edits. */
-  const [problems, setProblems] = useState<{ found: Problem[]; then: "apply" | "send" } | null>(null)
+  const [checked, setProblems] = useState<{ found: Problem[]; then: "apply" | "send"; /** The set of edits that has them. */ session: string | null } | null>(null)
+  const problems = checked?.session === model.session ? checked : null
   /** Problems the developer has seen and let through. */
   const accepted = useRef(new Set<string>())
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -350,6 +360,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
+      const turn = turns.current
       keepPreview(everywhere())
       const next = await send("edit", { edit, title: titleOf(edit) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
@@ -357,8 +368,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return false
       }
       // What appeared becomes selected; after a removal, the box it was in.
-      if (next.select) setSelected(next.select)
-      else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
+      if (next.select) follow(turn, next.select)
+      else if (selected && !next.elements[selected]) follow(turn, holder && next.elements[holder] ? holder : null)
       const only = Array.isArray(edit) ? null : edit
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key === "/radius" && value && value !== "rounded-none")) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
@@ -420,8 +431,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const putInto = async (place: Place, piece: Piece | Clip) => {
     if (!("key" in piece)) return void actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
+    const turn = turns.current
     const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name) }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
-    if (next?.select) setSelected(next.select)
+    if (next?.select) follow(turn, next.select)
     if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
   }
   const select = (id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }) => {
@@ -533,14 +545,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setChecking(true)
     let found = (await check()).filter((p) => !accepted.current.has(problemKey(p)))
     // The page may have been broken before: only what these edits have caused is worth a stop.
-    if (found.length && !model.showOriginal && (await send("original", { on: true }))) {
-      const before = new Set((await check()).map(problemKey))
-      await send("original", { on: false })
+    if (found.length && !model.showOriginal) {
+      const original = (on: boolean) => send("original", { on, session: model.session })
+      const before = (await original(true)) && new Set((await check()).map(problemKey))
+      if (!before || !(await original(false))) return setChecking(false)
       found = found.filter((p) => !before.has(problemKey(p)))
     }
     setChecking(false)
     if (!found.length) return finishers[then]()
-    setProblems({ found, then })
+    setProblems({ found, then, session: model.session })
   }
   const show = (p: Problem) => {
     setProblems(null)
@@ -549,13 +562,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (p.id && model.elements[p.id]) reveal(p.id)
   }
   const apply = async () => {
-    const next = await send("apply")
+    const next = await send("apply", { session: model.session })
     if (next) finish(`Записано: ${plural(next.applied!.length, "файл", "файла", "файлов")}`)
   }
   /** What goes before a review goes on by itself, and the panel shows how far it is. */
   const deliver = async () => {
     showTab("changes")
-    await send("send-start", {})
+    await send("send-start", { session: model.session })
   }
   const finishers = { apply, send: deliver }
   /** The talk about what the checks have found is about the whole project, not about an element. */
@@ -672,7 +685,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "keys":
         return toggleTab(id)
       case "insert":
-        return staged || tool === "view" ? false : setInserting(true)
+        if (staged || tool === "view") return false
+        setPanels(true)
+        return setInserting(true)
       case "duplicate":
         return target ? doing.duplicate() : false
       case "remove":
@@ -870,7 +885,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   const onReady = useCallback((device: string, doc: Document, tree: Tree, texts: boolean) => setFrames((f) => (!texts && f[device]?.tree === tree && f[device].doc === doc ? f : { ...f, [device]: { doc, tree } })), [])
   const reload = () => {
-    for (const { doc } of Object.values(frames)) doc.defaultView?.location.reload()
+    for (const frame of canvas.current!.querySelectorAll("iframe")) {
+      const { location } = frame.contentWindow!
+      // A page that has not loaded cannot be asked to do it again.
+      if (addressIn(frame)) location.reload()
+      else location.replace(path)
+    }
   }
   const pickState = (next: PageState) => {
     keepState(next)
@@ -1034,7 +1054,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 setChecking(true)
                 const found = await check()
                 setChecking(false)
-                if (found.length) setProblems({ found, then: "apply" })
+                if (found.length) setProblems({ found, then: "apply", session: model.session })
                 else say("Страница держится на всех ширинах: от 320 до 1536")
               }}
             >
