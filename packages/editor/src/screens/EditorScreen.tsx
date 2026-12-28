@@ -17,6 +17,7 @@ import { Layers } from "@/components/Layers"
 import { ComponentList, Findings } from "@/components/LeftPanel"
 import { PictureAim } from "@/components/PictureAim"
 import { PictureFraming } from "@/components/PictureFraming"
+import { PicturePicker } from "@/components/PicturePicker"
 import { QuickBar } from "@/components/QuickBar"
 import { SelectionBar, SelectionInspector } from "@/components/Selection"
 import { gistOf } from "@/components/SendPanel"
@@ -1189,7 +1190,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           ...(model.git.server ? [{ id: "send", label: "Отправить на проверку", words: "запрос слияние merge request pull ветка", icon: GitPullRequestArrow, run: () => void tryApply("send") }] : []),
         ]
       : []),
-    ...(staged || model.showOriginal ? [] : [{ id: "picture", label: "Картинка с компьютера", words: "поставить вставить на сайт фото изображение логотип файл", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(place)) }]),
+    ...(staged || model.showOriginal ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить на сайт фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(place)) }]),
     { id: "new", label: "Начать новый набор правок", words: "ветка сначала", icon: Plus, run: () => (leave(), void send("session-new")) },
   ]
   const tabs: Record<Tab, TabInfo> = {
@@ -1318,6 +1319,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     />
   )
 
+  /** Where something new will stand, in words. */
+  const goesTo = place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null
+  const plus = useRef<HTMLButtonElement>(null)
   /** What the site is worked with stands beside the chat's line. Without the line it goes to the top, so it is never lost. */
   const low = chatting && chat.place === "line"
   const modeTools = (
@@ -1336,11 +1340,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         <InsertMenu
           model={model}
           owner={target?.owner ?? null}
-          where={place && target ? ("into" in place ? `Внутрь: ${labelOf(model, target.id)}` : `После: ${labelOf(model, target.id)}`) : null}
+          where={goesTo}
           open={inserting}
           onOpenChange={setInserting}
           onInsert={insert}
           onPicture={() => photos.pick(place)}
+          ref={plus}
         />
       )}
     </>
@@ -1664,6 +1669,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           onSeek={(pages, text) => seek(pages, { text })}
           onAsk={askClaude}
           onClose={() => setSearching(null)}
+        />
+      )}
+      {photos.choice && (
+        <PicturePicker
+          choice={photos.choice}
+          trees={devices.flatMap((d) => frames[d.id]?.tree ?? [])}
+          plus={plus}
+          note={photos.choice.over ? "Наведите на картинку, чтобы примерить её" : (goesTo ?? "Выберите картинку, потом место на сайте")}
         />
       )}
       {problems && (

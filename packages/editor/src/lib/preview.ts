@@ -3,13 +3,31 @@ import { lookOf } from "@/lib/tree"
 
 export type Look = Record<string, string>
 
-type Shown = { elements: HTMLElement[]; names: [string, string][]; was: string[][] }
+/** `was` is what the elements said themselves, and `set` what they say with our look, the way the browser writes it. */
+type Shown = { elements: HTMLElement[]; names: [string, string][]; was: string[][]; set: string[][] }
 let shown: Shown | null = null
 
-const put = ({ elements, names }: Shown) => {
-  for (const dom of elements) for (const [name, value] of names) dom.style[name as "color"] = value
+/** Takes the look off, but not where the page has written something of its own since then. Returns how to put it back. */
+function take({ elements, names, was, set }: Shown) {
+  const ours = elements.flatMap(({ style }, i) => names.flatMap(([name, value], j) => (style[name as "color"] === set[i][j] ? [{ style, name: name as "color", value, was: was[i][j] }] : [])))
+  for (const { style, name, was } of ours) style[name] = was
+  return () => {
+    for (const { style, name, value } of ours) style[name] = value
+  }
 }
-const take = ({ elements, names, was }: Shown) => elements.forEach((dom, i) => names.forEach(([name], j) => (dom.style[name as "color"] = was[i][j])))
+
+/** Reads something of the page as it is without our look. */
+export function without<T>(read: () => T, at = shown): T {
+  if (!at) return read()
+  const moving = at.elements.map((dom) => dom.style.transition)
+  const putBack = take(at)
+  // On its way from one look to the other it would have neither.
+  for (const dom of at.elements) dom.style.transition = "none"
+  const value = read()
+  at.elements.forEach((dom, i) => (dom.style.transition = moving[i]))
+  putBack()
+  return value
+}
 
 /** Another look, or none, takes the place of the one before. */
 export function preview(doms: Element[], look: Look | null) {
@@ -18,8 +36,9 @@ export function preview(doms: Element[], look: Look | null) {
   const names = Object.entries(look ?? {})
   const elements = doms.filter((dom): dom is HTMLElement => "style" in dom)
   if (!names.length || !elements.length) return
-  shown = { elements, names, was: elements.map((dom) => names.map(([name]) => dom.style[name as "color"])) }
-  put(shown)
+  const was = elements.map((dom) => names.map(([name]) => dom.style[name as "color"]))
+  const set = elements.map(({ style }) => names.map(([name, value]) => ((style[name as "color"] = value), style[name as "color"])))
+  shown = { elements, names, was, set }
 }
 
 /** Sizes that differ by less than this are the same: a share of the width may end in the middle of a pixel. */
@@ -38,14 +57,7 @@ function isThere(at: Shown) {
   const names = at.names.map(([name]) => name).filter((name) => name !== "transition")
   const read = () => names.map((name) => style[name as "color"])
   const wanted = read()
-  const { transition } = dom.style
-  take(at)
-  // On its way from one look to the other it would have neither.
-  dom.style.transition = "none"
-  const own = read()
-  dom.style.transition = transition
-  put(at)
-  return own.every((value, i) => isSame(value, wanted[i]))
+  return without(read, at).every((value, i) => isSame(value, wanted[i]))
 }
 
 /** The page is asked so often. */

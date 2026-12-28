@@ -6,13 +6,13 @@ import path from 'node:path'
 import MagicString from 'magic-string'
 import { isHeavy, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
 import { EditError } from './errors.js'
-import { addImports, dropImports } from './imports.js'
+import { addImports, dropImports, quoteOf } from './imports.js'
 import { sameEnds } from './layout.js'
 import { parseModule, parseSource, tagName } from './parse.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
-import { addressesIn, isBase, isPicture, partOf, placesIn, placesOf, renamed, swapped } from './sources.js'
+import { addressesIn, isBase, isPicture, names, partOf, placesIn, placesOf, renamed, swapped } from './sources.js'
 
 /** Attributes that name a picture and do not show it, or do something else altogether. */
 const ASIDE = /^(on[A-Z]\w*|key|id|ref|href|to|alt|title|aria-.*)$/
@@ -20,6 +20,8 @@ const ASIDE = /^(on[A-Z]\w*|key|id|ref|href|to|alt|title|aria-.*)$/
 const UNKNOWN = '\0'
 /** Folders where pictures are kept as a rule, the most telling first. */
 const FOLDERS = { import: ['assets/images', 'assets/img', 'assets/pictures', 'assets', 'images', 'img'], address: ['images', 'img', 'assets/images', 'assets/img', 'pictures', 'assets'] }
+/** At the top of the public folder these stand for the site itself, in a tab of the browser or on a phone, and no page shows them. */
+const SIGNS = /^(favicon|apple-touch-icon|android-chrome|mstile|safari-pinned-tab|maskable|pwa-|icon-?\d)/i
 /** Folders of small drawings: a photo has no place there. */
 const DRAWINGS = /(^|\/)(icons?|svgs?|logos?|flags|sprites?)$/i
 const FROM_DATA = 'Эта картинка приходит из данных, а не из кода сайта.'
@@ -42,6 +44,8 @@ const decoded = (text) => {
     return text
   }
 }
+/** A name in an address. The words of a style would end at a bracket. */
+const coded = (text) => encodeURI(text).replace(/[()]/g, (sign) => (sign === '(' ? '%28' : '%29'))
 /** An SVG as it is inside of an address: Vite puts small ones there, with other quotes and without blanks. */
 const drawn = (text) => decoded(text).replace(/[\s"']+/g, '')
 const drawnIn = (address) => {
@@ -361,14 +365,40 @@ export class Images {
     return [...new Set([...roots.flatMap((root) => project.filesLike(/./, root)), ...project.edits.filter((e) => e.type === 'asset').map((e) => e.file)])].filter(isPicture)
   }
 
-  /** The picture may be in the project already: then nothing new is put there. */
-  already(kept) {
+  /**
+   * The pictures of the project to choose from, the likeliest first: drawings in the place of a drawing and photos in any other, those of the same folder before the rest.
+   * @param {string | null} [src] the address on the page of the one that is to be replaced
+   * @returns {{ file: string, version: string, bytes: number, now?: true }[]} `now` is the one that is there
+   */
+  choice(src = null) {
+    const { shared } = this.project
+    const shown = src && this.shown(src)
+    const own = this.pictures().filter(isOwn)
+    const now = shown ? own.find((file) => this.isShown({ file }, shown)) : null
+    const far = (file) => [isVector(file) !== isVector(now ?? ''), now ? apart(dirOf(file), dirOf(now)) : dirOf(file) === shared].map(Number)
+    const byName = new Intl.Collator('en', { numeric: true }).compare
+    return own
+      .filter((file) => file === now || dirOf(file) !== shared || !SIGNS.test(path.posix.basename(file)))
+      .map((file) => ({ file, far: far(file) }))
+      .sort((a, b) => a.far[0] - b.far[0] || a.far[1] - b.far[1] || byName(a.file, b.file))
+      .flatMap(({ file }) => {
+        const kept = this.project.drawing(file)
+        const there = fs.statSync(kept ? this.project.assets.file(kept) : path.join(this.project.root, file), { throwIfNoEntry: false })
+        return there ? [{ file, version: kept ? kept.slice(0, 8) : Math.round(there.mtimeMs).toString(36), bytes: there.size, ...(file === now && { now: true }) }] : []
+      })
+  }
+
+  /** The picture may be in the project already: then nothing new is put there. The one that the person has `chosen` there goes before another that is the same. */
+  already(kept, { chosen, only }) {
     const { length } = this.project.assets.read(kept)
     const isIt = (file) => {
       const full = path.join(this.project.root, file)
       return fs.statSync(full).size === length && isSame(fs.readFileSync(full), kept)
     }
-    return this.pictures().find((file) => this.project.exists(file) && isIt(file)) ?? null
+    // With one of these signs in its name a file cannot be called by the code.
+    const fits = (file) => this.project.exists(file) && !/[?#'"`\\]/.test(file) && !(only === 'address' && !this.isShared(file))
+    const there = this.pictures().filter(fits)
+    return there.find((file) => file === chosen) ?? there.find(isIt) ?? null
   }
 
   /** The picture that a path in the code of a file leads to, as far as it can be told without the settings of the build: `@/assets/a.png`. */
@@ -379,12 +409,12 @@ export class Images {
     return this.pictures().filter((file) => `/${file}`.endsWith(end)).sort((a, b) => a.length - b.length)[0] ?? null
   }
 
-  /** Where the new picture is going to be, and whether it has to be brought there. `but` are edits that the new ones take the place of. */
-  async place({ kept, name }, { from, was, owner, folder, only, but = [] }) {
+  /** Where the new picture is going to be, and whether it has to be brought there. */
+  async place({ kept, name, file: chosen }, { from, was, owner, folder, only }) {
     if (!KEPT.test(kept ?? '')) throw new EditError('Файла картинки нет. Выберите её ещё раз.')
-    const there = this.already(kept)
-    if (there && !(only === 'address' && !this.isShared(there))) return { file: there, fresh: false }
-    const drafts = [...this.project.edits.filter((e) => e.type === 'asset' && !but.includes(e)), ...this.project.promised()]
+    const there = this.already(kept, { chosen, only })
+    if (there) return { file: there, fresh: false }
+    const drafts = [...this.project.edits.filter((e) => e.type === 'asset'), ...this.project.promised()]
     // A drawing that has been changed since then is not the same picture any more.
     const same = drafts.find((e) => e.kept === kept && drafts.every((o) => o.file !== e.file || o.kept === kept) && !(only === 'address' && !this.isShared(e.file)))
     if (same) return { file: same.file, fresh: true }
@@ -401,7 +431,7 @@ export class Images {
 
   /** The address of a picture of the public folder, as the code writes it. */
   addressOf(file) {
-    return encodeURI(file.slice(this.project.shared.length))
+    return coded(file.slice(this.project.shared.length))
   }
 
   /** How a file imports a picture: beside the others, by the name that the project gives to its folders, or from the file itself. */
@@ -467,48 +497,63 @@ export class Images {
     return { component: this.localOf(file, mod, like), imported: 'default', importPath: await this.sourceOf(file, mod.file, like) }
   }
 
-  /** Another picture for a place of the code, written the way it is written there. */
+  /**
+   * Another picture for a place of the code, written the way it is written there.
+   * @returns {Promise<{ node: object, code: string, needs: object[] }>} `node` is what gives way: the place itself, or the template around a name that is not needed any more
+   */
   async written({ mod, node, near, target, attr }, file) {
     const text = mod.code.slice(node.start, node.end)
     const isName = node.type === 'Identifier'
+    const [was, name] = [target.file, file].map((one) => one && path.posix.basename(one))
     // Beside the old one only the name of the file is another.
-    const next = !isName && target.file && dirOf(target.file) === dirOf(file) ? swapped(text, path.posix.basename(target.file), path.posix.basename(file)) : null
-    if (next) return { code: next, needs: [] }
-    const quote = node.type === 'StringLiteral' ? text[0] : /from\s+'/.test(mod.code) ? "'" : '"'
-    const styled = !isName && /\burl\(/.test(text)
+    const next = !isName && was && dirOf(target.file) === dirOf(file) ? swapped(text, was, near ? name : coded(name)) : null
+    if (next) return { node, code: next, needs: [] }
+    const quote = node.type === 'StringLiteral' ? text[0] : quoteOf(mod.code)
+    /** Words of the code, in a template only where something is put into them. */
+    const quoted = (words) => ((node.type === 'StringLiteral' ? /\$\{/ : /\$\{|["'\n\\]/).test(words) ? `\`${words}\`` : quote + words + quote)
+    const isStyle = !isName && /\burl\(/.test(text)
+    /** An address where the old one was. A veil over the picture stays, and so do the other words of a style. */
+    const dressed = (address) => {
+      if (!isStyle) return address
+      const inner = /^(String|Template)Literal$/.test(node.type) ? text.slice(1, -1) : ''
+      const all = [...inner.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/g)]
+      const old = all.find((m) => was && names(m[2], was)) ?? all.at(-1)
+      return old ? `${inner.slice(0, old.index)}url(${address})${inner.slice(old.index + old[0].length)}` : `url(${address})`
+    }
     if (this.isShared(file)) {
       const address = this.addressOf(file)
-      const based = this.project.base === '/' ? null : `\${import.meta.env.BASE_URL}${address.slice(1)}`
-      if (styled && attr?.value === node) return { code: text.replace(/url\([^)]*\)/, `url(${address})`), needs: [] }
-      if (based) return { code: `\`${styled ? `url(${based})` : based}\``, needs: [] }
-      return { code: quote + (styled ? text.slice(1, -1).replace(/url\([^)]*\)/, `url(${address})`) : address) + quote, needs: [] }
+      if (isStyle && attr?.value === node) return { node, code: quote + dressed(address) + quote, needs: [] }
+      const based = this.project.base === '/' ? address : `\${import.meta.env.BASE_URL}${address.slice(1)}`
+      const around = isName && [...placesIn(mod.ast)].find((place) => place.node.expressions?.includes(node))?.node
+      if (!around) return { node, code: quoted(dressed(based)), needs: [] }
+      const at = around.expressions.indexOf(node)
+      return { node: around, code: quoted(mod.code.slice(around.start + 1, around.quasis[at].end) + based + mod.code.slice(around.quasis[at + 1].start, around.end - 1)), needs: [] }
     }
     if (near) {
       const relative = path.posix.relative(dirOf(mod.file), file)
-      return { code: `${quote}${relative.startsWith('.') ? relative : `./${relative}`}${quote}`, needs: [] }
+      return { node, code: `${quote}${relative.startsWith('.') ? relative : `./${relative}`}${quote}`, needs: [] }
     }
     const old = isName && mod.imports.find((i) => i.local === node.name)
     const need = await this.importFor(file, mod, old && target.file && { ...old, file: target.file })
-    return { code: styled ? `\`url(\${${need.component}})\`` : need.component, needs: [need] }
+    return { node, code: isStyle ? quoted(dressed(`\${${need.component}}`)) : need.component, needs: [need] }
   }
 
   /**
    * Puts another picture in the place of one.
-   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, width?: number, height?: number, whole?: { kept: string, name: string, width: number, height: number, at: { x: number, y: number } } }} asked `index` is the choice of the person when there are several places, and `whole` is the picture that this one was cut from, with what is seen of it there
+   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, file?: string, width?: number, height?: number, whole?: { kept: string, name: string, width: number, height: number, at: { x: number, y: number } } }} asked `index` is the choice of the person when there are several places, `file` is where the new one lies when the project has it already, and `whole` is the picture that this one was cut from, with what is seen of it there
    */
   async replace(asked, dropped = null) {
     const { project } = this
-    const { ids, src, index, kept, name, width, height, whole } = asked
+    const { ids, src, index, kept, name, file: chosen, width, height, whole } = asked
     if (whole && !project.assets.has(whole.kept ?? '')) throw new EditError(GONE)
     const [place, places] = await this.chosen(asked)
     const isTag = Boolean(place.id)
-    // The same place may have got another picture already: the new one goes on with that edit. A lighter file is there for other places too.
+    // The same place may have got another picture already: the new one comes instead of that. A lighter file is there for other places too.
     const last = isTag
       ? project.edits.find((e) => e.type === 'picture' && e.id === place.id && e.name === place.name && e.at === place.at)
       : project.edits.findLast((e) => e.file === place.file)
     const again = last?.picture?.file && !last.picture.light && last.picture.file === place.target.file ? last : null
-    const former = again ?? dropped
-    if (again && !isTag) {
+    if (again) {
       const before = project.edits
       project.drop(again)
       try {
@@ -524,17 +569,14 @@ export class Images {
     const inside = old && isOwn(old)
     const only = place.name === 'className' ? 'address' : null
     const [from, owner] = [place.mod?.file ?? place.file, place.element?.owner ?? null]
-    const was = again ? again.picture.was : (old ?? null)
-    const { file, fresh } = await this.place({ kept, name }, { from, owner, was, only, folder: inside && !(only && !this.isShared(old)) ? dirOf(old) : null, but: again ? project.pairedWith([again]) : [] })
+    const { file, fresh } = await this.place({ kept, name, file: chosen }, { from, owner, was: old, only, folder: inside && !(only && !this.isShared(old)) ? dirOf(old) : null })
     if (file === old && !fresh) return { files: [], select: null }
     const pair = newId()
-    const picture = { file, was, src: again?.picture.src ?? src, name: path.posix.basename(file), ...(places > 1 && { index }), ...(whole && { whole, moved: !former || Boolean(former.picture.moved) }) }
+    const picture = { file, was: old ?? null, src, name: path.posix.basename(file), ...(places > 1 && { index }), ...(whole && { whole, moved: !dropped || Boolean(dropped.picture.moved) }) }
     const files = isTag ? await this.inTag(place, file, { pair, picture, width, height }) : await this.inCode(place, file, { pair, picture, id: ids?.[0] })
-    if (fresh && project.edits.some((e) => e.pair === pair)) project.bring({ file, kept, pair })
-    // A better version of the same file: the code names it already, and only what is known of it changes.
-    else if (fresh) project.edits = project.edits.map((e) => (e.type === 'asset' && e.file === file ? { ...e, kept, v: (e.v ?? 0) + 1 } : e.uid === again?.uid ? { ...e, picture } : e))
+    if (fresh) project.bring({ file, kept, pair })
     project.tidy()
-    return { files: [...files, file, ...(again ? [again.picture.file] : [])], select: null }
+    return { files: [...files, file], select: null }
   }
 
   /** The place that is meant, and how many there are. */
@@ -546,27 +588,29 @@ export class Images {
   }
 
   async inTag(place, file, { pair, picture, width, height }) {
-    const { code, needs } = await this.written(place, file)
-    const { files } = await this.project.stage({ type: 'picture', id: place.id, name: place.name, at: place.at, was: sourceOf(place.mod, place.node), code, needs, pair, picture, ...(width && height && { size: [width, height] }) })
+    const { node, code, needs } = await this.written(place, file)
+    const at = placesOf(place.attr.value).findIndex((one) => one.node === node)
+    const { files } = await this.project.stage({ type: 'picture', id: place.id, name: place.name, at, was: sourceOf(place.mod, node), code, needs, pair, picture, ...(width && height && { size: [width, height] }) })
     return files
   }
 
   async inCode(place, file, { pair, picture, id }) {
     let after
     if (place.css !== undefined) {
-      const { css, start, end } = place
+      const { css, start, end, target } = place
       const address = this.isShared(file) ? this.addressOf(file) : path.posix.relative(dirOf(place.file), file).replace(/^(?!\.)/, './')
       const old = css.slice(start, end)
-      const quote = old.match(/^url\(\s*(["'])/)?.[1] ?? ''
-      after = css.slice(0, start) + (swapped(old, path.posix.basename(place.target.file), path.posix.basename(file)) ?? `url(${quote}${address}${quote})`) + css.slice(end)
+      const quote = old.match(/^url\(\s*(["'])/)?.[1] ?? (/[\s()]/.test(address) ? '"' : '')
+      const next = dirOf(target.file) === dirOf(file) ? swapped(old, path.posix.basename(target.file), path.posix.basename(address)) : null
+      after = css.slice(0, start) + (next && !/[\s()]/.test(next.slice(4, -1)) ? next : `url(${quote}${address}${quote})`) + css.slice(end)
       return this.put(place.file, css, after, { pair, picture, id })
     }
-    const { mod, node, short } = place
-    const { code, needs } = await this.written(place, file)
+    const { mod, short } = place
+    const { node, code, needs } = await this.written(place, file)
     const s = new MagicString(mod.code)
     const local = needs.length ? addImports(s, mod, needs).get(needs[0].component) : null
     const text = local && local !== needs[0].component ? code.replace(needs[0].component, local) : code
-    s.overwrite(node.start, node.end, short ? `${node.name}: ${text}` : node.type === 'StringLiteral' && place.attr?.value === node && needs.length ? `{${text}}` : text)
+    s.overwrite(node.start, node.end, short ? `${node.name}: ${text}` : text)
     if (/\.json$/.test(mod.file)) return this.put(mod.file, mod.code.slice(1, -1), s.toString().slice(1, -1), { pair, picture, id })
     const next = parseModule(mod.file, s.toString())
     const clean = new MagicString(next.code)
@@ -668,7 +712,7 @@ export class Images {
 
   /**
    * Puts new pictures on the page. Without any it only tells whether there is a place for one.
-   * @param {{ place: object, pictures: { kept: string, name?: string, width?: number, height?: number }[], look?: { stretch?: boolean, fluid?: boolean } }} asked
+   * @param {{ place: object, pictures: { kept: string, name?: string, file?: string, width?: number, height?: number }[], look?: { stretch?: boolean, fluid?: boolean } }} asked
    *   `look` is what the page would do to a picture there: `stretch` it to the size of its neighbours, and whether it is `fluid`, so that it never gets wider than its place
    */
   async add({ pictures, look = {}, ...input }) {
@@ -679,8 +723,9 @@ export class Images {
     const pair = newId()
     const habits = this.habits()
     const [lines, needs, shown, brought] = [[], [], [], []]
-    for (const { kept, name, width, height } of pictures) {
-      const { file, fresh } = await this.place({ kept, name }, { from, owner: element.owner })
+    for (const { width, height, ...picture } of pictures) {
+      const { kept } = picture
+      const { file, fresh } = await this.place(picture, { from, owner: element.owner })
       shown.push(file)
       const size = isVector(file) ? sizeOfSvg(project.assets.read(kept).toString()) : null
       const [w, h] = size && !size.own ? [size.width, size.height] : habits.sized ? [width, height] : []
