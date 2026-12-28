@@ -12,6 +12,7 @@ import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { addressIn, pageOf } from "@/lib/frame"
+import { useCut } from "@/lib/framing"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
@@ -102,6 +103,8 @@ type Props = {
   aim?(view: PageView): ReactNode
   /** One was asked for in the place of another. `open`: the component that it is in can be opened instead. */
   onSwap(over: Spot, open?: (() => void) | null): void
+  /** One that its frame cuts is to be moved there. */
+  onMovePicture(dom: Element): void
   /** Which place of the code a picture is meant by. */
   question: Question | null
   /** The site is the active area of the window. */
@@ -575,6 +578,7 @@ export function DeviceFrame(props: Props) {
   const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
   const [button, setButton] = useState<{ x: number; y: number } | null>(null)
   const [photo, setPhoto] = useState<Spot | null>(null)
+  const cut = useCut(photo?.dom, model)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
@@ -785,7 +789,7 @@ export function DeviceFrame(props: Props) {
   })
 
   const page = doc()
-  const aimed = tree && page && props.aim?.({ doc: page, tree, shown, point, place, dropsAt, scrollAt })
+  const aimed = tree && page && props.aim?.({ doc: page, tree, shown, height, point, place, dropsAt, scrollAt })
   const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? rectOf(chosen)) : null
   const near = anchor && onCanvas(anchor)
   const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
@@ -836,9 +840,9 @@ export function DeviceFrame(props: Props) {
                   {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
                   {!editing && !drop && !aimed && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
-                  {!editing && more.filter(known).map((id) => outline(id, "selected"))}
-                  {!editing && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
-                  {!editing && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
+                  {!editing && !aimed && more.filter(known).map((id) => outline(id, "selected"))}
+                  {!editing && !aimed && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && !aimed && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
                     const r = rectOf([n])
                     return r && (
@@ -862,6 +866,7 @@ export function DeviceFrame(props: Props) {
                     {photo.dom.localName === "img" ? "Заменить картинку…" : "Заменить фон…"}
                   </MenuItem>
                 )}
+                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{photo.dom.localName === "img" ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
                     Нажать на сайте

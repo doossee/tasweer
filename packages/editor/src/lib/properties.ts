@@ -43,6 +43,19 @@ const spacing = (prefix: string, most = Infinity, words: Step[] = []) => (theme:
   ...words,
   ...sizes(theme.spacing).filter(([, px]) => px <= most).map(([code, px]) => ({ util: `${prefix}-${code}`, name: round(px), code, px, css: `${px}px` })),
 ]
+/** Which part of a picture is seen in a frame that cuts it. */
+const SPOTS: Record<string, [css: string, name: string]> = {
+  center: ["50% 50%", "Середина"], top: ["50% 0%", "Верх"], bottom: ["50% 100%", "Низ"], left: ["0% 50%", "Левый край"], right: ["100% 50%", "Правый край"],
+  "left-top": ["0% 0%", "Слева сверху"], "right-top": ["100% 0%", "Справа сверху"], "left-bottom": ["0% 100%", "Слева снизу"], "right-bottom": ["100% 100%", "Справа снизу"],
+}
+const spots = (prefix: string) => (): Step[] => Object.entries(SPOTS).map(([code, [css, name]]) => ({ util: `${prefix}-${code}`, name, css }))
+/** Any other place of the picture: the shares of what is cut off that are on the left and at the top. */
+export function spotAt(property: "fitAt" | "bgAt", x: number, y: number): Step {
+  const css = `${x}% ${y}%`
+  const name = [x !== 50 && `${x}% слева`, y !== 50 && `${y}% сверху`].filter(Boolean).join(", ")
+  const [prefix, util] = property === "fitAt" ? ["object", `object-[${x}%_${y}%]`] : ["bg", `bg-[position:${x}%_${y}%]`]
+  return spots(prefix)().find((s) => s.css === css) ?? { util, name, css }
+}
 const words = (list: Record<string, string>, css: Record<string, string> = {}) => (): Step[] => Object.entries(list).map(([util, name]) => ({ util, name, css: css[util] }))
 const auto = (prefix: string): Step => ({ util: `${prefix}-auto`, name: "авто", css: "auto" })
 const full = (prefix: string): Step[] => [
@@ -129,6 +142,7 @@ export const PROPERTIES: Record<string, Property> = {
   span: { label: "Занимает колонок", group: "size", css: ["gridColumn"], steps: () => [...["1", "2", "3", "4", "5", "6"].map((n) => ({ util: `col-span-${n}`, name: n, css: `span ${n} / span ${n}` })), { util: "col-span-full", name: "все", css: "1 / -1" }] },
 
   bg: { label: "Фон", group: "look", color: "bg", css: ["backgroundColor"] },
+  bgAt: { label: "Видимая часть фона", group: "look", css: ["backgroundPosition"], steps: spots("bg") },
   radius: {
     label: "Скругление", group: "look", icon: SquareRoundCorner, css: ["borderRadius"], sized: true,
     steps: (t) => [
@@ -144,6 +158,7 @@ export const PROPERTIES: Record<string, Property> = {
   opacity: { label: "Непрозрачность", group: "look", css: ["opacity"], steps: () => ["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "5", "0"].map((n) => ({ util: `opacity-${n}`, name: `${n}%`, css: String(Number(n) / 100) })) },
   overflow: { label: "Что выходит за край", group: "look", css: ["overflow"], steps: words({ "overflow-visible": "Видно", "overflow-hidden": "Обрезать", "overflow-auto": "Прокручивать" }, { "overflow-visible": "visible", "overflow-hidden": "hidden", "overflow-auto": "auto" }) },
   fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
+  fitAt: { label: "Видимая часть", group: "look", css: ["objectPosition"], steps: spots("object") },
 
   self: { label: "Среди соседей", group: "place", css: ["alignSelf"], steps: words({ "self-auto": "Как у всех", "self-start": "К началу", "self-center": "По центру", "self-end": "К концу", "self-stretch": "Растянуть" }, { "self-auto": "auto", "self-start": "flex-start", "self-center": "center", "self-end": "flex-end", "self-stretch": "stretch" }) },
   position: { label: "Держится", group: "place", css: ["position"], steps: words({ static: "На своём месте", relative: "На месте, со сдвигом", absolute: "Поверх блока", fixed: "Поверх экрана", sticky: "Прилипает" }, { static: "static", relative: "relative", absolute: "absolute", fixed: "fixed", sticky: "sticky" }) },
@@ -181,6 +196,12 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   if (!util) return null
   const step = read(property, theme).all.find((s) => s.util === util)
   if (step) return step
+  if (property === "fitAt" || property === "bgAt") {
+    const [, x, y] = util.match(/\[(?:position:)?([\d.]+)%_([\d.]+)%\]$/) ?? []
+    // Newer sites name a corner the other way round.
+    const corner = SPOTS[util.replace(/^.*-(top|bottom)-(left|right)$/, "$2-$1")]
+    return { ...(x ? spotAt(property, Number(x), Number(y)) : { name: corner?.[1] ?? util, css: corner?.[0] }), util }
+  }
   const [, sign, tail] = util.match(/^(-?)[a-z]+(?:-[a-z]+)*?-(\[.+\]|\d.*)$/) ?? []
   const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
   const named = tail && theme.spacing[tail]

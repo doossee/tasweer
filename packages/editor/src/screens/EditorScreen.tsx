@@ -15,6 +15,7 @@ import { ComponentInspector, ElementInspector, type Actions } from "@/components
 import { Layers } from "@/components/Layers"
 import { ComponentList, Findings } from "@/components/LeftPanel"
 import { PictureAim } from "@/components/PictureAim"
+import { PictureFraming } from "@/components/PictureFraming"
 import { QuickBar } from "@/components/QuickBar"
 import { SelectionBar, SelectionInspector } from "@/components/Selection"
 import { gistOf } from "@/components/SendPanel"
@@ -38,6 +39,7 @@ import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, 
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { addressIn } from "@/lib/frame"
+import { useFraming } from "@/lib/framing"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
 import { fixedLook, rootOf } from "@/lib/kinds"
@@ -395,14 +397,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     toggleTab("check")
   }
 
-  /** The selected elements with all their copies, on every screen or on those that are narrower than this. */
-  const everywhere = (most = Infinity) => devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => picks.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
+  /** Elements with all their copies, on the screens that a change made on this one is for. */
+  const everywhere = (ids: string[]) => {
+    const [, most = Infinity] = limitOf(devices.find((d) => d.id === barOn)!.width, model.theme) || []
+    return devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => ids.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
+  }
   const actions: Actions = {
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      keepPreview(everywhere())
+      keepPreview()
       const next = await send("edit", { edit, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
@@ -422,7 +427,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key.endsWith("/radius") && value && !value.endsWith("rounded-none"))) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return next
     },
-    preview: (look) => preview(everywhere(limitOf(devices.find((d) => d.id === barOn)!.width, model.theme)?.[1]), look),
+    preview: (look) => preview(everywhere(picks), look),
     open(key, cell = {}, part) {
       // One that is edited on the site starts with a part of it that can be seen, best of all in the copy that was selected.
       const own = model.components[key].system || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
@@ -1107,6 +1112,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const over = spotOf(picture!, frame!.tree)
     if (over) photos.swap(over)
   }
+  const framing = useFraming({
+    model, entered, current, say,
+    tree: frames[barOn]?.tree,
+    width: devices.find((d) => d.id === barOn)!.width,
+    stage: actions.stage,
+    photos,
+    everywhere: (id) => everywhere([id]),
+    ask: (text) => askClaude(text),
+  })
+  /** The selected picture on the screen that is worked with, to be moved in its frame. */
+  const movePicture = () => {
+    const node = frames[barOn]?.tree.byId.get(current!)?.[copy]
+    void framing.start((node && pictureIn(node)) ?? picture!)
+  }
   const [told, setTold] = useKept("pictures-told", 0)
   const latestModel = useRef(model)
   latestModel.current = model
@@ -1217,7 +1236,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             ) : picks.length > 1 ? (
               <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
+              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -1461,7 +1480,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? swapPicture : undefined} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                       ))
                     }
                     menu={menu}
@@ -1506,11 +1525,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onTouch={() => enter("site")}
                     onHanded={pictures.onEvent}
                     aim={
-                      free && (given || pictures.held || photos.busy)
-                        ? (view) => <PictureAim view={view} pictures={pictures} files={given} busy={photos.busy} onTry={tryPicture} onPut={(files, goal) => putPictures(files, goal, view.tree)} onAsk={(files, over) => askToSwap(files, over, view.tree)} onCancel={() => setCarried(null)} />
-                        : undefined
+                      free && framing.now && !pictures.held && framing.now.dom.ownerDocument === frames[device.id]?.doc ? (
+                        (view) => <PictureFraming view={view} framing={framing.now!} onPreview={framing.show} onPut={framing.put} onEnd={framing.end} />
+                      ) : free && (given || pictures.held || photos.busy) ? (
+                        (view) => <PictureAim view={view} pictures={pictures} files={given} busy={photos.busy} onTry={tryPicture} onPut={(files, goal) => putPictures(files, goal, view.tree)} onAsk={(files, over) => askToSwap(files, over, view.tree)} onCancel={() => setCarried(null)} />
+                      ) : undefined
                     }
                     onSwap={photos.swap}
+                    onMovePicture={(dom) => void framing.start(dom)}
                     question={device.id === barOn ? photos.question : null}
                     on={panels && area === "site"}
                   />

@@ -2,7 +2,7 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, keptUrl, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown } from "@/lib/api"
+import { addressOf, findPicture, keptUrl, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown, type Whole } from "@/lib/api"
 import { lighter } from "@/lib/lighter"
 import { keep } from "@/lib/pictures"
 import { chainOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -11,10 +11,11 @@ import { weightOf } from "@/lib/words"
 /** A picture on the page. */
 export type Spot = Shown & { dom: Element }
 
-const lookOf = (dom: Element) => dom.ownerDocument.defaultView!.getComputedStyle(dom)
+/** A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
+export const lookOf = (dom: Element) => (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom)
 /** The picture behind what a box holds. */
 const behind = (dom: Element) => lookOf(dom).backgroundImage.match(/url\("((?:[^"\\]|\\.)*)"\)/)?.[1].replace(/\\(.)/g, "$1") ?? null
-const isImage = (dom: Element) => dom.localName === "img"
+export const isImage = (dom: Element) => dom.localName === "img"
 /** Whoever points at words, or at a field, does not mean the picture behind them. */
 const speaks = (dom: Element) => dom.matches("input, textarea, select") || [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())
 /** Nothing is seen through it. A colour that lets something through is written with its share. */
@@ -47,6 +48,16 @@ export function sourceOf(dom: Element): string | null {
   const url = URL.parse(given, dom.ownerDocument.baseURI)
   if (!url || url.protocol === "blob:") return null
   return url.origin === location.origin ? url.pathname + url.search : url.href
+}
+
+/** What the file behind an address is called. */
+export function fileName(src: string): string {
+  const name = src.startsWith("data:") ? "" : src.split(/[?#]/)[0].split("/").at(-1)!
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name // It has a sign of its own in it: `100%.jpg`.
+  }
 }
 
 /** What is selected with a picture: the block that only frames it, and otherwise the picture alone. */
@@ -136,8 +147,8 @@ export const pickFiles = (several = false) =>
     asked.click()
   })
 
-/** Where pictures go: between the blocks, or in the place of another one. `index` is known when the code has been asked about that one. */
-export type Goal = { place: Place; over?: undefined } | { over: Spot; index?: number }
+/** Where pictures go: between the blocks, or in the place of another one. `index` is known when the code has been asked about that one, and `whole` is what the new one was cut from. */
+export type Goal = { place: Place; over?: undefined } | { over: Spot; index?: number; whole?: Whole }
 /** The code names a picture in several places, and only the person knows which one is meant. Nothing is an answer too. */
 export type Question = { over: Spot; places: PhotoPlace[]; answer(index: number | null): void }
 
@@ -161,9 +172,9 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
   const fail = (error: Error) => void say(error.message, true)
 
   /** Which of the places in the code is meant. Null when there is none, or when the person has thought better of it. */
-  const locate = async (over: Spot, files: File[], instead?: (() => void) | null): Promise<number | null> => {
+  const locate = async (over: Spot, files: File[], instead?: ((why: string) => void) | null): Promise<number | null> => {
     const { why, places } = await findPicture(over)
-    if (why) return (instead ?? (() => onStuck(why, over, files)))(), null
+    if (why) return (instead ?? (() => onStuck(why, over, files)))(why), null
     if (places.length === 1) return 0
     return new Promise<number | null>((answer) => setQuestion({ over, places, answer })).finally(() => setQuestion(null))
   }
@@ -171,7 +182,7 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
     if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos) }
     const { dom: _, ...shown } = goal.over
     const index = goal.index ?? (await locate(goal.over, files))
-    return index === null ? null : { type: "picture", ...shown, ...photos[0], index }
+    return index === null ? null : { type: "picture", ...shown, ...photos[0], index, whole: goal.whole }
   }
   /** The same pictures in lighter files. */
   const lighten = async (all: { src: string; file: File }[]) => {
@@ -222,6 +233,8 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
     question,
     put,
     lighten,
+    /** The same for a picture that is only going to be moved. */
+    locate: (over: Spot, instead: (why: string) => void) => locate(over, [], instead).catch((error) => (fail(error), null)),
     /** Asks for new ones. */
     async pick(place: Place | null) {
       const files = await pickFiles(true)

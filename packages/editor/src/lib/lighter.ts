@@ -1,4 +1,4 @@
-// A photo from a camera weighs many times more than a page needs. Makes a lighter file of it.
+// A photo from a camera weighs many times more than a page needs. Makes a lighter file of it, or of a part of it.
 
 /** No screen shows more of a picture than this. */
 const MOST = 2560
@@ -14,6 +14,14 @@ export const enough = (shown: number) => Math.round(Math.min(MOST, Math.max(LEAS
 const FAIR = 500 << 10
 /** Less than that would not be noticed. */
 const WORTH = 0.5
+/** A photo from a camera hides more than one that has been made small before. */
+const [CAMERA, SMALL] = [0.82, 0.92]
+const LARGE = 1 << 20
+
+/** In the pixels of the picture. */
+export type Region = { left: number; top: number; width: number; height: number }
+
+const named = (blob: Blob, name: string, end: string) => new File([blob], name.replace(/\.[^.]*$/, "") + end, { type: blob.type })
 
 const made = new Map<string, Promise<File | null>>()
 /** Another file with the same picture, for a place of this width. Null when it would hardly be lighter. The weight tells it from what has been under this address before. */
@@ -25,20 +33,30 @@ export function lighter({ url, name, bytes }: { url: string; name: string; bytes
   file.catch(() => made.delete(key))
   return file
 }
-
 async function make(url: string, name: string, width: number): Promise<File | null> {
   const from = await (await fetch(url)).blob()
+  const blob = await draw(from, width)
+  // A browser that cannot write such files gives another kind.
+  return blob.type !== "image/webp" || blob.size > from.size * WORTH ? null : named(blob, name, ".webp")
+}
+
+/** A file with a part of a picture, for a place of this width. */
+export async function trimmed(file: File, part: Region, shown: number): Promise<File> {
+  const blob = await draw(file, enough(shown), part)
+  return named(blob, file.name, blob.type === "image/webp" ? ".webp" : ".png")
+}
+
+async function draw(from: Blob, width: number, part?: Region): Promise<Blob> {
   const image = await createImageBitmap(from)
-  const by = Math.min(1, width / image.width)
-  const canvas = new OffscreenCanvas(Math.round(image.width * by), Math.round(image.height * by))
+  const { left, top, ...all } = part ?? { left: 0, top: 0, width: image.width, height: image.height }
+  const by = Math.min(1, width / all.width)
+  const canvas = new OffscreenCanvas(Math.round(all.width * by), Math.round(all.height * by))
   const page = canvas.getContext("2d")!
   page.imageSmoothingQuality = "high"
-  page.drawImage(image, 0, 0, canvas.width, canvas.height)
+  page.drawImage(image, left, top, all.width, all.height, 0, 0, canvas.width, canvas.height)
   image.close()
   // At full quality nothing is lost, which is what words on a shot of a screen need.
   const exact = from.type === "image/png" ? await canvas.convertToBlob({ type: "image/webp", quality: 1 }) : null
-  const blob = exact && exact.size <= FAIR ? exact : await canvas.convertToBlob({ type: "image/webp", quality: exact ? 0.9 : 0.82 })
-  // A browser that cannot write such files gives another kind.
-  if (blob.type !== "image/webp" || blob.size > from.size * WORTH) return null
-  return new File([blob], `${name.replace(/\.[^.]*$/, "")}.webp`, { type: blob.type })
+  if (exact && exact.size <= FAIR) return exact
+  return canvas.convertToBlob({ type: "image/webp", quality: exact ? 0.9 : from.size < LARGE ? SMALL : CAMERA })
 }

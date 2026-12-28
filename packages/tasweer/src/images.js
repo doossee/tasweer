@@ -23,6 +23,7 @@ const FOLDERS = { import: ['assets/images', 'assets/img', 'assets/pictures', 'as
 /** Folders of small drawings: a photo has no place there. */
 const DRAWINGS = /(^|\/)(icons?|svgs?|logos?|flags|sprites?)$/i
 const FROM_DATA = 'Эта картинка приходит из данных, а не из кода сайта.'
+const GONE = 'Этой картинки уже нет. Выберите её ещё раз.'
 
 const newId = () => randomBytes(4).toString('hex')
 const isVector = (file) => /\.svg$/i.test(file)
@@ -353,17 +354,29 @@ export class Images {
     return byAddress && project.shared ? `${project.shared}/images` : `${src}/assets`
   }
 
+  /** Every picture of the project, those of the drafts too. */
+  pictures() {
+    const { project } = this
+    const roots = [project.src, project.shared && path.join(project.root, project.shared)].filter(Boolean)
+    return [...new Set([...roots.flatMap((root) => project.filesLike(/./, root)), ...project.edits.filter((e) => e.type === 'asset').map((e) => e.file)])].filter(isPicture)
+  }
+
   /** The picture may be in the project already: then nothing new is put there. */
   already(kept) {
-    const bytes = this.project.assets.read(kept)
-    const roots = [this.project.src, this.project.shared && path.join(this.project.root, this.project.shared)].filter(Boolean)
-    for (const root of roots) {
-      for (const file of this.project.filesLike(/./, root)) {
-        const full = path.join(this.project.root, file)
-        if (isPicture(file) && fs.statSync(full).size === bytes.length && isSame(fs.readFileSync(full), kept)) return file
-      }
+    const { length } = this.project.assets.read(kept)
+    const isIt = (file) => {
+      const full = path.join(this.project.root, file)
+      return fs.statSync(full).size === length && isSame(fs.readFileSync(full), kept)
     }
-    return null
+    return this.pictures().find((file) => this.project.exists(file) && isIt(file)) ?? null
+  }
+
+  /** The picture that a path in the code of a file leads to, as far as it can be told without the settings of the build: `@/assets/a.png`. */
+  leads(written, from) {
+    if (written.startsWith('/')) return this.fileAt(written)
+    if (written.startsWith('.')) return this.isHere(path.posix.join(dirOf(from), written))
+    const end = `/${written.replace(/^[@~#$][^/]*\//, '')}`
+    return this.pictures().filter((file) => `/${file}`.endsWith(end)).sort((a, b) => a.length - b.length)[0] ?? null
   }
 
   /** Where the new picture is going to be, and whether it has to be brought there. `but` are edits that the new ones take the place of. */
@@ -481,23 +494,27 @@ export class Images {
 
   /**
    * Puts another picture in the place of one.
-   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, width?: number, height?: number }} asked `index` is the choice of the person when there are several places
+   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, width?: number, height?: number, whole?: { kept: string, name: string, width: number, height: number, at: { x: number, y: number } } }} asked `index` is the choice of the person when there are several places, and `whole` is the picture that this one was cut from, with what is seen of it there
    */
-  async replace(asked) {
+  async replace(asked, dropped = null) {
     const { project } = this
-    const { ids, src, index, kept, name, width, height } = asked
+    const { ids, src, index, kept, name, width, height, whole } = asked
+    if (whole && !project.assets.has(whole.kept ?? '')) throw new EditError(GONE)
     const [place, places] = await this.chosen(asked)
     const isTag = Boolean(place.id)
-    // The same place may have got another picture already: the new one goes on with that edit.
+    // The same place may have got another picture already: the new one goes on with that edit. A lighter file is there for other places too.
     const last = isTag
       ? project.edits.find((e) => e.type === 'picture' && e.id === place.id && e.name === place.name && e.at === place.at)
       : project.edits.findLast((e) => e.file === place.file)
-    const again = last?.picture?.file && last.picture.file === place.target.file ? last : null
+    const again = last?.picture?.file && !last.picture.light && last.picture.file === place.target.file ? last : null
+    const former = again ?? dropped
     if (again && !isTag) {
       const before = project.edits
       project.drop(again)
       try {
-        return await new Images(project).replace({ ...asked, src: again.picture.src, index: again.picture.index })
+        const { files } = await new Images(project).replace({ ...asked, src: again.picture.src, index: again.picture.index }, again)
+        // With the picture of the project itself nothing is left of the edit, and the page has to get it back.
+        return { files: [...new Set([...files, again.file, again.picture.file])], select: null }
       } catch (error) {
         project.edits = before
         throw error
@@ -511,11 +528,11 @@ export class Images {
     const { file, fresh } = await this.place({ kept, name }, { from, owner, was, only, folder: inside && !(only && !this.isShared(old)) ? dirOf(old) : null, but: again ? project.pairedWith([again]) : [] })
     if (file === old && !fresh) return { files: [], select: null }
     const pair = newId()
-    const picture = { file, was, src: again?.picture.src ?? src, name: path.posix.basename(file), ...(places > 1 && { index }) }
+    const picture = { file, was, src: again?.picture.src ?? src, name: path.posix.basename(file), ...(places > 1 && { index }), ...(whole && { whole, moved: !former || Boolean(former.picture.moved) }) }
     const files = isTag ? await this.inTag(place, file, { pair, picture, width, height }) : await this.inCode(place, file, { pair, picture, id: ids?.[0] })
     if (fresh && project.edits.some((e) => e.pair === pair)) project.bring({ file, kept, pair })
-    // A better version of the same file: the code names it already.
-    else if (fresh) project.edits = project.edits.map((e) => (e.type === 'asset' && e.file === file ? { ...e, kept, v: (e.v ?? 0) + 1 } : e))
+    // A better version of the same file: the code names it already, and only what is known of it changes.
+    else if (fresh) project.edits = project.edits.map((e) => (e.type === 'asset' && e.file === file ? { ...e, kept, v: (e.v ?? 0) + 1 } : e.uid === again?.uid ? { ...e, picture } : e))
     project.tidy()
     return { files: [...files, file, ...(again ? [again.picture.file] : [])], select: null }
   }
@@ -579,13 +596,16 @@ export class Images {
   async lighten({ src, kept }) {
     const { project } = this
     const old = this.fileAt(src)
-    if (!old || !project.assets.has(kept ?? '')) throw new EditError('Этой картинки уже нет. Выберите её ещё раз.')
+    if (!old || !project.assets.has(kept ?? '')) throw new EditError(GONE)
     const waits = !project.exists(old)
     const file = this.beside(old, path.extname(kept), waits)
     if (waits) {
       const before = project.edits
+      const alone = !this.pictures().some((other) => other !== old && path.posix.basename(other) === path.posix.basename(old))
+      const { pair } = project.asset(old)
       project.edits = before.map((e) => {
-        const next = JSON.parse(JSON.stringify(e), (key, value) => (typeof value === 'string' ? renamed(value, old, file) : value))
+        const isIt = (written) => alone || (written.includes('/') ? this.leads(written, e.file) === old : e.pair === pair)
+        const next = JSON.parse(JSON.stringify(e), (key, value) => (typeof value === 'string' ? renamed(value, old, file, isIt) : value))
         if (e.type === 'asset' && e.file === old) next.kept = kept
         return JSON.stringify(next) === JSON.stringify(e) ? e : { ...next, v: (e.v ?? 0) + 1 }
       })

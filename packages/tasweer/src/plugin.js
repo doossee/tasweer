@@ -240,7 +240,7 @@ export default function tasweer(given = {}, chosen = false) {
       const steps = sessions.list.flatMap((s) => [s, ...s.past, ...s.future])
       const talks = sessions.list.flatMap((s) => s.tasks).flatMap((t) => t.turns)
       const all = [
-        ...steps.flatMap(({ edits, files = {} }) => [...edits, ...Object.values(files).flatMap(({ before, after }) => [before, after])]),
+        ...steps.flatMap(({ edits, files = {} }) => [...edits, ...edits.map((e) => e.picture?.whole), ...Object.values(files).flatMap(({ before, after }) => [before, after])]),
         ...talks.flatMap(({ originals = {}, assets = [] }) => [...Object.values(originals), ...assets]),
       ]
       return new Set(all.map((one) => one?.kept).filter(Boolean))
@@ -668,12 +668,15 @@ export default function tasweer(given = {}, chosen = false) {
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
       let whole = false
       for (const file of targets) {
+        const rel = project.rel(file)
         const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
+        // Vite remembers a picture that nobody imports any more, such as one that was taken back. The page has no use for it.
+        const isIdle = (mod) => isPicture(rel) && !mod.importers.size
         for (const mod of mods ?? []) {
           // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above. Those who ask more of a picture are told themselves.
           if (!mod.id || asksMore(mod.id)) continue
           // The page has the new phrases already, and gets the file with them the next time it is loaded.
-          if (said.has(project.rel(file))) {
+          if (said.has(rel)) {
             env.moduleGraph.invalidateModule(mod)
             continue
           }
@@ -683,12 +686,12 @@ export default function tasweer(given = {}, chosen = false) {
             continue
           }
           // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
-          if (project.exists(project.rel(file)) || project.created().includes(project.rel(file))) await env.reloadModule(mod)
-          else env.moduleGraph.invalidateModule(mod)
+          const gone = !project.exists(rel) && !project.created().includes(rel)
+          if (gone || isIdle(mod)) env.moduleGraph.invalidateModule(mod)
+          else await env.reloadModule(mod)
         }
-        const rel = project.rel(file)
         // An imported one has got its new address above.
-        if (isPicture(rel)) whole ||= isOld(rel) && ![...(mods ?? [])].some((mod) => mod.id)
+        if (isPicture(rel)) whole ||= isOld(rel) && ![...(mods ?? [])].some((mod) => mod.id && !isIdle(mod))
         else if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(rel)) whole = true
       }
       if (whole) server.ws.send({ type: 'full-reload' })
