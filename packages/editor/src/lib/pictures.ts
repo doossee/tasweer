@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react"
 import { keepPicture, keptUrl, ownUrl, type OwnPicture, type Photo } from "@/lib/api"
 import { GIVEN } from "@/lib/desktop"
 
-/** `url` is what Claude looks at, a data: address, and `photo` the file itself: the person may ask to put it on the site. */
-export type Picture = { id: number; name: string; url: string; photo: Photo | null }
+/** `url` is what Claude looks at, a data: address, and `photo` the file itself: the person may ask to put it on the site, or do that without Claude. */
+export type Picture = { id: number; name: string; url: string; photo: Photo | null; file: File }
 
 /** Same as in packages/tasweer/src/pictures.js. */
 const MOST = 6
@@ -88,6 +88,9 @@ export type Pictures = {
   held: Use | null
   /** There is more than one of them. */
   several: boolean
+  /** One of the list is being dragged out of the chat. There it is already, so only the site has a use for it. */
+  moved: Picture | null
+  move(picture: Picture | null): void
   /** Shots of the page itself are only to be looked at. */
   add(files: Iterable<File>, shots?: boolean): void
   remove(id: number): void
@@ -104,6 +107,7 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
   const [list, setList] = useState<Picture[]>([])
   const [held, setHeld] = useState<Use | null>(null)
   const [several, setSeveral] = useState(false)
+  const [moved, setMoved] = useState<Picture | null>(null)
   const timer = useRef(0)
 
   const add = async (files: Iterable<File>, shots = false) => {
@@ -113,7 +117,7 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
     const opened = await Promise.all(images.map(async (f) => {
       const photo = shots ? Promise.resolve(null) : keep(f).catch(() => null)
       const url = await read(f, photo).catch(() => null)
-      return url ? { id: ++count, name: f.name, url, photo: await photo } : null
+      return url ? { id: ++count, name: f.name, url, photo: await photo, file: f } : null
     }))
     const found = opened.filter((p) => p !== null)
     if (found.length < images.length) say("Эту картинку не получилось открыть", true)
@@ -124,10 +128,11 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
   }
   const hold = (e: DragEvent, use: Use) => {
     const { dataTransfer: data } = e
-    if (!data?.types.includes("Files")) return
+    if (!moved && !data?.types.includes("Files")) return
     e.preventDefault()
-    data.dropEffect = "copy"
-    const images = [...data.items].filter((i) => i.type.startsWith("image/")).length
+    data!.dropEffect = "copy"
+    if (moved) return
+    const images = [...data!.items].filter((i) => i.type.startsWith("image/")).length
     setHeld(images ? use : null)
     setSeveral(images > 1)
     // While something is held over the window this comes again and again, even when it does not move.
@@ -138,10 +143,11 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
     e.preventDefault()
     clearTimeout(timer.current)
     setHeld(null)
-    return [...e.dataTransfer!.files]
+    setMoved(null)
+    return moved ? [moved.file] : [...e.dataTransfer!.files]
   }
   const onEvent = (e: Event) => {
-    if (e.defaultPrevented) return
+    if (e.defaultPrevented || moved) return
     if (e.type === "paste") {
       const files = (e as ClipboardEvent).clipboardData?.files
       // A picture copied from a page comes with its address as text, and the picture is what was meant.
@@ -160,7 +166,7 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
     for (const name of names) window.addEventListener(name, listener)
     return () => names.forEach((name) => window.removeEventListener(name, listener))
   }, [])
-  return { list, held, several, add, remove: (id) => setList((l) => l.filter((p) => p.id !== id)), hold, take, onEvent }
+  return { list, held: moved ? "site" : held, several: several && !moved, moved, move: setMoved, add, remove: (id) => setList((l) => l.filter((p) => p.id !== id)), hold, take, onEvent }
 }
 
 /** What is sent: the bytes without the words before them. */
