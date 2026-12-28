@@ -132,8 +132,12 @@ export type ComponentInfo = {
 /** Something the insert menu offers: a component alone or a family that works together. */
 export type Insertable = { key: string; name: string; system: boolean; uses: number }
 
-/** A text from the translation files, by language. `at` is its place in the files of each one, and `uses` the number of places where other words will show. */
-export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, { space: string; path: string[]; file: string }> }
+type PhraseAt = { space: string; path: string[]; file: string }
+/**
+ * A text from the translation files, by language. `at` is its place in the files of each one, and `uses` the number of places where other words will show.
+ * `forms` are the words for other numbers, where they differ: `like` is one of those numbers.
+ */
+export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, PhraseAt>; forms?: { like: number; value: string; at: PhraseAt }[] }
 
 export type FilePatch = { file: string; patch: string }
 

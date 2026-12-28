@@ -36,3 +36,12 @@ test('пробелы по краям строки остаются', () => {
   const [unit] = findLiterals('a.tsx', row, 'шт')
   assert.match(writeLiteral(row, unit, 'кг'), /\{`\u00a0кг`\}<\/p>/)
 })
+
+test('значение рядом с подписью никто не читает, а число бывает и частью вызова', () => {
+  const code = `const pad = (n) => String(n).padStart(2, '0')
+const days = [{ value: '7', label: 'Неделя' }, { value: '24/7' }]
+export const Row = ({ note = '7', size = '7' }) => <Stat value={on ? '7' : pad('7')} id="7">{'7'}</Stat>`
+  assert.deepEqual(findLiterals('a.tsx', code, '7').map((l) => [l.name, l.own]), [['note', true], ['value', true], ['value', false], ['Row', true]])
+  assert.deepEqual(findLiterals('a.tsx', code, '0').map((l) => l.own), [false])
+  assert.deepEqual(findLiterals('a.tsx', code, '24/7').map((l) => l.own), [true])
+})

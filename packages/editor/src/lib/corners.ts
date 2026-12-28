@@ -17,4 +17,5 @@ export function hiddenCorners(dom: Element | undefined): "empty" | "covered" | n
   return painted(s) || parseFloat(s.borderTopWidth) > 0 || parseFloat(s.borderBottomWidth) > 0 || s.boxShadow !== "none" || s.outlineStyle !== "none" ? null : "empty"
 }
 
-const painted = (s: CSSStyleDeclaration) => s.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\)|.*\/ 0\))$/.test(s.backgroundColor)
+/** Whether a block has a background of its own. */
+export const painted = (s: CSSStyleDeclaration) => s.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\)|.*\/ 0\))$/.test(s.backgroundColor)

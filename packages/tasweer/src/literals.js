@@ -5,6 +5,10 @@ import { children, parseSource } from './parse.js'
 /** Attributes and calls whose strings are never read by a visitor. */
 const TECHNICAL = new Set(['className', 'class', 'id', 'key', 'type', 'href', 'to', 'src', 'role', 'htmlFor', 'variant', 'size', 'rel', 'target', 'method', 'path'])
 const CLASSES = new Set(['cn', 'clsx', 'cx', 'cva', 'twMerge', 'require', 'import'])
+/** Beside one of these `value` is not what is read: `{ value: '7', label: 'Неделя' }`. */
+const LABELS = new Set(['label', 'title', 'text', 'name', 'children'])
+/** What only chooses or gathers values, and hands them on as they are. */
+const HANDS_ON = /^(ArrayExpression|AssignmentPattern|ConditionalExpression|LogicalExpression|JSXExpressionContainer|TS\w+)$/
 
 export const plainText = (text) => text.replace(/\s+/g, ' ').trim()
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
@@ -12,6 +16,7 @@ const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
 /**
  * Every string of the code that a visitor may read, in order.
  * `name` is the property or attribute it belongs to, `attribute` is set for one written right in a tag, and `markup` for plain words between tags.
+ * `own` is the value of that property itself, and not what is handed to a function on the way to it.
  * `aside` are the hints and labels of a plain tag, which never become words on the page.
  */
 export function stringsIn(file, code) {
@@ -24,9 +29,9 @@ export function stringsIn(file, code) {
   const found = []
   let aside = false
   const add = (node, value, more) => found.push({ value, start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
-  const visit = (node, name, attribute) => {
+  const visit = (node, name, attribute, own) => {
     if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
-    if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, markup: true })
+    if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, own: true, markup: true })
     if (node.type === 'JSXOpeningElement') {
       const plain = node.name.type === 'JSXIdentifier' && /^[a-z]/.test(node.name.name)
       for (const attr of node.attributes) {
@@ -34,22 +39,31 @@ export function stringsIn(file, code) {
         if (TECHNICAL.has(key)) continue
         aside = plain || Boolean(key?.startsWith('aria-'))
         const value = attr.value ?? attr.argument
-        if (value) visit(value, key, value.type === 'StringLiteral')
+        if (value) visit(value, key, value.type === 'StringLiteral', true)
         aside = false
       }
       return
     }
-    if (node.type === 'ObjectProperty') {
-      if (node.computed) visit(node.key, null, false)
-      if (!TECHNICAL.has(nameOf(node.key))) visit(node.value, nameOf(node.key), false)
+    if (node.type === 'ObjectExpression' || node.type === 'ObjectPattern') {
+      const named = node.properties.some((p) => p.type === 'ObjectProperty' && LABELS.has(nameOf(p.key)))
+      for (const p of node.properties) {
+        if (p.type !== 'ObjectProperty') {
+          visit(p, name, false, false)
+          continue
+        }
+        const key = nameOf(p.key)
+        if (p.computed) visit(p.key, null, false, false)
+        if (!TECHNICAL.has(key) && !(named && key === 'value')) visit(p.value, key, false, true)
+      }
       return
     }
     if (node.type === 'CallExpression' && CLASSES.has(nameOf(node.callee))) return
     const value = node.type === 'StringLiteral' ? node.value : node.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null
-    if (value !== null) add(node, value, { name, attribute })
-    for (const child of children(node)) visit(child, node.type === 'ArrayExpression' ? name : nameOf(node.id) ?? name, false)
+    if (value !== null) add(node, value, { name, attribute, own })
+    const on = node.type === 'JSXExpressionContainer' || (own && HANDS_ON.test(node.type))
+    for (const child of children(node)) visit(child, node.type === 'ArrayExpression' ? name : nameOf(node.id) ?? name, false, on)
   }
-  visit(ast.program, null, false)
+  visit(ast.program, null, false, false)
   return found
 }
 

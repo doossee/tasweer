@@ -877,6 +877,53 @@ test('слова столбцов таблицы находятся по име�
   assert.deepEqual(await words(['users.empty']), ['users.name'])
 })
 
+test('у фразы с числом несколько форм, но для человека она одна', async () => {
+  const { p } = project({
+    ...files,
+    'src/locales/ru.json': '{"home":{"title":"Главная","at_one":"на {{count}} парковке","at_few":"на {{count}} парковках","at_many":"на {{count}} парковках"}}',
+    'src/locales/en.json': '{"home":{"at_one":"at {{count}} site","at_other":"at {{count}} sites"}}',
+    'src/H.tsx': 'export const H = ({ n }) => <p>{t("home.at", { count: n })}</p>\n',
+  })
+  const find = async (text) => (await p.findPhrases({ keys: ['home.at'], texts: [text], page: ['Главная', text] })).phrases.map(({ key, forms }) => [key, ...(forms ?? []).map(({ like, value }) => `${like}: ${value}`)])
+  assert.deepEqual(await find('на 22 парковках'), [['home.at_few', '1: на {{count}} парковке']])
+  assert.deepEqual(await find('на 1 200 парковках'), [['home.at_many', '1: на {{count}} парковке']])
+  assert.deepEqual(await find('на 1 парковке'), [['home.at_one', '2: на {{count}} парковках', '5: на {{count}} парковках']])
+
+  const say = (locale, form, value) => p.stage({ type: 'locale', space: 'src/locales', path: ['home', `at_${form}`], locale, value })
+  const seen = async () => (await p.model()).edits.map(({ path, value, quiet, left }) => `${path[1]} ${value}${quiet ? ' тихо' : ''}${left ? ` | ${left}` : ''}`)
+  await say('ru', 'few', 'в {{count}} местах')
+  assert.deepEqual(await seen(), ['at_few в {{count}} местах | en,другие числа', 'at_many в {{count}} местах тихо'], 'те же слова для других чисел меняются вместе')
+  const [asked] = p.behind()
+  assert.deepEqual(asked.left.map((l) => `${l.as}: ${l.value}`).sort(), ['en_one: at {{count}} site', 'en_other: at {{count}} sites', 'ru_one: на {{count}} парковке'])
+  p.stageTranslations([asked], [{ ru_one: 'в {{count}} месте', en_one: 'in {{count}} place', en_other: 'in {{count}} places' }])
+  assert.deepEqual((await seen()).slice(2).sort(), ['at_one in {{count}} place', 'at_one в {{count}} месте', 'at_other in {{count}} places'])
+  assert.deepEqual(p.behind(), [])
+})
+
+test('одинаковые слова различает место, которое их показывает', async () => {
+  const shops = Array.from({ length: 14 }, (_, i) => `shop${i}`)
+  const { p } = project({
+    ...files,
+    'src/locales/ru.json': JSON.stringify(Object.fromEntries(shops.map((name) => [name, { name: 'Название', save: 'Сохранить' }]))),
+    'src/Table.tsx': 'export const Table = ({ columns, count = "4" }) => <table>{columns.map((c) => <th>{c.title}</th>)}<p>{count.padStart(2, "0")}</p></table>\n',
+    'src/columns.ts': `import { pad } from './pad'\nexport const columns = (t) => [{ title: t('shop13.name') }, { title: pad('7') }]\n`,
+    'src/pad.ts': 'export const pad = (n) => n.padStart(2, "0")\n',
+    'src/Shop.tsx': `import { Table } from './Table'\nimport { columns } from './columns'\nexport const Shop = ({ t }) => <Table columns={columns(t)} title={t('shop12.save')} total={{ value: '5', of: ['6'] }} />\n`,
+    'src/All.tsx': `import { Shop } from './Shop'\nexport const All = ({ t }) => <main title={t('shop3.name', { defaultValue: 'Название' })} data-step="3"><Shop t={t} /></main>\n`,
+  })
+  const find = async (text, files = ['src/Table.tsx', 'src/Shop.tsx', 'src/All.tsx']) => {
+    const { phrases, literals } = await p.findWords({ text, keys: [], files })
+    return [...phrases.map((f) => f.key), ...literals.map((l) => `${l.file}:${l.name}`)]
+  }
+  assert.deepEqual(await find('Название'), ['shop13.name'], 'сначала то, что называет таблица и её колонки, потом страница')
+  assert.deepEqual(await find('Название', ['src/All.tsx']), ['shop3.name'])
+  assert.deepEqual(await find('Сохранить'), ['shop12.save'])
+  assert.deepEqual(await find('4'), ['src/Table.tsx:count'])
+  assert.deepEqual([await find('5'), await find('6')], [['src/Shop.tsx:value'], ['src/Shop.tsx:of']])
+  // Handed to a function, or far from here: on the page such a number is mostly another one.
+  assert.deepEqual([await find('0'), await find('7'), await find('3', ['src/Table.tsx'])], [[], [], []])
+})
+
 test('компонент с именем встроенного объекта не подменяет его', () => {
   const mod = parseModule('a.tsx', `import x from './x'\n\nexport const A = () => {\n  if (!x) throw new Error('no')\n  return <div>{x}</div>\n}\n`)
   const s = new MagicString(mod.code)

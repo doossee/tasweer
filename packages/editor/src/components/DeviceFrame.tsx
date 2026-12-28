@@ -18,7 +18,7 @@ import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { chainOf, findDrops, homeOf, isOpen, line, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
+import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
@@ -285,7 +285,7 @@ export function DeviceFrame(props: Props) {
     })
     d.addEventListener('dblclick', ({ clientX: x, clientY: y }) => {
       const said = latest.current.interactive && wordsAt(d, x, y)
-      if (said && said.nodeType === 3 && over(said, x, y)) latest.current.onWish(() => (wished.current = said))
+      if (said && said.nodeType === 3 && isOn(said, x, y)) latest.current.onWish(() => (wished.current = said))
     })
     for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
     d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
@@ -389,10 +389,10 @@ export function DeviceFrame(props: Props) {
     return { x: (e.clientX - box.left - zoom.x) / shown, y: (e.clientY - box.top - zoom.y) / shown }
   }
   const nodeAt = (e: Pointer) => nodeOn(point(e))
-  const nodeOn = ({ x, y }: { x: number; y: number }): TreeNode | null => {
-    let dom: Element | null = doc()?.elementFromPoint(x, y) ?? null
-    while (dom && !tree?.byDom.has(dom)) dom = dom.parentElement
-    return dom ? tree!.byDom.get(dom)! : null
+  const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc()?.elementFromPoint(x, y) ?? null)
+  const nodeOf = (dom: Node | null): TreeNode | null => {
+    while (dom && !tree?.byDom.has(dom as Element)) dom = dom.parentElement
+    return dom && tree!.byDom.get(dom as Element)!
   }
 
   const aimedAt = (hit: TreeNode | null) => meant(model, tree!, hit, entered, chosen[0])
@@ -535,8 +535,8 @@ export function DeviceFrame(props: Props) {
     if (!node || !isPicked(node.id)) pick(node)
     const { x, y } = point(e)
     const said = wordsAt(doc()!, x, y)
-    const found = said && over(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
-    setWords(found && hit ? { said: found, hit } : null)
+    const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
+    setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
     setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
@@ -550,7 +550,10 @@ export function DeviceFrame(props: Props) {
     const picked = aimedAt(hit)
     if (!picked) return
     const said = wordsAt(doc()!, x, y)
-    if (said && editText(said, hit)) return
+    const isAimed = said && isOn(said, x, y)
+    // Something see-through may lie over the words, and then the press has got to another block.
+    const from = isAimed ? nodeOf(said) : hit
+    if (said && editText(said, from)) return
     const { component } = model.elements[picked.id]
     const own = component ? model.components[component] : null
     const part = partAt(model, picked, hit)
@@ -559,7 +562,7 @@ export function DeviceFrame(props: Props) {
     const deeper = () => (open ? open() : part && pick(part))
     // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
     // It goes into the component where there are none, or none to change.
-    if (said && (over(said, x, y) || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && !part && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, hit, open, part)
+    if (said && (isAimed || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && !part && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, from, open, part)
     deeper()
   }
 
@@ -601,9 +604,6 @@ export function DeviceFrame(props: Props) {
     const said = first && [...textsOf(node)].find((text) => saidBy(text) === line(first.value))
     if (said) editText(said, node)
   }, [props.writing, tree])
-
-  /** The browser finds the nearest text, even when it is far from the pointer. */
-  const over = (said: Words, x: number, y: number) => [...rangeOf(said).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
 
   /** Words that the code keeps apart from the markup: a phrase of a translation file, or a string of a list. */
   const editWords = async (said: Words, hit: TreeNode | null, open: (() => void) | null = null, part: TreeNode | null = null) => {
