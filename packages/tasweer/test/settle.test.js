@@ -150,6 +150,16 @@ test('убранное одним и изменённое другим не пр
   assert.deepEqual([told, /Card/.test(text), /Вчера/.test(text)], [[], false, true])
 })
 
+test('откуда берётся имя, решает тот, кто это поменял', () => {
+  const base = `import hero from './hero.png'\nimport logo from './logo.png'\n${PAGE.replace('<p>Сегодня</p>', '<img src={hero} alt={logo} />')}`
+  const three = versions(base, [["'./hero.png'", "'./autumn.png'"]], [["'./Card'", "'./ui/Card'"], ['Платежи', 'Приходы']])
+  const { text, told } = joined(...three)
+  assert.deepEqual([told, text.match(/from '[^']+'/g).sort()], [[], ["from './autumn.png'", "from './logo.png'", "from './ui/Card'"]])
+  // Two answers to one question: those who keep the branch know better.
+  const both = joined(...versions(base, [["'./hero.png'", "'./autumn.png'"]], [["'./hero.png'", "'./winter.png'"], ['Платежи', 'Приходы']])).text
+  assert.deepEqual([/winter/.test(both), /autumn/.test(both)], [true, false])
+})
+
 test('новое в одном месте остаётся от обоих, если не выбрать другое', () => {
   const three = versions(PAGE, [['<p>Сегодня</p>', '<p>Сегодня</p>\n      <p>Моё</p>']], [['<p>Сегодня</p>', '<p>Сегодня</p>\n      <p>Чужое</p>\n      <hr />']])
   const said = (pick) => joined(...three, pick).text.match(/Сегодня[^]*?<Card/)[0].match(/Моё|Чужое|hr/g)

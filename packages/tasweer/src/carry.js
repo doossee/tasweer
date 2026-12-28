@@ -54,8 +54,24 @@ function* listed(edit, file, old, now) {
   }
 }
 
+/** What an edit brings along may be there already, and be taken from another address: `@/ui/card` instead of `./card`. */
+function met(edit, now) {
+  const known = (one) => {
+    const there = one.importPath && now.imports.find((i) => i.local === one.component && i.imported === one.imported)
+    return there ? { ...one, resolved: [...(one.resolved ?? []), there.source] } : one
+  }
+  return { ...known(edit), ...(edit.needs && { needs: edit.needs.map(known) }) }
+}
+
 /** The same edit for another draft: the first of these that gives what is wanted is the one. */
 function* forms(edit, old, now, disputes) {
+  for (const form of placesOf(edit, old, now, disputes)) {
+    yield form
+    if (form.needs?.length || form.importPath) yield met(form, now)
+  }
+}
+
+function* placesOf(edit, old, now, disputes) {
   const ids = addresses(old, now)
   // It only is seen at that block.
   if (edit.type === 'list') return yield* listed({ ...edit, ...(ids.has(edit.id) && { id: ids.get(edit.id) }) }, old.file, unmarked(old.code), unmarked(now.code))

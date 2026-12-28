@@ -588,3 +588,148 @@ export function Page() {
   assert.deepEqual([model.choice, model.edits.map((e) => [e.type, e.act, e.stale])], [null, [['list', 'move', false]]])
   assert.deepEqual(await shown(), ['mail name status more', 'Люди Итого Все Таблица'])
 })
+
+/** Names for folders, as most projects have them. */
+const alias = { name: 'alias', config: ({ root }) => ({ resolve: { alias: { '@': path.join(root, 'src') } } }) }
+const APP = `import { Page } from './Page'
+
+export function App() {
+  return (
+    <div>
+      <h4>Мой сайт</h4>
+      <Page />
+    </div>
+  )
+}
+`
+/** A colleague puts the page into a folder, and the card into another one. Whoever moves a file with a code editor gets the imports right. */
+const goAway = (page = [], card = []) => {
+  const changed = (text, pairs) => pairs.reduce((all, [from, to]) => all.replace(from, to), text)
+  return {
+    'src/Page.tsx': null, 'src/pages/Home.tsx': changed(PAGE.replace('./Card', '@/ui/Card'), page),
+    'src/Card.tsx': null, 'src/ui/Card.tsx': changed(CARD, card),
+    'src/App.tsx': [["from './Page'", "from './pages/Home'"]],
+  }
+}
+
+test('файл, который коллеги перенесли в другую папку, забирает правки с собой', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD, 'src/App.tsx': APP }, { plugins: [alias] })
+  // Some of it is in the files already, and in no commit.
+  await site.edit({ type: 'text', id: site.by('p', 'src/Page.tsx'), index: 0, value: 'Завтра' })
+  await site.edit({ type: 'insert', place: { after: site.by('h4') }, componentKey: 'src/Card.tsx#Card', name: 'Card' })
+  await site.call('apply', {})
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })
+  await site.edit({ type: 'class', target: site.by('h3'), changes: { '/weight': 'font-bold' } })
+  const files = () => ['src/App.tsx', 'src/Page.tsx', 'src/Card.tsx'].map(site.read)
+  const before = [site.state(), files(), await site.diff(), (await site.call('model')).edits]
+  site.maria.push(goAway([['До конца недели', 'До конца месяца']], [['p-4', 'p-8']]))
+
+  let model = await site.update()
+  assert.deepEqual([model.choice, model.clash, model.git.behind, model.git.back], [null, [], 0, true])
+  assert.deepEqual(model.edits.map((e) => [e.file, e.stale]), [['src/pages/Home.tsx', false], ['src/ui/Card.tsx', false]])
+  assert.deepEqual([fs.existsSync(path.join(site.root, 'src/Page.tsx')), fs.existsSync(path.join(site.root, 'src/Card.tsx'))], [false, false])
+  assert.match(site.read('src/pages/Home.tsx'), /@\/ui\/Card[^]*Платежи[^]*Завтра[^]*До конца месяца/)
+  // Whoever takes something from such a file finds it, also where only the person does.
+  assert.match(site.read('src/App.tsx'), /from '\.\/ui\/Card'\nimport \{ Page \} from '\.\/pages\/Home'/)
+  assert.deepEqual([...model.written].sort(), ['src/App.tsx', 'src/pages/Home.tsx'])
+  assert.deepEqual(await site.diff(), {
+    'src/pages/Home.tsx': '-      <h1 className="text-xl font-semibold">Платежи</h1>\n+      <h1 className="text-xl font-semibold">Выплаты</h1>',
+    'src/ui/Card.tsx': '-      <h3>{title}</h3>\n+      <h3 className="font-bold">{title}</h3>',
+  })
+  assert.match(await site.page('src/pages/Home.tsx'), /Выплаты/)
+
+  model = await site.call('git-back', {})
+  assert.deepEqual([site.state(), files(), await site.diff(), model.edits], before)
+  assert.equal(fs.existsSync(path.join(site.root, 'src/pages/Home.tsx')), false)
+})
+
+test('спор в файле, который назвали иначе, виден на странице ещё под прежним именем', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD, 'src/App.tsx': APP }, { plugins: [alias] })
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })
+  await site.edit({ type: 'insert', place: { after: site.by('h1') }, componentKey: 'src/Card.tsx#Card', name: 'Card' })
+  site.maria.push(goAway([['Платежи', 'Приходы'], ['Сегодня', 'Вчера']]))
+  const before = site.state()
+  let model = await site.update()
+  const [{ key, kind, file, id, mine, theirs, who }, ...rest] = model.choice.disputes
+  assert.deepEqual([rest, kind, file, id, mine.said, theirs.said, who.name], [[], 'text', 'src/pages/Home.tsx', site.by('h1'), 'Выплаты', 'Приходы', 'Мария Петрова'])
+  await site.choose({ [key]: 'theirs' })
+  assert.match(await site.page('src/Page.tsx'), /Приходы/)
+  assert.deepEqual(site.state(), before)
+  await site.choose({ [key]: 'mine' })
+  assert.match(await site.page('src/Page.tsx'), /Выплаты/)
+  model = await site.decide()
+  assert.deepEqual([model.choice, model.edits.map((e) => [e.type, e.file, e.stale]), Object.keys(await site.diff())], [null, [['text', 'src/pages/Home.tsx', false], ['insert', 'src/pages/Home.tsx', false]], ['src/pages/Home.tsx']])
+  // A step back goes to the edits as they were, in the file that is there now.
+  model = await site.call('undo', {})
+  assert.deepEqual([...new Set(model.edits.map((e) => e.file))], ['src/pages/Home.tsx'])
+})
+
+test('чужое обновление и другая ветка не теряют правки, когда у файла другое имя', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD, 'src/App.tsx': APP }, { plugins: [alias] })
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })
+  await site.edit({ type: 'text', id: site.by('h4'), index: 0, value: 'Наш сайт' })
+  site.git('branch', 'old')
+  site.maria.push(goAway([['Сегодня', 'Вчера']]))
+  site.git('pull', '-q')
+  const places = (model) => model.edits.map((e) => [e.file, e.stale]).sort()
+  let model = await site.until((m) => !m.edits.some((e) => e.stale))
+  assert.deepEqual(places(model), [['src/App.tsx', false], ['src/pages/Home.tsx', false]])
+  assert.match((await site.diff())['src/pages/Home.tsx'], /\+.*Выплаты/)
+  // On a branch from before that the file has its old name.
+  model = await site.call('git-switch', { branch: 'old' })
+  assert.deepEqual(places(model), [['src/App.tsx', false], ['src/Page.tsx', false]])
+  model = await site.call('git-switch', { branch: 'main' })
+  assert.deepEqual(places(model), [['src/App.tsx', false], ['src/pages/Home.tsx', false]])
+  assert.deepEqual(Object.keys(await site.diff()).sort(), ['src/App.tsx', 'src/pages/Home.tsx'])
+})
+
+test('за файлом едет всё, что о нём помнят: слова на языках, соседний набор правок и разговор с Claude', async (t) => {
+  const script = "swap('Сегодня', 'Каждый день', 'src/Page.tsx'); say('Готово')"
+  const site = await shared(t, Object.fromEntries(Object.entries({ ...WORDS, 'src/App.tsx': APP }).map(([file, text]) => [`site/${file}`, text])), { inside: 'site', plugins: [alias], script })
+  await site.edit({ type: 'locale', space: 'locales', path: ['title'], locale: 'ru', value: 'Акции' })
+  await site.ask('Другие слова')
+  const other = (await site.call('model')).session
+  await site.call('session-new', {})
+  await site.edit({ type: 'text', id: site.by('h2'), index: 0, value: 'Подарки' })
+  await site.call('apply', {})
+  const inside = (all) => Object.fromEntries(Object.entries(all).map(([file, body]) => [`site/${file}`, body]))
+  site.maria.push(inside({ ...goAway([['Платежи', 'Приходы']]), 'locales/ru.json': null, 'src/i18n/ru.json': WORDS['locales/ru.json'].replace('}', '  ,"more": "Ещё"\n}'), 'locales/uz.json': null, 'src/i18n/uz.json': WORDS['locales/uz.json'] }))
+
+  let model = await site.update()
+  assert.deepEqual([model.choice, model.git.behind, model.edits, model.written], [null, 0, [], ['src/pages/Home.tsx']])
+  assert.match(site.read('src/pages/Home.tsx'), /Приходы[^]*Подарки/)
+  await assert.rejects(site.call('undo', {}), /этот код изменили ещё раз/)
+
+  model = await site.call('session-open', { id: other })
+  assert.deepEqual(model.edits.map((e) => [e.type, e.file, e.stale]).sort(), [['locale', 'src/i18n/ru.json', false], ['patch', 'src/pages/Home.tsx', false]])
+  assert.equal(model.tasks[0].element.split(':')[0], 'src/pages/Home.tsx')
+  // The words are the same ones, and saying them anew goes on with that edit.
+  model = await site.edit({ type: 'locale', space: 'src/i18n', path: ['title'], locale: 'ru', value: 'Скидки недели' })
+  assert.deepEqual(model.edits.filter((e) => e.type === 'locale').map((e) => [e.space, e.value]), [['src/i18n', 'Скидки недели']])
+  assert.match(Object.values(await site.diff()).join('\n'), /\+.*Каждый день[^]*\+.*Скидки недели|\+.*Скидки недели[^]*\+.*Каждый день/)
+  model = await site.call('session-open', { id: model.sessions.find((s) => s.id !== other).id })
+  model = await site.call('git-back', {})
+  assert.equal(model.git.behind, 1)
+  model = await site.call('session-open', { id: other })
+  assert.deepEqual([model.edits.map((e) => e.file).sort(), model.tasks[0].element.split(':')[0]], [['locales/ru.json', 'src/Page.tsx'], 'src/Page.tsx'])
+})
+
+test('отправленное приняли одним коммитом, а файл потом назвали иначе', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD, 'src/App.tsx': APP }, { plugins: [alias] })
+  const say = (value) => site.edit({ type: 'text', id: site.by('h1'), index: 0, value })
+  await say('Выплаты')
+  await site.edit({ type: 'text', id: site.by('h2'), index: 0, value: 'Акции' })
+  await site.call('send-start', {})
+  await site.until((m) => m.delivery && ['ready', 'failed'].includes(m.delivery.status))
+  await site.call('send-go', { words: { branch: 'words', title: 'Слова' } })
+  await site.until((m) => !m.delivery && m.sessions[0].status === 'sent')
+  await say('Переводы')
+  site.maria.git('fetch', '-q')
+  site.maria.git('merge', '-q', '--squash', 'origin/words')
+  site.maria.git('commit', '-qm', 'feat: words')
+  site.maria.push(goAway([['Платежи', 'Выплаты'], ['Скидки', 'Акции'], ['Сегодня', 'Вчера']]))
+  const model = await site.update()
+  // What has come back is no edit any more, and what the person has made of it since then is theirs.
+  assert.deepEqual([model.choice, model.git.behind, model.edits.map((e) => [e.file, e.stale, e.value])], [null, 0, [['src/pages/Home.tsx', false, 'Переводы']]])
+  assert.match((await site.diff())['src/pages/Home.tsx'], /-.*Выплаты<\/h1>\n\+.*Переводы<\/h1>/)
+})

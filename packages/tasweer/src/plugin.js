@@ -15,11 +15,12 @@ import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
-import { Project } from './project.js'
+import { hash, Project } from './project.js'
 import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
 import { needsReload } from './reload.js'
 import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
+import { backwards, codeAt, editsAt, isCalledSo, placeAt, talkGoesTo } from './renames.js'
 import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { getSpeech, recognise, speech } from './speech.js'
@@ -568,6 +569,8 @@ export default function tasweer(given = {}, chosen = false) {
     const isOpen = (d) => !d.side && d.kind !== 'added'
     /** A file by its path from the project, or null when it belongs to another part of the repository. */
     const insideOf = (prefix) => (file) => (file.startsWith(prefix) ? file.slice(prefix.length) : null)
+    /** Names of files by their paths from the project. Those that have come into it, or have left it, are not among them. */
+    const namesIn = (inside, names) => new Map([...names].map(([old, file]) => [inside(old), inside(file)]).filter((pair) => !pair.includes(null)))
     /**
      * What an update would make of the folder and of the edits. Nothing changes yet.
      * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing
@@ -575,36 +578,54 @@ export default function tasweer(given = {}, chosen = false) {
     const foresee = async (branch) => {
       const { prefix } = await repo.place()
       const inside = insideOf(prefix)
+      const aliasesOf = (names, takes) => project.aliases(namesIn(inside, names), takes.filter(([file]) => inside(file) !== null).map(([file, sources]) => [inside(file), sources]))
       // The sent sets are known to the update: their files on the disk are not a second version of the same thing.
-      const ground = await repo.ground(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), branch)
+      const ground = await repo.ground(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), branch, aliasesOf)
       if (!ground) return null
       const { sent } = sessions.current ?? {}
       const isBack = Boolean(sent && !sent.taken) && (sent.merged || sent.task || (await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent))) && (await repo.holds(ground.tree, sent))
       const isTheSame = (e) => isBack && sent.marks[e.uid] === (e.v ?? 0)
       const nameOf = (file) => prefix + file
+      /** Files that others have called otherwise. Until the update they have their old names here, on the disk and on the page. */
+      const moved = await project.moved(namesIn(inside, ground.moved.names))
+      const now = (file) => moved?.was.get(file) ?? file
+      const then = (file) => moved?.names.get(file) ?? file
       /** Files as they were sent. */
       const sentAs = new Map()
       const asSent = async (file) => {
-        if (!sentAs.has(file)) sentAs.set(file, wordsFor(file, await repo.bytes(sent.commit, file)))
-        return sentAs.get(file)
+        if (!sentAs.has(file)) sentAs.set(file, wordsFor(file, await repo.bytes(sent.commit, now(file))))
+        const text = sentAs.get(file)
+        return moved && typeof text === 'string' ? codeAt(text, now(file), file, moved) : text
       }
       return async (pick) => {
         const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
         const after = async (file) => wordsFor(file, await plan.after(prefix + file))
         const files = new Map()
-        for (const file of new Set(project.edits.map((e) => e.file))) if (plan.files.includes(prefix + file)) files.set(file, await after(file))
+        for (const file of new Set(project.edits.map((e) => then(e.file)))) if (plan.files.includes(prefix + file)) files.set(file, await after(file))
         // What the person has sent is no version of somebody else: whatever they have made of it since then stays.
         const before = new Map()
         if (isBack) for (const file of files.keys()) if ((await asSent(file)) !== null) before.set(file, await asSent(file))
-        const own = new Set(project.forecast(before, { pick: () => undefined, isBack: isTheSame, nameOf }).disputes.map((d) => d.key))
-        const drafts = project.forecast(files, { pick: (key) => (own.has(key) ? 'mine' : pick(key)), isBack: isTheSame, nameOf })
+        const own = new Set(project.forecast(before, { pick: () => undefined, isBack: isTheSame, nameOf, moved }).disputes.map((d) => d.key))
+        const drafts = project.forecast(files, { pick: (key) => (own.has(key) ? 'mine' : pick(key)), isBack: isTheSame, nameOf, moved })
         // One place is one question, however many versions of their own the person has there. They see the last one.
         const disputes = [...plan.disputes]
         for (const d of drafts.disputes.filter((d) => !own.has(d.key)).map((d) => ({ ...d, file: prefix + d.file }))) {
           const same = disputes.findIndex((o) => o.file === d.file && o.key === d.key)
           same < 0 ? disputes.push(d) : disputes.splice(same, 1, d)
         }
-        return { plan, drafts, disputes, inside, textOf: async (file) => (drafts.texts.has(file) ? drafts.texts.get(file) : after(file)), authors: () => repo.authorsOf([...new Set(disputes.map((d) => d.file))], plan.head, plan.tip) }
+        return {
+          plan,
+          drafts,
+          disputes,
+          moved,
+          inside: (file) => (inside(file) === null ? null : now(inside(file))),
+          async textOf(file) {
+            const next = then(file)
+            const text = drafts.texts.has(next) ? drafts.texts.get(next) : await after(next)
+            return next !== file && typeof text === 'string' ? codeAt(text, next, file, backwards(moved)) : text
+          },
+          authors: () => repo.authorsOf([...new Set(disputes.map((d) => d.file))], plan.head, plan.tip, plan.moved),
+        }
       }
     }
     /** The same for edits that wait because the code has other things in their places by now. */
@@ -667,6 +688,37 @@ export default function tasweer(given = {}, chosen = false) {
       const other = [...mine()].filter(([key, now]) => before.has(key) && before.get(key) !== now && choice.answers[key] === 'theirs')
       if (other.length) await reweigh(Object.fromEntries(other.map(([key]) => [key, 'mine'])))
     }
+    /** All that is remembered of files goes along with them when they are called otherwise. */
+    const goAlong = (moved) => {
+      const names = (files) => files.map((file) => placeAt(file, moved))
+      Object.assign(project, editsAt(project.state(), moved, hash))
+      const known = names([...written])
+      written.clear()
+      for (const file of known) written.add(file)
+      for (const session of sessions.list) {
+        Object.assign(session, session === sessions.current ? { ...project.state(), written: known } : { ...editsAt(session, moved, hash), ...(session.written && { written: names(session.written) }) })
+        for (const task of session.tasks) talkGoesTo(task, moved)
+      }
+    }
+    const sought = new Map()
+    /** Another version may come past Tasweer, from a terminal or a code editor. Where a file of the edits is gone from its place, git may know what it is called now. */
+    const seek = async () => {
+      const lost = project.lost()
+      const head = lost.length ? await repo.ref('HEAD') : null
+      if (!head) return
+      const { prefix } = await repo.place()
+      const names = new Map()
+      for (const file of lost) {
+        const key = `${head} ${file}`
+        if (!sought.has(key)) sought.set(key, await repo.nameNow(prefix + file))
+        const next = sought.get(key) && insideOf(prefix)(sought.get(key))
+        if (next && isCalledSo(config.root, next)) names.set(file, next)
+      }
+      const moved = names.size ? await project.moved(names) : null
+      if (!moved) return
+      goAlong(moved)
+      await refresh([...moved.names.values()])
+    }
     /** What it takes to undo the last update, for as long as nothing else has been done. */
     let undoable = null
     const printNow = () => JSON.stringify([sessions.current?.id, project.edits])
@@ -675,7 +727,7 @@ export default function tasweer(given = {}, chosen = false) {
     const update = async (choices = {}, branch) => {
       const look = await foresee(branch)
       if (!look) return { clash: [], dependencies: false }
-      const { plan, drafts, disputes } = await look((key) => choices[key])
+      const { plan, drafts, disputes, moved } = await look((key) => choices[key])
       if (plan.clash.length || disputes.some(isOpen)) return { clash: plan.clash, dependencies: false, isAsking: !plan.clash.length }
       const { edits, sources } = project
       if (sessions.current) Object.assign(sessions.current, project.state(), { written: [...written] })
@@ -684,13 +736,14 @@ export default function tasweer(given = {}, chosen = false) {
       const point = await repo.carryOut(plan)
       // The page may have read the new files already and moved the edits as far as they go without answers.
       Object.assign(project, { edits, sources })
-      const put = () => void Object.assign(project, { edits: drafts.edits, sources: { ...sources, ...drafts.sources } })
+      if (moved) goAlong(moved)
+      const put = () => void Object.assign(project, { edits: drafts.edits, sources: { ...project.sources, ...drafts.sources } })
       // Edits that only stand on other lines now are nothing to undo.
       if (drafts.disputes.length || drafts.edits.length !== edits.length) await project.track(put)
       else put()
       follow(edits.filter((e) => !drafts.refused.has(e)))
       await refresh([...new Set([...tried, ...drafts.texts.keys()])])
-      undoable = { point, ...before }
+      undoable = { point, moved, ...before }
       return { clash: [], dependencies: plan.dependencies }
     }
     /** What the page has made of a file: its blocks, or its phrases. */
@@ -783,6 +836,7 @@ export default function tasweer(given = {}, chosen = false) {
         const { clash, dependencies, isAsking } = await run()
         news.dependencies ||= dependencies
         if (!clash.length && !isAsking) {
+          await seek()
           await reopen()
           await accept()
           if (undoable) undoable.print ??= printNow()
@@ -871,6 +925,7 @@ export default function tasweer(given = {}, chosen = false) {
     // What the page cannot change by itself it gets in the usual way.
     server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
     const state = async () => {
+      await seek()
       const model = await project.model()
       const { current } = sessions
       if (current) Object.assign(current, project.state(), { written: [...written] })
@@ -949,6 +1004,7 @@ export default function tasweer(given = {}, chosen = false) {
     const switchTo = async (session) => {
       choice = null
       await refresh(project.load(session))
+      await seek()
       await reopen()
       sessions.save()
       return state()
@@ -1170,12 +1226,13 @@ export default function tasweer(given = {}, chosen = false) {
       'git-back': () =>
         move('Вернуть не получилось.', async () => {
           if (undoable?.print !== printNow()) throw new EditError('После обновления вы уже что-то поменяли. Отмените это, и можно будет вернуть.')
-          const { point, sets, dependencies } = undoable
+          const { point, moved, sets, dependencies } = undoable
           await repo.back(point)
           undoable = null
           news.dependencies = dependencies
           const { edits } = project
           for (const { id, ...kept } of sets) Object.assign(sessions.list.find((s) => s.id === id) ?? {}, kept)
+          if (moved) for (const task of sessions.list.flatMap((s) => s.tasks)) talkGoesTo(task, backwards(moved))
           await refresh([...lookAway(), ...project.load(sessions.current)])
           follow(edits)
           return { clash: [], dependencies: false }

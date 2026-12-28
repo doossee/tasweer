@@ -549,7 +549,7 @@ function mend(file, text, [base, mine, theirs]) {
   if (replaced.length) {
     // They leave first, and come back from the new place.
     const without = { ...woven, ast: { program: { type: 'Program', body: [] } } }
-    dropImports(s, without, { ast: parseSource(replaced.map((x) => `${x.local.name};`).join('\n'), file) })
+    dropImports(s, without, { ast: parseSource(replaced.map((x) => `${x.local.name};`).join('\n'), file), imports: woven.imports })
     const left = moduleOf(file, s.toString())
     return mend(file, withImports(left, [...wanted.values()]), [base, mine, theirs])
   }

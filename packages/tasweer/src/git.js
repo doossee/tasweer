@@ -3,7 +3,8 @@ import { isUtf8 } from 'node:buffer'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { outline } from './outline.js'
+import { isAlike, outline } from './outline.js'
+import { CODE, codeAt, isCalledSo, moves, takenBy } from './renames.js'
 import { fileKey, keyIn, settle } from './settle.js'
 
 /** Written by tools and not by people. The next install makes it right. */
@@ -44,8 +45,13 @@ export function git(root) {
   const newsIn = async (to) => {
     const [lines, mine] = await Promise.all([list(['diff', '--name-status', '--no-renames', '-z', 'HEAD', to]), own()])
     const changed = lines.filter((_, i) => i % 2)
-    changed.forEach((file, i) => lines[i * 2] === 'A' && fs.existsSync(path.join(top, file)) && mine.add(file))
+    changed.forEach((file, i) => lines[i * 2] === 'A' && isCalledSo(top, file) && mine.add(file))
     return { changed, mine }
+  }
+  /** Files of one commit that have other names in another one, by the names that they had. */
+  const renamesIn = async (from, to) => {
+    const lines = await list(['diff', '--name-status', '--find-renames', '--diff-filter=R', '-z', from, to])
+    return new Map(lines.flatMap((_, i) => (i % 3 ? [] : [[lines[i + 1], lines[i + 2]]])))
   }
   const upstreamOf = async (branch) => {
     if (!branch) return null
@@ -75,14 +81,18 @@ export function git(root) {
   const read = (file) => {
     const at = path.join(top, file)
     const found = fs.lstatSync(at, { throwIfNoEntry: false })
-    return found?.isFile() ? fs.readFileSync(at) : null
+    return found?.isFile() && isCalledSo(top, file) ? fs.readFileSync(at) : null
   }
-  const put = (files) => files.forEach((content, file) => {
-    const at = path.join(top, file)
-    if (content === null) return fs.rmSync(at, { force: true })
-    fs.mkdirSync(path.dirname(at), { recursive: true })
-    fs.writeFileSync(at, content)
-  })
+  const put = (files) => {
+    // First what goes: a new name may differ from the old one by the size of a letter, and for a Mac that is the same file.
+    for (const [file, content] of files) if (content === null && isCalledSo(top, file)) fs.rmSync(path.join(top, file), { force: true })
+    for (const [file, content] of files) {
+      if (content === null) continue
+      const at = path.join(top, file)
+      fs.mkdirSync(path.dirname(at), { recursive: true })
+      fs.writeFileSync(at, content)
+    }
+  }
   const readAt = (tree, file) => whole(['cat-file', '--filters', `${tree}:${file}`], { raw: true }).catch(() => null)
   /** The same without a chance to spoil a picture. */
   const bytesAt = (tree, file) => whole(['cat-file', '--filters', `${tree}:${file}`], { bytes: true }).catch(() => null)
@@ -121,7 +131,8 @@ export function git(root) {
   }
   /** Commits of the person's own and new ones as one tree. Files that git cannot join by itself come in all their versions. */
   const joinCommits = async (tip) => {
-    const out = await whole(['merge-tree', '--write-tree', '--no-messages', '-z', 'HEAD', tip], { raw: true }).catch((error) => {
+    // A new file stays in its folder when the others leave it: the code that has come with it looks for it there.
+    const out = await whole(['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '--no-messages', '-z', 'HEAD', tip], { raw: true }).catch((error) => {
       if (error.code !== 1) throw new Error('Нужен git 2.38 или новее, чтобы соединить ваши коммиты с новыми.')
       return error.stdout
     })
@@ -217,12 +228,32 @@ export function git(root) {
       if (await call(['merge-base', '--is-ancestor', tip, there]).then(() => true, () => false)) return true
       const files = only ?? (await list(['diff', '--name-only', '--no-renames', '-z', base, commit]).catch(() => []))
       if (!files.length) return false
+      let moved = null
       for (const file of files) {
-        const [was, wanted, is] = await Promise.all([base, commit, there].map((at) => readAt(at, file)))
+        let [was, wanted, is] = await Promise.all([base, commit, there].map((at) => readAt(at, file)))
         if (wanted === is) continue
-        if (was === null || wanted === null || is === null || (await merge(is, was, wanted)) !== is) return false
+        let name = file
+        if (is === null) {
+          moved ??= moves(await renamesIn(commit, there))
+          name = moved.names.get(file)
+          if (name) is = await readAt(there, name)
+          if (name) [was, wanted] = [was, wanted].map((text) => text && codeAt(text, file, name, moved))
+        }
+        if (was === null || wanted === null || is === null) return false
+        if ((await merge(is, was, wanted)) === is) continue
+        // Others may have changed the lines next to it.
+        if ([was, wanted, is].some((text) => text.includes('\0'))) return false
+        const { text, disputes } = settle(name, { base: was, mine: wanted, theirs: is })
+        if (disputes.length || !isAlike(name, text, is)) return false
       }
       return true
+    },
+    /** What a file is called now that was there in one of the commits that the folder has been on. Null when it is gone for good, or when nobody can tell. */
+    async nameNow(file) {
+      const been = [...new Set((await call(['reflog', '--format=%H', '-n', '200']).catch(() => '')).split('\n').filter(Boolean))]
+      const found = been.length ? (await call(['cat-file', '--batch-check=%(objecttype)'], { input: been.map((commit) => `${commit}:${file}\n`).join('') })).split('\n') : []
+      const last = been[found.indexOf('blob')]
+      return last ? ((await renamesIn(last, 'HEAD')).get(file) ?? null) : null
     },
     /** The branch and how far it is from the one it follows, or from another one on a server, as of the last fetch. */
     async status(follow) {
@@ -250,9 +281,10 @@ export function git(root) {
      * What an update has to join: the commits of both sides, and the files over them that are in no commit. Nothing in the folder changes.
      * @param {{ base: string, commit: string, tip: string, disk: string | null }[]} sent
      * @param {string} [follow] a branch of a server, when it is not the one that the developer's follows
-     * @returns null when there is nothing new. `clash` are files that no choice helps with, and `files` those that will be different
+     * @param {(names: Map<string, string>, takes: [string, string[]][]) => Promise<Map<string, string>>} [aliasesOf] tells of addresses that do not begin at the file itself which of them lead to these files, and what they are going to be
+     * @returns null when there is nothing new. `clash` are files that no choice helps with, `files` those that will be different, and `moved` those that others have called otherwise
      */
-    async ground(sent = [], follow) {
+    async ground(sent = [], follow, aliasesOf = async () => new Map()) {
       await idle()
       const { branch, upstream, ahead, behind } = await this.status(follow)
       if (!behind) return null
@@ -279,15 +311,25 @@ export function git(root) {
           if (![base, mine, theirs, now].map(wordsOf).includes(null) && !isSound(file, String(now), String(mine), String(theirs))) commits.set(file, { base, mine, theirs, now })
         }
       }
-      const { changed, mine } = await newsIn(tree)
-      const files = [...new Set([...changed, ...commits.keys()])]
+      const [{ changed, mine }, renamed] = await Promise.all([newsIn(tree), renamesIn('HEAD', tree)])
+      // git goes along with files that are called otherwise by now, but only in commits. Under that name there may be something of the developer's own already.
+      const names = new Map([...renamed].filter(([, file]) => !mine.has(file)))
+      const codes = names.size ? [...mine].filter((f) => CODE.test(f)).map((f) => [f, wordsOf(read(f)) ?? '']) : []
+      const moved = moves(names, names.size ? await aliasesOf(names, codes.map(([f, code]) => [f, takenBy(code)])) : undefined)
+      // Those that only take something from such files change too.
+      const users = codes.filter(([f, code]) => codeAt(code, f, f, moved) !== code).map(([f]) => f)
+      const files = [...new Set([...changed, ...commits.keys(), ...users])]
       const both = files.filter((f) => mine.has(f) && !clash.includes(f))
       // Sent files that have come back are not a second version of the same thing.
       const back = []
       if (both.length) for (const one of sent) if (one.disk && (await this.holds(tree, one))) back.push(one.disk)
+      const brought = (bytes, file, next) => (names.size && wordsOf(bytes) !== null ? Buffer.from(codeAt(wordsOf(bytes), file, next, moved)) : bytes)
+      for (const [file, versions] of commits) for (const side of ['base', 'mine']) versions[side] = brought(versions[side], moved.was.get(file) ?? file, file)
       const over = new Map()
       for (const file of both) {
-        const there = await whole(['ls-tree', tree, '--', file])
+        // What the developer has removed stays so, whatever it is called there.
+        const next = read(file) === null ? file : (names.get(file) ?? file)
+        const there = await whole(['ls-tree', tree, '--', next])
         const here = fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })
         if ((there && !there.startsWith('100')) || (here && !here.isFile())) {
           clash.push(file)
@@ -298,7 +340,7 @@ export function git(root) {
           const [now, was] = await Promise.all([commit, `${commit}^`].map((at) => bytesAt(at, file)))
           if (now !== null && !isSame(now, was)) base = now
         }
-        over.set(file, { base, mine: read(file) })
+        over.set(next, { base: brought(base, file, next), mine: brought(read(file), file, next), ...(next !== file && { was: file }) })
       }
       // One and the same thing may be asked for with several answers.
       const [found, tried] = [new Map(), []]
@@ -308,7 +350,7 @@ export function git(root) {
         if (!known) tried.push((known = { of: three, text: await merge(...three) }))
         return known.text
       }
-      return { clash, files, dependencies: files.some((f) => DEPENDENCIES.test(f)), branch, upstream, ahead, head, tip, tree, commits, over, there, join }
+      return { clash, files, dependencies: files.some((f) => DEPENDENCIES.test(f)), branch, upstream, ahead, head, tip, tree, commits, over, moved, there, join }
     },
     /**
      * What an update would make of the folder with these answers. Nothing in it changes yet.
@@ -329,9 +371,10 @@ export function git(root) {
       }
       const inCommits = async (file) => (settled.has(file) ? settled.get(file) : ground.there(file))
       const merged = new Map()
-      for (const [file, versions] of ground.over) {
+      for (const [file, { was, ...versions }] of ground.over) {
         const { content, disputes: found } = await combine(file, { ...versions, theirs: await inCommits(file) }, how)
         merged.set(file, content)
+        if (was) merged.set(was, null)
         // The same place in a commit and in the file over it is one question, about what the person sees now.
         for (const d of found) {
           const same = disputes.findIndex((o) => o.file === file && o.key === d.key)
@@ -346,7 +389,7 @@ export function git(root) {
      * sent and are in the new code already.
      * @returns what `back` needs to know to undo it
      */
-    async carryOut({ tree, settled, branch, upstream, ahead, head, tip, merged }) {
+    async carryOut({ tree, settled, branch, upstream, ahead, head, tip, merged, over }) {
       const both = [...merged.keys()]
       const before = new Map(both.map((f) => [f, read(f)]))
       let next = tip
@@ -355,7 +398,7 @@ export function git(root) {
         const signed = (await call(['config', '--type=bool', '--default=false', 'commit.gpgSign'])) === 'true'
         next = await call(['commit-tree', joined, '-p', head, '-p', tip, ...(signed ? ['-S'] : []), '-m', `Merge remote-tracking branch '${upstream}' into ${branch}`])
       }
-      if (both.length) await backup(both)
+      if (both.length) await backup(both.filter((f) => !over.get(f)?.was))
       try {
         // The work of both sides is in the files from here on: a hook of the project may take long, and Tasweer may be closed meanwhile.
         put(merged)
@@ -377,15 +420,17 @@ export function git(root) {
     },
     /**
      * Who has changed each of these files between two commits, when it was one person. The person who works here has no name.
+     * @param {import('./renames.js').Moved} [moved] files that were called otherwise before
      * @returns {Promise<Map<string, { name: string | null, at: string }>>}
      */
-    async authorsOf(files, from, to) {
-      const [out, me] = await Promise.all([whole(['log', '--no-merges', '--name-only', '--no-renames', '-z', '--format=%x01%aI%x09%ae%x09%an', `${from}..${to}`, '--', ...files], { raw: true }), call(['config', 'user.email']).catch(() => '')])
+    async authorsOf(files, from, to, { names, was } = moves(new Map())) {
+      const all = files.flatMap((file) => (was.has(file) ? [file, was.get(file)] : [file]))
+      const [out, me] = await Promise.all([whole(['log', '--no-merges', '--name-only', '--no-renames', '-z', '--format=%x01%aI%x09%ae%x09%an', `${from}..${to}`, '--', ...all], { raw: true }), call(['config', 'user.email']).catch(() => '')])
       const found = new Map()
       for (const commit of out.split('\x01').slice(1)) {
-        const [head, ...names] = commit.split('\0')
+        const [head, ...touched] = commit.split('\0')
         const [at, email, name] = head.split('\t')
-        for (const file of names.map((n) => n.replace(/^\n/, '')).filter(Boolean)) found.set(file, [...(found.get(file) ?? []), { at, email, name }])
+        for (const file of new Set(touched.map((n) => n.replace(/^\n/, '')).filter(Boolean).map((n) => names.get(n) ?? n))) found.set(file, [...(found.get(file) ?? []), { at, email, name }])
       }
       return new Map([...found].filter(([, all]) => all.every(({ email }) => email === all[0].email)).map(([file, [{ at, email, name }]]) => [file, { name: email === me ? null : name, at }]))
     },

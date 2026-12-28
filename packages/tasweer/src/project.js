@@ -20,6 +20,7 @@ import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plai
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
+import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { isPicture, names } from './sources.js'
@@ -40,7 +41,6 @@ function* walk(dir) {
   }
 }
 
-const fileOf = (id) => id.split('#')[0].replace(/:[^:]+:\d+$/, '')
 const addressOf = (place) => place.into ?? place.before ?? place.after
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** Undo steps kept with a session. */
@@ -431,11 +431,22 @@ export class Project {
   }
 
   readOrNull(rel) {
+    return this.parseOrNull(rel, this.disk(rel))
+  }
+
+  parseOrNull(rel, code) {
     try {
-      return this.read(rel)
+      return this.parse(rel, code)
     } catch {
       return null
     }
+  }
+
+  /** What a file has on the disk, by the name that it is going to have. Null when there is none. */
+  diskFor(file, moved) {
+    const now = moved?.was.get(file) ?? file
+    if (!this.exists(now)) return null
+    return moved ? codeAt(this.disk(now), now, file, moved) : this.disk(now)
   }
 
   /** Where the thing behind an import is made. Null when it is not in the project. */
@@ -490,6 +501,40 @@ export class Project {
     return { edits: this.edits, sources: this.sources, past: this.past, future: this.future }
   }
 
+  /** Files that the edits change and that are not there: somebody has taken them away, or has called them otherwise. */
+  lost() {
+    const born = this.created()
+    return [...new Set(this.edits.filter((e) => e.type !== 'asset').map((e) => e.file))].filter((file) => !born.includes(file) && !isCalledSo(this.root, file))
+  }
+
+  /**
+   * What the edits need to know to go along with files that are called otherwise. Null when none of it is about them.
+   * @param {Map<string, string>} names files by their old names
+   * @returns {Promise<import('./renames.js').Moved | null>}
+   */
+  async moved(names) {
+    // An edit of a component needs one, and a file that the edits make themselves is another one.
+    const known = new Map([...names].filter(([old, file]) => this.isModule(old) === this.isModule(file) && !this.edits.some((e) => e.file === file && e.created)))
+    if (!known.size) return null
+    const all = [this, ...this.past, ...this.future].flatMap(({ edits }) => edits)
+    const takes = (e) => [e, ...(e.needs ?? [])].flatMap(({ importPath, resolved = [] }) => [importPath, ...resolved]).filter(Boolean)
+    return moves(known, await this.aliases(known, all.map((e) => [e.file, [...takes(e), ...takenBy(e.patch ?? ''), ...takenBy(this.sources[e.rev] ?? '')]])))
+  }
+
+  /**
+   * Addresses that begin with a name for a folder, `@/ui/card`, and lead to files that are called otherwise, by what they are going to be.
+   * @param {Map<string, string>} names files by their old names
+   * @param {[string, string[]][]} takes files of the code and what they take from others
+   */
+  async aliases(names, takes) {
+    const found = new Map()
+    for (const [file, sources] of takes) for (const source of sources) {
+      const next = !source.startsWith('.') && !found.has(source) && otherwise(source, names)
+      if (next && ((await this.resolveFile(source, file)) === next.old || (await this.resolveFile(next.source, file)) === next.file)) found.set(source, next.source)
+    }
+    return found
+  }
+
   /** The same project with the drafts of a session that is not open. */
   as({ edits, sources, past, future }) {
     return Object.assign(Object.create(Project.prototype), this, { edits, sources: { ...sources }, past, future, showOriginal: false, trial: new Map() })
@@ -515,31 +560,33 @@ export class Project {
   /**
    * What becomes of the edits when files get other contents, null for one that goes away. Nothing changes yet.
    * @param {Map<string, string | Buffer | null>} files pictures as they are, and the others as texts
-   * @param {{ pick(key: string): string | undefined, isBack?(edit: object): boolean, nameOf?(file: string): string }} how what the person has said about a dispute,
-   *   which edits come with the new contents and will be dropped, and what the file is called in the repository
+   * @param {{ pick(key: string): string | undefined, isBack?(edit: object): boolean, nameOf?(file: string): string, moved?: import('./renames.js').Moved | null }} how what the person has said about a dispute,
+   *   which edits come with the new contents and will be dropped, what the file is called in the repository, and which files have other names there: `files` go by these
    * @returns {{ disputes: object[], edits: object[], sources: Record<string, string>, texts: Map<string, string | Buffer | null>, refused: Set<object> }}
    *   `texts` are the files with the edits, and `refused` the edits that the person has let go
    */
-  forecast(files, { pick, isBack = () => false, nameOf = (file) => file }) {
+  forecast(files, { pick, isBack = () => false, nameOf = (file) => file, moved = null }) {
     const disputes = []
-    const sources = {}
     const texts = new Map()
     const refused = new Set()
-    let { edits } = this
+    const state = moved ? editsAt(this.state(), moved, hash) : this
+    const sources = moved ? { ...state.sources } : {}
+    const first = new Map(state.edits.map((e, i) => [e, this.edits[i]]))
+    let { edits } = state
     for (const [file, there] of files) {
       const isModule = this.isModule(file)
       const isAsset = edits.some((e) => e.type === 'asset' && e.file === file)
       // The edits change a drawing by its code.
       const after = Buffer.isBuffer(there) && !isAsset ? there.toString() : there
-      const before = this.exists(file) ? this.disk(file) : null
-      const mod = isModule && before !== null ? this.readOrNull(file) : null
+      const before = this.diskFor(file, moved)
+      const mod = isModule && before !== null ? this.parseOrNull(file, before) : null
       const all = edits.filter((e) => e.file === file && (!isModule || e.rev === (mod?.rev ?? hash(''))))
       const [own, under] = [all.filter((e) => !isBack(e)), all.filter(isBack)]
       if (!own.length || after === before) continue
       const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : this.taken(file, { own, under, before, after }, pick, nameOf(file))
       disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
       texts.set(file, done.text)
-      for (const e of done.refused) refused.add(e)
+      for (const e of done.refused) refused.add(first.get(e))
       const rev = isModule && after !== null ? hash(after) : ''
       if (rev) sources[rev] = after
       // What the code has already is not an edit any more.
@@ -1874,11 +1921,6 @@ const lineOnDisk = (el) => Number(el.id.match(/:(\d+):\d+$/)?.[1] ?? el.line)
 
 const importsOf = (ast) =>
   ast.program.body.filter((n) => n.type === 'ImportDeclaration').flatMap((n) => n.specifiers.map((s) => ({ local: s.local.name, imported: s.imported?.name ?? (s.type === 'ImportDefaultSpecifier' ? 'default' : '*'), source: n.source.value })))
-
-function relativeImport(from, to) {
-  const rel = posix(path.relative(path.dirname(from), to)).replace(/\.[jt]sx$/, '')
-  return rel.startsWith('.') ? rel : `./${rel}`
-}
 
 /** Thousands of elements share a few hundred sets of classes, and they are looked through after each edit. */
 const seen = new Map()

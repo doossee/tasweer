@@ -150,6 +150,35 @@ test('отправленное без правок не считается пр�
   assert.deepEqual([await repo.holds('refs/remotes/origin/develop', sent), await repo.holds('HEAD', sent)], [false, true])
 })
 
+test('принятое узнают, даже если рядом с ним поменяли что-то ещё', async () => {
+  const { mine, colleague, push, repo } = pair()
+  push({ 'app/Page.tsx': CODE })
+  mine.git('pull', '-q')
+  const base = mine.git('rev-parse', 'HEAD')
+  mine.put('app/Page.tsx', CODE.replace('Платежи', 'Выплаты'))
+  mine.git('commit', '-qam', 'mine')
+  const sent = { base, commit: mine.git('rev-parse', 'HEAD'), tip: mine.git('rev-parse', 'HEAD') }
+  mine.git('reset', '-q', '--hard', base)
+  const holds = async (code, more = {}) => {
+    push({ 'app/Page.tsx': code, ...more })
+    await repo.fetch()
+    return repo.holds('origin/develop', sent)
+  }
+  assert.equal(await holds(CODE.replace('"Заказы"', '"Покупки"')), false)
+  const taken = CODE.replace('Платежи', 'Выплаты').replace('"Заказы"', '"Покупки"')
+  assert.equal(await holds(taken), true)
+  assert.equal(await holds(taken.replace('text-xl', 'text-2xl')), true)
+  // Somebody has taken it back, or has said it in another way.
+  assert.equal(await holds(taken.replace('Выплаты', 'Платежи')), false)
+  assert.equal(await holds(taken.replace('Выплаты', 'Приходы')), false)
+  colleague.git('mv', 'app/Page.tsx', 'app/Home.tsx')
+  colleague.put('app/Home.tsx', taken)
+  colleague.git('commit', '-qam', 'name')
+  colleague.git('push', '-q')
+  await repo.fetch()
+  assert.equal(await repo.holds('origin/develop', sent), true)
+})
+
 test('ветку можно сменить, незаконченное едет с собой, а спорное останавливает', async () => {
   const { colleague, mine, push, repo } = pair()
   colleague.git('checkout', '-qb', 'feature/login')
@@ -308,6 +337,89 @@ test('файл, который коллеги назвали иначе, пол�
   await repo.carryOut(await repo.plan(ground, { pick: () => 'mine' }))
   assert.equal(mine.get('app/pages/Home.tsx'), CODE.replace('Платежи', 'Выплаты').replace('"Заказы"', '"Покупки"'))
   assert.deepEqual([fs.existsSync(path.join(mine.root, 'app/Page.tsx')), mine.git('status', '--porcelain')], [false, ''])
+})
+
+test('изменённое и ещё не сохранённое в git едет за файлом, который коллеги назвали иначе', async () => {
+  const { mine, push, repo } = pair()
+  const card = (tone) => `import { cn } from '../lib/cn'\n\nexport const Card = () => <i className={cn('${tone}')} />\n`
+  push({ 'app/pages/Page.tsx': CODE, 'app/pages/Card.tsx': card('calm'), 'app/menu.tsx': 'export const Menu = () => <nav />\n' })
+  await repo.fetch()
+  await repo.update()
+  const files = ['app/pages/Page.tsx', 'app/pages/Card.tsx', 'app/menu.tsx', 'app/New.tsx']
+  const mark = (code, menu) => code.replace('Платежи', 'Выплаты').replace(/import .*/, `$&\nimport { Menu } from '${menu}'`).replace('/>\n', '/>\n    <Menu />\n')
+  mine.put('app/pages/Page.tsx', mark(CODE, '../menu'))
+  mine.put('app/pages/Card.tsx', card('loud'))
+  // Nobody else knows of this one, and it takes something from the others too.
+  mine.put('app/New.tsx', "import { Card } from './pages/Card'\n\nexport const New = () => <Card />\n")
+  const before = [mine.git('status', '--porcelain'), ...files.map(mine.get)]
+  push({
+    'app/pages/Page.tsx': null, 'app/Home.tsx': CODE.replace('./Card', './ui/Card').replace('text-xl', 'text-2xl'),
+    'app/pages/Card.tsx': null, 'app/ui/Card.tsx': card('calm'),
+    'app/menu.tsx': null, 'app/menu/index.tsx': 'export const Menu = () => <nav />\n',
+  })
+  await repo.fetch()
+  const ground = await repo.ground()
+  const plan = await repo.plan(ground)
+  assert.deepEqual([plan.clash, plan.disputes, ground.dependencies], [[], [], false])
+  const point = await repo.carryOut(plan)
+  const lines = (code) => code.split('\n').sort()
+  assert.deepEqual([lines(mine.get('app/Home.tsx')), mine.get('app/ui/Card.tsx')], [lines(mark(CODE.replace('./Card', './ui/Card').replace('text-xl', 'text-2xl'), './menu')), card('loud')])
+  assert.match(mine.get('app/New.tsx'), /'\.\/ui\/Card'/)
+  assert.deepEqual(['app/pages/Page.tsx', 'app/pages/Card.tsx', 'app/menu.tsx'].map((file) => fs.existsSync(path.join(mine.root, file))), [false, false, false])
+  assert.equal(mine.git('status', '--porcelain'), 'M app/Home.tsx\n M app/ui/Card.tsx\n?? app/New.tsx')
+  await repo.back(point)
+  assert.deepEqual([mine.git('status', '--porcelain'), ...files.map(mine.get)], before)
+  assert.equal(fs.existsSync(path.join(mine.root, 'app/Home.tsx')), false)
+})
+
+test('имя файла, в котором поменялась только большая буква', async () => {
+  const { mine, push, repo, colleague } = pair()
+  push({ 'app/page.tsx': CODE, 'app/card.tsx': 'export const Card = () => <i />\n' })
+  await repo.fetch()
+  await repo.update()
+  mine.put('app/page.tsx', CODE.replace('Платежи', 'Выплаты'))
+  // For a Mac both names are one file, so git has to be told.
+  for (const name of ['page', 'card']) colleague.git('mv', `app/${name}.tsx`, `app/${name[0].toUpperCase()}${name.slice(1)}.tsx`)
+  push({ 'app/Page.tsx': CODE.replace('text-xl', 'text-2xl') })
+  await repo.fetch()
+  const names = () => fs.readdirSync(path.join(mine.root, 'app')).filter((name) => /^(page|card)/i.test(name)).sort()
+  const ground = await repo.ground()
+  const plan = await repo.plan(ground)
+  assert.deepEqual([plan.clash, plan.disputes], [[], []])
+  const point = await repo.carryOut(plan)
+  assert.deepEqual([names(), mine.get('app/Page.tsx')], [['Card.tsx', 'Page.tsx'], CODE.replace('Платежи', 'Выплаты').replace('text-xl', 'text-2xl')])
+  assert.equal(mine.git('status', '--porcelain'), 'M app/Page.tsx')
+  await repo.back(point)
+  assert.deepEqual([names(), mine.get('app/page.tsx'), mine.git('status', '--porcelain')], [['card.tsx', 'page.tsx'], CODE.replace('Платежи', 'Выплаты'), 'M app/page.tsx'])
+})
+
+test('новый файл остаётся в своей папке, даже если коллеги её переименовали', async () => {
+  const { mine, push, repo } = pair()
+  push({ 'app/parts/One.tsx': CODE, 'app/parts/Two.tsx': text() })
+  await repo.fetch()
+  await repo.update()
+  mine.put('app/parts/hero.png', PICTURE(1))
+  mine.put('app/b.tsx', text({ 3: "import hero from './parts/hero.png'\n" }))
+  mine.git('add', '-A')
+  mine.git('commit', '-qm', 'mine')
+  push({ 'app/parts/One.tsx': null, 'app/parts/Two.tsx': null, 'app/ui/One.tsx': CODE, 'app/ui/Two.tsx': text() })
+  await repo.fetch()
+  assert.deepEqual(await repo.update(), { clash: [], dependencies: false })
+  assert.deepEqual([mine.git('ls-files', 'app/parts', 'app/ui').split('\n'), mine.git('status', '--porcelain')], [['app/parts/hero.png', 'app/ui/One.tsx', 'app/ui/Two.tsx'], ''])
+})
+
+test('под каким именем файл теперь, видно по тому, где папка уже была', async () => {
+  const { mine, push, repo } = pair()
+  push({ 'app/Page.tsx': CODE })
+  mine.git('pull', '-q')
+  mine.git('branch', 'old')
+  push({ 'app/Page.tsx': null, 'app/pages/Page.tsx': CODE.replace('Платежи', 'Приходы') })
+  push({ 'app/pages/Page.tsx': null, 'app/pages/Home.tsx': CODE.replace('Платежи', 'Приходы'), 'app/b.tsx': null })
+  assert.equal(await repo.nameNow('app/Page.tsx'), null)
+  mine.git('pull', '-q')
+  assert.deepEqual([await repo.nameNow('app/Page.tsx'), await repo.nameNow('app/b.tsx'), await repo.nameNow('app/none.tsx')], ['app/pages/Home.tsx', null, null])
+  mine.git('switch', '-q', 'old')
+  assert.equal(await repo.nameNow('app/pages/Home.tsx'), 'app/Page.tsx')
 })
 
 test('когда git сам запутался в именах, выбирать не предлагают', async () => {
