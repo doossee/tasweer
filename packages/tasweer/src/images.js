@@ -46,6 +46,12 @@ const decoded = (text) => {
 }
 /** A name in an address. The words of a style would end at a bracket. */
 const coded = (text) => encodeURI(text).replace(/[()]/g, (sign) => (sign === '(' ? '%28' : '%29'))
+/** `images/a.jpg`: the code puts something before it. */
+const isPiece = (address) => /^[\w%~-]/.test(address) && !isFar(address)
+/** A class that puts a picture behind an element. The build finds only those that stand in the code as they are. */
+const isClass = (code) => /-\[[^\]]*\burl\(/.test(code)
+/** What stands between the quotes. */
+const innerOf = ({ code }, { type, start, end }) => (/^(String|Template)Literal$/.test(type) ? code.slice(start + 1, end - 1) : '')
 /** An SVG as it is inside of an address: Vite puts small ones there, with other quotes and without blanks. */
 const drawn = (text) => decoded(text).replace(/[\s"']+/g, '')
 const drawnIn = (address) => {
@@ -149,7 +155,7 @@ export class Images {
       if (found) found.mod = whole.mod
     }
     if (!found?.value || depth > 6) return { mod, place }
-    return this.origin(found.mod, { near: false, name: node.name ?? null, about: null, short: false, ...found, node: found.value }, depth + 1)
+    return this.origin(found.mod, { near: false, name: node.name ?? null, about: null, short: false, given: place.given, ...found, node: found.value }, depth + 1)
   }
 
   /** What a string of the code comes to. */
@@ -497,6 +503,13 @@ export class Images {
     return { component: this.localOf(file, mod, like), imported: 'default', importPath: await this.sourceOf(file, mod.file, like) }
   }
 
+  /** Nothing but an address will do in classes, in data that cannot import anything, and where the code makes something of the address first. */
+  takesAddress({ mod, node, near, name, given }) {
+    if (!mod || near || node.type === 'Identifier') return false
+    const inner = innerOf(mod, node)
+    return name === 'className' || Boolean(given) || /\.json$/.test(mod.file) || isClass(inner) || (!/\burl\(/.test(inner) && isPiece(inner))
+  }
+
   /**
    * Another picture for a place of the code, written the way it is written there.
    * @returns {Promise<{ node: object, code: string, needs: object[] }>} `node` is what gives way: the place itself, or the template around a name that is not needed any more
@@ -511,19 +524,17 @@ export class Images {
     const quote = node.type === 'StringLiteral' ? text[0] : quoteOf(mod.code)
     /** Words of the code, in a template only where something is put into them. */
     const quoted = (words) => ((node.type === 'StringLiteral' ? /\$\{/ : /\$\{|["'\n\\]/).test(words) ? `\`${words}\`` : quote + words + quote)
+    const inner = innerOf(mod, node)
     const isStyle = !isName && /\burl\(/.test(text)
+    const styles = isStyle ? [...inner.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/g)] : []
+    const old = styles.find((m) => was && names(m[2], was)) ?? styles.at(-1)
     /** An address where the old one was. A veil over the picture stays, and so do the other words of a style. */
-    const dressed = (address) => {
-      if (!isStyle) return address
-      const inner = /^(String|Template)Literal$/.test(node.type) ? text.slice(1, -1) : ''
-      const all = [...inner.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/g)]
-      const old = all.find((m) => was && names(m[2], was)) ?? all.at(-1)
-      return old ? `${inner.slice(0, old.index)}url(${address})${inner.slice(old.index + old[0].length)}` : `url(${address})`
-    }
+    const dressed = (address) => (!isStyle ? address : old ? `${inner.slice(0, old.index)}url(${address})${inner.slice(old.index + old[0].length)}` : `url(${address})`)
     if (this.isShared(file)) {
       const address = this.addressOf(file)
-      if (isStyle && attr?.value === node) return { node, code: quote + dressed(address) + quote, needs: [] }
-      const based = this.project.base === '/' ? address : `\${import.meta.env.BASE_URL}${address.slice(1)}`
+      if (isPiece(old?.[2] ?? (isStyle ? '' : inner))) return { node, code: quoted(dressed(address.slice(1))), needs: [] }
+      if (isStyle && (attr?.value === node || isClass(text))) return { node, code: quote + dressed(address) + quote, needs: [] }
+      const based = this.project.base === '/' && !/\bBASE_URL\b/.test(text) ? address : `\${import.meta.env.BASE_URL}${address.slice(1)}`
       const around = isName && [...placesIn(mod.ast)].find((place) => place.node.expressions?.includes(node))?.node
       if (!around) return { node, code: quoted(dressed(based)), needs: [] }
       const at = around.expressions.indexOf(node)
@@ -533,8 +544,8 @@ export class Images {
       const relative = path.posix.relative(dirOf(mod.file), file)
       return { node, code: `${quote}${relative.startsWith('.') ? relative : `./${relative}`}${quote}`, needs: [] }
     }
-    const old = isName && mod.imports.find((i) => i.local === node.name)
-    const need = await this.importFor(file, mod, old && target.file && { ...old, file: target.file })
+    const like = isName && mod.imports.find((i) => i.local === node.name)
+    const need = await this.importFor(file, mod, like && target.file && { ...like, file: target.file })
     return { node, code: isStyle ? quoted(dressed(`\${${need.component}}`)) : need.component, needs: [need] }
   }
 
@@ -567,7 +578,7 @@ export class Images {
     }
     const old = place.target.file
     const inside = old && isOwn(old)
-    const only = place.name === 'className' ? 'address' : null
+    const only = this.takesAddress(place) ? 'address' : null
     const [from, owner] = [place.mod?.file ?? place.file, place.element?.owner ?? null]
     const { file, fresh } = await this.place({ kept, name, file: chosen }, { from, owner, was: old, only, folder: inside && !(only && !this.isShared(old)) ? dirOf(old) : null })
     if (file === old && !fresh) return { files: [], select: null }

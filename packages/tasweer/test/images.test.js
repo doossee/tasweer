@@ -423,6 +423,98 @@ export function Page({ dark, veil }) {
   assert.deepEqual([await count(2, '/src/assets/day.jpg', street), await count(2, '/photos/street%20%281%29.jpg', 'public/images/tea.jpg')], [1, 0])
 })
 
+test('где код складывает адрес сам или не может подключить файл, картинка встаёт адресом', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import day from './assets/day.jpg'
+import { asset } from './asset'
+import menu from './menu.json'
+
+export const cards = [{ image: 'images/cup.jpg' }]
+const box = 'p-4 bg-[url(/images/rice.jpg)]'
+
+export const Page = () => (
+  <main>
+    <img src={day} alt="" />
+    <img src={asset('/images/pot.jpg')} alt="" />
+    <img src={asset('images/tea.jpg')} alt="" />
+    <img src="./images/jam.jpg" alt="" />
+    <img src={\`\${import.meta.env.BASE_URL}images/pie.jpg\`} alt="" />
+    <section className={box} />
+    {cards.map((card) => <a key={card.image}><img src={'/' + card.image} alt="" /></a>)}
+    {menu.map((dish) => <p key={dish.photo}><img src={dish.photo} alt="" /></p>)}
+  </main>
+)
+`,
+    'src/asset.ts': "export const asset = (name: string) => `/${name.replace(/^\\//, '')}`\n",
+    'src/menu.json': '[\n  { "photo": "/images/soup.jpg" },\n  { "photo": "https://example.com/salad.jpg" }\n]\n',
+    'src/assets/day.jpg': jpg(1), 'public/photos/street.jpg': jpg(2),
+    ...Object.fromEntries(['pot', 'tea', 'jam', 'pie', 'cup', 'soup', 'rice'].map((name, i) => [`public/images/${name}.jpg`, jpg(i + 3)])),
+  })
+  const put = (src, ids, file) => site.replace(src, ids, file, site.read(file), { file })
+  const [day, street] = ['src/assets/day.jpg', 'public/photos/street.jpg']
+  const added = async () => (await site.changes()).code.split('\n').filter((l) => /^\+./.test(l)).map((l) => l.slice(1).trim())
+  for (const [name, n] of [['pot', 1], ['tea', 2], ['jam', 3], ['pie', 4]]) await put(`/images/${name}.jpg`, site.by('img', n), street)
+  await put('/images/cup.jpg', [site.by('img', 5), site.by('a')], street)
+  await put('/images/soup.jpg', [site.by('img', 6), site.by('p')], street)
+  await put('/images/rice.jpg', site.by('section'), street)
+  assert.deepEqual(await added(), [
+    "export const cards = [{ image: 'photos/street.jpg' }]",
+    "const box = 'p-4 bg-[url(/photos/street.jpg)]'",
+    `<img src={asset('/photos/street.jpg')} alt="" />`,
+    `<img src={asset('photos/street.jpg')} alt="" />`,
+    '<img src="/photos/street.jpg" alt="" />',
+    '<img src={`${import.meta.env.BASE_URL}photos/street.jpg`} alt="" />',
+    '{ "photo": "/photos/street.jpg" },',
+  ])
+  // One that only an import would reach gets a copy that has an address.
+  await site.call('clear', {})
+  for (const [name, n] of [['pot', 1], ['tea', 2], ['jam', 3], ['pie', 4]]) await put(`/images/${name}.jpg`, site.by('img', n), day)
+  await put('/images/cup.jpg', [site.by('img', 5), site.by('a')], day)
+  await put('/images/soup.jpg', [site.by('img', 6), site.by('p')], day)
+  await put('/images/rice.jpg', site.by('section'), day)
+  await put('https://example.com/salad.jpg', [site.by('img', 6), site.by('p')], day)
+  assert.deepEqual(await added(), [
+    "export const cards = [{ image: 'images/day.jpg' }]",
+    "const box = 'p-4 bg-[url(/images/day.jpg)]'",
+    `<img src={asset('/images/day.jpg')} alt="" />`,
+    `<img src={asset('images/day.jpg')} alt="" />`,
+    '<img src={day} alt="" />',
+    '<img src={day} alt="" />',
+    '{ "photo": "/images/day.jpg" },',
+    '{ "photo": "/images/day.jpg" }',
+  ])
+  assert.deepEqual((await site.changes()).pictures, ['public/images/day.jpg'])
+})
+
+test('на сайте, который стоит в подпапке, адрес картинки её помнит', async (t) => {
+  const files = {
+    'src/Page.tsx': `const cards = [{ image: 'images/cup.jpg' }]
+
+export const Page = () => (
+  <main>
+    <img src={import.meta.env.BASE_URL + 'images/tea.jpg'} alt="" />
+    <img src="https://example.com/juice.jpg" alt="" />
+    <section className="bg-[url(/images/tea.jpg)]" />
+    {cards.map((card) => <a key={card.image}><img src={import.meta.env.BASE_URL + card.image} alt="" /></a>)}
+  </main>
+)
+`,
+    'public/images/tea.jpg': jpg(1), 'public/images/cup.jpg': jpg(2), 'public/photos/street.jpg': jpg(3),
+  }
+  const site = await gallery(t, files, { plugins: [{ name: 'shop', config: () => ({ base: '/shop/' }) }] })
+  const put = (src, ids) => site.replace(src, ids, 'street.jpg', jpg(3), { file: 'public/photos/street.jpg' })
+  await put('/shop/images/tea.jpg', site.by('img'))
+  await put('https://example.com/juice.jpg', site.by('img', 1))
+  await put('/shop/images/tea.jpg', site.by('section'))
+  await put('/shop/images/cup.jpg', [site.by('img', 2), site.by('a')])
+  assert.deepEqual((await site.changes()).code.split('\n').filter((l) => /^\+./.test(l)).map((l) => l.slice(1).trim()), [
+    "const cards = [{ image: 'photos/street.jpg' }]",
+    '<img src={`${import.meta.env.BASE_URL}photos/street.jpg`} alt="" />',
+    '<img src={`${import.meta.env.BASE_URL}photos/street.jpg`} alt="" />',
+    '<section className="bg-[url(/photos/street.jpg)]" />',
+  ])
+})
+
 test('из картинок проекта первыми идут самые вероятные', async (t) => {
   const site = await gallery(t, {
     'src/Page.tsx': `import hero from './assets/hero.jpg'\n\nexport const Page = () => (\n  <main>\n    <img src={hero} alt="" />\n    <img src="/icons/star.svg" alt="" />\n  </main>\n)\n`,

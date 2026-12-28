@@ -9,7 +9,7 @@ import { ownUrl, type OwnPicture } from "@/lib/api"
 import { menuRoom } from "@/lib/desktop"
 import { learn, type Size } from "@/lib/framing"
 import { OUT, stepFrom } from "@/lib/grid"
-import { lookWith, onScreens, seenOf, type Choice } from "@/lib/photos"
+import { isSeen, lookWith, onScreens, seenOf, type Choice } from "@/lib/photos"
 import { preview } from "@/lib/preview"
 import { fits } from "@/lib/search"
 import type { Tree } from "@/lib/tree"
@@ -21,11 +21,12 @@ const COLUMNS = 3
 const LONG = 12
 /** Nobody looks through more than this, and the window would become slow. */
 const MOST = 240
-/** A photo fills its place in the list. One of another shape, such as a logo, is shown whole, and so is a small one. */
+/** A photo fills its place in the list. What may be a logo by its shape is shown whole, and so is a small picture. */
 const FILLS = { shape: 2.2, side: 160 }
 
 const nameOf = ({ file }: OwnPicture) => file.split("/").at(-1)!
 const isDrawing = ({ file }: OwnPicture) => /\.svg$/i.test(file)
+const isPhoto = ({ file }: OwnPicture) => /\.jpe?g$/i.test(file)
 
 /** So much the panel takes with the room around it. */
 const SPACE = { width: 336, height: 440 }
@@ -66,7 +67,11 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
   const other = useRef<HTMLButtonElement>(null)
   const isLong = own.length > LONG
   // The page changes under the panel while pictures are tried on it, and the panel stays where it is.
-  const { side, at } = useMemo(() => (over ? besides(over.dom) : { side: undefined, at: plus.current?.getBoundingClientRect() ?? new DOMRect(innerWidth / 2, innerHeight / 2) }), [])
+  const { side, at } = useMemo(() => {
+    // The page may have been loaded anew while the server was asked, and then the picture is not there any more.
+    if (over && isSeen(over.dom)) return besides(over.dom)
+    return { side: undefined, at: (!over && plus.current?.getBoundingClientRect()) || new DOMRect(innerWidth / 2, innerHeight / 2) }
+  }, [])
   const anchor = useRef({ getBoundingClientRect: () => at })
   const doms = useMemo(() => (over ? onScreens(over, trees) : []), [])
 
@@ -159,9 +164,10 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
                 decoding="async"
                 draggable={false}
                 className="max-h-full max-w-full data-fills:size-full data-fills:object-cover"
+                data-fills={isPhoto(one) ? "" : undefined}
                 onLoad={({ currentTarget: image }) => {
                   const { naturalWidth: w, naturalHeight: h } = image
-                  image.toggleAttribute("data-fills", !isDrawing(one) && Math.min(w, h) > FILLS.side && Math.max(w / h, h / w) < FILLS.shape)
+                  if (!isPhoto(one)) image.toggleAttribute("data-fills", !isDrawing(one) && Math.min(w, h) > FILLS.side && Math.max(w / h, h / w) < FILLS.shape)
                 }}
               />
             </button>
