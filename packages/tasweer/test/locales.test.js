@@ -20,8 +20,8 @@ const write = (all, files, { at }, locale, value) => {
 }
 
 const files = {
-  'src/i18n/base/ru/home.ts': 'export const home = { title: "Панель", cards: { paid: "Платежи", before: "вчера {{count}}" }, empty: "Пусто" };\n',
-  'src/i18n/base/en/home.ts': 'export const home = { title: "Panel", cards: { paid: "Payments", before: "yesterday {{count}}" }, empty: "" };\n',
+  'src/i18n/base/ru/home.ts': 'export const home = { title: "Панель", cards: { paid: "Платежи", total: "всего {{count}}" }, empty: "Пусто" };\n',
+  'src/i18n/base/en/home.ts': 'export const home = { title: "Panel", cards: { paid: "Payments", total: "{{count}} in all" }, empty: "" };\n',
   'src/i18n/base/ru/menu.ts': 'export const menu = { cards: { paid: "Платежи" }, exit: "Выход", rows_one: "{{count}} строка", rows_many: "{{count}} строк" };\n',
   'src/i18n/base/en/menu.ts': 'export const menu = { cards: { paid: "Payments" }, exit: "Exit", rows_one: "{{count}} row", rows_many: "{{count}} rows" };\n',
   'src/i18n/later/home.ts': `import { resources } from "../base";
@@ -153,7 +153,7 @@ test('words on the page tell what a key alone does not', () => {
   assert.deepEqual(keys(['cards.paid'], ['Платежи']), ['home.cards.paid', 'menu.cards.paid'])
   assert.deepEqual(keys(['home.*'], ['Пусто']), ['home.empty'])
   assert.deepEqual(keys(['menu.rows'], ['5 строк']), ['menu.rows_many'])
-  assert.deepEqual(keys(['home.cards.before'], ['вчера 287']), ['home.cards.before'])
+  assert.deepEqual(keys(['home.cards.total'], ['всего 287']), ['home.cards.total'])
   assert.deepEqual(keys(['other.*'], ['Что-то ещё']), [])
   assert.equal(languageOf(all, ['Payments', 'Home', 'Платежи']), 'en')
 })
