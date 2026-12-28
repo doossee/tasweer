@@ -368,8 +368,12 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
 export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
-/** A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself. One that is `named` has only its name in the list: what it is the code says somewhere else. */
-export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; things: { name: string; was: string; line: number; named?: true }[] }
+/**
+ * A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself.
+ * One that is `named` has only its name in the list: what it is the code says somewhere else. `words` is the edit that calls it something else.
+ */
+export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; things: ListThing[] }
+type ListThing = { name: string; was: string; line: number; named?: true; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
 /** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[] }) => call<{ lists: ThingList[] }>('lists', query)
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */

@@ -70,10 +70,26 @@ export function stringsIn(file, code) {
 /** The longest word is the rarest. Most files do not have it at all, and parsing them all would take a second. */
 export const rarest = (text) => text.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0]
 
-/** Every string of the code that can put exactly these words on the page, in order. The markup has its own way of changing them. */
+/** The markup has its own way of changing its words. */
+const isOwn = (s) => !s.markup && !s.aside
+
+/** Every string of the code that can put exactly these words on the page, in order. */
 export function findLiterals(file, code, text) {
   const word = rarest(text)
-  return word && code.includes(word) ? stringsIn(file, code).filter((s) => !s.markup && !s.aside && plainText(s.value) === text) : []
+  return word && code.includes(word) ? stringsIn(file, code).filter((s) => isOwn(s) && plainText(s.value) === text) : []
+}
+
+/** The same the other way round, by the place in the code: the words, and which of the strings with them this one is. */
+export function literalsBy(file, code) {
+  const count = new Map()
+  return new Map(
+    stringsIn(file, code).filter(isOwn).map(({ start, value }) => {
+      const was = plainText(value)
+      const index = count.get(was) ?? 0
+      count.set(was, index + 1)
+      return [start, { index, was }]
+    }),
+  )
 }
 
 /** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */

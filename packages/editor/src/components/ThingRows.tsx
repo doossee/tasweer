@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react"
-import { Copy, Trash2 } from "lucide-react"
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
+import { Copy, Pencil, Trash2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { carry, pullOf } from "@/lib/drag"
@@ -11,13 +12,21 @@ import { cn } from "@/lib/utils"
 /** Pixels before a press becomes dragging. */
 const PULL = 5
 
-/** All things of a list, in the order of the code. One that is not on the page now can be moved all the same. */
+/** All things of a list, in the order of the code. One that is not on the page now can be changed all the same. */
 export function ThingRows({ things, doing, className }: { things: Things; doing: ThingDoing; className?: string }) {
-  const { list, index } = things
+  const { list, index, closed } = things
   const rows = useRef<HTMLUListElement>(null)
   const drag = useRef<{ from: number; x: number; y: number; active: boolean; gap: number | null; free?(): void } | null>(null)
   const [gap, setGap] = useState<number | null>(null)
-  useEffect(() => void rows.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }), [index, list.things.length])
+  /** What one of them is called from now on: while it is being written, and until the page has it. */
+  const [naming, setNaming] = useState<{ index: number; words: string; ready?: boolean } | null>(null)
+  useEffect(() => setNaming((naming) => (naming?.ready ? null : naming)), [list])
+  useEffect(() => {
+    const row = rows.current?.querySelector<HTMLElement>("[aria-selected=true]")
+    row?.scrollIntoView({ block: "nearest" })
+    // The keyboard goes along with the one that has moved.
+    if (row && rows.current!.contains(document.activeElement) && !document.activeElement!.matches("input")) row.focus()
+  }, [index, list.things.length])
 
   const letGo = () => {
     drag.current?.free?.()
@@ -64,31 +73,72 @@ export function ThingRows({ things, doing, className }: { things: Things; doing:
     if (to !== d.from) doing.move(d.from, to)
   }
 
+  const rename = (i: number) => list.things[i].words && setNaming({ index: i, words: list.things[i].name })
+  const save = async () => {
+    if (!naming || naming.ready) return
+    const { index, words } = naming
+    if (!words.trim() || words === list.things[index].name) return setNaming(null)
+    setNaming({ ...naming, ready: true })
+    if (!(await doing.rename(index, words))) setNaming(null)
+  }
+  /** A line that has the keyboard is what its keys are about, and not the block on the page. */
+  const onKeyDown = (e: KeyboardEvent, i: number) => {
+    const to = i + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0)
+    if ((e.target as Element).matches("input")) return
+    if (e.key === "F2") rename(i)
+    else if (e.key === "Delete" || e.key === "Backspace") doing.remove(i)
+    else if (to !== i) list.ordered && list.things[to] && doing.move(i, to)
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
   return (
     <>
       <ul ref={rows} data-things="" className={cn("overflow-y-auto select-none", gap !== null && "cursor-grabbing", className)} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={letGo}>
         {list.things.map((thing, i) => {
-          const unseen = !list.items.includes(i)
-          const button = (label: string, icon: React.ReactNode, run: () => void) => (
+          const unseen = !closed && !list.items.includes(i)
+          const name = naming?.index === i ? naming.words : thing.name
+          if (naming?.index === i && !naming.ready)
+            return (
+              <li key={i} className="flex h-7 items-center">
+                <Input
+                  autoFocus
+                  className="h-7 px-2"
+                  aria-label={`Новое название: ${thing.name}`}
+                  value={name}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setNaming({ index: i, words: e.target.value })}
+                  onBlur={save}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") save()
+                    if (e.key === "Escape") setNaming(null)
+                  }}
+                />
+              </li>
+            )
+          const button = (label: string, icon: ReactNode, run: () => void) => (
             <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`${label}: ${nameOfThing(things, i)}`} title={label} onClick={run}>
               {icon}
             </Button>
           )
           return (
-            <li key={i} className="group relative flex items-center rounded-lg hover:bg-accent has-aria-selected:bg-secondary">
+            <li key={i} className="group relative flex items-center rounded-lg hover:bg-accent has-aria-selected:bg-secondary" onKeyDown={(e) => onKeyDown(e, i)}>
               <RowButton
                 size="layer"
                 className={cn("flex-1 pl-2 hover:bg-transparent aria-selected:bg-transparent", unseen && "opacity-60")}
                 aria-selected={i === index}
-                title={unseen ? "Сейчас этого нет на странице" : thing.name}
-                onClick={() => unseen || doing.pick(i)}
+                title={unseen ? "Сейчас этого нет на странице" : name}
+                onClick={() => doing.pick(i)}
+                onDoubleClick={() => rename(i)}
                 onPointerDown={(e) => {
                   if (e.button === 0 && list.ordered) drag.current = { from: i, x: e.clientX, y: e.clientY, active: false, gap: null }
                 }}
               >
-                <span className="truncate">{thing.name}</span>
+                <span className="truncate">{name}</span>
               </RowButton>
               <span className="flex w-0 shrink-0 overflow-hidden group-focus-within:w-auto group-hover:w-auto group-hover:pr-1 group-focus-within:pr-1">
+                {thing.words && button("Переименовать", <Pencil />, () => rename(i))}
                 {button("Сделать копию", <Copy />, () => doing.copy(i))}
                 {button("Удалить", <Trash2 />, () => doing.remove(i))}
               </span>

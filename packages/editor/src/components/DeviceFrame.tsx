@@ -20,7 +20,7 @@ import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { chainOf, findDrops, homeOf, isOpen, line, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { gapAt, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
+import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -420,7 +420,8 @@ export function DeviceFrame(props: Props) {
   }
 
   /** The part of the selected element that is meant. */
-  const part = props.thing?.inner && props.thing.items[0].ownerDocument === doc() ? rectOfThing(props.thing.items[props.thing.at]) : null
+  const seen = props.thing?.inner ? itemOf(props.thing) : null
+  const part = seen?.ownerDocument === doc() ? rectOfThing(seen!) : null
 
   const aimedAt = (hit: TreeNode | null) => meant(model, tree!, hit, entered, chosen[0])
   /** What a press there would select. */
@@ -504,7 +505,8 @@ export function DeviceFrame(props: Props) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5 || props.isAsking()) return
       // A column is taken by its head, and by its cells only when it is selected already: they are what the whole table is taken by.
       const { thing } = props
-      d.thing = thing?.list.ordered && !d.kept && (d.again || (d.on && thing.items[thing.at].contains(d.on))) ? thing : null
+      const item = itemOf(thing)
+      d.thing = item && thing!.list.ordered && !d.kept && (d.again || item.contains(d.on)) ? thing : null
       const whole = wholeOf(model, tree!, d.node!.id, homeOf(model, d.node!.id, entered))
       const why = !d.thing && whyFixed([model.elements[whole]])
       if (why) {

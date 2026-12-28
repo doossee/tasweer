@@ -18,7 +18,7 @@ const bare = (node) => (/^TS(As|Satisfies|NonNull)Expression$/.test(node?.type) 
 const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null)
 
 /**
- * What a thing of a list may be called on the page: `said` are its words, or the keys of them, and `ids` what the code tells it by.
+ * What a thing of a list may be called on the page: `said` are its words, or the keys of them, with their place in the file, and `ids` what the code tells it by.
  * `depth` is how many lists stand between the thing and the words: those of the lines of a menu are not the name of its section.
  * @param {Map<string, object>} values what the names of the file stand for
  */
@@ -27,7 +27,7 @@ function meantBy(thing, values) {
   const visit = (node, depth, isName) => {
     if (!node || /^TS(?!As|Satisfies|NonNull)/.test(node.type)) return
     const text = stringOf(node) ?? (node.type === 'JSXText' ? renderedText(node.value).trim() : null)
-    if (text !== null) return void (text && said.push({ text, depth }))
+    if (text !== null) return void (text && said.push({ text, depth, start: node.start }))
     if (node.type === 'TemplateLiteral') return
     if (isFunction(node)) return isName ? visit(node.body, depth) : undefined
     if (node.type === 'ArrayExpression') return node.elements.forEach((e) => visit(e, depth + 1))
@@ -89,7 +89,7 @@ const read = new Map() // Files by path and content.
  * Every list of a file. `path` is the way to it by the names around it, so it outlives changes of the code beside it.
  * `named` holds what stands under a name in the constants of the file, `{ '/orders': { label: 'Заказы' } }`: a list may have only those names.
  * `keys` are the keys that the code puts a name into, `status.*` for t(`status.${name}`), and `sources` the files that it takes things from.
- * @returns {{ lists: { path: string, node: object, things: { node: object, said: { text: string, depth: number }[], ids: string[] }[] }[], named: Map<string, { text: string, depth: number }[]>, keys: string[], sources: string[] }}
+ * @returns {{ lists: { path: string, node: object, things: { node: object, said: { text: string, depth: number, start: number }[], ids: string[] }[] }[], named: Map<string, { text: string, depth: number, start: number }[]>, keys: string[], sources: string[] }}
  */
 export function listsIn(file, code, ast) {
   const known = read.get(file)

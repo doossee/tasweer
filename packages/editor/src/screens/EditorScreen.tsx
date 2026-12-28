@@ -714,6 +714,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (row.length > 1) selectAll([target.id, ...row.map((el) => el.id).filter((id) => id !== target.id)])
   }
 
+  /** What a press has selected is known a moment after it: a key that comes earlier waits for that. */
+  const early = useRef<{ key: KeyboardEvent | CommandId; of: string | null; until: number } | null>(null)
+  const waits = (key: KeyboardEvent | CommandId) => {
+    if (isAsking()) early.current = { key, of: current, until: Date.now() + PATIENCE }
+    return isAsking()
+  }
+  useEffect(() => {
+    if (!early.current || isAsking()) return
+    const { key, of, until } = early.current
+    early.current = null
+    if (of === current && Date.now() < until) typeof key === "string" ? run(key) : onWalk(key)
+  })
+
   /** Keys that walk over the page and change the order of its blocks. Returns whether the key was one of them. */
   const onWalk = (e: KeyboardEvent) => {
     // A focused button or list has its own use for these keys.
@@ -722,7 +735,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (thing?.inner && way && way !== "in") {
       const { back, on } = stepsOf(thing)
       const next = way === "previous" ? back : on
-      if (way === "out") setTouched(null)
+      if (way === "out") onThing.leave()
       else if (next !== null) onThing.pick(next)
       return true
     }
@@ -733,6 +746,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
     const back = e.code === "ArrowUp" || e.code === "ArrowLeft"
     if (!back && e.code !== "ArrowDown" && e.code !== "ArrowRight") return false
+    if (waits(e)) return true
     if (thing?.own) {
       const steps = stepsOf(thing)
       const to = back ? steps.back : steps.on
@@ -810,8 +824,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         setPanels(true)
         return setInserting(true)
       case "duplicate":
+        if (waits(id)) return
         return thing?.own ? onThing.copy(thing.index) : target ? doing.duplicate() : false
       case "remove":
+        if (waits(id)) return
         return thing?.own ? onThing.remove(thing.index) : target ? doing.remove() : false
       case "copy-look":
         return target ? doing.copyLook() : false
@@ -909,7 +925,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
       if (press !== "Escape") return
       if (model.showOriginal) compare(false)
-      else if (thing?.inner) setTouched(null)
+      else if (thing?.inner) onThing.leave()
       else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
       else if (entered) goBack()
       else setOpened(null)
@@ -1163,7 +1179,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       clip={Boolean(clip)}
       look={Boolean(look)}
       actions={actions}
-      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: () => askClaude(), whole: () => setTouched(null), reload }}
+      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: () => askClaude(), whole: onThing.leave, reload }}
       onSelect={pick}
       onSelectAll={selectAll}
     />
@@ -1433,7 +1449,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={() => setTouched(null)} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? swapPicture : undefined} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? swapPicture : undefined} onFull={() => toggleTab("props")} />
                       ))
                     }
                     menu={menu}

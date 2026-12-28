@@ -29,7 +29,7 @@ export function ThingBar({ thing, name, doing }: { thing: Thing; name: string; d
             </Button>
           </PopoverTrigger>
         </Tooltip>
-        <PopoverContent side="top" className="w-60 p-1">
+        <PopoverContent side="top" className="w-60 p-1" onEscapeKeyDown={(e) => (e.target as Element).matches("input") && e.preventDefault()}>
           <ThingRows things={thing} doing={doing} className="max-h-80" />
         </PopoverContent>
       </Popover>

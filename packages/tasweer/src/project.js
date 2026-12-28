@@ -13,7 +13,7 @@ import { bornId, fold, foldText, output, play } from './draft.js'
 import { entryOf, findGate } from './gate.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
-import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
+import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { changeText, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales, sayer } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
@@ -768,14 +768,15 @@ export class Project {
    * Lists of the code behind things that stand side by side on the page: columns of a table, tabs, lines of a menu. They are known by their words.
    * @param {{ groups: { items: string[][], at: number }[], files?: string[], page?: string[] }} asked the things around a place, the closest ones first:
    *   `items` holds the words of each, and `at` tells which one the place is in. One that stands alone may be the chosen one of a closed list
-   * @returns {Promise<{ lists: { group: number, file: string, path: string, index: number, ordered: boolean, items: number[], things: { name: string, was: string }[] }[] }>}
-   *   at most one list for a group. `items` tells which of its things each one on the page is, or -1
+   * @returns {Promise<{ lists: { group: number, file: string, path: string, index: number, ordered: boolean, items: number[], things: { name: string, was: string, line: number, named?: true, words?: object }[] }[] }>}
+   *   at most one list for a group. `items` tells which of its things each one on the page is, or -1, and `words` is the edit that gives a thing another name
    */
   async findLists({ groups = [], files = [], page = [] }) {
     const shown = groups.map(({ items, at }) => ({ items: items.map((words) => words.map(plainText)), at }))
     const words = [...new Set(shown.flatMap(({ items }) => items.flat()))]
     const all = this.phrases()
-    const says = sayer(all, languageOf(all, page.length ? page : words), words)
+    const locale = languageOf(all, page.length ? page : words)
+    const says = sayer(all, locale, words)
     const drafts = new Map(this.drafted().map((d) => [d.file, d.code]))
     const listsOf = (file) => {
       const code = drafts.get(file) ?? this.disk(file)
@@ -793,38 +794,47 @@ export class Project {
       read.push(...fresh)
       const sources = await Promise.all(fresh.flatMap(({ file, sources }) => sources.map((source) => this.resolveFile(source, file))))
       next = [...new Set(sources)].filter((file) => file && /\.[jt]sx?$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
-      if (far || !next.length) best = this.matchLists(shown, read, says)
+      if (far || !next.length) best = this.matchLists(shown, read, says, locale)
     }
     return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
   }
 
   /** The list that fits each group best. `whole` is set when nothing in the group is left without a thing of the list. */
-  matchLists(groups, read, says) {
+  matchLists(groups, read, says, locale) {
     const shown = new Set(groups.flatMap(({ items }) => items.flat()))
     const keys = [...new Set(read.flatMap((r) => r.keys))]
     const named = Map.groupBy(read.flatMap(({ file, named }) => [...named].map(([id, said]) => ({ id, file, said }))), (told) => told.id)
-    /** A dash in place of a number is no name. */
-    const wordsOf = (text) => says(text) ?? (isSaid(text) && /[\p{L}\d]/u.test(text) ? plainText(text) : null)
+    /** What a string of the code says, and what has the words: a phrase, or the string itself. A dash in place of a number is no name. */
+    const nameOf = ({ text, start }, file) => says(text) ?? (isSaid(text) && /[\p{L}\d]/u.test(text) ? { words: plainText(text), file, start } : null)
     /** More than one place may tell of the same name: a page has its title, and a line of the menu its own. */
     const byId = (id, file) => {
-      const told = (named.get(id) ?? []).toSorted((a, b) => (b.file === file) - (a.file === file)).flatMap(({ said }) => said.map(({ text }) => wordsOf(text)))
+      const told = (named.get(id) ?? []).toSorted((a, b) => (b.file === file) - (a.file === file)).flatMap((at) => at.said.map((said) => nameOf(said, at.file)))
       const names = [...told, ...keys.map((key) => says(key.replace('*', id)))].filter(Boolean)
-      return names.find((words) => shown.has(words)) ?? names[0] ?? null
+      return names.find(({ words }) => shown.has(words)) ?? names[0] ?? null
     }
     const namesOf = ({ said, ids }, file) => {
-      const labels = said.flatMap(({ text, depth }) => { const words = wordsOf(text); return words ? [{ words, depth }] : [] })
+      const labels = said.flatMap((one) => { const name = nameOf(one, file); return name ? [{ ...name, depth: one.depth }] : [] })
       const top = Math.min(...labels.map((l) => l.depth))
-      return top === 0 || !ids.length ? labels.filter((l) => l.depth === top).map((l) => l.words) : ids.map((id) => byId(id, file)).filter(Boolean)
+      return top === 0 || !ids.length ? labels.filter((l) => l.depth === top) : ids.map((id) => byId(id, file)).filter(Boolean)
     }
     /** Only its name stands in the list, and what it is the code tells in another place. */
-    const isNamed = ({ said, ids }) => !said.some(({ text, depth }) => !depth && wordsOf(text) && !(ids.includes(text) && says(text)))
+    const isNamed = ({ said, ids }) => !said.some((one) => !one.depth && nameOf(one) && !(ids.includes(one.text) && says(one.text)))
+    const literals = new Map()
+    /** The edit that puts other words in the place of a name. */
+    const wordsOf = ({ words, phrase, file, start }) => {
+      const at = phrase?.layers[locale]?.at(-1)
+      if (phrase) return at && { type: 'locale', space: at.space, path: at.path, locale }
+      if (!literals.has(file)) literals.set(file, literalsBy(file, read.find((r) => r.file === file).code))
+      const own = literals.get(file).get(start)
+      return own && { type: 'literal', file, index: own.index, was: words }
+    }
     const lists = read.flatMap(({ file, far, code, lists }) => lists.map(({ path, things }) => ({ file, far, code, path, things, names: things.map((thing) => namesOf(thing, file)) })))
     const matches = groups.map(({ items, at }, group) =>
       lists.flatMap(({ names, ...list }) => {
-        // The first of its words that is a name is what a thing is called: a table has those of all its columns.
+        // The first of its words that is a name is what a thing is called: a table has those of all its columns. Farther on come its contents.
         const called = items.map((words) => {
-          const word = words.find((text) => names.some((own) => own.some((name) => fits(name, text))))
-          return names.map((own) => word !== undefined && own.some((name) => fits(name, word)))
+          const word = words.slice(0, 4).find((text) => names.some((own) => own.some((name) => fits(name.words, text))))
+          return names.map((own) => word !== undefined && own.some((name) => fits(name.words, word)))
         })
         const { of, ordered } = pairUp(names.length, items.length, (t, i) => called[i][t])
         const found = of.filter((t) => t >= 0).length
@@ -841,13 +851,15 @@ export class Project {
       // The lines of a menu may be the same for two kinds of people, and what stands around them tells whose they are.
       const around = (list) => Math.max(0, ...matches.slice(group + 1).flat().filter((o) => o.file === list.file && list.path.startsWith(`${o.path}/`)).map((o) => o.found / (o.found + o.left + o.spare)))
       const [list] = found.toSorted((a, b) => b.found - a.found || a.left - b.left || around(b) - around(a) || a.spare - b.spare || a.far - b.far)
-      return list && {
-        whole: !list.left && groups[group].items.length > 1,
-        list: {
-          group, file: list.file, path: list.path, index: list.index, ordered: list.ordered, items: list.of,
-          things: list.things.map((thing, i) => ({ name: list.names[i][0] ?? thing.ids[0] ?? '', was: thingOf(list.code, thing.node), line: thing.node.loc.start.line, ...(isNamed(thing) && { named: true }) })),
-        },
-      }
+      if (!list) return
+      const { items } = groups[group]
+      const things = list.things.map((thing, i) => {
+        const own = list.names[i]
+        const name = own.find(({ words }) => items[list.of.indexOf(i)]?.some((text) => fits(words, text))) ?? own[0]
+        const words = name && wordsOf(name)
+        return { name: name?.words ?? thing.ids[0] ?? '', was: thingOf(list.code, thing.node), line: thing.node.loc.start.line, ...(isNamed(thing) && { named: true }), ...(words && { words }) }
+      })
+      return { whole: !list.left && items.length > 1, list: { group, file: list.file, path: list.path, index: list.index, ordered: list.ordered, items: list.of, things } }
     })
   }
 
