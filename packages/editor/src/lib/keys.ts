@@ -73,11 +73,11 @@ export const keysWith = (own: OwnKeys): Keys => Object.fromEntries(COMMANDS.map(
 
 type Pressed = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">
 
-/** The keys of a press as they are kept, or nothing while only ⌘, ⌥ or ⇧ is down. */
+/** The keys of a press as they are kept, or nothing while only ⌘, ⌥ or ⇧ is down. On a Mac ⌃ is not ⌘: it moves the caret in a text. */
 export function pressOf(e: Pressed): string | null {
-  if (!e.code || /^(Meta|Control|Alt|Shift|CapsLock|Fn)/.test(e.code) || (e.metaKey && e.ctrlKey)) return null
+  if (!e.code || /^(Meta|Control|Alt|Shift|CapsLock|Fn)/.test(e.code) || (MAC ? e.ctrlKey : e.metaKey)) return null
   const code = e.code === "Backspace" ? "Delete" : e.code
-  return [(e.metaKey || e.ctrlKey) && "Mod", e.altKey && "Alt", e.shiftKey && "Shift", code].filter(Boolean).join("+")
+  return [(MAC ? e.metaKey : e.ctrlKey) && "Mod", e.altKey && "Alt", e.shiftKey && "Shift", code].filter(Boolean).join("+")
 }
 
 export function commandOf(e: Pressed, keys: Keys) {
