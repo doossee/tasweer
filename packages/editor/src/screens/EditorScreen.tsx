@@ -36,6 +36,7 @@ import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from 
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
 import { around, canHold, chainOf, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
+import { keepPreview, preview } from "@/lib/preview"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { keepState, ORDER, type PageState } from "@/lib/states"
@@ -294,11 +295,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     toggleTab("check")
   }
 
+  /** The selected element on every screen, with all its copies. */
+  const everywhere = () => Object.values(frames).flatMap((f) => f.tree.byId.get(current ?? "") ?? []).flatMap((n) => n.doms)
   const actions: Actions = {
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
+      keepPreview(everywhere())
       const next = await send("edit", { edit })
-      if (!next) return false
+      if (!next) {
+        preview([], null)
+        return false
+      }
       // What appeared becomes selected; after a removal, the box it was in.
       if (next.select) setSelected(next.select)
       else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
@@ -306,6 +313,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key === "/radius" && value && value !== "rounded-none")) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
     },
+    preview: (look) => preview(everywhere(), look),
     open(key, cell = {}) {
       setEntered(key)
       setLook({ ...model.components[key].cva?.defaults, ...cell })
@@ -719,7 +727,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             {staged ? (
               <ComponentInspector model={model} component={staged} look={look} actions={actions} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} shown={shown} files={files} page={words} actions={actions} send={send} />
+              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} dom={chosen?.doms[0]} width={devices.find((d) => d.name === barOn)!.width} shown={shown} files={files} page={words} actions={actions} send={send} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -956,7 +964,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     scale={scale}
                     bar={
                       current && !staged && !model.showOriginal && device.name === barOn && (
-                        <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={chosen ? around(model, chosen, entered).slice(0, 8) : []} onSelect={pick} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={chosen ? around(model, chosen, entered).slice(0, 8) : []} onSelect={pick} onFull={() => toggleTab("props")} />
                       )
                     }
                     onSelect={(id, options) => {

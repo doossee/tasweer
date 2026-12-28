@@ -8,6 +8,7 @@ import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
+import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,12 +17,15 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { openInEditor, type Changes, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import { useKeyName } from "@/lib/keys"
+import { usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
+import type { Look } from "@/lib/preview"
+import { useStyle } from "@/lib/style"
 import { canMove, neighbours } from "@/lib/tree"
 import { isComponent, labelOf, nameOf, places, plural } from "@/lib/words"
 
 /** What a place decides for a component that stands in it. */
-const PLACING = ["display", "w", "maxW", "self", "mt", "mb", "items", "justify"]
+const PLACING = ["display", "m", "w", "maxW", "minW", "h", "stretch", "grow", "shrink", "span", "self", "position", "top", "right", "bottom", "left", "z", "items", "justify"]
 /** What this copy has already been given of its own. It wins over the component, so it can only be changed here. */
 const ownLook = (classes: string) => tokens(classes).flatMap((cls: string) => propertyOf(splitClass(cls).util) ?? [])
 
@@ -29,6 +33,8 @@ export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
   open(key: string, look?: Record<string, string>): void
   resolveColor(token: string): string
+  /** Shows a look on the page while it is being chosen. */
+  preview(look: Look | null): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
 }
@@ -95,6 +101,9 @@ type ElementProps = {
   model: Model
   id: string
   match: Match | null
+  /** Itself on the page, and the width of that screen. */
+  dom: Element | undefined
+  width: number
   /** Its texts as they are on screen, the files with the code around it, and words from all over the page. */
   shown: string[]
   files: string[]
@@ -103,7 +112,7 @@ type ElementProps = {
   send: Send
 }
 
-export function ElementInspector({ model, id, match, shown, files, page, actions, send }: ElementProps) {
+export function ElementInspector({ model, id, match, dom, width, shown, files, page, actions, send }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -126,6 +135,7 @@ export function ElementInspector({ model, id, match, shown, files, page, actions
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
   const deaf = !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
   const slot: Slot | null = el.className ?? (el.hasClassName || deaf ? null : { target: el.id, classes: "" })
+  const style = useStyle(dom, model)
 
   return (
     <>
@@ -199,14 +209,18 @@ export function ElementInspector({ model, id, match, shown, files, page, actions
 
       {!custom && slot && (
         <PanelSection>
-          <PanelTitle>{instance ? "Размещение" : "Вид"}</PanelTitle>
-          <ClassFields
+          <StyleFields
             key={id}
+            title={instance ? "Размещение" : "Вид"}
             slot={slot}
+            theme={model.theme}
             colors={model.colors}
             resolveColor={actions.resolveColor}
-            always={instance ? undefined : ["radius"]}
+            width={width}
+            style={style}
+            usual={instance ? [] : usualOf(el, dom)}
             only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
+            onPreview={actions.preview}
             onChange={(changes: Changes) => stage({ type: "class", target: slot.target, changes })}
           />
         </PanelSection>
@@ -259,7 +273,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   const using = (group: string, value: string) => usages.filter((u) => (u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fields = (slot: Slot) => (
-    <ClassFields key={slot.target} slot={slot} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
+    <ClassFields key={slot.target} slot={slot} theme={model.theme} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
   )
   return (
     <>

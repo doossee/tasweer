@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { changeClasses, classKey, isToken, layoutClasses } from '../src/classes.js'
+import { changeClasses, classKey, isToken, knowSizes, layoutClasses } from '../src/classes.js'
 import { parseModule } from '../src/parse.js'
 import { git } from '../src/git.js'
 import { fold, output, play, preview } from '../src/draft.js'
@@ -189,13 +189,28 @@ test('a link is wrapped, also when it moves', () => {
   assert.match(code, /<div>\n {8}<Button variant="outline" asChild><Link to="\/x">Open<\/Link><\/Button>\n {8}<button/)
 })
 
+test('размер текста со своим именем не путается с цветом', () => {
+  assert.equal(classKey('text-row'), '/color')
+  knowSizes(['row'])
+  assert.deepEqual([classKey('text-row'), classKey('md:text-row/6'), classKey('text-rows')], ['/fontSize', 'md/fontSize', '/color'])
+  knowSizes([])
+})
+
+test('стороны встают на место общего отступа', () => {
+  assert.equal(changeClasses('flex p-4 text-sm', { '/p': null, '/pl': 'pl-2', '/pr': 'pr-4', '/py': 'py-4' }), 'flex pl-2 pr-4 py-4 text-sm')
+  assert.equal(changeClasses('flex pl-2 text-sm pr-4', { '/pl': null, '/pr': null, '/px': 'px-3' }), 'flex px-3 text-sm')
+  assert.equal(changeClasses('flex', { '/p': null, '/px': 'px-3' }), 'flex px-3')
+})
+
 test('class edits touch one property only', () => {
   assert.equal(changeClasses('a rounded-md hover:bg-x', { '/radius': 'rounded-full' }), 'a rounded-full hover:bg-x')
   assert.equal(changeClasses('a p-2', { '/p': null, 'md/bg': 'md:bg-y' }), 'a md:bg-y')
   assert.equal(classKey('[a&]:hover:bg-primary/90'), '[a&]:hover/bg')
   assert.equal(classKey('text-muted-foreground'), '/color')
   assert.equal(classKey('text-sm/6'), '/fontSize')
-  assert.equal(classKey('border-t'), null)
+  assert.equal(classKey('border-t'), '/borderT')
+  assert.deepEqual(['border-t-2', 'border-tint', 'border-dashed', '-mt-2', 'min-h-screen', 'flex-1', 'leading-6', 'truncate', 'sm:-left-4'].map(classKey), ['/borderT', '/borderColor', '/borderStyle', '/mt', '/minH', '/stretch', '/leading', '/long', 'sm/left'])
+  assert.equal(classKey('bg-gradient-to-r'), null)
   assert.ok(isToken('primary/[0.04]', ['primary']) && isToken('primary/90', ['primary']) && !isToken('blue-600', ['primary']))
   assert.equal(layoutClasses('mt-2 px-4 md:w-full bg-x'), 'mt-2 md:w-full')
 })

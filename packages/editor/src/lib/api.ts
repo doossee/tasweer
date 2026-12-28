@@ -1,3 +1,5 @@
+import { knowSizes } from 'tasweer/classes'
+
 export type Slot = { target: string; classes: string }
 
 /** While the editor edits itself, it shows the demo site behind a proxy (scripts/self.js). */
@@ -222,6 +224,9 @@ export type Git = {
 /** `remote` is set for a branch that is not on this computer yet. */
 export type Branch = { name: string; remote: string | null }
 
+/** Steps of the design system by kind. A number is pixels, or a number without a unit. */
+export type Theme = { /** Every number is a step of spacing. */ any: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+
 export type Model = {
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
@@ -242,6 +247,7 @@ export type Model = {
   colors: string[]
   /** The CSS behind each colour token. */
   colorValues: Record<string, string>
+  theme: Theme
   /** What the last edit put on the page. */
   select?: string | null
   edits: Edit[]
@@ -280,6 +286,7 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
     delete (name.startsWith('files') ? files : components)[name.slice(at + 1)]
   }
   Object.assign(held, { number: delta.number, files, components })
+  knowSizes(Object.keys(rest.theme.text))
   return { ...rest, elements: Object.assign({}, ...Object.values(files)), components }
 }
 

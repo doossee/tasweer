@@ -1,0 +1,91 @@
+// The steps of a project's design system with their sizes: what "p-6" or "rounded-2xl" is in pixels here.
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { tailwind3 } from './styles.js'
+
+const ROOT = 16
+const UNITS = { px: 1, rem: ROOT }
+/** Steps that Tailwind 4 makes out of one unit. */
+const SPACE = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96]
+/** Tailwind 4 keeps each kind of step under a name of its own. */
+const FAMILIES = { text: 'text', radius: 'radius', leading: 'leading', tracking: 'tracking', weight: 'font-weight', shadow: 'shadow', font: 'font', maxW: 'container', screens: 'breakpoint' }
+
+/** A length in pixels, a plain number as it is, and anything else as it is written. */
+function sized(value, values) {
+  const known = (text, left = 5) => (left && text.includes('var(') ? known(text.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (_, name, other) => values.get(name) ?? other ?? ''), left - 1) : text)
+  const text = known(String(value).trim())
+  const sum = text.replace(/^calc\((.*)\)$/, '$1').replace(/(-?[\d.]+)(px|rem)\b/g, (_, n, unit) => String(n * UNITS[unit]))
+  if (!/^[\d.\s+*/()-]+$/.test(sum)) return text
+  try {
+    // Only digits and signs are left of it by now.
+    return Math.round(Function(`return (${sum})`)() * 1000) / 1000
+  } catch {
+    return text
+  }
+}
+
+const sizes = (steps = {}, values = new Map()) => Object.fromEntries(Object.entries(steps).map(([name, value]) => [name, sized(Array.isArray(value) ? value[0] : value, values)]))
+
+/** Every custom property of a stylesheet. The last one with a name wins. */
+const variables = (css) => new Map([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(--[\w-]*\*?)\s*:\s*([^;}]+)/g)].map((m) => [m[1], m[2].trim()]))
+
+function fromCss(root, css) {
+  const stock = (() => {
+    try {
+      return variables(fs.readFileSync(createRequire(path.join(root, 'package.json')).resolve('tailwindcss/theme.css'), 'utf8'))
+    } catch {
+      return new Map()
+    }
+  })()
+  const own = variables(css)
+  const all = new Map([...stock, ...own])
+  const family = (prefix) => {
+    const steps = {}
+    // "--text-*: initial" puts away what Tailwind has of its own, and "--text-xs: initial" only that one.
+    const from = own.get(`--${prefix}-*`) === 'initial' || own.get('--*') === 'initial' ? own : all
+    for (const [name, value] of from) {
+      const step = name.startsWith(`--${prefix}-`) && name.slice(prefix.length + 3)
+      if (step && value !== 'initial' && !step.includes('--') && !(prefix === 'text' && step.startsWith('shadow')) && !(prefix === 'font' && step.startsWith('weight'))) steps[step] = value
+    }
+    return sizes(steps, all)
+  }
+  const unit = sized(all.get('--spacing') ?? '0.25rem', all)
+  const spacing = { ...Object.fromEntries(SPACE.map((n) => [n, n * unit])), px: 1, ...family('spacing') }
+  return { any: true, spacing, ...Object.fromEntries(Object.entries(FAMILIES).map(([kind, prefix]) => [kind, family(prefix)])) }
+}
+
+function fromConfig({ require, config }, css) {
+  const { theme } = require('tailwindcss/resolveConfig')(config)
+  const values = variables(css)
+  const screens = Object.fromEntries(Object.entries(theme.screens ?? {}).filter(([, value]) => typeof value === 'string'))
+  const { DEFAULT: _, ...shadow } = theme.boxShadow ?? {}
+  return {
+    any: false,
+    spacing: sizes(theme.spacing, values),
+    text: sizes(theme.fontSize, values),
+    radius: sizes(theme.borderRadius, values),
+    leading: sizes(theme.lineHeight, values),
+    tracking: sizes(theme.letterSpacing, values),
+    weight: sizes(theme.fontWeight, values),
+    maxW: sizes(theme.maxWidth, values),
+    screens: sizes(screens, values),
+    shadow: Object.fromEntries(Object.keys(shadow).map((name) => [name, ''])),
+    font: Object.fromEntries(Object.keys(theme.fontFamily ?? {}).map((name) => [name, ''])),
+  }
+}
+
+/**
+ * @param {string} css the stylesheet that brings Tailwind in
+ * @returns {{ any: boolean } & Record<string, Record<string, number | string>>} steps by kind, a number is pixels or a plain number; `any`: every number is a step of spacing
+ */
+export function themeOf(root, css) {
+  let theme
+  try {
+    const old = tailwind3(root)
+    theme = old && fromConfig(old, css)
+  } catch {} // A config that does not load has no colours either.
+  theme ??= fromCss(root, css)
+  for (const kind of ['shadow', 'font']) for (const name of Object.keys(theme[kind])) theme[kind][name] = ''
+  return theme
+}

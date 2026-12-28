@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
-import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
+import { propertyOf, splitClass, tokens } from "tasweer/classes"
 import { ChevronUp, Component, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
@@ -11,43 +11,16 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { ElementInfo, Model } from "@/lib/api"
+import type { Model } from "@/lib/api"
+import { quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
-import { conditionLabel, PROPERTIES, splitKey } from "@/lib/properties"
+import { acting, conditionLabel, shownNow } from "@/lib/properties"
+import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 
-const WIDTHS: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, "2xl": 1536 }
 const SPACE = 8
-
-/** What is changed most often in an element of this kind. */
-function quick(el: ElementInfo): string[] {
-  const classes: string[] = tokens(el.className?.classes ?? "")
-  const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
-  const grid = classes.includes("grid")
-  const flex = classes.includes("flex") || classes.includes("inline-flex")
-  // What a row takes from code is more often another block than words.
-  if (el.texts.length || el.phrases.length || (el.dynamicText && !flex && !grid)) {
-    const box = ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius")
-    return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]
-  }
-  if (grid) return ["cols", "gap", "p", "radius"]
-  if (flex) return ["direction", "gap", "items", "radius"]
-  if (["img", "svg", "video"].includes(el.tag)) return ["w", "radius"]
-  return ["bg", "p", ...(has("maxW") ? ["maxW"] : []), "radius"]
-}
-
-/** The class that decides how a property looks on a screen of this width. */
-function acting(classes: string, property: string, width: number) {
-  let found = { key: `/${property}`, util: "", from: -1 }
-  for (const cls of tokens(classes)) {
-    const { mod, util } = splitClass(cls)
-    const from = mod ? WIDTHS[mod] : 0
-    if (propertyOf(util) === property && from !== undefined && from <= width && from >= found.from) found = { key: classKey(cls)!, util, from }
-  }
-  return found
-}
 
 const CONTENT = "a, button, input, select, textarea, img, svg, video, canvas, [role=button], [role=tab]"
 export const STEP = 14
@@ -131,6 +104,7 @@ export function Floating({ rect, height, hides, children }: { rect: Rect; height
 type Props = {
   model: Model
   id: string
+  dom: Element | undefined
   /** Width of the screen it is changed on. */
   width: number
   match: Match | null
@@ -143,9 +117,10 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, width, match, full, actions, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, dom, width, match, full, actions, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
+  const style = useStyle(dom, model)
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
 
@@ -217,19 +192,22 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
 
       {!custom &&
         slot &&
-        (instance ? ["radius"] : quick(el)).map((property) => {
-          const { key, util } = acting(slot.classes, property, width)
-          const { condition } = splitKey(key)
+        (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
+          const at = acting(slot.classes, [property], width, model.theme)
+          const condition = at?.condition ?? ""
           return (
             <ClassControl
               key={property}
-              def={PROPERTIES[property]}
-              note={conditionLabel(condition) ?? ""}
-              util={util}
+              property={property}
+              note={conditionLabel(condition, model.theme) ?? ""}
+              util={at?.util ?? ""}
+              shown={shownNow(property, style, model.theme)}
+              theme={model.theme}
               colors={model.colors}
               resolveColor={actions.resolveColor}
               look="bare"
-              onChange={(next) => actions.stage({ type: "class", target: slot.target, changes: { [key]: next && (condition ? `${condition}:${next}` : next) } })}
+              onPreview={actions.preview}
+              onChange={(next) => actions.stage({ type: "class", target: slot.target, changes: { [`${condition}/${property}`]: next && (condition ? `${condition}:${next}` : next) } })}
             />
           )
         })}

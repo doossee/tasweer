@@ -1,47 +1,58 @@
 import { useState } from "react"
+import { ChevronDown } from "lucide-react"
 import { classKey, isToken, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import { ColorField } from "@/components/ColorField"
 import { Field } from "@/components/Field"
+import { StepField, StepList } from "@/components/StepField"
+import { Button } from "@/components/ui/button"
+import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
-import type { Changes, Slot } from "@/lib/api"
-import { ADDABLE, conditionLabel, PROPERTIES, splitKey, type Property } from "@/lib/properties"
+import type { Changes, Slot, Theme } from "@/lib/api"
+import type { Look } from "@/lib/preview"
+import { addable, conditionLabel, PROPERTIES, splitKey, stepBy, stepFor, stepsOf, type Step } from "@/lib/properties"
+import { cn } from "@/lib/utils"
 
-const REMOVE = "—"
+const HERE = "на этом экране"
 const ALWAYS = "всегда"
 
-type Props = {
-  slot: Slot
-  colors: string[]
-  resolveColor(token: string): string
-  /** Limit the list, e.g. to placement for instances of a component. */
-  only?: string[]
-  /** Shown even when there is no class for them yet. */
-  always?: string[]
-  onChange(changes: Changes): void
-}
-
 type ControlProps = {
-  def: Property
+  property: string
   /** The class as it is, without its condition. Empty when there is none. */
   util: string
+  /** What the page has while there is no class. */
+  shown?: string
+  /** The same for a row of icons. */
+  faint?: string
+  /** The colour on the page now. */
+  now?: string
+  /** It has just been asked for, so its list is open at once. */
+  fresh?: boolean
   /** When it applies, for controls without a label of their own. */
   note?: string
+  theme: Theme
   colors: string[]
   resolveColor(token: string): string
   look?: "field" | "bare"
+  onPreview?(look: Look | null): void
   onChange(util: string | null): void
 }
 
 /** Picks one step of the design system for one property. */
-export function ClassControl({ def, util, note, colors, resolveColor, look = "field", onChange }: ControlProps) {
-  const title = look === "bare" ? def.label + (note && ` ${note}`) : undefined
+export function ClassControl({ property, util, shown, faint, now, fresh, note, theme, colors, resolveColor, look = "field", onPreview, onChange }: ControlProps) {
+  const def = PROPERTIES[property]
+  const [open, setOpen] = useState(false)
+  const title = def.label + (note ? ` ${note}` : "")
+  const paint = (css?: string) => onPreview?.(css && def.css ? Object.fromEntries(def.css.map((name) => [name, css])) : null)
+  const show = onPreview && ((step: Step | null) => paint(step?.css))
   if (def.color)
-    return <ColorField label={def.label} title={title} look={look} value={util.replace(/^[a-z]+-/, "")} colors={colors} resolveColor={resolveColor} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+    return (
+      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} value={util.replace(/^[a-z]+-/, "")} now={now} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+    )
   if (def.icons)
     return (
-      <Segmented aria-label={def.label} value={util} onValueChange={onChange}>
+      <Segmented aria-label={def.label} value={util || faint || ""} data-faint={(!util && faint) || undefined} className="data-faint:*:data-[state=on]:bg-transparent" onValueChange={onChange}>
         {Object.entries(def.icons).map(([value, [Icon, name]]) => (
           <SegmentedItem key={value} value={value} aria-label={name} title={name} className={look === "bare" ? "h-6 px-1.5" : "px-0"}>
             <Icon />
@@ -49,39 +60,83 @@ export function ClassControl({ def, util, note, colors, resolveColor, look = "fi
         ))}
       </Segmented>
     )
-  const options = def.options!
+  const steps = stepsOf(property, theme)
+  const step = stepBy(property, util, theme)
+  if (look === "bare")
+    return (
+      <Popover
+        open={open}
+        onOpenChange={(on) => {
+          setOpen(on)
+          if (!on) paint()
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="sm" className="gap-1 px-2" aria-label={def.label} title={title}>
+            {def.icon && <def.icon className="size-3.5 text-muted-foreground" />}
+            <span className={cn("max-w-28 truncate", !step && "text-muted-foreground")}>{step?.name ?? (shown || def.label)}</span>
+            <ChevronDown className="size-3.5 text-muted-foreground" />
+          </Button>
+        </PopoverTrigger>
+        <StepList
+          align="start"
+          steps={step && !steps.some((s) => s.util === step.util) ? [step, ...steps] : steps}
+          now={step}
+          onPreview={show}
+          onPick={(chosen) => {
+            setOpen(false)
+            onChange(chosen?.util ?? null)
+          }}
+        />
+      </Popover>
+    )
+  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} find={def.sized ? (typed) => stepFor(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
+}
+
+/** For which screens and states of the element its classes are looked at. */
+export function WhenSelect({ theme, value, others, usual = HERE, onChange }: { theme: Theme; value: string | null; /** Conditions that have classes already, with the number of them. */ others?: Map<string, number>; usual?: string; onChange(value: string | null): void }) {
+  const list = [...new Set([...addable(theme), ...(others?.keys() ?? [])])]
   return (
-    <Select value={util} onValueChange={(v) => onChange(v === REMOVE ? null : v)}>
-      <SelectTrigger look={look} title={title} aria-label={def.label}>
-        {look === "bare" ? def.label : "Выберите"}
-      </SelectTrigger>
+    <Select value={value === null ? usual : value || ALWAYS} onValueChange={(v) => onChange(v === usual ? null : v === ALWAYS ? "" : v)}>
+      <SelectTrigger look="bare" aria-label="Когда действует" className="shrink-0" />
       <SelectContent>
-        {util && !options.includes(util) && <SelectItem value={util}>{util}</SelectItem>}
-        {options.map((o) => (
-          <SelectItem key={o} value={o}>
-            {o}
-          </SelectItem>
-        ))}
-        {util && <SelectItem value={REMOVE}>Убрать</SelectItem>}
+        <SelectItem value={usual}>{usual}</SelectItem>
+        {list
+          .filter((c) => c || usual !== ALWAYS)
+          .map((c) => (
+            <SelectItem key={c} value={c || ALWAYS}>
+              {conditionLabel(c, theme) || ALWAYS}
+              {others?.has(c) && <span className="text-component"> · {others.get(c)}</span>}
+            </SelectItem>
+          ))}
       </SelectContent>
     </Select>
   )
 }
 
-/** Edits a class string property by property. */
-export function ClassFields({ slot, colors, resolveColor, only, always = [], onChange }: Props) {
+type Props = {
+  slot: Slot
+  theme: Theme
+  colors: string[]
+  resolveColor(token: string): string
+  /** Shown even when there is no class for them yet. */
+  always?: string[]
+  onChange(changes: Changes): void
+}
+
+/** The classes of a component's part, one line for each of them with its condition. */
+export function ClassFields({ slot, theme, colors, resolveColor, always = [], onChange }: Props) {
   const [adding, setAdding] = useState<string | null>(null)
   const [when, setWhen] = useState("")
-  const allowed = (property: string | null): property is string => Boolean(property && PROPERTIES[property] && (!only || only.includes(property)))
 
   const rows = new Map<string, string>()
-  for (const cls of tokens(slot.classes)) {
+  for (const cls of tokens(slot.classes) as string[]) {
     const { mod, util } = splitClass(cls)
-    if (allowed(propertyOf(util)) && conditionLabel(mod) !== null) rows.set(classKey(cls)!, cls)
+    if (PROPERTIES[propertyOf(util) ?? ""] && conditionLabel(mod, theme) !== null) rows.set(classKey(cls)!, cls)
   }
   for (const property of always) if (!rows.has(`/${property}`)) rows.set(`/${property}`, "")
   if (adding && !rows.has(adding)) rows.set(adding, "")
-  const missing = Object.keys(PROPERTIES).filter((p) => allowed(p) && !rows.has(`${when}/${p}`))
+  const missing = Object.keys(PROPERTIES).filter((p) => !rows.has(`${when}/${p}`))
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -95,41 +150,26 @@ export function ClassFields({ slot, colors, resolveColor, only, always = [], onC
         }
         const stray = def.color && util && !isToken(util.replace(/^[a-z]+-/, ""), colors)
         return (
-          <Field key={key} label={def.label} note={stray ? <span className="text-custom">не из токенов</span> : conditionLabel(condition)}>
-            <ClassControl def={def} util={util} colors={colors} resolveColor={resolveColor} onChange={set} />
+          <Field key={key} label={def.label} note={stray ? <span className="text-custom">не из токенов</span> : conditionLabel(condition, theme)}>
+            <ClassControl property={property} util={util} fresh={key === adding} theme={theme} colors={colors} resolveColor={resolveColor} onChange={set} />
           </Field>
         )
       })}
       {missing.length > 0 && (
-        <div className="grid grid-cols-5 gap-2">
-          <div className="col-span-3">
-            <Select key={`${when}${rows.size}`} onValueChange={(p) => setAdding(`${when}/${p}`)}>
-              <SelectTrigger aria-label="Добавить свойство" className="border-dashed bg-transparent">
-                Добавить
-              </SelectTrigger>
-              <SelectContent>
-                {missing.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {PROPERTIES[p].label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="col-span-2">
-            <Select value={when || ALWAYS} onValueChange={(v) => setWhen(v === ALWAYS ? "" : v)}>
-              <SelectTrigger aria-label="Когда действует" className="border-dashed bg-transparent">
-                {ALWAYS}
-              </SelectTrigger>
-              <SelectContent>
-                {ADDABLE.map((c) => (
-                  <SelectItem key={c} value={c || ALWAYS}>
-                    {conditionLabel(c) || ALWAYS}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+        <div className="flex items-center gap-1">
+          <Select key={`${when}${rows.size}`} onValueChange={(p) => setAdding(`${when}/${p}`)}>
+            <SelectTrigger aria-label="Добавить свойство" className="flex-1 border-dashed bg-transparent">
+              Добавить свойство
+            </SelectTrigger>
+            <SelectContent>
+              {missing.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {PROPERTIES[p].label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <WhenSelect theme={theme} value={when || null} usual={ALWAYS} onChange={(v) => setWhen(v ?? "")} />
         </div>
       )}
     </div>

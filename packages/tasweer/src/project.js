@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { classKey, isToken, propertyOf, splitClass, tokens } from './classes.js'
+import { classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
@@ -16,6 +16,7 @@ import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { checkGuards, checkReach, EditError, unmarked } from './render.js'
 import { template } from './templates.js'
+import { themeOf } from './theme.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 const posix = (p) => p.split(path.sep).join('/')
@@ -272,6 +273,7 @@ export class Project {
       const looped = c.usages.some((id) => elements[id].loop)
       c.kind = c.system ? 'system' : c.usages.length > 1 || looped ? 'reused' : 'single'
     }
+    const theme = this.theme()
     const colors = this.colors()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
@@ -292,6 +294,7 @@ export class Project {
       strays: findStrays(elements, components, Object.keys(colors)),
       colors: Object.keys(colors),
       colorValues: colors,
+      theme,
       showOriginal: this.showOriginal,
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
@@ -307,6 +310,18 @@ export class Project {
     return null
   }
 
+  /** The steps of spacing, text and the rest that this project has. */
+  theme() {
+    const file = this.cssFile()
+    const css = file ? readCss(file) : ''
+    if (this.steps?.css !== css) {
+      const value = themeOf(this.root, css)
+      knowSizes(Object.keys(value.text))
+      this.steps = { css, value }
+    }
+    return this.steps.value
+  }
+
   /** Colour tokens by name, with the value CSS knows them by. */
   colors() {
     if (this.options.colors) return Object.fromEntries(this.options.colors.map((c) => [c, this.palette[c] ?? `var(--${c})`]))
@@ -315,9 +330,10 @@ export class Project {
     return found.length ? Object.fromEntries(found) : this.palette
   }
 
-  /** Tailwind 3 keeps its colours in a config file. */
+  /** What has to be known before the first edit is played: Tailwind 3 keeps its colours in a config file, and a size of text may have a name of its own. */
   async loadPalette() {
     this.palette = await tailwindColors(this.root).catch(() => ({}))
+    this.theme()
   }
 
   /** Classes the page may need before they exist in any file on disk. */

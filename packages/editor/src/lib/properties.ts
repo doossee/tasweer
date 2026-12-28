@@ -1,68 +1,257 @@
-import { ArrowDown, ArrowRight, AlignCenter, AlignEndHorizontal, AlignLeft, AlignRight, AlignStartHorizontal, AlignCenterHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, StretchHorizontal, type LucideIcon } from "lucide-react"
+import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
+import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
-const SPACE = ["0", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16", "20", "24"]
-const range = (prefix: string, values: string[]) => values.map((v) => `${prefix}-${v}`)
+import type { Theme } from "@/lib/api"
+
+/** One thing that can be chosen for a property. */
+export type Step = {
+  /** The class that stands for it. */
+  util: string
+  /** What a person calls it: a size in pixels or a word. */
+  name: string
+  /** What the design system calls it, when that is something else. */
+  code?: string
+  px?: number
+  /** The same in CSS, to show it on the page before it is chosen. */
+  css?: string
+}
+
+export const GROUPS = { text: "Шрифт", inside: "Расположение внутри", space: "Отступы", size: "Размер", look: "Оформление", place: "Положение" }
+export type Group = keyof typeof GROUPS
 
 export type Property = {
   label: string
-  options?: string[]
+  group: Group
+  /** What it changes in CSS. */
+  css?: string[]
   /** Offer colour tokens with this class prefix. */
   color?: "bg" | "text" | "border"
-  /** Show as icon buttons: option -> icon and name. */
+  /** Show as icon buttons: class -> icon and name. */
   icons?: Record<string, [LucideIcon, string]>
+  steps?(theme: Theme): Step[]
+  /** Tells a bare number apart where there is no room for a label. */
+  icon?: LucideIcon
+  /** The steps are sizes: they can be typed, and one is larger than another. */
+  sized?: boolean
 }
 
-/** Every property offers design-system steps only: there is no way to type a pixel value. */
+const round = (n: number) => String(Math.round(n * 100) / 100)
+const sizes = (steps: Record<string, number | string> = {}) => Object.entries(steps).filter((s): s is [string, number] => typeof s[1] === "number").sort((a, b) => a[1] - b[1])
+/** The spacing of the design system under one prefix, up to a size that makes sense for the property. */
+const spacing = (prefix: string, most = Infinity, words: Step[] = []) => (theme: Theme): Step[] => [
+  ...words,
+  ...sizes(theme.spacing).filter(([, px]) => px <= most).map(([code, px]) => ({ util: `${prefix}-${code}`, name: round(px), code, px, css: `${px}px` })),
+]
+const words = (list: Record<string, string>, css: Record<string, string> = {}) => (): Step[] => Object.entries(list).map(([util, name]) => ({ util, name, css: css[util] }))
+const auto = (prefix: string): Step => ({ util: `${prefix}-auto`, name: "авто", css: "auto" })
+const full = (prefix: string): Step[] => [
+  { util: `${prefix}-full`, name: "100%", css: "100%" },
+  { util: `${prefix}-fit`, name: "по содержимому", css: "fit-content" },
+]
+const screen = (prefix: string): Step => ({ util: `${prefix}-screen`, name: "весь экран", css: "100vh" })
+const PADDING = 128
+const FAR = 256
+
+const WEIGHTS: Record<string, string> = { thin: "Самый тонкий", extralight: "Очень тонкий", light: "Тонкий", normal: "Обычный", medium: "Средний", semibold: "Полужирный", bold: "Жирный", extrabold: "Очень жирный", black: "Самый жирный" }
+const SIDES = { t: ["сверху", "Top"], r: ["справа", "Right"], b: ["снизу", "Bottom"], l: ["слева", "Left"] } as const
+
+const ROOM: Record<string, LucideIcon> = { "": SquareDashed, x: UnfoldHorizontal, y: UnfoldVertical }
+
+const sides = (box: "p" | "m", label: string, css: string): Record<string, Property> => {
+  const steps = (code: string) => spacing(box + code, PADDING, box === "m" ? [auto(box + code)] : [])
+  const make = (code: string, name: string, on: string[]): [string, Property] => [box + code, { label: name, group: "space", icon: ROOM[code], css: on.map((side) => css + side), steps: steps(code), sized: true }]
+  return Object.fromEntries([
+    make("", label, ["Top", "Right", "Bottom", "Left"]),
+    make("x", `${label} по бокам`, ["Left", "Right"]),
+    make("y", `${label} по высоте`, ["Top", "Bottom"]),
+    ...Object.entries(SIDES).map(([code, [name, side]]) => make(code, `${label} ${name}`, [side])),
+  ])
+}
+const edges = Object.fromEntries(
+  Object.entries(SIDES).map(([code, [name, side]]) => [`border${code.toUpperCase()}`, { label: `Линия ${name}`, group: "look", css: [`border${side}Width`], steps: words({ [`border-${code}`]: "1", [`border-${code}-2`]: "2", [`border-${code}-0`]: "нет" }, { [`border-${code}`]: "1px", [`border-${code}-2`]: "2px", [`border-${code}-0`]: "0px" }) } satisfies Property])
+)
+const offsets = Object.fromEntries(
+  Object.values(SIDES).map(([name, side]) => {
+    const code = side.toLowerCase()
+    return [code, { label: `От края ${name}`, group: "place", css: [code], steps: spacing(code, FAR, [auto(code)]), sized: true } satisfies Property]
+  })
+)
+
+/** Every property offers steps of the design system only: what is typed goes to the nearest one. */
 export const PROPERTIES: Record<string, Property> = {
-  bg: { label: "Фон", color: "bg" },
-  color: { label: "Цвет текста", color: "text" },
-  borderColor: { label: "Цвет рамки", color: "border" },
-  fontSize: { label: "Размер", options: range("text", ["xs", "sm", "base", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl"]) },
-  weight: { label: "Жирность", options: range("font", ["normal", "medium", "semibold", "bold"]) },
-  align: { label: "Выравнивание", icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
-  radius: { label: "Скругление", options: range("rounded", ["none", "sm", "md", "lg", "xl", "2xl", "3xl", "full"]) },
-  overflow: { label: "Что выходит за край", options: range("overflow", ["visible", "hidden", "auto"]) },
-  borderWidth: { label: "Рамка", options: ["border-0", "border", "border-2"] },
-  shadow: { label: "Тень", options: range("shadow", ["none", "xs", "sm", "md", "lg", "xl"]) },
-  p: { label: "Поля", options: range("p", SPACE) },
-  px: { label: "Поля по бокам", options: range("px", SPACE) },
-  py: { label: "Поля по высоте", options: range("py", SPACE) },
-  gap: { label: "Промежуток", options: range("gap", SPACE) },
-  mt: { label: "Отступ сверху", options: range("mt", SPACE) },
-  mb: { label: "Отступ снизу", options: range("mb", SPACE) },
-  display: { label: "Показ", options: ["block", "flex", "grid", "inline-flex", "hidden"] },
-  direction: { label: "Направление", icons: { "flex-row": [ArrowRight, "В ряд"], "flex-col": [ArrowDown, "В колонку"] } },
-  cols: { label: "Колонок в сетке", options: range("grid-cols", ["1", "2", "3", "4", "5", "6"]) },
+  fontSize: { label: "Размер", group: "text", icon: ALargeSmall, css: ["fontSize"], sized: true, steps: (t) => sizes(t.text).map(([code, px]) => ({ util: `text-${code}`, name: round(px), code, px, css: `${px}px` })) },
+  weight: { label: "Жирность", group: "text", css: ["fontWeight"], steps: (t) => sizes(t.weight).map(([code, n]) => ({ util: `font-${code}`, name: WEIGHTS[code] ?? code, code: String(n), css: String(n) })) },
+  color: { label: "Цвет", group: "text", color: "text", css: ["color"] },
+  align: { label: "Выравнивание", group: "text", css: ["textAlign"], icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
+  leading: { label: "Высота строки", group: "text", css: ["lineHeight"], steps: leading },
+  tracking: { label: "Между буквами", group: "text", css: ["letterSpacing"], steps: (t) => Object.entries(t.tracking).map(([code, value]) => ({ util: `tracking-${code}`, name: String(value).replace(/^(-?[\d.]+)em$/, (_, n) => `${round(n * 100)}%`), code, css: String(value) })) },
+  font: { label: "Вид шрифта", group: "text", steps: (t) => Object.keys(t.font).map((code) => ({ util: `font-${code}`, name: code })) },
+  italic: { label: "Наклон", group: "text", css: ["fontStyle"], steps: words({ italic: "Курсив", "not-italic": "Прямой" }, { italic: "italic", "not-italic": "normal" }) },
+  line: { label: "Черта", group: "text", css: ["textDecorationLine"], steps: words({ underline: "Подчёркнут", "line-through": "Зачёркнут", "no-underline": "Без черты" }, { underline: "underline", "line-through": "line-through", "no-underline": "none" }) },
+  letters: { label: "Буквы", group: "text", css: ["textTransform"], steps: words({ uppercase: "ЗАГЛАВНЫЕ", lowercase: "строчные", capitalize: "С Заглавной", "normal-case": "Как написано" }, { uppercase: "uppercase", lowercase: "lowercase", capitalize: "capitalize", "normal-case": "none" }) },
+  long: { label: "Длинный текст", group: "text", steps: words({ truncate: "Обрезать с точками", "line-clamp-2": "Не больше 2 строк", "line-clamp-3": "Не больше 3 строк", "whitespace-nowrap": "В одну строку", "whitespace-normal": "Переносить", "text-balance": "Ровные строки", "text-pretty": "Без слова в конце" }) },
+
+  display: { label: "Показ", group: "inside", css: ["display"], steps: words({ block: "Блок", flex: "Ряд или колонка", grid: "Сетка", "inline-block": "Блок в строке", inline: "Как текст", "inline-flex": "Ряд в строке", hidden: "Скрыт" }, { block: "block", flex: "flex", grid: "grid", "inline-block": "inline-block", inline: "inline", "inline-flex": "inline-flex" }) },
+  direction: { label: "Направление", group: "inside", css: ["flexDirection"], icons: { "flex-row": [ArrowRight, "В ряд"], "flex-col": [ArrowDown, "В колонку"] } },
+  cols: { label: "Колонок", group: "inside", icon: Columns3, steps: () => ["1", "2", "3", "4", "5", "6", "8", "10", "12"].map((n) => ({ util: `grid-cols-${n}`, name: n, css: `repeat(${n}, minmax(0, 1fr))` })), css: ["gridTemplateColumns"] },
+  gap: { label: "Промежуток", group: "inside", icon: BetweenHorizontalStart, css: ["rowGap", "columnGap"], steps: spacing("gap", PADDING), sized: true },
+  gapX: { label: "Промежуток в ряду", group: "inside", css: ["columnGap"], steps: spacing("gap-x", PADDING), sized: true },
+  gapY: { label: "Промежуток между рядами", group: "inside", css: ["rowGap"], steps: spacing("gap-y", PADDING), sized: true },
+  spaceX: { label: "Между блоками в ряду", group: "inside", steps: spacing("space-x", PADDING), sized: true },
+  spaceY: { label: "Между блоками по высоте", group: "inside", steps: spacing("space-y", PADDING), sized: true },
   items: {
-    label: "Поперёк",
+    label: "Поперёк", group: "inside", css: ["alignItems"],
     icons: { "items-start": [AlignStartHorizontal, "К началу"], "items-center": [AlignCenterHorizontal, "По центру"], "items-end": [AlignEndHorizontal, "К концу"], "items-stretch": [StretchHorizontal, "Растянуть"] },
   },
   justify: {
-    label: "Вдоль",
+    label: "Вдоль", group: "inside", css: ["justifyContent"],
     icons: { "justify-start": [AlignHorizontalJustifyStart, "К началу"], "justify-center": [AlignHorizontalJustifyCenter, "По центру"], "justify-end": [AlignHorizontalJustifyEnd, "К концу"], "justify-between": [AlignHorizontalSpaceBetween, "Развести"] },
   },
-  self: { label: "Положение", options: range("self", ["auto", "start", "center", "end", "stretch"]) },
-  h: { label: "Высота", options: range("h", ["5", "6", "7", "8", "9", "10", "11", "12", "14", "16", "auto"]) },
-  maxW: { label: "Не шире", options: range("max-w", ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl", "full", "none"]) },
-  w: { label: "Ширина", options: range("w", ["auto", "fit", "full"]) },
+  wrap: { label: "Если не влезает", group: "inside", css: ["flexWrap"], steps: words({ "flex-wrap": "Переносить", "flex-nowrap": "В один ряд" }, { "flex-wrap": "wrap", "flex-nowrap": "nowrap" }) },
+
+  ...sides("p", "Отступ внутри", "padding"),
+  ...sides("m", "Отступ снаружи", "margin"),
+
+  w: { label: "Ширина", group: "size", icon: MoveHorizontal, css: ["width"], steps: spacing("w", Infinity, [auto("w"), ...full("w")]), sized: true },
+  h: { label: "Высота", group: "size", css: ["height"], steps: spacing("h", Infinity, [auto("h"), ...full("h"), screen("h")]), sized: true },
+  size: { label: "Ширина и высота", group: "size", css: ["width", "height"], steps: spacing("size", FAR), sized: true },
+  maxW: { label: "Не шире", group: "size", icon: FoldHorizontal, css: ["maxWidth"], steps: (t) => [{ util: "max-w-none", name: "без предела", css: "none" }, { util: "max-w-full", name: "100%", css: "100%" }, ...sizes(t.maxW).filter(([code]) => !(code in t.spacing)).map(([code, px]) => ({ util: `max-w-${code}`, name: round(px), code, px, css: `${px}px` }))], sized: true },
+  minW: { label: "Не уже", group: "size", css: ["minWidth"], steps: spacing("min-w", FAR, [{ util: "min-w-full", name: "100%", css: "100%" }]), sized: true },
+  maxH: { label: "Не выше", group: "size", css: ["maxHeight"], steps: spacing("max-h", Infinity, [{ util: "max-h-full", name: "100%", css: "100%" }, screen("max-h")]), sized: true },
+  minH: { label: "Не ниже", group: "size", css: ["minHeight"], steps: spacing("min-h", Infinity, [{ util: "min-h-full", name: "100%", css: "100%" }, screen("min-h")]), sized: true },
+  stretch: { label: "Доля места", group: "size", css: ["flex"], steps: words({ "flex-1": "Поровну с соседями", "flex-auto": "По содержимому и дальше", "flex-none": "Не меняется" }, { "flex-1": "1 1 0%", "flex-auto": "1 1 auto", "flex-none": "none" }) },
+  grow: { label: "Если место есть", group: "size", css: ["flexGrow"], steps: words({ grow: "Растёт", "grow-0": "Не растёт" }, { grow: "1", "grow-0": "0" }) },
+  shrink: { label: "Если места мало", group: "size", css: ["flexShrink"], steps: words({ shrink: "Сжимается", "shrink-0": "Не сжимается" }, { shrink: "1", "shrink-0": "0" }) },
+  aspect: { label: "Пропорции", group: "size", css: ["aspectRatio"], steps: words({ "aspect-auto": "Свои", "aspect-square": "1:1", "aspect-video": "16:9" }, { "aspect-auto": "auto", "aspect-square": "1", "aspect-video": "16 / 9" }) },
+  span: { label: "Занимает колонок", group: "size", css: ["gridColumn"], steps: () => [...["1", "2", "3", "4", "5", "6"].map((n) => ({ util: `col-span-${n}`, name: n, css: `span ${n} / span ${n}` })), { util: "col-span-full", name: "все", css: "1 / -1" }] },
+
+  bg: { label: "Фон", group: "look", color: "bg", css: ["backgroundColor"] },
+  radius: {
+    label: "Скругление", group: "look", icon: SquareRoundCorner, css: ["borderRadius"], sized: true,
+    steps: (t) => [
+      ...sizes({ ...("none" in t.radius ? {} : { none: 0 }), ...t.radius }).filter(([code]) => code !== "full").map(([code, px]) => ({ util: code === "DEFAULT" ? "rounded" : `rounded-${code}`, name: round(px), code: code === "DEFAULT" ? "обычное" : code, px, css: `${px}px` })),
+      { util: "rounded-full", name: "полное", css: "9999px" },
+    ],
+  },
+  borderWidth: { label: "Рамка", group: "look", css: ["borderWidth"], steps: words({ border: "1", "border-2": "2", "border-4": "4", "border-0": "нет" }, { border: "1px", "border-2": "2px", "border-4": "4px", "border-0": "0px" }) },
+  borderColor: { label: "Цвет рамки", group: "look", color: "border", css: ["borderColor"] },
+  borderStyle: { label: "Вид рамки", group: "look", css: ["borderStyle"], steps: words({ "border-solid": "Сплошная", "border-dashed": "Штрихи", "border-dotted": "Точки" }, { "border-solid": "solid", "border-dashed": "dashed", "border-dotted": "dotted" }) },
+  ...edges,
+  shadow: { label: "Тень", group: "look", steps: (t) => [{ util: "shadow-none", name: "нет" }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: code }))] },
+  opacity: { label: "Непрозрачность", group: "look", css: ["opacity"], steps: () => ["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "5", "0"].map((n) => ({ util: `opacity-${n}`, name: `${n}%`, css: String(Number(n) / 100) })) },
+  overflow: { label: "Что выходит за край", group: "look", css: ["overflow"], steps: words({ "overflow-visible": "Видно", "overflow-hidden": "Обрезать", "overflow-auto": "Прокручивать" }, { "overflow-visible": "visible", "overflow-hidden": "hidden", "overflow-auto": "auto" }) },
+  fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
+
+  self: { label: "Среди соседей", group: "place", css: ["alignSelf"], steps: words({ "self-auto": "Как у всех", "self-start": "К началу", "self-center": "По центру", "self-end": "К концу", "self-stretch": "Растянуть" }, { "self-auto": "auto", "self-start": "flex-start", "self-center": "center", "self-end": "flex-end", "self-stretch": "stretch" }) },
+  position: { label: "Держится", group: "place", css: ["position"], steps: words({ static: "На своём месте", relative: "На месте, со сдвигом", absolute: "Поверх блока", fixed: "Поверх экрана", sticky: "Прилипает" }, { static: "static", relative: "relative", absolute: "absolute", fixed: "fixed", sticky: "sticky" }) },
+  ...offsets,
+  z: { label: "Слой", group: "place", css: ["zIndex"], steps: () => ["0", "10", "20", "30", "40", "50"].map((n) => ({ util: `z-${n}`, name: n, css: n })) },
 }
 
+function leading(theme: Theme): Step[] {
+  const rows = sizes(theme.leading)
+  const share = rows.filter(([, n]) => n < 4).map(([code, n]) => ({ util: `leading-${code}`, name: `${round(n * 100)}%`, code, css: String(n) }))
+  if (!share.some((s) => s.util === "leading-none")) share.unshift({ util: "leading-none", name: "100%", code: "none", css: "1" })
+  const fixed = theme.any ? sizes(theme.spacing).filter(([, px]) => px >= 12 && px <= 48) : rows.filter(([, n]) => n >= 4)
+  return [...share, ...fixed.map(([code, px]) => ({ util: `leading-${code}`, name: `${round(px)} px`, code, css: `${px}px` }))]
+}
+
+const known = new WeakMap<Theme, Map<string, Step[]>>()
+export function stepsOf(property: string, theme: Theme): Step[] {
+  let kept = known.get(theme)
+  if (!kept) known.set(theme, (kept = new Map()))
+  let steps = kept.get(property)
+  if (!steps) kept.set(property, (steps = PROPERTIES[property].steps?.(theme) ?? []))
+  return steps
+}
+
+/** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
+export function stepBy(property: string, util: string, theme: Theme): Step | null {
+  if (!util) return null
+  const step = stepsOf(property, theme).find((s) => s.util === util)
+  if (step) return step
+  const [, sign, tail] = util.match(/^(-?)[a-z]+(?:-[a-z]+)*?-(\[.+\]|\d.*)$/) ?? []
+  const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
+  const named = tail && theme.spacing[tail]
+  const px = size ? Number(size) * (unit === "rem" ? 16 : 1) : typeof named === "number" ? named : theme.any && tail && /^[\d.]+$/.test(tail) ? Number(tail) * Number(theme.spacing["1"]) : null
+  if (px === null || !PROPERTIES[property].sized) return { util, name: util }
+  return { util, name: sign + round(px), code: tail, px: sign ? -px : px, css: `${sign}${px}px` }
+}
+
+/** The step of a size that was typed, or was asked for by its name. */
+export function stepFor(property: string, typed: string, theme: Theme): Step | null {
+  const steps = stepsOf(property, theme)
+  const text = typed.trim().toLowerCase()
+  const size = Number(text.replace(",", ".").replace(/\s*(px|пикс\S*)$/, ""))
+  if (text && Number.isFinite(size)) return nearest(steps, size)
+  return steps.find((s) => [s.name.toLowerCase(), s.code, s.util].includes(text)) ?? null
+}
+export const nearest = (steps: Step[], px: number) => steps.filter((s) => s.px !== undefined).reduce<Step | null>((best, s) => (!best || Math.abs(s.px! - px) < Math.abs(best.px! - px) ? s : best), null)
+
 const CONDITIONS: Record<string, string> = {
-  hover: "при наведении", "[a&]:hover": "ссылка при наведении",
-  sm: "от 640 px", md: "от 768 px", lg: "от 1024 px", xl: "от 1280 px", "2xl": "от 1536 px",
+  hover: "при наведении", "[a&]:hover": "ссылка при наведении", active: "при нажатии", focus: "в фокусе", "focus-visible": "в фокусе с клавиатуры",
+  disabled: "когда недоступно", "group-hover": "при наведении на блок", dark: "в тёмной теме",
 }
 
 /** Conditions a new property can be added for. The base value is for phones and grows from there. */
-export const ADDABLE = ["", "sm", "md", "lg", "xl", "hover"]
+export const addable = (theme: Theme) => ["", ...sizes(theme.screens).map(([name]) => name), "hover", "active", "focus-visible", "disabled", "dark"]
 
 export const splitKey = (key: string) => {
   const cut = key.lastIndexOf("/")
   return { condition: key.slice(0, cut), property: key.slice(cut + 1) }
 }
-export const conditionLabel = (condition: string): string | null => (condition ? (CONDITIONS[condition] ?? null) : "")
+/** Nothing for a class that always works, and null for a condition that has no name here. */
+export function conditionLabel(condition: string, theme: Theme): string | null {
+  if (!condition) return ""
+  const from = theme.screens[condition.replace(/^max-/, "")]
+  if (typeof from === "number") return condition.startsWith("max-") ? `до ${from} px` : `от ${from} px`
+  return CONDITIONS[condition] ?? null
+}
 
-export function describeKey(key: string) {
+/** An edit of classes in words: "Скругление: 12". */
+export function describeChange(key: string, value: string | null, theme: Theme) {
   const { condition, property } = splitKey(key)
-  const when = conditionLabel(condition) ?? condition
-  return (PROPERTIES[property]?.label ?? property) + (when && ` ${when}`)
+  const when = conditionLabel(condition, theme) ?? condition
+  const { util } = splitClass(value ?? "")
+  const def = PROPERTIES[property]
+  const name = !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? util.replace(/^[a-z]+-/, "") : def ? stepBy(property, util, theme)!.name : value
+  return `${def?.label ?? property}${when && ` ${when}`}: ${name}`
+}
+
+/** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
+export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
+  const { css, sized } = PROPERTIES[property]
+  const value = (css && style?.[css[0] as "color"]) || ""
+  const step = value && stepsOf(property, theme).find((s) => s.css === value)
+  if (step) return step.name
+  const size = value.match(/^(-?[\d.]+)px$/)
+  return size && sized ? round(Math.round(Number(size[1]))) : ""
+}
+
+export type Acting = { condition: string; property: string; util: string }
+
+/** The class that decides how a property looks on a screen of this width. Of several properties the later ones win over the former. */
+export function acting(classes: string, properties: string[], width: number, theme: Theme): Acting | null {
+  let found: (Acting & { from: number; rank: number }) | null = null
+  for (const cls of tokens(classes) as string[]) {
+    const { mod, util } = splitClass(cls)
+    const from = mod ? theme.screens[mod] : 0
+    const property = propertyOf(util) as string | null
+    const rank = properties.indexOf(property ?? "")
+    if (rank < 0 || typeof from !== "number" || from > width) continue
+    if (!found || from > found.from || (from === found.from && rank >= found.rank)) found = { condition: mod, property: property!, util, from, rank }
+  }
+  return found && { condition: found.condition, property: found.property, util: found.util }
+}
+
+/** The class that is there for one condition only. */
+export function given(classes: string, properties: string[], condition: string): Acting | null {
+  let found: (Acting & { rank: number }) | null = null
+  for (const cls of tokens(classes) as string[]) {
+    const { mod, util } = splitClass(cls)
+    const property = propertyOf(util) as string | null
+    const rank = properties.indexOf(property ?? "")
+    if (mod === condition && rank >= 0 && (!found || rank >= found.rank)) found = { condition, property: property!, util, rank }
+  }
+  return found && { condition, property: found.property, util: found.util }
 }

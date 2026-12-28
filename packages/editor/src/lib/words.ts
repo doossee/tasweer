@@ -1,5 +1,5 @@
-import type { Edit, ElementInfo, Model, Session } from "@/lib/api"
-import { describeKey } from "@/lib/properties"
+import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
+import { describeChange } from "@/lib/properties"
 import { tokens } from "tasweer/classes"
 
 export function plural(n: number, one: string, few: string, many: string) {
@@ -41,6 +41,13 @@ export const usagesOf = (model: Model, id: string) => model.components[model.ele
 
 const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
+/** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
+const changesOf = (changes: Changes) => {
+  const box = (key: string) => key.match(/^(.*\/[pm])[xytrbl]?$/)?.[1]
+  const set = new Set(Object.keys(changes).filter((key) => changes[key]).map(box))
+  return Object.entries(changes).filter(([key, value]) => value || !box(key) || !set.has(box(key)))
+}
+
 export function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
   switch (e.type) {
@@ -61,7 +68,7 @@ export function describe(model: Model, e: Edit): string {
       if (e.from) return `Перенос из ${e.from.split("/").at(-1)}: ${e.name}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
-      return Object.entries(e.changes).map(([key, value]) => `${describeKey(key)}: ${value ?? "убрано"}`).join(", ")
+      return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "replace":
       return `Самописный элемент заменён на ${e.componentKey.split("#")[1]}`
     case "literal":
