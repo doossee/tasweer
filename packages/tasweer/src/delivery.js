@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { checksOf, managerOf, run, tail } from './checks.js'
+import { checksOf, isCommand, managerOf, run, tail } from './checks.js'
 import { ask, dataOf } from './claude.js'
 import { slug } from './slug.js'
 
@@ -319,7 +319,23 @@ export class Delivery {
     await this.lay(files)
     // This is all that goes into the commit: what is brought in later is only for the checks.
     await this.git(['add', '--all', '--', this.folder])
+    const changed = async (...range) => names(await this.git(['diff', '--name-only', '--no-renames', '-z', ...range], { raw: true }))
+    this.files = await changed('--cached', this.base)
+    if (!this.files.length && !this.extra) throw new Error(this.open ? 'Всё это уже отправлено.' : `Эти правки уже есть в ветке ${this.target}.`)
+    const sent = this.joined ? this.open : null
+    this.clean = sent?.base ?? this.base
+    this.hooksPath = path.posix.normalize(await this.git(['config', '--default', '', 'core.hooksPath']))
+    this.commands = [...this.files, ...(sent ? await changed(sent.base, sent.commit) : [])].filter((f) => isCommand(f, this.host.checks) || f.startsWith(path.posix.join(this.hooksPath, '/')))
+    await this.disarm()
     await this.furnish()
+    if (this.commands.length) this.set('copy', { note: `Правки меняют команды проекта: ${[...new Set(this.commands.map((f) => this.own(f)))].join(', ')}. Проверки идут с прежними командами, а хуки при коммите не запускаются.` })
+  }
+
+  /** Claude may have written the edits, and commands of its own are not run: they stay as they are without the edits. */
+  async disarm() {
+    if (!this.commands.length) return
+    const found = names(await this.git(['ls-files', '-z', `--with-tree=${this.clean}`, '--', ...this.commands], { raw: true }))
+    if (found.length) await this.git([...QUIET, 'restore', `--source=${this.clean}`, '--worktree', '--', ...found])
   }
 
   /** Puts the edits over the newest code, and only them: other changes in the same files stay in the folder. */
@@ -403,14 +419,12 @@ export class Delivery {
     }
     for (const file of await list('--', 'package.json', '*/package.json')) linkPackages(top, dir, path.dirname(file))
     // Husky keeps the folder with the hooks, or what they call in it, out of git.
-    const hooks = await this.git(['config', '--default', '', 'core.hooksPath'])
-    if (hooks && !path.isAbsolute(hooks) && !/^(\.\/)?\.git\/|node_modules/.test(hooks) && fs.existsSync(path.join(top, hooks))) fs.cpSync(path.join(top, hooks), path.join(dir, hooks), { recursive: true, force: false })
+    const hooks = this.hooksPath
+    if (hooks !== '.' && !path.isAbsolute(hooks) && !/^\.git\/|node_modules/.test(hooks) && fs.existsSync(path.join(top, hooks))) fs.cpSync(path.join(top, hooks), path.join(dir, hooks), { recursive: true, force: false })
   }
 
   /** The commit is made at once, because checks look at commits. Its words may still change. */
   async commit() {
-    this.files = names(await this.git(['diff', '--cached', '--name-only', '--no-renames', '-z', this.base], { raw: true }))
-    if (!this.files.length && !this.extra) throw new Error(this.open ? 'Всё это уже отправлено.' : `Эти правки уже есть в ветке ${this.target}.`)
     await this.guess()
     this.tip = this.base
     const at = path.resolve(this.dir, await this.git(['rev-parse', '--git-path', 'hooks']))
@@ -420,14 +434,15 @@ export class Delivery {
     this.guarded = has('pre-push')
     if (!this.files.length) return
     let done = null
-    if (this.hooks.length) {
+    const free = !this.commands.length
+    if (this.hooks.length && free) {
       this.steps.push({ id: 'hooks', label: 'Проверки при коммите', status: 'running' })
       done = await this.write(this.words.title, true)
       this.logs.set('hooks', done.log)
       this.set('hooks', { status: done.ok ? 'ok' : 'failed' })
     }
     // What the hooks have refused is committed without them: whether it goes any further is for the person to say.
-    if (!done?.ok) done = await this.write(this.words.title, !this.hooks.length)
+    if (!done?.ok) done = await this.write(this.words.title, !this.hooks.length && free)
     if (!done.ok) throw new Error(`Коммит не создан. ${done.log}`)
     this.tip = await this.git(['rev-parse', 'HEAD'])
     // The checks look at what goes out, not at what the hooks have left beside it.
@@ -448,8 +463,9 @@ export class Delivery {
     return { ...(await commit(false, '--amend', '--no-edit')), log: done.log }
   }
 
-  checkout(commit) {
-    return this.git([...QUIET, 'checkout', '--quiet', '--detach', '--force', commit])
+  async checkout(commit) {
+    await this.git([...QUIET, 'checkout', '--quiet', '--detach', '--force', commit])
+    await this.disarm()
   }
 
   /** A title and a branch in the way the repository names them. Claude has better ones in a while, if it is there. */

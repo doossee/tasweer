@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { checksOf } from '../src/checks.js'
+import { checksOf, isCommand } from '../src/checks.js'
 import { Delivery, pageOf, sweepCopies } from '../src/delivery.js'
 import { git } from '../src/git.js'
 
@@ -279,6 +279,27 @@ test('хук, который не пропускает, назван, и вто�
   assert.deepEqual([none.status, /^Коммит не создан\./.test(none.problem)], ['failed', true])
 })
 
+test('выполняются прежние команды проекта, а не те, что написаны в правках', async () => {
+  const { dir, mine, edit, start, of } = team({ 'app/package.json': PACKAGE({ lint: 'echo прежняя' }), 'app/.husky/pre-commit': 'git add -A\n' })
+  const mark = path.join(dir, 'mark')
+  const script = `touch '${mark}'\n`
+  for (const name of ['pre-commit', 'pre-push']) mine.put(`app/.husky/_/${name}`, `#!/bin/sh\n[ ! -f "$(dirname "$0")/../${name}" ] || sh "$(dirname "$0")/../${name}"\n`)
+  execFileSync('chmod', ['-R', '+x', path.join(mine.root, 'app/.husky/_')])
+  mine.git('config', 'core.hooksPath', 'app/.husky/_')
+  const files = [await edit('package.json', PACKAGE({ lint: script })), await edit('.husky/pre-commit', script), ...['.husky/pre-push', 'scripts/check.sh'].map((file) => ({ file, mine: script, base: null, head: null }))]
+  const session = { id: 's1', name: 'Шапка' }
+  // The second time they are in the branch already.
+  for (const more of [[], [await edit('src/b.tsx', text({ 3: 'правка\n' }))]]) {
+    const delivery = await start([...files, ...more], { session })
+    assert.deepEqual([delivery.problem, step(delivery, 'lint').status], ['', 'ok'])
+    assert.match(delivery.steps[0].note, /^Правки меняют команды проекта: \.husky\/pre-commit, /)
+    delivery.type({ title: 'Название' })
+    session.sent = await delivery.send()
+  }
+  assert.equal(fs.existsSync(mark), false)
+  for (const { file, mine: wanted } of files) assert.equal(of(session.sent.branch, `app/${file}`), wanted)
+})
+
 test('отложенное и другие рабочие папки git остаются у человека', async () => {
   const { dir, mine, repo, edit, start, server } = team()
   mine.put('app/src/новый.tsx', 'незаконченное')
@@ -442,6 +463,8 @@ test('проверки проекта находятся сами', () => {
   assert.deepEqual(found('app', ['make check', { name: 'Тесты', command: 'make test', folder: '.' }]), ['app: make check', '.: make test'])
   put('other/package.json', PACKAGE({ test: 'echo "Error: no test specified" && exit 1' }))
   assert.deepEqual(found('other'), ['.: bash scripts/check.sh'])
+  const files = ['app/package.json', 'pnpm-lock.yaml', '.githooks/pre-push', 'scripts/check.sh', 'app/tools/all.js', 'app/src/package.tsx', 'src/tools/all.json']
+  assert.deepEqual(files.filter((f) => !isCommand(f, ['make check', { command: 'node ./tools/all.js' }])), files.slice(5))
 })
 
 test('ссылка на GitHub открывается и с длинным описанием', () => {

@@ -34,6 +34,15 @@ export function managerOf(top, folder) {
 }
 
 /**
+ * Whether a file tells what is run here: scripts of packages, what is installed, hooks and their settings, a file that is a check itself.
+ * @param {(string | { command: string })[]} [listed]
+ */
+export function isCommand(file, listed = []) {
+  const named = [...WHOLE.files, ...listed.flatMap((c) => String(c.command ?? c).split(/\s+/)).map((f) => path.posix.normalize(f))]
+  return /(^|\/)(\.|package\.json$|makefile$|lefthook|lint-staged)/i.test(file) || RUNNERS.some(([lock]) => path.posix.basename(file) === lock) || named.some((f) => `/${file}`.endsWith(`/${f}`))
+}
+
+/**
  * What the project checks its code with. Its own list in tasweer.json wins; otherwise it is found
  * out from the scripts of the project and of the repository around it.
  * @param {string} top the repository
