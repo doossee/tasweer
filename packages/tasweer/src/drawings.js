@@ -6,7 +6,7 @@ import { iconOf, STAYS } from './icons.js'
 import { addImports, quoteOf } from './imports.js'
 import { indentAt, indented, step } from './layout.js'
 import { freeNames, parts, renamed } from './names.js'
-import { bare, isComment, MARK, parseSource, stringNode, tagName } from './parse.js'
+import { bare, isComment, MARK, parseSource, tagName } from './parse.js'
 import { homesAt } from './reach.js'
 
 /**
@@ -360,6 +360,11 @@ function isFixed(mod, given) {
   return false
 }
 
+/** What an attribute says, when that is nothing but words. */
+function plainOf(value) {
+  const node = bare(value?.type === 'JSXExpressionContainer' ? value.expression : value)
+  return node?.type === 'StringLiteral' ? node.value : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : ''
+}
 const attributesOf = (node) => node.openingElement.attributes.filter((a) => a.type === 'JSXAttribute' && a.name.name !== MARK)
 const isTitle = (node) => node.type === 'JSXElement' && /^(title|desc)$/.test(tagName(node.openingElement.name))
 
@@ -378,7 +383,7 @@ export function readCode(mod, whole) {
       if (LOOKS.has(name)) shape.attrs[name] = /^(String|Numeric)Literal$/.test(inner?.type) ? neat(String(inner.value)) : { code: mod.code.slice(inner.start, inner.end) }
       if (name === 'style' && inner.type === 'ObjectExpression') for (const { key, value } of inner.properties) if (LOOKS.has(key?.name) && value?.type === 'StringLiteral') shape.attrs[key.name] = value.value
       // Of the tag itself the page tells what its classes do.
-      if (name === 'className' && node !== whole) for (const [, side, color] of (stringNode(value)?.value ?? '').matchAll(/(?<!\S)(fill|stroke)-([a-z]\S*)/g)) shape.attrs[side] = color === 'current' ? AROUND : color
+      if (name === 'className' && node !== whole) for (const [, side, color] of plainOf(value).matchAll(/(?<!\S)(fill|stroke)-([a-z]\S*)/g)) shape.attrs[side] = color === 'current' ? AROUND : color
     }
     for (const child of node.children) {
       if (child.type === 'JSXText' || isComment(child) || isTitle(child)) continue
@@ -413,7 +418,7 @@ export function goneFrom(mod, { tag, node }) {
 export const linesOf = (node) => {
   const found = []
   const visit = (one) => {
-    for (const { name: { name }, value } of attributesOf(one)) if (name === 'd' || name === 'points') found.push(stringNode(value)?.value ?? '')
+    for (const { name: { name }, value } of attributesOf(one)) if (name === 'd' || name === 'points') found.push(plainOf(value))
     for (const child of one.children) if (child.type === 'JSXElement') visit(child)
   }
   visit(node)
