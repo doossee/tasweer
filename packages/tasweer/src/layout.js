@@ -8,6 +8,9 @@ const lineEnd = (code, at) => {
 }
 export const indentAt = (code, at) => code.slice(lineStart(code, at)).match(/^[ \t]*/)[0]
 
+/** New lines end the way all lines of the file did. */
+export const sameEnds = (code, before) => (/\r\n/.test(before) && !/(^|[^\r])\n/.test(before) ? code.replace(/(^|[^\r])(?=\n)/g, '$1\r') : code)
+
 /** One level of indentation, as this file has it. */
 const step = (code) => (/^\t/m.test(code) ? '\t' : /^ {2}\S/m.test(code) ? '  ' : /^ {4}\S/m.test(code) ? '    ' : '  ')
 
@@ -39,7 +42,7 @@ export function indented(text, indent) {
   if (!text.includes('\n')) return text
   // The block is parsed on its own only to find template literals.
   const fixed = text.includes('`') ? fixedLines(parseSource(`(<>${text}</>)`).program) : new Set()
-  return text.split('\n').map((line, i) => (i && line && !fixed.has(i + 1) ? indent + line : line)).join('\n')
+  return text.split('\n').map((line, i) => (i && line.trim() && !fixed.has(i + 1) ? indent + line : line)).join('\n')
 }
 
 /** Where a block starts when the comment above it counts as part of it. */
@@ -64,7 +67,7 @@ export function remove(s, mod, list, node) {
   let from = lineStart(code, start)
   let to = Math.min(lineEnd(code, node.end) + 1, code.length)
   // Of two blank lines that would meet, one stays; none stays at the edge of the parent.
-  const blank = /^[ \t]*\n/
+  const blank = /^[ \t]*\r?\n/
   const last = !rest.some((c) => c.start > node.end)
   while (blank.test(code.slice(lineStart(code, from - 1), from)) && (last || blank.test(code.slice(to)))) from = lineStart(code, from - 1)
   if (!rest.some((c) => c.end < start)) while (blank.test(code.slice(to))) to += code.slice(to).match(blank)[0].length

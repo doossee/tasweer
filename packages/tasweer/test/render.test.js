@@ -642,6 +642,56 @@ test('правки фраз проверяются за один проход п
   assert.equal((await p.model()).edits.filter((e) => e.stale).length, 30)
 })
 
+test('концы строк остаются такими, какими были', async () => {
+  const crlf = (text) => text.replaceAll('\n', '\r\n')
+  const page = `import { A } from "./A"\n\nexport function Page() {\n  return (\n    <main>\n      <h1>Hi</h1>\n\n      <p>\n        One\n\n        <b>1</b>\n      </p>\n\n      <A />\n    </main>\n  )\n}\n`
+  const words = '{\n  "ru": { "a": "А" },\n  "en": {}\n}\n'
+  const edits = [
+    (id) => ({ type: 'move', id: id('h1'), place: { after: id('p') } }),
+    (id) => ({ type: 'duplicate', id: id('p') }),
+    (id) => ({ type: 'wrap', id: id('p'), direction: 'row' }),
+    (id) => ({ type: 'remove', id: id('p') }),
+    (id) => ({ type: 'insert', place: { before: id('p') }, block: 'row' }),
+    () => ({ type: 'locale', space: 'locales/all#0', path: ['a'], locale: 'en', value: 'A' }),
+  ]
+  for (const edit of edits) {
+    const [lf, windows] = await Promise.all([(text) => text, crlf].map(async (ends) => {
+      const { p } = project({ 'src/Page.tsx': ends(page), 'src/A.tsx': ends('export const A = () => <i />\n'), 'locales/all.json': ends(words) })
+      await stage(p, edit((tag) => finder(p)('src/Page.tsx', tag)))
+      return (await p.output())[0].after
+    }))
+    assert.ok(lf && !/ \n/.test(lf), lf)
+    assert.equal(windows, crlf(lf))
+  }
+})
+
+test('файл, который следует настройкам Prettier и редактора, следует им и после правки', async () => {
+  const { p } = project({
+    ...boxes,
+    'package.json': '{}',
+    'node_modules/prettier/index.js': `const own = {
+  resolveConfig: async (file, options) => ({ tabWidth: options?.editorconfig ? 6 : 2 }),
+  format: async (code, { tabWidth }) => (tabWidth === 6 ? code.replace('<h1>Long</h1>', '<h1>\\n        Long\\n      </h1>') : ''),
+}
+module.exports = Object.create(null)
+for (const name of Object.keys(own)) module.exports[name] = own[name]
+`,
+  })
+  await stage(p, { type: 'text', id: finder(p)('src/A.tsx', 'h1'), index: 0, value: 'Long' })
+  assert.match((await p.output())[0].after, /<h1>\n {8}Long\n {6}<\/h1>/)
+})
+
+test('файл в старой кодировке остаётся нетронутым', async () => {
+  const { p } = project(boxes)
+  const old = Buffer.concat([Buffer.from('// '), Buffer.from([0xcf, 0xf0, 0xe8]), Buffer.from(`\n${boxes['src/A.tsx']}`)])
+  await stage(p, { type: 'text', id: finder(p)('src/B.tsx', 'i'), index: 0, value: 'BB' })
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), old)
+  await assert.rejects(stage(p, { type: 'text', id: finder(p)('src/A.tsx', 'h1'), index: 0, value: 'AA' }), /старой кодировке/)
+  assert.throws(() => p.put('src/A.tsx', ''), /старой кодировке/)
+  assert.deepEqual(await p.write(), ['src/B.tsx'])
+  assert.deepEqual(fs.readFileSync(path.join(p.root, 'src/A.tsx')), old)
+})
+
 test('a session branch gets a commit while the working copy stays put', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsv-test-'))
   const sh = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()

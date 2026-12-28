@@ -1,4 +1,5 @@
 // Builds the model the editor works with: elements, components, usages, hand-written look-alikes.
+import { isUtf8 } from 'node:buffer'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -459,6 +460,7 @@ export class Project {
     const address = input.id ?? input.target ?? input.cva ?? place
     const mod = address && mods.get(fileOf(address))
     if (!mod) throw new EditError('Файл не найден в проекте.')
+    this.writable(mod.file)
     this.follow(new Map([[mod.file, mod]]))
     if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods)
     const live = this.live(mod)
@@ -741,6 +743,7 @@ export class Project {
     const at = this.phrases().at(space, locale)
     if (!at) throw new EditError('Файл перевода не найден.')
     const { file, index, inner } = at
+    this.writable(file)
     const same = (e) => e.type === 'locale' && e.file === file && e.index === index && e.locale === locale && e.path.join('.') === way.join('.')
     const old = this.edits.find(same)
     const edit = { type: 'locale', uid: old?.uid ?? randomBytes(4).toString('hex'), ...(old && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
@@ -759,7 +762,7 @@ export class Project {
    *   whole files or ready patches; `before` is the drafted code they started from
    */
   stagePatches(changes, pair, name) {
-    for (const { file } of changes) this.inside(file)
+    for (const { file } of changes) this.writable(file)
     const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
       type: 'patch', uid: randomBytes(4).toString('hex'), pair, name, file,
       rev: this.isModule(file) ? this.read(file).rev : '',
@@ -946,15 +949,16 @@ export class Project {
     return { drafts: [...new Set([...files, ...this.edits.map((e) => e.file)])], files: Object.keys(step.files ?? {}) }
   }
 
-  /** Where a file of the project is on the disk. Nothing is written anywhere else. */
-  inside(file) {
+  /** Where a file is on the disk, if it may be changed: nothing is written outside of the project, or where letters would be spoiled. */
+  writable(file) {
     const full = path.join(this.root, file)
     if (![this.root, this.src].some((dir) => full.startsWith(dir + path.sep))) throw new EditError(`Файл ${file} не из этого проекта.`)
+    if (fs.existsSync(full) && !isUtf8(fs.readFileSync(full))) throw new EditError(`Файл ${file} сохранён в старой кодировке. Чтобы не испортить в нём буквы, пересохраните его в UTF-8.`)
     return full
   }
 
   put(file, code) {
-    const full = this.inside(file)
+    const full = this.writable(file)
     if (code === null) return fs.rmSync(full)
     fs.mkdirSync(path.dirname(full), { recursive: true })
     fs.writeFileSync(full, code)
@@ -971,7 +975,7 @@ export class Project {
             this.put(one.file, one.before)
           } catch {} // What could not be written is as it was.
         }
-        throw new EditError(`Не получилось записать ${file} (${error.code ?? error.message}). Файлы остались как были.`)
+        throw error instanceof EditError ? error : new EditError(`Не получилось записать ${file} (${error.code ?? error.message}). Файлы остались как были.`)
       }
     })
   }
@@ -1035,8 +1039,10 @@ export class Project {
   async formatted(file, before, after) {
     const full = path.join(this.root, file)
     try {
-      const prettier = await import(pathToFileURL(createRequire(path.join(this.root, 'package.json')).resolve('prettier')))
-      const options = { ...(await prettier.resolveConfig(full)), filepath: full }
+      const found = await import(pathToFileURL(createRequire(path.join(this.root, 'package.json')).resolve('prettier')))
+      // Some versions give everything under one name.
+      const prettier = found.resolveConfig ? found : found.default
+      const options = { ...(await prettier.resolveConfig(full, { editorconfig: true })), filepath: full }
       if ((await prettier.format(before, options)) !== before) return after
       return await prettier.format(after, options)
     } catch {

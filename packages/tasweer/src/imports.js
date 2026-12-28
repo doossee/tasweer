@@ -94,7 +94,7 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const relatives = nodes.filter((n) => kin(n) === best)
   let group = relatives
   relatives.forEach((n, i) => {
-    if (i && /\n[ \t]*\n/.test(code.slice(relatives[i - 1].end, n.start))) group = relatives.slice(i)
+    if (i && /\n[ \t]*\r?\n/.test(code.slice(relatives[i - 1].end, n.start))) group = relatives.slice(i)
   })
   const next = best > 0 && group.find((n) => compare(n.source.value, importPath) > 0)
   if (next) s.appendLeft(next.start, `${line}\n`)

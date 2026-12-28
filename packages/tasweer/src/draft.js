@@ -5,6 +5,7 @@ import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
 import { openGate } from './gate.js'
 import { dropImports } from './imports.js'
+import { sameEnds } from './layout.js'
 import { setPhrase } from './locales.js'
 import { parseModule } from './parse.js'
 import { lineMap } from './rebase.js'
@@ -110,8 +111,9 @@ export function fold(mod, edits) {
 }
 
 /** Drafts of a file that is not a component: styles, translations, plain code. */
-export function foldText(file, code, edits) {
+export function foldText(file, before, edits) {
   const failed = new Set()
+  let code = before
   for (const edit of edits) {
     try {
       const next = edit.type === 'locale' ? setPhrase(file, code, edit) : patched(code, edit.patch)
@@ -122,7 +124,7 @@ export function foldText(file, code, edits) {
       failed.add(edit)
     }
   }
-  return { code, failed }
+  return { code: sameEnds(code, before), failed }
 }
 
 /** What goes into the file. */
@@ -130,7 +132,7 @@ export function output(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = new MagicString(plain.code)
   dropImports(s, plain, mod)
-  return s.toString()
+  return sameEnds(s.toString(), mod.code)
 }
 
 /** What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone. */
