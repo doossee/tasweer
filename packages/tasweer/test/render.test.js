@@ -699,17 +699,20 @@ test('правка, которой нет места, ждёт вместе со
   const at = finder(p)
   await stage(p, { type: 'move', id: at('src/A.tsx', 'p'), place: { after: at('src/B.tsx', 'i') }, name: 'p' })
   await stage(p, { type: 'text', id: at('src/A.tsx', 'h1'), index: 0, value: 'AA' })
-  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), box('B', ['<u>new</u>']))
+  // The neighbour is gone, and the block still knows what it has come into.
+  const other = box('B', ['<u>new</u>'])
+  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), other)
+  assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['insert', false], ['remove', false], ['text', false]])
+  // Its own words are other ones in the code: nobody knows which of them should move.
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('Block', 'New words'))
   assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['insert', true], ['remove', true], ['text', false]])
   assert.deepEqual(await p.write(), ['src/A.tsx'])
-  assert.equal(read('src/A.tsx'), boxes['src/A.tsx'].replace('>A<', '>AA<'))
+  assert.deepEqual([read('src/A.tsx'), read('src/B.tsx')], [boxes['src/A.tsx'].replace('>A<', '>AA<').replace('Block', 'New words'), other])
   assert.deepEqual(p.edits.map((e) => e.type), ['insert', 'remove'])
   assert.deepEqual(await p.write(), [])
-  // The place is there again, but the block itself has got other words in the code.
-  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), boxes['src/B.tsx'])
+  // The words are the old ones again, and so there is a place for both.
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('New words', 'Block'))
   assert.deepEqual((await p.model()).edits.map((e) => e.stale), [false, false])
-  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('Block', 'New words'))
-  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [true, true])
 })
 
 test('файлы пишутся все или ни одного', async () => {

@@ -1,5 +1,5 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { changeClasses, propertyOf, splitClass, tokens } from "tasweer/classes"
+import { changeClasses, colorName, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, Theme } from "@/lib/api"
 import { colorWords } from "@/lib/names"
@@ -280,15 +280,23 @@ export function conditionLabel(condition: string, theme: Theme): string | null {
   return at ? [at.from && `от ${at.from}`, at.to < Infinity && `до ${at.to}`].filter(Boolean).join(" ") + " px" : (CONDITIONS[condition] ?? null)
 }
 
-/** An edit of classes in words: "Скругление: 12". */
-export function describeChange(key: string, value: string | null, theme: Theme) {
+/** What a property is called, and for which screens or states: "Скругление от 768 px". */
+export function propertyLabel(key: string, theme: Theme) {
   const { condition, property } = splitKey(key)
   const when = conditionLabel(condition, theme) ?? condition
+  return `${PROPERTIES[property]?.label ?? property}${when && ` ${when}`}`
+}
+/** What a class sets there: "12", "карточка". */
+export function classLabel(key: string, value: string | null, theme: Theme) {
+  const { property } = splitKey(key)
   const { util } = splitClass(value ?? "")
   const def = PROPERTIES[property]
-  const name = !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? colorWords(util.replace(/^[a-z]+-/, "")).toLowerCase() : def ? stepBy(property, util, theme)!.name : value
-  return `${def?.label ?? property}${when && ` ${when}`}: ${name}`
+  return !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? colorWords(util.replace(/^[a-z]+-/, "")).toLowerCase() : def ? stepBy(property, util, theme)!.name : value
 }
+/** The colour of the site that a class sets, by its name. */
+export const colorOf = (key: string, value: string) => (PROPERTIES[splitKey(key).property]?.color ? colorName(splitClass(value).util.replace(/^[a-z]+-/, "")) : null)
+/** An edit of classes in words: "Скругление: 12". */
+export const describeChange = (key: string, value: string | null, theme: Theme) => `${propertyLabel(key, theme)}: ${classLabel(key, value, theme)}`
 
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {

@@ -14,7 +14,7 @@ export const places = (n: number) => plural(n, "месте", "местах", "м
 /** How heavy a file is. */
 export const weightOf = (bytes: number) => (bytes < 1 << 20 ? `${Math.max(1, Math.round(bytes / 1024))} КБ` : `${(bytes / (1 << 20)).toFixed(1).replace(".", ",")} МБ`)
 
-const TAGS: Record<string, string> = {
+export const TAGS: Record<string, string> = {
   main: "Содержимое", section: "Секция", header: "Шапка", footer: "Подвал", nav: "Навигация", aside: "Боковая панель",
   form: "Форма", ul: "Список", ol: "Список", li: "Пункт списка", img: "Картинка", svg: "Иконка", button: "Кнопка", input: "Поле", a: "Ссылка", Link: "Ссылка", NavLink: "Ссылка",
   h1: "Заголовок 1", h2: "Заголовок 2", h3: "Заголовок 3", p: "Абзац", span: "Текст", label: "Подпись",
@@ -65,6 +65,14 @@ export function labelOf(model: Model, id: string) {
   return nameOf(model, model.elements[id]) + (text ? ` ${quote(text)}` : "")
 }
 
+/** What a person calls a block out of sight. Inside of a component the words differ from copy to copy, and next to words that are told anyway they are not said twice. */
+export function blockOf(model: Model, id: string, plain = false) {
+  const el = model.elements[id]
+  const home = model.components[el.owner ?? ""]
+  if (home && home.kind !== "single") return `${home.name}: ${nameOf(model, el)}`
+  return plain ? nameOf(model, el) : labelOf(model, id)
+}
+
 export const isComponent = (model: Model, el: ElementInfo) => Boolean(el.component && model.components[el.component].kind !== "single")
 
 /** One block by its name, several by their number. */
@@ -106,7 +114,7 @@ const toldOf = (value: string | number | boolean | null) => {
   if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
   return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
 }
-const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
+export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
 const changesOf = (changes: Changes) => {
@@ -126,6 +134,9 @@ export function madeIn(model: Model): Edit[][] {
   }
   return [...made.values()]
 }
+
+/** It waits only because its file cannot be read now: somebody has left it half-written. */
+export const isHeldUp = (model: Model, { file }: Edit) => model.broken.some((b) => b.file === file)
 
 /** Languages that some of these edits have not reached. */
 export const leftIn = (edits: Edit[]) => [...new Set(edits.flatMap((e) => e.left ?? []))]
@@ -147,6 +158,8 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
 
 /** What an edit has done, thing by thing. `back` takes only this one back, and `mark` is the language of words. */
 export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; mark?: string }[] {
+  // Written anew for the code of others, it is still the edit that the person has made.
+  if (e.type === "patch" && e.like) return linesOf(model, e.like).map(({ text, mark }) => ({ text, mark }))
   if (e.type === "locale") return [{ text: describe(model, e), mark: e.locale }]
   if (e.type !== "class" || e.was === undefined) return [{ text: describe(model, e) }]
   const all = changedBy(e.was, e.changes, model.theme)
@@ -198,8 +211,10 @@ function describe(model: Model, e: Edit): string {
     case "patch":
       if (shown) return `${e.picture!.light ? "Картинка легче" : e.picture!.moved ? "Картинка сдвинута" : "Другая картинка"}: ${shown}`
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
+      if (e.joint) return "Соединено с правками коллег"
       return `Claude: ${quote(e.name)}`
     case "asset":
+      if (shown) return `Другая картинка: ${shown}`
       return `Claude: ${quote(e.name ?? "")}`
     case "variant":
       return `Новый вариант ${e.name}`

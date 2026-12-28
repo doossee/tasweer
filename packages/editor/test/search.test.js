@@ -35,6 +35,11 @@ test('a page is called as in the menus, then by its own heading, then by a link 
   assert.deepEqual(pagesOf([], '/orders/7'), ['/orders', '/map', '/board', '/orders/7', '/orders/8'])
 })
 
+test('a page that is being loaded anew has no address, and still tells what its links are called', () => {
+  learnPages({ ...page('/plans', ['Plans'], [['/plans/3', 'Third plan']]), location: null })
+  assert.deepEqual([pageName('/plans'), pageName('/plans/3')], [undefined, 'Third plan'])
+})
+
 test('an address without a name is told without its keys', () => {
   assert.equal(placeName('/people/11111111-1111-4111-8111-111111111111/bills/cm5x0k3zt0001la08h2d9f3qv?tab=2'), '/people/…/bills/…')
   assert.equal(placeName('/orders/120045/print'), '/orders/…/print')

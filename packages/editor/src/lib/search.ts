@@ -101,8 +101,8 @@ export function learnPages(doc: Document) {
   }
   const heading = doc.querySelector("h1")
   const own = heading && named(headOf(heading))
-  // Its words may still have been on their way when the page was looked at first.
-  if (own && doc.location.pathname.startsWith(SITE)) names.own.set(onSite(doc.location), own)
+  // Its words may still have been on their way when the page was looked at first. One that is being loaded anew has left its window, and its address with it.
+  if (own && doc.location?.pathname.startsWith(SITE)) names.own.set(onSite(doc.location), own)
 }
 /** Addresses that have been seen on the site, the ones of its menus first. */
 const seen = () => [...new Set(Object.values(names).flatMap((found) => [...found.keys()]))]
