@@ -15,11 +15,12 @@ import { calledOf } from "@/lib/words"
 type Insert = Extract<EditInput, { type: "insert" }>
 export type Piece = { block: NonNullable<Insert["block"]> } | { componentKey: string } | Pick<Extract<Insert, { icon: unknown }>, "icon">
 
-const BLOCKS: [NonNullable<Insert["block"]>, string, LucideIcon][] = [
-  ["heading", "Заголовок", Heading],
-  ["text", "Абзац", Type],
-  ["row", "Ряд", Columns2],
-  ["column", "Колонка", Rows2],
+/** What it is, its name, and other words that it is looked for by. */
+const BLOCKS: [NonNullable<Insert["block"]>, string, string, LucideIcon][] = [
+  ["heading", "Заголовок", "текст название title heading", Heading],
+  ["text", "Абзац", "текст подпись описание text paragraph", Type],
+  ["row", "Ряд", "рядом строка row", Columns2],
+  ["column", "Колонка", "столбец стопка column stack", Rows2],
 ]
 
 type Props = {
@@ -42,7 +43,7 @@ type Props = {
 /** A list that is longer than this is looked through by typing. */
 const LONG = 6
 
-/** New blocks for the page: components of the system first, then plain text and containers. */
+/** New blocks for the page: the plain ones, which any page is made of, and then the components of the project, those of its system first. */
 export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture, ref }: Props) {
   const [typed, setTyped] = useState("")
   /** An icon is being chosen. */
@@ -51,7 +52,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
   const components = all.filter((c) => fits(c.name, calledOf(c.name), typed))
   /** `on`: the menu goes on with it. */
   const blocks: { name: string; icon: LucideIcon; on?: boolean; run(): void }[] = [
-    ...BLOCKS.map(([block, name, icon]) => ({ name, words: "", icon, run: () => onInsert({ block }) })),
+    ...BLOCKS.map(([block, name, words, icon]) => ({ name, words, icon, run: () => onInsert({ block }) })),
     { name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, run: onPicture },
     ...(doc && model.icons.length ? [{ name: "Иконка…", words: "значок знак символ пиктограмма icon", icon: Smile, on: true, run: () => setIcons(true) }] : []),
   ].filter(({ name, words }) => fits(name, words, typed))
@@ -79,7 +80,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
           />
         </PopoverContent>
       ) : (
-        <PopoverContent className="max-h-96 w-64 overflow-y-auto">
+        <PopoverContent className="max-h-112 w-64 overflow-y-auto">
           {all.length > LONG && (
             <form
               className="sticky -top-1.5 -m-1.5 mb-0 bg-popover p-1.5"
@@ -88,14 +89,27 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
                 const [component] = components
                 const [block] = blocks
                 if (!typed.trim() || !(component || block)) return
-                if (component || !block.on) change(false)
-                component ? onInsert({ componentKey: component.key }) : block.run()
+                if (!block?.on) change(false)
+                block ? block.run() : onInsert({ componentKey: component.key })
               }}
             >
               <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
             </form>
           )}
           <PanelNote className="px-2 py-1.5">{where ?? "Выберите, что вставить, потом покажите место на сайте."}</PanelNote>
+          <div className="grid grid-cols-2">
+            {blocks.map(({ name, icon: Icon, on, run }) => {
+              const cell = (
+                <RowButton key={name} onClick={run}>
+                  <Icon />
+                  {name}
+                </RowButton>
+              )
+              return on ? cell : <PopoverClose asChild key={name}>{cell}</PopoverClose>
+            })}
+          </div>
+          {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
+          {!components.length && !blocks.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
           {components.map((c) => (
             <PopoverClose asChild key={c.key}>
               <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
@@ -104,17 +118,6 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
               </RowButton>
             </PopoverClose>
           ))}
-          {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
-          {!components.length && !blocks.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
-          {blocks.map(({ name, icon: Icon, on, run }) => {
-            const row = (
-              <RowButton key={name} onClick={run}>
-                <Icon />
-                {name}
-              </RowButton>
-            )
-            return on ? row : <PopoverClose asChild key={name}>{row}</PopoverClose>
-          })}
         </PopoverContent>
       )}
     </Popover>
