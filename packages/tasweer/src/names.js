@@ -16,6 +16,12 @@ function bind(pattern, into) {
   else if (pattern.type === 'RestElement') bind(pattern.argument, into)
 }
 
+/** Names that a pattern makes. */
+export function namesOf(pattern, into = new Set()) {
+  bind(pattern, into)
+  return into
+}
+
 /** Names used in `node` and not made in it. */
 export function freeNames(node) {
   const free = new Set()

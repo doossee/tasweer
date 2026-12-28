@@ -13,7 +13,8 @@ import { getModel, post, watch, type Model } from "@/lib/api"
 import { hear } from "@/lib/live"
 import { EditorScreen } from "@/screens/EditorScreen"
 
-export type Send = (name: string, body?: object) => Promise<Model | null>
+/** `act` is offered together with the reason when it cannot be done. */
+export type Send = (name: string, body?: object, act?: ToastAct) => Promise<Model | null>
 type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be done about it right away. */ act?: ToastAct }
 export type ToastAct = { label: string; run(): void }
 export type Say = (text: string, bad?: boolean, act?: ToastAct) => void
@@ -47,14 +48,14 @@ export function App() {
     return () => clearTimeout(timer)
   }, [toast])
 
-  const send: Send = useCallback(async (name, body) => {
+  const send: Send = useCallback(async (name, body, act) => {
     setBusy(true)
     try {
       const next = await post(name, body)
       setModel(next)
       return next
     } catch (error) {
-      say((error as Error).message, true)
+      say((error as Error).message, true, act)
       return null
     } finally {
       setBusy(false)

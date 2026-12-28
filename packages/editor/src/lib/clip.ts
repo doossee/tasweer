@@ -1,0 +1,68 @@
+import { useEffect, useRef, useState } from "react"
+
+import type { Say } from "@/App"
+import { copyBlocks, type ElementInfo, type Model } from "@/lib/api"
+import { firstWords, type Tree } from "@/lib/tree"
+import { labelAll } from "@/lib/words"
+
+/** Blocks that were copied. Their code is kept by the server, and the clipboard only says which they are: whatever is copied after them takes their place. */
+export type Clip = { key: string; root: string; ids: string[]; name: string; /** The boxes they stood in, and what they are: a copy of a card goes next to a card, not into it. */ parents: string[]; kinds: string[] }
+
+const kindOf = (el: ElementInfo) => el.component ?? (el.tag === "div" ? null : el.tag)
+export const isBeside = (clip: Clip, el: ElementInfo) => Boolean(el.list && (clip.ids.includes(el.id) || clip.parents.includes(el.parent ?? "") || clip.kinds.includes(kindOf(el) ?? "")))
+
+const TYPE = "application/x-tasweer"
+
+type Options = {
+  model: Model
+  tree: Tree | undefined
+  /** What is copied: nothing while the site is in use. */
+  blocks: ElementInfo[]
+  /** Blocks can be put on the page now. */
+  open: boolean
+  say: Say
+  onCut(): void
+  onPaste(clip: Clip): void
+}
+
+/** ⌘C, ⌘X and ⌘V for blocks. Text that is selected or being typed keeps its own. */
+export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Options) {
+  const [clip, setClip] = useState<Clip | null>(null)
+  const onEvent = (e: ClipboardEvent) => {
+    const { clipboardData: data } = e
+    if (e.defaultPrevented || !data || !open || (e.target as HTMLElement).closest?.("input, textarea, [contenteditable], [role=dialog]")) return
+    if (e.type === "paste") {
+      const found = data.getData(TYPE)
+      if (!found) return
+      e.preventDefault()
+      const taken: Clip = JSON.parse(found)
+      if (taken.root !== model.project.root) return say("Этот блок скопирован в другом проекте. Сюда его может перенести Claude: приложите снимок и попросите сделать так же", true)
+      return onPaste(taken)
+    }
+    if (!blocks.length || !getSelection()?.isCollapsed) return
+    e.preventDefault()
+    const ids = blocks.map((el) => el.id)
+    const next: Clip = { key: crypto.randomUUID(), root: model.project.root, ids, name: labelAll(model, ids), parents: blocks.flatMap((el) => el.parent ?? []), kinds: blocks.flatMap((el) => kindOf(el) ?? []) }
+    data.setData(TYPE, JSON.stringify(next))
+    data.setData("text/plain", ids.flatMap((id) => tree?.byId.get(id)?.[0] ?? []).map((node) => (node.doms[0] as HTMLElement | undefined)?.innerText?.trim() || firstWords(node)).join("\n"))
+    const cut = e.type === "cut"
+    copyBlocks(ids, next.key).then(
+      () => {
+        setClip(next)
+        if (cut) onCut()
+        else say(`Скопировано: ${next.name}`)
+      },
+      (error) => say(error.message, true)
+    )
+  }
+  const latest = useRef(onEvent)
+  latest.current = onEvent
+  useEffect(() => {
+    const listener = (e: ClipboardEvent) => latest.current(e)
+    const names = ["copy", "cut", "paste"] as const
+    for (const name of names) window.addEventListener(name, listener)
+    return () => names.forEach((name) => window.removeEventListener(name, listener))
+  }, [])
+  /** From a menu the same event is asked for, so that the clipboard gets the blocks too. */
+  return { clip, copy: () => void document.execCommand("copy"), cut: () => void document.execCommand("cut") }
+}

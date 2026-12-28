@@ -3,10 +3,12 @@ import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, remove, startOf } from './layout.js'
-import { freeNames, topNames } from './names.js'
+import { EditError } from './errors.js'
+import { freeNames } from './names.js'
 import { children, MARK, VOID } from './parse.js'
+import { addHooks, reach } from './reach.js'
 
-export class EditError extends Error {}
+export { EditError }
 
 const jsxText = (value) => (/[{}<>&]/.test(value) || value !== value.trim() ? `{${JSON.stringify(value)}}` : value)
 
@@ -68,11 +70,13 @@ function movable(mod, id) {
   return element
 }
 
-/** A block that leaves its function may only use what the whole file can see. */
-export function checkReach(mod, node) {
-  const top = topNames(mod.ast)
-  const local = freeNames(node).filter((name) => !top.has(name) && name !== 'React')
-  if (local.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${local.join(', ')}.`)
+/** Neighbours from the first to the last, with all that stands between them, as one piece of markup. */
+function run(mod, first, last) {
+  if (first === last) return first.node
+  const list = first.listNode
+  if (!list || list !== last.listNode || first.unitNode.start > last.unitNode.start) throw new EditError('Вместе это можно сделать только с соседними блоками.')
+  const [from, to] = [first, last].map(({ unitNode }) => list.children.indexOf(unitNode))
+  return { type: 'JSXFragment', start: first.unitNode.start, end: last.unitNode.end, loc: { start: first.unitNode.loc.start, end: last.unitNode.loc.end }, children: list.children.slice(from, to + 1) }
 }
 
 /** `{user && <Card>{user.name}</Card>}`: outside of that condition there may be no user to read from. */
@@ -141,7 +145,7 @@ const change = {
       if (target === element.node && !edit.place.into) return
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
-    if ((edit.place.into ? goal.scope : goal.listScope) !== element.listScope) checkReach(mod, element.node)
+    addHooks(s, mod, goal.owner, reach(mod, element.node, mod, goal, Boolean(edit.place.into)))
     checkGuards(mod, element.node, edit.place.into ? goal.node : goal.listNode)
     const text = cut(mod, element.node, startOf(mod, element.listNode, element.node))
     remove(s, mod, element.listNode, element.node)
@@ -152,19 +156,25 @@ const change = {
     remove(s, mod, element.listNode, element.node)
   },
   duplicate(s, mod, edit) {
-    const element = movable(mod, edit.id)
-    beside(s, mod, element.listNode, element.node, 'after', unmarked(cut(mod, element.node)))
+    const first = movable(mod, edit.id)
+    const last = edit.last ? movable(mod, edit.last) : first
+    beside(s, mod, last.listNode, last.node, 'after', unmarked(cut(mod, run(mod, first, last))))
   },
   wrap(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     if (attrNode(element, 'key')) throw new EditError('Этот блок повторяется из списка в коде.')
-    around(s, mod, element.node, `<div className="${edit.classes}">`, '</div>')
+    const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : element.node
+    around(s, mod, node, `<div className="${edit.classes}">`, '</div>')
   },
   insert(s, mod, edit) {
     let text = edit.code
     for (const [name, local] of addImports(s, mod, edit.needs)) {
       if (local !== name) text = text.replace(new RegExp(`(</?)${name}\\b`, 'g'), `$1${local}`)
     }
+    // Another edit may have brought the same hook in the meantime.
+    const owner = mod.elements.get(edit.place.into ?? edit.place.before ?? edit.place.after)?.owner
+    const body = mod.components.get(owner)?.fn.body
+    addHooks(s, mod, owner, edit.hooks?.filter(({ line }) => !mod.code.slice(body?.start, body?.end).includes(line)))
     put(s, mod, edit.place, text)
   },
   replace(s, mod, edit) {

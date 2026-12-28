@@ -1,5 +1,6 @@
 import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
 import { describeChange } from "@/lib/properties"
+import { firstWords, type Tree } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
 export function plural(n: number, one: string, few: string, many: string) {
@@ -27,14 +28,25 @@ export function nameOf(model: Model, el: ElementInfo): string {
   return TAGS[el.tag] ?? el.tag
 }
 
+let page: Tree | undefined
+/** The page that is open. A block whose words come from somewhere else is told from others by what it shows there. */
+export const knowPage = (tree: Tree | undefined) => void (page = tree)
+
+/** The first words of a block, as they stand in the code or on the page. */
+export function wordsOf(model: Model, id: string) {
+  const node = page?.byId.get(id)?.[0]
+  return model.elements[id].texts[0]?.value ?? (node ? firstWords(node) : "")
+}
 /** Name with its text, for lists where the block itself is out of sight. */
 export function labelOf(model: Model, id: string) {
-  const el = model.elements[id]
-  const text = el.texts[0]?.value
-  return nameOf(model, el) + (text ? ` ${quote(text)}` : "")
+  const text = wordsOf(model, id)
+  return nameOf(model, model.elements[id]) + (text ? ` ${quote(text)}` : "")
 }
 
 export const isComponent = (model: Model, el: ElementInfo) => Boolean(el.component && model.components[el.component].kind !== "single")
+
+/** One block by its name, several by their number. */
+export const labelAll = (model: Model, ids: string[]) => (ids.length === 1 ? labelOf(model, ids[0]) : plural(ids.length, "блок", "блока", "блоков"))
 
 /** In how many places a change of this element shows. */
 export const usagesOf = (model: Model, id: string) => model.components[model.elements[id].owner ?? ""]?.usages.length ?? 0
@@ -65,7 +77,7 @@ export function describe(model: Model, e: Edit): string {
     case "wrap":
       return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
     case "insert":
-      if (e.from) return `Перенос из ${e.from.split("/").at(-1)}: ${e.name}`
+      if (e.from) return `${e.pair ? "Перенос" : "Копия"} из ${e.from.split("/").at(-1)}: ${e.name}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")

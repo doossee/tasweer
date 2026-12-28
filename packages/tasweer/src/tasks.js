@@ -151,11 +151,12 @@ export function prompt(task, { uiDir, resumed = false, place = () => null, other
   const asked = unanswered(task)
   const earlier = task.turns.slice(0, task.turns.length - asked.length)
   const said = ({ text, details, pictures }) => text + (details ? `\n\n${details}` : '') + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
-  const { page, width, within = [], nth } = task.where ?? {}
+  const { page, width, within = [], nth, also = [] } = task.where ?? {}
   const where = [
     page && `Страница: ${page}${width ? `, ширина экрана ${width}` : ''}`,
     within.length > 0 && `Компоненты вокруг, от ближнего к дальнему: ${within.map((key) => key.replace(/^(.*)#(.*)$/, '$2 ($1)')).join(', ')}`,
     nth && `Таких элементов на странице ${nth[1]}, человек выбрал ${nth[0]}-й по порядку`,
+    also.length > 0 && `Вместе с ним выбраны и другие, просьба касается всех: ${also.map((o) => `${o.label} (${o.file}:${o.line})`).join(', ')}`,
   ].filter(Boolean)
   const parts = [
     !resumed && 'Ты правишь код сайта на React вместе с человеком. Он смотрит на страницу в визуальном редакторе, выбирает на ней элемент и пишет, что изменить. Твои правки сразу появляются у него на странице.',

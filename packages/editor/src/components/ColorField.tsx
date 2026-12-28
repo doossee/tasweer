@@ -18,6 +18,8 @@ type Props = {
   value: string
   /** The colour on the page while no token is set. */
   now?: string
+  /** Said instead of its name. */
+  shown?: string
   /** Open from the start. */
   fresh?: boolean
   colors: string[]
@@ -45,7 +47,7 @@ function paint(color: string) {
 const NOTHING = "0,0,0,0"
 
 /** Picks a colour token. There is no free colour input on purpose. */
-export function ColorField({ label, title, look = "field", value, now, fresh, colors, resolveColor, onPreview, onChange }: Props) {
+export function ColorField({ label, title, look = "field", value, now, shown, fresh, colors, resolveColor, onPreview, onChange }: Props) {
   const token = colorName(value)
   const known = colors.includes(token)
   // What it has from the blocks around goes by the name of its token too.
@@ -61,7 +63,7 @@ export function ColorField({ label, title, look = "field", value, now, fresh, co
         ) : (
           <RowButton aria-label={label} className={cn("justify-between border bg-input px-2.5 text-foreground", value && !known && "border-custom")}>
             <Swatch color={known ? resolveColor(token) : (!value && now) || "transparent"} />
-            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value || taken}</span>
+            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value || shown || taken}</span>
             <ChevronDown className="text-muted-foreground" />
           </RowButton>
         )}

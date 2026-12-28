@@ -1,4 +1,6 @@
 // Where the talk with Claude stands, and how much room it takes.
+import { readKept, useKept } from "@/lib/kept"
+
 export const PLACES = [
   { id: "line", label: "Строкой под сайтом" },
   { id: "bottom", label: "Внизу во всю ширину" },
@@ -13,6 +15,11 @@ export const MODELS = [
   { id: "sonnet", label: "Sonnet", about: "быстрее" },
   { id: "haiku", label: "Haiku", about: "самая быстрая" },
 ] as const
+
+const MODEL = "claude-model"
+export const useModel = () => useKept<string>(MODEL, "")
+/** The one that has been chosen in the chat, for requests that are made elsewhere. */
+export const chosenModel = () => readKept<string>(MODEL, "")
 
 export type Chat = {
   /** It stands in sight unless it was sent away. */

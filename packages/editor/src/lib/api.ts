@@ -172,7 +172,16 @@ export type Task = {
 }
 
 /** What stands around the element that Claude is told about. */
-export type Where = { page: string; width: number; /** Components from the nearest one to the farthest. */ within: string[]; /** Which of the same elements, and of how many. */ nth?: [number, number] }
+export type Where = {
+  page: string
+  width: number
+  /** Components from the nearest one to the farthest. */
+  within: string[]
+  /** Which of the same elements, and of how many. */
+  nth?: [number, number]
+  /** Others that are selected together with it. */
+  also?: { id: string; label: string }[]
+}
 
 export type DataSource = { name?: string; url: string; paths?: string[] }
 
@@ -180,23 +189,25 @@ export type Changes = Record<string, string | null>
 
 /** Where a block goes. The id may stand for a block that code produces: then it is next to all of them. */
 export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
+export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
 /** `name` is what the block is called in the list of changes, where it may be gone from the page. */
 export type EditInput =
   | { type: 'text'; id: string; index: number; value: string }
   | { type: 'prop'; id: string; name: string; value: string | number | boolean | null }
   | { type: 'move'; id: string; place: Place; name: string }
-  | { type: 'remove' | 'duplicate'; id: string; name: string; to?: string }
+  | { type: 'remove'; id: string; name: string; to?: string }
+  | { type: 'duplicate'; id: string; /** The end of a row of neighbours. */ last?: string; name: string }
   | { type: 'locale'; space: string; path: string[]; locale: string; value: string }
   | { type: 'literal'; file: string; index: number; was: string; value: string }
-  | { type: 'wrap'; id: string; direction: 'row' | 'column'; name: string }
+  | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
   | { type: 'class'; target: string; changes: Changes }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
 
-/** Edits the server makes itself: a block that came from another file, and code written by Claude. */
+/** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
@@ -308,6 +319,8 @@ async function call<T>(name: string, body?: object): Promise<T> {
   return { ...own, ...(await call<Model>('model')) } as T
 }
 
+/** Keeps blocks on the server as they are now, to be pasted under this name. */
+export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', { ids, clip })
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')

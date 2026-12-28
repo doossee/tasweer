@@ -1,7 +1,17 @@
 // What an element is, as far as its look goes, and what is changed most often in one like it.
-import { propertyOf, tokens } from "tasweer/classes"
+import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { ElementInfo } from "@/lib/api"
+import type { ElementInfo, Model, Slot } from "@/lib/api"
+
+/** What a place decides for a component that stands in it. */
+export const PLACING = ["display", "m", "w", "maxW", "minW", "h", "stretch", "grow", "shrink", "span", "self", "position", "top", "right", "bottom", "left", "z", "items", "justify"]
+/** What this copy of a component has already been given of its own. It wins over the component, so it can only be changed here. */
+export const ownLook = (classes: string) => (tokens(classes) as string[]).flatMap((cls) => propertyOf(splitClass(cls).util) ?? [])
+
+/** It is a component that does nothing with the classes it is given. */
+export const isDeaf = (model: Model, el: ElementInfo) => !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
+/** Where the classes of an element are, or can be. Nothing when code puts them together. */
+export const slotOf = (model: Model, el: ElementInfo): Slot | null => el.className ?? (el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" })
 
 /** Words straight in the element, not in the blocks that it holds. */
 const speaks = (dom: Element) => [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())

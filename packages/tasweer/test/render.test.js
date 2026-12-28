@@ -172,6 +172,41 @@ test('empty and self-closing containers open up', () => {
 test('a block is wrapped in a row', () =>
   assert.match(run({ type: 'wrap', id: el('p').id, classes: 'flex gap-4' }), /<div className="flex gap-4">\n {8}<p>\n {10}One\n {10}two\n {8}<\/p>\n {6}<\/div>/))
 
+test('neighbours are wrapped and copied together', () => {
+  const mod = parseModule('t.tsx', `const A = ({ on }) => (
+  <main>
+    <h1>1</h1>
+
+    {/* Two */}
+    {on && <p>2</p>}
+    <b>3</b>
+    <i>4</i>
+  </main>
+)
+`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const code = (...edits) => render(mod, edits).code
+  const wrap = { type: 'wrap', id: id('h1'), last: id('b'), classes: 'flex' }
+  assert.equal(code(wrap), `const A = ({ on }) => (
+  <main>
+    <div className="flex">
+      <h1>1</h1>
+
+      {/* Two */}
+      {on && <p>2</p>}
+      <b>3</b>
+    </div>
+    <i>4</i>
+  </main>
+)
+`)
+  assert.match(code({ type: 'duplicate', id: id('b'), last: id('i') }), /<b>3<\/b>\n {4}<i>4<\/i>\n\n {4}<b>3<\/b>\n {4}<i>4<\/i>\n {2}<\/main>/)
+  assert.throws(() => code({ ...wrap, id: id('i') }), /соседними/)
+  assert.throws(() => code({ ...wrap, last: id('main') }), /соседними/)
+  const later = parseModule('t.tsx', mod.code.replace('const A', '// note\nconst A'))
+  assert.match(render(later, rebase([wrap], mod, later)).code, /<b>3<\/b>\n {4}<\/div>/)
+})
+
 test('hand-written button becomes the system one and keeps its place', () => {
   const code = run(swap(el('button').id))
   assert.match(code, /import \{ Button \} from "@\/components\/ui\/button"\n/)
@@ -353,6 +388,58 @@ test('a block moves to another file with its imports, and back as one step', asy
   assert.match((await p.output()).find((o) => o.file.includes('Side')).after, /Run<\/Button>/)
   p.unstage(p.edits[0].uid)
   assert.equal(p.edits.length, 0)
+})
+
+test('copied blocks go anywhere with all they need, even when they are gone from their place', async () => {
+  const { p } = project({
+    ...files,
+    'src/i18n.ts': 'export const useWords = () => ({ t: (key) => key })\n',
+    'src/Home.tsx': `import { Button } from "@/components/ui/button"
+import { useWords } from "./i18n"
+
+export function Home() {
+  const { t } = useWords()
+  return (
+    <main>
+      <h1>{t("hello")}</h1>
+      <Button>Go</Button>
+    </main>
+  )
+}
+`,
+    'src/parts/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <p>x</p>\n    </aside>\n  )\n}\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const paste = async (place, clip) => (await p.track(() => p.paste(place, clip, 'copy'))).select
+  const out = async (file) => (await p.output()).find((o) => o.file === file)?.after
+  p.copy([id('h1'), id('Button')], 'one')
+  await stage(p, { type: 'remove', id: id('h1') })
+  await paste({ into: id('aside') }, 'one')
+  assert.equal(await out('src/parts/Side.tsx'), `import { useWords } from "../i18n"
+import { Button } from "@/components/ui/button"
+
+export function Side() {
+  const { t } = useWords()
+  return (
+    <aside>
+      <p>x</p>
+      <h1>{t("hello")}</h1>
+      <Button>Go</Button>
+    </aside>
+  )
+}
+`)
+  // Once more, at the other end: the hook is there already, and the order stays.
+  const last = await paste({ after: id('p') }, 'one')
+  const side = await out('src/parts/Side.tsx')
+  assert.equal(side.match(/useWords\(\)/g).length, 1)
+  assert.match(side, /<p>x<\/p>\n {6}<h1>\{t\("hello"\)\}<\/h1>\n {6}<Button>Go<\/Button>\n {6}<h1>/)
+  assert.equal((await p.model()).elements[last].tag, 'Button')
+  // Back home nothing has to be brought along.
+  await paste({ after: id('Button') }, 'one')
+  assert.match(await out('src/Home.tsx'), /const \{ t \} = useWords\(\)\n {2}return \(\n {4}<main>\n {6}<Button>Go<\/Button>\n {6}<h1>\{t\("hello"\)\}<\/h1>\n {6}<Button>/)
+  await assert.rejects(paste({ into: id('aside') }, 'other'), /уже нет/)
 })
 
 test('rewritten code keeps the ids of what stayed', async () => {

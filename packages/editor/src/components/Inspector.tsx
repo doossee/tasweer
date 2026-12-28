@@ -1,8 +1,6 @@
 import { useState } from "react"
 import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
 
-import { propertyOf, splitClass, tokens } from "tasweer/classes"
-
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
@@ -15,19 +13,14 @@ import { Input } from "@/components/ui/input"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
-import { openInEditor, type Changes, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
+import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import { useKeyName } from "@/lib/keys"
-import { usualOf } from "@/lib/kinds"
+import { isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { canMove, neighbours } from "@/lib/tree"
 import { isComponent, labelOf, nameOf, places, plural } from "@/lib/words"
-
-/** What a place decides for a component that stands in it. */
-const PLACING = ["display", "m", "w", "maxW", "minW", "h", "stretch", "grow", "shrink", "span", "self", "position", "top", "right", "bottom", "left", "z", "items", "justify"]
-/** What this copy has already been given of its own. It wins over the component, so it can only be changed here. */
-const ownLook = (classes: string) => tokens(classes).flatMap((cls: string) => propertyOf(splitClass(cls).util) ?? [])
 
 export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
@@ -133,8 +126,7 @@ export function ElementInspector({ model, id, match, dom, width, shown, files, p
   const content = !instance ? props : spoken ? words : []
   const settings = props.filter((p) => !content.includes(p))
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
-  const deaf = !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
-  const slot: Slot | null = el.className ?? (el.hasClassName || deaf ? null : { target: el.id, classes: "" })
+  const slot = slotOf(model, el)
   const style = useStyle(dom, model)
 
   return (
@@ -212,7 +204,7 @@ export function ElementInspector({ model, id, match, dom, width, shown, files, p
           <StyleFields
             key={id}
             title={instance ? "Размещение" : "Вид"}
-            slot={slot}
+            slots={[slot]}
             theme={model.theme}
             colors={model.colors}
             resolveColor={actions.resolveColor}
@@ -221,13 +213,13 @@ export function ElementInspector({ model, id, match, dom, width, shown, files, p
             usual={instance ? [] : usualOf(el, dom)}
             only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
             onPreview={actions.preview}
-            onChange={(changes: Changes) => stage({ type: "class", target: slot.target, changes })}
+            onChange={([given]) => stage({ type: "class", ...given })}
           />
         </PanelSection>
       )}
       {!custom && !slot && (
         <PanelSection>
-          <PanelNote>{deaf ? `${nameOf(model, el)} не принимает размещение снаружи. Измените его внутри компонента или оберните в ряд.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
+          <PanelNote>{isDeaf(model, el) ? `${nameOf(model, el)} не принимает размещение снаружи. Измените его внутри компонента или оберните в ряд.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
         </PanelSection>
       )}
 

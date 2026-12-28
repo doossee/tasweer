@@ -34,10 +34,20 @@ function layerRows(model: Model, tree: Tree | undefined, entered: string | null,
   return rows
 }
 
-type LayersProps = { model: Model; tree?: Tree; entered: string | null; selected: TreeNode | null; /** `copy` is the place among the copies of a repeated block. */ onSelect(id: string, copy: number): void; onOpen(id: string): void }
+type LayersProps = {
+  model: Model
+  tree?: Tree
+  entered: string | null
+  selected: TreeNode | null
+  /** What is selected together with it. */
+  more: string[]
+  /** `copy` is the place among the copies of a repeated block. `add`: together with what is selected already. */
+  onSelect(id: string, copy: number, add?: boolean): void
+  onOpen(id: string): void
+}
 
 /** Long lists: nothing here is worked out again unless the page or its blocks have changed. */
-export const Layers = memo(function Layers({ model, tree, entered, selected, onSelect, onOpen }: LayersProps) {
+export const Layers = memo(function Layers({ model, tree, entered, selected, more, onSelect, onOpen }: LayersProps) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
   const rows = useMemo(() => layerRows(model, tree, entered, closed), [model, tree, entered, closed])
   const toggle = (key: string) =>
@@ -56,6 +66,8 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, onS
         const Icon = component ? Component : el.texts.length ? Type : parent ? LayersIcon : Box
         const text = el.texts[0]?.value
         const hint = component && text ? text : text || parent ? "" : firstWords(node)
+        const picked = selected === node || more.includes(node.id)
+        const pick = (add?: boolean) => onSelect(node.id, tree!.byId.get(node.id)!.indexOf(node), add)
         return (
           <li key={key} className="flex items-center [contain-intrinsic-height:--spacing(7)] [content-visibility:auto]" style={{ paddingLeft: depth * 10 }}>
             {parent ? (
@@ -65,7 +77,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, onS
             ) : (
               <span className="w-5 shrink-0" />
             )}
-            <RowButton size="layer" variant={component ? "component" : "default"} className="px-1.5" aria-selected={selected === node} onClick={() => onSelect(node.id, tree!.byId.get(node.id)!.indexOf(node))} onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}>
+            <RowButton size="layer" variant={component ? "component" : "default"} className="px-1.5" aria-selected={picked} onClick={(e) => pick(e.shiftKey || e.metaKey)} onContextMenu={() => picked || pick()} onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}>
               <Icon className="size-3.5 opacity-70" />
               <span className={hint ? "max-w-32 shrink-0 truncate" : "truncate"}>{text && !component ? text : nameOf(model, el)}</span>
               {hint && <span className="truncate text-muted-foreground">{hint}</span>}

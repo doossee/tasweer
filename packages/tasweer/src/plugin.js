@@ -521,6 +521,17 @@ export default function tasweer(given = {}, chosen = false) {
       sessions.save()
       return { ...next, select }
     }
+    /** All of it or nothing. */
+    const together = (run) =>
+      change(async () => {
+        const before = project.edits
+        try {
+          return await run()
+        } catch (error) {
+          project.edits = before
+          throw error
+        }
+      })
     const travel = async (from, to, back) => {
       const hidden = reveal()
       const before = project.edits
@@ -542,25 +553,24 @@ export default function tasweer(given = {}, chosen = false) {
 
     const routes = {
       model: () => state(),
+      /** Several edits sent together count as one step for undo. */
       edit: ({ edit }) =>
-        change(async () => {
-          // Several edits sent together count as one step for undo.
-          const before = project.edits
+        together(async () => {
           const files = []
           let select = null
-          try {
-            for (const e of [edit].flat()) {
-              const done = await project.stage(e)
-              files.push(...done.files)
-              select = done.select ?? select
-            }
-          } catch (error) {
-            project.edits = before
-            throw error
+          for (const e of [edit].flat()) {
+            const done = await project.stage(e)
+            files.push(...done.files)
+            select = done.select ?? select
           }
           return { files: [...new Set(files)], select }
         }),
       unstage: ({ uid }) => change(() => project.unstage(uid)),
+      copy({ ids, clip }) {
+        project.copy(ids, clip)
+        return {}
+      },
+      paste: ({ place, clip, name }) => together(() => project.paste(place, clip, name)),
       clear: () =>
         change(() => {
           const files = [...new Set(project.edits.map((e) => e.file))]
@@ -643,7 +653,12 @@ export default function tasweer(given = {}, chosen = false) {
         const place = locate(id)
         if (!place) throw new EditError('Элемент не найден.')
         if (!sessions.current) sessions.create()
-        const asked = { element: id, ...place, label: String(label ?? 'Элемент'), text: text.trim(), pictures: pictures.keep(shown), where, model: MODELS.includes(model) ? model : null }
+        // Other elements that were selected with it: by now they may stand on other lines.
+        const also = (where?.also ?? []).flatMap((o) => {
+          const at = locate(o.id)
+          return at ? [{ label: String(o.label), file: at.file, line: at.line }] : []
+        })
+        const asked = { element: id, ...place, label: String(label ?? 'Элемент'), text: text.trim(), pictures: pictures.keep(shown), where: { ...where, also }, model: MODELS.includes(model) ? model : null }
         const group = variants ? randomUUID() : null
         const made = variants ? DIRECTIONS.map((_, i) => tasks.create({ ...asked, group, variant: i + 1 })) : [tasks.create(asked)]
         sessions.current.tasks.unshift(...made)

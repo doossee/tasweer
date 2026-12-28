@@ -48,7 +48,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, note, t
   const show = onPreview && ((step: Step | null) => paint(step?.css))
   if (def.color)
     return (
-      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} value={util.replace(/^[a-z]+-/, "")} now={now} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
     )
   if (def.icons)
     return (

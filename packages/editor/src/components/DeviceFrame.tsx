@@ -6,6 +6,7 @@ import { MessageSquare } from "lucide-react"
 
 import { contentIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
+import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model } from "@/lib/api"
@@ -25,6 +26,8 @@ type Props = {
   selected: string | null
   /** Which of the copies of a repeated element is meant. */
   copy: number
+  /** What is selected together with it. */
+  more: string[]
   marks: boolean
   /** Elements with an open task. */
   pins: string[]
@@ -35,7 +38,10 @@ type Props = {
   scale: number
   /** Tools that stand by the selected element. */
   bar?: ReactNode
-  onSelect(id: string | null, options?: { open?: boolean; copy?: number }): void
+  /** What the right button offers for the selected element. */
+  menu?: ReactNode
+  /** `add`: together with what is selected already, or without it. */
+  onSelect(id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }): void
   onStage(edit: EditInput): void
   onNavigate(path: string): void
   /** What the page has stumbled over, or null while it is all right. */
@@ -92,7 +98,7 @@ const toneOf = (model: Model, id: string): Tone =>
   model.custom.some((c) => c.id === id) ? "custom" : isComponent(model, model.elements[id]) ? "component" : "plain"
 
 export function DeviceFrame(props: Props) {
-  const { device, path, model, entered, selected, copy, marks, pins, interactive, height, caption, scale } = props
+  const { device, path, model, entered, selected, copy, more, marks, pins, interactive, height, caption, scale } = props
   const zoom = useZoom(device.name)
   /** Pixels of the canvas in one pixel of the page. */
   const shown = scale * zoom.by
@@ -108,7 +114,8 @@ export function DeviceFrame(props: Props) {
   const [choice, setChoice] = useState<{ found: Source[]; rect: Rect } | null>(null)
   const [overflow, setOverflow] = useState(false)
   const [, redraw] = useState(0)
-  const drag = useRef<{ node: TreeNode; x: number; y: number; active: boolean } | null>(null)
+  /** `kept`: one of several that are selected. */
+  const drag = useRef<{ node: TreeNode; kept: boolean; x: number; y: number; active: boolean } | null>(null)
 
   /** Whether anything is drawn over the page that has to follow it. */
   const outlined = useRef(false)
@@ -265,14 +272,14 @@ export function DeviceFrame(props: Props) {
   const copies = tree?.byId.get(selected ?? '') ?? []
   const chosen = copies.length ? [copies[copy] ?? copies[0]] : []
 
-  // Show the selection in the other frame too, if it is scrolled out of sight there.
+  // Show the selection in the other frame too, if it is scrolled out of sight there. A new block gets to the page a little later than it is selected.
   useEffect(() => {
     const d = doc()
     const rect = rectOf(chosen)
     if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) chosen[0].doms[0].scrollIntoView({ block: 'center' })
     const now = rectOf(chosen)
     if (now) showIn(device.name, atScale(now))
-  }, [selected, copy])
+  }, [selected, copy, chosen.length > 0])
 
   /** At usual size, as the closer look counts it. */
   const atScale = (r: Rect): Rect => ({ left: r.left * scale, top: r.top * scale, right: r.right * scale, bottom: r.bottom * scale })
@@ -299,13 +306,22 @@ export function DeviceFrame(props: Props) {
     return dom ? tree!.byDom.get(dom)! : null
   }
 
+  const isPicked = (id: string) => id === selected || more.includes(id)
+  const pick = (node: TreeNode | null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0 })
+
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return
+    // On a Mac a press with ⌃ is the right button.
+    if (e.button !== 0 || e.ctrlKey) return
     setChoice(null)
+    // Words that are selected in the chat would be what ⌘C is about.
+    getSelection()?.removeAllRanges()
     const node = reachable(model, nodeAt(e), entered)
-    props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0 })
+    if (e.shiftKey) return void (node && props.onSelect(node.id, { add: true }))
+    // Several blocks stay together until it is clear that they are not being moved.
+    const kept = Boolean(node && more.length && isPicked(node.id))
+    if (!kept) pick(node)
     if (node) {
-      drag.current = { node, ...point(e), active: false }
+      drag.current = { node, kept, ...point(e), active: false }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
@@ -329,16 +345,38 @@ export function DeviceFrame(props: Props) {
     const d = drag.current
     drag.current = null
     if (d?.active && drop?.place) props.onStage({ type: 'move', id: d.node.id, place: drop.place, name: labelOf(model, d.node.id) })
+    if (d?.kept && !d.active) pick(d.node)
     setDrop(null)
   }
+  const onPointerCancel = () => {
+    drag.current = null
+    setDrop(null)
+  }
+
+  /** The words that the menu was opened on, if they can be changed. */
+  const [words, setWords] = useState<{ text: Text; hit: TreeNode } | null>(null)
+  const onContextMenu = (e: React.MouseEvent) => {
+    setChoice(null)
+    const hit = nodeAt(e)
+    const node = reachable(model, hit, entered)
+    if (!node || !isPicked(node.id)) pick(node)
+    const { x, y } = point(e)
+    const text = textAt(x, y)
+    const found = text && over(text, x, y) ? text : node && more.length === 0 ? ownText(node) : null
+    setWords(found && hit ? { text: found, hit } : null)
+  }
+  const textAt = (x: number, y: number) => {
+    const found = doc()!.caretRangeFromPoint(x, y)?.startContainer
+    return found?.nodeType === 3 ? (found as Text) : null
+  }
+  const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const hit = nodeAt(e)
     const picked = reachable(model, hit, entered)
-    if (!picked) return
+    if (!picked || e.shiftKey) return
     const { x, y } = point(e)
-    const found = doc()!.caretRangeFromPoint(x, y)?.startContainer
-    const text = found?.nodeType === 3 ? (found as Text) : null
+    const text = textAt(x, y)
     if (text && editText(text, hit)) return
     const component = model.elements[picked.id].component
     const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true }) : null
@@ -516,30 +554,48 @@ export function DeviceFrame(props: Props) {
             </Badge>
           )}
           {!interactive && (
-            <div
-              ref={overlay}
-              data-overlay={device.width}
-              className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerLeave={() => setHover(null)}
-              onDoubleClick={onDoubleClick}
-            >
-              {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
-              {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
-              {!editing && !drop && known(hover?.id) && hover.id !== selected && outline(hover.id, "hover")}
-              {!editing && known(selected) && outline(selected, "selected", near ? undefined : nameOf(model, model.elements[selected]))}
-              {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
-                const r = rectOf([n])
-                return r && (
-                  <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: onCanvas(r).right, top: onCanvas(r).top }}>
-                    <MessageSquare className="size-3" />
-                  </span>
-                )
-              }))}
-              {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
-            </div>
+            <Menu>
+              <MenuTrigger asChild>
+                <div
+                  ref={overlay}
+                  data-overlay={device.width}
+                  className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
+                  onPointerDown={onPointerDown}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={onPointerUp}
+                  onPointerCancel={onPointerCancel}
+                  onPointerLeave={() => setHover(null)}
+                  onDoubleClick={onDoubleClick}
+                  onContextMenu={onContextMenu}
+                >
+                  {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
+                  {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
+                  {!editing && !drop && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
+                  {!editing && more.filter(known).map((id) => outline(id, "selected"))}
+                  {!editing && known(selected) && outline(selected, "selected", near ? undefined : nameOf(model, model.elements[selected]))}
+                  {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
+                    const r = rectOf([n])
+                    return r && (
+                      <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: onCanvas(r).right, top: onCanvas(r).top }}>
+                        <MessageSquare className="size-3" />
+                      </span>
+                    )
+                  }))}
+                  {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
+                </div>
+              </MenuTrigger>
+              <MenuContent>
+                {words && (
+                  <>
+                    <MenuItem keys="двойной щелчок" onSelect={() => editText(words.text, words.hit) || editWords(words.text, words.hit, null)}>
+                      Изменить текст
+                    </MenuItem>
+                    <MenuLine />
+                  </>
+                )}
+                {props.menu}
+              </MenuContent>
+            </Menu>
           )}
         </div>
         {choice && !interactive && (

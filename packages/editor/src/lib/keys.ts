@@ -39,6 +39,8 @@ export const COMMANDS = [
   { id: "keys", label: "Клавиши", group: "Панели", key: "Mod+Slash", anywhere: true },
   { id: "insert", label: "Вставить", group: "Правка", key: "KeyI" },
   { id: "duplicate", label: "Сделать копию", group: "Правка", key: "Mod+KeyD" },
+  { id: "copy-look", label: "Копировать вид", group: "Правка", key: "Mod+Alt+KeyC" },
+  { id: "paste-look", label: "Вставить вид", group: "Правка", key: "Mod+Alt+KeyV" },
   { id: "remove", label: "Удалить", group: "Правка", key: "Delete" },
   { id: "undo", label: "Отменить", group: "Правка", key: "Mod+KeyZ" },
   { id: "redo", label: "Вернуть", group: "Правка", key: "Mod+Shift+KeyZ" },
@@ -51,6 +53,9 @@ export type OwnKeys = Partial<Record<string, string>>
 
 /** These move over the page, where they have one meaning each. */
 export const FIXED = [
+  ["⇧ и щелчок", "Выбрать несколько"],
+  ["⌘A", "Выбрать всех соседей"],
+  ["⌘C, ⌘X и ⌘V", "Копировать, вырезать и вставить"],
   ["Enter и ⇧Enter", "Блок внутри и снаружи"],
   ["Tab и ⇧Tab", "Соседний блок"],
   ["Стрелки", "Переставить блок"],

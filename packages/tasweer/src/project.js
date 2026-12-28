@@ -12,10 +12,11 @@ import { entryOf, findGate } from './gate.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, writeLiteral } from './literals.js'
 import { findPhrases, languageOf, readLocales } from './locales.js'
-import { freeNames } from './names.js'
+import { freeNames, topNames } from './names.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
-import { checkGuards, checkReach, EditError, unmarked } from './render.js'
+import { reach } from './reach.js'
+import { checkGuards, EditError, unmarked } from './render.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
 
@@ -32,6 +33,7 @@ function* walk(dir) {
 }
 
 const fileOf = (id) => id.split('#')[0].replace(/:[^:]+:\d+$/, '')
+const addressOf = (place) => place.into ?? place.before ?? place.after
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** Undo steps kept with a session. */
 const HISTORY = 50
@@ -395,7 +397,7 @@ export class Project {
     if (input.type === 'locale') return this.stagePhrase(input)
     if (input.type === 'literal') return this.stageLiteral(input)
     const { mods } = this.scan()
-    const place = input.place?.into ?? input.place?.before ?? input.place?.after
+    const place = input.place && addressOf(input.place)
     const address = input.id ?? input.target ?? input.cva ?? place
     const mod = address && mods.get(fileOf(address))
     if (!mod) throw new EditError('Файл не найден в проекте.')
@@ -431,34 +433,72 @@ export class Project {
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods) {
     const live = this.live(mod)
-    const element = live.elements.get(input.id)
+    const ready = await this.packed(live, input.id, input.place, mods)
+    const pair = randomBytes(4).toString('hex')
+    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, to: fileOf(addressOf(input.place)) })
+    const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file })
+    return { files: [...gone.files, ...born.files], select: born.select }
+  }
+
+  /** The source of a block for a place somewhere else, with everything it needs there. `live` is its module, now or as it was when the block was copied. */
+  async packed(live, id, place, mods) {
+    const element = live.elements.get(id)
     if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
-    checkReach(live, element.node)
-    checkGuards(live, element.node, null)
-    const target = fileOf(input.place.into ?? input.place.before ?? input.place.after)
+    const target = fileOf(addressOf(place))
     const home = mods.get(target)
     if (!home) throw new EditError('Файл не найден в проекте.')
+    const there = this.live(home)
+    const goal = there.elements.get(addressOf(place))
+    if (!goal) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    const hooks = reach(live, element.node, there, goal, Boolean(place.into))
+    const twin = target === live.file ? live.elements.get(goal.id) : null
+    checkGuards(live, element.node, twin && (place.into ? twin.node : twin.listNode))
     const needs = []
-    for (const name of freeNames(element.node)) {
+    const top = topNames(live.ast)
+    const names = freeNames(element.node).filter((name) => top.has(name) || name === 'React')
+    for (const name of new Set([...names, ...hooks.flatMap((h) => h.uses)])) {
       const i = live.imports.find((x) => x.local === name)
       const key = /^[A-Z]/.test(name) ? await this.componentKey(name, live, mods) : null
-      if (key?.startsWith(`${target}#`)) {
-        if (this.live(home).elements.get(input.place.into ?? input.place.before ?? input.place.after)?.owner === key.split('#')[1]) throw new EditError(`${name} нельзя положить внутрь него самого.`)
-        needs.push({ component: name, importPath: null })
-      } else if (i) {
-        const source = i.source.startsWith('.') ? relativeImport(target, path.posix.join(path.posix.dirname(mod.file), i.source)) : i.source
+      if (key && key === `${target}#${goal.owner}`) throw new EditError(`${name} нельзя положить внутрь него самого.`)
+      if (key?.startsWith(`${target}#`)) needs.push({ component: name, importPath: null })
+      else if (i) {
+        const source = i.source.startsWith('.') && target !== live.file ? relativeImport(target, path.posix.join(path.posix.dirname(live.file), i.source)) : i.source
         needs.push({ component: name, imported: i.imported, importPath: source })
-      } else if (name !== 'React') {
+      } else if (name !== 'React' && target !== live.file) {
         const exported = [...live.exports].find(([, local]) => local === name)
-        if (!exported) throw new EditError(`Блок использует ${name}, а это имя не экспортируется из ${mod.file}.`)
-        needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, mod.file) })
+        if (!exported) throw new EditError(`Блок использует ${name}, а это имя не экспортируется из ${live.file}.`)
+        needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file) })
       }
     }
-    const code = unmarked(cut(live, element.node, startOf(live, element.listNode, element.node)))
-    const pair = randomBytes(4).toString('hex')
-    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, to: target })
-    const born = await this.stage({ type: 'insert', place: input.place, code, needs, name: input.name, pair, from: mod.file })
-    return { files: [...gone.files, ...born.files], select: born.select }
+    return { code: unmarked(cut(live, element.node, startOf(live, element.listNode, element.node))), needs, ...(hooks.length && { hooks }) }
+  }
+
+  /** Remember blocks as they are now. They can be put elsewhere even when they are gone from here by then. */
+  copy(ids, clip) {
+    const { mods } = this.scan()
+    const blocks = ids.map((id) => {
+      const mod = mods.get(fileOf(id))
+      const live = mod && this.live(mod)
+      if (!live?.elements.has(id)) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+      return { id, live }
+    })
+    this.clip = { id: clip, blocks }
+  }
+
+  /** Put the copied blocks into a place, in the order they had. */
+  async paste(place, clip, name) {
+    if (!this.clip || this.clip.id !== clip) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
+    const files = []
+    let select = null
+    for (const { id, live } of this.clip.blocks) {
+      const { mods } = this.scan()
+      const ready = await this.packed(live, id, place, mods)
+      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file })
+      files.push(...born.files)
+      select = born.select ?? select
+      if (born.select && !place.into) place = { after: born.select }
+    }
+    return { files: [...new Set(files)], select }
   }
 
   /** The system's button as a trigger for dialogs and menus. */

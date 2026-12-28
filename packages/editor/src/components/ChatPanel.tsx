@@ -11,9 +11,8 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Model, Task, Where } from "@/lib/api"
-import { MIN_HEIGHT, MIN_WIDTH, MODELS, PLACES, type Chat } from "@/lib/chat"
+import { MIN_HEIGHT, MIN_WIDTH, MODELS, PLACES, useModel, type Chat } from "@/lib/chat"
 import { useKeyName } from "@/lib/keys"
-import { useKept } from "@/lib/kept"
 import { useLive } from "@/lib/live"
 import { bytesOf, type Pictures } from "@/lib/pictures"
 import { isOver, isWorking, newsOf, requestsOf, stateOf } from "@/lib/talks"
@@ -72,7 +71,7 @@ type Props = {
 export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, talking, pictures, onShoot, read, onRead, onLift, send, say, onOpen }: Props) {
   const { place, wide } = chat
   const nameOf = useKeyName()
-  const [claude, setClaude] = useKept("claude-model", "")
+  const [claude, setClaude] = useModel()
   const [text, setText] = useState("")
   const voice = model.speech && { speech: model.speech, words: [...new Set(model.insertable.map((c) => c.name))], call: talking, say }
   const box = useRef<HTMLDivElement>(null)

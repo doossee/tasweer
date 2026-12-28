@@ -29,9 +29,15 @@ const CSS = { t: "Top", b: "Bottom", l: "Left", r: "Right" }
 const isBox = (property: string): property is Box => property === "p" || property === "m"
 const codesOf = (box: Box) => ["", "x", "y", ...ALL].map((code) => box + code)
 
+/** What differs from one selected element to another. */
+const MIXED = "разные"
+
+export type Given = { target: string; changes: Changes }
+
 type Props = {
   title: string
-  slot: Slot
+  /** The classes of every selected element. All of them get what is chosen, and the first is the one that is shown. */
+  slots: Slot[]
   theme: Theme
   colors: string[]
   resolveColor(token: string): string
@@ -44,7 +50,7 @@ type Props = {
   /** Limits the list, e.g. to placement for a copy of a component. */
   only?: string[]
   onPreview(look: Look | null): void
-  onChange(changes: Changes): void
+  onChange(given: Given[]): void
 }
 
 const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
@@ -55,7 +61,7 @@ const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slot, theme, colors, resolveColor, width, style, usual, only, onPreview, onChange }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, onPreview, onChange }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -64,29 +70,34 @@ export function StyleFields({ title, slot, theme, colors, resolveColor, width, s
     setAdding([])
   }
   const allowed = (property: string) => !only || (isBox(property) ? codesOf(property) : [property]).some((p) => only.includes(p))
-  const find = (...properties: string[]) => (when === null ? acting(slot.classes, properties, width, theme) : given(slot.classes, properties, when))
-  const key = (property: string, at: Acting | null) => `${at?.condition ?? when ?? ""}/${property}`
-  const put = (property: string, at: Acting | null, util: string | null): Changes => {
-    const condition = at?.condition ?? when ?? ""
-    return { [key(property, at)]: util && (condition ? `${condition}:${util}` : util) }
+  const find: Find = (classes, ...properties) => (when === null ? acting(classes, properties, width, theme) : given(classes, properties, when))
+  const first = (...properties: string[]) => find(slots[0].classes, ...properties)
+  const some = (...properties: string[]) => slots.some((slot) => find(slot.classes, ...properties))
+  const mixed = (...properties: string[]) => slots.some((slot) => (find(slot.classes, ...properties)?.util ?? "") !== (first(...properties)?.util ?? ""))
+  /** What is chosen goes where the class that works now stands, and that may be another place in each of them. */
+  const give = (make: (classes: string) => Changes) => onChange(slots.map(({ target, classes }) => ({ target, changes: make(classes) })))
+  const put = (property: string, classes: string, util: string | null): Changes => {
+    const condition = find(classes, property)?.condition ?? when ?? ""
+    return { [`${condition}/${property}`]: util && (condition ? `${condition}:${util}` : util) }
   }
 
-  /** Conditions that change something in this element. */
+  /** Conditions that change something here. */
   const others = new Map<string, number>()
-  for (const cls of tokens(slot.classes) as string[]) {
+  for (const cls of slots.flatMap((slot) => tokens(slot.classes) as string[])) {
     const { mod, util } = splitClass(cls)
     if (mod && propertyOf(util) && conditionLabel(mod, theme) !== null) others.set(mod, (others.get(mod) ?? 0) + 1)
   }
 
   const row = (property: string): ReactNode => {
     const def = PROPERTIES[property]
-    const at = find(property)
-    const note = when === null && at?.condition ? conditionLabel(at.condition, theme) : null
+    const differ = mixed(property)
+    const at = differ ? null : first(property)
+    const note = differ && def.icons ? MIXED : when === null && at?.condition ? conditionLabel(at.condition, theme) : null
     const set = (util: string | null) => {
       setAdding((list) => list.filter((p) => p !== property))
-      onChange(put(property, at, util))
+      give((classes) => put(property, classes, util))
     }
-    const faint = !at && style && def.icons ? ICONS[property]?.(style) : undefined
+    const faint = !at && !differ && style && def.icons ? ICONS[property]?.(style) : undefined
     return (
       <Field key={property} label={def.label} note={note}>
         <ClassControl
@@ -94,11 +105,11 @@ export function StyleFields({ title, slot, theme, colors, resolveColor, width, s
           util={at?.util ?? ""}
           fresh={adding.includes(property)}
           faint={faint}
-          shown={when === null ? shownNow(property, style, theme) : undefined}
+          shown={differ ? MIXED : when === null ? shownNow(property, style, theme) : undefined}
           theme={theme}
           colors={colors}
           resolveColor={resolveColor}
-          now={def.color && style ? style[def.css![0] as "color"] : undefined}
+          now={def.color && style && !differ ? style[def.css![0] as "color"] : undefined}
           onPreview={(look) => onPreview(look)}
           onChange={set}
         />
@@ -121,7 +132,7 @@ export function StyleFields({ title, slot, theme, colors, resolveColor, width, s
   )
   const parts = (Object.keys(GROUPS) as Group[]).map((name) => {
     const all = (name === "space" ? [...SPACE] : Object.keys(PROPERTIES).filter((p) => PROPERTIES[p].group === name)).filter(allowed)
-    const visible = all.filter((p) => find(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p))
+    const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p))
     return { name, visible, missing: all.filter((p) => !visible.includes(p)) }
   })
   // The size of a block is worth knowing even when it is not set.
@@ -132,7 +143,7 @@ export function StyleFields({ title, slot, theme, colors, resolveColor, width, s
     <section key={name} data-group={name} className="flex flex-col gap-1.5">
       <header className="flex h-7 items-center gap-2 text-xs">
         <h4 className="font-medium text-subtle">{GROUPS[name]}</h4>
-        <span className="flex-1 text-muted-foreground tabular-nums">{name === "size" && style && `${Math.round(Number.parseFloat(style.width) || 0)} × ${Math.round(Number.parseFloat(style.height) || 0)}`}</span>
+        <span className="flex-1 text-muted-foreground tabular-nums">{name === "size" && style && slots.length === 1 && `${Math.round(Number.parseFloat(style.width) || 0)} × ${Math.round(Number.parseFloat(style.height) || 0)}`}</span>
         {missing.length > 0 &&
           adder(
             name,
@@ -142,7 +153,7 @@ export function StyleFields({ title, slot, theme, colors, resolveColor, width, s
             </Button>
           )}
       </header>
-      {visible.map((p) => (isBox(p) ? <SpaceFields key={p} box={p} classes={slot.classes} theme={theme} style={when === null ? style : null} when={when} find={find} onPreview={onPreview} onChange={onChange} /> : row(p)))}
+      {visible.map((p) => (isBox(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} when={when} find={find} onPreview={onPreview} give={give} /> : row(p)))}
     </section>
   )
 
@@ -186,15 +197,16 @@ export function StyleFields({ title, slot, theme, colors, resolveColor, width, s
   )
 }
 
+type Find = (classes: string, ...properties: string[]) => Acting | null
 type SpaceProps = {
   box: Box
-  classes: string
+  slots: Slot[]
   theme: Theme
   style: CSSStyleDeclaration | null
   when: string | null
-  find(...properties: string[]): Acting | null
+  find: Find
   onPreview(look: Look | null): void
-  onChange(changes: Changes): void
+  give(make: (classes: string) => Changes): void
 }
 
 /** The classes for four sides, as few of them as it takes, in place of those that are there. */
@@ -218,10 +230,13 @@ const amount = (util: string) => util.replace(/^(-?)[pm][xytrbl]?-/, "$1")
 const chain = (box: Box, code: Side) => [box, box + (code === "l" || code === "r" ? "x" : "y"), box + code]
 
 /** Room inside or outside of a block: by pairs of sides, or each side by itself. */
-function SpaceFields({ box, classes, theme, style, when, find, onPreview, onChange }: SpaceProps) {
+function SpaceFields({ box, slots, theme, style, when, find, onPreview, give }: SpaceProps) {
   const css = box === "p" ? "padding" : "margin"
-  const at = Object.fromEntries(ALL.map((code) => [code, find(...chain(box, code))])) as Record<Side, Acting | null>
-  const step = (code: Side) => at[code] && stepBy(at[code].property, at[code].util, theme)
+  const sidesOf = (classes: string) => Object.fromEntries(ALL.map((code) => [code, find(classes, ...chain(box, code))])) as Record<Side, Acting | null>
+  const stepOf = (at: Acting | null) => at && stepBy(at.property, at.util, theme)
+  const all = slots.map((slot) => sidesOf(slot.classes))
+  const mixed = (code: Side) => all.some((at) => stepOf(at[code])?.name !== stepOf(all[0][code])?.name)
+  const step = (code: Side) => (mixed(code) ? null : stepOf(all[0][code]))
   const now = (code: Side) => (style ? String(Math.round(Number.parseFloat(style[`${css}${CSS[code]}` as "color"]) || 0)) : "")
   const uneven = step("l")?.name !== step("r")?.name || step("t")?.name !== step("b")?.name
   const [open, setOpen] = useState(false)
@@ -236,16 +251,19 @@ function SpaceFields({ box, classes, theme, style, when, find, onPreview, onChan
         icon={Icon}
         step={step(codes[0])}
         steps={stepsOf(property, theme)}
-        shown={now(codes[0])}
+        shown={mixed(codes[0]) ? MIXED : now(codes[0])}
         find={(typed) => stepFor(property, typed, theme)}
         onPreview={(chosen) => onPreview(chosen?.css ? Object.fromEntries(codes.map((code) => [`${css}${CSS[code]}`, chosen.css!])) : null)}
-        onChange={(util) => {
-          // It goes where the class that works now stands, and the other sides keep what that place gives them.
-          const condition = when ?? codes.map((code) => at[code]?.condition).find(Boolean) ?? ""
-          const sides = Object.fromEntries(ALL.map((code) => [code, given(classes, chain(box, code), condition)?.util ?? null]).map(([code, own]) => [code, own && amount(own)])) as Record<Side, string | null>
-          for (const code of codes) sides[code] = util && amount(util)
-          onChange(sideChanges(box, classes, condition, sides))
-        }}
+        onChange={(util) =>
+          give((classes) => {
+            const at = sidesOf(classes)
+            // The other sides keep what the place gives them.
+            const condition = when ?? codes.map((code) => at[code]?.condition).find(Boolean) ?? ""
+            const sides = Object.fromEntries(ALL.map((code) => [code, given(classes, chain(box, code), condition)?.util ?? null]).map(([code, own]) => [code, own && amount(own)])) as Record<Side, string | null>
+            for (const code of codes) sides[code] = util && amount(util)
+            return sideChanges(box, classes, condition, sides)
+          })
+        }
       />
     )
   }
