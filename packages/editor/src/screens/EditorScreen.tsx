@@ -35,6 +35,7 @@ import { addressOf, SITE, STAGE, type CommitTarget, type EditInput, type Element
 import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
+import { addressIn } from "@/lib/frame"
 import { commandOf, COMMANDS, isTyping, nameKeys, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
@@ -870,7 +871,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   const onReady = useCallback((device: string, doc: Document, tree: Tree, texts: boolean) => setFrames((f) => (!texts && f[device]?.tree === tree && f[device].doc === doc ? f : { ...f, [device]: { doc, tree } })), [])
   const reload = () => {
-    for (const { doc } of Object.values(frames)) doc.defaultView?.location.reload()
+    for (const frame of canvas.current!.querySelectorAll("iframe")) {
+      const { location } = frame.contentWindow!
+      // A page that has not loaded cannot be asked to do it again.
+      if (addressIn(frame)) location.reload()
+      else location.replace(path)
+    }
   }
   const pickState = (next: PageState) => {
     keepState(next)

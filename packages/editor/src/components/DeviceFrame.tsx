@@ -10,6 +10,7 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model } from "@/lib/api"
+import { addressIn, pageOf } from "@/lib/frame"
 import { usePointed } from "@/lib/pointed"
 import { chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, pullOf } from "@/lib/drag"
@@ -235,29 +236,32 @@ export function DeviceFrame(props: Props) {
     refresh()
   }, [])
 
-  // Another set of edits is another page. The error may have come a moment before the news of the edit that caused it.
+  // Another set of edits is another page. The error may have come a moment before the news of what has caused it.
   useEffect(() => {
     if (!fault.current || performance.now() - fault.current.at < 1500) return
     fault.current = null
     latest.current.onHealth(null)
-  }, [model.edits])
+  }, [model.edits, path])
 
   // Follow links clicked in "use the site" mode, so both frames stay on one page.
   useEffect(() => {
     const timer = setInterval(() => {
-      const location = iframe.current?.contentWindow?.location
-      if (moving.current || !location || location.href === 'about:blank') return
-      const now = location.pathname + location.search
-      if (now !== latest.current.path) latest.current.onNavigate(now)
+      const now = addressIn(iframe.current!)
+      if (!moving.current && now && now !== pageOf(latest.current.path)) latest.current.onNavigate(now)
     }, 400)
     return () => clearInterval(timer)
   }, [])
+  /** The frame is made with this address. It learns the later ones here, unless the site has gone there by itself: a new "src" would load the page once more. */
+  const [first] = useState(path)
+  const given = useRef(path)
   useEffect(() => {
-    const win = iframe.current?.contentWindow
-    if (win && win.location.href !== 'about:blank' && win.location.pathname + win.location.search !== path) {
-      moving.current = true
-      win.location.replace(path)
-    }
+    if (given.current === path) return
+    given.current = path
+    const now = addressIn(iframe.current!)
+    if (now === path) return
+    // Another place on the same page loads nothing.
+    moving.current = now !== pageOf(path)
+    iframe.current!.contentWindow!.location.replace(path)
   }, [path])
 
   // Disabled controls ignore the pointer; while editing they must still be selectable.
@@ -521,8 +525,8 @@ export function DeviceFrame(props: Props) {
     return () => at?.removeEventListener('wheel', listener)
   }, [interactive])
   const scrollAt = ({ x, y }: { x: number; y: number }, dx: number, dy: number) => {
-    if (!iframe.current) return
-    const win = iframe.current.contentWindow!
+    const win = doc()?.defaultView
+    if (!win) return
     let dom = doc()?.elementFromPoint(x, y) ?? null
     while (dom && dom !== doc()!.documentElement) {
       const s = win.getComputedStyle(dom)
@@ -567,7 +571,7 @@ export function DeviceFrame(props: Props) {
         <div data-on={props.on || undefined} className="relative overflow-clip rounded-xl" style={{ width: device.width * scale, height, background: paper }}>
           <iframe
             ref={iframe}
-            src={path}
+            src={first}
             title={device.name}
             data-device={device.width}
             onLoad={onLoad}
