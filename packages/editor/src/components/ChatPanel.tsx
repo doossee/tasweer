@@ -224,6 +224,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
           label="Задача для Claude"
           placeholder="Что изменить?"
           about={subject.name + (subject.usages > 1 ? ` · в ${places(subject.usages)}` : "")}
+          copies={subject.usages > 1 ? 1 : subject.where.nth?.[1]}
           onSubmit={(words) => ask(subject, words, false)}
           onVariants={(words) => ask(subject, words, true)}
         />

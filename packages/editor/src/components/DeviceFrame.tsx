@@ -4,16 +4,18 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
-import { contentIn, Floating, STEP } from "@/components/QuickBar"
+import { contentIn, controlsIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { findWords, type EditInput, type Model } from "@/lib/api"
+import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { addressIn, pageOf } from "@/lib/frame"
+import { PRESS } from "@/lib/keys"
 import { usePointed } from "@/lib/pointed"
-import { chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
-import { carry, pullOf } from "@/lib/drag"
+import { isPressable, pressAt } from "@/lib/press"
+import { chainOf, findDrops, isOpen, line, reachable, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { carry, judge, pullOf } from "@/lib/drag"
 import { partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -47,16 +49,27 @@ type Props = {
   /** What the sides of the site are pulled by. */
   edges?: ReactNode
   /** `add`: together with what is selected already, or without it. */
-  onSelect(id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }): void
+  onSelect(id: string | null, options?: { open?: boolean; /** What is meant inside of it. */ part?: TreeNode | null; copy?: number; add?: boolean }): void
   onStage(edit: EditInput): void
+  /** Something new that looks for its place: it goes with the pointer until a press puts it down, or nothing does. */
+  carried: object | null
+  onPut(place: Place | null): void
+  /** Why a block, or what is carried, cannot go to a place, or null. */
+  onTry(id: string | null, place: Place): Promise<string | null>
+  /** A new element: its words are written as soon as it is on the page. */
+  writing: string | null
+  onWriting(): void
   onNavigate(path: string): void
   /** What the page has stumbled over, or null while it is all right. */
   onHealth(problem: string | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
-  onLocked(message: string): void
+  /** `open`: the component that it is about can be opened. */
+  onLocked(message: string, open?: (() => void) | null): void
   /** What was asked for can be done in the properties of this element. */
   onFields(id: string, message: string): void
+  /** Words were double-clicked while the site is in use. After `write` they are written as soon as the site is edited. */
+  onWish(write: () => void): void
   /** Keys pressed while the site itself has the keyboard. */
   onKey(e: KeyboardEvent): void
   /** The site has been pressed while it is in use. */
@@ -68,6 +81,25 @@ type Props = {
 }
 
 type Pointer = { clientX: number; clientY: number }
+
+/** What is on its way to another place. Something new is no block of the page yet. */
+type Held = {
+  node: TreeNode | null
+  /** With all that goes with it. */
+  whole: TreeNode | null
+  /** One of several that are selected. */
+  kept: boolean
+  x: number
+  y: number
+  active: boolean
+  /** The pointer, while it is over the site. */
+  at: Pointer | null
+  fits: ReturnType<typeof judge>
+  /** Where it goes if it is let go now. */
+  to: Drop | null
+  waiting: boolean
+  free?(): void
+}
 
 /** One of the places in the code that hold the same words. */
 type Source = { title: string; note: string; write(): void }
@@ -128,13 +160,14 @@ export function DeviceFrame(props: Props) {
   /** The colour of the page goes under it too: any other would shine through at the round corners. */
   const [paper, setPaper] = useState("transparent")
   const [, redraw] = useState(0)
-  /** `kept`: one of several that are selected. */
-  const drag = useRef<{ node: TreeNode; /** With all that goes with it. */ whole: TreeNode; kept: boolean; x: number; y: number; active: boolean; /** The pointer. */ at: Pointer; free?(): void } | null>(null)
+  const drag = useRef<Held | null>(null)
 
   /** Whether anything is drawn over the page that has to follow it. */
   const outlined = useRef(false)
   const read = useRef<Tree | null>(null)
   const typing = useRef(false)
+  /** Words to write once the site is not in use any more. */
+  const wished = useRef<Words | null>(null)
 
   /** The last error of the page. One that React has caught breaks a part of the page, any other only counts when nothing is left of it. */
   const fault = useRef<{ message: string; at: number; caught: boolean } | null>(null)
@@ -210,15 +243,14 @@ export function DeviceFrame(props: Props) {
     d.addEventListener('transitionend', follow)
     // Panels come and go beside the site, and it takes another width.
     d.defaultView.addEventListener('resize', follow)
-    // A page that focuses a field of its own would take the editor's shortcuts away.
-    const keepKeys = () => {
+    // A page that focuses a field of its own would take the editor's shortcuts away. A window of the site that holds the keyboard would take it back at once, without end, so it comes a moment later.
+    const keepKeys = () => void setTimeout(() => {
       const field = d.activeElement as HTMLElement | null
       if (latest.current.interactive || !field || field === d.body || field.isContentEditable) return
       field.blur()
       window.focus()
-    }
-    // A window of the site that holds the focus looks after it on the same event, and would take it back without an end.
-    d.addEventListener('focusin', () => setTimeout(keepKeys))
+    })
+    d.addEventListener('focusin', keepKeys)
     // The site goes first: a key that it uses is not a shortcut.
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
@@ -232,6 +264,10 @@ export function DeviceFrame(props: Props) {
       if (own ? !/^_(parent|top)$/i.test(a.target) : !a.protocol.startsWith('http')) return
       e.preventDefault()
       own ? d.defaultView!.location.assign(a.href) : window.open(a.href, '_blank', 'noopener')
+    })
+    d.addEventListener('dblclick', ({ clientX: x, clientY: y }) => {
+      const said = latest.current.interactive && wordsAt(d, x, y)
+      if (said && said.nodeType === 3 && over(said, x, y)) latest.current.onWish(() => (wished.current = said))
     })
     for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
     d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
@@ -295,6 +331,12 @@ export function DeviceFrame(props: Props) {
     ;(doc()?.activeElement as HTMLElement | null)?.blur()
     if (document.activeElement === iframe.current) iframe.current!.blur()
     window.focus()
+    const [place] = wished.current ? rangeOf(wished.current).getClientRects() : []
+    wished.current = null
+    if (!place) return
+    const at = { x: place.left + place.width / 2, y: place.top + place.height / 2 }
+    pick(reachable(model, nodeOn(at), entered))
+    dive(at)
   }, [interactive])
 
   /** The copy of the selected element that is worked on, or nothing while it is not on the page. */
@@ -338,21 +380,50 @@ export function DeviceFrame(props: Props) {
   const isPicked = (id: string) => id === selected || more.includes(id)
   const pick = (node: TreeNode | null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0 })
 
+  /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
+  const press = ({ x, y }: { x: number; y: number }) => {
+    setHover(null)
+    props.onSelect(null)
+    pressAt(doc()!, x, y)
+  }
+
   const onPointerDown = (e: React.PointerEvent) => {
     // On a Mac a press with ⌃ is the right button.
     if (e.button !== 0 || e.ctrlKey) return
     setChoice(null)
     // Words that are selected in the chat would be what ⌘C is about.
     getSelection()?.removeAllRanges()
+    if (e.altKey) return press(point(e))
+    if (props.carried) {
+      drag.current!.at = e.nativeEvent
+      aim()
+      const { to } = drag.current!
+      return void (to?.place && props.onPut(to.place))
+    }
     const node = reachable(model, nodeAt(e), entered)
     if (e.shiftKey) return void (node && props.onSelect(node.id, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
     if (!kept) pick(node)
     if (node) {
-      drag.current = { node, whole: node, kept, ...point(e), active: false, at: e.nativeEvent }
+      drag.current = hold(node, kept, point(e))
       overlay.current!.setPointerCapture(e.pointerId)
     }
+  }
+  const hold = (node: TreeNode | null, kept = false, at = { x: 0, y: 0 }): Held => ({ node, whole: node, kept, ...at, active: !node, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, waiting: false })
+  // What has no place yet goes with the pointer, and no button is held down.
+  useEffect(() => {
+    if (!props.carried) return
+    setHover(null)
+    drag.current = hold(null)
+    drag.current.free = carry(() => roll.current(), () => latest.current.onPut(null))
+    return letGo
+  }, [props.carried])
+  const onPointerLeave = () => {
+    setHover(null)
+    if (!props.carried) return
+    drag.current!.at = null
+    setDrop(null)
   }
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
@@ -360,7 +431,7 @@ export function DeviceFrame(props: Props) {
     const { x, y } = point(e)
     if (!d.active) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5) return
-      const whole = wholeOf(model, tree!, d.node.id, entered)
+      const whole = wholeOf(model, tree!, d.node!.id, entered)
       const why = whyFixed([model.elements[whole]])
       if (why) {
         drag.current = null
@@ -372,19 +443,27 @@ export function DeviceFrame(props: Props) {
       d.free = carry(() => roll.current(), letGo)
     }
     d.at = e.nativeEvent
-    aim(d.whole, d.at)
+    aim()
   }
-  const aim = (whole: TreeNode, at: Pointer) => {
-    const { x, y } = point(at)
-    setDrop(findDrop(model, tree!, entered, whole, nodeAt(at), x, y))
+  const aim = () => {
+    const d = drag.current!
+    const { x, y } = point(d.at!)
+    const found = findDrops(model, tree!, entered, d.whole, nodeAt(d.at!), x, y)
+    const next = d.fits(found)
+    d.waiting = next === undefined
+    // One that takes nothing is not shown, but whoever lets go there hears why.
+    d.to = next ?? found[0] ?? null
+    if (next !== undefined) setDrop(next)
   }
   /** A block goes also to a place that is out of sight: at the ends of the site the page moves by itself. */
   const roll = useRef(() => {})
   roll.current = () => {
-    const { whole, at } = drag.current!
+    const { node, at, waiting } = drag.current!
+    if (!at) return
     const { top, bottom } = overlay.current!.getBoundingClientRect()
-    const by = pullOf(at.clientY, top, bottom)
-    if (by && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) aim(whole, at)
+    // Something new comes from the edge of the site.
+    const by = node && pullOf(at.clientY, top, bottom)
+    if ((by && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) || waiting) aim()
   }
   useEffect(() => () => drag.current?.free?.(), [])
   /** Ends the dragging. What has been carried is where it was. */
@@ -395,13 +474,15 @@ export function DeviceFrame(props: Props) {
   }
   const onPointerUp = () => {
     const d = drag.current
-    if (d?.active && drop?.place) props.onStage({ type: 'move', id: d.node.id, place: drop.place, name: labelOf(model, d.node.id) })
-    if (d?.kept && !d.active) pick(d.node)
+    if (!d?.node) return
+    if (d.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
+    if (d.kept && !d.active) pick(d.node)
     letGo()
   }
 
-  /** The words that the menu was opened on, if they can be changed. */
+  /** The words that the menu was opened on, if they can be changed, and the place, if something can be pressed there. */
   const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
+  const [button, setButton] = useState<{ x: number; y: number } | null>(null)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
@@ -411,18 +492,22 @@ export function DeviceFrame(props: Props) {
     const said = wordsAt(doc()!, x, y)
     const found = said && over(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit } : null)
+    setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    const hit = nodeAt(e)
+    if (!e.shiftKey && !e.altKey) dive(point(e))
+  }
+  /** What a double click is for: to write the words at a point, or to open the component there. */
+  const dive = ({ x, y }: { x: number; y: number }) => {
+    const hit = nodeOn({ x, y })
     const picked = reachable(model, hit, entered)
-    if (!picked || e.shiftKey) return
-    const { x, y } = point(e)
+    if (!picked) return
     const said = wordsAt(doc()!, x, y)
     if (said && editText(said, hit)) return
     const component = model.elements[picked.id].component
-    const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true }) : null
+    const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true, part: reachable(model, hit, component) }) : null
     // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
     // The component opens where there are none, or none to change.
     if (said && (over(said, x, y) || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, hit, open)
@@ -440,7 +525,7 @@ export function DeviceFrame(props: Props) {
       // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
       if (document.activeElement === iframe.current) iframe.current!.blur()
       window.focus()
-      if (next) onSave(next)
+      if (next !== null) onSave(next)
       if (press) pick(reachable(model, nodeOn(press), entered))
     })
   }
@@ -457,6 +542,16 @@ export function DeviceFrame(props: Props) {
     }
     return false
   }
+
+  // A new block is called something only until the person has given it words.
+  useEffect(() => {
+    const node = props.writing && tree?.byId.get(props.writing)?.find(({ doms }) => doms.length)
+    if (!node) return
+    props.onWriting()
+    const [first] = model.elements[node.id].texts
+    const said = first && [...textsOf(node)].find((text) => saidBy(text) === line(first.value))
+    if (said) editText(said, node)
+  }, [props.writing, tree])
 
   /** The browser finds the nearest text, even when it is far from the pointer. */
   const over = (said: Words, x: number, y: number) => [...rangeOf(said).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
@@ -495,8 +590,7 @@ export function DeviceFrame(props: Props) {
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })
     const joined = near.find((el) => el.phrases.length && el.dynamicText)
     if (joined) props.onFields(joined.id, 'Этот текст собирается из частей, все они в панели справа')
-    else if (open) open()
-    else props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.')
+    else props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.', open)
   }
 
   // The question goes away together with the selection it was about.
@@ -518,6 +612,7 @@ export function DeviceFrame(props: Props) {
     requestAnimationFrame(() => {
       scrollAt({ x: (own.x - zoom.x) / shown, y: (own.y - zoom.y) / shown }, sum.x, sum.y)
       wheel.current = { x: 0, y: 0, waiting: false }
+      if (drag.current?.active && drag.current.at) aim()
     })
   }
   /** While the site is in use it gets the wheel itself, after what the closer look has taken. */
@@ -568,6 +663,7 @@ export function DeviceFrame(props: Props) {
 
   const anchor = props.bar && !editing && !drop && !choice ? rectOf(chosen) : null
   const near = anchor && onCanvas(anchor)
+  const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
 
   return (
     <figure className="flex min-w-0 flex-col gap-2">
@@ -602,12 +698,12 @@ export function DeviceFrame(props: Props) {
                 <div
                   ref={overlay}
                   data-overlay={device.width}
-                  className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
+                  className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", props.carried ? "cursor-copy" : drop && "cursor-grabbing")}
                   onPointerDown={onPointerDown}
                   onPointerMove={onPointerMove}
                   onPointerUp={onPointerUp}
-                  onPointerCancel={letGo}
-                  onPointerLeave={() => setHover(null)}
+                  onPointerCancel={() => drag.current?.node && letGo()}
+                  onPointerLeave={onPointerLeave}
                   onDoubleClick={onDoubleClick}
                   onContextMenu={onContextMenu}
                 >
@@ -630,13 +726,16 @@ export function DeviceFrame(props: Props) {
               </MenuTrigger>
               <MenuContent>
                 {words && (
-                  <>
-                    <MenuItem keys="двойной щелчок" onSelect={() => editText(words.said, words.hit) || editWords(words.said, words.hit, null)}>
-                      Изменить текст
-                    </MenuItem>
-                    <MenuLine />
-                  </>
+                  <MenuItem keys="двойной щелчок" onSelect={() => editText(words.said, words.hit) || editWords(words.said, words.hit, null)}>
+                    Изменить текст
+                  </MenuItem>
                 )}
+                {button && (
+                  <MenuItem keys={PRESS} onSelect={() => press(button)}>
+                    Нажать на сайте
+                  </MenuItem>
+                )}
+                {(words || button) && <MenuLine />}
                 {props.menu}
               </MenuContent>
             </Menu>
@@ -663,10 +762,14 @@ export function DeviceFrame(props: Props) {
           <Floating
             key={selected}
             rect={near}
+            around={dialog && onCanvas(dialog.getBoundingClientRect())}
             height={height}
             hides={(b) => {
               const page = doc()
-              return page ? contentIn(page, { left: (b.left - zoom.x) / shown, top: (b.top - zoom.y) / shown, right: (b.right - zoom.x) / shown, bottom: (b.bottom - zoom.y) / shown }, STEP / shown) : 0
+              if (!page) return 0
+              const box = { left: (b.left - zoom.x) / shown, top: (b.top - zoom.y) / shown, right: (b.right - zoom.x) / shown, bottom: (b.bottom - zoom.y) / shown }
+              // Its own buttons, and those of the window around it, are what the person looks at.
+              return contentIn(page, box, STEP / shown) + 1000 * controlsIn(dialog ? [dialog] : chosen[0].doms, box)
             }}
           >
             {props.bar}

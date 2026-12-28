@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react"
 
 import type { Say } from "@/App"
 import { copyBlocks, type ElementInfo, type Model } from "@/lib/api"
-import type { Block } from "@/lib/blocks"
+import { nthIn, type Block } from "@/lib/blocks"
 import { firstWords, type Tree } from "@/lib/tree"
 import { labelAll } from "@/lib/words"
 
 /** Blocks that were copied. Their code is kept by the server, and the clipboard only says which they are: whatever is copied after them takes their place. */
-export type Clip = { key: string; root: string; ids: string[]; name: string; /** The boxes they stood in, and what they are: a copy of a card goes next to a card, not into it. */ parents: string[]; kinds: string[] }
+export type Clip = { key: string; root: string; ids: string[]; /** Which element of the last one was picked. */ nth: number; name: string; /** The boxes they stood in, and what they are: a copy of a card goes next to a card, not into it. */ parents: string[]; kinds: string[] }
 
 const kindOf = (el: ElementInfo) => el.component ?? (el.tag === "div" ? null : el.tag)
 export const isBeside = (clip: Clip, model: Model, el: Block) => Boolean(el.list && (clip.ids.includes(el.id) || clip.parents.includes(el.parent ?? "") || clip.kinds.includes(kindOf(model.elements[el.picked]) ?? "")))
@@ -44,7 +44,7 @@ export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Opti
     e.preventDefault()
     const ids = blocks.map((el) => el.id)
     const picks = blocks.map((el) => el.picked)
-    const next: Clip = { key: crypto.randomUUID(), root: model.project.root, ids, name: labelAll(model, picks), parents: blocks.flatMap((el) => el.parent ?? []), kinds: picks.flatMap((id) => kindOf(model.elements[id]) ?? []) }
+    const next: Clip = { key: crypto.randomUUID(), root: model.project.root, ids, nth: nthIn(model, blocks.at(-1)!), name: labelAll(model, picks), parents: blocks.flatMap((el) => el.parent ?? []), kinds: picks.flatMap((id) => kindOf(model.elements[id]) ?? []) }
     data.setData(TYPE, JSON.stringify(next))
     data.setData("text/plain", ids.flatMap((id) => tree?.byId.get(id)?.[0] ?? []).map((node) => (node.doms[0] as HTMLElement | undefined)?.innerText?.trim() || firstWords(node)).join("\n"))
     const cut = e.type === "cut"

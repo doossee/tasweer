@@ -54,8 +54,12 @@ export type Keys = Record<CommandId, string>
 /** Only what differs from the usual keys. An empty string is a command without one. */
 export type OwnKeys = Partial<Record<string, string>>
 
+/** What presses the site itself while it is edited. */
+export const PRESS = `${MAC ? "⌥" : "Alt"} и щелчок`
+
 /** These move over the page, where they have one meaning each. */
 export const FIXED = [
+  [PRESS, "Нажать на сайте"],
   ["⇧ и щелчок", "Выбрать несколько"],
   ["⌘A", "Выбрать всех соседей"],
   ["⌘C, ⌘X и ⌘V", "Копировать, вырезать и вставить"],

@@ -18,7 +18,7 @@ import { needsReload } from './reload.js'
 import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
 import { EditError, unmarked } from './render.js'
-import { fingerprint, Sessions } from './sessions.js'
+import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { getSpeech, recognise, speech } from './speech.js'
 import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
@@ -397,7 +397,7 @@ export default function tasweer(given = {}, chosen = false) {
         // What is not an edit goes only when the person has seen that it does.
         ready: () => delivery.auto && delivery.passed && !delivery.mixed.length && !delivery.extra && dispatch(session, delivery).catch(report),
       })
-      Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries(edits.filter((e) => !e.stale).map((e) => [e.uid, e.v ?? 0])) })
+      Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries([...writtenIn(project.past), ...edits.filter((e) => !e.stale)].map((e) => [e.uid, e.v ?? 0])) })
       deliveries.set(session.id, delivery)
       delivery.start().catch(report)
     }
@@ -570,6 +570,7 @@ export default function tasweer(given = {}, chosen = false) {
         ...model,
         git: { ...(await stand()), ...news },
         written: [...written],
+        told: project.told(written),
         session: current?.id ?? null,
         sessions: sessions.summary(),
         tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
@@ -649,6 +650,8 @@ export default function tasweer(given = {}, chosen = false) {
         return {}
       },
       paste: ({ place, clip, name, title }) => together(() => project.paste(place, clip, name), title),
+      /** Whether something that is being carried can go to a place. */
+      fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
       clear: () =>
         change(() => {
           const files = [...new Set(project.edits.map((e) => e.file))]
@@ -873,14 +876,15 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      async apply() {
-        const files = await write()
+      /** `said`: what each edit does and to what, in words. */
+      async apply({ said }) {
+        const files = await write(said)
         const next = await state()
         sessions.save()
         return { ...next, applied: files }
       },
       /** target "session": a commit on the session branch, local files stay as they are. */
-      async commit({ message, target }) {
+      async commit({ message, target, said }) {
         const text = message?.trim()
         if (!text) throw new EditError('Нужно сообщение коммита.')
         if (target === 'session') {
@@ -897,7 +901,7 @@ export default function tasweer(given = {}, chosen = false) {
             throw new EditError(`Коммит не создан. ${(error.stderr || error.message).trim()}`)
           }
         }
-        const applied = await write()
+        const applied = await write(said)
         try {
           const commit = await repo.commit([...written], text)
           written.clear()
@@ -915,13 +919,14 @@ export default function tasweer(given = {}, chosen = false) {
       server.httpServer?.once('listening', look)
       server.httpServer?.once('close', () => clearInterval(timer))
     }
-    const write = async () => {
+    const write = async (said) => {
       project.showOriginal = false
       const before = project.edits
       const count = before.length
       // What goes into the files is chosen.
       for (const group of new Set((sessions.current?.tasks ?? []).map((t) => t.group).filter(Boolean))) keep(group)
       const files = await project.write()
+      if (files.length) project.past.at(-1).said = said ?? {}
       follow(before)
       for (const file of files) {
         // Once this is undone, whatever else is in the file is the person's own.

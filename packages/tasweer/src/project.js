@@ -945,6 +945,30 @@ export class Project {
     return result
   }
 
+  /** Why a change to the drafts would be refused, or null. Nothing stays of it. */
+  async refusal(change) {
+    const { edits, sources } = this
+    try {
+      await change()
+      return null
+    } catch (error) {
+      if (error instanceof EditError) return error.message
+      throw error
+    } finally {
+      Object.assign(this, { edits, sources })
+    }
+  }
+
+  /** What is in the files and in no commit yet, in the words it had as a draft: by now its blocks may be gone. A file that is written for the first time after a commit starts anew. */
+  told(written) {
+    let told = []
+    for (const { edits, files = {}, said = {} } of this.past) {
+      told = told.filter(({ file }) => !files[file]?.first)
+      told.push(...edits.filter((e) => files[e.file] && written.has(e.file) && said[e.uid]).map(({ uid, file }) => ({ uid, file, ...said[uid] })))
+    }
+    return told
+  }
+
   remember(step) {
     this.past = [...this.past, step].slice(-HISTORY)
     this.future = []

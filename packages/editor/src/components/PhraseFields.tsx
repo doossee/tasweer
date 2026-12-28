@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { TextField } from "@/components/Field"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { findPhrases, type EditInput, type ElementInfo, type Phrase } from "@/lib/api"
+import { findPhrases, findWords, type EditInput, type ElementInfo, type Phrase } from "@/lib/api"
 import { useKept } from "@/lib/kept"
 
 type Props = {
@@ -22,12 +22,18 @@ type Props = {
 
 /** Texts that come from translation files: in the language on screen, and in the others when they are asked for. */
 export function PhraseFields({ el, shown, files, page, version, onStage }: Props) {
-  const [found, setFound] = useState<{ locale: string | null; phrases: Phrase[] } | null>(null)
+  /** `written`: the words are in the code itself, and a double click on the site finds them. */
+  const [found, setFound] = useState<{ locale: string | null; phrases: Phrase[]; written?: boolean } | null>(null)
   const [all, setAll] = useKept("languages", false)
   const query = JSON.stringify({ keys: el.phrases, texts: shown, files, page })
   useEffect(() => {
     let alive = true
-    findPhrases(JSON.parse(query)).then((r) => alive && setFound(r), () => {})
+    const ask = async () => {
+      const found = await findPhrases(JSON.parse(query))
+      const { literals } = found.phrases.length || !shown.length ? { literals: [] } : await findWords({ text: shown[0], keys: el.phrases, files, page })
+      if (alive) setFound({ ...found, written: literals.length > 0 })
+    }
+    ask().catch(() => {})
     return () => {
       alive = false
     }
@@ -37,7 +43,7 @@ export function PhraseFields({ el, shown, files, page, version, onStage }: Props
   if (!phrases.length)
     return el.dynamicText && shown.length > 0 ? (
       <PanelSection>
-        <PanelNote>Текст собирается в коде. Попробуйте изменить его двойным щелчком на сайте.</PanelNote>
+        <PanelNote>{found.written ? "Текст собирается в коде. Измените его двойным щелчком на сайте." : "Этот текст приходит из данных. Измените его там, где он задан."}</PanelNote>
       </PanelSection>
     ) : null
   const others = [...new Set(phrases.flatMap((p) => Object.keys(p.values)))].filter((l) => l !== locale)

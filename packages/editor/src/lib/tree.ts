@@ -257,14 +257,14 @@ export function isBox(model: Model, node: TreeNode): boolean {
 }
 
 /** The first words a block shows, to tell it from others with the same name. */
-export function firstWords({ doms }: TreeNode): string {
+export function* textsOf({ doms }: TreeNode) {
   for (const dom of doms) {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
-    while (walker.nextNode()) {
-      const text = walker.currentNode.nodeValue?.trim()
-      if (text) return text.slice(0, 60)
-    }
+    while (walker.nextNode()) yield walker.currentNode as Text
   }
+}
+export function firstWords(node: TreeNode): string {
+  for (const { nodeValue } of textsOf(node)) if (nodeValue?.trim()) return nodeValue.trim().slice(0, 60)
   return ''
 }
 
@@ -296,7 +296,8 @@ export function wordsOn(doc: Document): string[] {
   return [...words]
 }
 
-export type Drop = { place: Place | null; line: Rect; into: boolean }
+/** `own`: among the blocks it stands with already. */
+export type Drop = { place: Place | null; line: Rect; into: boolean; own?: boolean }
 
 const EDGE = 10
 /** At an edge of a box. One at the end of the window is not an edge: there is nowhere to point at behind it. */
@@ -324,10 +325,18 @@ function isPlaceOfPage(model: Model, node: TreeNode): boolean {
 function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | null) {
   const lists = new Map<string, TreeNode | null>()
   const pages: TreeNode[] = []
+  // A component may be several blocks without a box of their own: they stand in this one, beside what is around the component.
+  const list = (n: TreeNode) => {
+    lists.set(model.elements[n.id].list!, holderOf(model, n))
+    for (const c of n.children) {
+      const el = model.elements[c.id]
+      if (el?.list && !el.parent && el.owner === model.elements[n.id].component && isOpenNode(model, c, entered)) list(c)
+    }
+  }
   const walk = (node: TreeNode) => {
     for (const n of node.children) {
       if (!isOpenNode(model, n, entered) || isPlaceOfPage(model, n)) walk(n)
-      else if (model.elements[n.id].list) lists.set(model.elements[n.id].list!, holderOf(model, n))
+      else if (model.elements[n.id].list) list(n)
       else if (isBox(model, n)) pages.push(n)
     }
   }
@@ -349,13 +358,13 @@ function goesSideways(dom: Element | undefined) {
   return box.display.includes('flex') ? box.flexDirection.startsWith('row') : look(dom).display.startsWith('inline')
 }
 
-/** Where a dragged block would land: the box under the pointer and the closest gap in it. */
-export function findDrop(model: Model, tree: Tree, entered: string | null, node: TreeNode, over: TreeNode | null, x: number, y: number): Drop | null {
-  const el = model.elements[node.id]
-  const own = chainOf(over).find((n) => n.id === node.id)
+/** Where a carried block would land, the likeliest place first: the box under the pointer and the closest gap in it. A new block has no `node` yet. */
+export function findDrops(model: Model, tree: Tree, entered: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number): Drop[] {
+  const el = node && model.elements[node.id]
+  const own = node && chainOf(over).find((n) => n.id === node.id)
   const path = chainOf(own ?? over).filter((n) => model.elements[n.id] && isOpen(model, model.elements[n.id].owner, entered))
   // An icon still finds another place in its own button.
-  const boxes = path.filter((n) => n !== own && (n.id === el.parent || isBox(model, n)))
+  const boxes = path.filter((n) => n !== own && (n.id === el?.parent || isBox(model, n)))
   const gap = ({ rect: r }: { rect: Rect }) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
   const inside = (n: TreeNode) => insideOf(model, tree, n, entered)
   // At its edge a box gives way to the one around it, but not where the edge is that of a block in its row: there the row has its end.
@@ -363,7 +372,7 @@ export function findDrop(model: Model, tree: Tree, entered: string | null, node:
     const rect = rectOf([n])
     return i === boxes.length - 1 || (rect && (!near(rect, x, y, n.doms[0].ownerDocument.documentElement) || inside(n).rows.some((row) => row.length > 1 && row.some((s) => !gap(s)))))
   })
-  let { rows, pages } = holder ? inside(holder) : { rows: el.list ? [blocksOf(model, tree, el.list, holderOf(model, node))] : [], pages: [] }
+  let { rows, pages } = holder ? inside(holder) : { rows: el?.list ? [blocksOf(model, tree, el.list, holderOf(model, node!))] : [], pages: [] }
   // Under the last block of a page the frame of the site begins, but it is the end of the page that is meant, not a place on all of them.
   for (;;) {
     const [page] = pages.flatMap((n) => ({ n, rect: rectOf([n]) })).flatMap(({ n, rect }) => (rect ? { n, away: gap({ rect }) } : [])).sort((a, b) => a.away - b.away)
@@ -373,21 +382,22 @@ export function findDrop(model: Model, tree: Tree, entered: string | null, node:
   }
   const least = Math.min(...rows.flat().map(gap))
   const closest = rows.flat().filter((s) => gap(s) === least)
-  // A component and what fills it are in the same place, and the component is the one that has neighbours here.
-  const nearest = closest.find((s) => wholeOf(model, tree, s.id, entered) === s.id) ?? closest[0]
   // One that is empty takes the block, unless the pointer is at something in its header.
-  if (!nearest || (holder && gap(nearest) > 0 && !rows.flat().some((s) => model.elements[s.id].parent))) {
+  if (!closest.length || (holder && least > 0 && !rows.flat().some((s) => model.elements[s.id].parent))) {
     const rect = holder && rectOf([holder])
-    return holder && rect ? { place: { into: holder.id }, line: rect, into: true } : null
+    return holder && rect ? [{ place: { into: holder.id }, line: rect, into: true }] : []
   }
-  const target = nearest
-  const blocks = rows.find((row) => row.includes(target))!
-  const r = target.rect
-  const inRow = blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
-  const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
-  const line = inRow
-    ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
-    : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
-  const same = model.elements[target.id].list === el.list && target.unit === el.unit
-  return { line, into: false, place: same ? null : after ? { after: target.id } : { before: target.id } }
+  const found = closest.map((target) => {
+    const blocks = rows.find((row) => row.includes(target))!
+    const r = target.rect
+    const inRow = blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
+    const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
+    const line = inRow
+      ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
+      : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
+    const own = Boolean(el?.list) && model.elements[target.id].list === el!.list
+    return { line, into: false, own, place: own && target.unit === el!.unit ? null : after ? { after: target.id } : { before: target.id }, whole: wholeOf(model, tree, target.id, entered) === target.id }
+  })
+  // A component and what fills it are in the same place: its own neighbours come first, and then the one that has neighbours here.
+  return found.sort((a, b) => gap({ rect: a.line }) - gap({ rect: b.line }) || Number(b.own) - Number(a.own) || Number(b.whole) - Number(a.whole))
 }

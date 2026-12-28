@@ -81,3 +81,10 @@ export const projectMenu = ({ root, status, own }, actions) => {
     { label: 'Убрать из списка', click: () => actions.remove({ root }) },
   ])
 }
+
+/** What can be done to a set of edits. */
+export const setMenu = (choose) =>
+  Menu.buildFromTemplate([
+    { label: 'Переименовать', click: () => choose('rename') },
+    { label: 'Удалить', click: () => choose('remove') },
+  ])

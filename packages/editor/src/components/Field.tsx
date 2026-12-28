@@ -16,11 +16,12 @@ export function Field({ label, title, note, children }: { label: string; /** Sho
 }
 
 /** Saves on Enter or when the field loses focus, so one phrase is one edit. Esc brings back what was there, and then leaves the field. */
-export function TextField({ label, title, value, focus, onLeave, onCommit }: { label: string; title?: string; value: string; /** Takes the keyboard as soon as it appears. */ focus?: boolean; /** Left as it was. */ onLeave?(): void; onCommit(value: string): void }) {
+export function TextField({ label, title, value, focus, onLeave, required, onCommit }: { label: string; title?: string; value: string; /** Takes the keyboard as soon as it appears. */ focus?: boolean; /** Left as it was. */ onLeave?(): void; /** Cannot be left empty. */ required?: boolean; onCommit(value: string): void }) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   const commit = () => {
-    if (draft !== value) onCommit(draft)
+    if (required && !draft.trim()) setDraft(value)
+    else if (draft !== value) onCommit(draft)
     else onLeave?.()
   }
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {

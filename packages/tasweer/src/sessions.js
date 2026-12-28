@@ -98,11 +98,15 @@ export class Sessions {
   }
 }
 
+/** The edits that steps of the history have put into files. */
+export const writtenIn = (past = []) => past.flatMap(({ edits, files, said }) => (said ? edits.filter((e) => files[e.file]) : []))
+
 export const fingerprint = (edits) => JSON.stringify(edits.map(({ rev, uid, v, ...e }) => e))
 
-function statusOf({ edits, saved, sent, applied }) {
+function statusOf({ edits, saved, sent, applied, past }) {
   const now = fingerprint(edits)
-  if (sent && (!edits.length || sent.edits === now)) return sent.merged ? 'merged' : 'sent'
+  // What was written into the files after the sending has not gone with it.
+  if (sent && (!edits.length || sent.edits === now) && !writtenIn(past).some((e) => sent.marks[e.uid] !== (e.v ?? 0))) return sent.merged ? 'merged' : 'sent'
   if (edits.length) return saved?.edits === now ? 'saved' : 'draft'
   return applied ? 'applied' : 'empty'
 }

@@ -22,11 +22,14 @@ test('правки проверяются, Claude исправляет найд�
   const word = (value) => site.call('edit', { edit: { type: 'text', id: site.id('h1'), index: 0, value } })
   try {
     // Written into the file first and edited more after that.
-    await word('Приходы')
-    assert.equal((await site.call('apply', {})).edits.length, 0)
-    assert.equal((await word('Это плохо')).git.server, true)
+    const [{ uid }] = (await word('Приходы')).edits
+    // What is in the files keeps the words it had as an edit.
+    let model = await site.call('apply', { said: { [uid]: { text: 'Текст: Приходы', about: 'h1' } } })
+    assert.deepEqual([model.edits.length, model.sessions[0].status, model.told], [0, 'applied', [{ uid, file: 'src/Page.tsx', text: 'Текст: Приходы', about: 'h1' }]])
+    model = await word('Это плохо')
+    assert.deepEqual([model.git.server, model.told.length], [true, 1])
     await site.call('send-start', {})
-    let model = await site.until(over)
+    model = await site.until(over)
     assert.equal(model.delivery.passed, false, JSON.stringify(model.delivery))
     assert.deepEqual(model.delivery.steps.filter((s) => s.status === 'failed').map((s) => s.label), ['Проверки проекта'])
     assert.match((await site.call('send-log', { id: model.delivery.steps.find((s) => s.status === 'failed').id })).log, /слово плохо/)
@@ -52,6 +55,16 @@ test('правки проверяются, Claude исправляет найд�
     assert.deepEqual([model.delivery, model.sessions[0].status, model.edits.length], [null, 'sent', 2])
     assert.match(fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8'), /Приходы/)
     assert.match(site.git('show', 'refs/remotes/origin/fix/title:src/Page.tsx'), /Это хорошо/)
+
+    // What goes into the files after that has not been sent.
+    await word('Новое')
+    assert.equal((await site.call('apply', {})).sessions[0].status, 'applied')
+    await site.call('undo', {})
+    model = await site.call('undo', {})
+    assert.deepEqual([model.sessions[0].status, model.told.length], ['sent', 1])
+    // The same edits that were sent may go there.
+    assert.equal((await site.call('apply', {})).sessions[0].status, 'sent')
+    await site.call('undo', {})
 
     // Accepted: the update brings the edits with the code, and nothing of them is left here.
     site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')

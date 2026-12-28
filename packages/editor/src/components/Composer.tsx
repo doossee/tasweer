@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Pictures } from "@/lib/pictures"
 import { cn } from "@/lib/utils"
+import { REPEATS, timesOf } from "@/lib/words"
 
 export type VoiceProps = Pick<VoiceButtonProps, "speech" | "words" | "call" | "say">
 
@@ -17,8 +18,9 @@ type Props = {
   placeholder: string
   text: string
   onText(change: (text: string) => string): void
-  /** What the words are about, shown beside them. */
+  /** What the words are about, shown beside them, and how many times it is on the page. */
   about?: string
+  copies?: number
   focus?: number
   /** Nothing where speech cannot be recognised. */
   voice?: VoiceProps | null
@@ -36,7 +38,7 @@ type Props = {
 }
 
 /** The field where Claude is told what to do. Enter sends, Shift+Enter starts a new line. */
-export function Composer({ label, placeholder, text, onText, about, focus, voice, pictures, onShoot, onStop, onSubmit, onVariants, row, className }: Props) {
+export function Composer({ label, placeholder, text, onText, about, copies = 1, focus, voice, pictures, onShoot, onStop, onSubmit, onVariants, row, className }: Props) {
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (focus) field.current?.focus()
@@ -108,13 +110,18 @@ export function Composer({ label, placeholder, text, onText, about, focus, voice
             <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground" title={about}>
               <SquareDashedMousePointer className="size-3.5 shrink-0" />
               <span className="truncate">{about}</span>
+              {copies > 1 && (
+                <span className="shrink-0 tabular-nums" title={REPEATS}>
+                  {timesOf(copies)}
+                </span>
+              )}
             </span>
           )}
           {!row && <span className="flex-1" />}
           {onVariants && (
             <Button variant="ghost" size="sm" aria-label="Три варианта" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={(e) => e.detail < 2 && send(onVariants)}>
               <Layers2 />
-              <span className="@max-[640px]:hidden">Три варианта</span>
+              <span className={about ? "@max-[900px]:hidden" : "@max-[640px]:hidden"}>Три варианта</span>
             </Button>
           )}
           <PictureButton onFiles={pictures.add} onShoot={onShoot} />

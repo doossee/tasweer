@@ -18,7 +18,7 @@ import { acting, conditionLabel, shownNow } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, labelOf, nameOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf, REPEATS, timesOf } from "@/lib/words"
 
 const SPACE = 8
 
@@ -42,10 +42,17 @@ export function contentIn(doc: Document, { left, top, right, bottom }: Rect, ste
   return found
 }
 
+/** How many things to press lie in a box. */
+export const controlsIn = (blocks: Element[], { left, top, right, bottom }: Rect) =>
+  blocks.flatMap((block) => [...block.querySelectorAll("a, button, input, select, textarea, [role=button], [role=tab]")]).filter((dom) => {
+    const r = dom.getBoundingClientRect()
+    return r.width > 0 && r.left < right && r.right > left && r.top < bottom && r.bottom > top
+  }).length
+
 const SETTLE = 400
 
 /** Stands by the selected element on the side where it hides the least of the page, and stays inside the canvas when the element does not. */
-export function Floating({ rect, height, hides, children }: { rect: Rect; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
+export function Floating({ rect, around, height, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   /** The side is chosen once: a bar that jumps while the element changes is hard to use. */
   const side = useRef({ name: "", since: 0 })
@@ -68,6 +75,7 @@ export function Floating({ rect, height, hides, children }: { rect: Rect; height
       { name: "before", left: rect.left - w - SPACE, top: middle },
       { name: "above-end", left: within(rect.right - w), top: above },
       { name: "below-end", left: within(rect.right - w), top: below },
+      ...(around ? [{ name: "over", left: within(rect.left), top: around.top - h - SPACE }, { name: "under", left: within(rect.left), top: around.bottom + SPACE }] : []),
     ].filter((s) => s.top >= 0 && s.top + h <= height && s.left >= least && s.left <= Math.max(least, most))
     let at = sides.find((s) => s.name === side.current.name)
     if (!at || Date.now() - side.current.since < SETTLE) {
@@ -105,6 +113,7 @@ type Props = {
   model: Model
   id: string
   dom: Element | undefined
+  copies: number
   /** Width of the screen it is changed on. */
   width: number
   match: Match | null
@@ -117,7 +126,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, width, match, full, actions, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, full, actions, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -136,6 +145,11 @@ export function QuickBar({ model, id, dom, width, match, full, actions, onFull, 
           <PopoverTrigger asChild>
             <Button variant="ghost" size="sm" disabled={!outside.length} className={cn("max-w-44 gap-1 px-2 disabled:opacity-100", instance && "text-component", custom && "text-custom")}>
               <span className="truncate">{nameOf(model, el)}</span>
+              {copies > 1 && (
+                <span className="text-muted-foreground tabular-nums" title={REPEATS}>
+                  {timesOf(copies)}
+                </span>
+              )}
               {outside.length > 0 && <ChevronUp className="text-muted-foreground" />}
             </Button>
           </PopoverTrigger>

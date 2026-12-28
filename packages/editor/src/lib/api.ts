@@ -237,6 +237,9 @@ export type Branch = { name: string; remote: string | null }
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
 export type Theme = { /** Every number is a step of spacing. */ any: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
+/** What an edit does, and to what. */
+export type Told = { text: string; about: string }
+
 export type Model = {
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
@@ -269,8 +272,9 @@ export type Model = {
   git: Git
   /** Files that kept the branch from being updated or changed. */
   clash?: string[]
-  /** Files written since the last commit. */
+  /** Files written since the last commit, and the edits that are in them, in words. */
   written: string[]
+  told: ({ uid: string; file: string } & Told)[]
   applied?: string[]
   commit?: string
   /** Set when the commit went to the session branch. */
@@ -322,6 +326,8 @@ async function call<T>(name: string, body?: object): Promise<T> {
 
 /** Keeps blocks on the server as they are now, to be pasted under this name. */
 export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', { ids, clip })
+/** Why the drafts would not take this, or null when they would. */
+export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
