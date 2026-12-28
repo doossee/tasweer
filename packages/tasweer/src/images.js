@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import MagicString from 'magic-string'
 import { isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
-import { tokens } from './classes.js'
 import { EditError } from './errors.js'
 import { addImports, dropImports } from './imports.js'
 import { sameEnds } from './layout.js'
@@ -48,6 +47,7 @@ const drawnIn = (address) => {
   const [, coded, data] = address.match(/^data:image\/svg\+xml[^,]*?(;base64)?,(.*)$/is) ?? []
   return data === undefined ? null : drawn(coded ? Buffer.from(data, 'base64').toString() : data)
 }
+const line = (text) => text.replace(/\s+/g, ' ').trim().toLowerCase()
 const camel = (stem) => wordsOf(stem).map((word, i) => (i ? word[0].toUpperCase() + word.slice(1) : word)).join('')
 const dirOf = (file) => path.posix.dirname(file)
 /** How far two folders are from each other. */
@@ -63,6 +63,8 @@ export class Images {
   constructor(project) {
     this.project = project
     this.known = new Map()
+    /** Files that were asked how they call the folders of the project. */
+    this.asked = 0
   }
 
   /** The code of the project with its drafts, by file. */
@@ -185,10 +187,10 @@ export class Images {
 
   /**
    * Where the code says which picture this is.
-   * @param {{ ids?: string[], src: string, nth?: [number, number] }} asked `ids` are the elements that the picture comes through, the nearest first, `src` its address on the page, and `nth` tells which one of its copies it is
+   * @param {{ ids?: string[], src: string, nth?: [number, number][], words?: string }} asked `ids` are the elements that the picture comes through, the nearest first, and `src` its address on the page. In a list `nth` is its place in the row and how many there are, the same for the rows around, and `words` stand there with it
    * @returns {Promise<object[]>} one place, or several that only the person can tell apart
    */
-  async find({ ids = [], src, nth }) {
+  async find({ ids = [], src, nth = [], words = '' }) {
     const shown = this.shown(src)
     const files = []
     for (const id of ids) {
@@ -203,11 +205,14 @@ export class Images {
         }
       }
     }
-    const [first, ...others] = await this.nearest(files, shown)
-    if (!others.length) return first ? [first] : []
-    // Copies of one element follow the list that they are made from.
-    const own = nth && [first, ...others].filter((place) => place.lists?.some((list) => list.size === nth[1] && list.at === nth[0]))
-    return own?.length === 1 ? own : [first, ...others]
+    // One picture may stand for many things of a list. The words beside it tell which one is meant, and so does its place in the row.
+    const closer = (places, test) => {
+      const found = places.filter(test)
+      return found.length ? found : places
+    }
+    const all = await this.nearest(files, shown)
+    const named = closer(all, ({ about }) => about && line(words).includes(line(about)))
+    return nth.reduce((places, [at, of]) => closer(places, ({ lists }) => lists?.some((list) => list.at === at && list.size === of)), named)
   }
 
   /** Places outside of tags: in data, in constants, in styles. Those in the files around come first, then in what they import, and then anywhere. */
@@ -380,7 +385,7 @@ export class Images {
         const short = await this.shortened(source, to, file)
         if (short) return short
       }
-      if (sources === null && this.checked++ > 40) break
+      if (sources === null && ++this.asked > 40) break
     }
     return near
   }
@@ -450,11 +455,11 @@ export class Images {
 
   /**
    * Puts another picture in the place of one.
-   * @param {{ ids?: string[], src: string, nth?: [number, number], index?: number, kept: string, name?: string, width?: number, height?: number }} asked `index` is the choice of the person when there are several places
+   * @param {{ ids?: string[], src: string, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, width?: number, height?: number }} asked `index` is the choice of the person when there are several places
    */
-  async replace({ ids, src, nth, index, kept, name, width, height, page }) {
+  async replace({ ids, src, nth, words, index, kept, name, width, height }) {
     const { project } = this
-    const [place, places] = await this.chosen({ ids, src, nth, index })
+    const [place, places] = await this.chosen({ ids, src, nth, words, index })
     const isTag = Boolean(place.id)
     // The same place may have got another picture already: the new one goes on with that edit.
     const last = isTag
@@ -465,7 +470,7 @@ export class Images {
       const before = project.edits
       project.drop(again)
       try {
-        return await new Images(project).replace({ ids, src: again.picture.src, nth, index: again.picture.index, kept, name, width, height, page })
+        return await new Images(project).replace({ ids, src: again.picture.src, nth, words, index: again.picture.index, kept, name, width, height })
       } catch (error) {
         project.edits = before
         throw error
@@ -480,7 +485,7 @@ export class Images {
     if (file === old && !fresh) return { files: [], select: null }
     const pair = newId()
     const picture = { file, was, src: again?.picture.src ?? src, name: path.posix.basename(file), ...(places > 1 && { index }) }
-    const files = isTag ? await this.inTag(place, file, { pair, picture, width, height }) : await this.inCode(place, file, { pair, picture, id: ids?.[0], page })
+    const files = isTag ? await this.inTag(place, file, { pair, picture, width, height }) : await this.inCode(place, file, { pair, picture, id: ids?.[0] })
     if (fresh && project.edits.some((e) => e.pair === pair)) project.bring({ file, kept, pair })
     // A better version of the same file: the code names it already.
     else if (fresh) project.edits = project.edits.map((e) => (e.type === 'asset' && e.file === file ? { ...e, kept, v: (e.v ?? 0) + 1 } : e))
@@ -489,8 +494,8 @@ export class Images {
   }
 
   /** The place that is meant, and how many there are. */
-  async chosen({ ids, src, nth, index }) {
-    const places = await this.find({ ids, src, nth })
+  async chosen({ index, ...asked }) {
+    const places = await this.find(asked)
     if (!places.length) throw new EditError(FROM_DATA)
     if (places.length > 1 && !places[index]) throw new EditError('Эта картинка записана в коде в нескольких местах. Выберите, где её заменить.')
     return [places[places.length > 1 ? index : 0], places.length]
@@ -579,10 +584,9 @@ export class Images {
 }
 
 /** Whether another picture can take the place of one, and where. Nothing changes. */
-export async function placesFor(project, { ids, src, nth }) {
-  const places = await new Images(project).find({ ids, src, nth })
+export async function placesFor(project, { ids, src, nth, words }) {
+  const places = await new Images(project).find({ ids, src, nth, words })
   return { why: places.length ? null : FROM_DATA, places: places.map(({ mod, file = mod?.file, line, name, about = null }) => ({ file, line, name, about })) }
 }
 
 export const isAdding = (edit) => edit.type === 'insert' && Array.isArray(edit.pictures)
-export const hasUtility = (classes, test) => tokens(classes ?? '').some((cls) => test.test(cls))

@@ -130,10 +130,10 @@ export const cast = <T>(value: unknown) => <T>value
 test('у карточек из списка картинка меняется в данных, у той самой', async (t) => {
   const site = await gallery(t, CARDS)
   const ids = [site.by('img'), site.by('Card')]
-  await site.replace('/src/assets/efiopia.jpg', ids, 'зёрна.png', png(1), { nth: [0, 3] })
-  await site.replace('/images/kenya.jpg', ids, 'чашка.png', png(2), { nth: [2, 3] })
+  await site.replace('/src/assets/efiopia.jpg', ids, 'зёрна.png', png(1), { nth: [[0, 3]] })
+  await site.replace('/images/kenya.jpg', ids, 'чашка.png', png(2), { nth: [[2, 3]] })
   // The next file goes on with the same edit.
-  const model = await site.replace('/images/chashka.png', ids, 'пачка.png', png(3), { nth: [2, 3] })
+  const model = await site.replace('/images/chashka.png', ids, 'пачка.png', png(3), { nth: [[2, 3]] })
   assert.deepEqual(model.edits.map((e) => e.file), ['src/data/coffee.ts', 'src/assets/zerna.png', 'src/data/coffee.ts', 'public/images/pachka.png'])
   assert.deepEqual(await site.changes(), {
     code: `-import efiopia from '../assets/efiopia.jpg'
@@ -151,6 +151,9 @@ test('когда не понять, какая из одинаковых кар�
   const ids = [site.by('img')]
   const { places } = await site.call('image', { ids, src: '/images/kenya.jpg' })
   assert.deepEqual(places.map((p) => [p.file, p.line, p.about]), [['src/data/coffee.ts', 5, 'Кения'], ['src/data/coffee.ts', 6, 'Бразилия']])
+  // The words beside it, or its place in the row, tell which one it is. A row of another length tells nothing.
+  const linesOf = async (about) => (await site.call('image', { ids, src: '/images/kenya.jpg', ...about })).places.map((p) => p.line)
+  assert.deepEqual([await linesOf({ words: 'Кофе  БРАЗИЛИЯ 250 г' }), await linesOf({ nth: [[1, 3]] }), await linesOf({ nth: [[1, 2], [0, 5]], words: 'Кофе' })], [[6], [5], [5, 6]])
   await assert.rejects(site.replace('/images/kenya.jpg', ids, 'a.png', png(1)), /в нескольких местах/)
   await site.replace('/images/kenya.jpg', ids, 'чашка.png', png(1), { index: 1 })
   assert.match((await site.changes()).code, /^\+ {2}\{ name: 'Бразилия', image: '\/images\/chashka\.png' \},$/m)
@@ -297,7 +300,7 @@ test('картинка уходит в ветку байт в байт, а чу�
   )
 }
 `, 'public/tea.jpg': jpg(1), '.gitignore': '.tasweer\n' }, { shared: true })
-  const inBranch = (branch, file) => execFileSync('git', ['cat-file', 'blob', `${branch}:${file}`], { cwd: site.root })
+  const inBranch = (branch, file) => execFileSync('git', ['cat-file', 'blob', `${branch}:${file}`], { cwd: site.root, stdio: 'pipe' })
   let model = await site.replace('/tea.jpg', site.by('img'), 'чашка.png', png(1))
   const { branch } = await site.call('commit', { target: 'session', message: 'Чашка' })
   assert.deepEqual([inBranch(branch, 'public/chashka.png'), site.has('public/chashka.png')], [png(1), false])

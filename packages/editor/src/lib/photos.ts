@@ -1,0 +1,198 @@
+// Pictures of the site itself: which one is meant on the page, and how a file of the person gets there.
+import { useState } from "react"
+
+import type { Say } from "@/App"
+import { addressOf, findPicture, keepPicture, keptUrl, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown } from "@/lib/api"
+import { bytesOf, urlOf } from "@/lib/pictures"
+import { chainOf, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+
+/** A picture on the page. */
+export type Spot = Shown & { dom: Element }
+
+const lookOf = (dom: Element) => dom.ownerDocument.defaultView!.getComputedStyle(dom)
+/** The picture behind what a box holds. */
+const behind = (dom: Element) => lookOf(dom).backgroundImage.match(/url\("((?:[^"\\]|\\.)*)"\)/)?.[1].replace(/\\(.)/g, "$1") ?? null
+const isImage = (dom: Element) => dom.localName === "img"
+/** Whoever points at words, or at a field, does not mean the picture behind them. */
+const speaks = (dom: Element) => dom.matches("input, textarea, select") || [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())
+/** Nothing is seen through it. A colour that lets something through is written with its share. */
+const covers = (dom: Element) => !/^transparent$|^rgba|\//.test(lookOf(dom).backgroundColor)
+const isEmpty = (dom: Element) => !dom.textContent!.trim() && !dom.querySelector("img, svg, video, canvas, input, button")
+
+/** The picture under a point of the page, also through a veil that lies over it. A box with nothing in it but a picture behind is one too, and with `any` so is every other box that has one. */
+export function pictureAt(doc: Document, x: number, y: number, any = false): Element | null {
+  for (const dom of doc.elementsFromPoint(x, y)) {
+    if (isImage(dom) || (behind(dom) && (any || isEmpty(dom)))) return dom
+    if (speaks(dom) || covers(dom)) return null
+  }
+  return null
+}
+
+/** So many elements a frame of a picture may be made of. */
+const FRAME = 12
+/** The picture that a block is, or only frames: a link around it, or an avatar. */
+export function pictureIn({ doms }: TreeNode): Element | null {
+  if (doms.some((dom) => dom.textContent!.trim())) return null
+  const all = doms.flatMap((dom) => [dom, ...dom.querySelectorAll("*")])
+  const found = all.length > FRAME ? [] : all.filter((dom) => isImage(dom) || (behind(dom) && isEmpty(dom)))
+  return found.length === 1 ? found[0] : null
+}
+
+/** How the site itself calls the picture. One that only lives in the memory of the page has no address. */
+function sourceOf(dom: Element): string | null {
+  const given = isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom)
+  if (!given || given.startsWith("data:")) return given || null
+  const url = URL.parse(given, dom.ownerDocument.baseURI)
+  if (!url || url.protocol === "blob:") return null
+  return url.origin === location.origin ? url.pathname + url.search : url.href
+}
+
+/** The block that an element belongs to: one from a library has none of its own. */
+export function nodeOf(dom: Element, tree: Tree): TreeNode | null {
+  let at: Element | null = dom
+  while (at && !tree.byDom.has(at)) at = at.parentElement
+  return at && tree.byDom.get(at)!
+}
+
+/** Words that stand with a picture of a list, enough to find it there. */
+const MOST_WORDS = 1000
+
+/** What the server is asked about: the picture with all that it comes through on its way to the page. */
+export function spotOf(dom: Element, tree: Tree): Spot | null {
+  const src = sourceOf(dom)
+  const chain = chainOf(nodeOf(dom, tree))
+  if (!src || !chain.length) return null
+  const rows = chain.flatMap((node) => {
+    const same = (node.parent?.children ?? tree.roots).filter((n) => n.id === node.id)
+    return same.length > 1 ? [{ node, at: same.indexOf(node), of: same.length }] : []
+  })
+  return {
+    dom, src,
+    ids: chain.map((n) => n.id),
+    ...(rows.length && { nth: rows.map(({ at, of }): [number, number] => [at, of]), words: rows[0].node.doms.map((d) => d.textContent).join(" ").slice(0, MOST_WORDS) }),
+  }
+}
+
+/** The part of a picture that is seen: what frames it may cut it. */
+export function seenOf(dom: Element): Rect {
+  let { left, top, right, bottom } = dom.getBoundingClientRect()
+  for (let box = dom.parentElement; box && box !== dom.ownerDocument.body; box = box.parentElement) {
+    if (lookOf(box).overflow === "visible") continue
+    const r = box.getBoundingClientRect()
+    ;[left, top, right, bottom] = [Math.max(left, r.left), Math.max(top, r.top), Math.min(right, r.right), Math.min(bottom, r.bottom)]
+  }
+  return { left, top, right, bottom }
+}
+
+/** What the page does to a picture that is put at a place. */
+export function lookAt(tree: Tree, place: Place, photos: Photo[]) {
+  const dom = tree.byId.get(addressOf(place))?.[0]?.doms[0]
+  const box = "into" in place ? dom : dom?.parentElement
+  if (!box) return undefined
+  const probe = box.ownerDocument.createElement("img")
+  box.append(probe)
+  const fluid = lookOf(probe).maxWidth !== "none"
+  probe.remove()
+  const { display, alignItems, flexDirection, paddingLeft, paddingRight } = lookOf(box)
+  const room = box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+  const stretches = display.includes("flex") && /^(normal|stretch)$/.test(alignItems)
+  // One that is wider than the column anyway takes all of it.
+  return { fluid, stretch: stretches && (flexDirection.startsWith("row") || photos.some((p) => p.width < room)) }
+}
+
+/** The dialog would have nobody to answer to if the field were gone by then. */
+let asked: HTMLInputElement
+/** Pictures from the computer, or none when the person has changed their mind. */
+export const pickFiles = (several = false) =>
+  new Promise<File[]>((resolve) => {
+    asked = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", multiple: several })
+    asked.addEventListener("change", () => resolve([...asked.files!]))
+    asked.addEventListener("cancel", () => resolve([]))
+    asked.click()
+  })
+
+const known = new WeakMap<File, Promise<Photo>>()
+/** The server keeps the file, and the page tells its size. */
+function keep(file: File): Promise<Photo> {
+  const kept = known.get(file) ?? bring(file)
+  known.set(file, kept)
+  kept.catch(() => known.delete(file))
+  return kept
+}
+async function bring(file: File): Promise<Photo> {
+  const { kept, bytes } = await keepPicture(bytesOf(await urlOf(file)))
+  const image = new Image()
+  image.src = keptUrl(kept)
+  await new Promise((resolve, reject) => {
+    image.onload = resolve
+    image.onerror = () => reject(new Error("Эту картинку не получилось открыть. Сохраните её ещё раз как PNG или JPEG."))
+  })
+  return { kept, bytes, name: file.name, width: image.naturalWidth, height: image.naturalHeight }
+}
+
+/** Where pictures go: between the blocks, or in the place of another one. `index` is known when the code has been asked about that one. */
+export type Goal = { place: Place; over?: undefined } | { over: Spot; index?: number }
+/** The code names a picture in several places, and only the person knows which one is meant. Nothing is an answer too. */
+export type Question = { over: Spot; places: PhotoPlace[]; answer(index: number | null): void }
+
+type Options = {
+  tree: Tree | undefined
+  say: Say
+  stage(edit: EditInput): Promise<Model | null>
+  /** Pictures that do not know their place yet. */
+  onCarry(files: File[]): void
+  /** This picture cannot be changed by hand. */
+  onStuck(why: string): void
+}
+
+/** Puts pictures of the person on the site. */
+export function usePhotos({ tree, say, stage, onCarry, onStuck }: Options) {
+  /** They are on their way. */
+  const [busy, setBusy] = useState(false)
+  const [question, setQuestion] = useState<Question | null>(null)
+  const fail = (error: Error) => void say(error.message, true)
+
+  /** Which of the places in the code is meant. Null when there is none, or when the person has thought better of it. */
+  const locate = async (over: Spot, instead?: (() => void) | null): Promise<number | null> => {
+    const { why, places } = await findPicture(over)
+    if (why) return (instead ?? (() => onStuck(why)))(), null
+    if (places.length === 1) return 0
+    return new Promise<number | null>((answer) => setQuestion({ over, places, answer })).finally(() => setQuestion(null))
+  }
+  const editOf = async (goal: Goal, photos: Photo[]): Promise<EditInput | null> => {
+    if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos) }
+    const { dom: _, ...shown } = goal.over
+    const index = goal.index ?? (await locate(goal.over))
+    return index === null ? null : { type: "picture", ...shown, ...photos[0], index }
+  }
+  /** Without a place they wait for one. Returns what came of it. */
+  const put = async (files: File[], goal: Goal | null) => {
+    setBusy(true)
+    try {
+      const photos = await Promise.all(files.map(keep))
+      if (!goal) return onCarry(files), null
+      const edit = await editOf(goal, photos)
+      return edit && (await stage(edit))
+    } catch (error) {
+      return fail(error as Error), null
+    } finally {
+      setBusy(false)
+    }
+  }
+  return {
+    busy,
+    question,
+    put,
+    /** Asks for new ones. */
+    async pick(place: Place | null) {
+      const files = await pickFiles(true)
+      if (files.length) await put(files, place && { place })
+    },
+    /** Asks for another one in the place of this, once it is clear that it can be used. When it cannot, there may be something else to do. */
+    async swap(over: Spot, instead?: (() => void) | null) {
+      const index = await locate(over, instead).catch((error) => (fail(error), null))
+      const [file] = index === null ? [] : await pickFiles()
+      if (file) await put([file], { over, index: index! })
+    },
+  }
+}

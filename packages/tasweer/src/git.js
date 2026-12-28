@@ -271,7 +271,7 @@ export function git(root) {
     /**
      * Commit to another branch without switching to it: neither the working copy nor the
      * developer's index is touched.
-     * @param {{ file: string, content: string | Buffer }[]} files
+     * @param {{ file: string, content: string }[]} files
      */
     async commitTo(branch, files, message) {
       const head = await ref('HEAD')

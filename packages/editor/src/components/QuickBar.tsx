@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
-import { ChevronUp, Component, Replace, SlidersHorizontal } from "lucide-react"
+import { ChevronUp, Component, ImageUp, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
 import type { Actions } from "@/components/Inspector"
@@ -125,10 +125,12 @@ type Props = {
   /** The blocks around this one, nearest first. */
   outside: TreeNode[]
   onSelect(node: TreeNode): void
+  /** Another picture can be asked for. */
+  onSwap?(): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, full, actions, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, full, actions, onFull, outside, onSelect, onSwap }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -166,6 +168,15 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
           ))}
         </PopoverContent>
       </Popover>
+
+      {onSwap && (
+        <Tooltip label="Другая картинка с компьютера. Её можно и перетащить сюда">
+          <Button variant="ghost" size="sm" className="px-2" onClick={onSwap}>
+            <ImageUp />
+            Заменить
+          </Button>
+        </Tooltip>
+      )}
 
       {custom && target && (
         <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>

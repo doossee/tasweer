@@ -136,6 +136,8 @@ export type Insertable = { key: string; name: string; system: boolean; uses: num
 export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, { space: string; path: string[]; file: string }> }
 
 export type FilePatch = { file: string; patch: string }
+/** A picture that comes to the project together with the code. */
+export type FilePicture = { file: string; picture: { kept: string; bytes: number } }
 
 /** A message to Claude and what came of it. */
 export type Turn = {
@@ -190,6 +192,13 @@ export type Changes = Record<string, string | null>
 export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
 export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
+/** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. */
+export type Photo = { kept: string; name: string; width: number; height: number; bytes: number }
+/** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
+export type Shown = { src: string; ids: string[]; nth?: [at: number, of: number][]; words?: string }
+/** Where the code names it. `about` is what the data around says of itself. */
+export type PhotoPlace = { file: string; line: number; name: string | null; about: string | null }
+
 /** `name` is what the block is called in the list of changes, where it may be gone from the page. */
 export type EditInput =
   | { type: 'text'; id: string; index: number; value: string }
@@ -204,6 +213,10 @@ export type EditInput =
   | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
+  /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
+  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean }; block?: undefined; componentKey?: undefined; from?: undefined }
+  /** `index` is what the person has chosen when the code names the picture in several places. */
+  | (Shown & Photo & { type: 'picture'; index?: number })
   | { type: 'class'; target: string; changes: Changes }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
@@ -212,10 +225,11 @@ export type EditInput =
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
+  | { type: 'asset'; kept: string }
   | { type: 'phrase'; id: string; was: string; value: string }
 
-/** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, and `from` the words that a translation was made from. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string }
+/** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[] } }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -294,7 +308,7 @@ export type Model = {
 
 export type CommitTarget = 'session' | 'current'
 
-export type Diff = { files: FilePatch[]; dirty: string[] }
+export type Diff = { files: (FilePatch | FilePicture)[]; dirty: string[] }
 
 type Delta = { number: number; base: number; gone: string[]; files: Record<string, Model['elements']>; components: Model['components'] }
 
@@ -381,6 +395,12 @@ export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Li
 
 /** Where the page finds a picture shown to Claude. */
 export const pictureUrl = (name: string) => `${API}picture/${name}`
+/** Gives the server a picture for the site, in base64. It comes back in a kind that browsers show. */
+export const keepPicture = (data: string) => call<{ kept: string; bytes: number }>('picture-keep', { data })
+/** Where the page finds it. */
+export const keptUrl = (kept: string) => `${API}kept/${kept}`
+/** Where the code says which picture this is, or why another one cannot take its place. */
+export const findPicture = ({ src, ids, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, nth, words })
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

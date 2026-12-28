@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Repl
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
+import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
@@ -20,6 +21,7 @@ import { useKeyName } from "@/lib/keys"
 import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { Spot } from "@/lib/photos"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours, type TreeNode } from "@/lib/tree"
@@ -27,7 +29,8 @@ import { cn } from "@/lib/utils"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf } from "@/lib/words"
 
 export type Actions = {
-  stage(edit: EditInput | EditInput[]): Promise<boolean>
+  /** Returns what came of it, or nothing when it was refused. */
+  stage(edit: EditInput | EditInput[]): Promise<Model | null>
   /** `part`: what is meant inside of it. */
   open(key: string, look?: Record<string, string>, part?: TreeNode | null): void
   resolveColor(token: string): string
@@ -129,12 +132,15 @@ type ElementProps = {
   shown: string[]
   files: string[]
   page: string[]
+  /** The picture that it is, or only frames. */
+  picture: Spot | null
   actions: Actions
   doing: Doing
   send: Send
+  onSwap(picture: Spot): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, actions, doing, send }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, picture, actions, doing, send, onSwap }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -222,9 +228,10 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || content.length > 0) && (
+      {(el.texts.length > 0 || content.length > 0 || picture) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
+          {picture && <PictureField picture={picture} onSwap={() => onSwap(picture)} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}
