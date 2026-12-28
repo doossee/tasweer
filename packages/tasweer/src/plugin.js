@@ -1027,7 +1027,12 @@ export default function tasweer(given = {}, chosen = false) {
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         // These take long and leave the drafts alone, or are not to wait for those that take long.
         const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping'].includes(name)
-        const result = apart ? handler(body) : queue.then(() => handler(body))
+        const run = () => {
+          // The person may have opened another set of edits after the press.
+          if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')
+          return handler(body)
+        }
+        const result = apart ? run() : queue.then(run)
         if (!apart) queue = result.catch(() => {})
         const answer = await result
         const have = req.headers['x-tasweer-have']

@@ -221,7 +221,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [lift, setLift] = useState(0)
   const [checking, setChecking] = useState(false)
   /** What breaks at other widths, and what was about to be done with the edits. */
-  const [problems, setProblems] = useState<{ found: Problem[]; then: "apply" | "send" } | null>(null)
+  const [checked, setProblems] = useState<{ found: Problem[]; then: "apply" | "send"; /** The set of edits that has them. */ session: string | null } | null>(null)
+  const problems = checked?.session === model.session ? checked : null
   /** Problems the developer has seen and let through. */
   const accepted = useRef(new Set<string>())
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -534,14 +535,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setChecking(true)
     let found = (await check()).filter((p) => !accepted.current.has(problemKey(p)))
     // The page may have been broken before: only what these edits have caused is worth a stop.
-    if (found.length && !model.showOriginal && (await send("original", { on: true }))) {
-      const before = new Set((await check()).map(problemKey))
-      await send("original", { on: false })
+    if (found.length && !model.showOriginal) {
+      const original = (on: boolean) => send("original", { on, session: model.session })
+      const before = (await original(true)) && new Set((await check()).map(problemKey))
+      if (!before || !(await original(false))) return setChecking(false)
       found = found.filter((p) => !before.has(problemKey(p)))
     }
     setChecking(false)
     if (!found.length) return finishers[then]()
-    setProblems({ found, then })
+    setProblems({ found, then, session: model.session })
   }
   const show = (p: Problem) => {
     setProblems(null)
@@ -550,13 +552,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (p.id && model.elements[p.id]) reveal(p.id)
   }
   const apply = async () => {
-    const next = await send("apply")
+    const next = await send("apply", { session: model.session })
     if (next) finish(`Записано: ${plural(next.applied!.length, "файл", "файла", "файлов")}`)
   }
   /** What goes before a review goes on by itself, and the panel shows how far it is. */
   const deliver = async () => {
     showTab("changes")
-    await send("send-start", {})
+    await send("send-start", { session: model.session })
   }
   const finishers = { apply, send: deliver }
   /** The talk about what the checks have found is about the whole project, not about an element. */
@@ -1040,7 +1042,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 setChecking(true)
                 const found = await check()
                 setChecking(false)
-                if (found.length) setProblems({ found, then: "apply" })
+                if (found.length) setProblems({ found, then: "apply", session: model.session })
                 else say("Страница держится на всех ширинах: от 320 до 1536")
               }}
             >
