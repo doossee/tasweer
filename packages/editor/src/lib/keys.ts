@@ -58,6 +58,9 @@ export type OwnKeys = Partial<Record<string, string>>
 export const PRESS = `${MAC ? "⌥" : "Alt"} и щелчок`
 /** What picks the smallest thing under the pointer, whatever it is a part of. */
 export const DEEP = `${MAC ? "⌘" : "Ctrl"} и щелчок`
+/** What the keys do while a side, a gap or a corner is pulled on the page. */
+const EXACT = `${MAC ? "⌘" : "Ctrl"}: точный размер`
+export const PULLED = { room: `${MAC ? "⌥" : "Alt"}: обе стороны, ⇧: все, ${EXACT}`, gap: EXACT, corner: EXACT, edge: EXACT }
 export const isDeep = (e: Pick<MouseEvent, "metaKey" | "ctrlKey">) => (MAC ? e.metaKey : e.ctrlKey)
 /** On a Mac a press with ⌃ is the right button. */
 export const isRight = (e: Pick<MouseEvent, "button" | "ctrlKey">) => e.button !== 0 || (MAC && e.ctrlKey)

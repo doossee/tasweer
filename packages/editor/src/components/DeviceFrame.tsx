@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
+import { Distances } from "@/components/Distances"
+import type { GripView } from "@/components/Handles"
 import type { PageView } from "@/components/PictureAim"
 import { contentIn, controlsIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
@@ -11,6 +13,7 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
+import { distances } from "@/lib/distances"
 import { addressIn, pageOf } from "@/lib/frame"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
@@ -66,6 +69,8 @@ type Props = {
   scale: number
   /** Tools that stand by the selected element. */
   bar?: ReactNode
+  /** What the selected element is pulled by. */
+  handles?(view: GripView): ReactNode
   /** What the right button offers for the selected element. */
   menu?: ReactNode
   /** What the sides of the site are pulled by. */
@@ -190,6 +195,10 @@ export function DeviceFrame(props: Props) {
   const [hover, setHover] = useState<TreeNode | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const [editing, setEditing] = useState(false)
+  /** A side, a gap or a corner of the selected element is in the hand. */
+  const [pulling, setPulling] = useState(false)
+  /** With ⌥ down the page tells how far the block under the pointer is from the selected one. */
+  const [measuring, setMeasuring] = useState(false)
   /** The words under the pointer stand in several places of the code. */
   const [choice, setChoice] = useState<{ found: Source[]; rect: Rect; ask?: string; /** It has gone away, with an answer or without one. */ onEnd?(): void } | null>(null)
   const [overflow, setOverflow] = useState(false)
@@ -436,12 +445,19 @@ export function DeviceFrame(props: Props) {
   // What a press would select is another thing from the moment the key is down, and the pointer does not have to move for that.
   useEffect(() => {
     if (interactive) return
-    const onKey = (e: KeyboardEvent) => pointer.current && !drag.current && /^(Meta|Control)/.test(e.code) && setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
+    const onKey = (e: KeyboardEvent) => {
+      if (/^Alt/.test(e.code)) setMeasuring(e.altKey)
+      if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
+    }
+    // The key may come up in another window.
+    const stop = () => setMeasuring(false)
     window.addEventListener('keydown', onKey)
     window.addEventListener('keyup', onKey)
+    window.addEventListener('blur', stop)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKey)
+      window.removeEventListener('blur', stop)
     }
   })
 
@@ -499,7 +515,8 @@ export function DeviceFrame(props: Props) {
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
     pointer.current = e.nativeEvent
-    if (!d) return setHover(under(e))
+    // What is pulled lies over the page, and nothing under it is meant.
+    if (!d) return setHover((e.target as Element).closest("[data-grip], [data-grips]") ? null : under(e))
     const { x, y } = point(e)
     if (!d.active) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5 || props.isAsking()) return
@@ -785,9 +802,16 @@ export function DeviceFrame(props: Props) {
   })
 
   const page = doc()
-  const aimed = tree && page && props.aim?.({ doc: page, tree, shown, point, place, dropsAt, scrollAt })
+  const view: PageView | null = tree && page && { doc: page, tree, shown, point, place, dropsAt, scrollAt }
+  const aimed = view && props.aim?.(view)
+  const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
+  const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
   const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? rectOf(chosen)) : null
   const near = anchor && onCanvas(anchor)
+  /** The block that is measured to: the one under the pointer, or the nearest one around that leaves any room. */
+  const other = measuring && !pulling && pointer.current && anchor
+    ? hover && !isPicked(hover.id) ? rectOf([hover]) : chainOf(chosen[0]).slice(1).map((n) => rectOf([n])).find((r) => r && distances(anchor, r).length > 0)
+    : null
   const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
 
   return (
@@ -847,6 +871,8 @@ export function DeviceFrame(props: Props) {
                       </span>
                     )
                   }))}
+                  {handles}
+                  {other && anchor && <Distances one={anchor} other={other} place={place} />}
                   {aimed}
                   {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
                 </div>
@@ -905,7 +931,8 @@ export function DeviceFrame(props: Props) {
               return contentIn(page, box, STEP / shown) + 1000 * controlsIn(dialog ? [dialog] : chosen[0].doms, box)
             }}
           >
-            {props.bar}
+            {/* It would be in the way of the hand, and it has to be where it was after that. */}
+            <div className={cn(pulling && "invisible")}>{props.bar}</div>
           </Floating>
         )}
         {props.edges}
