@@ -6,6 +6,7 @@ import path from 'node:path'
 import MagicString from 'magic-string'
 import { isHeavy, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
 import { EditError } from './errors.js'
+import { placeless } from './exif.js'
 import { addImports, dropImports, quoteOf } from './imports.js'
 import { sameEnds } from './layout.js'
 import { parseModule, parseSource, tagName } from './parse.js'
@@ -399,7 +400,7 @@ export class Images {
     const { length } = this.project.assets.read(kept)
     const isIt = (file) => {
       const full = path.join(this.project.root, file)
-      return fs.statSync(full).size === length && isSame(fs.readFileSync(full), kept)
+      return fs.statSync(full).size === length && isSame(placeless(fs.readFileSync(full)), kept)
     }
     // With one of these signs in its name a file cannot be called by the code.
     const fits = (file) => this.project.exists(file) && !/[?#'"`\\]/.test(file) && !(only === 'address' && !this.isShared(file))
