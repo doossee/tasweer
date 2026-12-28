@@ -30,8 +30,8 @@ export function rebase(edits, before, after) {
   }
   return edits.map((edit) => {
     const next = { ...edit, rev: after.rev }
-    // A patch finds its place by the code around it.
-    if (edit.type === 'patch') return next
+    // A patch finds its place by the code around it, and a thing of a list by its own code.
+    if (edit.type === 'patch' || edit.type === 'list') return next
     if (edit.cva) return [...after.cvas.values()].some((c) => c.id === edit.cva) ? next : null
     for (const key of ['id', 'last', 'target']) {
       if (edit[key] && !(key === 'target' && edit.target.includes('#'))) next[key] = move(edit[key])

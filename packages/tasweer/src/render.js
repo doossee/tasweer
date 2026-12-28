@@ -4,6 +4,7 @@ import { changeClasses, layoutClasses, tokens } from './classes.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
+import { changeList } from './lists.js'
 import { renamed } from './names.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
@@ -124,6 +125,7 @@ const change = {
     if (!keys.length) throw new EditError('Этот текст в коде уже другой.')
     for (const { start, end } of keys) s.overwrite(start + 1, end - 1, edit.value)
   },
+  list: (s, mod, edit) => changeList(s, mod.file, mod.code, mod.ast, edit),
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
   },
