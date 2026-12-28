@@ -541,7 +541,7 @@ export function DeviceFrame(props: Props) {
     return { left, top, width: right - left, height: bottom - top }
   }
   /** A square frame would hide how round the block is. */
-  const round = ({ doms }: TreeNode) => (doms.length === 1 ? doc()!.defaultView!.getComputedStyle(doms[0]).borderRadius.replace(/[\d.]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
+  const round = ({ doms }: TreeNode) => (doms.length === 1 ? doc()!.defaultView!.getComputedStyle(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   const outline = (id: string, kind: OutlineKind, label?: string) =>
     tree?.byId.get(id)?.map((n, i) => {

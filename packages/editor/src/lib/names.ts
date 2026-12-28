@@ -31,7 +31,11 @@ const known = (list: Record<string, string>, name: string) => (Object.hasOwn(lis
 
 /** `isLoading` is the same as `loading`. */
 export const propName = (name: string) => known(PROPS, name.replace(/^is([A-Z])/, (_, first) => first.toLowerCase())) ?? name
-export const valueName = (value: string | number) => known(VALUES, String(value)) ?? String(value)
+/** `icon-sm` is made of two known words. */
+export const valueName = (value: string | number) => {
+  const words = String(value).split("-").map((part) => known(VALUES, part))
+  return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
+}
 
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
