@@ -937,7 +937,7 @@ export function DeviceFrame(props: Props) {
             }}
           >
             {/* It would be in the way of the hand, and it has to be where it was after that. */}
-            <div className={cn(pulling && "invisible")}>{props.bar}</div>
+            <div className={cn((pulling || other) && "invisible")}>{props.bar}</div>
           </Floating>
         )}
         {props.edges}
