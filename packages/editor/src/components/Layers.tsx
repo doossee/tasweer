@@ -5,9 +5,9 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model, Place } from "@/lib/api"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { dropAt, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
+import { dropAt, insidesOf, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
 import { point } from "@/lib/pointed"
-import { firstWords, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { firstWords, homeOf, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf, REPEATS, timesOf } from "@/lib/words"
 
@@ -38,7 +38,8 @@ const inSight = (node: TreeNode) => {
 /** Long lists: nothing here is worked out again unless the page or its blocks have changed. */
 export const Layers = memo(function Layers({ model, tree, entered, selected, more, onSelect, onOpen, onMove, onTry, onLocked }: Props) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
-  const rows = useMemo(() => layerRows(model, tree, entered, closed), [model, tree, entered, closed])
+  const inner = insidesOf(model, selected, entered)
+  const rows = useMemo(() => layerRows(model, tree, entered, inner, closed), [model, tree, entered, [...inner].join("\n"), closed])
   const list = useRef<HTMLUListElement>(null)
   const toggle = (key: string) =>
     setClosed((old) => {
@@ -51,7 +52,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
   const found = selected && `${selected.id} ${tree?.byId.get(selected.id)?.indexOf(selected)}`
   useEffect(() => {
     if (!selected || !tree) return
-    if (!rows.some((row) => row.nodes.includes(selected))) setClosed((old) => openTo(model, tree, entered, old, selected))
+    if (!rows.some((row) => row.nodes.includes(selected))) setClosed((old) => openTo(model, tree, entered, inner, old, selected))
     const frame = requestAnimationFrame(() => {
       const line = list.current?.querySelector("[aria-selected=true]")
       const box = list.current?.parentElement?.getBoundingClientRect()
@@ -153,7 +154,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
           onContextMenu={() => picked || pick()}
           onDoubleClick={() => component && !unseen && model.components[el.component!].kind !== "single" && onOpen(node.id)}
           onPointerDown={(e) => {
-            if (e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) drag.current = { id: node.id, whole: wholeOf(model, tree, node.id, entered), x: e.clientX, y: e.clientY, active: false, fits: judge((place) => onTry(node.id, place)), to: null, waiting: false }
+            if (e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) drag.current = { id: node.id, whole: wholeOf(model, tree, node.id, homeOf(model, node.id, entered)), x: e.clientX, y: e.clientY, active: false, fits: judge((place) => onTry(node.id, place)), to: null, waiting: false }
           }}
           onPointerEnter={() => drag.current?.active || point(node.id)}
           onPointerLeave={() => point(null)}

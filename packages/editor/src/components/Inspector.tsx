@@ -25,7 +25,7 @@ import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf } from "@/lib/words"
+import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
 export type Actions = {
   /** Returns what came of it, or nothing when it was refused. */
@@ -131,15 +131,18 @@ type ElementProps = {
   shown: string[]
   files: string[]
   page: string[]
+  /** The component that it is a part of, when that is not only here. */
+  part: Part | null
   /** The picture that it is, or only frames. */
   picture: Element | null
   actions: Actions
   doing: Doing
   send: Send
+  onSelect(node: TreeNode): void
   onSwap(): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, picture, actions, doing, send, onSwap }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, actions, doing, send, onSelect, onSwap }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -168,6 +171,17 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   return (
     <>
       <InspectorHeader title={nameOf(model, el)} words={wordsOf(model, id)} copies={copies} kind={custom ? "custom" : instance ? "component" : undefined} file={el.file} line={el.line} />
+
+      {part && (
+        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
+          <p className="text-component">
+            Вид изменится {part.reach}: это часть{" "}
+            <button type="button" title={`Выбрать ${part.name} целиком`} className="rounded-sm underline decoration-component/50 underline-offset-4 outline-none hover:decoration-component focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onSelect(part.place)}>
+              {part.name}
+            </button>
+          </p>
+        </PanelSection>
+      )}
 
       {custom && target && (
         <PanelSection data-section="swap">

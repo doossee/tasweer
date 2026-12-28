@@ -132,8 +132,12 @@ export type ComponentInfo = {
 /** Something the insert menu offers: a component alone or a family that works together. */
 export type Insertable = { key: string; name: string; system: boolean; uses: number }
 
-/** A text from the translation files, by language. `at` is its place in the files of each one, and `uses` the number of places where other words will show. */
-export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, { space: string; path: string[]; file: string }> }
+type PhraseAt = { space: string; path: string[]; file: string }
+/**
+ * A text from the translation files, by language. `at` is its place in the files of each one, and `uses` the number of places where other words will show.
+ * `forms` are the words for other numbers, where they differ: `like` is one of those numbers.
+ */
+export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, PhraseAt>; forms?: { like: number; value: string; at: PhraseAt }[] }
 
 export type FilePatch = { file: string; patch: string }
 /** A picture that comes to the project together with the code. */
@@ -359,7 +363,7 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
-export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[] }>('words', query)
+export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */
 export const getPages = (file?: string) => call<{ pages: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first. */

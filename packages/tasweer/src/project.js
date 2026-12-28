@@ -14,7 +14,7 @@ import { entryOf, findGate } from './gate.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findPhrases, isAsked, languageOf, plainKey, readLocales } from './locales.js'
+import { findPhrases, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
@@ -435,7 +435,8 @@ export class Project {
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
       edits: this.edits.map((e) => {
-        const left = behind.find((p) => p.own.some((o) => o.uid === e.uid))?.left.map((l) => l.locale)
+        const rest = behind.find((p) => p.own.some((o) => o.uid === e.uid))
+        const left = rest && [...new Set(rest.left.map(({ locale }) => (rest.own.some((o) => o.locale === locale) ? 'другие числа' : locale)))]
         return { ...e, stale: stale.has(e), ...(left && { left }) }
       }),
     }
@@ -702,29 +703,38 @@ export class Project {
   }
 
   /**
-   * Phrases behind an element, in every language. `uses` tells in how many places new words will show.
+   * Phrases behind an element, in every language. `uses` tells in how many places new words will show, and `forms` holds
+   * what is said with other numbers, where that is something else: `like` is one of those numbers.
    * @param {{ keys?: string[], texts?: string[], files?: string[], page?: string[], ids?: string[] }} asked `files` with the code around the element, and `page` with other words that are on screen: they tell which language it is
    */
   async findPhrases({ keys = [], texts = [], files = [], page = [], ids = [] }) {
     const all = this.phrases()
-    let phrases = findPhrases(all, keys, texts)
+    const locale = languageOf(all, page)
+    let phrases = findPhrases(all, keys, texts, locale)
     if (!phrases.some((p) => p.named)) {
-      const found = await Promise.all(texts.map((text) => this.nearest(findPhrases(all, [], [text]), [], files, all)))
+      const found = await Promise.all(texts.map((text) => this.nearest(findPhrases(all, [], [text], locale), [], files, all)))
       const kept = new Set(found.flatMap((f) => f.phrases).map((p) => JSON.stringify(p.at)))
       phrases = phrases.filter((p) => kept.has(JSON.stringify(p.at)))
     }
     const codes = phrases.length ? this.codes(all) : []
+    const formsWith = (p) =>
+      all.phrases.filter((o) => o.key === p.key).slice(0, 1).flatMap((phrase) => formsOf(all, phrase)).flatMap(({ key, layers }) => {
+        const at = layers[locale]?.at(-1)
+        const like = locale && likeOf(locale, key)
+        return like !== null && at?.value && at.value !== p.values[locale] ? { like, value: at.value, at: { space: at.space, path: at.path, file: at.file } } : []
+      })
     return {
-      locale: languageOf(all, page),
-      phrases: phrases.map((p) => {
+      locale,
+      phrases: phrases.slice(0, FOUND).map((p) => {
         const { uses, own } = this.sharing(p, codes, ids)
-        return { ...p, uses: own ? 1 : uses }
+        const forms = formsWith(p)
+        return { ...p, uses: own ? 1 : uses, ...(forms.length && { forms }) }
       }),
     }
   }
 
   /**
-   * Where the words on a page come from: phrases of the translation files, or strings of the code.
+   * Where the words on a page come from: phrases of the translation files, or strings of the code. `joined` is set for a text that is put together from phrases.
    * @param {{ text: string, keys?: string[], files?: string[], page?: string[] }} asked
    */
   async findWords({ text, keys = [], files = [], page = [] }) {
@@ -732,22 +742,42 @@ export class Project {
     if (!wanted) return { locale: null, phrases: [], literals: [] }
     const all = this.phrases()
     const locale = languageOf(all, page)
-    const phrases = findPhrases(all, keys, [wanted]).filter((p) => p.shown)
-    if (phrases.some((p) => p.named)) return { locale, phrases, literals: [] }
+    const phrases = findPhrases(all, keys, [wanted], locale).filter((p) => p.shown)
+    if (phrases.some((p) => p.named)) return { locale, phrases: phrases.slice(0, FOUND), literals: [] }
     // A table names what it says when it is empty, and the words of its columns are named elsewhere.
-    if (!phrases.length && keys.length) phrases.push(...findPhrases(all, [], [wanted]))
-    const literals = this.codes(all).flatMap(([file, code]) => findLiterals(file, code, wanted).map(({ line, name }, index) => ({ file, line, name, index })))
-    return { locale, ...(await this.nearest(phrases, literals, files, all)) }
+    if (!phrases.length && keys.length) phrases.push(...findPhrases(all, [], [wanted], locale))
+    const codes = this.codes(all)
+    // A number or a single letter is mostly made from data, and only what the code around it writes out may be the same one.
+    const spoken = /\p{L}{2}/u.test(wanted)
+    const around = spoken ? null : new Set((await this.waysOut(files)).flat())
+    const literals = codes.flatMap(([file, code]) => {
+      if (!spoken && !around.has(file)) return []
+      return findLiterals(file, code, wanted).flatMap(({ line, name, own }, index) => {
+        // `t('title', { defaultValue: 'Title' })` says it only as long as there is no phrase.
+        const isRead = (spoken || own) && !(name === 'defaultValue' && phrases.length)
+        return isRead ? { file, line, name, index } : []
+      })
+    })
+    const found = await this.nearest(phrases, literals, files, all)
+    return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND), joined: isJoined(all, keys, wanted) }
   }
 
-  /** The same words may stand in many places. Those named in the code around come first, then those named near it, and then anywhere. */
+  /** Each of these files with those it takes things from right after it. */
+  async waysOut(files) {
+    const found = files.filter((f) => this.isModule(f)).map(async (f) => [[f], (await Promise.all(this.read(f).imports.map((i) => this.resolveFile(i.source, f)))).filter(Boolean)])
+    return (await Promise.all(found)).flat()
+  }
+
+  /**
+   * The same words may stand in many places. The files around them are asked one by one, from the one that shows them to the whole
+   * page: what a file names itself comes first, then what is named in those that it uses, and then anything at all.
+   */
   async nearest(phrases, literals, files, all) {
     if (phrases.length + literals.length < 2) return { phrases, literals }
-    const codes = this.codes(all)
-    const used = await Promise.all(files.filter((f) => this.isModule(f)).flatMap((f) => this.read(f).imports.map((i) => this.resolveFile(i.source, f))))
-    for (const around of [files, used].map((list) => codes.filter(([file]) => list.includes(file))).concat([codes])) {
-      const named = phrases.filter((p) => around.some(([, code]) => asks(code, p)))
-      const written = literals.filter((l) => around.some(([file]) => file === l.file))
+    const codes = new Map(this.codes(all))
+    for (const around of [...(await this.waysOut(files)), [...codes.keys()]]) {
+      const named = phrases.filter((p) => around.some((file) => codes.has(file) && asks(codes.get(file), p)))
+      const written = literals.filter((l) => around.includes(l.file))
       if (named.length || written.length) return { phrases: named, literals: written }
     }
     return { phrases, literals }
@@ -896,15 +926,26 @@ export class Project {
     const isApart = keys && !at?.lone
     if (isApart && (own || alone !== undefined)) return this.separate(phrase, all, { ...input, id, keys, alone })
     const was = at?.value ?? ''
-    const done = this.putPhrase({ ...input, ...(id && { id }) })
+    const twins = this.twinsOf(phrase, all, { space, locale, was })
+    const pair = twins.length ? newId() : undefined
+    const done = this.putPhrase({ ...input, ...(id && { id }), ...(pair && { pair }) })
+    for (const { path } of twins) this.putPhrase({ space, path, locale, value, pair, quiet: true })
     return uses > 1 && was !== value ? { ...done, shared: { uses, was: isApart ? was : null } } : done
+  }
+
+  /** Places of the same words for other numbers: to a person "на 2 парковках" and "на 5 парковках" are one phrase. */
+  twinsOf(phrase, all, { space, locale, was }) {
+    return phrase && was ? formsOf(all, phrase).flatMap((form) => (form === phrase ? [] : (form.layers[locale]?.filter((l) => l.space === space && l.value === was) ?? []))) : []
   }
 
   /** One element gets a phrase of its own: a new key next to the old one, with the words of the old one in all other languages. */
   async separate(phrase, all, { space, path: way, locale, value, id, keys, alone, aside }) {
     const files = []
-    if (alone) files.push(...this.putPhrase({ space, path: way, locale, value: alone }).files)
-    else if (alone !== undefined) this.edits = this.edits.filter((e) => !(e.type === 'locale' && e.space === space && e.locale === locale && e.path.join('.') === way.join('.')))
+    const was = phrase.layers[locale]?.at(-1)?.value
+    for (const path of [way, ...this.twinsOf(phrase, all, { space, locale, was }).map((twin) => twin.path)]) {
+      if (alone) files.push(...this.putPhrase({ space, path, locale, value: alone }).files)
+      else if (alone !== undefined) this.edits = this.edits.filter((e) => !(e.type === 'locale' && e.space === space && e.locale === locale && e.path.join('.') === path.join('.')))
+    }
     const parent = way.slice(0, -1).join('.')
     const last = plainKey(way.at(-1))
     // The forms of a phrase for one, few and many go together.
@@ -920,7 +961,8 @@ export class Project {
       for (const [language, list] of Object.entries(form.layers)) {
         const { space, path: at, value: said } = list.at(-1)
         const mine = form === phrase && language === locale
-        if (mine || said) files.push(...this.putPhrase({ space, path: [...at.slice(0, -1), renamed(at.at(-1))], locale: language, value: mine ? value : said, after: at.at(-1), pair, ...(mine ? { id, aside } : { quiet: true }) }).files)
+        const same = language === locale && said === was
+        if (mine || said) files.push(...this.putPhrase({ space, path: [...at.slice(0, -1), renamed(at.at(-1))], locale: language, value: mine || same ? value : said, after: at.at(-1), pair, ...(mine ? { id, aside } : { quiet: true }) }).files)
       }
     }
     return { files, select: null }
@@ -929,26 +971,37 @@ export class Project {
   /**
    * Phrases of these edits that say something new in one language and the old in others: `own` are the edits of the
    * person, `from` is what they say, and `left` holds the languages with the old words. A translation made from other words is old too.
+   * The forms for one, few and many are one phrase, and then the other forms of the person's own language may be left as well.
+   * `as` is a language, with the form where there are several.
    */
   behind() {
     const nameOf = (locale, { space, path }) => [locale, space, ...path].join('\n')
     const edits = new Map(this.edits.flatMap((e) => (e.type === 'locale' ? [[nameOf(e.locale, e), e]] : [])))
     if (!edits.size) return []
-    const { phrases } = this.phrases()
-    return phrases.flatMap(({ key, path, layers }) => {
-      const languages = Object.entries(layers).map(([locale, list]) => ({ locale, list, edit: list.map((at) => edits.get(nameOf(locale, at))).findLast(Boolean) }))
-      const own = languages.flatMap(({ edit }) => (edit && !edit.quiet && !edit.aside && edit.from === undefined ? edit : []))
-      if (!own.length) return []
+    const all = this.phrases()
+    const isOwn = (e) => e && !e.quiet && !e.aside && e.from === undefined
+    const editOf = (locale, list) => list.map((at) => edits.get(nameOf(locale, at))).findLast(Boolean)
+    const known = new Set()
+    return all.phrases.flatMap((phrase) => {
+      const { path, layers } = phrase
+      if (known.has(phrase) || !Object.entries(layers).some(([locale, list]) => isOwn(editOf(locale, list)))) return []
+      const forms = formsOf(all, phrase)
+      const said = (forms.length ? forms : [phrase]).flatMap((form) => {
+        known.add(form)
+        return Object.entries(form.layers).map(([locale, list]) => ({ locale, list, edit: editOf(locale, list), as: forms.length ? `${locale}${form.key.slice(plainKey(form.key).length)}` : locale }))
+      })
+      const own = said.flatMap(({ edit, as }) => (isOwn(edit) ? { ...edit, as } : []))
       const from = own.map((e) => e.value).join('\n')
-      const left = languages.flatMap(({ locale, list, edit }) => {
+      const left = said.flatMap(({ locale, list, edit, as }) => {
         const at = list.findLast((l) => l.space === own[0].space) ?? list.at(-1)
-        const done = edit ? !edit.quiet && (edit.from ?? from) === from : own.some((e) => e.fits?.from === from && e.fits.languages.includes(locale))
-        return at.value && !done ? { locale, ...at } : []
+        const twin = edit?.quiet && own.some((e) => e.locale === locale && e.value === edit.value)
+        const done = edit ? twin || (!edit.quiet && (edit.from ?? from) === from) : own.some((e) => e.fits?.from === from && e.fits.languages.includes(as))
+        return at.value && !done ? { locale, as, ...at } : []
       })
       if (!left.length) return []
-      const known = [...own, ...left].map((l) => l.locale)
-      const beside = (p) => p.path.length === path.length && p.path.slice(0, -1).join() === path.slice(0, -1).join() && p.key !== key && known.every((l) => p.layers[l]?.at(-1).value && !edits.has(nameOf(l, p.layers[l].at(-1))))
-      return { key, own, from, left, near: phrases.filter(beside).slice(0, 8).map((p) => Object.fromEntries(known.map((l) => [l, p.layers[l].at(-1).value]))) }
+      const languages = [...new Set([...own, ...left].map((l) => l.locale))]
+      const beside = (p) => p !== phrase && !forms.includes(p) && p.path.length === path.length && p.path.slice(0, -1).join() === path.slice(0, -1).join() && languages.every((l) => p.layers[l]?.at(-1).value && !edits.has(nameOf(l, p.layers[l].at(-1))))
+      return { key: plainKey(phrase.key), own, from, left, near: all.phrases.filter(beside).slice(0, 8).map((p) => Object.fromEntries(languages.map((l) => [l, p.layers[l].at(-1).value]))) }
     })
   }
 
@@ -957,11 +1010,11 @@ export class Project {
     const files = []
     for (const { own, from, left } of this.behind()) {
       const words = said[asked.findIndex((p) => p.from === from && p.own[0].uid === own[0].uid)] ?? {}
-      const same = left.filter(({ locale, value }) => words[locale] === value).map((l) => l.locale)
+      const same = left.filter(({ as, value }) => words[as] === value).map((l) => l.as)
       if (same.length) this.edits = this.edits.map((e) => (e.uid === own[0].uid ? { ...e, fits: { from, languages: same.concat(e.fits?.from === from ? e.fits.languages : []) } } : e))
-      for (const { locale, space, path, value } of left) {
+      for (const { locale, as, space, path, value } of left) {
         const { id, page } = own[0]
-        if (words[locale] && words[locale] !== value) files.push(...this.putPhrase({ space, path, locale, value: words[locale], from, id, page }).files)
+        if (words[as] && words[as] !== value) files.push(...this.putPhrase({ space, path, locale, value: words[as], from, id, page }).files)
       }
     }
     return files

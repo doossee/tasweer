@@ -4,7 +4,7 @@ import { useState } from "react"
 import type { Say } from "@/App"
 import { addressOf, findPicture, keepPicture, keptUrl, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown } from "@/lib/api"
 import { bytesOf, urlOf } from "@/lib/pictures"
-import { chainOf, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 
 /** A picture on the page. */
 export type Spot = Shown & { dom: Element }
@@ -47,8 +47,15 @@ export function sourceOf(dom: Element): string | null {
   return url.origin === location.origin ? url.pathname + url.search : url.href
 }
 
+/** What is selected with a picture: the block that only frames it, and otherwise the picture alone. */
+export function holderOf(model: Model, tree: Tree, dom: Element, entered: string | null): TreeNode | null {
+  const node = nodeOf(dom, tree)
+  const block = meant(model, tree, node, entered)
+  return node && model.elements[node.id] && !(block && pictureIn(block) === dom) ? node : block
+}
+
 /** The block that an element belongs to: one from a library has none of its own. */
-export function nodeOf(dom: Element, tree: Tree): TreeNode | null {
+function nodeOf(dom: Element, tree: Tree): TreeNode | null {
   let at: Element | null = dom
   while (at && !tree.byDom.has(at)) at = at.parentElement
   return at && tree.byDom.get(at)!

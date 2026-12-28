@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react"
 
-import { findPicture, type Model, type Place } from "@/lib/api"
+import { findPicture, type Place } from "@/lib/api"
 import { carry, judge, pullOf } from "@/lib/drag"
+import { isRight } from "@/lib/keys"
 import { pictureAt, seenOf, spotOf, type Goal, type Spot } from "@/lib/photos"
 import type { Pictures } from "@/lib/pictures"
-import { findDrops, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import type { Drop, Rect, Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 
 type Point = { x: number; y: number }
@@ -20,7 +21,8 @@ export type PageView = {
   point(e: Pointer): Point
   /** Where a part of the page is on the canvas. */
   place(r: Rect): { left: number; top: number; width: number; height: number }
-  nodeOn(at: Point): TreeNode | null
+  /** Where something new can go from there, the likeliest first. */
+  dropsAt(at: Point): Drop[]
   /** Returns whether anything has moved. */
   scrollAt(at: Point, dx: number, dy: number): boolean | undefined
 }
@@ -30,8 +32,6 @@ type Landing = { line: Rect; goal: Goal }
 
 type Props = {
   view: PageView
-  model: Model
-  entered: string | null
   pictures: Pictures
   /** Files that were given before their place. Otherwise they are being dragged. */
   files: File[] | null
@@ -54,8 +54,8 @@ const ROOM = { width: 88, height: 40 }
 const STAY = 350
 
 /** Pictures look for their place on the page: between its blocks, or in the place of another one. */
-export function PictureAim({ view, model, entered, pictures, files, busy, onTry, onPut, onCancel }: Props) {
-  const { doc, tree, shown, point, place, nodeOn, scrollAt } = view
+export function PictureAim({ view, pictures, files, busy, onTry, onPut, onCancel }: Props) {
+  const { doc, tree, shown, point, place, dropsAt, scrollAt } = view
   const [to, setTo] = useState<Landing | null>(null)
   const box = useRef<HTMLDivElement>(null)
   /** The pointer while it is over the page, whether nobody knows yet what fits there, and since when it is at an end of the page. */
@@ -80,7 +80,7 @@ export function PictureAim({ view, model, entered, pictures, files, busy, onTry,
     const over = line && inMiddle(line, at) ? spotOf(dom, tree) : null
     const can = over ? canGo(over) : false
     if (over && can !== false) return { landing: { line: line!, goal: { over } }, sure: can === true }
-    const found = findDrops(model, tree, entered, null, nodeOn(at), at.x, at.y)
+    const found = dropsAt(at)
     const drop = fits.current(found)
     const likely = drop === undefined ? found[0] : drop
     return { landing: likely?.place ? { line: likely.line, goal: { place: likely.place } } : null, sure: drop !== undefined }
@@ -119,7 +119,7 @@ export function PictureAim({ view, model, entered, pictures, files, busy, onTry,
     onPointerLeave: leave,
     onPointerDown(e: PointerEvent) {
       e.stopPropagation()
-      const landing = e.button === 0 && !e.ctrlKey && aim(e)
+      const landing = !isRight(e) && aim(e)
       if (landing) onPut(files!, landing.goal)
     },
   }

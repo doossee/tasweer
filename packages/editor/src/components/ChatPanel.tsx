@@ -17,9 +17,14 @@ import { useLive } from "@/lib/live"
 import { bytesOf, type Pictures } from "@/lib/pictures"
 import { isOver, isWorking, newsOf, requestsOf, stateOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
-import { places } from "@/lib/words"
 
-export type Subject = { id: string; name: string; usages: number; where: Where }
+export type Subject = {
+  id: string
+  name: string
+  /** Where else a change of it is seen. */
+  reach: string | null
+  where: Where
+}
 
 function TaskLine({ task: t, model, on, onOpen }: { task: Task; model: Model; on: boolean; onOpen(): void }) {
   // Variants of one request are one line.
@@ -229,8 +234,8 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
           {...common}
           label="Задача для Claude"
           placeholder="Что изменить?"
-          about={subject.name + (subject.usages > 1 ? ` · в ${places(subject.usages)}` : "")}
-          copies={subject.usages > 1 ? 1 : subject.where.nth?.[1]}
+          about={subject.name + (subject.reach ? ` · ${subject.reach}` : "")}
+          copies={subject.reach ? 1 : subject.where.nth?.[1]}
           onSubmit={(words) => ask(subject, words, false)}
           onVariants={(words) => ask(subject, words, true)}
         />

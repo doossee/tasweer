@@ -205,11 +205,15 @@ export function stepFor(property: string, typed: string, theme: Theme): Step | n
   const code = step?.code ?? (unit && Number.isInteger((px / unit) * 4) ? px / unit : `[${px}px]`)
   return stepBy(property, sign + named.util.slice(0, -named.code!.length) + code, theme)
 }
-/** The closest step to a size that the design system does not have. */
+/** The closest step to a size that the design system does not have. None where every step is far from it. */
 export function nearestTo(property: string, step: Step | null, theme: Theme): Step | null {
   if (!step?.util.includes("[") || step.px === undefined) return null
-  const near = stepsOf(property, theme).reduce<Step | null>((best, s) => (s.px === undefined || (best && Math.abs(best.px! - Math.abs(step.px!)) <= Math.abs(s.px - Math.abs(step.px!))) ? best : s), null)
-  return near?.px && step.px < 0 ? stepBy(property, `-${near.util}`, theme) : near
+  const size = Math.abs(step.px)
+  const near = stepsOf(property, theme).reduce<Step | null>((best, s) => (s.px === undefined || (best && Math.abs(best.px! - size) <= Math.abs(s.px - size)) ? best : s), null)
+  const far = Math.abs((near?.px ?? 0) - size)
+  // The same size may be only written in another way.
+  if (!far || far > size / 2) return null
+  return step.px < 0 ? stepBy(property, `-${near!.util}`, theme) : near
 }
 
 const CONDITIONS: Record<string, string> = {
