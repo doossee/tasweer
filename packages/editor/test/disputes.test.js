@@ -38,6 +38,10 @@ test('what is gone, new or a file as a whole is told by what has happened', () =
   assert.deepEqual(card(about({ kind: 'added', mine: block('p', 'Моё'), theirs: block('p', 'Новое') })), {
     title: 'Новое в одном месте', story: 'Здесь новое и у вас, и у коллег.', options: [['both', 'Оставить всё', ''], ['mine', 'Абзац «Моё»', 'ваше'], ['theirs', 'Абзац «Новое»', 'Мария']],
   })
+  // Both have put something else in the place of one block.
+  assert.deepEqual(card(about({ kind: 'added', base: block('section', 'Скидки'), mine: block('p', 'Моё'), theirs: block('p', 'Новое') })), {
+    title: 'Секция «Скидки»', story: 'Вместо этого теперь другое и у вас, и у коллег.', options: [['mine', 'Абзац «Моё»', 'ваше'], ['theirs', 'Абзац «Новое»', 'Мария'], ['both', 'Оставить всё', '']],
+  })
   assert.deepEqual(card(about({ kind: 'file', file: 'src/Card.tsx', by: 'theirs' })), { title: 'Файл Card.tsx', story: 'Вы меняли этот файл, а у коллег его уже нет.', options: [['mine', 'Оставить', 'ваше'], ['theirs', 'Убрать', 'Мария']] })
   const picture = about({ kind: 'file', file: 'public/tea.png', picture: true })
   assert.deepEqual([card(picture).title, card(picture).options.map((o) => o[1])], ['Картинка tea.png', [null, null]])
@@ -60,6 +64,21 @@ test('a colour is told by its name and can be shown', () => {
   const token = about({ kind: 'lines', file: 'src/index.css', mine: code('--color-brand: #0b0;'), theirs: code('--color-brand: oklch(0.5 0.1 30);') })
   assert.deepEqual([colorIn(token, 'theirs'), card(token).options.map((o) => o[1]), / на всём сайте$/.test(card(token).title)], [{ value: 'oklch(0.5 0.1 30)' }, ['#0b0', 'oklch(0.5 0.1 30)'], true])
   assert.equal(colorIn(about({ kind: 'lines', mine: code('--gap: 1px;'), theirs: code('--row: 2px;') }), 'mine'), null)
+})
+
+test('an icon is told by its name and by what it stands in', () => {
+  const icon = (name) => ({ icon: { source: 'lucide-react', name }, code: `<${name} />` })
+  const [link, svg] = ['src/Page.tsx:6:3', 'src/Page.tsx:7:5']
+  const here = { ...model, elements: { [link]: { id: link, tag: 'a', texts: [{ index: 0, value: 'Зерно' }], owner: null, component: null, className: null }, [svg]: { id: svg, tag: 'Wheat', icon: 'lucide-react', parent: link, texts: [], owner: null, component: null, className: null } } }
+  const told = (d) => [titleOf(here, d).text, saidIn(here, d, 'base'), ...optionsOf(here, update(d), d).map((o) => o.text)]
+  const three = { base: icon('Wheat'), mine: icon('Leaf'), theirs: icon('Bean') }
+  assert.deepEqual(told(about({ kind: 'tag', id: svg, ...three })), ['Ссылка «Зерно»: иконка', 'Wheat', 'Leaf', 'Bean'])
+  // In the data, by the thing that has it, or by its name there.
+  assert.deepEqual(told(about({ kind: 'value', way: ['icon'], thing: 'Заказы', ...three })), ['«Заказы»: иконка', 'Wheat', 'Leaf', 'Bean'])
+  assert.equal(titleOf(here, about({ kind: 'value', way: ['/orders'], ...three })).text, '«/orders»: иконка')
+  assert.equal(titleOf(here, about({ kind: 'value', way: ['icon'], ...three })).text, 'Иконка')
+  // Anything else that a thing of a list says is told by that thing too.
+  assert.equal(titleOf(here, about({ kind: 'value', way: ['to'], thing: 'Заказы', mine: said('/a'), theirs: said('/b') })).text, '«Заказы»: куда ведёт')
 })
 
 test('the other side has a name when it is one person', () => {

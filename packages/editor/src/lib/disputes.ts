@@ -6,6 +6,9 @@ import { blockOf, quote, TAGS } from "@/lib/words"
 
 type One = "base" | "mine" | "theirs"
 
+/** New things of both sides that have come in nobody's place: both may stay. */
+export const isHarmless = ({ kind, base }: Dispute) => kind === "added" && !base
+
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 const fileOf = ({ file }: Dispute) => file.slice(file.lastIndexOf("/") + 1)
@@ -53,6 +56,7 @@ export function saidIn(model: Model, d: Dispute, side: One): string | null {
   if (!version) return d.kind === "text" ? "Без текста" : "Не задано"
   const { said, blocks } = version
   if (d.kind === "order") return orderIn(d, side)
+  if (version.icon) return version.icon.name
   if (d.kind === "tag" && blocks) return tagName(blocks[0].tag)
   if (d.kind === "added" && blocks) return blocks.map(nameIn).join(", ")
   if (typeof said === "boolean") return said ? "Да" : "Нет"
@@ -66,8 +70,11 @@ const isWay = (d: Dispute) => [d.mine, d.theirs].some((version) => /^([/#.?]|\w+
 export function titleOf(model: Model, d: Dispute): { text: string; mark?: string } {
   const name = d.way?.at(-1)
   const code = `Код в ${fileOf(d)}`
-  const id = [d.id, d.near].find((id) => id && model.elements[id])
-  const of = (what: string) => (id ? `${blockOf(model, id, d.kind === "text")}: ${lower(what)}` : what)
+  const isIcon = Boolean(d.mine?.icon ?? d.theirs?.icon)
+  // An icon is told from others by what it stands in.
+  const id = [d.kind === "tag" ? model.elements[d.id ?? ""]?.parent : d.id, d.near].find((id) => id && model.elements[id])
+  const thing = d.thing ?? (isIcon && name && !/icon/i.test(name) ? name : null)
+  const of = (what: string) => (id ? `${blockOf(model, id, d.kind === "text")}: ${lower(what)}` : thing ? `${quote(thing)}: ${lower(what)}` : what)
   if (d.phrase) return { text: "Текст", mark: d.phrase.locale }
   switch (d.kind) {
     case "file":
@@ -76,7 +83,7 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
       if (tokenOf(d)) return { text: `${/^(#|(rgb|hsl|hwb|lab|lch|oklab|oklch|color)a?\()/.test(saidIn(model, d, "mine")!) ? `Цвет ${quote(colorWords(tokenOf(d)!))}` : quote(tokenOf(d)!)} на всём сайте` }
       return { text: d.line ? `${fileOf(d)}, строка ${d.line}` : fileOf(d) }
     case "added":
-      return { text: "Новое в одном месте" }
+      return { text: d.base?.blocks ? upper(d.base.blocks.map(nameIn).join(", ")) : "Новое в одном месте" }
     case "order":
       return { text: id ? of("Порядок") : "Порядок в списке" }
     case "gone": {
@@ -86,6 +93,7 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
     case "text":
       return { text: of("Текст") }
     case "tag": {
+      if (isIcon) return { text: of("Иконка") }
       const words = d.base?.blocks?.[0]?.text
       return { text: `Вид блока${words ? ` ${quote(words)}` : ""}` }
     }
@@ -94,7 +102,7 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
       return { text: of(rest.length ? "Вид" : propertyLabel(first, model.theme)) }
     }
     case "value":
-      return { text: name ? of(name === "to" && !isWay(d) ? "Значение" : propName(name)) : code }
+      return { text: isIcon ? of("Иконка") : name ? of(name === "to" && !isWay(d) ? "Значение" : propName(name)) : code }
     case "code":
       return { text: id ? of("Код") : code }
   }
@@ -114,7 +122,7 @@ const there = ({ about }: Choice, { who }: Dispute) => (about === "edits" ? "в 
 /** What has happened, where the versions themselves do not tell. */
 export function storyOf(choice: Choice, d: Dispute): string | null {
   const at = there(choice, d)
-  if (d.kind === "added") return `Здесь новое и у вас, и ${at}.`
+  if (d.kind === "added") return `${d.base ? "Вместо этого теперь другое" : "Здесь новое"} и у вас, и ${at}.`
   if (!d.by) return null
   if (d.picture) return d.by === "mine" ? `Вы убрали эту картинку, а ${at} она изменилась.` : `Вы меняли эту картинку, а ${at} её уже нет.`
   const what = d.kind === "file" ? "этот файл" : (d.base ?? d.mine ?? d.theirs)?.blocks?.[0].tag ? "этот блок" : null
@@ -129,11 +137,9 @@ export function optionsOf(model: Model, choice: Choice, d: Dispute): { side: Sid
     : d.by ? (d.by === "mine" ? ["Убрать", "Оставить"] : ["Оставить", "Убрать"])
     : d.kind === "file" ? (d.picture ? [null, null] : ["Ваш файл", "Новый файл"])
     : [saidIn(model, d, "mine"), saidIn(model, d, "theirs")]
-  return [
-    ...(d.kind === "added" ? [{ side: "both" as const, text: "Оставить всё", whose: "" }] : []),
-    { side: "mine", text: texts[0], whose: "ваше" },
-    { side: "theirs", text: texts[1], whose: theirs(choice, d) },
-  ]
+  const both = d.kind === "added" ? [{ side: "both" as const, text: "Оставить всё", whose: "" }] : []
+  const one = [{ side: "mine" as const, text: texts[0], whose: "ваше" }, { side: "theirs" as const, text: texts[1], whose: theirs(choice, d) }]
+  return isHarmless(d) ? [...both, ...one] : [...one, ...both]
 }
 
 /** Who has made what the person's version argues with. */

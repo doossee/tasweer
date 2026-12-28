@@ -45,7 +45,7 @@ import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
-import { hasWordsInRow, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
+import { faceOf, hasWordsInRow, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -1291,6 +1291,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             onBlock={(id, here) => void (!here ? actions.show(id) : (isHere(id) || id.includes(":+trial:")) && reveal(id))}
             isHere={isHere}
             resolveColor={actions.resolveColor}
+            drawIcon={async (icon) => (frame ? faceOf(model, frame.doc, icon) : null)}
             onDrop={(uid, changes) => send("unstage", { uid, changes })}
             onClear={() => send("clear")}
             onApply={() => tryApply()}

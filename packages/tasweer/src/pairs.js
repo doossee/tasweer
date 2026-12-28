@@ -199,6 +199,9 @@ function compared(a, b) {
         const [p, q] = [gap[0].filter((x) => !to.has(x) && look(x)), gap[1].filter((y) => !from.has(y) && look(y))]
         for (const x of p) if (p.filter((o) => look(o) === look(x)).length === 1 && q.filter((y) => look(y) === look(x)).length === 1) link(x, q.find((y) => look(y) === look(x)))
       }
+      // An icon has nothing but its name to be known by, and gives way to another one.
+      const [old, now] = [gap[0].filter((x) => x.isIcon && !to.has(x)), gap[1].filter((y) => y.isIcon && !from.has(y))]
+      if (old.length === now.length) old.forEach((x, i) => link(x, now[i]))
       gap = [[], []]
     }
     for (let i = 0, j = 0; i < xs.length || j < ys.length; ) {

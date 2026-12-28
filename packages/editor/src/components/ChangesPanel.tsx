@@ -13,6 +13,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model, type Told } from "@/lib/api"
+import type { IconChoice } from "@/lib/icons"
 import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
 import { cn } from "@/lib/utils"
@@ -30,6 +31,7 @@ type Props = {
   isHere(id: string): boolean
   /** A colour of the site by its name. */
   resolveColor(name: string): string
+  drawIcon(icon: IconChoice): Promise<string | null>
   /** Takes edits back, or only a part of one. */
   onDrop(uid: string | string[], changes?: Changes): void
   onClear(): void
@@ -101,7 +103,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
 }
 
 /** All that differs from the files on disk: the edits, the code they make, and the ways to keep it. */
-export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resolveColor, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
+export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resolveColor, drawIcon, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
   const session = model.sessions.find((s) => s.id === model.session)
   const { delivery } = model
   /** While the edits are checked one may look at the list again. */
@@ -123,7 +125,7 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
     if (next && !next.choice) say("Выбирать не из чего: этих мест в коде больше нет. Такие правки можно только убрать", true)
   }
 
-  if (model.choice) return <ChoicePanel key={model.choice.about} model={model} choice={model.choice} page={page} isHere={isHere} onShow={onBlock} resolveColor={resolveColor} send={send} say={say} />
+  if (model.choice) return <ChoicePanel key={model.choice.about} model={model} choice={model.choice} page={page} isHere={isHere} onShow={onBlock} resolveColor={resolveColor} drawIcon={drawIcon} send={send} say={say} />
   if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} say={say} onBack={() => setAside(delivery.key)} onFix={onFix} />
   const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
   if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>

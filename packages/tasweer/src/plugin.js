@@ -25,6 +25,7 @@ import { forward, shim } from './remote.js'
 import { backwards, codeAt, editsAt, isCalledSo, placeAt, talkGoesTo } from './renames.js'
 import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
+import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
 import { isPicture } from './sources.js'
 import { stageModule } from './stage.js'
@@ -577,8 +578,8 @@ export default function tasweer(given = {}, chosen = false) {
     /** A picture is what is in it, and any other file is its text. */
     const wordsFor = (file, bytes) => (isPicture(file) ? bytes : (bytes?.toString() ?? null))
     /** What the person keeps when they say nothing: their own, and of two new things both. */
-    const usual = ({ kind }) => (kind === 'added' ? 'both' : 'mine')
-    const isOpen = (d) => !d.side && d.kind !== 'added'
+    const usual = (d) => (isHarmless(d) ? 'both' : 'mine')
+    const isOpen = (d) => !d.side && !isHarmless(d)
     /** A file by its path from the project, or null when it belongs to another part of the repository. */
     const insideOf = (prefix) => (file) => (file.startsWith(prefix) ? file.slice(prefix.length) : null)
     /** Names of files by their paths from the project. Those that have come into it, or have left it, are not among them. */

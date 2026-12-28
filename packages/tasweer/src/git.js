@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { isAlike, outline } from './outline.js'
 import { CODE, codeAt, loose, moves, nameOnDisk, takenBy } from './renames.js'
-import { fileKey, keyIn, settle } from './settle.js'
+import { fileKey, isHarmless, keyIn, settle } from './settle.js'
 
 /** Written by tools and not by people. The next install makes it right. */
 const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
@@ -504,7 +504,7 @@ export function git(root) {
       const ground = await this.ground(sent, follow)
       if (!ground) return { clash: [], dependencies: false }
       const plan = await this.plan(ground)
-      const clash = [...new Set([...plan.clash, ...plan.disputes.filter((d) => d.kind !== 'added').map((d) => d.file)])]
+      const clash = [...new Set([...plan.clash, ...plan.disputes.filter((d) => !isHarmless(d)).map((d) => d.file)])]
       if (clash.length) return { clash, dependencies: false }
       await this.carryOut(plan)
       return { clash: [], dependencies: plan.dependencies }

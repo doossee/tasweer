@@ -4,14 +4,15 @@ import { createTwoFilesPatch } from 'diff'
 import { changeClasses, tokens } from './classes.js'
 import { fold, foldText, output, play } from './draft.js'
 import { EditError } from './errors.js'
+import { iconOf, saidIn, setsOf } from './icons.js'
 import { listsIn, thingAt, thingOf } from './lists.js'
 import { findLiterals } from './literals.js'
-import { isAlike, outline } from './outline.js'
+import { isAlike, outline, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
 import { ownKeys, parseModule } from './parse.js'
 import { rebase } from './rebase.js'
 import { classesOf, sourceOf, unmarked } from './render.js'
-import { settle } from './settle.js'
+import { isHarmless, settle } from './settle.js'
 
 const places = new WeakMap()
 /** Elements of a draft by where they stand in its code without the marks. */
@@ -58,6 +59,20 @@ function* listed(edit, file, old, now) {
   }
 }
 
+/** The same edit where another icon stands by now, maybe one of another set. */
+const overIcon = ({ from, ...edit }, icon) => ({ ...edit, was: icon?.name ?? null, ...(icon && icon.source !== edit.source && { from: icon.source }) })
+
+/** An edit of an icon in the data, `{ '/orders': Cart }`. The thing that it belongs to may stand elsewhere, and have another one. */
+function* pictured(edit, file, old, now) {
+  const [was, is] = [old, now].map((code) => parseModule(file, code))
+  const all = saidIn(was, edit.from ?? edit.source, [edit.was])
+  const { start, end } = all.find(({ way }) => way === edit.way) ?? all[0]
+  const { to } = pairs(outline(file, old), outline(file, now))
+  const near = [...unitsOf(outline(file, old))].findLast((u) => to.has(u) && u.start <= start && u.end >= end)
+  const there = to.get(near)
+  for (const source of setsOf([is])) for (const place of saidIn(is, source)) if (place.start >= there.start && place.end <= there.end) yield { ...overIcon(edit, { source, name: place.was }), way: place.way }
+}
+
 /** What an edit brings along may be there already, and be taken from another address: `@/ui/card` instead of `./card`. */
 function met(edit, now) {
   const known = (one) => {
@@ -79,6 +94,7 @@ function* placesOf(edit, old, now, disputes) {
   const ids = addresses(old, now)
   // It only is seen at that block.
   if (edit.type === 'list') return yield* listed({ ...edit, ...(ids.has(edit.id) && { id: ids.get(edit.id) }) }, old.file, unmarked(old.code), unmarked(now.code))
+  if (edit.type === 'icon' && !edit.id) return yield* pictured(edit, old.file, unmarked(old.code), unmarked(now.code))
   const next = { ...edit }
   for (const key of ['id', 'last', 'target']) {
     if (!edit[key] || (key === 'target' && edit.target.includes('#'))) continue
@@ -97,6 +113,7 @@ function* placesOf(edit, old, now, disputes) {
     if (Object.keys(changes).length) yield { ...next, was, changes }
     yield { ...next, was }
   } else if (edit.type === 'phrase') for (const { value } of ownKeys(element)) yield { ...next, was: value }
+  else if (edit.type === 'icon') yield overIcon(next, iconOf(now, element.tag))
   else if (edit.type === 'remove' && edit.was !== undefined) yield { ...next, was: element.whole ? sourceOf(now, element.whole) : edit.was }
   else if (edit.place) for (const place of placesFor(edit.place, old, ids)) yield { ...next, place }
   else yield next
@@ -146,7 +163,7 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
   let now = kit.start(is, onto).draft
   const texts = { base: kit.text(was, old), mine: kit.text(was, mine), theirs: kit.text(is, now) }
   const whole = settle(file, texts, pick)
-  const sides = new Map(whole.disputes.map((d) => [d.key, d.kind === 'added' ? (d.side ?? 'both') : d.side]))
+  const sides = new Map(whole.disputes.map((d) => [d.key, isHarmless(d) ? (d.side ?? 'both') : d.side]))
   const done = { next: new Map(), moot: new Set(), refused: new Set(), disputes: whole.disputes, texts, text: whole.text }
   if (isLook) return done
 
@@ -164,7 +181,8 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
     if (isMoot) done.moot.add(edit)
     if (isMoot && disputes.length) done.refused.add(edit)
     let next = null
-    const tried = edit.type === 'patch' ? [edit] : isModule ? forms(edit, before, now, disputes) : edit.type === 'list' ? listed(edit, file, before.code, now.code) : [edit]
+    const found = { list: listed, icon: pictured }[edit.type]
+    const tried = edit.type === 'patch' ? [edit] : isModule ? forms(edit, before, now, disputes) : !found ? [edit] : [before, now].every(({ code }) => outline(file, code)) ? found(edit, file, before.code, now.code) : []
     for (const form of tried) {
       try {
         const draft = kit.play(now, { ...form, rev })

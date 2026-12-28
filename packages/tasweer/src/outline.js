@@ -3,14 +3,15 @@
 import { createHash } from 'node:crypto'
 import { parseExpression } from '@babel/parser'
 import { classKey } from './classes.js'
+import { isSet } from './icons.js'
 import { isComment, parseSource, renderedText, tagName } from './parse.js'
 import { recent } from './recent.js'
 
 /**
  * A thing that is changed on its own. `own` is what it says itself, without what stands in its rows, and `sum` is all of
  * it: two units with the same sum differ in nothing but blanks. `key` tells a unit from its neighbours, where something does.
- * `lead` is what stands before it, blanks and notes, and `after` is a note at the end of its line.
- * @typedef {{ kind: string, key: string | null, own: string, sum: string, size: number, start: number, end: number, node: object, tag?: string,
+ * `lead` is what stands before it, blanks and notes, and `after` is a note at the end of its line. `isIcon` is there for a tag that comes from a set of icons.
+ * @typedef {{ kind: string, key: string | null, own: string, sum: string, size: number, start: number, end: number, node: object, tag?: string, isIcon?: boolean,
  *   lead: string, after: string, notes: string, gap: boolean, rows: Row[], row: Row | null }} Unit
  * @typedef {{ kind: string, start: number, end: number, units: Unit[], tail: string, comma: boolean, sum: string, holder: Unit }} Row
  */
@@ -72,8 +73,10 @@ const isElement = (node) => node.type === 'JSXElement' || node.type === 'JSXFrag
 const NAMES = ['id', 'key', 'accessorKey', 'field', 'value', 'name', 'path', 'href', 'to', 'slug', 'url']
 
 class Reader {
-  constructor(code) {
+  constructor(code, { body = [] } = {}) {
     this.code = code
+    /** What the file calls the icons that it uses. */
+    this.icons = new Set(body.flatMap((line) => (line.type === 'ImportDeclaration' && isSet(line.source.value) ? line.specifiers.map(({ local }) => local.name) : [])))
   }
 
   nameOf(node, key = node.key) {
@@ -120,6 +123,7 @@ class Reader {
     const close = node.closingElement ?? node.closingFragment
     const types = open.typeParameters ?? open.typeArguments
     unit.tag = open.name ? tagName(open.name) : ''
+    unit.isIcon = this.icons.has(unit.tag.split('.')[0])
     unit.own = `<${unit.tag}${types ? this.say(types) : ''}`
     this.row(unit, 'attributes', open.attributes ?? [], (types ?? open.name)?.end ?? open.start + 1, open.end - (open.selfClosing ? 2 : 1))
     // `<Icon />` has no place for blocks yet, but may get one.
@@ -233,12 +237,11 @@ function summed(unit) {
  */
 export const outline = recent((file, code) => {
   try {
-    const reader = new Reader(code)
     let root
-    if (/\.json$/i.test(file)) root = reader.unit(parseExpression(code), 'value')
+    if (/\.json$/i.test(file)) root = new Reader(code).unit(parseExpression(code), 'value')
     else if (/\.[cm]?[jt]sx?$/i.test(file)) {
       const ast = parseSource(code, file)
-      root = reader.unit(ast.program, 'file')
+      root = new Reader(code, ast.program).unit(ast.program, 'file')
       noted(root, ast.comments ?? [])
     } else return null
     summed(root)

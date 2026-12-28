@@ -125,7 +125,8 @@ export function foldText(file, before, edits) {
       if (next === null) throw new EditError('Для этого текста нет места в файле перевода.')
       code = next
     } catch (error) {
-      if (!(error instanceof EditError)) throw error
+      // Somebody may be in the middle of changing the code, and then it cannot be read.
+      if (!(error instanceof EditError || error instanceof SyntaxError)) throw error
       failed.add(edit)
     }
     codes.push(sameEnds(code, before))

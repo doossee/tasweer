@@ -1,10 +1,13 @@
 // Tells the editor what a dispute is about: which block of the page it is, and what each side has made of it.
 import { typeOf } from './assets.js'
 import { placed } from './carry.js'
+import { iconOf } from './icons.js'
 import { indentAt } from './layout.js'
 import { wordsIn } from './lists.js'
 import { holdersOf, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
+import { CODE } from './renames.js'
+import { moduleOf } from './settle.js'
 
 const SIDES = ['base', 'mine', 'theirs']
 /** Nobody reads more than that to choose. */
@@ -34,6 +37,16 @@ function plainValue(node) {
   return undefined
 }
 
+/** The icon of a set that a version has in this place: its tag, or a value like `{ icon: Cart }`. */
+function iconIn(d, side) {
+  const [unit] = listOf(d[side])
+  if (!unit || !['tag', 'value'].includes(d.kind) || !CODE.test(d.file)) return null
+  const value = unit.node.value?.expression ?? unit.node.value
+  const name = unit.tag ?? (value?.type === 'MemberExpression' ? `${value.object.name}.${value.property.name}` : value?.type === 'Identifier' ? value.name : null)
+  const icon = name && iconOf(moduleOf(d.file, d.texts[side]), name)
+  return icon && { source: icon.source, name: icon.name }
+}
+
 /** A block by its tag and its first words, for when it is not on the page. A thing of a list has only words, or a name in the code. */
 const blockOf = (unit, say) => {
   const inside = [...unitsOf(unit)]
@@ -41,6 +54,12 @@ const blockOf = (unit, say) => {
   if (!element && unit.kind !== 'item') return null
   const { said, ids } = wordsIn((element ?? unit).node)
   return { tag: element?.tag ?? '', text: said.map(say).find(Boolean) ?? inside.find((u) => u.kind === 'text')?.own ?? (element ? '' : (ids[0] ?? '')) }
+}
+
+/** What a thing of a list is called that this is a part of. */
+const thingBy = (unit, say) => {
+  const item = [...holdersOf(unit)].find((u) => u.kind === 'item')
+  return (item && wordsIn(item.node).said.map(say).find(Boolean)) ?? null
 }
 
 const nameOf = ({ kind, key }) => (['attribute', 'property'].includes(kind) ? key : null)
@@ -57,7 +76,8 @@ function version(d, side, say) {
   const [unit] = units
   const said = unit.kind === 'text' ? unit.own : ['attribute', 'property'].includes(unit.kind) ? plainValue(unit.node.value) : undefined
   const blocks = units.map((one) => blockOf(one, say)).filter(Boolean)
-  return { ...(said !== undefined && { said }), ...(['gone', 'added', 'tag', 'code'].includes(d.kind) && blocks.length && { blocks }), code: codeOf(text, d[side]) }
+  const icon = iconIn(d, side)
+  return { ...(said !== undefined && { said }), ...(['gone', 'added', 'tag', 'code'].includes(d.kind) && blocks.length && { blocks }), ...(icon && { icon }), code: codeOf(text, d[side]) }
 }
 
 /**
@@ -96,6 +116,8 @@ export function plainDisputes(disputes, at, authors, isUnseen, say) {
   return sorted.map((d) => {
     const [unit] = [d.mine, d.theirs, d.base].flatMap(listOf)
     const way = unit?.rows ? wayTo(unit) : []
+    // It is called so while nobody has called it anything else.
+    const thing = way.length ? thingBy([d.base, d.mine, d.theirs].flatMap(listOf)[0], say) : null
     const phrase = way.length ? pageOf(d.file).words?.(way) : null
     const line = d.line ?? (unit?.rows && d.texts.mine !== null && listOf(d.mine).length ? d.texts.mine.slice(0, listOf(d.mine)[0].start).split('\n').length : null)
     return {
@@ -105,6 +127,7 @@ export function plainDisputes(disputes, at, authors, isUnseen, say) {
       id: null,
       ...placeOn(d),
       ...(way.length > 0 && { way }),
+      ...(thing && { thing }),
       ...(d.kind === 'file' && typeOf(d.file) && { picture: true }),
       ...(phrase && { phrase }),
       ...(d.changes && { changes: d.changes }),

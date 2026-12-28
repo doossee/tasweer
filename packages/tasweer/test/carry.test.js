@@ -185,3 +185,59 @@ test('список в файле без разметки, и строка, ко�
   const mine = relisted('src/nav.ts', nav, [{ act: 'remove', index: 1 }], [['Счета', 'Финансы']], () => 'mine')
   assert.deepEqual([mine.acts, mine.keys], [[['list', 'remove', 1, undefined]], '/a'])
 })
+
+const ICONS = `import { Cart, Home } from 'lucide-react'
+
+export const NAV = [
+  { to: '/a', label: 'Парк', icon: Home },
+  { to: '/b', label: 'Счета', icon: Home },
+  { to: '/c', label: 'Склад', icon: Cart },
+  { to: '/d', label: 'Люди', icon: Cart },
+]
+
+export const TITLE = 'Меню'
+`
+
+test('иконка остаётся правкой иконки, что бы ни стояло там у других', () => {
+  const swap = { type: 'icon', source: 'lucide-react', was: 'Home' }
+  const page = `import { Home } from 'lucide-react'\n\nexport const Page = () => <a href="/">\n  <Home className="size-4" />\n  Парк\n</a>\n`
+  const mod = read(page)
+  const edit = { ...swap, uid: 'a', file: FILE, rev: 'old', id: [...mod.elements.values()].find((e) => e.tag === 'Home').id, name: 'House' }
+  const taken = (theirs, side) => {
+    const done = carry([edit], { file: FILE, before: page, after: changed(page, theirs) }, { isModule: true, rev: 'new', parse: read, pick: () => side })
+    const { type, was, from, name } = done.next.get(edit) ?? {}
+    return [done.disputes.map((d) => d.kind), type && [type, was, from, name], done.text.match(/<(\w+) className/)[1], done.text.split('\n')[0]]
+  }
+  const other = [['{ Home }', '{ Star }'], ['<Home', '<Star']]
+  assert.deepEqual(taken(other), [['tag'], undefined, 'Star', "import { Star } from 'lucide-react'"])
+  assert.deepEqual(taken(other, 'mine'), [['tag'], ['icon', 'Star', undefined, 'House'], 'House', "import { House } from 'lucide-react'"])
+  // One of another set.
+  assert.deepEqual(taken([["{ Home } from 'lucide-react'", "{ FaStar } from 'react-icons/fa'"], ['<Home', '<FaStar']], 'mine'), [['tag'], ['icon', 'FaStar', 'react-icons/fa', 'House'], 'House', "import { House } from 'lucide-react'"])
+
+  // In the data two things have the same one, and their places are others now.
+  const file = 'src/nav.ts'
+  const own = { ...swap, uid: 'b', file, rev: '', way: 'NAV/1/icon', name: 'Wallet' }
+  const listed = (theirs, side) => {
+    const done = carry([own], { file, before: ICONS, after: changed(ICONS, theirs) }, { isModule: false, rev: '', parse: (code) => parseModule(file, code), pick: () => side })
+    const { type, way, was } = done.next.get(own) ?? {}
+    return [done.disputes.map((d) => d.kind), [type, way, was], done.text.match(/icon: \w+/g).map((one) => one.slice(6)).join(' ')]
+  }
+  assert.deepEqual(listed([['= [\n', "= [\n  { to: '/', label: 'Главная', icon: Home },\n"]]), [[], ['icon', 'NAV/2/icon', 'Home'], 'Home Home Wallet Cart Cart'])
+  assert.deepEqual(listed([["'Счета', icon: Home", "'Счета', icon: Cart"]], 'mine'), [['value'], ['icon', 'NAV/1/icon', 'Cart'], 'Home Wallet Cart Cart'])
+})
+
+test('версия файла, которую не прочитать, правок не роняет', () => {
+  const file = 'src/nav.ts'
+  const { path, things } = listsIn(file, ICONS).lists[0]
+  const edits = [
+    { type: 'icon', source: 'lucide-react', uid: 'a', file, rev: '', way: 'NAV/0/icon', was: 'Home', name: 'House' },
+    { type: 'list', uid: 'b', file, rev: '', path, index: 1, act: 'remove', was: thingOf(ICONS, things[1].node), name: 'Пункт' },
+  ]
+  const after = `${ICONS}\n<<<<<<< дальше кто-то ещё пишет\n`
+  const { next, disputes, text } = carry(edits, { file, before: ICONS, after }, { isModule: false, rev: '', parse: (code) => parseModule(file, code), pick: () => undefined })
+  assert.deepEqual([disputes, text.match(/icon: \w+/g).join(), text.endsWith('пишет\n')], [[], 'icon: House,icon: Cart,icon: Cart', true])
+  assert.equal(foldText(file, after, edits.map((e) => next.get(e))).code, text)
+  // The same on the disk: the edits wait until the code can be read.
+  const { code, failed } = foldText(file, after, edits)
+  assert.deepEqual([code, failed.size], [after, 2])
+})

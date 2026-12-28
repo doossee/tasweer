@@ -13,11 +13,15 @@ import { recent } from './recent.js'
 
 /**
  * `mine`, `theirs` and `base` are units of the three versions, or runs of them for what both have added or put in order. Nothing stands for what one of them does not have.
+ * What both have added has a `base` where it has come in the place of something.
  * @typedef {{
  *   key: string, kind: 'text' | 'value' | 'class' | 'tag' | 'code' | 'order' | 'gone' | 'added' | 'lines' | 'file', side: 'mine' | 'theirs' | 'both' | null,
  *   by?: 'mine' | 'theirs', base: object | null, mine: object | null, theirs: object | null, changes?: Record<'base' | 'mine' | 'theirs', Record<string, string | null>>,
  * }} Dispute
  */
+
+/** New things of both sides next to each other do no harm: they stay, unless the person says something else. */
+export const isHarmless = ({ kind, base }) => kind === 'added' && !base
 
 /** Properties of one box: whoever has set all of its sides has an opinion about each of them. */
 const FAMILIES = [...['p', 'm'].map((box) => ['', 'x', 'y', 't', 'r', 'b', 'l'].map((side) => box + side)), ['gap', 'gapX', 'gapY'], ['size', 'w', 'h'], ['borderWidth', 'borderT', 'borderR', 'borderB', 'borderL']]
@@ -99,7 +103,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     const key = createHash('sha1').update(`${about}|${n}`).digest('base64url').slice(0, 12)
     const side = pick(key, kind) ?? null
     disputes.push({ key, kind, side, base, mine, theirs, ...more })
-    return side ?? (kind === 'added' ? 'both' : 'theirs')
+    return side ?? (isHarmless({ kind, base }) ? 'both' : 'theirs')
   }
 
   const isIn = (u, holder) => Boolean(u && holder) && [...holdersOf(u)].includes(holder)
@@ -371,6 +375,12 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
       return !there && isEmpty(m) ? null : { lead: shift(m.lead, from, margin), after: m.after, text }
     }
     const isThing = (u) => row.kind === 'children' || (row.kind === 'items' && u.size > 1)
+    /** What stood in a place of the row before both have put something else there. */
+    const goneFrom = (line, start, end) => {
+      const [before, after] = [line.slice(0, start).findLast((e) => e.b), line.slice(end).find((e) => e.b)].map((e) => e?.b)
+      const gone = base?.units.slice(before ? base.units.indexOf(before) + 1 : 0, after ? base.units.indexOf(after) : undefined).filter((b) => b.kind !== 'import' && !M.to.has(b) && !T.to.has(b))
+      return gone?.length ? gone : null
+    }
     for (let i = 0; i < line.length; ) {
       let to = i
       while (line[to]?.isNew) to++
@@ -381,7 +391,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
         while (mine.length && mine[0]?.m.sum === theirs[0]?.t.sum) mine.shift(), theirs.shift()
         while (mine.length && mine.at(-1)?.m.sum === theirs.at(-1)?.t.sum) mine.pop(), theirs.pop()
         const added = { mine: mine.map((e) => e.m), theirs: theirs.map((e) => e.t) }
-        const side = mine.length && theirs.length && [...added.mine, ...added.theirs].every(isThing) ? ask('added', added) : 'both'
+        const side = mine.length && theirs.length && [...added.mine, ...added.theirs].every(isThing) ? ask('added', { ...added, base: goneFrom(line, i, to) }) : 'both'
         run = run.filter((e) => (e.by === 'mine' ? mine.includes(e) && side !== 'theirs' : side !== 'mine' || !theirs.includes(e)))
       }
       for (const e of run) items.push(itemOf(e))
@@ -479,9 +489,12 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     // Without a version before them nobody can say what in a list of the one stands for what in that of the other.
     if (!b && (m.own !== t.own || t.rows.some((row, i) => isFlow(row) && row.sum !== m.rows[i].sum))) return clash(b, m, t)
     if (t.kind === 'element') {
-      const side = !b || m.own === b.own || m.own === t.own ? THEIRS : t.own === b.own || ask('tag', { base: b, mine: m, theirs: t }) === 'mine' ? MINE : THEIRS
+      const isApart = b && m.own !== b.own && t.own !== b.own && m.own !== t.own
+      const side = !b || m.own === b.own || m.own === t.own ? THEIRS : !isApart || ask('tag', { base: b, mine: m, theirs: t }) === 'mine' ? MINE : THEIRS
       const head = side === MINE ? MINE.code.slice(m.start, m.rows[0].start) : undefined
-      return compose(t, THEIRS, t.rows.map((row, i) => rowText(b?.rows[i], m.rows[i], row)), head)
+      // Two other components have nothing in common in what they are told. Tags of the page have, and icons too.
+      const isStrange = isApart && [m, t].some((u) => /^[A-Z]/.test(u.tag) && !u.isIcon)
+      return compose(t, THEIRS, t.rows.map((row, i) => (isStrange && !i ? rawOf(side === MINE ? m.rows[0] : row, side) : rowText(b?.rows[i], m.rows[i], row))), head)
     }
     const side = m.own === t.own || (b && m.own === b.own) ? THEIRS : b && t.own === b.own ? MINE : null
     if (!side) return clash(b, m, t)
@@ -523,7 +536,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
 }
 
 /** What a file is made of at its top, for work on its imports. */
-const moduleOf = recent((file, code) => {
+export const moduleOf = recent((file, code) => {
   const ast = parseSource(code, file)
   const importNodes = ast.program.body.filter((n) => n.type === 'ImportDeclaration')
   const imports = importNodes.flatMap((n) => n.specifiers.map((s) => ({

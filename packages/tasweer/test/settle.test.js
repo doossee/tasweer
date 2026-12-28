@@ -171,6 +171,31 @@ test('новое в одном месте остаётся от обоих, ес
   assert.deepEqual([joined(PAGE, both, more).text, joined(PAGE, both, more).told], [more, []])
 })
 
+test('что оба заменили разным, о том спрашивают, и у вопроса есть то, что было', () => {
+  const versionsOf = (...bodies) => bodies.map(([body, ...icons]) => `${icons.length ? `import { ${icons.join(', ')} } from 'lucide-react'\n\n` : ''}export const Page = () => (\n  <main>\n    <h1>Заказы</h1>\n    ${body}\n    <p>Конец</p>\n  </main>\n)\n`)
+  const run = (...bodies) => {
+    const three = versionsOf(...bodies)
+    const { disputes, told } = joined(...three)
+    const said = (side) => joined(...three, always(side)).text.match(/<\/h1>\s+([^]*?)\s+<p>/)[1].replace(/\s+/g, ' ')
+    return { told, base: disputes.map((d) => [d.base ?? []].flat().map((u) => three[0].slice(u.start, u.end)).join()), said: ['mine', 'theirs', 'both'].map(said) }
+  }
+  // An icon has only its name, and gives way to another one.
+  assert.deepEqual(run(['<Star />', 'Star'], ['<Leaf />', 'Leaf'], ['<Sun />', 'Sun']), { told: [['tag', '<Leaf />', '<Sun />']], base: ['<Star />'], said: ['<Leaf />', '<Sun />', '<Sun />'] })
+  assert.deepEqual(joined(...versionsOf(['<Star />', 'Star'], ['<Leaf />', 'Leaf'], ['<Star className="size-4" />', 'Star'])).text, versionsOf(['<Leaf className="size-4" />', 'Leaf'])[0])
+  assert.deepEqual(run(['<Star />\n    <Moon />', 'Moon', 'Star'], ['<Leaf />\n    <Moon />', 'Leaf', 'Moon'], ['<Star />\n    <Sun />', 'Star', 'Sun']).told, [])
+  // Of two other blocks both may stay, but nobody would think of that.
+  assert.deepEqual(run(['<Chart data={rows} kind="bar" />'], ['<Table rows={rows} />'], ['<Graph points={dots} />']), {
+    told: [['added', '<Table rows={rows} />', '<Graph points={dots} />']], base: ['<Chart data={rows} kind="bar" />'],
+    said: ['<Table rows={rows} />', '<Graph points={dots} />', '<Table rows={rows} /> <Graph points={dots} />'],
+  })
+  // What the one component is told does not come to the other.
+  const alike = run(['<Chart data={rows} title="Счёт" size="lg" />'], ['<Table data={rows} title="Счёт" size="lg" dense />'], ['<Graph data={rows} title="Счёт" size="lg" smooth />'])
+  assert.deepEqual([alike.told.map(([kind]) => kind), alike.said.slice(0, 2)], [['tag'], ['<Table data={rows} title="Счёт" size="lg" dense />', '<Graph data={rows} title="Счёт" size="lg" smooth />']])
+  // And what is new beside it is still nobody's loss.
+  const beside = run(['<Chart kind="bar" />\n    <hr />'], ['<Table />\n    <hr />\n    <i>Моё</i>'], ['<Graph />\n    <hr />\n    <b>Их</b>'])
+  assert.deepEqual([beside.base, beside.said[2]], [['<Chart kind="bar" />', ''], '<Table /> <Graph /> <hr /> <i>Моё</i> <b>Их</b>'])
+})
+
 test('одно имя с двух сторон: соединяется, что можно, об остальном спрашивают', () => {
   const add = (code) => `export const a = 1\n${code}`
   const both = (mine, theirs, pick) => joined(add(''), add(mine), add(theirs), pick)

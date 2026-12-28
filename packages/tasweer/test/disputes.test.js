@@ -420,6 +420,41 @@ test('новое в одном месте остаётся и у вас, и у �
   assert.doesNotMatch(diff, /^-/m)
 })
 
+test('о том, что оба заменили разным, спрашивают до обновления', async (t) => {
+  const site = await shared(t, WORDS)
+  site.put('src/Page.tsx', PAGE.replace(/<Card [^]*?\/>/, '<Table rows={12} />'))
+  site.maria.push({ 'src/Page.tsx': [[PAGE.match(/<Card [^]*?\/>/)[0], '<Graph points={7} />']] })
+  let model = await site.update()
+  const [{ key, kind, side, base, mine, theirs }] = model.choice.disputes
+  assert.deepEqual([model.git.behind, kind, side, base.blocks[0].tag, mine.code, theirs.code], [1, 'added', 'mine', 'Card', '<Table rows={12} />', '<Graph points={7} />'])
+  await site.choose({ [key]: 'both' })
+  model = await site.decide()
+  assert.deepEqual([model.choice, model.git.behind], [null, 0])
+  assert.match(site.read('src/Page.tsx'), /<Table rows=\{12\} \/>\s+<Graph points=\{7\} \/>/)
+})
+
+test('про иконку сказано, какая она и у чего стоит', async (t) => {
+  const nav = "import { Cart, Home } from 'lucide-react'\n\nexport const NAV = [\n  { to: '/', label: 'Парк', icon: Home },\n  { to: '/orders', label: 'Заказы', icon: Cart },\n]\n"
+  const page = "import { Star } from 'lucide-react'\n\nexport const Page = () => (\n  <a href=\"/\">\n    <Star />\n    Зерно\n  </a>\n)\n"
+  const site = await shared(t, { 'src/Page.tsx': page, 'src/nav.ts': nav })
+  const swap = { type: 'icon', source: 'lucide-react' }
+  await site.edit({ ...swap, id: site.by('Star'), was: 'Star', name: 'Leaf' })
+  await site.edit({ ...swap, file: 'src/nav.ts', way: 'NAV/1/icon', was: 'Cart', name: 'Truck' })
+  site.maria.push({ 'src/Page.tsx': [['{ Star }', '{ Sun }'], ['<Star', '<Sun']], 'src/nav.ts': [['{ Cart, Home }', '{ Home, Package }'], ['icon: Cart', 'icon: Package']] })
+  let model = await site.update()
+  const icon = (name) => ({ source: 'lucide-react', name })
+  assert.deepEqual(model.choice.disputes.map((d) => [d.kind, d.id, d.thing, ...['base', 'mine', 'theirs'].map((side) => d[side].icon)]), [
+    ['tag', site.by('Star'), undefined, icon('Star'), icon('Leaf'), icon('Sun')],
+    ['value', null, 'Заказы', icon('Cart'), icon('Truck'), icon('Package')],
+  ])
+  model = await site.decide()
+  assert.deepEqual(model.edits.map((e) => [e.type, e.was, e.name, e.stale]), [['icon', 'Sun', 'Leaf', false], ['icon', 'Package', 'Truck', false]])
+  assert.deepEqual(await site.diff(), {
+    'src/Page.tsx': "-import { Sun } from 'lucide-react'\n+import { Leaf } from 'lucide-react'\n-    <Sun />\n+    <Leaf />",
+    'src/nav.ts': "-import { Home, Package } from 'lucide-react'\n+import { Home, Truck } from 'lucide-react'\n-  { to: '/orders', label: 'Заказы', icon: Package },\n+  { to: '/orders', label: 'Заказы', icon: Truck },",
+  })
+})
+
 test('проект в папке репозитория: соседние папки обновляются сами', async (t) => {
   const site = await shared(t, { 'app/src/Page.tsx': PAGE, 'app/src/Card.tsx': CARD, 'app/package.json': '{"type":"module"}', 'api/index.js': 'one\n' }, { inside: 'app' })
   await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })

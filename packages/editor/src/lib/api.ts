@@ -276,7 +276,7 @@ export type Git = {
 
 export type Side = 'mine' | 'theirs' | 'both'
 /** One version of a thing: `said` when it is words or a plain value, `blocks` that it is made of, and its code. What stands in a list of the code has no tag. */
-export type Version = { said?: string | number | boolean; blocks?: { tag: string; text: string }[]; code: string }
+export type Version = { said?: string | number | boolean; blocks?: { tag: string; text: string }[]; /** The icon of a set that it has there. */ icon?: { source: string; name: string }; code: string }
 /** A thing that two sides have changed, each in its own way. A version is null where there is nothing. */
 export type Dispute = {
   /** The same for as long as the two versions differ. */
@@ -296,6 +296,8 @@ export type Dispute = {
   near?: string
   /** Names of attributes and properties on the way to it. */
   way?: string[]
+  /** What the thing of a list is called that it is a part of. */
+  thing?: string
   /** Both versions of the file can be looked at. */
   picture?: boolean
   phrase?: { key: string; locale: string }
