@@ -15,12 +15,12 @@ import { EditorScreen } from "@/screens/EditorScreen"
 
 /** `act` is offered together with the reason when it cannot be done. */
 export type Send = (name: string, body?: object, act?: ToastAct) => Promise<Model | null>
-type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be done about it right away. */ act?: ToastAct }
+type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be done about it right away. */ act?: ToastAct | ToastAct[] }
 export type ToastAct = { label: string; run(): void }
-export type Say = (text: string, bad?: boolean, act?: ToastAct) => void
+export type Say = (text: string, bad?: boolean, act?: ToastAct | ToastAct[]) => void
 
 /** At the top: the chat, its answers and the choice of variants stand below. */
-const toastVariants = cva("fixed top-13 flex items-center gap-3 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
+const toastVariants = cva("fixed top-13 flex items-center gap-3 left-1/2 z-50 w-max max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
   variants: { bad: { true: "bg-removed text-destructive", false: "bg-popover text-popover-foreground" } },
 })
 
@@ -151,18 +151,19 @@ export function App() {
           // It may cover what the person wants to press next, so a press puts it away.
           <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })} onClick={() => !toast.reload && setToast(null)}>
             {toast.text}
-            {toast.act && (
+            {[toast.act ?? []].flat().map(({ label, run }) => (
               <Button
+                key={label}
                 size="sm"
                 variant="secondary"
                 onClick={() => {
                   setToast(null)
-                  toast.act!.run()
+                  run()
                 }}
               >
-                {toast.act.label}
+                {label}
               </Button>
-            )}
+            ))}
             {toast.reload && (
               <Button size="sm" onClick={() => location.reload()}>
                 Обновить

@@ -873,7 +873,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const movesOf = (id: string, place: Place) => moveAll(model, together(id) ? blocks : outermost(model, [id], asWhole), place)
   const moveBlock = (id: string, place: Place) => (together(id) ? doing.move(place) : actions.stage(movesOf(id, place)))
   const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
-  const locked = (message: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })
+  const locked = (message: string, open?: (() => void) | null) => say(message, false, [{ label: "Поручить Claude", run: () => askClaude() }, ...(open ? [{ label: "Открыть компонент", run: open }] : [])])
   const tellHidden = (id: string) => frame!.tree.byId.get(id)?.every(({ doms }) => !doms.length) && sayHidden("Этого блока")
   const latestMove = useRef({ moveBlock, tryMove, locked, tellHidden })
   latestMove.current = { moveBlock, tryMove, locked, tellHidden }

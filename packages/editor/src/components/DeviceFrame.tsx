@@ -63,7 +63,8 @@ type Props = {
   onHealth(problem: string | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
-  onLocked(message: string): void
+  /** `open`: the component that it is about can be opened. */
+  onLocked(message: string, open?: (() => void) | null): void
   /** What was asked for can be done in the properties of this element. */
   onFields(id: string, message: string): void
   /** Keys pressed while the site itself has the keyboard. */
@@ -555,8 +556,7 @@ export function DeviceFrame(props: Props) {
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })
     const joined = near.find((el) => el.phrases.length && el.dynamicText)
     if (joined) props.onFields(joined.id, 'Этот текст собирается из частей, все они в панели справа')
-    else if (open) open()
-    else props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.')
+    else props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.', open)
   }
 
   // The question goes away together with the selection it was about.
