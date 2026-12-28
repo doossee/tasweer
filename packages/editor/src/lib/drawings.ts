@@ -61,10 +61,9 @@ export function standingOf(svg: Element): Standing {
   const [moving, around] = [style.transition, look.color]
   // On its way from one colour to the other it would have neither.
   style.transition = "none"
-  const on = Object.fromEntries((["fill", "stroke"] as const).flatMap((name) => {
-    const color = look[name]
-    return isTold(svg, name, "rgb(1, 2, 3)", () => look[name]) ? [[name, color === around ? "currentColor" : color]] : []
-  }))
+  const on: Standing["on"] = {}
+  for (const name of ["fill", "stroke"] as const) if (isTold(svg, name, "rgb(1, 2, 3)", () => look[name])) on[name] = look[name] === around ? "currentColor" : look[name]
+  if (isTold(svg, "stroke-width", "7px", () => look.strokeWidth)) on.strokeWidth = look.strokeWidth
   const loose = !svg.hasAttribute("width") && !isTold(svg, "width", "7px", () => look.width)
   style.transition = moving
   if (!svg.getAttribute("style")) svg.removeAttribute("style")

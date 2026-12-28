@@ -694,8 +694,8 @@ export class Images {
 
   /**
    * Puts a file in the place of a drawing that the code holds itself, or that it makes a component of.
-   * @param {{ ids: string[], lines?: string, kept: string, name?: string, file?: string, width?: number, height?: number, whole?: object, drawn: { size: [number, number], on?: { fill?: string, stroke?: string }, loose?: boolean } }} asked
-   *   `drawn` is how the old one is seen there: its size, what the styles of the page say of its colours, and whether it takes all the room only because nothing says its size
+   * @param {{ ids: string[], lines?: string, kept: string, name?: string, file?: string, width?: number, height?: number, whole?: object, drawn: { size: [number, number], on?: { fill?: string, stroke?: string, strokeWidth?: string }, loose?: boolean } }} asked
+   *   `drawn` is how the old one is seen there: its size, what the styles of the page say of its colours and lines, and whether it takes all the room only because nothing says its size
    */
   async redraw(asked) {
     const { project } = this

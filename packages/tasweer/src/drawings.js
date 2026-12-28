@@ -269,6 +269,19 @@ function paint(root, old, on) {
   for (const name of ['fill', 'stroke']) if (told.includes(name) || (name === 'fill' && isBare)) delete root.attrs[name]
 }
 
+/** What each of the shapes says for itself the whole drawing says once, the way a person would write it. What the styles of the page say goes before that, so there it stays with the shapes. */
+function gather(root, on) {
+  const drawn = [...all(root)].filter(([{ tag }, around]) => isSeen(tag) && !around.some(({ tag }) => tag === 'clipPath'))
+  const [[first]] = drawn
+  const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  for (const [name, value] of drawn.length > 1 ? Object.entries(first.attrs) : []) {
+    const isAll = drawn.every(([{ attrs }, [, ...groups]]) => isSame(attrs[name], value) && !groups.some(({ attrs }) => name in attrs))
+    if (!/^(fill|stroke)/.test(name) || on[name] || !isAll) continue
+    for (const [{ attrs }] of drawn) delete attrs[name]
+    root.attrs[name] = value
+  }
+}
+
 /**
  * An SVG file that takes the colour of the words around it where the one before did. It is changed in nothing else.
  * @param {string} text
@@ -311,13 +324,14 @@ function codeOf({ tag, attrs, style, children }, look) {
 /**
  * The code of a drawing from a file that takes the place of another one. Null when it is too long for a person to read.
  * @param {{ root: Shape }} svg
- * @param {{ mod: object, element: object, old: Shape | null, on?: { fill?: string, stroke?: string }, name: string, isTaken: (id: string) => boolean, attrs?: Record<string, string | number | boolean> }} about
+ * @param {{ mod: object, element: object, old: Shape | null, on?: { fill?: string, stroke?: string, strokeWidth?: string }, name: string, isTaken: (id: string) => boolean, attrs?: Record<string, string | number | boolean> }} about
  *   `old` and `on` tell how the old one is painted, `name` is what the parts of the new one are called after, and `attrs` are what its tag says besides the file
  * @returns {string | null}
  */
 export function drawnFrom({ root }, { mod, element, old, on = {}, name, isTaken, attrs = {} }) {
   nameParts(root, name, isTaken)
   paint(root, old, on)
+  gather(root, on)
   root.attrs = { ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [name, String(value)])), ...root.attrs }
   const code = codeOf(root, { unit: step(mod.code), margin: indentAt(mod.code, element.node.start).replace(/\t/g, '  ').length, quote: quoteOf(mod.code) })
   return code.length > MOST ? null : code
@@ -465,7 +479,7 @@ function redraw(s, mod, { node, mark }, { given, inside }, indent) {
     else {
       s.overwrite(attr.start, attr.end, given.get(name))
       given.delete(name)
-      if (!last || name === 'viewBox') last = attr
+      last = attr
     }
   }
   if (given.size) s.appendLeft((last ?? mark ?? open.name).end, [...given.values()].map((attr) => gap + attr).join(''))

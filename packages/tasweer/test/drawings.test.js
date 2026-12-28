@@ -149,6 +149,15 @@ test('простой рисунок берёт цвет текста там, г�
   assert.deepEqual(by('fill-current', LINE, { fill: 'currentColor' }).slice(0, 5), ['<svg className="fill-current" viewBox="0 0 24 24">', '<g fill="none">', '<path', 'd="M4 8H17"', 'stroke="currentColor"'])
 })
 
+test('что повторяет каждая линия, рисунок говорит один раз за всех', () => {
+  const lines = (around = ['', '']) => `<svg viewBox="0 0 24 24" fill="none">${around[0]}<path d="M4 8H17" stroke="#292D32" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 3V5" stroke="#292D32" stroke-width="1.5"/>${around[1]}</svg>`
+  const by = (file, on) => tags(drawn(icon('viewBox="0 0 8 8" fill="none" stroke="currentColor"'), file, { on }))
+  assert.deepEqual(by(lines()), ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">', '<path d="M4 8H17" strokeLinejoin="round" />', '<path d="M8 3V5" />'])
+  // A class of the page would make all of its lines wider, and a group would paint them in its own colour.
+  assert.deepEqual(by(lines(), { strokeWidth: '2px' }), ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor">', '<path d="M4 8H17" strokeWidth="1.5" strokeLinejoin="round" />', '<path d="M8 3V5" strokeWidth="1.5" />'])
+  assert.deepEqual(by(lines(['<g stroke="red">', '</g>'])).filter((tag) => tag[1] !== '/'), ['<svg viewBox="0 0 24 24" fill="none" strokeWidth="1.5">', '<g stroke="red">', '<path d="M4 8H17" stroke="currentColor" strokeLinejoin="round" />', '<path d="M8 3V5" stroke="currentColor" />'])
+})
+
 test('не всякий файл можно записать кодом, и не всякий рисунок в коде можно заменить', () => {
   const file = (inside, attrs = 'viewBox="0 0 8 8"') => `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${inside}</svg>`
   const path = '<path d="M0 0h1"/>'

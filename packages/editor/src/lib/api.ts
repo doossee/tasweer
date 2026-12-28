@@ -213,8 +213,8 @@ export type Whole = Pick<Photo, 'kept' | 'name' | 'width' | 'height'> & { at: { 
  * In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. A drawing of the code has no address, and has `lines`: what they say.
  */
 export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string; lines?: string }
-/** How a drawing of the code is seen on the page: how large it is, what the styles of the site say of its colours, and whether it takes all the room only because nothing says its size. */
-export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string }; loose: boolean }
+/** How a drawing of the code is seen on the page: how large it is, what the styles of the site say of its colours and lines, and whether it takes all the room only because nothing says its size. */
+export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string; strokeWidth?: string }; loose: boolean }
 /** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
 export type IconLook = Record<string, string | number | boolean>
 /** Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set. */
