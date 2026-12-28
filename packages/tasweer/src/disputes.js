@@ -1,13 +1,11 @@
 // Tells the editor what a dispute is about: which block of the page it is, and what each side has made of it.
-import path from 'node:path'
+import { typeOf } from './assets.js'
 import { placed } from './carry.js'
 import { indentAt } from './layout.js'
 import { holdersOf, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
 
 const SIDES = ['base', 'mine', 'theirs']
-/** Files that can be shown instead of named. */
-export const VERSION_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.svg': 'image/svg+xml' }
 /** Nobody reads more than that to choose. */
 const LONG = 6000
 
@@ -94,7 +92,7 @@ export function plainDisputes(disputes, at, authors, isUnseen) {
       id: null,
       ...placeOn(d),
       ...(way.length > 0 && { way }),
-      ...(d.kind === 'file' && path.posix.extname(d.file).toLowerCase() in VERSION_TYPES && { picture: true }),
+      ...(d.kind === 'file' && typeOf(d.file) && { picture: true }),
       ...(phrase && { phrase }),
       ...(d.changes && { changes: d.changes }),
       ...Object.fromEntries(SIDES.map((side) => [side, d.kind === 'file' ? null : version(d, side)])),

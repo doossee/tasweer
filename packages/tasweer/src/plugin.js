@@ -3,10 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
+import { typeOf } from './assets.js'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
-import { plainDisputes, VERSION_TYPES } from './disputes.js'
+import { plainDisputes } from './disputes.js'
 import { preview } from './draft.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
@@ -21,6 +22,7 @@ import { forward, shim } from './remote.js'
 import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { getSpeech, recognise, speech } from './speech.js'
+import { isPicture } from './sources.js'
 import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
@@ -31,6 +33,8 @@ import { answered, DIRECTIONS, MODELS, pairOf, plainPatch, plainTask, Tasks } fr
 /** The editor UI, built from packages/editor. */
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
+/** An SVG opened as a page of its own could run a script at the address of the site. In a picture it never does. */
+const ALONE = { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
 const STAGE = 'virtual:tasweer-stage'
 /** The stage that stands inside the app itself. */
 const INSIDE = '-inside'
@@ -92,6 +96,8 @@ export default function tasweer(given = {}, chosen = false) {
       project = new Project({
         root: config.root,
         options,
+        base: config.base,
+        publicDir: config.publicDir,
         resolve: async (source, importer) => (await env.pluginContainer.resolveId(source, importer))?.id ?? null,
       })
       await project.loadPalette()
@@ -124,9 +130,19 @@ export default function tasweer(given = {}, chosen = false) {
     async load(id) {
       if (id === `\0${PAGE}` && !spare) return pageModule(config.base)
       if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
-      if (spare || !project || id.startsWith('\0') || /[?&](raw|url|worker)\b/.test(id)) return
+      if (spare || !project || id.startsWith('\0')) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
-      if (project.trial.has(rel) || project.edits.some((e) => e.file === rel)) return project.isModule(rel) ? (project.exists(rel) ? undefined : '') : project.shownText(rel)
+      const picture = !project.exists(rel) && project.asset(rel)
+      if (picture) return `export default ${JSON.stringify(draftedAt(rel))}`
+      if (/[?&](raw|url|worker)\b/.test(id)) return
+      if (!project.trial.has(rel) && !project.edits.some((e) => e.file === rel)) return
+      if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
+      const text = project.shownText(rel)
+      // Vite looks for the pictures of a stylesheet on the disk.
+      return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
+        const file = path.posix.join(path.posix.dirname(rel), decodeURIComponent(address))
+        return !project.exists(file) && project.asset(file) ? `url(${quote}${draftedAt(file)}${quote})` : all
+      }) : text
     },
 
     transform: {
@@ -179,6 +195,9 @@ export default function tasweer(given = {}, chosen = false) {
     },
   }
 
+  /** The address of a picture that so far exists only in drafts. It tells which one it is: another may come under the same name. */
+  const draftedAt = (file) => `${config.base}${encodeURI(file)}?v=${project.asset(file).kept.slice(0, 8)}`
+
   /** The server the page takes its data from, if one is chosen. */
   const dataSource = () => options.data?.find((d) => d.url === sessions.data.url)
 
@@ -200,7 +219,15 @@ export default function tasweer(given = {}, chosen = false) {
       for (const res of listeners) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
     }
     const pictures = new Pictures(config.root)
-    const sweep = () => pictures.sweep(sessions.list.flatMap((s) => s.tasks))
+    /** Pictures of the site that some set of edits still needs, or would after a step back. */
+    const needed = () => {
+      const steps = sessions.list.flatMap((s) => [s, ...s.past, ...s.future])
+      return new Set(steps.flatMap(({ edits, files = {} }) => [...edits, ...Object.values(files).flatMap(({ before, after }) => [before, after])]).map((one) => one?.kept).filter(Boolean))
+    }
+    const sweep = () => {
+      pictures.sweep(sessions.list.flatMap((s) => s.tasks))
+      project.assets.sweep(needed())
+    }
     const working = (task) => ['running', 'waiting'].includes(task.status)
     const sessionOf = (task) => sessions.list.find((s) => s.tasks.includes(task))
     /** The project with the edits that a task belongs to: by now another set may be open. */
@@ -396,11 +423,16 @@ export default function tasweer(given = {}, chosen = false) {
       const at = (file) => repo.at('HEAD', file)
       for (const file of written) {
         if (!project.exists(file)) continue
+        if (isPicture(file)) {
+          const mine = project.bytes(file)
+          files.set(file, { file, mine, base: null, head: null, disk: mine, mixed: false })
+          continue
+        }
         const head = await at(file)
         files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
       }
-      for (const { file, before, after } of await project.output()) {
-        const head = await at(file)
+      for (const { file, before, after, kept } of await project.output()) {
+        const head = kept ? null : await at(file)
         const base = written.has(file) ? head : before
         if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
       }
@@ -616,6 +648,7 @@ export default function tasweer(given = {}, chosen = false) {
     }
     reopen()
     sweepCopies(repo)
+    project.assets.sweep(needed())
     server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
@@ -699,6 +732,8 @@ export default function tasweer(given = {}, chosen = false) {
     // Requests change shared drafts, so they run one after another.
     let queue = Promise.resolve()
 
+    /** Pictures of the drafts that the page has got by an address of the public folder. */
+    const given = new Map()
     const refresh = async (files, alive = true) => {
       const env = clientOf(server)
       const said = alive ? phrases.tell(files) : new Set()
@@ -725,7 +760,12 @@ export default function tasweer(given = {}, chosen = false) {
           if (project.exists(project.rel(file)) || project.created().includes(project.rel(file))) await env.reloadModule(mod)
           else env.moduleGraph.invalidateModule(mod)
         }
-        if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(project.rel(file))) whole = true
+        const rel = project.rel(file)
+        // The page asks for a new picture itself. Under a name that it knows it would go on with the old one.
+        if (isPicture(rel)) {
+          const kept = project.asset(rel)?.kept
+          if (kept && given.has(rel) && given.get(rel) !== kept) whole = true
+        } else if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(rel)) whole = true
       }
       if (whole) server.ws.send({ type: 'full-reload' })
     }
@@ -825,6 +865,10 @@ export default function tasweer(given = {}, chosen = false) {
         return {}
       },
       paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
+      /** A picture for the site. It waits until an edit puts it somewhere. */
+      'picture-keep': ({ data }) => project.assets.keep(data),
+      /** Whether another picture can take the place of this one, and where the code names it. */
+      image: (asked) => project.findImage(asked),
       /** Whether something that is being carried can go to a place. */
       fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
       clear: () =>
@@ -996,9 +1040,11 @@ export default function tasweer(given = {}, chosen = false) {
       async diff() {
         const output = await project.output()
         return {
-          files: output.map(({ file, before, after }) => ({
+          files: output.map(({ file, before, after, kept }) => ({
             file,
-            patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 2 }).split('\n').slice(4).join('\n'),
+            ...(kept
+              ? { picture: { kept, bytes: after.length } }
+              : { patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 2 }).split('\n').slice(4).join('\n') }),
           })),
           dirty: await repo.dirty(output.map((o) => o.file).filter((f) => !written.has(f))).catch(() => []),
         }
@@ -1119,7 +1165,7 @@ export default function tasweer(given = {}, chosen = false) {
         if (!text) throw new EditError('Нужно сообщение коммита.')
         if (target === 'session') {
           const { current } = sessions
-          const files = new Map([...written].map((file) => [file, fs.readFileSync(path.join(config.root, file), 'utf8')]))
+          const files = new Map([...written].map((file) => [file, fs.readFileSync(path.join(config.root, file))]))
           for (const { file, after } of await project.output()) files.set(file, after)
           try {
             const commit = await repo.commitTo(current.branch, [...files].map(([file, content]) => ({ file, content })), text)
@@ -1207,6 +1253,13 @@ export default function tasweer(given = {}, chosen = false) {
           }
         }
         const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
+        // A picture of the drafts, by its address on the site or by its place in the code. One that has just been written Vite may not know yet.
+        const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && (project.asset(file) || (written.has(file) && project.exists(file))))
+        if (shown) {
+          if (shown === shared) given.set(shown, project.asset(shown)?.kept)
+          res.writeHead(200, { 'content-type': typeOf(shown), 'cache-control': 'no-store', ...ALONE })
+          return res.end(project.bytes(shown))
+        }
         if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
         if (shared && !project.isModule(shared) && (project.trial.has(shared) || project.edits.some((e) => e.file === shared))) {
           res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
@@ -1242,10 +1295,16 @@ export default function tasweer(given = {}, chosen = false) {
         const [, key, side] = name.match(/^version\/([\w-]+)\/(mine|theirs)$/) ?? []
         if (key) {
           const bytes = choice?.bytes.get(key)?.[side]
-          const type = VERSION_TYPES[path.extname(choice?.disputes.find((d) => d.key === key)?.file ?? '').toLowerCase()]
+          const type = typeOf(choice?.disputes.find((d) => d.key === key)?.file ?? '')
           if (!bytes || !type) return send(404, 'text/plain', 'Not found')
-          res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-          return send(200, type, bytes)
+          res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', ...ALONE })
+          return res.end(bytes)
+        }
+        const kept = name.match(/^kept\/(.+)$/)?.[1]
+        if (kept) {
+          if (!project.assets.has(kept)) return send(404, 'text/plain', 'Not found')
+          res.writeHead(200, { 'content-type': typeOf(kept), 'cache-control': 'max-age=31536000, immutable', ...ALONE })
+          return res.end(project.assets.read(kept))
         }
         if (name === 'stage') {
           const own = project.disk('index.html')
@@ -1277,7 +1336,7 @@ export default function tasweer(given = {}, chosen = false) {
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         // These take long and leave the drafts alone, or are not to wait for those that take long.
-        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping'].includes(name)
+        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping', 'picture-keep'].includes(name)
         const run = () => {
           // The person may have opened another set of edits after the press.
           if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')

@@ -3,6 +3,7 @@ import { EditError } from './errors.js'
 import { lineStart } from './layout.js'
 import { parts } from './names.js'
 import { hiddenAt } from './reach.js'
+import { isPicture } from './sources.js'
 
 /** The order most import sorters use. */
 const { compare } = new Intl.Collator('en', { caseFirst: 'upper', numeric: true })
@@ -125,13 +126,15 @@ function cutName(s, code, list, gone, x) {
   s.remove(next ? x.start : list.findLast((y) => !gone.includes(y)).end, next ? next.start : x.end)
 }
 
-/** Remove imports that the drafts left without use. Imports that were already unused stay. */
+/** Remove imports that the drafts left without use, and pictures that they brought for a block that has gone since. Imports that were already unused stay. */
 export function dropImports(s, mod, before) {
   const { code } = mod
   const [was, now] = [used(before.ast), used(mod.ast)]
+  const own = new Set(before.imports.map((i) => i.local))
   for (const node of mod.importNodes) {
     const all = node.specifiers
-    const gone = all.filter((x) => was.has(x.local.name) && !now.has(x.local.name))
+    const isNew = (x) => !own.has(x.local.name) && isPicture(node.source.value)
+    const gone = all.filter((x) => (was.has(x.local.name) || isNew(x)) && !now.has(x.local.name))
     if (!gone.length) continue
     if (gone.length === all.length) {
       const from = lineStart(code, node.start)

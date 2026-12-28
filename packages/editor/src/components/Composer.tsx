@@ -48,7 +48,7 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
     onText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said))
     field.current?.focus()
   }
-  const { list, dragged } = pictures
+  const { list, held } = pictures
   const ready = Boolean(text.trim() || list.length)
   /** Nothing has been written since the last words were sent. */
   const [given, setGiven] = useState(true)
@@ -66,7 +66,7 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
   const submit = () => void (ready && send(onSubmit))
   return (
     <form
-      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className, dragged && "ring-2 ring-ring")}
+      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className, held === "claude" && "ring-2 ring-ring")}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
@@ -90,7 +90,7 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
           value={text}
           aria-label={label}
           data-given={(given && !text) || undefined}
-          placeholder={dragged ? "Отпустите картинку, и Claude её увидит" : placeholder}
+          placeholder={held === "claude" ? "Отпустите картинку, и Claude её увидит" : placeholder}
           className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
           onChange={(e) => {
             setGiven(false)

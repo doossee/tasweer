@@ -10,6 +10,8 @@ export function plural(n: number, one: string, few: string, many: string) {
   return `${n} ${d === 1 && h !== 11 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many}`
 }
 export const places = (n: number) => plural(n, "месте", "местах", "местах")
+/** How heavy a file is. */
+export const weightOf = (bytes: number) => (bytes < 1 << 20 ? `${Math.max(1, Math.round(bytes / 1024))} КБ` : `${(bytes / (1 << 20)).toFixed(1).replace(".", ",")} МБ`)
 
 export const TAGS: Record<string, string> = {
   main: "Содержимое", section: "Секция", header: "Шапка", footer: "Подвал", nav: "Навигация", aside: "Боковая панель",
@@ -156,6 +158,7 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
 
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
+  const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? []].flat().map((file) => file.split("/").at(-1)!)
   const far = (way: string, file: string) => {
     const home = Object.values(model.components).find((c) => c.file === file && c.exported)
     return home ? ` ${way} ${home.name}` : ""
@@ -176,6 +179,7 @@ function describe(model: Model, e: Edit): string {
       return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
     case "insert":
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
+      if (shown) return others.length ? `Новые картинки: ${others.length + 1}` : `Новая картинка: ${shown}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
@@ -187,7 +191,11 @@ function describe(model: Model, e: Edit): string {
       return `Текст: ${quote(e.value)}`
     case "phrase":
       return `${name(e.id)}: своя фраза`
+    case "picture":
+    case "asset":
+      return `Другая картинка: ${shown}`
     case "patch":
+      if (shown) return `Другая картинка: ${shown}`
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       if (e.joint) return "Соединено с правками коллег"
       return `Claude: ${quote(e.name)}`
