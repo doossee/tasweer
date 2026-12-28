@@ -141,6 +141,43 @@ test('если git отказал посреди обновления, файл�
   assert.equal(mine.git('diff', '--cached', '--name-only'), 'app/b.tsx')
 })
 
+test('если git отказал в самом конце, папка не остаётся наполовину новой', async () => {
+  for (const own of [{}, { 'app/страница.tsx': text({ 15: 'моё\n' }) }]) {
+    const { mine, push, repo } = pair()
+    push({ 'app/страница.tsx': text({ 1: 'их\n' }), 'app/b.tsx': null, 'app/c.tsx': 'новый' })
+    await repo.fetch()
+    for (const [file, body] of Object.entries(own)) mine.put(file, body)
+    const state = () => [mine.git('rev-parse', 'HEAD'), mine.git('status', '--porcelain'), fs.readdirSync(path.join(mine.root, 'app')).sort(), mine.get('app/страница.tsx')]
+    const before = state()
+    // The files are in their places already, but the branch cannot be moved.
+    const lock = path.join(mine.root, '.git/refs/heads/develop.lock')
+    fs.writeFileSync(lock, '')
+    await assert.rejects(repo.update())
+    assert.deepEqual(state(), before)
+    fs.rmSync(lock)
+    const point = await repo.carryOut(await repo.plan(await repo.ground()))
+    assert.deepEqual([mine.get('app/страница.tsx'), mine.get('app/c.tsx')], [text({ 1: 'их\n', ...(own['app/страница.tsx'] && { 15: 'моё\n' }) }), 'новый'])
+    // The way back is no different.
+    const after = state()
+    fs.writeFileSync(lock, '')
+    await assert.rejects(repo.back(point))
+    assert.deepEqual(state(), after)
+    fs.rmSync(lock)
+    await repo.back(point)
+    assert.deepEqual(state(), before)
+  }
+})
+
+test('если git остановили, когда всё уже на месте, обновление остаётся', async () => {
+  const { mine, push, repo } = pair()
+  push({ 'app/страница.tsx': text({ 1: 'их\n' }) })
+  await repo.fetch()
+  // Somebody is tired of waiting for a hook of the project.
+  fs.writeFileSync(path.join(mine.root, '.git/hooks/post-merge'), '#!/bin/sh\nkill -9 $PPID\n', { mode: 0o755 })
+  await repo.carryOut(await repo.plan(await repo.ground()))
+  assert.deepEqual([mine.git('status', '--porcelain'), mine.get('app/страница.tsx'), (await repo.status()).behind], ['', text({ 1: 'их\n' }), 0])
+})
+
 test('отправленное без правок не считается принятым, пока его коммита нет в ветке', async () => {
   const { mine, repo } = pair()
   mine.put('app/b.tsx', 'своё')
@@ -391,6 +428,70 @@ test('имя файла, в котором поменялась только б�
   assert.equal(mine.git('status', '--porcelain'), 'M app/Page.tsx')
   await repo.back(point)
   assert.deepEqual([names(), mine.get('app/page.tsx'), mine.git('status', '--porcelain')], [['card.tsx', 'page.tsx'], CODE.replace('Платежи', 'Выплаты'), 'M app/page.tsx'])
+})
+
+test('папка, в имени которой поменялась большая буква, хотя в ней лежит что-то ещё', async () => {
+  const { mine, push, repo, colleague } = pair()
+  push({ '.gitignore': '.DS_Store\n', 'app/ui/page.tsx': CODE, 'app/ui/card.tsx': text() })
+  await repo.fetch()
+  await repo.update()
+  const folders = () => fs.readdirSync(path.join(mine.root, 'app')).filter((name) => /^ui$/i.test(name))
+  // The Finder of a Mac has been there, and git does not take away a folder that is not empty.
+  mine.put('app/ui/.DS_Store', '')
+  mine.put('app/ui/page.tsx', CODE.replace('Платежи', 'Выплаты'))
+  colleague.git('checkout', '-qb', 'other')
+  colleague.git('mv', 'app/ui', 'app/old')
+  colleague.git('mv', 'app/old', 'app/Ui')
+  push({ 'app/Ui/page.tsx': CODE.replace('text-xl', 'text-2xl') })
+  colleague.git('push', '-q', 'origin', 'other:develop')
+  await repo.fetch()
+  const point = await repo.carryOut(await repo.plan(await repo.ground()))
+  assert.ok(folders().includes('Ui'))
+  assert.deepEqual([mine.git('status', '--porcelain'), mine.get('app/Ui/page.tsx')], ['M app/Ui/page.tsx', CODE.replace('Платежи', 'Выплаты').replace('text-xl', 'text-2xl')])
+  await repo.back(point)
+  assert.ok(folders().includes('ui'))
+  assert.deepEqual([mine.git('status', '--porcelain'), mine.get('app/ui/page.tsx')], ['M app/ui/page.tsx', CODE.replace('Платежи', 'Выплаты')])
+  // Another branch may call it so as well.
+  mine.git('checkout', '-q', '--', 'app/ui/page.tsx')
+  for (const [branch, name] of [['other', 'Ui'], ['develop', 'ui']]) {
+    assert.deepEqual((await repo.switch(branch)).clash, [])
+    assert.ok(folders().includes(name))
+    assert.deepEqual([mine.git('status', '--porcelain'), fs.readdirSync(path.join(mine.root, 'app', name)).filter((file) => file.endsWith('.tsx')).sort()], ['', ['card.tsx', 'page.tsx']])
+  }
+})
+
+/** On a Mac the size of a letter does not matter. git does not notice there when somebody has changed it, and goes on under the old name. */
+const isMac = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-'))
+  fs.writeFileSync(path.join(dir, 'a'), '')
+  return fs.existsSync(path.join(dir, 'A'))
+}
+test('букву в имени файла поменяли вы сами, а git этого не заметил', { skip: !isMac() && 'этот диск различает большие и маленькие буквы' }, async () => {
+  const names = ({ root }) => fs.readdirSync(path.join(root, 'app')).filter((name) => /^page/i.test(name))
+  const mineOnly = CODE.replace('Платежи', 'Выплаты')
+  for (const [theirs, isRenamed, side, wanted] of [
+    [CODE.replace('text-xl', 'text-2xl'), false, undefined, mineOnly.replace('text-xl', 'text-2xl')],
+    [CODE.replace('Платежи', 'Приходы'), false, 'theirs', CODE.replace('Платежи', 'Приходы')],
+    [CODE.replace('Платежи', 'Приходы'), false, 'mine', mineOnly],
+    // They have made the same letter a capital one.
+    [CODE.replace('text-xl', 'text-2xl'), true, undefined, mineOnly.replace('text-xl', 'text-2xl')],
+  ]) {
+    const { mine, push, repo, colleague } = pair()
+    push({ 'app/page.tsx': CODE })
+    await repo.fetch()
+    await repo.update()
+    fs.renameSync(path.join(mine.root, 'app/page.tsx'), path.join(mine.root, 'app/Page.tsx'))
+    mine.put('app/Page.tsx', mineOnly)
+    if (isRenamed) colleague.git('mv', 'app/page.tsx', 'app/Page.tsx')
+    push({ [isRenamed ? 'app/Page.tsx' : 'app/page.tsx']: theirs })
+    await repo.fetch()
+    const plan = await repo.plan(await repo.ground(), { pick: () => side })
+    assert.deepEqual([plan.clash, plan.disputes.map((d) => [d.kind, d.by])], [[], side ? [['text', undefined]] : []])
+    const point = await repo.carryOut(plan)
+    assert.deepEqual([names(mine), mine.get('app/Page.tsx')], [['Page.tsx'], wanted])
+    await repo.back(point)
+    assert.deepEqual([names(mine).length, mine.get('app/Page.tsx')], [1, mineOnly])
+  }
 })
 
 test('новый файл остаётся в своей папке, даже если коллеги её переименовали', async () => {

@@ -12,17 +12,24 @@ const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*)(["
 /** The file that something is in: an element by its id, a component by its key, or the file itself. */
 export const fileOf = (at) => at.split('#')[0].replace(/:[^:]+:\d+$/, '')
 
-/** Whether something has this very name. On a Mac `card.tsx` and `Card.tsx` are one file, and for git they are two. */
-export function isCalledSo(root, file) {
-  const dir = path.dirname(path.join(root, file))
-  const same = (a, b) => a.normalize() === b.normalize()
+/** A name without what a Mac does not look at: for it `card.tsx` and `Card.tsx` are one file, and for git they are two. */
+export const loose = (name) => name.normalize().toLowerCase()
+/** What the disk calls the thing that it finds by this name, or null when it finds nothing. */
+export function nameOnDisk(root, file) {
   try {
-    const [top, there] = [root, dir].map((one) => fs.realpathSync.native(one))
-    return same(posix.join(path.relative(top, there).split(path.sep).join('/'), posix.basename(file)), file) && fs.readdirSync(dir).some((name) => same(name, posix.basename(file)))
+    fs.lstatSync(path.join(root, file))
+    let dir = root
+    return file.split('/').map((name) => {
+      const all = name === '..' ? [name] : fs.readdirSync(dir)
+      dir = path.join(dir, name)
+      return all.some((one) => one.normalize() === name.normalize()) ? name : (all.find((one) => loose(one) === loose(name)) ?? name)
+    }).join('/')
   } catch {
-    return false // There is no such folder.
+    return null
   }
 }
+/** Whether something has this very name. */
+export const isCalledSo = (root, file) => nameOnDisk(root, file) === file
 
 /** How one file of the project names another one next to it. */
 export function relativeImport(from, to) {

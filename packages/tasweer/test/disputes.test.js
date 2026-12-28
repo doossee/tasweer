@@ -745,7 +745,13 @@ test('страница, которая попросила файл посред�
   site.maria.push({ 'src/Page.tsx': [['Платежи', 'Приходы'], ['Сегодня', 'Вчера']] })
   assert.equal((await site.update()).choice.disputes.length, 1)
   // While git puts a file, there is none for a moment.
-  const isHere = () => fs.existsSync(path.join(site.root, 'src/Page.tsx')) && site.read('src/Page.tsx').includes('Приходы')
+  const isHere = () => {
+    try {
+      return site.read('src/Page.tsx').includes('Приходы')
+    } catch {
+      return false
+    }
+  }
   const asked = (async () => {
     while (!isHere()) await wait(1)
     return site.page('src/Page.tsx')

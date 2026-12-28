@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isAlike, outline } from './outline.js'
-import { CODE, codeAt, isCalledSo, moves, takenBy } from './renames.js'
+import { CODE, codeAt, loose, moves, nameOnDisk, takenBy } from './renames.js'
 import { fileKey, keyIn, settle } from './settle.js'
 
 /** Written by tools and not by people. The next install makes it right. */
@@ -35,17 +35,33 @@ export function git(root) {
   let top = null
   const whole = async (args, options) => call(args, { ...options, cwd: (top ??= await call(['rev-parse', '--show-toplevel'])) })
   const list = async (args) => (await whole(args, { raw: true })).split('\0').filter(Boolean)
+  /** Names that git has for the files in the folder, by what a Mac makes of them. */
+  const known = new Map()
+  const learn = async () => {
+    known.clear()
+    for (const file of await list(['ls-files', '-z'])) known.set(loose(file), [...(known.get(loose(file)) ?? []), file])
+  }
+  /**
+   * Whether this very file is in the folder. A Mac also finds `card.tsx` when it is asked for `Card.tsx`, and it is the one that git has.
+   * Somebody may have made a letter of its name a capital one, and git does not notice that.
+   */
+  const isHere = (file) => {
+    const name = nameOnDisk(top, file)
+    if (name === null) return false
+    const names = known.get(loose(file)) ?? []
+    return file === ([name, file].find((one) => names.includes(one)) ?? names.find((one) => nameOnDisk(top, one) === name) ?? file)
+  }
   /** Files of the developer's own that are not in a commit yet, the new ones too. */
   const own = async () => {
     // An update leaves the folders of submodules as they are, and that is nobody's change.
-    const [changed, fresh] = await Promise.all([list(['diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', 'HEAD']), list(['ls-files', '--others', '--exclude-standard', '-z'])])
+    const [changed, fresh] = await Promise.all([list(['diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', 'HEAD']), list(['ls-files', '--others', '--exclude-standard', '-z']), learn()])
     return new Set([...changed, ...fresh])
   }
   /** What would be different in `to`, and all that is the developer's own. Files that git has been told to ignore are no less so, but it writes over them without a word. */
   const newsIn = async (to) => {
     const [lines, mine] = await Promise.all([list(['diff', '--name-status', '--no-renames', '-z', 'HEAD', to]), own()])
     const changed = lines.filter((_, i) => i % 2)
-    changed.forEach((file, i) => lines[i * 2] === 'A' && isCalledSo(top, file) && mine.add(file))
+    changed.forEach((file, i) => lines[i * 2] === 'A' && isHere(file) && mine.add(file))
     return { changed, mine }
   }
   /** Files of one commit that have other names in another one, by the names that they had. */
@@ -78,14 +94,18 @@ export function git(root) {
       if (fs.existsSync(path.resolve(root, await call(['rev-parse', '--git-path', mark])))) throw new Error('В папке не закончено другое действие git: слияние или перенос коммитов. Сначала завершите его.')
     }
   }
-  const read = (file) => {
-    const at = path.join(top, file)
-    const found = fs.lstatSync(at, { throwIfNoEntry: false })
-    return found?.isFile() && isCalledSo(top, file) ? fs.readFileSync(at) : null
+  const stat = (file) => {
+    try {
+      return fs.lstatSync(path.join(top, file))
+    } catch {
+      return null
+    }
   }
+  const read = (file) => (stat(file)?.isFile() && isHere(file) ? fs.readFileSync(path.join(top, file)) : null)
   const put = (files) => {
-    // First what goes: a new name may differ from the old one by the size of a letter, and for a Mac that is the same file.
-    for (const [file, content] of files) if (content === null && isCalledSo(top, file)) fs.rmSync(path.join(top, file), { force: true })
+    // First what goes. A new name may differ from the old one by the size of a letter, and as long as the file is there, a Mac would not call it otherwise.
+    const next = new Set([...files].flatMap(([file, content]) => (content === null ? [] : [nameOnDisk(top, file)])))
+    for (const [file, content] of files) if (content === null && (isHere(file) || next.has(nameOnDisk(top, file)))) fs.rmSync(path.join(top, file), { force: true })
     for (const [file, content] of files) {
       if (content === null) continue
       const at = path.join(top, file)
@@ -192,13 +212,41 @@ export function git(root) {
   }
   /**
    * What git has to take for the commit that the folder is on, to go from there to another one. It removes no file that somebody has changed,
-   * and would rather not go at all. Of those that stay although the other commit has none it must not know.
+   * and would rather not go at all. Of those that stay although the other commit has none it must not know, and on a Mac a file stays under its old name too when only the size of a letter has changed.
    */
   const without = async (commit, to, files) => {
     if (!files.length) return commit
     const [here, there] = await Promise.all([commit, to].map(async (at) => new Set(await list(['ls-tree', '-z', '--name-only', at, '--', ...files]))))
-    const kept = files.filter((f) => here.has(f) && !there.has(f) && read(f) !== null)
+    const kept = files.filter((f) => here.has(f) && !there.has(f) && stat(f)?.isFile())
     return kept.length ? treeWith(commit, kept.map((file) => ({ file, content: null })), '') : commit
+  }
+  /** Takes the folder from one commit to another one, with these files over it. If it is there already, it stays so. The branch does not move. */
+  const lay = async (from, to, over) => {
+    const both = [...over.keys()]
+    put(over)
+    if (both.length) await whole(['reset', '--quiet', to, '--', ...both])
+    await whole(['read-tree', '-m', '-u', await without(from, to, both), to])
+  }
+  /**
+   * Gives folders the names that git has for them. On a Mac a folder keeps its own when only the size of a letter in it has changed and there is something else inside,
+   * if only what the Finder has left. The site would take its files from there by the one name, and all that is remembered of them goes by the other.
+   */
+  const nameFolders = async (from, to) => {
+    const lines = await list(['diff', '--name-status', '--no-renames', '--diff-filter=AD', '-z', from, to])
+    const names = (is) => lines.filter((_, i) => i % 2 && lines[i - 1] === is)
+    const gone = new Map(names('D').map((file) => [loose(file), file.split('/')]))
+    const files = names('A').filter((file) => gone.has(loose(file)))
+    if (!files.length) return
+    const [prefix] = await Promise.all([call(['rev-parse', '--show-prefix']), learn()])
+    const isInUse = (folder) => prefix.startsWith(folder) || [...known.values()].flat().some((file) => file.startsWith(folder))
+    for (const file of files) {
+      const [was, is] = [gone.get(loose(file)), nameOnDisk(top, file)?.split('/')]
+      const folders = file.split('/').slice(0, -1)
+      folders.forEach((name, i) => {
+        const [old, next] = [was[i], name].map((one) => [...folders.slice(0, i), one].join('/'))
+        if (old !== next && is?.[i] === was[i] && !isInUse(`${old}/`)) fs.renameSync(path.join(top, old), path.join(top, next))
+      })
+    }
   }
   return {
     call,
@@ -330,7 +378,7 @@ export function git(root) {
         // What the developer has removed stays so, whatever it is called there.
         const next = read(file) === null ? file : (names.get(file) ?? file)
         const there = await whole(['ls-tree', tree, '--', next])
-        const here = fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })
+        const here = stat(file)
         if ((there && !there.startsWith('100')) || (here && !here.isFile())) {
           clash.push(file)
           continue
@@ -411,10 +459,13 @@ export function git(root) {
           await call(['update-ref', '-m', `merge ${upstream}: Fast-forward`, 'HEAD', next, head])
           await whole(['hook', 'run', '--ignore-missing', 'post-merge', '--', '0']).catch(() => {})
         }
+        await nameFolders(head, next).catch(() => {})
       } catch (error) {
-        put(before)
-        if (both.length) await whole(['reset', '--quiet', head, '--', ...both]).catch(() => {})
-        throw error
+        // git may have been stopped in a hook of the project, and then all is done already.
+        if ((await ref('HEAD')) !== next) {
+          await lay(next, head, before).catch(() => {})
+          throw error
+        }
       }
       return { head, next, before, after: merged }
     },
@@ -436,17 +487,15 @@ export function git(root) {
     },
     /** Takes an update back: the folder becomes what it was, as long as nobody has gone on from there. */
     async back({ head, next, before, after }) {
-      await idle()
+      await Promise.all([idle(), learn()])
       const both = [...before.keys()]
       if ((await ref('HEAD')) !== next || both.some((f) => !isSame(read(f), after.get(f)))) throw new Error('С тех пор в папке уже что-то изменилось.')
       try {
-        put(before)
-        if (both.length) await whole(['reset', '--quiet', head, '--', ...both])
-        await whole(['read-tree', '-m', '-u', await without(next, head, both), head])
+        await lay(next, head, before)
         await call(['update-ref', '-m', 'tasweer: back to before the update', 'HEAD', head, next])
+        await nameFolders(next, head).catch(() => {})
       } catch (error) {
-        put(after)
-        if (both.length) await whole(['reset', '--quiet', next, '--', ...both]).catch(() => {})
+        await lay(head, next, after).catch(() => {})
         throw error
       }
     },
@@ -481,10 +530,11 @@ export function git(root) {
       const branch = (await this.branches()).find((b) => b.name === name)
       if (!branch) throw new Error('Такой ветки нет.')
       const target = branch.remote ? `refs/remotes/${branch.remote}/${name}` : `refs/heads/${name}`
-      const { changed, mine } = await newsIn(target)
+      const [head, { changed, mine }] = await Promise.all([ref('HEAD'), newsIn(target)])
       const clash = changed.filter((f) => mine.has(f))
       if (clash.length) return { clash, dependencies: false }
       await whole(['switch', '--quiet', ...(branch.remote ? ['--create', name, '--track', `${branch.remote}/${name}`] : ['--no-guess', name])])
+      await nameFolders(head, 'HEAD').catch(() => {})
       return { clash: [], dependencies: changed.some((f) => DEPENDENCIES.test(f)) }
     },
     /** Files that had uncommitted changes of the developer's own. */
