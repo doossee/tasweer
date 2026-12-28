@@ -269,7 +269,11 @@ test('хук, который не пропускает, назван, и вто�
   const refused = 'Проверка проекта при коммите (commit-msg) не пропустила это название. Поправьте его или отправьте без проверки. нужен номер задачи'
   assert.deepEqual(await press('плохо'), [false, true, refused])
   assert.deepEqual(await press('тоже плохо'), [false, true, refused])
-  assert.deepEqual(await press('тоже плохо'), [false, true, 'Проверка проекта перед отправкой (pre-push) не пропустила ветку. Можно отправить без проверки. ветка HEAD не подходит'])
+  const guarded = 'Проверка проекта перед отправкой (pre-push) не пропустила ветку. Можно отправить без проверки. ветка HEAD не подходит'
+  assert.deepEqual(await press('тоже плохо'), [false, true, guarded])
+  // After more checks it may go by itself, and that is not a press.
+  await delivery.work()
+  assert.deepEqual(await press('тоже плохо'), [false, true, guarded])
   assert.deepEqual(await press('тоже плохо'), [true, true, ''])
   assert.deepEqual(log(delivery.words.branch), ['тоже плохо', ...log('develop')])
 
@@ -293,7 +297,7 @@ test('выполняются прежние команды проекта, а н
   for (const more of [[], [await edit('src/b.tsx', text({ 3: 'правка\n' }))]]) {
     const delivery = await start([...files, ...more], { session })
     assert.deepEqual([delivery.problem, step(delivery, 'lint').status], ['', 'ok'])
-    assert.match(delivery.steps[0].note, /^Правки меняют команды проекта: \.husky\/pre-commit, /)
+    assert.match(delivery.steps[0].note, /^Правки меняют команды или настройки проекта: \.husky\/pre-commit, /)
     delivery.type({ title: 'Название' })
     session.sent = await delivery.send()
   }

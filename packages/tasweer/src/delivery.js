@@ -331,7 +331,7 @@ export class Delivery {
     this.commands = [...this.files, ...(sent ? await changed(sent.base, sent.commit) : [])].filter((f) => isCommand(f, this.host.checks) || f.startsWith(path.posix.join(this.hooksPath, '/')))
     await this.disarm()
     await this.furnish()
-    if (this.commands.length) this.set('copy', { note: `Правки меняют команды проекта: ${[...new Set(this.commands.map((f) => this.own(f)))].join(', ')}. Проверки идут с прежними командами, а хуки при коммите не запускаются.` })
+    if (this.commands.length) this.set('copy', { note: `Правки меняют команды или настройки проекта: ${[...new Set(this.commands.map((f) => this.own(f)))].join(', ')}. Проверки идут с прежними, а хуки при коммите не запускаются.` })
   }
 
   /** Claude may have written the edits, and commands of its own are not run: they stay as they are without the edits. */
@@ -513,7 +513,8 @@ export class Delivery {
   async work() {
     if (this.working) return
     this.working = true
-    this.status = 'preparing'
+    // What was refused before is asked anew: this may end in sending without another press.
+    Object.assign(this, { status: 'preparing', problem: '', refused: null })
     this.host.changed()
     let parts = []
     try {
