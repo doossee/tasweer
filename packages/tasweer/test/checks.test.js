@@ -51,7 +51,7 @@ test('хуки проекта работают при коммите и отпр
 })
 
 test('хук, который не пропускает, назван, и второе нажатие обходится без него', async () => {
-  const { mine, push, edit, start, server } = team()
+  const { mine, push, edit, prepare, start, server } = team()
   const log = (branch) => execFileSync('git', ['log', '--format=%s', branch], { cwd: server }).toString().trim().split('\n')
   const hook = (name, body) => fs.writeFileSync(path.join(mine.root, '.git/hooks', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   push({ 'app/src/карточка.tsx': text({ 1: 'их\n' }) }, 'feat: colleague')
@@ -67,21 +67,25 @@ test('хук, который не пропускает, назван, и вто�
 
   hook('commit-msg', 'grep -q плохо "$1" && echo "нужен номер задачи" && exit 1; exit 0')
   hook('pre-push', 'echo "ветка HEAD не подходит"; exit 1')
-  const delivery = await start([file])
-  const press = async (title) => {
+  let shown
+  const delivery = prepare([file], { changed: () => (shown = delivery.plain()) })
+  await delivery.start()
+  const press = async (title, anyway) => {
     delivery.type({ title })
-    const sent = await delivery.send()
-    return [Boolean(sent), delivery.plain().refused, delivery.problem.split('\n').slice(0, 2).join(' ')]
+    const sent = await delivery.send(anyway)
+    return [Boolean(sent), shown.refused, shown.problem.split('\n').slice(0, 2).join(' ')]
   }
   const refused = 'Проверка проекта при коммите (commit-msg) не пропустила это название. Поправьте его или отправьте без проверки. нужен номер задачи'
   assert.deepEqual(await press('плохо'), [false, true, refused])
   assert.deepEqual(await press('тоже плохо'), [false, true, refused])
   const guarded = 'Проверка проекта перед отправкой (pre-push) не пропустила ветку. Можно отправить без проверки. ветка HEAD не подходит'
+  assert.deepEqual(await press('тоже плохо', true), [false, true, guarded])
+  // Only the button that says so goes without the hook, and after more checks it does not say so.
   assert.deepEqual(await press('тоже плохо'), [false, true, guarded])
-  // After more checks it may go by itself, and that is not a press.
   await delivery.work()
-  assert.deepEqual(await press('тоже плохо'), [false, true, guarded])
-  assert.deepEqual(await press('тоже плохо'), [true, true, ''])
+  assert.equal(shown.refused, false)
+  assert.deepEqual(await press('тоже плохо', true), [false, true, guarded])
+  assert.deepEqual(await press('тоже плохо', true), [true, true, ''])
   assert.deepEqual(log(delivery.words.branch), ['тоже плохо', ...log('develop')])
 
   // Without a commit of its own there is nothing to go on with.

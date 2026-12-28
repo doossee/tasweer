@@ -145,7 +145,7 @@ export class Delivery {
     /** The words of the request. */
     this.words = { branch: '', title: '', body: '', ...this.typed }
     this.problem = ''
-    /** What a hook of the project has not let through: the next press sends it without that hook. @type {'title' | 'push' | null} */
+    /** What a hook of the project has not let through. @type {'title' | 'push' | null} */
     this.refused = null
     /** Files where the code on the server is another one by now. */
     this.clash = []
@@ -515,7 +515,7 @@ export class Delivery {
   async work() {
     if (this.working) return
     this.working = true
-    // What was refused before is asked anew: this may end in sending without another press.
+    // What was refused before is asked anew.
     Object.assign(this, { status: 'preparing', problem: '', refused: null })
     this.host.changed()
     let parts = []
@@ -704,12 +704,12 @@ export class Delivery {
 
   /**
    * The step that leaves this computer. It is made only when the person says so.
+   * @param {boolean} [anyway] the button said that it goes without the hook that has refused
    * @returns {Promise<Sent | null>} null when it did not work out, and `problem` tells why
    */
-  async send() {
+  async send(anyway) {
     const { repo } = this.host
-    this.status = 'sending'
-    this.problem = ''
+    Object.assign(this, { status: 'sending', problem: '', refused: anyway ? this.refused : null })
     this.host.changed()
     try {
       const [branch, title] = [this.words.branch.trim(), this.words.title.trim()]
@@ -755,7 +755,10 @@ export class Delivery {
       }
     } catch (error) {
       if (this.stopped) this.drop()
-      else Object.assign(this, { status: 'ready', problem: why(error) })
+      else {
+        Object.assign(this, { status: 'ready', problem: why(error) })
+        this.host.changed()
+      }
       return null
     }
   }

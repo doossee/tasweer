@@ -91,8 +91,8 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
   const [typed, setTyped] = useState<Partial<Words>>({})
   const fresh = Object.keys(typed).length > 0
   /** The server has the words from then on, for the next try too. */
-  const keep = async (name = "send-words") => {
-    if (await send(name, { words: typed })) setTyped((now) => (now === typed ? {} : now))
+  const keep = async (name = "send-words", more?: object) => {
+    if (await send(name, { words: typed, ...more })) setTyped((now) => (now === typed ? {} : now))
   }
   // The checks may start over while somebody is still typing.
   useEffect(() => void (fresh && keep()), [delivery.key])
@@ -214,7 +214,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
               Попробовать ещё раз
             </Button>
           ) : (
-            <Button variant={passed && !refused ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || !value("title").trim()} onClick={() => keep("send-go")}>
+            <Button variant={passed && !refused ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || !value("title").trim()} onClick={() => keep("send-go", { anyway: refused })}>
               {status === "sending" ? <LoaderCircle className="animate-spin" /> : <SendIcon />}
               {status === "sending" ? "Отправляю" : refused ? "Отправить без проверки" : passed ? "Отправить" : "Отправить как есть"}
             </Button>

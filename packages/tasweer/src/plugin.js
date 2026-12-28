@@ -416,8 +416,8 @@ export default function tasweer(given = {}, chosen = false) {
       return { ...delivery.plain(), id: current.id, auto: delivery.auto, outdated: delivery.print !== printOf(), fixing }
     }
     /** The edits leave this computer. The person has said so. */
-    async function dispatch(session, delivery) {
-      const sent = await delivery.send()
+    async function dispatch(session, delivery, anyway) {
+      const sent = await delivery.send(anyway)
       if (!sent) return
       if (deliveries.get(session.id) === delivery) deliveries.delete(session.id)
       session.sent = { ...sent, marks: delivery.marks, edits: delivery.edits }
@@ -848,11 +848,11 @@ export default function tasweer(given = {}, chosen = false) {
         return state()
       },
       /** The step that is seen by others. */
-      async 'send-go'({ words = {} }) {
+      async 'send-go'({ words = {}, anyway }) {
         const delivery = delivering()
         delivery.type(words)
         if (delivery.status !== 'ready') throw new EditError('Проверки ещё идут.')
-        dispatch(sessions.current, delivery).catch(report)
+        dispatch(sessions.current, delivery, anyway).catch(report)
         return state()
       },
       'send-stop'() {
