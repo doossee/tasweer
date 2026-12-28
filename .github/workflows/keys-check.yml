@@ -1,6 +1,6 @@
 name: Keys check (temporary)
 
-# Presses with ⌘ and ⌃ in the packed app, by a real mouse.
+# Handles on the page and distances in the packed app, by a real mouse.
 on:
   push:
     branches: [claude/mac-keys-check]
@@ -28,7 +28,7 @@ jobs:
       - run: npm ci
       - run: npm run package -w @tasweer/desktop -- arm64
       - run: cd /tmp/trial && swiftc click.swift -o click
-      - run: node /tmp/trial/select.mjs packages/desktop trial-out
+      - run: node /tmp/trial/grips.mjs packages/desktop trial-out
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: "keys-${{ matrix.name }}", path: trial-out, retention-days: 2, if-no-files-found: ignore }

@@ -10,12 +10,15 @@ func post(_ type: CGEventType, _ button: CGMouseButton, _ count: Int64, _ at: CG
   if how == "alt" { e.flags = .maskAlternate }
   if how == "control" { e.flags = .maskControl }
   if how == "command" { e.flags = .maskCommand }
+  if how == "dragalt" { e.flags = .maskAlternate }
   e.post(tap: .cghidEventTap)
   usleep(60_000)
 }
 post(.mouseMoved, .left, 0)
 usleep(120_000)
-if how == "drag" {
+if how == "move" { exit(0) }
+if how == "release" { post(.leftMouseUp, .left, 1); exit(0) }
+if how.hasPrefix("drag") || how == "hold" {
   let to = CGPoint(x: Double(a[4])!, y: Double(a[5])!)
   post(.leftMouseDown, .left, 1)
   for i in 1...16 {
@@ -23,6 +26,7 @@ if how == "drag" {
     post(.leftMouseDragged, .left, 1, CGPoint(x: p.x + (to.x - p.x) * part, y: p.y + (to.y - p.y) * part))
   }
   usleep(300_000)
+  if how == "hold" { exit(0) }
   post(.leftMouseUp, .left, 1, to)
   exit(0)
 }
