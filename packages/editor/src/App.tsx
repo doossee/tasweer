@@ -99,11 +99,12 @@ export function App() {
 
   useEffect(freeKeyboard, [])
 
-  // The app's window has its own list of projects and says here which set of edits was picked in it.
+  // The app's window has its own list of projects and says here which set of edits was picked in it, or what to do with one.
   useEffect(() => {
-    const onSession = (e: Event) => {
-      const { id } = (e as CustomEvent<{ id?: string }>).detail
-      id ? send("session-open", { id }) : send("session-new")
+    const onSession = async (e: Event) => {
+      const { id, act, name, done } = (e as CustomEvent<{ id?: string; act?: "rename" | "remove"; name?: string; done?(): void }>).detail
+      await send(`session-${act ?? (id ? "open" : "new")}`, { id, name })
+      done?.()
     }
     // Shortcuts are shared by all projects, and may have been changed in another one.
     const onKeys = () => void getModel().then(setModel, () => {})

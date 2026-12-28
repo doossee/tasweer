@@ -1,70 +1,16 @@
-import { useState } from "react"
-import { ArrowDown, Check, ChevronDown, EyeOff, Pencil, Plus, Trash2 } from "lucide-react"
+import { ArrowDown, ChevronDown, EyeOff, Plus } from "lucide-react"
 
 import type { Send } from "@/App"
 import { BranchHead } from "@/components/BranchHead"
+import { SessionRow } from "@/components/SessionRow"
 import { StatusDot } from "@/components/StatusDot"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
-import type { Model, Session } from "@/lib/api"
+import type { Model } from "@/lib/api"
 import { useKeyName } from "@/lib/keys"
-import { plural, STATUS } from "@/lib/words"
-
-type RowProps = { session: Session; current: boolean; onOpen(): void; send: Send }
-
-function SessionRow({ session: s, current, onOpen, send }: RowProps) {
-  const [name, setName] = useState<string | null>(null)
-  const [removing, setRemoving] = useState(false)
-  if (name !== null) {
-    return (
-      <form
-        className="flex items-center gap-1 py-0.5"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (name.trim() && (await send("session-rename", { id: s.id, name }))) setName(null)
-        }}
-      >
-        <Input autoFocus aria-label="Название набора" value={name} onChange={(e) => setName(e.target.value)} />
-        <Button type="submit" variant="ghost" size="icon-sm" aria-label="Сохранить название" disabled={!name.trim()}>
-          <Check />
-        </Button>
-      </form>
-    )
-  }
-  if (removing) {
-    return (
-      <div className="flex items-center gap-1 py-0.5 pl-2">
-        <span className="min-w-0 flex-1 truncate">{s.edits ? `Удалить ${plural(s.edits, "правку", "правки", "правок")}?` : "Удалить набор?"}</span>
-        <Button variant="destructive" size="sm" onClick={() => send("session-remove", { id: s.id })}>
-          Удалить
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setRemoving(false)}>
-          Нет
-        </Button>
-      </div>
-    )
-  }
-  return (
-    <div className="group flex items-center gap-0.5">
-      <PopoverClose asChild>
-        <RowButton data-session={s.id} aria-selected={current} title={STATUS[s.status].label} onClick={onOpen}>
-          <StatusDot status={s.status} />
-          <span className="flex-1 truncate">{s.name}</span>
-          {s.edits > 0 && <span className="text-xs text-muted-foreground tabular-nums">{s.edits}</span>}
-        </RowButton>
-      </PopoverClose>
-      <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Переименовать ${s.name}`} title="Переименовать" onClick={() => setName(s.name)}>
-        <Pencil />
-      </Button>
-      <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Удалить ${s.name}`} title="Удалить" onClick={() => setRemoving(true)}>
-        <Trash2 />
-      </Button>
-    </div>
-  )
-}
+import { STATUS } from "@/lib/words"
 
 /** Sets of edits. One is made by itself with the first edit; the rest are for those who want several. */
 export function SessionMenu({ model, send, say, onSwitch, onBare }: { model: Model; send: Send; say(text: string, bad?: boolean): void; onSwitch(): void; onBare(): void }) {
@@ -94,7 +40,19 @@ export function SessionMenu({ model, send, say, onSwitch, onBare }: { model: Mod
         {model.sessions.length > 0 ? (
           <div className="max-h-60 overflow-y-auto">
             {model.sessions.map((s) => (
-              <SessionRow key={s.id} session={s} current={s.id === model.session} send={send} onOpen={() => s.id !== model.session && go("session-open", { id: s.id })} />
+              <SessionRow key={s.id} session={s} onRename={(name) => send("session-rename", { id: s.id, name })} onRemove={() => send("session-remove", { id: s.id })}>
+                <PopoverClose asChild>
+                  <RowButton data-session={s.id} aria-selected={s.id === model.session} title={STATUS[s.status].label} onClick={() => s.id !== model.session && go("session-open", { id: s.id })}>
+                    <StatusDot status={s.status} />
+                    <span className="flex-1 truncate">{s.name}</span>
+                    {s.edits > 0 && (
+                      <span data-end="" className="text-xs text-muted-foreground tabular-nums">
+                        {s.edits}
+                      </span>
+                    )}
+                  </RowButton>
+                </PopoverClose>
+              </SessionRow>
             ))}
           </div>
         ) : (

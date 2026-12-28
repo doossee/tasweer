@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { Check, ChevronDown, ChevronRight, Ellipsis, GitBranch, GitPullRequestArrow, LoaderCircle, PanelLeft, Plus } from "lucide-react"
 
+import { SessionRow } from "@/components/SessionRow"
 import { Button } from "@/components/ui/button"
 import { RowButton } from "@/components/ui/row-button"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -28,8 +29,12 @@ type Props = {
   /** The active area of the window. */
   on: boolean
   onOpen(root: string, target?: { id?: string; fresh?: boolean }): void
-  onMenu?(root: string): void
-  /** Shown instead of the menu where there is no system one. */
+  /** What is done to a set of edits. */
+  onRename(root: string, id: string, name: string): Promise<unknown>
+  onRemove(root: string, id: string): Promise<unknown>
+  /** The system's menu of a project, or of a set of edits in it. */
+  onMenu?(root: string, id?: string): Promise<unknown>
+  /** Shown instead of the menu of a project where there is no system one. */
   menu?(project: SidebarProject): ReactNode
   onHide(): void
   /** The way to add a project. */
@@ -42,28 +47,19 @@ const FEW = 6
 
 /** Only what is worth a look: a set without edits says nothing. */
 function SessionState({ session: { working, status, edits } }: { session: Session }) {
-  if (working) return <LoaderCircle className="animate-spin text-component" />
+  if (working) return <LoaderCircle data-end="" className="animate-spin text-component" />
   if (status === "empty") return null
-  if (status === "applied" || status === "merged") return <Check className="text-muted-foreground" />
-  if (status === "sent") return <GitPullRequestArrow className="text-component" />
+  if (status === "applied" || status === "merged") return <Check data-end="" className="text-muted-foreground" />
+  if (status === "sent") return <GitPullRequestArrow data-end="" className="text-component" />
   return (
-    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+    <span data-end="" className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
       {status === "saved" ? <GitBranch className="text-component" /> : <i className="size-1.5 rounded-full bg-custom" />}
       {edits}
     </span>
   )
 }
 
-function SessionLine({ session: s, current, onOpen }: { session: Session; current: boolean; onOpen(): void }) {
-  return (
-    <RowButton data-session={s.id} className="px-3 text-foreground" aria-selected={current} title={`${s.name} · ${STATUS[s.status].label}`} onClick={onOpen}>
-      <span className="flex-1 truncate">{s.name}</span>
-      <SessionState session={s} />
-    </RowButton>
-  )
-}
-
-function ProjectGroup({ project, active, onOpen, onMenu, menu }: { project: SidebarProject; active: boolean } & Pick<Props, "onOpen" | "onMenu" | "menu">) {
+function ProjectGroup({ project, active, onOpen, onRename, onRemove, onMenu, menu }: { project: SidebarProject; active: boolean } & Pick<Props, "onOpen" | "onRename" | "onRemove" | "onMenu" | "menu">) {
   const { root, name, sessions } = project
   const [closed, setClosed] = useState(false)
   const [all, setAll] = useState(false)
@@ -91,7 +87,12 @@ function ProjectGroup({ project, active, onOpen, onMenu, menu }: { project: Side
       {!closed && (
         <>
           {shown.map((s) => (
-            <SessionLine key={s.id} session={s} current={active && s.id === project.session} onOpen={() => onOpen(root, { id: s.id })} />
+            <SessionRow key={s.id} session={s} onMenu={onMenu && (() => onMenu(root, s.id))} onRename={(name) => onRename(root, s.id, name)} onRemove={() => onRemove(root, s.id)}>
+              <RowButton data-session={s.id} className="px-3 text-foreground" aria-selected={active && s.id === project.session} title={`${s.name} · ${STATUS[s.status].label}`} onClick={() => onOpen(root, { id: s.id })}>
+                <span className="flex-1 truncate">{s.name}</span>
+                <SessionState session={s} />
+              </RowButton>
+            </SessionRow>
           ))}
           {active && !project.session && (
             <RowButton className="px-3" aria-selected>

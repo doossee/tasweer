@@ -42,7 +42,8 @@ export type DesktopState = {
 
 export type Desktop = {
   state(): Promise<DesktopState>
-  call(name: string, body?: object): Promise<void>
+  /** A menu answers with what was chosen in it. */
+  call(name: string, body?: object): Promise<unknown>
   drop(folder: File): Promise<void>
   onState(listener: (state: DesktopState) => void): () => void
 }
@@ -94,6 +95,10 @@ function sample(): Desktop {
     async call(name, body) {
       if (name === "open") state = { ...state, active: (body as { root: string }).root }
       if (name === "sidebar") state = { ...state, sidebar: !state.sidebar }
+      if (name === "renameSet" || name === "removeSet") {
+        const { root, id, name } = body as { root: string; id: string; name?: string }
+        state = { ...state, projects: state.projects.map((p) => (p.root === root ? { ...p, sessions: p.sessions.flatMap((s) => (s.id !== id ? s : name ? { ...s, name } : [])) } : p)) }
+      }
       listeners.forEach((l) => l(state))
     },
     drop: async () => {},

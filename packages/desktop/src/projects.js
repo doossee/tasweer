@@ -123,6 +123,19 @@ export class Projects {
     return this.start(root)
   }
 
+  /** Renames a set of edits or removes it. A server that works with the project keeps its sets in memory, so then it is asked to. */
+  async changeSet(root, act, { id, name }) {
+    const url = known().find((p) => p.root === root)?.url
+    if (url && (await isRunning({ root, url }))) {
+      const headers = { 'content-type': 'application/json', origin: new URL(url).origin }
+      await fetch(new URL(`__tasweer/session-${act}`, url), { method: 'POST', headers, body: JSON.stringify({ id, name }) })
+      return
+    }
+    const saved = new Sessions(root)
+    saved[act](id, name)
+    saved.save()
+  }
+
   /** Resolves when the server is really gone. */
   stop(root) {
     const project = this.map.get(root)

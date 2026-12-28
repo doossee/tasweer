@@ -52,6 +52,9 @@ export function ProjectsSidebar({ model, list, send, say }: { model: Model; list
         if (other?.running) location.assign(new URL(`__tasweer/${fresh ? "?new" : ""}`, other.url))
         else if (!starting) start(at)
       }}
+      // Only the open project tells of its sets here.
+      onRename={(_, id, name) => send("session-rename", { id, name })}
+      onRemove={(_, id) => send("session-remove", { id })}
       menu={(p) =>
         p.root !== root && (
           <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Убрать ${p.name} из списка`} title="Убрать из списка" onClick={() => forgetProject(p.root).then((r) => setOthers(r.projects), () => {})}>

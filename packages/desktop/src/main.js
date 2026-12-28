@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readKeys } from 'tasweer/keys'
 import { adoptFile } from 'tasweer/legacy'
 import { find, loadEnvironment, run } from './environment.js'
-import { appMenu, buildMenu, projectMenu } from './menu.js'
+import { appMenu, buildMenu, projectMenu, setMenu } from './menu.js'
 import { Projects } from './projects.js'
 import { RELEASES, Updater } from './updater.js'
 
@@ -278,6 +278,14 @@ async function open(root, { id, fresh } = {}) {
   if (settings.active === root) view.webContents.focus()
 }
 
+/** Renames a set of edits or removes it. In an open project its editor does that, and shows it at once. */
+async function changeSet(act, { root, id, name }) {
+  const page = views.get(root)?.webContents
+  if (page) await page.executeJavaScript(`new Promise((done) => window.dispatchEvent(new CustomEvent('tasweer-session', { detail: { ...${JSON.stringify({ act, id, name })}, done } })))`).catch(() => {})
+  else await projects.changeSet(root, act, { id, name })
+  projects.refresh()
+}
+
 function add(folder) {
   notice = null
   const apps = projects.add(folder)
@@ -310,6 +318,8 @@ const calls = {
     if (fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return add(folder)
   },
   open: ({ root, id, fresh }) => open(root, { id, fresh }),
+  renameSet: (set) => changeSet('rename', set),
+  removeSet: (set) => changeSet('remove', set),
   stop: ({ root }) => projects.stop(root),
   async renew({ root }) {
     await projects.stop(root)
@@ -324,8 +334,10 @@ const calls = {
     notice = null
     update()
   },
-  menu: ({ root }) => {
+  menu: ({ root, id }) => {
     const project = projects.map.get(root)
+    // The list does that itself, right in the line of the set. A menu may say that it is closed before it says what was chosen.
+    if (id) return new Promise((done) => setMenu(done).popup({ window, callback: () => setTimeout(done, 200) }))
     if (project) projectMenu(project, calls).popup({ window })
   },
   reveal: ({ root }) => shell.openPath(root),
@@ -470,7 +482,7 @@ const only = (handler) => (event, ...args) => {
   return handler(...args)
 }
 ipcMain.handle('state', only(state))
-ipcMain.handle('call', only((name, body = {}) => (Object.hasOwn(calls, name) ? Promise.resolve(calls[name](body)).then(() => null) : null)))
+ipcMain.handle('call', only((name, body = {}) => (Object.hasOwn(calls, name) ? Promise.resolve(calls[name](body)).then((answer) => (typeof answer === 'string' ? answer : null)) : null)))
 
 let dropped = null
 app.on('open-file', (event, folder) => {
