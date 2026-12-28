@@ -103,6 +103,18 @@ export function Page({ user, docs, state }) {
 export function Card({ format }) {
   return <main><p id="card">{format}</p></main>
 }
+
+export function Rows() {
+  const { data, isLoading } = useRows()
+  if (isLoading) return <i id="wait">…</i>
+  return <main><b id="rows">{data.length}</b><b id="maybe">{data?.length}</b></main>
+}
+
+export function Again() {
+  const { data } = useRows()
+  if (!data) return null
+  return <main><p id="again">1</p></main>
+}
 `)
 const idIn = (name) => [...scopes.elements.values()].find((el) => el.props.id === name).id
 const carry = (what, place) => apply(scopes, { type: 'move', id: idIn(what), place })
@@ -125,4 +137,8 @@ test('ранний выход из компонента для блока так
   assert.throws(() => carry('state', { after: idIn('end') }), /когда есть state/)
   assert.match(carry('name', { after: idIn('end') }), /<p id="end">2<\/p>\n {6}<b id="name">/)
   assert.match(carry('state', { after: idIn('kept') }), /<p id="kept">1<\/p><b id="state">/)
+  // While the rows are on their way, there are no data yet.
+  assert.throws(() => carry('rows', { after: idIn('card') }), /когда есть data/)
+  assert.match(carry('maybe', { after: idIn('card') }), /<b id="maybe">/)
+  assert.match(carry('rows', { after: idIn('again') }), /<p id="again">1<\/p><b id="rows">/)
 })

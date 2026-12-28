@@ -38,6 +38,10 @@ function isReady(way, home, name) {
   return /Function|Method/.test(inner[first]?.type) && !/CallExpression$/.test(inner[first - 1]?.type)
 }
 
+const linesIn = (home) => (home?.type === 'BlockStatement' ? home.body.flatMap((line) => line.declarations ?? []) : [])
+/** Names that come together: with `isLoading` of `const { data, isLoading } = useRows()` also `data`. */
+const madeWith = (home, name) => linesIn(home).map((line) => namesOf(line.id)).find((names) => names.has(name)) ?? [name]
+
 const LITERAL = /^(String|Numeric|Boolean|Null)Literal$/
 const plain = (node) => LITERAL.test(node.type) || (node.type === 'ArrayExpression' && node.elements.every((n) => n && plain(n))) || (node.type === 'ObjectExpression' && node.properties.every((p) => p.type === 'ObjectProperty' && !p.computed && plain(p.value)))
 
@@ -46,7 +50,7 @@ const plain = (node) => LITERAL.test(node.type) || (node.type === 'ArrayExpressi
  * @returns {{ name: string, line: string, uses: ReturnType<typeof references>, simple: boolean } | null}
  */
 function hooked(mod, name, home) {
-  for (const { id, init } of home?.type === 'BlockStatement' ? home.body.flatMap((line) => line.declarations ?? []) : []) {
+  for (const { id, init } of linesIn(home)) {
     if (!namesOf(id).has(name)) continue
     const key = id.type === 'Identifier' ? '' : id.type === 'ObjectPattern' ? id.properties.find((p) => p.value?.name === name)?.key?.name : null
     if (init?.type !== 'CallExpression' || !/^use[A-Z]/.test(init.callee.name) || typeof key !== 'string') return null
@@ -106,19 +110,19 @@ const originOf = (mod, name) => {
 const isLent = (mod, name) => /^(React|JSX)$/.test(name) && mod.imports.some((i) => i.local === name && i.source === 'react')
 
 const leaves = (line) => /^(Return|Throw|Break|Continue)Statement$/.test((line.type === 'BlockStatement' ? line.body.at(-1) : line)?.type)
-/** Conditions that hold at the end of the way: of `{user && …}`, and of all that comes after `if (!user) return`. */
+/** Conditions that hold at the end of the way: of `{user && …}`, and of all that comes after `if (!user) return`. Each with the names that it says something about. */
 function guardsOf(mod, way) {
   const found = new Map()
-  const add = (test, holds) => {
-    if (test.type === 'UnaryExpression' && test.operator === '!') add(test.argument, !holds)
-    else if (test.type === 'LogicalExpression' && test.operator === (holds ? '&&' : '||')) for (const part of [test.left, test.right]) add(part, holds)
-    else found.set(`${holds} ${mod.code.slice(test.start, test.end).replace(/\s+/g, ' ')}`, test)
+  const add = (test, holds, namesIn = freeNames) => {
+    if (test.type === 'UnaryExpression' && test.operator === '!') add(test.argument, !holds, namesIn)
+    else if (test.type === 'LogicalExpression' && test.operator === (holds ? '&&' : '||')) for (const part of [test.left, test.right]) add(part, holds, namesIn)
+    else found.set(`${holds} ${mod.code.slice(test.start, test.end).replace(/\s+/g, ' ')}`, namesIn(test))
   }
   way.forEach((n, i) => {
     const next = way[i + 1]
     if (/^(ConditionalExpression|IfStatement)$/.test(n.type) && next && next !== n.test) add(n.test, next === n.consequent)
     if (n.type === 'LogicalExpression' && n.operator !== '??' && next === n.right) add(n.left, n.operator === '&&')
-    if (n.type === 'BlockStatement') for (const line of n.body.slice(0, Math.max(n.body.indexOf(next), 0))) if (line.type === 'IfStatement' && leaves(line.consequent)) add(line.test, false)
+    if (n.type === 'BlockStatement') for (const line of n.body.slice(0, Math.max(n.body.indexOf(next), 0))) if (line.type === 'IfStatement' && leaves(line.consequent)) add(line.test, false, (test) => freeNames(test).flatMap((name) => [...madeWith(n, name)]))
   })
   return found
 }
@@ -172,9 +176,9 @@ export function reach(from, node, to, place) {
 
   const code = from.code.slice(node.start, node.end)
   const held = guardsOf(to, there)
-  for (const [guard, test] of guardsOf(from, here)) {
+  for (const [guard, names] of guardsOf(from, here)) {
     // Outside of the condition there may be no user to read from.
-    const name = !held.has(guard) && freeNames(test).find((x) => new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}!?\\s*[.[]`).test(code))
+    const name = !held.has(guard) && names.find((x) => !held.has(`true ${x}`) && new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}!?\\s*[.[]`).test(code))
     if (name) throw new EditError(`Блок показывается, только когда есть ${name}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
   }
   return { uses, hooks }
