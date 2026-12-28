@@ -2,6 +2,7 @@
 import { typeOf } from './assets.js'
 import { placed } from './carry.js'
 import { indentAt } from './layout.js'
+import { saidBy } from './lists.js'
 import { holdersOf, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
 
@@ -33,11 +34,13 @@ function plainValue(node) {
   return undefined
 }
 
-/** A block by its tag and its first words, for when it is not on the page. */
-const blockOf = (unit) => {
+/** A block by its tag and its first words, for when it is not on the page. A thing of a list has only words, or a name in the code. */
+const blockOf = (unit, say) => {
   const inside = [...unitsOf(unit)]
-  const element = inside.find((u) => u.kind === 'element')
-  return element ? { tag: element.tag, text: inside.find((u) => u.kind === 'text')?.own ?? '' } : null
+  const element = unit.kind === 'item' ? null : inside.find((u) => u.kind === 'element')
+  if (!element && unit.kind !== 'item') return null
+  const { said, ids } = saidBy((element ?? unit).node)
+  return { tag: element?.tag ?? '', text: said.map(say).find(Boolean) ?? inside.find((u) => u.kind === 'text')?.own ?? (element ? '' : (ids[0] ?? '')) }
 }
 
 const nameOf = ({ kind, key }) => (['attribute', 'property'].includes(kind) ? key : null)
@@ -45,14 +48,15 @@ const nameOf = ({ kind, key }) => (['attribute', 'property'].includes(kind) ? ke
 const wayTo = (unit) => [unit, ...holdersOf(unit)].map(nameOf).filter((name) => name !== null).reverse()
 
 /** One version of the thing: `said` in words or as a value, `blocks` that it is made of, or only its code. */
-function version(d, side) {
+function version(d, side, say) {
   const text = d.texts[side]
   if (d.kind === 'lines') return { code: bare(d[side]) }
   const units = listOf(d[side])
   if (!units.length) return null
+  if (d.kind === 'order') return { blocks: units.map((unit) => blockOf(unit, say) ?? { tag: '', text: say(unit.own) ?? codeOf(text, unit).slice(0, 40) }), code: '' }
   const [unit] = units
   const said = unit.kind === 'text' ? unit.own : ['attribute', 'property'].includes(unit.kind) ? plainValue(unit.node.value) : undefined
-  const blocks = units.map(blockOf).filter(Boolean)
+  const blocks = units.map((one) => blockOf(one, say)).filter(Boolean)
   return { ...(said !== undefined && { said }), ...(['gone', 'added', 'tag', 'code'].includes(d.kind) && blocks.length && { blocks }), code: codeOf(text, d[side]) }
 }
 
@@ -61,8 +65,9 @@ function version(d, side) {
  * @param {(file: string) => { live: object | null, words: ((way: string[]) => { key: string, locale: string } | null) | null }} at what the page has made of a file: its module with the drafts, and its phrases when it holds translations
  * @param {Map<string, { name: string | null, at: string }>} authors who has made the other version of a file
  * @param {(dispute: { file: string, side: string | null }) => boolean} isUnseen whether the page cannot show what is chosen
+ * @param {(text: string) => string | null} say what a string of the code says to a person, if it says anything
  */
-export function plainDisputes(disputes, at, authors, isUnseen) {
+export function plainDisputes(disputes, at, authors, isUnseen, say) {
   // In the order they stand in their files.
   const placeOf = (d) => d.line ?? [d.mine, d.theirs].flatMap(listOf)[0]?.start ?? 0
   const files = [...new Set(disputes.map((d) => d.file))]
@@ -78,8 +83,10 @@ export function plainDisputes(disputes, at, authors, isUnseen) {
   /** The block on the page, or `near`, the closest one around it, while it is not there itself. */
   const placeOn = (d) => {
     const { tree, ids, met } = pageOf(d.file)
-    const [unit] = [d.mine, d.base, d.theirs].flatMap(listOf)
-    if (!tree || !unit?.rows) return {}
+    const [first] = [d.mine, d.base, d.theirs].flatMap(listOf)
+    if (!tree || !first?.rows) return {}
+    // An order is that of a whole block.
+    const unit = d.kind === 'order' ? first.row.holder : first
     const root = [...holdersOf(unit)].at(-1) ?? unit
     if (!met.has(root)) met.set(root, pairs(root, tree).to)
     const around = [unit, ...holdersOf(unit)].filter((u) => u.kind === 'element').map((u) => ids.get(met.get(root).get(u)?.start))
@@ -101,7 +108,7 @@ export function plainDisputes(disputes, at, authors, isUnseen) {
       ...(d.kind === 'file' && typeOf(d.file) && { picture: true }),
       ...(phrase && { phrase }),
       ...(d.changes && { changes: d.changes }),
-      ...Object.fromEntries(SIDES.map((side) => [side, d.kind === 'file' ? null : version(d, side)])),
+      ...Object.fromEntries(SIDES.map((side) => [side, d.kind === 'file' ? null : version(d, side, say)])),
       who: authors.get(d.file) ?? null,
     }
   })

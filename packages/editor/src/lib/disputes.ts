@@ -10,7 +10,15 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 const fileOf = ({ file }: Dispute) => file.slice(file.lastIndexOf("/") + 1)
 const tagName = (tag: string) => TAGS[tag] ?? tag
-const nameIn = ({ tag, text }: { tag: string; text: string }) => tagName(tag) + (text ? ` ${quote(text)}` : "")
+const nameIn = ({ tag, text }: { tag: string; text: string }) => [tagName(tag), text && quote(text)].filter(Boolean).join(" ")
+
+/** The part of a row that the two sides have put in different orders. */
+function orderIn(d: Dispute, side: One) {
+  const [mine, theirs, own] = [d.mine, d.theirs, d[side]].map((version) => (version?.blocks ?? []).map(({ tag, text }) => text || tagName(tag)))
+  const start = mine.findIndex((name, i) => name !== theirs[i])
+  const end = mine.toReversed().findIndex((name, i) => name !== theirs.at(-1 - i))
+  return own.slice(Math.max(start, 0), own.length - Math.max(end, 0)).join(", ")
+}
 
 /** Classes that one version has, and all properties that any of them sets. */
 const setIn = ({ changes }: Dispute, side: One) => Object.entries(changes![side]).filter(([, value]) => value)
@@ -44,6 +52,7 @@ export function saidIn(model: Model, d: Dispute, side: One): string | null {
   const version = d[side]
   if (!version) return d.kind === "text" ? "Без текста" : "Не задано"
   const { said, blocks } = version
+  if (d.kind === "order") return orderIn(d, side)
   if (d.kind === "tag" && blocks) return tagName(blocks[0].tag)
   if (d.kind === "added" && blocks) return blocks.map(nameIn).join(", ")
   if (typeof said === "boolean") return said ? "Да" : "Нет"
@@ -68,6 +77,8 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
       return { text: d.line ? `${fileOf(d)}, строка ${d.line}` : fileOf(d) }
     case "added":
       return { text: "Новое в одном месте" }
+    case "order":
+      return { text: id ? of("Порядок") : "Порядок в списке" }
     case "gone": {
       const block = (d.base ?? d.mine ?? d.theirs)?.blocks?.[0]
       return { text: block ? nameIn(block) : name ? propName(name) : code }
@@ -106,7 +117,7 @@ export function storyOf(choice: Choice, d: Dispute): string | null {
   if (d.kind === "added") return `Здесь новое и у вас, и ${at}.`
   if (!d.by) return null
   if (d.picture) return d.by === "mine" ? `Вы убрали эту картинку, а ${at} она изменилась.` : `Вы меняли эту картинку, а ${at} её уже нет.`
-  const what = d.kind === "file" ? "этот файл" : (d.base ?? d.mine ?? d.theirs)?.blocks ? "этот блок" : null
+  const what = d.kind === "file" ? "этот файл" : (d.base ?? d.mine ?? d.theirs)?.blocks?.[0].tag ? "этот блок" : null
   if (d.by === "mine") return what ? `Вы убрали ${what}, а ${at} он изменился.` : `Вы это убрали, а ${at} оно изменилось.`
   return what ? `Вы меняли ${what}, а ${at} его уже нет.` : `Вы это меняли, а ${at} этого уже нет.`
 }

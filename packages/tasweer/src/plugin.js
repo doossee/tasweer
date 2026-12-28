@@ -649,7 +649,7 @@ export default function tasweer(given = {}, chosen = false) {
       renew(changed)
       /** Other parts of the repository are read from the disk only. */
       const isUnseen = ({ file, side }) => (found.inside(file) === null ? side !== now : unseen.includes(found.inside(file)))
-      choice = disputes.length ? { about, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), isUnseen) } : null
+      choice = disputes.length ? { about, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), isUnseen, project.speaker()) } : null
     }
     /** The choice is made or put off: nothing is tried on any more. Returns the files that the page showed so. */
     const lookAway = () => {

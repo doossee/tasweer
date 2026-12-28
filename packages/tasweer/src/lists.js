@@ -55,6 +55,12 @@ function meantBy(thing, values) {
   return { said, ids }
 }
 
+/** What a thing says, in the strings of the code: words, or the keys of them. Those that are its own come first. */
+export function saidBy(node) {
+  const { said, ids } = meantBy(node, new Map())
+  return { said: said.toSorted((a, b) => a.depth - b.depth).map(({ text }) => text), ids }
+}
+
 /** The thing itself: without what it depends on, `isAdmin && {…}`, and what holds it, `...(isAdmin ? [{…}] : [])`. */
 function whole(thing, values, deep = 0) {
   const node = bare(thing)

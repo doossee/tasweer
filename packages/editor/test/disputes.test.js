@@ -43,6 +43,17 @@ test('what is gone, new or a file as a whole is told by what has happened', () =
   assert.deepEqual([card(picture).title, card(picture).options.map((o) => o[1])], ['Картинка tea.png', [null, null]])
 })
 
+test('an order is told by the names of what stands in it', () => {
+  const row = (...names) => ({ blocks: names.map((name) => (typeof name === 'string' ? { tag: '', text: name } : name)), code: '' })
+  const image = { tag: 'img', text: '' }
+  const columns = about({ kind: 'order', base: row('№', 'Имя', 'Почта', 'Статус', 'Ещё'), mine: row('№', 'Почта', 'Имя', 'Статус', 'Ещё'), theirs: row('№', 'Почта', 'Статус', 'Имя', 'Ещё') })
+  assert.deepEqual([card(columns), saidIn(model, columns, 'base')], [{ title: 'Порядок в списке', story: null, options: [['mine', 'Имя, Статус', 'ваше'], ['theirs', 'Статус, Имя', 'Мария']] }, 'Почта, Статус'])
+  const blocks = about({ kind: 'order', id: H1, base: row('Чай', image), mine: row(image, 'Чай'), theirs: row('Чай', image, 'Кофе') })
+  assert.deepEqual([card(blocks).title, card(blocks).options.map((o) => o[1])], ['Заголовок 1 «Выплаты»: порядок', ['Картинка, Чай', 'Чай, Картинка, Кофе']])
+  // A thing of a list is no block.
+  assert.deepEqual(card(about({ kind: 'gone', by: 'mine', theirs: row('Почта') })), { title: '«Почта»', story: 'Вы это убрали, а у коллег оно изменилось.', options: [['mine', 'Убрать', 'ваше'], ['theirs', 'Оставить', 'Мария']] })
+})
+
 test('a colour is told by its name and can be shown', () => {
   const paint = about({ kind: 'class', id: H1, changes: { base: {}, mine: { '/color': 'text-primary' }, theirs: { '/color': 'text-muted-foreground' } } })
   assert.deepEqual([colorIn(paint, 'mine'), colorIn(paint, 'base')], [{ name: 'primary' }, null])

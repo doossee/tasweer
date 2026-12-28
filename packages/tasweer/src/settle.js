@@ -11,9 +11,9 @@ import { pairs, rowsBetween } from './pairs.js'
 import { parseSource } from './parse.js'
 
 /**
- * `mine`, `theirs` and `base` are units of the three versions, or runs of them for what both have added. Nothing stands for what one of them does not have.
+ * `mine`, `theirs` and `base` are units of the three versions, or runs of them for what both have added or put in order. Nothing stands for what one of them does not have.
  * @typedef {{
- *   key: string, kind: 'text' | 'value' | 'class' | 'tag' | 'code' | 'gone' | 'added' | 'lines' | 'file', side: 'mine' | 'theirs' | 'both' | null,
+ *   key: string, kind: 'text' | 'value' | 'class' | 'tag' | 'code' | 'order' | 'gone' | 'added' | 'lines' | 'file', side: 'mine' | 'theirs' | 'both' | null,
  *   by?: 'mine' | 'theirs', base: object | null, mine: object | null, theirs: object | null, changes?: Record<'base' | 'mine' | 'theirs', Record<string, string | null>>,
  * }} Dispute
  */
@@ -50,6 +50,25 @@ function strayIn(row, other, from) {
 }
 
 /**
+ * The order of a row that both sides have changed. Where two things stand the other way round than before, somebody has moved one past the other, and so they stay.
+ * Null when all of that together makes no row.
+ */
+function inOrder(row, first, second) {
+  const [was, mine, theirs] = [row.units, first, second].map((line) => new Map(line.map((b, i) => [b, i])))
+  const isAfter = (x, y) => {
+    const [a, b] = [mine, theirs].map((at) => at.get(x) > at.get(y))
+    return a === b ? a : was.has(x) && was.has(y) ? was.get(x) < was.get(y) : null
+  }
+  const line = []
+  for (const x of first) {
+    const after = first.map((y) => x !== y && isAfter(x, y))
+    if (after.includes(null)) return null
+    line[after.filter(Boolean).length] = x
+  }
+  return line.length === first.length && !line.includes(undefined) ? line : null
+}
+
+/**
  * One try to join three versions. `keep` are units of the base that stay although one of the sides has dropped them,
  * and `whole` are those that can only be taken as one side has left them.
  */
@@ -69,17 +88,57 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     for (const [row, other] of rows) if (isFlow(row)) for (const b of strayIn(row, other, from)) moved.add(b)
     return moved
   })
+  const disputes = []
+  const asked = new Map()
+  const ask = (kind, { base = null, mine = null, theirs = null, ...more }) => {
+    const said = [theirs ?? base].flat().map((u) => u?.sum).join()
+    const about = `${kind}|${more.by ?? ''}|${Object.keys(more.changes?.mine ?? {})}|${said}`
+    const n = asked.get(about) ?? 0
+    asked.set(about, n + 1)
+    const key = createHash('sha1').update(`${about}|${n}`).digest('base64url').slice(0, 12)
+    const side = pick(key, kind) ?? null
+    disputes.push({ key, kind, side, base, mine, theirs, ...more })
+    return side ?? (kind === 'added' ? 'both' : 'theirs')
+  }
+
   const isIn = (u, holder) => Boolean(u && holder) && [...holdersOf(u)].includes(holder)
   /** The closest block that holds all of these in every version, and `m` and `t` in those of the two sides. */
   const holding = (units, m = null, t = null) => [...holdersOf(units[0])].find((h) => [[M, m], [T, t]].every(([{ to }, x]) => to.has(h) && (!x || isIn(x, to.get(h))) && units.every((b) => isIn(b, h) && (!to.has(b) || isIn(to.get(b), to.get(h)))))) ?? B
   /** Both have rebuilt a block so that no part of the one fits into the other. */
   const tangle = (b) => whole.add(holding([b]))
   for (const b of movedMine) {
-    if (!movedTheirs.has(b)) continue
-    const [one, other] = [ofMine.get(M.to.get(b).row), ofTheirs.get(T.to.get(b).row)]
-    // Both have taken it to the same place: there the order of the others stays.
-    if (one && one === other) movedMine.delete(b)
-    else tangle(b)
+    const home = ofMine.get(M.to.get(b).row)
+    if (movedTheirs.has(b) && (!home || home !== ofTheirs.get(T.to.get(b).row))) tangle(b)
+  }
+
+  /** Units of the others in the order that the person has given to them, by their row. */
+  const orders = new Map()
+  for (const [row, own] of inMine) {
+    const now = inTheirs.get(row)
+    if (!now || !isFlow(row)) continue
+    const [first, second] = [[own, M], [now, T]].map(([line, { from }]) => line.units.map((u) => from.get(u)).filter((b) => b && b.kind !== 'import' && M.to.get(b)?.row === own && T.to.get(b)?.row === now))
+    if (!first.some((b) => movedMine.has(b)) || first.every((b, i) => b === second[i])) {
+      first.forEach((b) => movedMine.delete(b))
+      continue
+    }
+    const both = first.filter((b) => movedMine.has(b) && movedTheirs.has(b))
+    /** Each of them after the one that it stands by. */
+    const seats = (line) => line.flatMap((b, i) => (both.includes(b) ? [line.slice(0, i).findLast((o) => !both.includes(o)), b] : []))
+    let line = inOrder(row, first, second)
+    const isLost = !line || line.every((b, i) => b === second[i]) || seats(first).some((b, i) => b !== seats(second)[i])
+    // The order of lines of code says nothing to a person.
+    if (isLost && ['children', 'items'].includes(row.kind)) line = ask('order', { base: row.units, mine: own.units, theirs: now.units, within: row }) === 'mine' ? first : second
+    first.forEach((b) => movedMine.delete(b))
+    if (line) orders.set(now, line.map((b) => T.to.get(b)))
+  }
+  /** The units of a row the way they go now. What the others have put there stays behind the one it stands after. */
+  const lineOf = (row) => {
+    const order = orders.get(row)
+    if (!order) return row.units
+    const behind = new Map([[null, []]])
+    let last = null
+    for (const t of row.units) order.includes(t) ? behind.set((last = t), [t]) : behind.get(last).push(t)
+    return [null, ...order].flatMap((t) => behind.get(t))
   }
 
   /** Units of the person's own that stand among those of the others, by the row they have come to. */
@@ -100,7 +159,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     return b.rows.some((row) => {
       const now = rows.get(row)
       if (!now || row.kind === 'classes') return row.sum !== now?.sum
-      return notesOf(row.tail) !== notesOf(now.tail) || now.units.some((u) => {
+      return notesOf(row.tail) !== notesOf(now.tail) || (isFlow(row) && strayIn(row, now, from).length > 0) || now.units.some((u) => {
         const c = from.get(u)
         if (housed.has(u)) return false
         return !c || c.row !== row || (other.to.has(c) ? hasNews(c, u) : isTouched(c, u, { from }, other, rows))
@@ -168,19 +227,6 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     whole.add(whole.has(more) ? B : more)
     throw WIDER
   }
-  const disputes = []
-  const asked = new Map()
-  const ask = (kind, { base = null, mine = null, theirs = null, ...more }) => {
-    const said = [theirs ?? base].flat().map((u) => u?.sum).join()
-    const about = `${kind}|${more.by ?? ''}|${Object.keys(more.changes?.mine ?? {})}|${said}`
-    const n = asked.get(about) ?? 0
-    asked.set(about, n + 1)
-    const key = createHash('sha1').update(`${about}|${n}`).digest('base64url').slice(0, 12)
-    const side = pick(key) ?? null
-    disputes.push({ key, kind, side, base, mine, theirs, ...more })
-    return side ?? (kind === 'added' ? 'both' : 'theirs')
-  }
-
   /** The code of a unit with other contents in its rows. */
   const compose = (u, side, rows, open) => {
     const { code } = side
@@ -280,16 +326,19 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     return only(row, items) ?? lay(row, items, row.tail, row.comma, marginOf(row, side))
   }
 
+  /** Rows that have been put together, and not taken with a block as a whole. */
+  const laid = new Set()
   /** Neighbours in an order that means something: blocks, lines of code, items of a list. */
   const flowRow = (row) => {
     const base = ofTheirs.get(row)
+    laid.add(base)
     const own = base && inMine.get(base)
     const came = guests.get(row) ?? []
     const margin = marginOf(row, THEIRS, own && { row: own, side: MINE })
     let line = []
     const seat = (fits) => line.push(...came.filter(fits).map((g) => ({ ...g, by: 'mine', isNew: !g.b && !survives(g.m, { to: M.from }) })))
     seat((g) => !g.after && !g.before)
-    for (const t of row.units) {
+    for (const t of lineOf(row)) {
       seat((g) => g.before === t)
       const b = T.from.get(t) ?? null
       const m = b && M.to.get(b)
@@ -468,7 +517,8 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
 
   // What stands around all of it, such as the break at the end of a dictionary, is that of the others.
   const [, , root] = trees
-  return { text: texts.theirs.slice(0, root.start) + join(...trees) + texts.theirs.slice(root.end), disputes }
+  const text = texts.theirs.slice(0, root.start) + join(...trees) + texts.theirs.slice(root.end)
+  return { text, disputes: disputes.filter((d) => !d.within || laid.has(d.within)) }
 }
 
 /** What a file is made of at its top, for work on its imports. */
@@ -543,7 +593,7 @@ const makersOf = (name, [B], M, T) => [...unitsOf(B)].filter((b) => b.kind === '
 /**
  * @param {string} file its name tells the language
  * @param {{ base: string, mine: string, theirs: string }} texts
- * @param {(key: string) => 'mine' | 'theirs' | 'both' | undefined} pick what the person has said about a dispute
+ * @param {(key: string, kind: string) => 'mine' | 'theirs' | 'both' | undefined} pick what the person has said about a dispute
  * @returns {{ text: string, disputes: Dispute[] }} where nothing has been said yet the text has the side of the others
  */
 export function settle(file, texts, pick = () => undefined) {

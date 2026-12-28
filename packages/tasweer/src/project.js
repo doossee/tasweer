@@ -989,6 +989,14 @@ export class Project {
     return readLocales(this.root, read)
   }
 
+  /** Tells what a string of the code says to a person: words, or a phrase by its key. Null for what is there only for the code. */
+  speaker() {
+    const all = this.phrases()
+    // The editor speaks Russian, and so does the person.
+    const says = sayer(all, all.locales.find((locale) => /^ru\b/i.test(locale)) ?? all.locales[0] ?? null, [])
+    return (text) => says(text)?.words ?? (isSaid(text) ? plainText(text) : null)
+  }
+
   /**
    * Phrases behind an element, in every language. `uses` tells in how many places new words will show, and `forms` holds
    * what is said with other numbers, where that is something else: `like` is one of those numbers.

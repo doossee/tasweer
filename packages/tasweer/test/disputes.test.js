@@ -9,11 +9,13 @@ import { colleague, open } from './site.js'
 
 Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
 
+/** These projects have no packages, and the page would not get its code without this one. */
+const react = { name: 'react', enforce: 'pre', resolveId: (id) => (id.startsWith('react/') ? '\0react' : null), load: (id) => (id === '\0react' ? 'export const jsxDEV = () => {}, Fragment = 0' : null) }
 const png = (n) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n, 0, 255, 254])
 
 /** A project that a colleague works on too, with short ways to what the person does and sees. */
-async function shared(t, files, { script = '', ...options } = {}) {
-  const site = await open(script, { files: { '.gitignore': '.tasweer\nnode_modules\n', ...files }, shared: true, ...options })
+async function shared(t, files, { script = '', plugins = [], ...options } = {}) {
+  const site = await open(script, { files: { '.gitignore': '.tasweer\nnode_modules\n', ...files }, shared: true, plugins: [react, ...plugins], ...options })
   t.after(() => site.close())
   const { inside = '' } = options
   const model = await site.call('model')
@@ -539,4 +541,50 @@ test('новый файл принят, а человек уже пошёл да
   assert.deepEqual([model.choice, model.edits.map((e) => [e.type, e.value, e.stale])], [null, [['text', 'Акции', false]]])
   assert.deepEqual(await site.diff(), { 'src/Promo.tsx': '-      <h4>Скидки</h4>\n+      <h4>Акции</h4>' })
   assert.match(site.read('src/Promo.tsx'), /Скидки[^]*До пятницы/)
+})
+
+test('порядок, который поменяли оба, выбирают целиком', async (t) => {
+  const columns = ["{ key: 'name', header: t('name') }", "{ key: 'mail', header: t('mail') }", "{ key: 'status', header: 'Статус' }", "{ key: 'more', header: 'Ещё' }"]
+  const page = `import { t } from './words'
+
+export function Page() {
+  const columns = [
+    ${columns.join(',\n    ')},
+  ]
+  return (
+    <main>
+      <h1>Люди</h1>
+      <p>Все, кто работает</p>
+      <section><h2>Таблица</h2></section>
+      <footer>Итого</footer>
+    </main>
+  )
+}
+`
+  const site = await shared(t, { 'src/Page.tsx': page, 'src/words.ts': "export const t = (key: string) => key\n", 'locales/ru.json': '{\n  "name": "Имя",\n  "mail": "Почта"\n}\n' })
+  const move = (index, to) => site.edit({ type: 'list', file: 'src/Page.tsx', path: 'Page/columns', index, was: columns[index], act: 'move', to, name: 'Колонка' })
+  await move(0, 1)
+  await site.edit({ type: 'move', id: site.by('footer'), place: { before: site.by('h1') }, name: 'Подвал' })
+  // Both have moved the first column and the last block, and to other places.
+  site.maria.push({ 'src/Page.tsx': [[columns.join(',\n    '), [1, 2, 3, 0].map((i) => columns[i]).join(',\n    ')], ['      <footer>Итого</footer>\n', ''], ['      <p>', '      <footer>Итого</footer>\n      <p>']] })
+  let model = await site.update()
+  const orders = () => model.choice.disputes.map((d) => [d.kind, d.id, d.mine.blocks.map((b) => b.text || b.tag), d.theirs.blocks.map((b) => b.text || b.tag)])
+  assert.deepEqual(orders(), [
+    ['order', null, ['Почта', 'Имя', 'Статус', 'Ещё'], ['Почта', 'Статус', 'Ещё', 'Имя']],
+    ['order', site.by('main'), ['Итого', 'Люди', 'Все, кто работает', 'Таблица'], ['Люди', 'Итого', 'Все, кто работает', 'Таблица']],
+  ])
+  const shown = async () => {
+    const code = await site.page('src/Page.tsx')
+    return [code.match(/(?<=key: ["'])\w+/g).join(' '), ['Люди', 'Все', 'Таблица', 'Итого'].toSorted((a, b) => code.indexOf(a) - code.indexOf(b)).join(' ')]
+  }
+  assert.deepEqual(await shown(), ['mail name status more', 'Итого Люди Все Таблица'])
+  const [first, second] = model.choice.disputes.map((d) => d.key)
+  await site.choose({ [first]: 'theirs' })
+  assert.deepEqual(await shown(), ['mail status more name', 'Итого Люди Все Таблица'])
+  await site.choose({ [first]: 'mine', [second]: 'theirs' })
+  assert.deepEqual(await shown(), ['mail name status more', 'Люди Итого Все Таблица'])
+  model = await site.decide()
+  // What stays of the person's is the same edit as before.
+  assert.deepEqual([model.choice, model.edits.map((e) => [e.type, e.act, e.stale])], [null, [['list', 'move', false]]])
+  assert.deepEqual(await shown(), ['mail name status more', 'Люди Итого Все Таблица'])
 })

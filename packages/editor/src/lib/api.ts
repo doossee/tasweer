@@ -262,13 +262,13 @@ export type Git = {
 }
 
 export type Side = 'mine' | 'theirs' | 'both'
-/** One version of a thing: `said` when it is words or a plain value, `blocks` that it is made of, and its code. */
+/** One version of a thing: `said` when it is words or a plain value, `blocks` that it is made of, and its code. What stands in a list of the code has no tag. */
 export type Version = { said?: string | number | boolean; blocks?: { tag: string; text: string }[]; code: string }
 /** A thing that two sides have changed, each in its own way. A version is null where there is nothing. */
 export type Dispute = {
   /** The same for as long as the two versions differ. */
   key: string
-  kind: 'text' | 'value' | 'class' | 'tag' | 'code' | 'gone' | 'added' | 'lines' | 'file'
+  kind: 'text' | 'value' | 'class' | 'tag' | 'code' | 'order' | 'gone' | 'added' | 'lines' | 'file'
   /** From the top of the repository. */
   file: string
   line: number | null

@@ -297,3 +297,22 @@ test('в случайных правках ничего не пропадает 
   }
   assert.ok(asked > 50)
 })
+
+test('порядок собирается из перестановок обеих сторон, а спорный спрашивают', () => {
+  const list = (names) => `export const Page = () => (\n  <ul>\n${[...names].map((name) => `    <li>${name}</li>\n`).join('')}  </ul>\n)\n`
+  const read = (text) => [...text.matchAll(/<li>(.*)<\/li>/g)].map((m) => m[1]).join('')
+  const order = (mine, theirs, pick) => (({ text, told }) => [read(text), told.length])(joined(list('ABCDEF'), list(mine), list(theirs), pick))
+  // One took the first to the end, and the other the last two to the beginning.
+  assert.deepEqual(order('BCDEFA', 'EFABCD'), ['EFBCDA', 0])
+  assert.deepEqual(order('BACDEF', 'ABCDFE'), ['BACDFE', 0])
+  // New things stay by their neighbours, wherever those go.
+  assert.deepEqual(order('BCDEFA', 'ABCXDFE'), ['BCXDFEA', 0])
+  assert.deepEqual(order('FAYBCDE', 'BACDEF'), ['FBAYCDE', 0])
+  // The same one went to different places.
+  for (const [side, now] of [['mine', 'BCADEF'], ['theirs', 'BCDEFA'], [undefined, 'BCDEFA']]) assert.deepEqual(order('BCADEF', 'BCDEFA', always(side)), [now, 1])
+  // Two wishes that do not add up: C before B before E, and E before C.
+  for (const [side, now] of [['mine', 'ABECDF'], ['theirs', 'ACBEDF']]) assert.deepEqual(order('ABECDF', 'ACBEDF', always(side)), [now, 1])
+  // What has only been put in another order is not lost with the block that the others have removed.
+  const gone = joined(list('ABC'), list('CAB'), 'export const Page = () => null\n')
+  assert.deepEqual(gone.told.length, 1)
+})

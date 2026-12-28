@@ -133,13 +133,15 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
     }
   }
 
+  const orders = whole.disputes.filter((d) => d.kind === 'order')
+  const order = orders.length === 1 ? orders[0] : null
   let old = ground
   let now = first
   for (const edit of live) {
     const made = kit.play(old, edit)
     const step = { base: kit.text(was, old), mine: kit.text(was, made), theirs: kit.text(is, now) }
-    // What is asked here and not about all of the edits together does not matter in the end.
-    const { text, disputes } = settle(file, step, (key) => (sides.has(key) ? (sides.get(key) ?? undefined) : 'theirs'))
+    // What is asked here and not about all of the edits together does not matter in the end. An order is made in several steps.
+    const { text, disputes } = settle(file, step, (key, kind) => (sides.has(key) ? (sides.get(key) ?? undefined) : kind === 'order' && order ? (order.side ?? undefined) : 'theirs'))
     const before = old
     old = made
     if (disputes.some((d) => !d.side)) continue
