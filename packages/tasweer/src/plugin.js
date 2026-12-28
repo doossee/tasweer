@@ -1057,6 +1057,8 @@ export default function tasweer(given = {}, chosen = false) {
       paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
       /** A picture for the site. It waits until an edit puts it somewhere. */
       'picture-keep': ({ data }) => project.assets.keep(data),
+      /** Those that the project has, to choose one of them. */
+      'picture-list': ({ src }) => ({ pictures: new Images(project).choice(src) }),
       /** Whether another picture can take the place of this one, and where the code names it. */
       image: (asked) => project.findImage(asked),
       'picture-weigh': ({ src }) => new Images(project).weigh(src),
@@ -1511,6 +1513,14 @@ export default function tasweer(given = {}, chosen = false) {
           if (!project.assets.has(kept)) return send(404, 'text/plain', 'Not found')
           res.writeHead(200, { 'content-type': typeOf(kept), 'cache-control': 'max-age=31536000, immutable', ...ALONE })
           return res.end(project.assets.read(kept))
+        }
+        // One that the project has, by its place there: on the site it may have no address, or one that Vite cannot read.
+        const own = name.match(/^own\/(.+)$/)?.[1]
+        if (own) {
+          const file = new Images(project).isHere(path.posix.join('/', decodeURIComponent(own)).slice(1))
+          if (!file) return send(404, 'text/plain', 'Not found')
+          res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'max-age=31536000, immutable', ...ALONE })
+          return res.end(project.bytes(file))
         }
         if (name === 'stage') {
           const own = project.disk('index.html')

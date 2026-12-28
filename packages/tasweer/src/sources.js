@@ -45,42 +45,43 @@ const isSum = (node) => node.type === 'BinaryExpression' && node.operator === '+
 /**
  * The places of an expression that may say which picture it shows, in the order of the code: strings, templates, sums of
  * them, and names: `photo` and `photos.hero`. `near` is set for `new URL('./a.png', import.meta.url)`, which looks from the
- * file and not from the page.
- * @returns {{ node: object, near: boolean }[]}
+ * file and not from the page, and `given` for what a function gets: `asset('/a.png')`.
+ * @returns {{ node: object, near: boolean, given: boolean }[]}
  */
-export function placesOf(node, out = [], near = false) {
-  const each = (list) => {
-    for (const one of list) placesOf(one, out)
+export function placesOf(node, out = [], near = false, given = false) {
+  const each = (list, isGiven = given) => {
+    for (const one of list) placesOf(one, out, false, isGiven)
     return out
   }
+  const add = () => out.push({ node, near, given })
   switch (node?.type) {
     case 'JSXExpressionContainer': case 'ParenthesizedExpression': case 'TSAsExpression': case 'TSSatisfiesExpression': case 'TSNonNullExpression': case 'ChainExpression':
-      return placesOf(node.expression, out)
+      return placesOf(node.expression, out, false, given)
     case 'ConditionalExpression':
       return each([node.consequent, node.alternate])
     case 'LogicalExpression':
       return each([node.left, node.right])
     case 'StringLiteral': case 'Identifier':
-      out.push({ node, near })
+      add()
       return out
     case 'TemplateLiteral':
-      out.push({ node, near })
+      add()
       return each(node.expressions)
     case 'BinaryExpression':
-      if (isSum(node)) out.push({ node, near })
+      if (isSum(node)) add()
       return isSum(node) ? each([node.left, node.right]) : out
     case 'MemberExpression': case 'OptionalMemberExpression':
       if (isUrl(node.object)) return placesOf(node.object, out)
-      out.push({ node, near })
+      add()
       return out
     case 'NewExpression':
       return isUrl(node) ? placesOf(node.arguments[0], out, node.arguments.length > 1) : out
     case 'CallExpression': case 'OptionalCallExpression':
-      return isUrl(node.callee.object) ? placesOf(node.callee.object, out) : each(node.arguments)
+      return isUrl(node.callee.object) ? placesOf(node.callee.object, out) : each(node.arguments, true)
     case 'ArrayExpression':
-      return each(node.elements)
+      return each(node.elements, false)
     case 'ObjectExpression':
-      return each(node.properties.map((p) => p.value))
+      return each(node.properties.map((p) => p.value), false)
   }
   return out
 }
@@ -102,7 +103,7 @@ export function partOf(node, { property, computed }) {
 /**
  * The same all over a file. `lists` are the arrays that a place stands in, from the outer one, `name` is the property or
  * the constant it belongs to, `about` what an object says of itself, `tag` is set inside of a tag, and `short` for `{ photo }`.
- * @returns {Generator<{ node: object, near: boolean, name: string | null, about: string | null, tag: boolean, short: boolean, lists: { at: number, size: number }[] }>}
+ * @returns {Generator<{ node: object, near: boolean, given: boolean, name: string | null, about: string | null, tag: boolean, short: boolean, lists: { at: number, size: number }[] }>}
  */
 export function* placesIn(ast) {
   function* visit(node, on) {
@@ -114,7 +115,7 @@ export function* placesIn(ast) {
       return
     }
     if (isUrl(node) && node.arguments.length > 1) return yield* visit(node.arguments[0], { ...on, near: true })
-    let next = { ...on, near: false, short: false }
+    let next = { ...on, near: false, short: false, given: /Call/.test(node.type) || (on.given && !/^(Object|Array|JSX)|Function/.test(node.type)) }
     if (node.type === 'ObjectExpression') next.about = aboutOf(node) ?? on.about
     if (node.type === 'ObjectProperty') next = { ...next, name: nameOf(node.key) ?? on.name, short: node.shorthand }
     if (node.type === 'VariableDeclarator') next.name = nameOf(node.id) ?? on.name
@@ -123,5 +124,5 @@ export function* placesIn(ast) {
     // The names that a line makes are not places where something stands.
     for (const child of parts(node)) if (!(node.type === 'VariableDeclarator' && child === node.id) && !(/Function|Method/.test(node.type) && node.params?.includes(child))) yield* visit(child, next)
   }
-  yield* visit(ast.program, { near: false, name: null, about: null, tag: false, short: false, lists: [] })
+  yield* visit(ast.program, { near: false, given: false, name: null, about: null, tag: false, short: false, lists: [] })
 }
