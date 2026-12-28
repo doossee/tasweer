@@ -75,3 +75,54 @@ test('внутри своего компонента блок ходит сво�
   assert.match(move('mark', { after: id('title') }), /<p id="title">\{title\}<\/p>\n {6}<i id="mark">/)
   assert.match(move('title', { before: id('mark') }), /<p id="title">\{title\}<\/p>\n {12}<i id="mark">/)
 })
+
+const scopes = parseModule('src/Scopes.tsx', `import { format } from './format'
+
+export function Page({ user, docs, state }) {
+  const cells = [{ show: () => <td><u id="cellar">0</u></td> }]
+  const head = docs.map((d) => <th><u id="early">{d}</u></th>)
+  if (state === 'wait') {
+    const label = 'Wait'
+    return <aside><b id="label">{label}</b></aside>
+  }
+  if (state === 'none' || !user) return <aside><p id="out">Enter</p></aside>
+  const total = docs.length
+  return (
+    <main>
+      <b id="name">{user.name}</b>
+      <b id="total">{total}</b>
+      <b id="date">{format(1)}</b>
+      <ul>{docs.map((document) => <li><i id="doc">{document.title}</i></li>)}</ul>
+      {user && !!state && <section><b id="state">{state.name}</b></section>}
+      {user && state && <section><p id="kept">1</p></section>}
+      <p id="end">2</p>
+    </main>
+  )
+}
+
+export function Card({ format }) {
+  return <main><p id="card">{format}</p></main>
+}
+`)
+const idIn = (name) => [...scopes.elements.values()].find((el) => el.props.id === name).id
+const carry = (what, place) => apply(scopes, { type: 'move', id: idIn(what), place })
+
+test('имя живёт там, где его завели, и не путается с именем браузера', () => {
+  assert.throws(() => carry('label', { after: idIn('end') }), /нет: label/)
+  assert.throws(() => carry('doc', { after: idIn('end') }), /нет: document/)
+  assert.throws(() => carry('date', { after: idIn('card') }), /format, а в этом месте так называется другое/)
+})
+
+test('блок не встаёт раньше, чем появляются его данные', () => {
+  assert.throws(() => carry('total', { after: idIn('out') }), /нет: total/)
+  assert.throws(() => carry('total', { after: idIn('early') }), /нет: total/)
+  // By the time a cell is drawn, everything below it is there.
+  assert.match(carry('total', { after: idIn('cellar') }), /<u id="cellar">0<\/u><b id="total">/)
+})
+
+test('ранний выход из компонента для блока такое же условие', () => {
+  assert.throws(() => carry('name', { after: idIn('out') }), /когда есть user/)
+  assert.throws(() => carry('state', { after: idIn('end') }), /когда есть state/)
+  assert.match(carry('name', { after: idIn('end') }), /<p id="end">2<\/p>\n {6}<b id="name">/)
+  assert.match(carry('state', { after: idIn('kept') }), /<p id="kept">1<\/p><b id="state">/)
+})

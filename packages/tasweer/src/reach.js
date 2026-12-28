@@ -1,100 +1,139 @@
-// What a block takes from the function around it, and whether another place has the same.
-import { indentAt } from './layout.js'
-import { freeNames, namesOf, topNames } from './names.js'
-import { children } from './parse.js'
+// What a block takes from the code around it, and whether another place has the same.
 import { EditError } from './errors.js'
+import { indentAt } from './layout.js'
+import { freeNames, madeBy, namesOf, topNames } from './names.js'
+import { children } from './parse.js'
 
-/** The functions around a node, the nearest first. */
-function around(ast, node) {
-  const found = []
-  const visit = (n) => {
-    if (/Function/.test(n.type)) found.unshift(n)
-    for (const child of children(n)) if (child.start <= node.start && child.end >= node.end && child !== node) return visit(child)
+/** What a node stands in, from the whole file down to itself. */
+function wayTo(ast, node) {
+  const way = [ast.program]
+  while (way.at(-1) !== node) {
+    const next = [...children(way.at(-1))].find((child) => child.start <= node.start && child.end >= node.end)
+    if (!next) break
+    way.push(next)
   }
-  visit(ast.program)
-  return found
+  return way
+}
+const elementAt = (mod, place) => mod.elements.get(place.into ?? place.before ?? place.after)
+const wayToPlace = (mod, place) => {
+  const element = elementAt(mod, place)
+  return element ? wayTo(mod.ast, place.into ? element.node : (element.unitNode ?? element.node)) : []
 }
 
-const statements = (fn) => (Array.isArray(fn.body.body) ? fn.body.body : [])
-function bound(fn) {
-  const names = new Set()
-  for (const p of fn.params) namesOf(p, names)
-  for (const s of statements(fn)) {
-    for (const d of s.declarations ?? []) namesOf(d.id, names)
-    if (s.id) names.add(s.id.name)
-  }
-  return names
+/** The function, block or loop that a name belongs to at the end of the way. Null when the whole file knows it, or the whole browser. */
+const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name)) ?? null
+
+/** Whether the code there runs only after the line that makes the name. */
+function isReady(way, home, name) {
+  const line = home.type === 'BlockStatement' && home.body.find((l) => /^(Variable|Class)Declaration$/.test(l.type) && madeBy({ type: 'BlockStatement', body: [l] }).has(name))
+  if (!line || line.end <= way.at(-1).start) return true
+  const inner = way.slice(way.indexOf(home) + 1)
+  const first = inner.findIndex((n) => /Function|Method|^Return/.test(n.type))
+  // A function that is only made here is called later. One that is given to a call, as in `rows.map(() => …)`, may run at once.
+  return /Function|Method/.test(inner[first]?.type) && !/CallExpression$/.test(inner[first - 1]?.type)
 }
-/** The function that a name belongs to at this point of the code. Null when it is known to the whole file. */
-const homeOf = (mod, name, node) => around(mod.ast, node).find((fn) => bound(fn).has(name)) ?? null
 
 const LITERAL = /^(String|Numeric|Boolean|Null)Literal$/
 const plain = (node) => LITERAL.test(node.type) || (node.type === 'ArrayExpression' && node.elements.every((n) => n && plain(n))) || (node.type === 'ObjectExpression' && node.properties.every((p) => p.type === 'ObjectProperty' && !p.computed && plain(p.value)))
 
 /**
  * A name that a hook gives: `const { t } = useTranslation()`. Wherever else the same is written, it is the same thing.
- * @returns {{ name: string, key: string, call: string, uses: string[], simple: boolean } | null}
+ * @returns {{ name: string, line: string, uses: string[], simple: boolean } | null}
  */
-function hooked(mod, name, fn) {
-  if (!fn) return null
-  for (const s of statements(fn)) {
-    for (const { id, init } of s.declarations ?? []) {
-      if (!namesOf(id).has(name)) continue
-      const hook = init?.type === 'CallExpression' && init.callee.name
-      const key = id.type === 'Identifier' ? '' : id.type === 'ObjectPattern' ? id.properties.find((p) => p.value?.name === name)?.key?.name : null
-      if (!hook || !/^use[A-Z]/.test(hook) || typeof key !== 'string') return null
-      return { name, key, call: mod.code.slice(init.start, init.end).replace(/\s+/g, ' '), uses: freeNames(init), simple: init.arguments.every(plain) }
-    }
+function hooked(mod, name, home) {
+  for (const { id, init } of home?.type === 'BlockStatement' ? home.body.flatMap((line) => line.declarations ?? []) : []) {
+    if (!namesOf(id).has(name)) continue
+    const key = id.type === 'Identifier' ? '' : id.type === 'ObjectPattern' ? id.properties.find((p) => p.value?.name === name)?.key?.name : null
+    if (init?.type !== 'CallExpression' || !/^use[A-Z]/.test(init.callee.name) || typeof key !== 'string') return null
+    const call = mod.code.slice(init.start, init.end).replace(/\s+/g, ' ')
+    return { name, line: `const ${key ? `{ ${key === name ? name : `${key}: ${name}`} }` : name} = ${call}`, uses: freeNames(init), simple: init.arguments.every(plain) }
   }
   return null
 }
 
-/** A name of the file's own top, told apart from the same name in another file. */
+/** A name that a whole file knows, told apart from the same name in another file. */
 const originOf = (mod, name) => {
   const i = mod.imports.find((x) => x.local === name)
-  return i ? `${i.source.startsWith('.') ? new URL(i.source, `file:///${mod.file}`).pathname : i.source}#${i.imported}` : `${mod.file}#${name}`
+  if (!i) return topNames(mod.ast).has(name) ? `${mod.file}#${name}` : name
+  return `${i.source.startsWith('.') ? new URL(i.source, `file:///${mod.file}`).pathname : i.source}#${i.imported}`
+}
+
+const leaves = (line) => /^(Return|Throw|Break|Continue)Statement$/.test((line.type === 'BlockStatement' ? line.body.at(-1) : line)?.type)
+/** Conditions that hold at the end of the way: of `{user && …}`, and of all that comes after `if (!user) return`. */
+function guardsOf(mod, way) {
+  const found = new Map()
+  const add = (test, holds) => {
+    if (test.type === 'UnaryExpression' && test.operator === '!') add(test.argument, !holds)
+    else if (test.type === 'LogicalExpression' && test.operator === (holds ? '&&' : '||')) for (const part of [test.left, test.right]) add(part, holds)
+    else found.set(`${holds} ${mod.code.slice(test.start, test.end).replace(/\s+/g, ' ')}`, test)
+  }
+  way.forEach((n, i) => {
+    const next = way[i + 1]
+    if (/^(ConditionalExpression|IfStatement)$/.test(n.type) && next && next !== n.test) add(n.test, next === n.consequent)
+    if (n.type === 'LogicalExpression' && n.operator !== '??' && next === n.right) add(n.left, n.operator === '&&')
+    if (n.type === 'BlockStatement') for (const line of n.body.slice(0, Math.max(n.body.indexOf(next), 0))) if (line.type === 'IfStatement' && leaves(line.consequent)) add(line.test, false)
+  })
+  return found
 }
 
 /**
  * @param {object} from the module the block is in, or was in when it was copied
  * @param {object} node the block
  * @param {object} to the module of the other place
- * @param {object} goal an element there
- * @param {boolean} into the place is in that element, not next to it
- * @returns {{ name: string, line: string, uses: string[] }[]} hooks that the other component needs for it
+ * @param {{ into?: string, before?: string, after?: string }} place
+ * @returns {{ names: string[], hooks: { name: string, line: string, uses: string[] }[] }} what the block uses of its file, and the hooks that it needs in another component
  */
-export function reach(from, node, to, goal, into) {
+export function reach(from, node, to, place) {
   const top = topNames(from.ast)
-  const at = into ? goal.node : (goal.unitNode ?? goal.node)
+  const here = wayTo(from.ast, node)
+  const there = wayToPlace(to, place)
   // The same file a little earlier: the other place is known there under the same id.
-  const twin = from.file === to.file ? from.elements.get(goal.id) : null
-  const before = twin && (into ? twin.node : (twin.unitNode ?? twin.node))
+  const before = from.file === to.file ? wayToPlace(from, place) : []
+  const fn = to.components.get(elementAt(to, place)?.owner)?.fn
+  const names = []
   const hooks = []
   const missing = []
   for (const name of freeNames(node)) {
-    const home = homeOf(from, name, node)
-    // No function has made it: the whole file knows it, or the whole browser.
-    if (!home || (before && homeOf(from, name, before) === home)) continue
+    const home = homeOf(here, name)
+    const theirs = homeOf(there, name)
+    if (!home) {
+      // An import finds a name of its own in another file.
+      const hidden = top.has(name) ? theirs && from.file === to.file : theirs || topNames(to.ast).has(name)
+      if (hidden) throw new EditError(`Блок использует ${name}, а в этом месте так называется другое.`)
+      if (top.has(name)) names.push(name)
+      continue
+    }
+    if (homeOf(before, name) === home) {
+      if (!isReady(before, home, name)) missing.push(name)
+      continue
+    }
     const own = hooked(from, name, home)
-    const theirs = homeOf(to, name, at)
-    const there = hooked(to, name, theirs)
-    const same = own?.uses.every((use) => top.has(use) && !homeOf(from, use, node))
-    if (same && there && there.key === own.key && there.call === own.call && own.uses.every((use) => originOf(from, use) === originOf(to, use))) continue
-    const body = to.components.get(goal.owner)?.fn.body
-    if (same && own.simple && !theirs && !topNames(to.ast).has(name) && body?.type === 'BlockStatement')
-      hooks.push({ name, line: `const ${own.key ? `{ ${own.key === name ? name : `${own.key}: ${name}`} }` : name} = ${own.call}`, uses: own.uses })
+    const same = own?.uses.every((use) => !homeOf(here, use))
+    const known = same && theirs && hooked(to, name, theirs)?.line === own.line && isReady(there, theirs, name) && own.uses.every((use) => originOf(from, use) === originOf(to, use))
+    const fits = same && own.simple && !theirs && fn?.body.type === 'BlockStatement' && !freeNames(fn).includes(name)
+    if (known || fits) hooks.push({ name, line: own.line, uses: own.uses })
     else missing.push(name)
   }
   if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${missing.join(', ')}.`)
-  return hooks
+
+  const code = from.code.slice(node.start, node.end)
+  const held = guardsOf(to, there)
+  for (const [guard, test] of guardsOf(from, here)) {
+    // Outside of the condition there may be no user to read from.
+    const name = !held.has(guard) && freeNames(test).find((x) => new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}!?\\s*[.[]`).test(code))
+    if (name) throw new EditError(`Блок показывается, только когда есть ${name}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
+  }
+  return { names, hooks }
 }
 
-/** Gives a component the hooks that a block has come with, before all that it does itself. */
-export function addHooks(s, mod, owner, hooks) {
-  const body = mod.components.get(owner)?.fn.body
-  if (!hooks?.length || body?.type !== 'BlockStatement') return
+/** Gives a component the hooks that a block has come with and that it does not have yet, before all that it does itself. */
+export function addHooks(s, mod, place, hooks = []) {
+  const there = wayToPlace(mod, place)
+  const lines = hooks.filter(({ name, line }) => hooked(mod, name, homeOf(there, name))?.line !== line).map(({ line }) => line)
+  const body = mod.components.get(elementAt(mod, place)?.owner)?.fn.body
+  if (!lines.length || body?.type !== 'BlockStatement') return
   const [first] = body.body
   const indent = first ? indentAt(mod.code, first.start) : `${indentAt(mod.code, body.start)}  `
   const end = /;\s*$/m.test(mod.code) ? ';' : ''
-  s.appendLeft(body.start + 1, hooks.map(({ line }) => `\n${indent}${line}${end}`).join(''))
+  s.appendLeft(body.start + 1, lines.map((line) => `\n${indent}${line}${end}`).join(''))
 }

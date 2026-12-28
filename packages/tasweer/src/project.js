@@ -12,11 +12,10 @@ import { entryOf, findGate } from './gate.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findPhrases, languageOf, readLocales } from './locales.js'
-import { freeNames, topNames } from './names.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { reach } from './reach.js'
-import { checkGuards, EditError, spotOf, unmarked } from './render.js'
+import { EditError, unmarked } from './render.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
@@ -487,12 +486,8 @@ export class Project {
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
-    const hooks = reach(live, node, there, goal, Boolean(place.into))
-    const twin = target === live.file ? live.elements.get(goal.id) : null
-    checkGuards(live, node, twin && spotOf(twin, place))
+    const { names, hooks } = reach(live, node, there, place)
     const needs = []
-    const top = topNames(live.ast)
-    const names = freeNames(node).filter((name) => top.has(name) || name === 'React')
     for (const name of new Set([...names, ...hooks.flatMap((h) => h.uses)])) {
       const i = live.imports.find((x) => x.local === name)
       const key = /^[A-Z]/.test(name) ? await this.componentKey(name, live, mods) : null

@@ -4,8 +4,7 @@ import { changeClasses, layoutClasses, tokens } from './classes.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
-import { freeNames } from './names.js'
-import { children, MARK, tagName, VOID, ways } from './parse.js'
+import { MARK, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
 
 export { EditError }
@@ -56,9 +55,6 @@ function rename(s, element, name) {
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
 
-/** The part of the code that holds a place: a box, or what the place is next to stands in. */
-export const spotOf = (goal, place) => (place.into ? goal.node : (goal.listNode ?? goal.slot?.attr))
-
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod.elements, id)
@@ -78,22 +74,6 @@ function run(mod, first, last) {
   if (!list || list !== last.listNode || first.unitNode.start > last.unitNode.start) throw new EditError('Вместе это можно сделать только с соседними блоками.')
   const [from, to] = [first, last].map(({ unitNode }) => list.children.indexOf(unitNode))
   return { type: 'JSXFragment', start: first.unitNode.start, end: last.unitNode.end, loc: { start: first.unitNode.loc.start, end: last.unitNode.loc.end }, children: list.children.slice(from, to + 1) }
-}
-
-/** `{user && <Card>{user.name}</Card>}`: outside of that condition there may be no user to read from. */
-export function checkGuards(mod, node, target) {
-  const inside = (outer, inner) => outer.start <= inner.start && inner.end <= outer.end
-  const code = mod.code.slice(node.start, node.end)
-  const visit = (n) => {
-    const branches = n.type === 'ConditionalExpression' ? [n.consequent, n.alternate] : n.type === 'LogicalExpression' && n.operator === '&&' ? [n.right] : []
-    const branch = branches.find((b) => inside(b, node))
-    if (branch && !(target && inside(branch, target))) {
-      const name = freeNames(n.test ?? n.left).find((x) => new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}\\s*[.[]`).test(code))
-      if (name) throw new EditError(`Блок показывается, только когда есть ${name}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
-    }
-    for (const child of children(n)) if (inside(child, node)) visit(child)
-  }
-  visit(mod.ast.program)
 }
 
 const putBeside = (s, mod, element, side, text) =>
@@ -165,8 +145,7 @@ const change = {
       if (target === whole && !edit.place.into) return
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
-    addHooks(s, mod, goal.owner, reach(mod, whole, mod, goal, Boolean(edit.place.into)))
-    checkGuards(mod, whole, spotOf(goal, edit.place))
+    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place).hooks)
     const text = cut(mod, whole, startOf(mod, listNode, whole))
     takeOut(s, mod, element)
     put(s, mod, edit.place, text)
@@ -195,10 +174,7 @@ const change = {
     for (const [name, local] of addImports(s, mod, edit.needs)) {
       if (local !== name) text = text.replace(new RegExp(`(</?)${name}\\b`, 'g'), `$1${local}`)
     }
-    // Another edit may have brought the same hook in the meantime.
-    const owner = mod.elements.get(edit.place.into ?? edit.place.before ?? edit.place.after)?.owner
-    const body = mod.components.get(owner)?.fn.body
-    addHooks(s, mod, owner, edit.hooks?.filter(({ line }) => !mod.code.slice(body?.start, body?.end).includes(line)))
+    addHooks(s, mod, edit.place, edit.hooks)
     put(s, mod, edit.place, text)
   },
   replace(s, mod, edit) {

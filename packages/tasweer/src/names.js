@@ -1,12 +1,6 @@
 // Which names a piece of markup needs from the code around it.
 import { children } from './parse.js'
 
-const BROWSER = new Set([
-  'undefined', 'NaN', 'Infinity', 'globalThis', 'window', 'document', 'location', 'navigator', 'history', 'localStorage', 'sessionStorage',
-  'console', 'fetch', 'alert', 'confirm', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'crypto', 'performance', 'process', 'React', 'JSX',
-  ...Object.getOwnPropertyNames(globalThis),
-])
-
 function bind(pattern, into) {
   if (!pattern) return
   if (pattern.type === 'Identifier') into.add(pattern.name)
@@ -22,51 +16,66 @@ export function namesOf(pattern, into = new Set()) {
   return into
 }
 
-/** Names used in `node` and not made in it. */
-export function freeNames(node) {
-  const free = new Set()
-  const visit = (n, bound) => {
-    if (/^TS/.test(n.type) && !/Expression$/.test(n.type)) {
-      if (n.type === 'TSTypeReference' && n.typeName.name && !bound.has(n.typeName.name)) free.add(n.typeName.name)
-      return
-    }
-    if (n.type === 'Identifier') return void (bound.has(n.name) || free.add(n.name))
-    if (n.type === 'JSXOpeningElement' || n.type === 'JSXClosingElement') {
-      let name = n.name
-      const member = name.type === 'JSXMemberExpression'
-      while (name.type === 'JSXMemberExpression') name = name.object
-      if (name.type === 'JSXIdentifier' && (member || /^[A-Z]/.test(name.name)) && !bound.has(name.name)) free.add(name.name)
-      for (const a of n.attributes ?? []) visit(a, bound)
-      return
-    }
-    if (n.type === 'JSXAttribute') return void (n.value && visit(n.value, bound))
-    if (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') {
-      visit(n.object, bound)
-      if (n.computed) visit(n.property, bound)
-      return
-    }
-    if (n.type === 'ObjectProperty') {
-      if (n.computed) visit(n.key, bound)
-      return visit(n.value, bound)
-    }
-    let inner = bound
-    if (/Function|BlockStatement/.test(n.type)) {
-      inner = new Set(bound)
-      for (const p of n.params ?? []) bind(p, inner)
-      if (n.id) inner.add(n.id.name)
-      for (const s of n.body?.body ?? (Array.isArray(n.body) ? n.body : [])) {
-        for (const d of s.declarations ?? []) bind(d.id, inner)
-        if (s.id) inner.add(s.id.name)
-      }
-      for (const p of n.params ?? []) if (p.type === 'AssignmentPattern') visit(p.right, inner)
-      return void (Array.isArray(n.body) ? n.body.forEach((s) => visit(s, inner)) : visit(n.body, inner))
-    }
-    if (n.type === 'VariableDeclarator') return void (n.init && visit(n.init, bound))
-    for (const child of children(n)) visit(child, inner)
+/** Names that a function, a block or a loop makes for what is inside it. */
+export function madeBy(node) {
+  const names = new Set()
+  for (const p of [...(node.params ?? []), node.param]) bind(p, names)
+  for (const { name } of [node.typeParameters?.params ?? [], node.typeParameter ?? []].flat()) if (typeof name === 'string') names.add(name)
+  if (/^(Function|Class)Expression$/.test(node.type) && node.id) names.add(node.id.name)
+  const lines =
+    node.type === 'BlockStatement' ? node.body
+    : node.type === 'SwitchStatement' ? node.cases.flatMap((c) => c.consequent)
+    : /^For.*Statement$/.test(node.type) ? [node.init ?? node.left]
+    : []
+  for (const line of lines) {
+    for (const d of line?.declarations ?? []) bind(d.id, names)
+    if (line?.id?.name) names.add(line.id.name)
   }
-  visit(node, new Set())
-  return [...free].filter((name) => !BROWSER.has(name) || name === 'React')
+  return names
 }
+
+/** Names that stand for nothing by themselves: `price` in `x.price`, `{ price: 1 }` or `<Row price="1">`. */
+const LABELS = {
+  MemberExpression: 'property', OptionalMemberExpression: 'property', JSXMemberExpression: 'property', JSXAttribute: 'name',
+  ObjectProperty: 'key', ObjectMethod: 'key', ClassProperty: 'key', ClassMethod: 'key', TSPropertySignature: 'key', TSMethodSignature: 'key',
+  LabeledStatement: 'label', BreakStatement: 'label', ContinueStatement: 'label',
+}
+/** What is inside a node, without such a name of its own. */
+export function* parts(node) {
+  const label = !node.computed && node[LABELS[node.type]]
+  for (const child of children(node)) if (child !== label) yield child
+}
+
+const rootOf = (name) => (name.object || name.left ? rootOf(name.object ?? name.left) : name)
+/**
+ * Every place in `node` where something made outside of it is used.
+ * @returns {{ name: string, start: number, end: number, type: boolean, short: boolean }[]} `type` is set where only a type is meant, and `short` for `{ name }`
+ */
+export function references(node) {
+  const found = []
+  const visit = (n, bound, type) => {
+    const add = ({ name, start, end }, more) => bound.has(name) || found.push({ name, start, end, type: false, short: false, ...more })
+    if (n.type === 'MetaProperty') return
+    if (n.type === 'Identifier') {
+      if (!type) add(n)
+      return void (n.typeAnnotation && visit(n.typeAnnotation, bound, true))
+    }
+    if (n.type === 'TSTypeReference' || n.type === 'TSTypeQuery') add(rootOf(n.typeName ?? n.exprName), { type: true })
+    if (n.type === 'JSXOpeningElement' || n.type === 'JSXClosingElement') {
+      const name = rootOf(n.name)
+      if (name !== n.name || /^[A-Z]/.test(name.name)) add(name)
+    }
+    if (n.type === 'ObjectProperty' && n.shorthand && n.value.type === 'Identifier') return add(n.value, { short: true })
+    const own = madeBy(n)
+    const inner = own.size ? new Set([...bound, ...own]) : bound
+    for (const child of parts(n)) visit(child, inner, type || (/^TS/.test(n.type) && !/(Expression|Assertion)$/.test(n.type)))
+  }
+  visit(node, new Set(), false)
+  return found
+}
+
+/** Names used in `node` and not made in it. */
+export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
 
 /** Names declared at the top of a module, imports included. */
 export function topNames(ast) {
