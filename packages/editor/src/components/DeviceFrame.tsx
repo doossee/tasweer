@@ -278,9 +278,9 @@ export function DeviceFrame(props: Props) {
     d.head?.append(style)
   }, [interactive, tree])
 
-  // The keyboard comes back from the site together with the tools.
+  // The keyboard comes back from the site together with the tools. What was carried stays where it was.
   useEffect(() => {
-    if (interactive) return
+    if (interactive) return letGo()
     ;(doc()?.activeElement as HTMLElement | null)?.blur()
     if (document.activeElement === iframe.current) iframe.current!.blur()
     window.focus()
