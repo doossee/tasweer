@@ -189,9 +189,9 @@ export class Delivery {
   async run(id, command, folder = '.', signal = this.control.signal, env) {
     const { repo } = this.host
     const stash = async () => (await repo.call(['stash', 'list', '--format=%H %gs'])).split('\n').filter(Boolean)
-    const kept = await stash()
+    const kept = this.step(id)?.command ? [] : await stash()
     const done = await run(command, { cwd: path.join(this.dir, folder), signal, env, onLine: (line) => this.host.heard(id, line) })
-    // The stash is one for the folder and its copies, and a hook that puts its own things there may take out the person's.
+    // The stash is one for the folder and its copies, and a hook that puts its own things there may take out the person's. What goes during a check the person has taken out.
     const left = kept.length ? await stash() : []
     for (const entry of kept.filter((e) => !left.includes(e)).reverse()) {
       const [, commit, words] = entry.match(/^(\S+) (.*)$/)
@@ -423,7 +423,9 @@ export class Delivery {
     for (const file of await list('--', 'package.json', '*/package.json')) linkPackages(top, dir, path.dirname(file))
     // Husky keeps the folder with the hooks, or what they call in it, out of git.
     const hooks = this.hooksPath
-    if (hooks !== '.' && !path.isAbsolute(hooks) && !/^\.git\/|node_modules/.test(hooks) && fs.existsSync(path.join(top, hooks))) fs.cpSync(path.join(top, hooks), path.join(dir, hooks), { recursive: true, force: false })
+    if (hooks !== '.' && !path.isAbsolute(hooks) && !/^\.git\/|node_modules/.test(hooks) && fs.existsSync(path.join(top, hooks))) {
+      fs.cpSync(path.join(top, hooks), path.join(dir, hooks), { recursive: true, force: false, filter: (from) => !this.commands.includes(path.relative(top, from)) })
+    }
   }
 
   /** The commit is made at once, because checks look at commits. Its words may still change. */

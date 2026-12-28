@@ -94,19 +94,22 @@ test('хук, который не пропускает, назван, и вто�
 test('выполняются прежние команды проекта, а не те, что написаны в правках', async () => {
   const { dir, mine, edit, start, of } = team({ 'app/package.json': PACKAGE({ lint: 'echo прежняя' }), 'app/.husky/pre-commit': 'git add -A\n' })
   const mark = path.join(dir, 'mark')
-  const script = `touch '${mark}'\n`
+  const script = `#!/bin/sh\ntouch '${mark}'\n`
   for (const name of ['pre-commit', 'pre-push']) mine.put(`app/.husky/_/${name}`, `#!/bin/sh\n[ ! -f "$(dirname "$0")/../${name}" ] || sh "$(dirname "$0")/../${name}"\n`)
   execFileSync('chmod', ['-R', '+x', path.join(mine.root, 'app/.husky/_')])
   mine.git('config', 'core.hooksPath', 'app/.husky/_')
-  const files = [await edit('package.json', PACKAGE({ lint: script })), await edit('.husky/pre-commit', script), ...['.husky/pre-push', 'scripts/check.sh'].map((file) => ({ file, mine: script, base: null, head: null }))]
+  const files = [await edit('package.json', PACKAGE({ lint: script })), await edit('.husky/pre-commit', script), ...['.husky/pre-push', 'hooks/pre-push', 'scripts/check.sh'].map((file) => ({ file, mine: script, base: null, head: null }))]
   const session = { id: 's1', name: 'Шапка' }
-  // The second time they are in the branch already.
-  for (const more of [[], [await edit('src/b.tsx', text({ 3: 'правка\n' }))]]) {
+  // The second time they are in the branch already, and in the folder too.
+  for (const [title, ...more] of [['Название'], ['', await edit('src/b.tsx', text({ 3: 'правка\n' }))]]) {
     const delivery = await start([...files, ...more], { session })
     assert.deepEqual([delivery.problem, step(delivery, 'lint').status], ['', 'ok'])
     assert.match(delivery.steps[0].note, /^Правки меняют команды или настройки проекта: \.husky\/pre-commit, /)
-    delivery.type({ title: 'Название' })
+    delivery.type({ title })
     session.sent = await delivery.send()
+    mine.put('app/hooks/pre-push', script)
+    fs.chmodSync(path.join(mine.root, 'app/hooks/pre-push'), 0o755)
+    mine.git('config', 'core.hooksPath', 'app/hooks')
   }
   assert.equal(fs.existsSync(mark), false)
   for (const { file, mine: wanted } of files) assert.equal(of(session.sent.branch, `app/${file}`), wanted)
@@ -120,10 +123,13 @@ test('отложенное и другие рабочие папки git ост�
   mine.put('app/src/b.tsx', text({ 9: 'незаконченное\n' }))
   mine.git('stash', 'push', '-q', '-m', 'другое')
   const stash = mine.git('stash', 'list')
+  mine.put('app/src/b.tsx', text({ 12: 'незаконченное\n' }))
+  mine.git('stash', 'push', '-q', '-m', 'третье')
   // Meant to test only what is staged. When the title changes there is nothing to put away, and it takes out what was there before.
   const pop = 'git stash push -q --keep-index; git stash pop -q'
   fs.writeFileSync(path.join(mine.root, '.git/hooks/pre-commit'), `#!/bin/sh\n${pop}; git checkout -q -- .; ${pop}\n`, { mode: 0o755 })
-  const delivery = await start([await edit('src/b.tsx', text({ 3: 'правка\n' }))])
+  // While the checks run, the person goes on and takes out what they need.
+  const delivery = await start([await edit('src/b.tsx', text({ 3: 'правка\n' }))], { checks: [`git -C '${mine.root}' stash drop -q`] })
   delivery.type({ title: 'другое название' })
   const sent = await delivery.send()
   assert.equal(mine.git('stash', 'list'), stash)
