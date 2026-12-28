@@ -216,16 +216,32 @@ export function firstWords({ doms }: TreeNode): string {
   return ''
 }
 
-/** Texts this node itself puts on screen, without those of the blocks in it. */
-export function shownBy(tree: Tree, node: TreeNode): string[] {
-  const own = (dom: Node | null): TreeNode | undefined => (dom ? (tree.byDom.get(dom as Element) ?? own(dom.parentNode)) : undefined)
+export const line = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim()
+const SPOKEN = ['placeholder', 'title', 'alt', 'aria-label']
+
+/** Texts this block puts on screen, together with what is closed inside it, but without those of the blocks that can be reached on their own. */
+export function shownBy(model: Model, tree: Tree, node: TreeNode, entered: string | null): string[] {
+  const own = (dom: Node | null): TreeNode | null => (dom ? (tree.byDom.get(dom as Element) ?? own(dom.parentNode)) : null)
+  const mine = (dom: Node | null) => reachable(model, own(dom), entered) === node
   const found = node.doms.flatMap((dom) => {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
     const texts: string[] = []
-    while (walker.nextNode()) if (own(walker.currentNode.parentNode) === node) texts.push(walker.currentNode.nodeValue ?? '')
-    return [...texts, texts.join(''), ...['placeholder', 'title', 'alt', 'aria-label'].map((a) => dom.getAttribute(a) ?? '')]
+    while (walker.nextNode()) if (mine(walker.currentNode.parentNode)) texts.push(walker.currentNode.nodeValue ?? '')
+    const spoken = [dom, ...dom.querySelectorAll(SPOKEN.map((a) => `[${a}]`).join())].filter((d) => d === dom || mine(d))
+    return [...texts, texts.join(''), ...spoken.flatMap((d) => SPOKEN.map((a) => d.getAttribute(a) ?? ''))]
   })
-  return [...new Set(found.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 20)
+  return [...new Set(found.map(line).filter(Boolean))].slice(0, 40)
+}
+
+/** Words from all over a page, enough to tell its language by. */
+export function wordsOn(doc: Document): string[] {
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  const words = new Set<string>()
+  while (words.size < 120 && walker.nextNode()) {
+    const text = line(walker.currentNode.nodeValue)
+    if (/\p{L}{3}/u.test(text)) words.add(text)
+  }
+  return [...words]
 }
 
 export type Drop = { place: Place | null; line: Rect; into: boolean }

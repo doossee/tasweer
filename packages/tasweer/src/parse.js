@@ -108,17 +108,26 @@ export function readExports(ast) {
   return { exports, passed, stars }
 }
 
+/** What is known of a phrase's key: all of it, the two a condition picks from, or `status.*` where a part comes from data. */
+function keysOf(node) {
+  if (node?.type === 'StringLiteral') return [node.value]
+  if (node?.type === 'TemplateLiteral') {
+    const key = node.quasis.map((q) => q.value.cooked).join('*')
+    return /\w{3}/.test(key) ? [key] : []
+  }
+  if (node?.type === 'ConditionalExpression') return [...keysOf(node.consequent), ...keysOf(node.alternate)]
+  if (node?.type === 'LogicalExpression') return [...keysOf(node.left), ...keysOf(node.right)]
+  return node?.type === 'TSAsExpression' ? keysOf(node.expression) : []
+}
+
 /** Keys of the phrases an expression takes from translation files: t("home.title"), formatMessage({ id: "…" }). */
 function phraseKeys(node, out = []) {
   if (!node || node.type === 'JSXElement' || node.type === 'JSXFragment') return out
   if (node.type === 'CallExpression') {
     const name = node.callee.name ?? node.callee.property?.name
     const [first] = node.arguments
-    if (/^(t|tr|\$t|translate)$/.test(name) && first?.type === 'StringLiteral') out.push(first.value)
-    if (name === 'formatMessage' && first?.type === 'ObjectExpression') {
-      const id = first.properties.find((p) => p.key?.name === 'id')?.value
-      if (id?.type === 'StringLiteral') out.push(id.value)
-    }
+    if (/^(t|tr|\$t|translate)$/.test(name)) out.push(...keysOf(first))
+    if (name === 'formatMessage' && first?.type === 'ObjectExpression') out.push(...keysOf(first.properties.find((p) => p.key?.name === 'id')?.value))
   }
   for (const child of children(node)) phraseKeys(child, out)
   return out

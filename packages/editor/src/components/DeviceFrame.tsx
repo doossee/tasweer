@@ -8,8 +8,9 @@ import { contentIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { findLiterals, findPhrases, type EditInput, type Literal, type Model } from "@/lib/api"
-import { canMove, chainOf, findDrop, isOpen, reachable, readTree, rectOf, sameTree, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { findWords, type EditInput, type Model } from "@/lib/api"
+import { canMove, chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { partsOf, typeOver, type Part } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
@@ -22,6 +23,8 @@ type Props = {
   model: Model
   entered: string | null
   selected: string | null
+  /** Which of the copies of a repeated element is meant. */
+  copy: number
   marks: boolean
   /** Elements with an open task. */
   pins: string[]
@@ -32,12 +35,14 @@ type Props = {
   scale: number
   /** Tools that stand by the selected element. */
   bar?: ReactNode
-  onSelect(id: string | null, options?: { open?: boolean }): void
+  onSelect(id: string | null, options?: { open?: boolean; copy?: number }): void
   onStage(edit: EditInput): void
   onNavigate(path: string): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   onLocked(message: string): void
+  /** What was asked for can be done in the properties of this element. */
+  onFields(id: string, message: string): void
   /** Keys pressed while the site itself has the keyboard. */
   onKey(e: KeyboardEvent): void
   /** The site has been pressed while it is in use. */
@@ -47,6 +52,9 @@ type Props = {
   /** The site is the active area of the window. */
   on: boolean
 }
+
+/** One of the places in the code that hold the same words. */
+type Source = { title: string; note: string; write(): void }
 
 const QUIET = "tasweer-quiet"
 
@@ -82,7 +90,7 @@ const toneOf = (model: Model, id: string): Tone =>
   model.custom.some((c) => c.id === id) ? "custom" : isComponent(model, model.elements[id]) ? "component" : "plain"
 
 export function DeviceFrame(props: Props) {
-  const { device, path, model, entered, selected, marks, pins, interactive, height, caption, scale } = props
+  const { device, path, model, entered, selected, copy, marks, pins, interactive, height, caption, scale } = props
   const zoom = useZoom(device.name)
   /** Pixels of the canvas in one pixel of the page. */
   const shown = scale * zoom.by
@@ -95,7 +103,7 @@ export function DeviceFrame(props: Props) {
   const [drop, setDrop] = useState<Drop | null>(null)
   const [editing, setEditing] = useState(false)
   /** The words under the pointer stand in several places of the code. */
-  const [choice, setChoice] = useState<{ found: Literal[]; rect: Rect; write(at: Literal): void } | null>(null)
+  const [choice, setChoice] = useState<{ found: Source[]; rect: Rect } | null>(null)
   const [overflow, setOverflow] = useState(false)
   const [, redraw] = useState(0)
   const drag = useRef<{ node: TreeNode; x: number; y: number; active: boolean } | null>(null)
@@ -223,15 +231,18 @@ export function DeviceFrame(props: Props) {
     window.focus()
   }, [interactive])
 
+  /** The copy of the selected element that is worked on, or nothing while it is not on the page. */
+  const copies = tree?.byId.get(selected ?? '') ?? []
+  const chosen = copies.length ? [copies[copy] ?? copies[0]] : []
+
   // Show the selection in the other frame too, if it is scrolled out of sight there.
   useEffect(() => {
     const d = doc()
-    const nodes = tree?.byId.get(selected ?? '') ?? []
-    const rect = rectOf(nodes.slice(0, 1))
-    if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) nodes[0].doms[0].scrollIntoView({ block: 'center' })
-    const now = rectOf(nodes.slice(0, 1))
+    const rect = rectOf(chosen)
+    if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) chosen[0].doms[0].scrollIntoView({ block: 'center' })
+    const now = rectOf(chosen)
     if (now) showIn(device.name, atScale(now))
-  }, [selected])
+  }, [selected, copy])
 
   /** At usual size, as the closer look counts it. */
   const atScale = (r: Rect): Rect => ({ left: r.left * scale, top: r.top * scale, right: r.right * scale, bottom: r.bottom * scale })
@@ -240,16 +251,12 @@ export function DeviceFrame(props: Props) {
       width: device.width * scale,
       height,
       target() {
-        const at = tree?.byId.get(selected ?? '') ?? []
-        const rect = rectOf([at[copy.current] ?? at[0]].filter(Boolean))
+        const rect = rectOf(chosen)
         return rect && atScale(rect)
       },
     })
   )
   useEffect(() => () => dropFrame(device.name), [device.name])
-
-  /** Which of the copies of a repeated element was pressed. */
-  const copy = useRef(0)
 
   const point = (e: React.MouseEvent) => {
     const box = overlay.current!.getBoundingClientRect()
@@ -266,8 +273,7 @@ export function DeviceFrame(props: Props) {
     if (e.button !== 0) return
     setChoice(null)
     const node = reachable(model, nodeAt(e), entered)
-    props.onSelect(node?.id ?? null)
-    copy.current = node ? Math.max(0, tree!.byId.get(node.id)!.indexOf(node)) : 0
+    props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0 })
     if (node) {
       drag.current = { node, ...point(e), active: false }
       overlay.current!.setPointerCapture(e.pointerId)
@@ -301,22 +307,32 @@ export function DeviceFrame(props: Props) {
     const picked = reachable(model, hit, entered)
     if (!picked) return
     const { x, y } = point(e)
-    const node = doc()!.caretRangeFromPoint(x, y)?.startContainer
-    if (node?.nodeType === 3 && editText(node as Text, hit)) return
-    const source = chainOf(hit).find((n) => {
-      const el = model.elements[n.id]
-      return el && isOpen(model, el.owner, entered) && (el.dynamicText || el.phrases.length)
-    })
-    const phrases = source && model.elements[source.id].phrases.length > 0
-    if (node?.nodeType === 3 && phrases) return void editPhrase(node as Text, source)
+    const found = doc()!.caretRangeFromPoint(x, y)?.startContainer
+    const text = found?.nodeType === 3 ? (found as Text) : null
+    if (text && editText(text, hit)) return
     const component = model.elements[picked.id].component
     const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true }) : null
     // Words under the pointer are what a double click is about. The component opens where there are none, or none to change.
-    if (node?.nodeType === 3 && over(node as Text, x, y)) return void editLiteral(node as Text, open ?? (() => source && editPhrase(node as Text, source)))
+    if (text && (over(text, x, y) || (!open && hit?.doms.some((dom) => dom.contains(text))))) return void editWords(text, hit, open)
     open?.()
   }
 
-  /** Type right on the page. The DOM goes back to what React rendered before the draft arrives. */
+  /** The keyboard stays with the page until the words are ready. */
+  const type = (text: Text, parts: Part[], onSave: (next: string) => void) => {
+    setChoice(null)
+    setEditing(true)
+    typing.current = true
+    typeOver(text, parts, (next) => {
+      typing.current = false
+      setEditing(false)
+      // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
+      if (document.activeElement === iframe.current) iframe.current!.blur()
+      window.focus()
+      if (next) onSave(next)
+    })
+  }
+
+  /** Words that the markup itself holds. */
   const editText = (text: Text, hit: TreeNode | null) => {
     const value = (text.nodeValue ?? '').trim()
     const owner = chainOf(hit).find((n) => {
@@ -325,7 +341,7 @@ export function DeviceFrame(props: Props) {
     })
     if (!owner) return false
     const index = model.elements[owner.id].texts.find((t) => t.value === value)!.index
-    typeOver(text, value, (next) => latest.current.onStage({ type: 'text', id: owner.id, index, value: next }))
+    type(text, [value], (next) => latest.current.onStage({ type: 'text', id: owner.id, index, value: next }))
     return true
   }
 
@@ -336,68 +352,44 @@ export function DeviceFrame(props: Props) {
     return [...range.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
   }
 
-  /** Words that the code keeps apart from the markup, in a list of menu items for one. */
-  const editLiteral = async (text: Text, otherwise: () => void) => {
-    const value = (text.nodeValue ?? '').replace(/\s+/g, ' ').trim()
-    const found = await findLiterals(value).catch(() => [])
+  /** Words that the code keeps apart from the markup: a phrase of a translation file, or a string of a list. */
+  const editWords = async (text: Text, hit: TreeNode | null, open: (() => void) | null) => {
+    const value = line(text.nodeValue)
+    const chain = chainOf(hit).flatMap((n) => model.elements[n.id] ?? [])
+    // What the words come through on their way to the page: closed components, and the block that hands the words to them.
+    const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, entered)) + 1)
+    const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(text.ownerDocument) }
+    const { locale, phrases, literals } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [] }))
     if (!text.isConnected) return
-    const write = (at: Literal) => {
-      setChoice(null)
-      typeOver(text, value, (next) => latest.current.onStage({ type: 'literal', file: at.file, index: at.index, was: value, value: next }))
+    const stage = (edit: EditInput) => latest.current.onStage(edit)
+    const found: Source[] = []
+    for (const p of phrases) {
+      const own = Object.keys(p.values).filter((l) => partsOf(p.values[l], value))
+      if (!own.length) continue
+      // A phrase that this language does not have yet was borrowed from another one.
+      const to = locale && p.at[locale] && (own.includes(locale) || !p.values[locale]) ? locale : own[0]
+      found.push({
+        title: p.key,
+        note: p.at[to].file.split('/').at(-1)!,
+        write: () => type(text, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next })),
+      })
     }
-    if (!found.length) return otherwise()
-    if (found.length === 1) return write(found[0])
-    const range = text.ownerDocument.createRange()
-    range.selectNodeContents(text)
-    setChoice({ found, rect: range.getBoundingClientRect(), write })
-  }
-
-  /** The same for a phrase from the translation files: the language on screen changes. */
-  const editPhrase = async (text: Text, node: TreeNode) => {
-    const value = (text.nodeValue ?? '').replace(/\s+/g, ' ').trim()
-    const { phrases } = await findPhrases({ keys: model.elements[node.id].phrases, texts: [value] })
-    const same = phrases.filter((p) => Object.values(p.values).includes(value))
-    if (same.length === 1 && text.isConnected) {
-      const locales = Object.keys(same[0].values).filter((l) => same[0].values[l] === value)
-      const locale = locales.find((l) => l === text.ownerDocument.documentElement.lang) ?? locales[0]
-      typeOver(text, value, (next) => latest.current.onStage({ type: 'locale', space: same[0].space, path: same[0].path, locale, value: next }))
-    } else if (phrases.length) props.onLocked('Фраза стоит в нескольких местах или собирается из частей. Измените её в панели справа.')
+    for (const at of literals)
+      found.push({
+        title: at.file.split('/').at(-1)!,
+        note: `строка ${at.line}${at.name ? `, ${at.name}` : ''}`,
+        write: () => type(text, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next })),
+      })
+    if (found.length === 1) return found[0].write()
+    if (found.length) {
+      const range = text.ownerDocument.createRange()
+      range.selectNodeContents(text)
+      return setChoice({ found, rect: range.getBoundingClientRect() })
+    }
+    const joined = near.find((el) => el.phrases.length && el.dynamicText)
+    if (joined) props.onFields(joined.id, 'Этот текст собирается из частей, все они в панели справа')
+    else if (open) open()
     else props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.')
-  }
-
-  const typeOver = (text: Text, value: string, onSave: (next: string) => void) => {
-    const d = text.ownerDocument
-    const box = d.createElement('span')
-    box.contentEditable = 'plaintext-only'
-    box.style.cssText = 'outline:none;cursor:text;white-space:pre-wrap;min-width:1ch;user-select:text'
-    text.replaceWith(box)
-    box.textContent = value
-    box.focus()
-    d.getSelection()?.selectAllChildren(box)
-    setEditing(true)
-    typing.current = true
-    let done = false
-    const finish = (save: boolean) => {
-      if (done) return
-      done = true
-      typing.current = false
-      const next = (box.textContent ?? '').replace(/\s+/g, ' ').trim()
-      box.replaceWith(text)
-      setEditing(false)
-      // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
-      if (document.activeElement === iframe.current) iframe.current!.blur()
-      window.focus()
-      if (save && next && next !== value) onSave(next)
-    }
-    box.addEventListener('blur', () => finish(true))
-    box.addEventListener('keydown', (e) => {
-      e.stopPropagation()
-      if (e.key === 'Enter') finish(true)
-      if (e.key === 'Escape') finish(false)
-    })
-    // A button would otherwise swallow the space key and submit its form.
-    box.addEventListener('keyup', (e) => e.key === ' ' && e.preventDefault())
-    box.addEventListener('click', (e) => e.preventDefault())
   }
 
   // The question goes away together with the selection it was about.
@@ -464,8 +456,7 @@ export function DeviceFrame(props: Props) {
     outlined.current = !interactive && Boolean(marks || entered || hover || selected || pins.length)
   })
 
-  const copies = tree?.byId.get(selected ?? '') ?? []
-  const anchor = props.bar && !editing && !drop && !choice ? rectOf([copies[copy.current] ?? copies[0]].filter(Boolean)) : null
+  const anchor = props.bar && !editing && !drop && !choice ? rectOf(chosen) : null
   const near = anchor && onCanvas(anchor)
 
   return (
@@ -526,13 +517,10 @@ export function DeviceFrame(props: Props) {
               <PanelNote className="px-2 py-1.5">Этот текст есть в коде в нескольких местах. Какое изменить?</PanelNote>
               <div className="max-h-60 overflow-y-auto">
                 {choice.found.map((at) => (
-                  <RowButton key={`${at.file}${at.index}`} size="lg" onClick={() => choice.write(at)}>
+                  <RowButton key={at.title + at.note} size="lg" onClick={at.write}>
                     <span className="flex min-w-0 flex-col">
-                      <span className="truncate text-foreground">{at.file.split('/').at(-1)}</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        строка {at.line}
-                        {at.name && `, ${at.name}`}
-                      </span>
+                      <span className="truncate text-foreground">{at.title}</span>
+                      <span className="truncate text-xs text-muted-foreground">{at.note}</span>
                     </span>
                   </RowButton>
                 ))}

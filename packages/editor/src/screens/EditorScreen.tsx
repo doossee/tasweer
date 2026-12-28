@@ -30,7 +30,7 @@ import type { Area, List } from "@/lib/list"
 import { CHAT, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
-import { around, canHold, canMove, isOpen, neighbours, shownBy, step, type Tree } from "@/lib/tree"
+import { around, canHold, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { useSlide } from "@/lib/slide"
 import { keepState, ORDER, type PageState } from "@/lib/states"
@@ -160,7 +160,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const timer = setTimeout(() => setHinting(false), HINT)
     return () => clearTimeout(timer)
   }, [tool])
-  const [selected, setSelected] = useState<string | null>(null)
+  /** An element that repeats is on the page several times: `copy` tells which of them was picked. */
+  const [{ id: selected, copy }, setPicked] = useState<{ id: string | null; copy: number }>({ id: null, copy: 0 })
+  const setSelected = useCallback((id: string | null, copy = 0) => setPicked({ id, copy }), [])
   const [entered, setEntered] = useState<string | null>(null)
   const [look, setLook] = useState<Look>({})
   const [inserting, setInserting] = useState(false)
@@ -273,7 +275,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** A piece picked before its place: the next block that is pressed says where. */
   const [carried, setCarried] = useState<Piece | null>(null)
   const placeBy = (el: ElementInfo): Place | null => (canHold(el) ? { into: el.id } : el.list ? { after: el.id } : null)
-  const select = (id: string | null, options?: { open?: boolean }) => {
+  const select = (id: string | null, options?: { open?: boolean; copy?: number }) => {
     if (id && carried) {
       const place = placeBy(model.elements[id])
       if (!place) return say("Рядом с этим блоком вставить нельзя, выберите другой")
@@ -281,7 +283,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       setSelected(id)
       return void actions.stage({ type: "insert", place, ...carried } as EditInput)
     }
-    if (!id || !options?.open) return setSelected(id)
+    if (!id || !options?.open) return setSelected(id, options?.copy)
     const el = model.elements[id]
     actions.open(el.component!, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))
   }
@@ -362,7 +364,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const way = e.code === "Enter" ? (e.shiftKey ? "out" : "in") : e.code === "Tab" ? (e.shiftKey ? "previous" : "next") : null
     if (way) {
       const next = chosen && step(model, frame.tree, chosen, entered, way)
-      if (next) setSelected(next.id)
+      if (next) pick(next)
       return true
     }
     const back = e.code === "ArrowUp" || e.code === "ArrowLeft"
@@ -535,8 +537,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }, [labReady, labKey, model, frames])
 
   const frame = Object.values(frames)[0]
-  const chosen = current && frame?.tree.byId.get(current)?.find((n) => n.doms[0]?.isConnected)
-  const shown = chosen ? shownBy(frame.tree, chosen) : []
+  const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
+  const chosen = copies[copy] ?? copies[0]
+  const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
+  const shown = chosen ? shownBy(model, frame.tree, chosen, entered) : []
+  /** The language of a page does not change from one word to the next. */
+  const words = useMemo(() => (frame ? wordsOn(frame.doc) : []), [frame?.doc, current])
 
   /** Corners were rounded, and it may not be seen. */
   const cornersSeen = useRef((_target: string) => {})
@@ -553,10 +559,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** Components that are opened on a stage of their own, not on the page. */
   const systems = useRef(new Set<string>())
-  const pickLayer = useCallback((id: string) => {
+  const pickLayer = useCallback((id: string, copy: number) => {
     work()
     setEntered((key) => (key && systems.current.has(key) ? null : key))
-    setSelected(id)
+    setSelected(id, copy)
   }, [])
   const openLayer = useCallback((id: string) => latestSelect.current(id, { open: true }), [])
   systems.current = useMemo(() => new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.key)), [model.components])
@@ -622,7 +628,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "layers":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={current} onSelect={pickLayer} onOpen={openLayer} />
+            <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={chosen ?? null} onSelect={pickLayer} onOpen={openLayer} />
           </div>
         )
       case "props":
@@ -631,7 +637,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             {staged ? (
               <ComponentInspector model={model} component={staged} look={look} actions={actions} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} shown={shown} actions={actions} send={send} />
+              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} shown={shown} page={words} actions={actions} send={send} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -851,6 +857,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     model={model}
                     entered={entered}
                     selected={model.showOriginal ? null : current}
+                    copy={copy}
                     pins={tool === "view" ? [] : open.map((t) => t.element)}
                     marks={checkOn && tool !== "view" && !entered}
                     interactive={tool === "view"}
@@ -859,7 +866,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     scale={scale}
                     bar={
                       current && !staged && !model.showOriginal && device.name === barOn && (
-                        <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={chosen ? around(model, chosen, entered).slice(0, 8).map((n) => n.id) : []} onSelect={setSelected} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={chosen ? around(model, chosen, entered).slice(0, 8) : []} onSelect={pick} onFull={() => toggleTab("props")} />
                       )
                     }
                     onSelect={(id, options) => {
@@ -872,7 +879,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       setSelected(null)
                     }}
                     onReady={onReady}
-                    onLocked={say}
+                    onLocked={(message) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })}
+                    onFields={(id, message) => {
+                      setSelected(id)
+                      showTab("props")
+                      say(message)
+                    }}
                     onKey={onSiteKey}
                     onTouch={() => enter("site")}
                     onHanded={pictures.onEvent}

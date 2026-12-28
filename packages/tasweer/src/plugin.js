@@ -394,8 +394,8 @@ export default function tasweer(given = {}, chosen = false) {
           throw new EditError(error.message)
         }
       },
-      phrases: ({ keys, texts }) => project.findPhrases({ keys, texts }),
-      literals: ({ text }) => ({ literals: project.findLiterals(text) }),
+      phrases: (asked) => project.findPhrases(asked),
+      words: (asked) => project.findWords(asked),
       /** Where the page takes data from: a server from the project's list, or null for the project's own setup. */
       async data({ url = null, writes = false, add, drop }) {
         if (add) {

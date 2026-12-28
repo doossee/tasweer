@@ -10,7 +10,7 @@ import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, writeLiteral } from './literals.js'
-import { findPhrases, readLocales } from './locales.js'
+import { findPhrases, languageOf, readLocales } from './locales.js'
 import { freeNames } from './names.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
@@ -347,7 +347,7 @@ export class Project {
     const { mods } = this.scan()
     const place = input.place?.into ?? input.place?.before ?? input.place?.after
     const address = input.id ?? input.target ?? input.cva ?? place
-const mod = address && mods.get(fileOf(address))
+    const mod = address && mods.get(fileOf(address))
     if (!mod) throw new EditError('Файл не найден в проекте.')
     this.follow(new Map([[mod.file, mod]]))
     if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods)
@@ -423,10 +423,38 @@ const mod = address && mods.get(fileOf(address))
     return readLocales(this.root, (rel) => this.text(rel))
   }
 
-  /** Phrases behind an element, in every language. */
-  findPhrases({ keys = [], texts = [] }) {
+  /** Phrases behind an element, in every language. `page` holds other words that are on screen: they tell which language it is. */
+  findPhrases({ keys = [], texts = [], page = [] }) {
     const all = this.phrases()
-    return { locales: all.locales, phrases: findPhrases(all, keys, texts) }
+    return { locale: languageOf(all, page), phrases: findPhrases(all, keys, texts) }
+  }
+
+  /**
+   * Where the words on a page come from: phrases of the translation files, or strings of the code.
+   * @param {{ text: string, keys?: string[], files?: string[], page?: string[] }} asked `keys` that the code around the words takes, and `files` with that code
+   */
+  async findWords({ text, keys = [], files = [], page = [] }) {
+    const wanted = plainText(text ?? '')
+    if (!wanted) return { locale: null, phrases: [], literals: [] }
+    const all = this.phrases()
+    const locale = languageOf(all, page)
+    const phrases = findPhrases(all, keys, [wanted]).filter((p) => p.shown)
+    if (phrases.some((p) => p.named)) return { locale, phrases, literals: [] }
+    const codes = [...this.codes()].filter(([file]) => !all.files.has(file))
+    const literals = codes.flatMap(([file, code]) => findLiterals(file, code, wanted).map(({ line, name }, index) => ({ file, line, name, index })))
+    if (phrases.length + literals.length < 2) return { locale, phrases, literals }
+    // The same words may stand in many places. Those named in the code around come first, and then those named anywhere.
+    const asks = (code, { key }) => key.split('.').some((_, i, names) => {
+      const name = names.slice(i).join('.')
+      return (i === 0 || i < names.length - 1) && ['"', "'", '`'].some((q) => code.includes(q + name + q))
+    })
+    const used = await Promise.all(files.filter((f) => this.isModule(f)).flatMap((f) => this.read(f).imports.map((i) => this.resolveFile(i.source, f))))
+    for (const around of [files, used].map((list) => codes.filter(([file]) => list.includes(file))).concat([codes])) {
+      const named = phrases.filter((p) => around.some(([, code]) => asks(code, p)))
+      const written = literals.filter((l) => around.some(([file]) => file === l.file))
+      if (named.length || written.length) return { locale, phrases: named, literals: written }
+    }
+    return { locale, phrases, literals }
   }
 
   stagePhrase({ space, path: way, locale, value }) {
@@ -473,14 +501,11 @@ const mod = address && mods.get(fileOf(address))
     return this.drafted().find((d) => d.file === file)?.code ?? this.disk(file)
   }
 
-  /** Where in the code the words are that a page shows. */
-  findLiterals(text) {
-    const wanted = plainText(text ?? '')
-    if (!wanted) return []
+  /** Every file of the project's own code, with drafts included. */
+  *codes() {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
     const files = [...walk(this.src)].filter((f) => /\.[jt]sx?$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
-    return [...new Set([...files, ...this.created()])].flatMap((file) =>
-      findLiterals(file, drafted.get(file) ?? this.disk(file), wanted).map(({ line, name }, index) => ({ file, line, name, index })))
+    for (const file of new Set([...files, ...this.created()])) yield [file, drafted.get(file) ?? this.disk(file)]
   }
 
   /** Other words in a string of the code. Changing the same string again goes on with the same edit. */

@@ -96,11 +96,13 @@ type ElementProps = {
   match: Match | null
   /** Its texts as they are on screen. */
   shown: string[]
+  /** Words from all over the page. */
+  page: string[]
   actions: Actions
   send: Send
 }
 
-export function ElementInspector({ model, id, match, shown, actions, send }: ElementProps) {
+export function ElementInspector({ model, id, match, shown, page, actions, send }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -187,7 +189,7 @@ export function ElementInspector({ model, id, match, shown, actions, send }: Ele
       )}
 
       {(el.phrases.length > 0 || el.dynamicText || el.dynamic.length > 0) && (
-        <PhraseFields el={el} shown={shown} version={model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()} onStage={stage} />
+        <PhraseFields el={el} shown={shown} page={page} version={model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()} onStage={stage} />
       )}
 
       {!custom && slot && (

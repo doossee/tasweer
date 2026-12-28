@@ -14,7 +14,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { ElementInfo, Model } from "@/lib/api"
 import type { Match } from "@/lib/match"
 import { conditionLabel, PROPERTIES, splitKey } from "@/lib/properties"
-import type { Rect } from "@/lib/tree"
+import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 
@@ -137,9 +137,9 @@ type Props = {
   full: boolean
   actions: Actions
   onFull(): void
-  /** Ids of the blocks around this one, nearest first. */
-  outside: string[]
-  onSelect(id: string): void
+  /** The blocks around this one, nearest first. */
+  outside: TreeNode[]
+  onSelect(node: TreeNode): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
@@ -166,10 +166,10 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
           </PopoverTrigger>
         </Tooltip>
         <PopoverContent side="top" className="max-h-80 w-60 overflow-y-auto">
-          {outside.map((id) => (
-            <PopoverClose asChild key={id}>
-              <RowButton variant={isComponent(model, model.elements[id]) ? "component" : undefined} onClick={() => onSelect(id)}>
-                <span className="truncate">{labelOf(model, id)}</span>
+          {outside.map((node) => (
+            <PopoverClose asChild key={node.id}>
+              <RowButton variant={isComponent(model, model.elements[node.id]) ? "component" : undefined} onClick={() => onSelect(node)}>
+                <span className="truncate">{labelOf(model, node.id)}</span>
               </RowButton>
             </PopoverClose>
           ))}

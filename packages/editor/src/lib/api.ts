@@ -82,8 +82,8 @@ export type ComponentInfo = {
 /** Something the insert menu offers: a component alone or a family that works together. */
 export type Insertable = { key: string; name: string; system: boolean; uses: number }
 
-/** A text from the translation files, by language. */
-export type Phrase = { space: string; path: string[]; key: string; values: Record<string, string> }
+/** A text from the translation files, by language. `at` is its place in the files of each one. */
+export type Phrase = { key: string; values: Record<string, string>; at: Record<string, { space: string; path: string[]; file: string }> }
 
 export type FilePatch = { file: string; patch: string }
 
@@ -236,10 +236,12 @@ export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
-export const findPhrases = (query: { keys: string[]; texts: string[] }) => call<{ locales: string[]; phrases: Phrase[] }>('phrases', query)
+/** `page` holds words from all over the page: they tell which language it speaks. */
+export const findPhrases = (query: { keys: string[]; texts: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
-export const findLiterals = (text: string) => call<{ literals: Literal[] }>('literals', { text }).then((r) => r.literals)
+/** Where the code keeps words that a page shows. `keys` are what the code around them asks for, `files` is where that code is. */
+export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[] }>('words', query)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })
 export const getSpeech = () => call<{ speech: Speech }>('speech-get', {})

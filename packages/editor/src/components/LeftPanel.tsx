@@ -34,7 +34,7 @@ function layerRows(model: Model, tree: Tree | undefined, entered: string | null,
   return rows
 }
 
-type LayersProps = { model: Model; tree?: Tree; entered: string | null; selected: string | null; onSelect(id: string): void; onOpen(id: string): void }
+type LayersProps = { model: Model; tree?: Tree; entered: string | null; selected: TreeNode | null; /** `copy` is the place among the copies of a repeated block. */ onSelect(id: string, copy: number): void; onOpen(id: string): void }
 
 /** Long lists: nothing here is worked out again unless the page or its blocks have changed. */
 export const Layers = memo(function Layers({ model, tree, entered, selected, onSelect, onOpen }: LayersProps) {
@@ -65,7 +65,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, onS
             ) : (
               <span className="w-5 shrink-0" />
             )}
-            <RowButton size="layer" variant={component ? "component" : "default"} className="px-1.5" aria-selected={selected === node.id} onClick={() => onSelect(node.id)} onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}>
+            <RowButton size="layer" variant={component ? "component" : "default"} className="px-1.5" aria-selected={selected === node} onClick={() => onSelect(node.id, tree!.byId.get(node.id)!.indexOf(node))} onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}>
               <Icon className="size-3.5 opacity-70" />
               <span className={hint ? "max-w-32 shrink-0 truncate" : "truncate"}>{text && !component ? text : nameOf(model, el)}</span>
               {hint && <span className="truncate text-muted-foreground">{hint}</span>}

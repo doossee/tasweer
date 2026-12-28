@@ -370,10 +370,10 @@ test('phrases are found and changed in every kind of translation file', async ()
   assert.deepEqual(el.phrases.sort(), ['common:home.title', 'save'])
   const [title] = p.findPhrases({ keys: ['common:home.title'] }).phrases
   assert.deepEqual(title.values, { ru: 'Привет, {{name}}', en: '' })
-  assert.equal(p.findPhrases({ texts: ['Привет, Анна'] }).phrases[0].key, 'home.title')
-  await stage(p, { type: 'locale', space: title.space, path: title.path, locale: 'en', value: 'Hi "all"' })
+  assert.equal(p.findPhrases({ texts: ['Привет, Анна'] }).phrases[0].key, 'common.home.title')
+  await stage(p, { type: 'locale', ...title.at.en, locale: 'en', value: 'Hi "all"' })
   const [save] = p.findPhrases({ texts: ['Save'] }).phrases
-  await stage(p, { type: 'locale', space: save.space, path: save.path, locale: 'ru', value: "Со'хранить" })
+  await stage(p, { type: 'locale', ...save.at.ru, locale: 'ru', value: "Со'хранить" })
   const out = Object.fromEntries((await p.output()).map((o) => [o.file, o.after]))
   assert.deepEqual(JSON.parse(out['public/locales/en/common.json']), { home: { title: 'Hi "all"' } })
   assert.match(out['src/i18n/messages.ts'], /ru: \{ save: 'Со\\'хранить' \}/)
