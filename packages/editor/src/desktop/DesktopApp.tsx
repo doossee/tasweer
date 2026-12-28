@@ -111,7 +111,7 @@ export function DesktopApp() {
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
-            if (e.dataTransfer.files[0]) desktop.drop(e.dataTransfer.files[0])
+            if (e.dataTransfer.files.length) desktop.drop(...e.dataTransfer.files)
           }}
         >
           {listDrawn && part === "window" && <div ref={listBox} className="w-64 shrink-0" />}

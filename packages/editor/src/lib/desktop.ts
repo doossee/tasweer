@@ -44,7 +44,8 @@ export type Desktop = {
   state(): Promise<DesktopState>
   /** A menu answers with what was chosen in it. */
   call(name: string, body?: object): Promise<unknown>
-  drop(folder: File): Promise<void>
+  /** A folder to open, or pictures for Claude. */
+  drop(...files: File[]): Promise<void>
   onState(listener: (state: DesktopState) => void): () => void
 }
 
@@ -57,6 +58,8 @@ const frame = () => (window as { tasweerFrame?: Frame }).tasweerFrame ?? { sideb
 
 /** The window's answer to a request for a picture of the page. */
 export const CAPTURING = "tasweer-shot"
+/** Pictures that were let go over the list of projects. */
+export const GIVEN = "tasweer-pictures"
 
 /** Where menus may open: in the app the list lies over the left of the page, and would cover them. */
 export const menuRoom = () => ({ top: 8, right: 8, bottom: 8, left: inDesktop && frame().sidebar ? 264 : 8 })

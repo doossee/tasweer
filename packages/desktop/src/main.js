@@ -329,6 +329,16 @@ const calls = {
   add: ({ folder }) => {
     if (fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return add(folder)
   },
+  /** Pictures that were let go beside the editor: wherever in the window that is, they are for Claude. */
+  show({ pictures }) {
+    const page = views.get(settings.active)?.webContents
+    if (page && !choice) {
+      const list = pictures.map(({ name, type, data }) => ({ name, type, data: Buffer.from(data).toString('base64') }))
+      return page.executeJavaScript(`window.dispatchEvent(new CustomEvent('tasweer-pictures', { detail: ${JSON.stringify(list)} }))`).then(() => {})
+    }
+    notice = 'Картинки смотрит Claude в открытом проекте. Откройте проект и перетащите картинку ещё раз, в любое место окна.'
+    update()
+  },
   open: ({ root, id, fresh }) => open(root, { id, fresh }),
   renameSet: (set) => changeSet('rename', set),
   removeSet: (set) => changeSet('remove', set),
