@@ -403,7 +403,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      keepPreview(everywhere())
+      keepPreview(everywhere(), () => {
+        const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
+        say("Правка записана, но на сайте она не видна: этот вид задаёт код", false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента на сайте были видны классы: ${wanted}`) : undefined)
+      })
       const next = await send("edit", { edit, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)

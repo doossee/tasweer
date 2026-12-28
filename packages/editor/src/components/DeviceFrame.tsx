@@ -876,7 +876,7 @@ export function DeviceFrame(props: Props) {
                       </span>
                     )
                   }))}
-                  {handles}
+                  {!editing && !drop && !aimed && handles}
                   {other && anchor && <Distances one={anchor} other={other} place={place} />}
                   {aimed}
                   {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}

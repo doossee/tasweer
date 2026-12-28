@@ -51,8 +51,8 @@ const LATE = 1000
 /** And a page that never gets them has to show what it is like. */
 const HELD = 8000
 
-/** It has been chosen: the look stays until the page has it from the code, so nothing jumps in between. */
-export function keepPreview(doms: Element[]) {
+/** It has been chosen: the look stays until the page has it from the code, so nothing jumps in between. `onLost`: the page has not got any new classes. */
+export function keepPreview(doms: Element[], onLost?: () => void) {
   const mine = shown
   if (!mine) return
   const from = performance.now()
@@ -65,6 +65,7 @@ export function keepPreview(doms: Element[]) {
     clearInterval(timer)
     watch.disconnect()
     if (shown !== mine) return
+    if (come === Infinity && !isThere(mine)) onLost?.()
     take(mine)
     shown = null
   }, ASKED)

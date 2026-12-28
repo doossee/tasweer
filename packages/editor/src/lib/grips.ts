@@ -275,7 +275,11 @@ function sizedBy({ dom, classes, theme, width }: Subject, way: Way): string {
   const style = lookOf(dom)
   const at = acting(classes, chainTo(way === "x" ? "w" : "h"), width, theme)
   if (at?.property === "size") return "size"
+  const isAuto = (one: ReturnType<typeof acting>) => !one || one.util.endsWith("-auto")
+  const high = acting(classes, chainTo("h"), width, theme)
   if (dom.localName === "svg" && style.width === style.height) return theme.pair && !at ? "size" : PAIR
+  // A picture that is given only its height gets its width from that.
+  if (way === "x" && MEDIA.test(dom.localName) && isAuto(at) && !isAuto(high)) return "h"
   const most = acting(classes, ["maxW"], width, theme)
   const wide = most && Math.abs(number(style.maxWidth) - dom.getBoundingClientRect().width) <= 1 ? "maxW" : "w"
   // A picture keeps its shape, so it gets higher when it gets wider.
