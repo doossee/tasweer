@@ -1310,7 +1310,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", !panels && "pt-2")}>
         {chat.place === "left" && talk}
         <div className="flex min-w-0 flex-1 flex-col gap-2">
-          {/* Notes over the site stand above the answer over the chat's line. */}
+          {/* Notes over the site stand above what the chat's line has there. */}
           <div className="relative min-h-0 flex-1" style={{ "--lift": `${lift}px` } as CSSProperties}>
             <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
               {size.width > 0 &&

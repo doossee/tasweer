@@ -181,6 +181,14 @@ function enterEditor() {
   update()
 }
 
+/** On a Mac the right button leaves the keyboard where it was: a new name, asked for in its menu, would be typed somewhere else. */
+function followRightButton(webContents) {
+  if (!MAC) return
+  webContents.on('before-mouse-event', (_, { type, button }) => {
+    if (type === 'mouseDown' && button === 'right') webContents.focus()
+  })
+}
+
 /** Larger pictures Claude sees no better. */
 const SHOT = 1600
 
@@ -243,6 +251,7 @@ function createView(root) {
     inList = false
     update()
   })
+  followRightButton(webContents)
   webContents.on('did-stop-loading', () => {
     webContents.tasweerFrame = null
     tellFrame(view)
@@ -459,6 +468,7 @@ function createWindow() {
       inList = true
       update()
     })
+    followRightButton(webContents)
     // The window's own pages never leave: a folder dropped beside the target would replace them.
     webContents.on('will-navigate', (event) => event.preventDefault())
     webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
