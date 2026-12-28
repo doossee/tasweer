@@ -15,7 +15,7 @@ import type { CommandId } from "@/lib/keys"
 import { ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import { inCode, propName, valueName } from "@/lib/names"
 import { useStyle } from "@/lib/style"
-import { isComponent, nameOf, wordsOf } from "@/lib/words"
+import { domOf, isComponent, nameOf, wordsOf } from "@/lib/words"
 
 /** What can be done with everything that is selected. */
 export type Doing = { move(place: Place): void; wrap(direction: "row" | "column"): void; duplicate(): void; remove(): void }
@@ -63,7 +63,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
   const style = useStyle(dom, model)
   const component = isComponent(model, first) && all.every((el) => el.component === first.component) ? model.components[first.component!] : null
   const instances = all.some((el) => isComponent(model, el))
-  const slots = all.flatMap((el) => slotOf(model, el) ?? [])
+  const slots = all.flatMap((el) => slotOf(model, el, domOf(el.id)) ?? [])
   const { cva } = component ?? {}
 
   const pickVariant = (group: string, value: string) =>
@@ -120,6 +120,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
             only={instances ? [...PLACING, ...(component ? slots.flatMap((slot) => ownLook(slot.classes)) : [])] : undefined}
             onPreview={actions.preview}
             onChange={(given) => actions.stage(given.map((one) => ({ type: "class", ...one })))}
+            onAsk={actions.ask}
           />
           {slots.length < all.length && <PanelNote>{all.length - slots.length} из выбранных вид снаружи не принимают, их это не изменит.</PanelNote>}
         </PanelSection>

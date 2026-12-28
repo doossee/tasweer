@@ -48,6 +48,8 @@ const CALLED: Record<string, string> = {
 export const calledOf = (name: string) => name.split(/(?=[A-Z])/).flatMap((part) => CALLED[part.toLowerCase()] ?? []).join(" ")
 
 let page: Tree | undefined
+/** An element as it stands on the page, the copy that is picked before others. */
+export const domOf = (id: string): Element | undefined => (meant?.id === id ? meant : page?.byId.get(id)?.[0])?.doms[0]
 let meant: TreeNode | null = null
 /** The page that is open, and the block that is picked there. A block whose words come from somewhere else is told from others by what it shows there, and each of its copies shows its own. */
 export const knowPage = (tree: Tree | undefined, picked: TreeNode | null) => void ([page, meant] = [tree, picked])

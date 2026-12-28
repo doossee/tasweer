@@ -168,7 +168,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
-  const slot = slotOf(model, el)
+  const slot = slotOf(model, el, dom)
   const settled = settledIn(icon?.icon, el, Boolean(slot))
   const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
   /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
@@ -293,12 +293,13 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
+            onAsk={actions.ask}
           />
         </PanelSection>
       )}
       {!custom && !slot && (!deaf || wraps) && (
         <PanelSection>
-          <PanelNote>{deaf ? `${nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
+          {deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
         </PanelSection>
       )}
 

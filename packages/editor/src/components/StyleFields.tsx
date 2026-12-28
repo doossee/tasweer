@@ -13,6 +13,7 @@ import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, shownNow, stepBy, stepFor, stepsOf, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
+import { isElsewhere, variesIn } from "@/lib/ways"
 
 const SPACE = ["p", "m"] as const
 const NAMES = { p: "Отступ внутри", m: "Отступ снаружи" }
@@ -31,13 +32,16 @@ const CSS = { t: "Top", b: "Bottom", l: "Left", r: "Right" }
 /** What differs from one selected element to another. */
 const MIXED = "разные"
 
+/** A property among others, where nothing else says what it is about. */
+const calledIn = (property: string) => (property === "color" ? "цвет текста" : property === "fontSize" ? "размер текста" : (/^[pm][xytrbl]?$/.test(property) ? NAMES[property[0] as Box] : PROPERTIES[property]?.label ?? property).toLowerCase())
+
 /** Words inside a line have no size of their own. */
 const sizeOf = ({ width, height }: CSSStyleDeclaration) => {
   const sides = [width, height].map(Number.parseFloat)
   return sides.some(Number.isNaN) ? null : sides.map(Math.round).join(" × ")
 }
 
-export type Given = { target: string; changes: Changes }
+export type Given = Pick<Slot, "target" | "picked"> & { changes: Changes }
 
 type Props = {
   title: string
@@ -56,6 +60,8 @@ type Props = {
   only?: string[]
   onPreview(look: Look | null): void
   onChange(given: Given[]): void
+  /** Claude is asked for what comes from somewhere else in the code. */
+  onAsk(text: string): void
 }
 
 const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
@@ -66,7 +72,7 @@ const ICONS: Record<string, (style: CSSStyleDeclaration) => string> = {
 }
 
 /** The look of an element, property by property, in groups. What is set stands there, and the rest is one press away. */
-export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, onPreview, onChange }: Props) {
+export function StyleFields({ title, slots, theme, colors, resolveColor, width, style, usual, only, onPreview, onChange, onAsk }: Props) {
   /** Null is the usual view: what works on this screen. Otherwise only what is given for one condition. */
   const [when, setWhen] = useState<string | null>(null)
   const [adding, setAdding] = useState<string[]>([])
@@ -80,7 +86,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   const some = (...properties: string[]) => slots.some((slot) => find(slot.classes, ...properties))
   const mixed = (...properties: string[]) => slots.some((slot) => (find(slot.classes, ...properties)?.util ?? "") !== (first(...properties)?.util ?? ""))
   /** Where a change goes may be another place in each of them. */
-  const give = (make: (classes: string) => Changes) => onChange(slots.map(({ target, classes }) => ({ target, changes: make(classes) })))
+  const give = (make: (classes: string) => Changes) => onChange(slots.map(({ target, picked, classes }) => ({ target, picked, changes: make(classes) })))
   const placeOf: PlaceOf = (classes, ...properties) => when ?? conditionFor(classes, properties, width, theme)
   const put = (property: string, classes: string, util: string | null): Changes => {
     const condition = placeOf(classes, property)
@@ -95,8 +101,19 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     if (mod && propertyOf(util) && conditionLabel(mod, theme) !== null) others.set(mod, (others.get(mod) ?? 0) + 1)
   }
 
+  const elsewhere = (property: string) => when === null && slots.some((slot) => isElsewhere(slot, property))
+  const varied = [...new Set(slots.flatMap(variesIn).map(calledIn))]
+
   const row = (property: string): ReactNode => {
     const def = PROPERTIES[property]
+    if (elsewhere(property))
+      return (
+        <Field key={property} label={def.label}>
+          <Button variant="ghost" size="sm" className="-ml-2 px-2 text-muted-foreground" title="Это приходит из другого места кода. Нажмите, чтобы поручить Claude" onClick={() => onAsk(`Измени ${calledIn(property)}: `)}>
+            Задаёт код
+          </Button>
+        </Field>
+      )
     const differ = mixed(property)
     const at = differ ? null : first(property)
     const note = differ && def.icons ? MIXED : when === null && at?.condition ? conditionLabel(at.condition, theme) : null
@@ -143,7 +160,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   )
   const parts = (Object.keys(GROUPS) as Group[]).map((name) => {
     const all = (name === "space" ? [...SPACE] : Object.keys(PROPERTIES).filter((p) => PROPERTIES[p].group === name)).filter(allowed)
-    const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p))
+    const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p) || (!isBox(p) && elsewhere(p)))
     return { name, visible, missing: all.filter((p) => !visible.includes(p)) }
   })
   // The size of a block is worth knowing even when it is not set.
@@ -188,6 +205,11 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             </span>
           ))}
         </p>
+      )}
+      {varied.length > 0 && (
+        <PanelNote data-varied="" className="-mt-1">
+          От состояния зависит: {varied.join(", ")}. Изменится то, что сейчас на экране.
+        </PanelNote>
       )}
       {limit && <PanelNote className="-mt-1">Правки коснутся только экранов до {limit[1]} px.</PanelNote>}
       <div className="flex flex-col gap-1.5">{parts.filter(shows).map(group)}</div>

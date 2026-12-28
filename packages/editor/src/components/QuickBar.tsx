@@ -17,7 +17,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { fixedLook, quickOf } from "@/lib/kinds"
+import { fixedLook, quickOf, slotOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import { acting, chainTo, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
@@ -26,6 +26,7 @@ import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
+import { isElsewhere } from "@/lib/ways"
 import { isComponent, labelOf, nameOf, REPEATS, timesOf, type Part } from "@/lib/words"
 
 const SPACE = 8
@@ -162,8 +163,9 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
   const target = custom && model.components[custom.component]
 
   /** Corners that this copy has of its own win over those of the component. */
-  const ownCorners = instance && el.className && tokens(el.className.classes).some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
-  const slot = (instance && !ownCorners) || (el.component && !model.components[el.component].takesClass) ? null : (el.className ?? (el.hasClassName ? null : { target: el.id, classes: "" }))
+  const own = slotOf(model, el, dom)
+  const ownCorners = tokens(own?.classes ?? "").some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
+  const slot = (instance && !ownCorners) || (el.component && !model.components[el.component].takesClass) ? null : own
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
   const swap = icon && (
     <IconSwap model={model} doing={icon} by="bar">
@@ -281,8 +283,8 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
 
           {!custom &&
             slot &&
-            (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
-              const { classes, target } = slot
+            (instance ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property))).map((property) => {
+              const { classes, target, picked } = slot
               const sides = sidesOf(property)
               const find = (properties: string[]) => acting(classes, properties, width, model.theme)
               const at = sides ? decides(sides, find) : find([property])
@@ -301,7 +303,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
                   resolveColor={actions.resolveColor}
                   look="bare"
                   onPreview={actions.preview}
-                  onChange={(next) => actions.stage({ type: "class", target, changes: sides ? sideChanges(sides, classes, condition, next) : property === "size" ? squareOf(classes, condition, next, model.theme.pair) : { [`${condition}/${property}`]: when(next) } })}
+                  onChange={(next) => actions.stage({ type: "class", target, picked, changes: sides ? sideChanges(sides, classes, condition, next) : property === "size" ? squareOf(classes, condition, next, model.theme.pair) : { [`${condition}/${property}`]: when(next) } })}
                 />
               )
             })}
