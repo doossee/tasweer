@@ -726,6 +726,84 @@ test('рядом с единственной кнопкой в свойстве 
   assert.throws(() => edit('move', 'u', { place: { after: id('p') } }), /r/)
 })
 
+test('в другом файле блок сохраняет всё, что значили его имена', async () => {
+  const { p } = project({
+    'src/Home.tsx': `import * as React from "react"
+import { Plus } from "./icons"
+import { useCart } from "./cart"
+import { price } from "./money"
+import type { Row } from "./types"
+import { Part as SidePart, type Kind } from "./Side"
+
+export type Mode = "a"
+
+export function Home() {
+  const { rows } = useCart()
+  return (
+    <main>
+      <section>
+        <Tile icon={Plus} look={{ Plus }} plus={rows[0].Plus}>{price(100)}</Tile>
+        <SidePart kind={"x" as Kind} mode={"a" as Mode} />
+        <React.Fragment>{(rows as Row[]).length}</React.Fragment>
+      </section>
+      <h1>Hi</h1>
+    </main>
+  )
+}
+
+export const Tile = (props) => <b {...props} />
+`,
+    'src/Side.tsx': `import React from "react"
+import { useCart } from "./other"
+import { Plus } from "./math"
+
+export type Kind = "x"
+export function Part() { return <i /> }
+export function Side() {
+  const all = useCart().map((x) => x.price)
+  return (
+    <aside>
+      <p>{Plus(1, 2)}</p>
+    </aside>
+  )
+}
+`,
+    'src/icons.tsx': 'export const Plus = () => <svg />\n',
+    'src/types.ts': 'export type Row = {}\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await stage(p, { type: 'move', id: id('section'), place: { after: id('p') } })
+  const side = (await p.output()).find((o) => o.file === 'src/Side.tsx').after
+  assert.equal(side, `import React from "react"
+import { useCart as useUiCart } from "./cart"
+import { Tile } from "./Home"
+import type { Mode } from "./Home"
+import { Plus as UiPlus } from "./icons"
+import { price } from "./money"
+import { useCart } from "./other"
+import { Plus } from "./math"
+import type { Row } from "./types"
+
+export type Kind = "x"
+export function Part() { return <i /> }
+export function Side() {
+  const { rows } = useUiCart()
+  const all = useCart().map((x) => x.price)
+  return (
+    <aside>
+      <p>{Plus(1, 2)}</p>
+      <section>
+        <Tile icon={UiPlus} look={{ Plus: UiPlus }} plus={rows[0].Plus}>{price(100)}</Tile>
+        <Part kind={"x" as Kind} mode={"a" as Mode} />
+        <React.Fragment>{(rows as Row[]).length}</React.Fragment>
+      </section>
+    </aside>
+  )
+}
+`)
+})
+
 test('условие остаётся на месте, когда на другой странице о нём не знают', async () => {
   const { p } = project({
     'src/Home.tsx': 'import { Button } from "./ui"\n\nexport function Home({ admin }) {\n  return (\n    <main>\n      <h1>Hi</h1>\n      {admin && <Button>Go</Button>}\n    </main>\n  )\n}\n',

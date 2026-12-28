@@ -1,5 +1,5 @@
 // Which names a piece of markup needs from the code around it.
-import { children } from './parse.js'
+import { children, parseSource } from './parse.js'
 
 function bind(pattern, into) {
   if (!pattern) return
@@ -76,6 +76,18 @@ export function references(node) {
 
 /** Names used in `node` and not made in it. */
 export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
+
+/** The same code with other names for what it takes from around it. `markup` stands between tags. */
+export function renamed(code, names, markup) {
+  if (![...names].some(([name, local]) => name !== local)) return code
+  const [head, tail] = markup ? ['(<>', '</>)'] : ['', '']
+  let out = code
+  for (const { name, start, end, short } of references(parseSource(head + code + tail).program).sort((a, b) => b.start - a.start)) {
+    const local = names.get(name) ?? name
+    if (local !== name) out = out.slice(0, start - head.length) + (short ? `${name}: ${local}` : local) + out.slice(end - head.length)
+  }
+  return out
+}
 
 /** Names declared at the top of a module, imports included. */
 export function topNames(ast) {

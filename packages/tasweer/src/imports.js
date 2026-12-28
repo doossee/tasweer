@@ -1,5 +1,7 @@
 // Adds and drops imports the way a person would: in the right group, in alphabetical order.
-import { children } from './parse.js'
+import { EditError } from './errors.js'
+import { parts } from './names.js'
+import { hiddenAt } from './reach.js'
 
 /** The order most import sorters use. */
 const { compare } = new Intl.Collator('en', { caseFirst: 'upper', numeric: true })
@@ -10,37 +12,53 @@ const common = (a, b) => {
   return a.slice(0, i).split('/').length - 1
 }
 
+/** Another name for what comes to a file where its own is taken. A hook stays a hook. */
+function rename(name, taken) {
+  const next = /^use[A-Z]/.test(name) ? `useUi${name.slice(3)}` : /^[a-z]/.test(name) ? `ui${name[0].toUpperCase()}${name.slice(1)}` : `Ui${name}`
+  let n = 1
+  while (taken.has(n > 1 ? next + n : next)) n++
+  return n > 1 ? next + n : next
+}
+
 /**
- * Make components available in this module.
- * @param {{ component: string, imported?: string, importPath: string | null, resolved?: string[] }[]} wanted
+ * Make names of other files available in this module, at one place of it at least.
+ * @param {{ component: string, imported?: string, importPath: string | null, local?: string, resolved?: string[], typeOnly?: boolean }[]} wanted
  * @returns {Map<string, string>} the local name of each
  */
-export function addImports(s, mod, wanted) {
+export function addImports(s, mod, wanted, place) {
   const locals = new Map()
+  const hidden = hiddenAt(mod, place)
   // A component called Error or Map would take the place of the built-in one this file uses.
-  const taken = used(mod.ast)
+  const taken = new Set([...mod.names, ...used(mod.ast)])
   const missing = new Map()
-  for (const { component, imported = component, importPath, resolved = [] } of wanted) {
+  for (const { component, imported = component, importPath, local: own = component, resolved = [], typeOnly = false } of wanted) {
     const sources = [importPath, ...resolved]
-    const known = mod.imports.find((i) => i.imported === imported && sources.includes(i.source) && !i.typeOnly)
+    const alone = /^(\*|default)$/.test(imported)
+    // React is the same by either of its two names.
+    const same = (i) => i.imported === imported || (importPath === 'react' && alone && /^(\*|default)$/.test(i.imported))
+    const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
-    const local = known?.local ?? (importPath && (mod.names.has(component) || taken.has(component)) ? `Ui${component}` : component)
+    if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
+    const local = known?.local ?? (!importPath ? own : taken.has(component) ? rename(component, taken) : component)
     locals.set(component, local)
     if (known || !importPath) continue
-    const from = missing.get(importPath) ?? { named: [], sources }
+    taken.add(local)
+    // A line of types takes either such a name or a list of them.
+    const key = `${importPath} ${typeOnly} ${typeOnly && alone ? local : ''}`
+    const from = missing.get(key) ?? { importPath, typeOnly, named: [], sources }
     if (imported === '*') from.base = `* as ${local}`
     else if (imported === 'default') from.base = local
     else from.named.push({ name: imported, spec: local === imported ? local : `${imported} as ${local}` })
-    missing.set(importPath, from)
+    missing.set(key, from)
   }
-  for (const [importPath, from] of missing) addLine(s, mod, importPath, from)
+  for (const from of [...missing.values()].sort((a, b) => compare(a.importPath, b.importPath))) addLine(s, mod, from)
   return locals
 }
 
-function addLine(s, mod, importPath, { base, named, sources }) {
+function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const { code, importNodes: nodes } = mod
   named.sort((a, b) => compare(a.name, b.name))
-  const host = !base && nodes.find((n) => sources.includes(n.source.value) && n.importKind !== 'type' && n.specifiers.some((x) => x.type === 'ImportSpecifier'))
+  const host = !base && nodes.find((n) => sources.includes(n.source.value) && (n.importKind === 'type') === typeOnly && n.specifiers.some((x) => x.type === 'ImportSpecifier'))
   if (host) {
     const present = host.specifiers.filter((x) => x.type === 'ImportSpecifier')
     for (const { name, spec } of named) {
@@ -52,7 +70,7 @@ function addLine(s, mod, importPath, { base, named, sources }) {
   const quote = /from\s+'/.test(code) ? "'" : '"'
   const semi = /from\s+["'][^"']+["'];/.test(code) ? ';' : ''
   const names = [base, named.length && `{ ${named.map((n) => n.spec).join(', ')} }`].filter(Boolean).join(', ')
-  const line = `import ${names} from ${quote}${importPath}${quote}${semi}`
+  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${semi}`
   if (!nodes.length) {
     // Directives such as "use client" stay on top.
     const top = mod.ast.program.directives.at(-1)
@@ -76,8 +94,10 @@ function used(ast) {
   const names = new Set()
   const visit = (node) => {
     if (node.type === 'ImportDeclaration') return
-    if (node.type === 'Identifier' || node.type === 'JSXIdentifier') names.add(node.name)
-    for (const child of children(node)) visit(child)
+    // <time> is a tag, and <time.Zone> begins with a name of the code.
+    const { name } = node.type === 'JSXMemberExpression' ? node.object : node
+    if (node.type === 'Identifier' || node.type === 'JSXMemberExpression' || (node.type === 'JSXIdentifier' && /^[A-Z]/.test(name))) names.add(name)
+    for (const child of parts(node)) visit(child)
   }
   visit(ast.program)
   return names

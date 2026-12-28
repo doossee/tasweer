@@ -1,7 +1,7 @@
 // What a block takes from the code around it, and whether another place has the same.
 import { EditError } from './errors.js'
 import { indentAt } from './layout.js'
-import { freeNames, madeBy, namesOf, topNames } from './names.js'
+import { freeNames, madeBy, namesOf, references, topNames } from './names.js'
 import { children } from './parse.js'
 
 /** What a node stands in, from the whole file down to itself. */
@@ -22,6 +22,11 @@ const wayToPlace = (mod, place) => {
 
 /** The function, block or loop that a name belongs to at the end of the way. Null when the whole file knows it, or the whole browser. */
 const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name)) ?? null
+/** Tells names that a function or a block around the place has taken for its own. */
+export const hiddenAt = (mod, place) => {
+  const way = place ? wayToPlace(mod, place) : []
+  return (name) => homeOf(way, name) !== null
+}
 
 /** Whether the code there runs only after the line that makes the name. */
 function isReady(way, home, name) {
@@ -38,7 +43,7 @@ const plain = (node) => LITERAL.test(node.type) || (node.type === 'ArrayExpressi
 
 /**
  * A name that a hook gives: `const { t } = useTranslation()`. Wherever else the same is written, it is the same thing.
- * @returns {{ name: string, line: string, uses: string[], simple: boolean } | null}
+ * @returns {{ name: string, line: string, uses: ReturnType<typeof references>, simple: boolean } | null}
  */
 function hooked(mod, name, home) {
   for (const { id, init } of home?.type === 'BlockStatement' ? home.body.flatMap((line) => line.declarations ?? []) : []) {
@@ -46,7 +51,7 @@ function hooked(mod, name, home) {
     const key = id.type === 'Identifier' ? '' : id.type === 'ObjectPattern' ? id.properties.find((p) => p.value?.name === name)?.key?.name : null
     if (init?.type !== 'CallExpression' || !/^use[A-Z]/.test(init.callee.name) || typeof key !== 'string') return null
     const call = mod.code.slice(init.start, init.end).replace(/\s+/g, ' ')
-    return { name, line: `const ${key ? `{ ${key === name ? name : `${key}: ${name}`} }` : name} = ${call}`, uses: freeNames(init), simple: init.arguments.every(plain) }
+    return { name, line: `const ${key ? `{ ${key === name ? name : `${key}: ${name}`} }` : name} = ${call}`, uses: references(init), simple: init.arguments.every(plain) }
   }
   return null
 }
@@ -81,7 +86,7 @@ function guardsOf(mod, way) {
  * @param {object} node the block
  * @param {object} to the module of the other place
  * @param {{ into?: string, before?: string, after?: string }} place
- * @returns {{ names: string[], hooks: { name: string, line: string, uses: string[] }[] }} what the block uses of its file, and the hooks that it needs in another component
+ * @returns {{ uses: Map<string, boolean>, hooks: { name: string, line: string }[] }} what the block takes from its file, with true where only a type is meant, and the hooks that it needs in another component
  */
 export function reach(from, node, to, place) {
   const top = topNames(from.ast)
@@ -89,18 +94,22 @@ export function reach(from, node, to, place) {
   const there = wayToPlace(to, place)
   // The same file a little earlier: the other place is known there under the same id.
   const before = from.file === to.file ? wayToPlace(from, place) : []
-  const fn = to.components.get(elementAt(to, place)?.owner)?.fn
-  const names = []
+  const { owner } = elementAt(to, place) ?? {}
+  const fn = to.components.get(owner)?.fn
+  const used = references(node)
+  const uses = new Map()
+  const take = (found) => found.forEach(({ name, type }) => top.has(name) && uses.set(name, type && (uses.get(name) ?? true)))
   const hooks = []
   const missing = []
-  for (const name of freeNames(node)) {
+  for (const name of new Set(used.map((x) => x.name))) {
     const home = homeOf(here, name)
     const theirs = homeOf(there, name)
     if (!home) {
       // An import finds a name of its own in another file.
       const hidden = top.has(name) ? theirs && from.file === to.file : theirs || topNames(to.ast).has(name)
       if (hidden) throw new EditError(`Блок использует ${name}, а в этом месте так называется другое.`)
-      if (top.has(name)) names.push(name)
+      if (name === owner && from.file === to.file && !here.includes(from.components.get(owner)?.fn)) throw new EditError(`${name} нельзя положить внутрь него самого.`)
+      take(used.filter((x) => x.name === name))
       continue
     }
     if (homeOf(before, name) === home) {
@@ -108,11 +117,14 @@ export function reach(from, node, to, place) {
       continue
     }
     const own = hooked(from, name, home)
-    const same = own?.uses.every((use) => !homeOf(here, use))
-    const known = same && theirs && hooked(to, name, theirs)?.line === own.line && isReady(there, theirs, name) && own.uses.every((use) => originOf(from, use) === originOf(to, use))
+    const same = own?.uses.every((x) => !homeOf(here, x.name))
+    const known = same && theirs && hooked(to, name, theirs)?.line === own.line && isReady(there, theirs, name) && own.uses.every((x) => originOf(from, x.name) === originOf(to, x.name))
     const fits = same && own.simple && !theirs && fn?.body.type === 'BlockStatement' && !freeNames(fn).includes(name)
-    if (known || fits) hooks.push({ name, line: own.line, uses: own.uses })
-    else missing.push(name)
+    if (!known && !fits) missing.push(name)
+    else {
+      hooks.push({ name, line: own.line })
+      take(own.uses)
+    }
   }
   if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${missing.join(', ')}.`)
 
@@ -123,7 +135,7 @@ export function reach(from, node, to, place) {
     const name = !held.has(guard) && freeNames(test).find((x) => new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}!?\\s*[.[]`).test(code))
     if (name) throw new EditError(`Блок показывается, только когда есть ${name}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
   }
-  return { names, hooks }
+  return { uses, hooks }
 }
 
 /** Gives a component the hooks that a block has come with and that it does not have yet, before all that it does itself. */

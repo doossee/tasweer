@@ -220,6 +220,11 @@ export class Project {
     }
   }
 
+  /** Where the thing behind an import is made. Null when it is not in the project. */
+  async keyOf({ source, imported }, file, mods) {
+    return this.exported(await this.resolveFile(source, file), imported, mods, true)
+  }
+
   /** @param {boolean} [any] also names that are not functions, such as `const Dialog = Primitive.Root` */
   async componentKey(tag, mod, mods, any = false) {
     const name = tag.split('.')[0]
@@ -486,20 +491,22 @@ export class Project {
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
-    const { names, hooks } = reach(live, node, there, place)
+    const { uses, hooks } = reach(live, node, there, place)
     const needs = []
-    for (const name of new Set([...names, ...hooks.flatMap((h) => h.uses)])) {
+    for (const [name, typeOnly] of uses) {
       const i = live.imports.find((x) => x.local === name)
-      const key = /^[A-Z]/.test(name) ? await this.componentKey(name, live, mods) : null
-      if (key && key === `${target}#${goal.owner}`) throw new EditError(`${name} нельзя положить внутрь него самого.`)
-      if (key?.startsWith(`${target}#`)) needs.push({ component: name, importPath: null })
+      const key = i ? await this.keyOf(i, live.file, mods) : `${live.file}#${name}`
+      if (key === `${target}#${goal.owner}` && target !== live.file) throw new EditError(`${name} нельзя положить внутрь него самого.`)
+      if (key?.startsWith(`${target}#`)) needs.push({ component: name, importPath: null, local: key.slice(target.length + 1) })
       else if (i) {
-        const source = i.source.startsWith('.') && target !== live.file ? relativeImport(target, path.posix.join(path.posix.dirname(live.file), i.source)) : i.source
-        needs.push({ component: name, imported: i.imported, importPath: source })
-      } else if (name !== 'React' && target !== live.file) {
+        const importPath = i.source.startsWith('.') && target !== live.file ? relativeImport(target, path.posix.join(path.posix.dirname(live.file), i.source)) : i.source
+        const resolved = []
+        for (const x of there.imports) if (key && x.imported === i.imported && (await this.keyOf(x, target, mods)) === key) resolved.push(x.source)
+        needs.push({ component: name, imported: i.imported, importPath, resolved, typeOnly })
+      } else {
         const exported = [...live.exports].find(([, local]) => local === name)
         if (!exported) throw new EditError(`Блок использует ${name}, а это имя не экспортируется из ${live.file}.`)
-        needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file) })
+        needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file), typeOnly })
       }
     }
     return { code: unmarked(cut(live, node, startOf(live, element.listNode, node))), needs, ...(hooks.length && { hooks }) }
