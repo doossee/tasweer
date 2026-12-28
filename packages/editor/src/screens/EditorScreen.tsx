@@ -1276,7 +1276,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       if (id) setDock(attend)
                       select(id, options)
                     }}
-                    onStage={(edit) => (edit.type === "move" ? moveBlock(edit.id, edit.place) : actions.stage(edit))}
+                    onStage={(edit) => {
+                      if ("value" in edit && edit.value === "") say(`Пустой текст не сохраняется. Чтобы убрать блок, удалите его${hint("remove")}`)
+                      else if (edit.type === "move") moveBlock(edit.id, edit.place)
+                      else actions.stage(edit)
+                    }}
                     carried={carried}
                     onPut={putDown}
                     onTry={(id, place) => (id ? tryMove(id, place) : tryPiece(place))}

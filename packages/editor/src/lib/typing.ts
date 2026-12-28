@@ -97,7 +97,7 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
       box.remove()
       words.placeholder = hint
     } else box.replaceWith(words)
-    onDone(save && next && next !== was ? next : null)
+    onDone(save && next !== was ? next : null)
   }
   box.addEventListener('blur', () => finish(true))
   box.addEventListener('keydown', (e) => {

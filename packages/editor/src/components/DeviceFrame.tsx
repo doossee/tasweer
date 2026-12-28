@@ -494,7 +494,7 @@ export function DeviceFrame(props: Props) {
       // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
       if (document.activeElement === iframe.current) iframe.current!.blur()
       window.focus()
-      if (next) onSave(next)
+      if (next !== null) onSave(next)
     })
   }
 

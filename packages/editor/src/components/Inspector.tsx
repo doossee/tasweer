@@ -202,7 +202,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
           {el.texts.map((t) => (
-            <TextField key={t.index} label="Текст" value={t.value} onCommit={(v) => v.trim() && stage({ type: "text", id, index: t.index, value: v.trim() })} />
+            <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}
           <PropFields el={el} props={content} onChange={setProp} />
         </PanelSection>
