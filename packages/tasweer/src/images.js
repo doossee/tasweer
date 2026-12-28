@@ -12,7 +12,7 @@ import { parseModule, parseSource, tagName } from './parse.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
-import { addressesIn, isBase, isPicture, placesIn, placesOf, swapped } from './sources.js'
+import { addressesIn, isBase, isPicture, partOf, placesIn, placesOf, swapped } from './sources.js'
 
 /** Attributes that name a picture and do not show it, or do something else altogether. */
 const ASIDE = /^(on[A-Z]\w*|key|id|ref|href|to|alt|title|aria-.*)$/
@@ -120,6 +120,7 @@ export class Images {
     if (isPicture(file)) return { file }
     const mod = this.plain(file)
     if (!mod) return null
+    if (/\.json$/.test(file)) return { mod, value: mod.ast.program.body[0].expression }
     if (mod.exports.has(name)) return this.defined(mod, mod.exports.get(name), depth + 1)
     const passed = mod.passed.get(name)
     if (passed) return this.handed(await this.importOf(passed.source, file), passed.imported, depth + 1)
@@ -128,6 +129,20 @@ export class Images {
       if (found) return found
     }
     return null
+  }
+
+  /** Where the code writes out what `logo` or `photos.hero` is. A place that says it by itself is its own origin. */
+  async origin(mod, place, depth = 0) {
+    const { node } = place
+    let found = null
+    if (node.type === 'Identifier') found = await this.defined(mod, node.name)
+    else if (/^(Optional)?MemberExpression$/.test(node.type) && depth < 6) {
+      const whole = await this.origin(mod, { node: node.object }, depth + 1)
+      found = partOf(whole.place.node, node)
+      if (found) found.mod = whole.mod
+    }
+    if (!found?.value || depth > 6) return { mod, place }
+    return this.origin(found.mod, { near: false, name: node.name ?? null, about: null, short: false, ...found, node: found.value }, depth + 1)
   }
 
   /** What a string of the code comes to. */
@@ -187,10 +202,10 @@ export class Images {
 
   /**
    * Where the code says which picture this is.
-   * @param {{ ids?: string[], src: string, nth?: [number, number][], words?: string }} asked `ids` are the elements that the picture comes through, the nearest first, and `src` its address on the page. In a list `nth` is its place in the row and how many there are, the same for the rows around, and `words` stand there with it
+   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string }} asked `ids` are the elements that the picture comes through, the nearest first, `src` is its address on the page, and `sheet` says that the styles of the site have put it there. In a list `nth` is its place in the row and how many there are, the same for the rows around, and `words` stand there with it
    * @returns {Promise<object[]>} one place, or several that only the person can tell apart
    */
-  async find({ ids = [], src, nth = [], words = '' }) {
+  async find({ ids = [], src, sheet = false, nth = [], words = '' }) {
     const shown = this.shown(src)
     const files = []
     for (const id of ids) {
@@ -199,9 +214,12 @@ export class Images {
       files.push(file)
       for (const attr of element.node.openingElement.attributes) {
         if (attr.type !== 'JSXAttribute' || ASIDE.test(tagName(attr.name))) continue
-        for (const [at, place] of placesOf(attr.value).entries()) {
-          const target = await this.shows(live, place, shown)
-          if (target) return [{ ...place, target, mod: live, id, element, attr, name: tagName(attr.name), at, line: element.line }]
+        for (const [at, said] of placesOf(attr.value).entries()) {
+          const { mod, place } = await this.origin(live, said)
+          const target = await this.shows(mod, place, shown)
+          if (!target) continue
+          if (place !== said) return [{ ...place, target, mod, file: mod.file, line: place.node.loc.start.line }]
+          return [{ ...place, target, mod, id, element, attr, name: tagName(attr.name), at, line: element.line }]
         }
       }
     }
@@ -210,12 +228,13 @@ export class Images {
       const found = places.filter(test)
       return found.length ? found : places
     }
-    const all = await this.nearest(files, shown)
+    const styles = sheet ? this.project.filesLike(/\.(css|scss|sass|less)$/).flatMap((file) => this.styled(file, shown)) : []
+    const all = styles.length ? styles : await this.nearest(files, shown)
     const named = closer(all, ({ about }) => about && line(words).includes(line(about)))
     return nth.reduce((places, [at, of]) => closer(places, ({ lists }) => lists?.some((list) => list.at === at && list.size === of)), named)
   }
 
-  /** Places outside of tags: in data, in constants, in styles. Those in the files around come first, then in what they import, and then anywhere. */
+  /** Places in data and in constants. Those in the files around come first, then in what they import, and then anywhere. */
   async nearest(files, shown) {
     const name = shown.file ? path.posix.basename(shown.file) : decoded(new URL(normal(shown.address)).pathname).split('/').at(-1)
     if (!name || shown.drawn) return []
@@ -225,15 +244,11 @@ export class Images {
     const data = this.project.filesLike(/\.json$/).filter((file) => has(this.project.text(file) ?? ''))
     const used = await Promise.all(files.flatMap((file) => (this.plain(file)?.imports ?? []).map((i) => this.importOf(i.source, file))))
     const groups = [files, used, [...wanted, ...data]].map((group) => [...new Set(group)].filter((file) => wanted.includes(file) || data.includes(file)))
-    let tags = []
     for (const group of groups) {
       const found = (await Promise.all(group.map((file) => this.said(file, shown)))).flat()
-      const free = found.filter((place) => !place.tag)
-      if (free.length) return free
-      if (!tags.length) tags = found
+      if (found.length) return found
     }
-    const styles = this.project.filesLike(/\.(css|scss|sass|less)$/).flatMap((file) => this.styled(file, shown))
-    return styles.length ? styles : tags
+    return []
   }
 
   /** Names under which index files give a picture to others. */
@@ -247,13 +262,13 @@ export class Images {
     return [...found]
   }
 
-  /** Places of one file of the code that show the picture. */
+  /** Places of one file of the code that show the picture. What another tag shows is another picture, even if the file is the same. */
   async said(file, shown) {
     const mod = this.plain(file)
     if (!mod) return []
     const found = []
     for (const place of placesIn(mod.ast)) {
-      if (place.node.type === 'Identifier' && !mod.imports.some((i) => i.local === place.node.name)) continue
+      if (place.tag || (place.node.type === 'Identifier' && !mod.imports.some((i) => i.local === place.node.name))) continue
       // A part of a sum that has been found as a whole.
       if (found.some(({ node }) => node.start <= place.node.start && node.end >= place.node.end)) continue
       const target = await this.shows(mod, place, shown)
@@ -455,11 +470,12 @@ export class Images {
 
   /**
    * Puts another picture in the place of one.
-   * @param {{ ids?: string[], src: string, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, width?: number, height?: number }} asked `index` is the choice of the person when there are several places
+   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, width?: number, height?: number }} asked `index` is the choice of the person when there are several places
    */
-  async replace({ ids, src, nth, words, index, kept, name, width, height }) {
+  async replace(asked) {
     const { project } = this
-    const [place, places] = await this.chosen({ ids, src, nth, words, index })
+    const { ids, src, index, kept, name, width, height } = asked
+    const [place, places] = await this.chosen(asked)
     const isTag = Boolean(place.id)
     // The same place may have got another picture already: the new one goes on with that edit.
     const last = isTag
@@ -470,7 +486,7 @@ export class Images {
       const before = project.edits
       project.drop(again)
       try {
-        return await new Images(project).replace({ ids, src: again.picture.src, nth, words, index: again.picture.index, kept, name, width, height })
+        return await new Images(project).replace({ ...asked, src: again.picture.src, index: again.picture.index })
       } catch (error) {
         project.edits = before
         throw error
@@ -584,8 +600,8 @@ export class Images {
 }
 
 /** Whether another picture can take the place of one, and where. Nothing changes. */
-export async function placesFor(project, { ids, src, nth, words }) {
-  const places = await new Images(project).find({ ids, src, nth, words })
+export async function placesFor(project, asked) {
+  const places = await new Images(project).find(asked)
   return { why: places.length ? null : FROM_DATA, places: places.map(({ mod, file = mod?.file, line, name, about = null }) => ({ file, line, name, about })) }
 }
 

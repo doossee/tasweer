@@ -251,6 +251,8 @@ export function DeviceFrame(props: Props) {
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)
+    // A picture takes its room only when it has come.
+    d.addEventListener('load', follow, { capture: true })
     // Panels come and go beside the site, and it takes another width.
     d.defaultView.addEventListener('resize', () => {
       measure()

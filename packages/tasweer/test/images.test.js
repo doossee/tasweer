@@ -163,6 +163,82 @@ test('когда не понять, какая из одинаковых кар�
   await assert.rejects(site.replace('/api/media/5', ids, 'a.png', png(1)), /приходит из данных/)
 })
 
+test('картинка находится за именем, под которым код её держит', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import data from './data.json'
+import { photos } from './photos'
+
+const none = '/images/none.jpg'
+const other = '/images/none.jpg'
+
+export function Page() {
+  return (
+    <main>
+      <img src={photos.hero} alt="" />
+      <img src={photos.team[1].photo} alt="" />
+      <img src={photos['about']} alt="" />
+      <img src={other} alt="" />
+      <img src={data.shop.photo} alt="" />
+    </main>
+  )
+}
+`,
+    'src/photos.ts': `import none from './none.jpg'
+
+export const photos = {
+  hero: none,
+  about: '/images/none.jpg',
+  shop: '/images/none.jpg',
+  team: [
+    { photo: none },
+    { photo: none },
+  ],
+} as const
+`,
+    'src/data.json': `{
+  "shop": { "photo": "/images/none.jpg" },
+  "park": { "photo": "/images/none.jpg" }
+}
+`,
+    'src/none.jpg': jpg(1), 'public/images/none.jpg': jpg(2),
+  })
+  // The same stub stands everywhere, and still nobody has to be asked.
+  for (const [i, src] of ['/src/none.jpg', '/src/none.jpg', '/images/none.jpg', '/images/none.jpg', '/images/none.jpg'].entries()) await site.replace(src, site.by('img', i), `${['Мост', 'Лес', 'Дом', 'Двор', 'Лавка'][i]}.png`, png(i))
+  assert.deepEqual((await site.changes()).code.split('\n').filter((l) => l[0] === '+').map((l) => l.slice(1).trim()), [
+    "import les from './les.png'",
+    "import most from './most.png'",
+    'hero: most,',
+    "about: '/images/dom.png',",
+    '{ photo: les },',
+    "const other = '/images/dvor.png'",
+    '"shop": { "photo": "/images/lavka.png" },',
+  ])
+})
+
+test('картинку из данных не спутать с такой же в другом месте сайта', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import './page.css'
+
+export function Page({ post }) {
+  return (
+    <main className="hero">
+      <a href="/images/a.jpg">
+        <img src="/images/a.jpg" alt="" />
+      </a>
+      <img src={post.image} alt="" />
+    </main>
+  )
+}
+`,
+    'src/page.css': '.hero { background: url(/images/a.jpg); }\n',
+    'public/images/a.jpg': jpg(1),
+  })
+  const asked = { ids: [site.by('img', 1), site.by('main')], src: '/images/a.jpg' }
+  assert.match((await site.call('image', asked)).why, /приходит из данных/)
+  // The one behind the page is in the styles, and the page knows that.
+  assert.deepEqual((await site.call('image', { ids: [site.by('main')], src: asked.src, sheet: true })).places, [{ file: 'src/page.css', line: 1, name: 'url', about: null }])
+})
+
 test('место картинки находится в условиях, шаблонах, стилях и за общим файлом', async (t) => {
   const site = await gallery(t, {
     'src/Page.tsx': `import data from './data.json'
@@ -202,7 +278,7 @@ export function Page({ dark }) {
   const names = ['Луна', 'Зима', 'new', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь']
   const places = [['img', 0, '/src/assets/night.jpg'], ['img', 1, '/src/assets/banner.jpg'], ['img', 2, '/images/logo.svg'], ['img', 3, '/images/a.jpg'], ['img', 4, '/images/a.jpg'], ['img', 5, '/src/assets/night.jpg'],
     ['img', 6, '/images/a.jpg'], ['img', 7, '/images/b.jpg'], ['section', 0, '/src/assets/day.jpg'], ['section', 1, '/images/a.jpg'], ['main', 0, '/src/hero.jpg']]
-  for (const [i, [tag, n, src]] of places.entries()) await site.replace(src, site.by(tag, n), `${names[i]}.png`, png(i))
+  for (const [i, [tag, n, src]] of places.entries()) await site.replace(src, site.by(tag, n), `${names[i]}.png`, png(i), { sheet: tag === 'main' })
   const { code, pictures } = await site.changes()
   assert.deepEqual(code.split('\n').filter((l) => l[0] === '+').map((l) => l.slice(1).trim()), [
     '"items": [{ "title": "Чай", "image": "/images/pyat.png" }]',
@@ -377,6 +453,7 @@ test('файл называется по-русски понятно и так, 
   assert.equal(name('Hero Image.webp'), 'hero-image.png')
   assert.equal(name('photo.jpeg', { kind: 'jpg', was: 'src/assets/heroImage.png', beside: ['heroImage.png', 'coffeeBag.png'] }), 'heroImage2.jpeg')
   assert.equal(name('Чай (1).png', { beside: ['main_logo.svg', 'chay.jpg'] }), 'chay_2.png')
+  assert.equal(name('IMG_1.jpg', { was: 'public/work-1.jpg', beside: ['work-1.jpg', 'work-2.jpg', 'work-3.jpg'] }), 'work-4.png')
   // What a camera, a messenger or a program has given says nothing.
   for (const given of ['Снимок экрана 2026-12-28 в 18.43.11.png', 'Screenshot 2026-12-28 at 6.43.11 PM.png', 'IMG_2041.png', 'photo_2026-12-28_18-43-11.png', 'Frame 1000002345.png', '6f1ed002ab5595859014ebf0951522d9.png', '山.png', '1.png']) {
     assert.equal(name(given, { was: 'public/hero-2.jpg', beside: ['hero.jpg', 'hero-2.jpg'] }), 'hero-3.png', given)

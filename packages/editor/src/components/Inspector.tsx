@@ -21,7 +21,6 @@ import { useKeyName } from "@/lib/keys"
 import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
-import type { Spot } from "@/lib/photos"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours, type TreeNode } from "@/lib/tree"
@@ -133,11 +132,11 @@ type ElementProps = {
   files: string[]
   page: string[]
   /** The picture that it is, or only frames. */
-  picture: Spot | null
+  picture: Element | null
   actions: Actions
   doing: Doing
   send: Send
-  onSwap(picture: Spot): void
+  onSwap(): void
 }
 
 export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, picture, actions, doing, send, onSwap }: ElementProps) {
@@ -231,7 +230,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       {(el.texts.length > 0 || content.length > 0 || picture) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
-          {picture && <PictureField picture={picture} onSwap={() => onSwap(picture)} />}
+          {picture && <PictureField dom={picture} onSwap={onSwap} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}

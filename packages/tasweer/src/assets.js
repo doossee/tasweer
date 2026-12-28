@@ -148,7 +148,8 @@ function usual(names) {
  *   `given` is the name of the person's file. When it says nothing, the new one goes by the picture it takes the place of, or by the component it stands in. `beside` are the pictures of the folder
  */
 export function nameFor({ given = '', was, owner, kind, beside, taken = () => false }) {
-  const stem = [bare(stemOf(given)), was && first(bare(stemOf(was))), owner].find((name) => name && speaks(name)) ?? 'picture'
+  const old = was && bare(stemOf(was))
+  const stem = [bare(stemOf(given)), old && first(old), owner].find((name) => name && speaks(name)) ?? 'picture'
   const style = usual(beside)
   const words = wordsOf(stem)
   while (words.length > 1 && words.join('-').length > 48) words.pop()
@@ -157,7 +158,9 @@ export function nameFor({ given = '', was, owner, kind, beside, taken = () => fa
   const name = STYLES[style](words)
   // On a Mac `Hero.png` and `hero.png` are one file, and `hero.jpg` beside `hero.png` would only confuse.
   const busy = (one) => beside.some((other) => stemOf(other).toLowerCase() === one.toLowerCase()) || taken(`${one}.${end}`)
+  // After work-1, work-2 and work-3 comes work-4.
+  const inRow = old && stem === first(old) && stem !== old
   let next = name
-  for (let n = 2; busy(next); n++) next = `${name}${{ kebab: '-', snake: '_' }[style] ?? ''}${n}`
+  for (let n = 2; busy(next) || (inRow && next === name); n++) next = `${name}${{ kebab: '-', snake: '_' }[style] ?? ''}${n}`
   return `${next}.${end}`
 }

@@ -36,7 +36,8 @@ const isSum = (node) => node.type === 'BinaryExpression' && node.operator === '+
 
 /**
  * The places of an expression that may say which picture it shows, in the order of the code: strings, templates, sums of
- * them, and names. `near` is set for `new URL('./a.png', import.meta.url)`, which looks from the file and not from the page.
+ * them, and names: `photo` and `photos.hero`. `near` is set for `new URL('./a.png', import.meta.url)`, which looks from the
+ * file and not from the page.
  * @returns {{ node: object, near: boolean }[]}
  */
 export function placesOf(node, out = [], near = false) {
@@ -61,7 +62,9 @@ export function placesOf(node, out = [], near = false) {
       if (isSum(node)) out.push({ node, near })
       return isSum(node) ? each([node.left, node.right]) : out
     case 'MemberExpression': case 'OptionalMemberExpression':
-      return isUrl(node.object) ? placesOf(node.object, out) : out
+      if (isUrl(node.object)) return placesOf(node.object, out)
+      out.push({ node, near })
+      return out
     case 'NewExpression':
       return isUrl(node) ? placesOf(node.arguments[0], out, node.arguments.length > 1) : out
     case 'CallExpression': case 'OptionalCallExpression':
@@ -75,6 +78,18 @@ export function placesOf(node, out = [], near = false) {
 }
 
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
+/** What an object says of itself. */
+const aboutOf = (node) => node.properties.find((p) => /^(title|name|label|heading|alt)$/.test(nameOf(p.key)) && p.value?.type === 'StringLiteral')?.value.value ?? null
+
+/** What `photos.hero` or `photos[0]` is in the object or the list behind `photos`. Null when the code does not write it out. */
+export function partOf(node, { property, computed }) {
+  while (/^(TS(As|Satisfies)|Parenthesized)Expression$/.test(node.type)) node = node.expression
+  const key = computed && !/^(String|Numeric)Literal$/.test(property.type) ? null : nameOf(property)
+  if (key === null) return null
+  if (node.type === 'ArrayExpression') return node.elements[key] ? { value: node.elements[key], name: null, about: null, short: false } : null
+  const found = node.type === 'ObjectExpression' && node.properties.find((p) => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key) === key)
+  return found ? { value: found.value, name: key, about: aboutOf(node), short: found.shorthand } : null
+}
 
 /**
  * The same all over a file. `lists` are the arrays that a place stands in, from the outer one, `name` is the property or
@@ -92,10 +107,7 @@ export function* placesIn(ast) {
     }
     if (isUrl(node) && node.arguments.length > 1) return yield* visit(node.arguments[0], { ...on, near: true })
     let next = { ...on, near: false, short: false }
-    if (node.type === 'ObjectExpression') {
-      const says = node.properties.find((p) => /^(title|name|label|heading|alt)$/.test(nameOf(p.key)) && p.value?.type === 'StringLiteral')
-      next.about = says?.value.value ?? on.about
-    }
+    if (node.type === 'ObjectExpression') next.about = aboutOf(node) ?? on.about
     if (node.type === 'ObjectProperty') next = { ...next, name: nameOf(node.key) ?? on.name, short: node.shorthand }
     if (node.type === 'VariableDeclarator') next.name = nameOf(node.id) ?? on.name
     if (node.type === 'JSXAttribute') next = { ...next, name: nameOf(node.name), tag: true }

@@ -39,7 +39,7 @@ export function pictureIn({ doms }: TreeNode): Element | null {
 }
 
 /** How the site itself calls the picture. One that only lives in the memory of the page has no address. */
-function sourceOf(dom: Element): string | null {
+export function sourceOf(dom: Element): string | null {
   const given = isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom)
   if (!given || given.startsWith("data:")) return given || null
   const url = URL.parse(given, dom.ownerDocument.baseURI)
@@ -69,6 +69,7 @@ export function spotOf(dom: Element, tree: Tree): Spot | null {
   return {
     dom, src,
     ids: chain.map((n) => n.id),
+    ...(!isImage(dom) && !(dom as HTMLElement).style.backgroundImage && { sheet: true }),
     ...(rows.length && { nth: rows.map(({ at, of }): [number, number] => [at, of]), words: rows[0].node.doms.map((d) => d.textContent).join(" ").slice(0, MOST_WORDS) }),
   }
 }

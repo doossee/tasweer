@@ -194,8 +194,8 @@ export const addressOf = (place: Place) => ("into" in place ? place.into : "befo
 
 /** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. */
 export type Photo = { kept: string; name: string; width: number; height: number; bytes: number }
-/** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
-export type Shown = { src: string; ids: string[]; nth?: [at: number, of: number][]; words?: string }
+/** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
+export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string }
 /** Where the code names it. `about` is what the data around says of itself. */
 export type PhotoPlace = { file: string; line: number; name: string | null; about: string | null }
 
@@ -400,7 +400,7 @@ export const keepPicture = (data: string) => call<{ kept: string; bytes: number 
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
-export const findPicture = ({ src, ids, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, nth, words })
+export const findPicture = ({ src, ids, sheet, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, sheet, nth, words })
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

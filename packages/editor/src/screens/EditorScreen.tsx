@@ -279,8 +279,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const chosen = copies[copy] ?? copies[0]
   /** The picture that is selected, or that what is selected only frames. */
   const picture = useMemo(() => {
-    const dom = chosen && !more.length && pictureIn(chosen)
-    return dom ? spotOf(dom, frame!.tree) : null
+    const dom = chosen && !more.length ? pictureIn(chosen) : null
+    return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model])
   knowPage(frame?.tree, chosen ?? null)
   const asWhole = (id: string) => wholeOf(model, frame?.tree, id, entered)
@@ -1032,6 +1032,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     onCarry: (files) => setCarried({ files }),
     onStuck: (why) => say(why, false, { label: "Поручить Claude", run: () => askClaude("Замени эту картинку: ") }),
   })
+  /** The page may show another file by now than when it was selected. */
+  const swapPicture = () => {
+    const over = spotOf(picture!, frame!.tree)
+    if (over) photos.swap(over)
+  }
   const [told, setTold] = useKept("pictures-told", 0)
   const latestModel = useRef(model)
   latestModel.current = model
@@ -1139,7 +1144,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             ) : picks.length > 1 ? (
               <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} picture={picture} actions={actions} doing={doing} send={send} onSwap={photos.swap} />
+              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} picture={picture} actions={actions} doing={doing} send={send} onSwap={swapPicture} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -1380,7 +1385,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? () => photos.swap(picture) : undefined} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? swapPicture : undefined} onFull={() => toggleTab("props")} />
                       ))
                     }
                     menu={menu}
