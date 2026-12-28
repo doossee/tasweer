@@ -670,6 +670,8 @@ export default function tasweer(given = {}, chosen = false) {
       for (const file of targets) {
         const rel = project.rel(file)
         const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
+        // Vite remembers a picture that nobody imports any more, such as one that was taken back. The page has no use for it.
+        const isIdle = (mod) => isPicture(rel) && !mod.importers.size
         for (const mod of mods ?? []) {
           // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above. Those who ask more of a picture are told themselves.
           if (!mod.id || asksMore(mod.id)) continue
@@ -685,12 +687,11 @@ export default function tasweer(given = {}, chosen = false) {
           }
           // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
           const gone = !project.exists(rel) && !project.created().includes(rel)
-          // Nor does the page need a picture that nobody imports any more. One comes back that way after it was taken away.
-          if (gone || (isPicture(rel) && !mod.importers.size)) env.moduleGraph.invalidateModule(mod)
+          if (gone || isIdle(mod)) env.moduleGraph.invalidateModule(mod)
           else await env.reloadModule(mod)
         }
         // An imported one has got its new address above.
-        if (isPicture(rel)) whole ||= isOld(rel) && ![...(mods ?? [])].some((mod) => mod.id)
+        if (isPicture(rel)) whole ||= isOld(rel) && ![...(mods ?? [])].some((mod) => mod.id && !isIdle(mod))
         else if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(rel)) whole = true
       }
       if (whole) server.ws.send({ type: 'full-reload' })
