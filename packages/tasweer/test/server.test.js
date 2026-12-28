@@ -12,6 +12,7 @@ import { Project } from '../src/project.js'
 import { Sessions } from '../src/sessions.js'
 import { Pictures } from '../src/pictures.js'
 import { DIRECTIONS, Tasks, plainTask, prompt } from '../src/tasks.js'
+import { open } from './site.js'
 
 const listen = (handler) =>
   new Promise((resolve) => {
@@ -53,6 +54,19 @@ test('данные другого сервера открыты для чтен�
       server.closeAllConnections()
       server.close()
     }
+  }
+})
+
+test('адрес, который не прочитать, не останавливает сервер', async () => {
+  const site = await open('')
+  try {
+    for (const target of ['/img/50%.png', '//']) {
+      const status = await new Promise((done, fail) => http.get(site.url, { path: target, signal: AbortSignal.timeout(3000) }, (res) => done(res.resume().statusCode)).on('error', fail))
+      assert.ok(status < 500, `${target}: ${status}`)
+    }
+    assert.equal((await site.call('ping')).root, site.root)
+  } finally {
+    await site.close()
   }
 })
 

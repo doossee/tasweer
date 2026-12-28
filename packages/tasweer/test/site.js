@@ -84,7 +84,7 @@ import('node:fs').then(async ({ default: fs }) => {
   const model = await call('model')
   const id = (tag) => Object.values(model.elements).find((e) => e.tag === tag).id
   return {
-    root, call, until, id, git,
+    root, url, call, until, id, git,
     told: () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
     async close() {
       await server.close()

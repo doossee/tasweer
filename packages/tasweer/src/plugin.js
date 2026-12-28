@@ -952,7 +952,9 @@ export default function tasweer(given = {}, chosen = false) {
     }
 
     server.middlewares.use(async (req, res, next) => {
-      const url = new URL(req.url, 'http://localhost')
+      const url = addressOf(req.url)
+      // Vite has its own answer to an address that nobody can read.
+      if (!url) return next()
       const base = config.base === '/' ? '' : config.base.replace(/\/$/, '')
       const route = url.pathname.replace(base, '')
       if (!route.startsWith('/__tasweer') || route.startsWith('/__tasweer/data/')) {
@@ -1049,6 +1051,16 @@ export default function tasweer(given = {}, chosen = false) {
   }
 
   return plugin
+}
+
+/** Where a request goes. Null for `//` and `/50%.png`. */
+function addressOf(target) {
+  try {
+    const url = new URL(target, 'http://localhost')
+    return decodeURIComponent(url.pathname) && url
+  } catch {
+    return null
+  }
 }
 
 const launcher = (base) => `
