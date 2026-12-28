@@ -5,7 +5,7 @@ import { EditError } from './errors.js'
 import { dropImports } from './imports.js'
 import { indentAt, lineStart } from './layout.js'
 import { LABELS, TECHNICAL } from './literals.js'
-import { children, parseSource, renderedText } from './parse.js'
+import { bare, children, parseSource, renderedText } from './parse.js'
 
 /** Properties that say how a thing is called. A function under one of them draws its name: `header: () => t('name')`. */
 const NAMES = /^(label|title|header|heading|name|text|caption|children|content|question)|(Label|Title|Header|Name|Text)$/
@@ -14,7 +14,6 @@ const IDS = new Set(['key', 'id', 'value', 'name', 'type', 'path', 'to', 'href',
 
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
 const isFunction = (node) => /Function/.test(node.type)
-const bare = (node) => (/^TS(As|Satisfies|NonNull)Expression$/.test(node?.type) || node?.type === 'ParenthesizedExpression' ? bare(node.expression) : node)
 const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null)
 
 /**
