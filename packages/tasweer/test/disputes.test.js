@@ -733,3 +733,34 @@ test('отправленное приняли одним коммитом, а ф
   assert.deepEqual([model.choice, model.git.behind, model.edits.map((e) => [e.file, e.stale, e.value])], [null, 0, [['src/pages/Home.tsx', false, 'Переводы']]])
   assert.match((await site.diff())['src/pages/Home.tsx'], /-.*Выплаты<\/h1>\n\+.*Переводы<\/h1>/)
 })
+
+test('страница, которая попросила файл посреди обновления или правки, получает его с правками', async (t) => {
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  // Other plugins of a project take their time, and so do its hooks.
+  let slow = 0
+  const late = { name: 'late', transform: async (_, id) => void (slow && id.includes('Page.tsx') && (await wait(slow))) }
+  const site = await shared(t, { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD }, { plugins: [late] })
+  fs.writeFileSync(path.join(site.root, '.git/hooks/post-merge'), '#!/bin/sh\nsleep 0.5\n', { mode: 0o755 })
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })
+  site.maria.push({ 'src/Page.tsx': [['Платежи', 'Приходы'], ['Сегодня', 'Вчера']] })
+  assert.equal((await site.update()).choice.disputes.length, 1)
+  // While git puts a file, there is none for a moment.
+  const isHere = () => fs.existsSync(path.join(site.root, 'src/Page.tsx')) && site.read('src/Page.tsx').includes('Приходы')
+  const asked = (async () => {
+    while (!isHere()) await wait(1)
+    return site.page('src/Page.tsx')
+  })()
+  const updated = site.decide()
+  assert.match(await asked, /Выплаты[^]*Вчера/)
+  assert.deepEqual((await updated).edits.map((e) => [e.value, e.stale]), [['Выплаты', false]])
+  assert.match(await site.page('src/Page.tsx'), /Выплаты[^]*Вчера/)
+
+  // An edit that comes while the page still waits for the one before.
+  slow = 300
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Переводы' })
+  const first = site.page('src/Page.tsx')
+  await wait(100)
+  await site.edit({ type: 'text', id: site.by('h2'), index: 0, value: 'Акции' })
+  assert.match(await site.page('src/Page.tsx'), /Переводы[^]*Акции/)
+  await first
+})

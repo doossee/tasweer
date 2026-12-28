@@ -16,7 +16,7 @@ export class Phrases {
   sent = new Map()
   count = 0
 
-  /** @param {{ project: import('./project.js').Project, modules(): Iterable<{ id: string | null, url: string }>, send(event: string, data: object): void }} host */
+  /** @param {{ project(): import('./project.js').Project, modules(): Iterable<{ id: string | null, url: string }>, send(event: string, data: object): void }} host */
   constructor(host) {
     this.host = host
   }
@@ -27,7 +27,8 @@ export class Phrases {
 
   /** Tells the page what is said differently in these files. @returns {Set<string>} those that need nothing more */
   tell(files) {
-    const { project, modules, send } = this.host
+    const { modules, send } = this.host
+    const project = this.host.project()
     const done = new Set()
     const known = files.filter((f) => this.taken.has(f))
     if (!known.length) return done

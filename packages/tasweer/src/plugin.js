@@ -115,7 +115,7 @@ export default function tasweer(given = {}, chosen = false) {
       await project.loadPalette()
       sessions = new Sessions(config.root)
       project.load(sessions.current)
-      phrases = new Phrases({ project, modules: () => env.moduleGraph.idToModuleMap.values(), send: (event, data) => server.ws.send(event, data) })
+      phrases = new Phrases({ project: () => arriving ?? project, modules: () => env.moduleGraph.idToModuleMap.values(), send: (event, data) => server.ws.send(event, data) })
       writeClasses()
       serve(server)
     },
@@ -139,9 +139,10 @@ export default function tasweer(given = {}, chosen = false) {
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
       if (/[?&](raw|url|worker)\b/.test(id)) return
-      if (!project.trial.has(rel) && !project.edits.some((e) => e.file === rel)) return
+      const from = arriving ?? project
+      if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
       if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
-      const text = project.shownText(rel)
+      const text = from.shownText(rel)
       // Vite looks for the pictures of a stylesheet on the disk.
       return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
         const file = path.posix.join(path.posix.dirname(rel), decodeURIComponent(address))
@@ -162,15 +163,16 @@ export default function tasweer(given = {}, chosen = false) {
         }
         if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: `${code}\n${await draftCss(config.root, project.draftClasses())}`, map: null }
         if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
+        const from = arriving ?? project
         let mod
         try {
           mod = project.parse(project.rel(file), code)
-          project.follow(new Map([[mod.file, mod]]))
+          from.follow(new Map([[mod.file, mod]]))
         } catch {
           return // A syntax error: Vite reports it better than we would.
         }
         const gate = await project.gate()
-        return preview(project.shown(mod), gate?.file === mod.file ? gate : null)
+        return preview(from.shown(mod), gate?.file === mod.file ? gate : null)
       },
     },
 
@@ -201,6 +203,8 @@ export default function tasweer(given = {}, chosen = false) {
     },
   }
 
+  /** The project with the edits that it is going to have in a moment: the page asks for the files of an update as soon as they are on the disk, and hooks of the project may take their time after that. */
+  let arriving = null
   /** Shows the page anew when files that the site gives out as they are have become others: Vite says nothing about them. */
   let renew = () => {}
   /** The file that an import means, when it so far exists only in drafts. */
@@ -719,6 +723,15 @@ export default function tasweer(given = {}, chosen = false) {
       goAlong(moved)
       await refresh([...moved.names.values()])
     }
+    /** Other files come into the folder, and the page sees them with these edits from the start. */
+    const bring = async (next, run) => {
+      arriving = Object.assign(project.as(next), { showOriginal: project.showOriginal })
+      try {
+        return await run()
+      } finally {
+        arriving = null
+      }
+    }
     /** What it takes to undo the last update, for as long as nothing else has been done. */
     let undoable = null
     const printNow = () => JSON.stringify([sessions.current?.id, project.edits])
@@ -733,7 +746,7 @@ export default function tasweer(given = {}, chosen = false) {
       if (sessions.current) Object.assign(sessions.current, project.state(), { written: [...written] })
       const before = { sets: structuredClone(sessions.list.map((s) => ({ id: s.id, ...Object.fromEntries(KEPT.map((name) => [name, s[name]])) }))), dependencies: news.dependencies }
       const tried = lookAway()
-      const point = await repo.carryOut(plan)
+      const point = await bring({ ...project.state(), edits: drafts.edits, sources: { ...sources, ...drafts.sources } }, () => repo.carryOut(plan))
       // The page may have read the new files already and moved the edits as far as they go without answers.
       Object.assign(project, { edits, sources })
       if (moved) goAlong(moved)
@@ -902,9 +915,10 @@ export default function tasweer(given = {}, chosen = false) {
             env.moduleGraph.invalidateModule(mod)
             continue
           }
+          // The page may be waiting for this file since before the edit. Without a word Vite would give it out once more the way it was then.
+          env.moduleGraph.invalidateModule(mod)
           // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
           if (project.exists(project.rel(file)) || project.created().includes(project.rel(file))) await env.reloadModule(mod)
-          else env.moduleGraph.invalidateModule(mod)
         }
         const rel = project.rel(file)
         // An imported one has got its new address above.
@@ -1227,7 +1241,7 @@ export default function tasweer(given = {}, chosen = false) {
         move('Вернуть не получилось.', async () => {
           if (undoable?.print !== printNow()) throw new EditError('После обновления вы уже что-то поменяли. Отмените это, и можно будет вернуть.')
           const { point, moved, sets, dependencies } = undoable
-          await repo.back(point)
+          await bring(sets.find((s) => s.id === sessions.current?.id) ?? project.state(), () => repo.back(point))
           undoable = null
           news.dependencies = dependencies
           const { edits } = project
