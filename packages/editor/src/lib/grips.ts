@@ -2,7 +2,7 @@
 import type { Changes, Theme } from "@/lib/api"
 import { painted } from "@/lib/corners"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, given, PROPERTIES, stepBy, stepFor, stepsOf, type Step } from "@/lib/properties"
+import { acting, chainTo, conditionFor, given, PROPERTIES, stepFor, stepsOf, type Step } from "@/lib/properties"
 import { ALL, sideChanges, type Box, type Side } from "@/lib/sides"
 import type { Rect } from "@/lib/tree"
 
@@ -87,11 +87,12 @@ export function stepAt(property: string, size: number, theme: Theme, exact = fal
   return stepFor(property, String(Math.max(0, near)), theme)!
 }
 
-/** Far from its steps a design system counts in rows of this. */
+/** Far from its steps a design system counts in rows of this, and what is larger than BIG is never meant closer than that. */
 const ROW = 8
+const BIG = 256
 /** A width or a height: the steps end where blocks only begin. */
 export function sizeAt(property: string, size: number, theme: Theme, exact = false): Step {
-  const row = theme.any ? Number(theme.spacing["1"]) : ROW
+  const row = theme.any && size < BIG ? Number(theme.spacing["1"]) : ROW
   const most = Math.max(0, ...Object.values(theme.spacing).filter((n) => typeof n === "number"))
   if (property === "maxW" || exact || (!theme.any && size < most)) return stepAt(property, size, theme, exact)
   return stepFor(property, String(Math.max(0, Math.round(size / row) * row)), theme)!
@@ -208,7 +209,10 @@ function gaps(subject: Subject, way: Way): Grip[] {
   const lines = /flex|grid/.test(style.display)
   const apart = acting(classes, [spaced], width, theme)
   if (!can("gap") || (!lines && !apart)) return []
-  const now = apart ? (stepBy(spaced, apart.util, theme)?.px ?? 0) : number(style[css])
+  // Tailwind 3 gives the room to the later of two blocks, and Tailwind 4 to the one before it.
+  const [first, second] = apart ? blocksIn(dom).map(lookOf) : []
+  const late = Boolean(second) && number(second[edges[0]]) > 0
+  const now = !apart ? number(style[css]) : second ? number(late ? second[edges[0]] : first[edges[1]]) : 0
   // The same strip may be as wide as it is for another reason: blocks that are pushed to the ends, or have margins of their own.
   const strips = stripsIn(dom, way).filter((r) => Math.abs((way === "x" ? r.right - r.left : r.bottom - r.top) - now) <= 1)
   if (!strips.length) return []
@@ -216,8 +220,6 @@ function gaps(subject: Subject, way: Way): Grip[] {
   const property = apart ? spaced : (acting(classes, chainTo(axis), width, theme)?.property ?? "gap")
   const other = GAPS[way === "x" ? "y" : "x"]
   const names: string[] = property !== "gap" ? [css] : [css, ...((acting(classes, chainTo(other.property), width, theme)?.property ?? "gap") === "gap" ? [other.css] : [])]
-  // Tailwind 3 gives the room to the later of two blocks, and Tailwind 4 to the one before it.
-  const late = apart && number(lookOf(blocksIn(dom)[1])[edges[0]]) > 0
   const within: Within | undefined = apart ? (at) => (late ? blocksIn(at).slice(1) : blocksIn(at).slice(0, -1)) : undefined
   const lookAs = (size: string): Look => Object.fromEntries((apart ? [edges[late ? 0 : 1]] : names).map((name) => [name, size]))
   const page = pageOf(dom)
@@ -267,11 +269,14 @@ function corners(subject: Subject): Grip[] {
 
 /** What the sides of a block are pulled by: the property that decides, and how much of it is one pixel of the hand. */
 export type Edges = Partial<Record<Side, { property: string; by: number }>>
+/** An icon is as wide as it is high, and an old Tailwind has two classes for that. */
+const PAIR = "w+h"
 /** The property that a size of the block hangs on. */
 function sizedBy({ dom, classes, theme, width }: Subject, way: Way): string {
   const style = lookOf(dom)
   const at = acting(classes, chainTo(way === "x" ? "w" : "h"), width, theme)
   if (at?.property === "size") return "size"
+  if (dom.localName === "svg" && style.width === style.height) return theme.pair && !at ? "size" : PAIR
   const most = acting(classes, ["maxW"], width, theme)
   const wide = most && Math.abs(number(style.maxWidth) - dom.getBoundingClientRect().width) <= 1 ? "maxW" : "w"
   // A picture keeps its shape, so it gets higher when it gets wider.
@@ -280,7 +285,8 @@ function sizedBy({ dom, classes, theme, width }: Subject, way: Way): string {
   return at || !dom.hasChildNodes() || /^(textarea|input|select|svg)$/.test(dom.localName) ? "h" : "minH"
 }
 const isTall = (property: string) => property === "h" || property === "minH"
-const sized = (property: string, size: string): Look => Object.fromEntries(PROPERTIES[property].css!.map((name) => [name, size]))
+const oneOf = (property: string) => PROPERTIES[property === PAIR ? "size" : property]
+const sized = (property: string, size: string): Look => Object.fromEntries(oneOf(property).css!.map((name) => [name, size]))
 
 /** A side that hardly moves cannot be led by the hand. */
 const DEAD = 0.3
@@ -302,10 +308,12 @@ export function edgesOf(subject: Subject): Edges {
     return null
   }
   const [wide, tall] = [sizedBy(subject, "x"), sizedBy(subject, "y")]
-  const known = new Map([...new Set([wide, tall])].filter(can).map((property) => [property, moves(property)]))
+  // Words are as high as they are, and more room under them is a padding.
+  const flat = tall === "minH" && !dom.children.length && !/flex|grid/.test(display)
+  const known = new Map([...new Set(flat ? [wide] : [wide, tall])].filter((property) => can(property === PAIR || property === "size" ? "w" : property)).map((property) => [property, moves(property)]))
   for (const side of ALL) {
     const property = WAY[side] === "x" ? wide : tall
-    const by = known.get(property)?.[EDGE[side]] ?? 0
+    const by = (WAY[side] === "y" && flat ? null : known.get(property))?.[EDGE[side]] ?? 0
     // At the end of the page there is nothing to pull: it is the page that ends.
     if (Math.abs(by) < DEAD || (WAY[side] === "x" && Math.abs(rect[EDGE[side]] - page[EDGE[side]]) * shown < ASIDE)) continue
     edges[side] = { property, by: 1 / by }
@@ -338,28 +346,33 @@ function pulling(subject: Subject, side: Side, { property, by }: { property: str
     const size = now + hand[WAY[side]] * by
     const part = !wish.exact && parts.map((p) => ({ ...p, far: Math.abs(p.size - size) * shown })).filter((p) => p.far < NEAR).sort((a, b) => a.far - b.far)[0]
     if (part) return { name: `${part.step.name} · ${name(part.size)}`, look: { width: part.step.css! }, kin: [], changes: (classes) => written(classes, "w", chainTo("w"), part.step.util, subject) }
-    const step = sizeAt(property, size, theme, wish.exact)
+    const step = sizeAt(property === PAIR ? "w" : property, size, theme, wish.exact)
     if (property === "minH" && step.px! <= least) return { name: "по содержимому", look: { minHeight: "0px" }, kin: [], changes: (classes) => {
       const at = acting(classes, ["minH"], width, theme)
       const condition = conditionFor(classes, ["minH"], width, theme)
       return !at ? {} : given(classes, ["minH"], condition) ? { [`${condition}/minH`]: null } : written(classes, "minH", ["minH"], "min-h-0", subject)
     } }
-    return { name: step.name, look: sized(property, step.css!), kin: [], changes: (classes) => written(classes, property, chainTo(property), step.util, subject) }
+    return {
+      name: step.name, look: sized(property, step.css!), kin: [],
+      changes: (classes) => (property === PAIR ? { ...written(classes, "w", ["w"], step.util, subject), ...written(classes, "h", ["h"], step.util.replace(/^w/, "h"), subject) } : written(classes, property, chainTo(property), step.util, subject)),
+    }
   }
 }
 
+/** A block that is smaller than this is seen better without a mark for its size. Its sides are there all the same. */
+const SMALL = 28
 function sides(subject: Subject, edges: Edges): Grip[] {
-  const { dom } = subject
+  const { dom, shown } = subject
   const rect = rectOf(dom)
   const [w, h] = [rect.right - rect.left, rect.bottom - rect.top]
   const grip = (key: string, way: Grip["way"], label: string, at: Point, name: string, take: Grip["take"]): Grip => ({ key, kind: "edge", way, label, name, at, area: rect, kin: [], faint: false, take })
   const all = (Object.entries(edges) as [Side, { property: string; by: number }][]).map(([side, edge]) => {
     const x = side === "l" ? rect.left : side === "r" ? rect.right : (rect.left + rect.right) / 2
     const y = side === "t" ? rect.top : side === "b" ? rect.bottom : (rect.top + rect.bottom) / 2
-    return grip(`edge-${side}`, WAY[side], PROPERTIES[edge.property].label, { x, y }, name(WAY[side] === "x" ? w : h), () => pulling(subject, side, edge))
+    return grip(`edge-${side}`, WAY[side], oneOf(edge.property).label, { x, y }, name(WAY[side] === "x" ? w : h), () => pulling(subject, side, edge))
   })
   const { r, b } = edges
-  if (!r || !b) return all
+  if (!r || !b || Math.min(w, h) * shown < SMALL) return all
   return [
     ...all,
     grip("edge-rb", "both", "Размер", { x: rect.right, y: rect.bottom }, `${name(w)} × ${name(h)}`, () => {

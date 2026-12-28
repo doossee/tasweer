@@ -239,7 +239,9 @@ export function aroundAll(model: Model, node: TreeNode, entered: string | null):
   const found: TreeNode[] = []
   const add = (nodes: TreeNode[]) => nodes.forEach((n) => [node, ...found].some((o) => o.id === n.id) || found.push(n))
   let at = node
-  for (const { home, place } of homesOf(model, node, entered)) {
+  while (at.parent && insideIcon(model, at)) at = at.parent
+  if (at !== node) add([at])
+  for (const { home, place } of homesOf(model, at, entered)) {
     const within = chainOf(at).slice(0, chainOf(at).indexOf(place))
     add(around(model, at, home).filter((n) => within.includes(n)))
     at = reachable(model, place, homeOf(model, place.id, entered)) ?? place
@@ -249,10 +251,9 @@ export function aroundAll(model: Model, node: TreeNode, entered: string | null):
   return found
 }
 
-/** One step through the page from the keyboard: into the block, out of it, or along its row. */
-export function step(model: Model, tree: Tree, node: TreeNode, entered: string | null, way: 'in' | 'out' | 'next' | 'previous'): TreeNode | null {
+/** One step through the page from the keyboard: into the block, or along its row. */
+export function step(model: Model, tree: Tree, node: TreeNode, entered: string | null, way: 'in' | 'next' | 'previous'): TreeNode | null {
   const parent = around(model, node, entered)[0] ?? null
-  if (way === 'out') return parent
   const holder = way === 'in' ? node : parent
   const row = tree.all.filter((n) => reachable(model, n, entered) === n && (around(model, n, entered)[0] ?? null) === holder && rectOf([n]))
   if (way === 'in') return row[0] ?? null

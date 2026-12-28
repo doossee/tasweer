@@ -442,11 +442,13 @@ export function DeviceFrame(props: Props) {
   /** Where the pointer is over the site, and where in the window it was pressed last. */
   const pointer = useRef<Pointer | null>(null)
   const pressed = useRef<{ x: number; y: number } | null>(null)
+  /** Over something that the selected block is pulled by. There ⌥ has another meaning. */
+  const onGrip = useRef(false)
   // What a press would select is another thing from the moment the key is down, and the pointer does not have to move for that.
   useEffect(() => {
     if (interactive) return
     const onKey = (e: KeyboardEvent) => {
-      if (/^Alt/.test(e.code)) setMeasuring(e.altKey)
+      if (/^Alt/.test(e.code)) setMeasuring(e.altKey && !onGrip.current)
       if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
     }
     // The key may come up in another window.
@@ -515,8 +517,10 @@ export function DeviceFrame(props: Props) {
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
     pointer.current = e.nativeEvent
+    onGrip.current = Boolean((e.target as Element).closest("[data-grip], [data-grips]"))
+    setMeasuring(e.altKey && !onGrip.current)
     // What is pulled lies over the page, and nothing under it is meant.
-    if (!d) return setHover((e.target as Element).closest("[data-grip], [data-grips]") ? null : under(e))
+    if (!d) return setHover(onGrip.current ? null : under(e))
     const { x, y } = point(e)
     if (!d.active) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5 || props.isAsking()) return
@@ -847,6 +851,7 @@ export function DeviceFrame(props: Props) {
                 <div
                   ref={overlay}
                   data-overlay={device.width}
+                  data-measuring={other ? "" : undefined}
                   className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", props.carried ? "cursor-copy" : drop && "cursor-grabbing")}
                   onPointerDown={onPointerDown}
                   onPointerMove={onPointerMove}

@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import './alias.js'
+
+globalThis.location = { origin: 'http://localhost:5173', href: 'http://localhost:5173/__tasweer/', search: '' }
+const { learnPages, pageName, pagesOf, placeName } = await import('../src/lib/search.ts')
+
+/** An element with one phrase, which is as many texts as there are parts in it. */
+const said = (phrase) => {
+  const childNodes = phrase.split('|').map((nodeValue) => ({ nodeType: 3, nodeValue }))
+  childNodes.forEach((text, i) => (text.previousSibling = childNodes[i - 1] ?? null))
+  return { nodeType: 1, childNodes }
+}
+/** A page with links, as much of it as is looked at. The parts of a heading follow each other, and a line is a new one after "\n". */
+const page = (at, parts, links) => ({
+  location: { pathname: at },
+  querySelector: () => (parts ? { nodeType: 1, innerText: parts.join('').replaceAll('|', ''), childNodes: parts.map(said) } : null),
+  querySelectorAll: () => links.map(([pathname, textContent, menu = false, { ariaLabel = null, title = '' } = {}]) => ({
+    origin: location.origin, pathname, textContent, ariaLabel, title, hasAttribute: () => false, closest: () => (menu ? {} : null),
+  })),
+})
+
+test('a page is called as in the menus, then by its own heading, then by a link to it', () => {
+  learnPages(page('/board', ['  Main board '], [['/board', 'Money →'], ['/orders', '+ All orders'], ['/orders', 'Orders', true], ['/map', '', true, { ariaLabel: 'Map' }], ['/log', '→']]))
+  assert.equal(pageName('/board?tab=1'), 'Main board')
+  assert.equal(pageName('/orders'), 'Orders')
+  assert.equal(pageName('/map'), 'Map')
+  assert.equal(pageName('/log'), undefined)
+  // The heading comes with the data, and the last one is the right one.
+  learnPages(page('/orders/7', ['Loading'], []))
+  learnPages(page('/orders/7', ['Order', '#|7', '\nLate'], [['/orders/8', 'Order 8 ›']]))
+  assert.equal(pageName('/orders/7'), 'Order #7')
+  assert.equal(pageName('/orders/8'), 'Order 8')
+  assert.deepEqual(pagesOf([], '/orders/7'), ['/orders', '/map', '/board', '/orders/7', '/orders/8'])
+})
+
+test('an address without a name is told without its keys', () => {
+  assert.equal(placeName('/people/11111111-1111-4111-8111-111111111111/bills/cm5x0k3zt0001la08h2d9f3qv?tab=2'), '/people/…/bills/…')
+  assert.equal(placeName('/orders/120045/print'), '/orders/…/print')
+  assert.equal(placeName('/settings/notifications-of-the-team/42'), '/settings/notifications-of-the-team/42')
+  assert.equal(placeName('/board'), 'Main board')
+})

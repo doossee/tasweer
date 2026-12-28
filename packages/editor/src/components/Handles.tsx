@@ -176,7 +176,7 @@ export function Handles({ view, slot: { classes }, theme, width, only, onPreview
   const label = pulled ? { ...on(pulled.at), name: pulled.to.name } : now && { ...on(now.at), name: now.name }
 
   return (
-    <div ref={root} data-grips="" aria-hidden="true" className={cn("absolute inset-0", pulled ? cursorOf(pulled.grip) : "pointer-events-none")} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={putBack}>
+    <div ref={root} data-grips="" aria-hidden="true" className={cn("absolute inset-0 in-data-measuring:opacity-0", pulled ? cursorOf(pulled.grip) : "pointer-events-none")} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={putBack}>
       {now?.kind !== "corner" && grips.filter((g) => g.kind !== "edge" && kin.includes(g.key)).map((g) => <div key={g.key} data-area={g.key} className={cn("absolute", tones({ tone, part: "area" }))} style={place(g.area)} />)}
       {seen.map((g) => (
         <GripSpot key={g.key} grip={g} view={view} tone={tone} on={(pulled?.grip.key ?? hot) === g.key} still={isPulled} onPointerDown={(e) => onDown(e, g)} onHover={(is) => !held.current && setHot(is ? g.key : null)} />

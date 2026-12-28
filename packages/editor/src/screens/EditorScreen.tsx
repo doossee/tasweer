@@ -52,7 +52,7 @@ import { holderOf, pictureIn, spotOf, usePhotos, type Goal, type Spot } from "@/
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
-import { isAmong, learnPages, likeness, pageName, pageOf, saidOn, type Item, type Said } from "@/lib/search"
+import { isAmong, learnPages, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
@@ -458,7 +458,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Where something is done. A start page without a name of its own says nothing. */
   const here = (what = "") => {
     const at = onSite(path)
-    return [staged?.name ?? pageName(at) ?? (at === "/" && what ? "" : at), what].filter(Boolean).join(": ")
+    return [staged?.name ?? (at === "/" && what ? pageName(at) : placeName(at)), what].filter(Boolean).join(": ")
   }
   /** What a set of edits is called when this is the first thing done in it. */
   const titleOf = (edit: EditInput | EditInput[]) => {
@@ -741,7 +741,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       return true
     }
     if (way) {
-      const next = chosen && (step(model, frame.tree, chosen, home, way) ?? (way === "out" ? outside[0] : null))
+      const next = chosen && (way === "out" ? outside[0] : step(model, frame.tree, chosen, home, way))
       if (next) pick(next)
       return true
     }
