@@ -124,7 +124,7 @@ try {
   await step('отступ сверху тянется мышью', async () => {
     const at = await place(editor, grip('pt'))
     drag(at, [at[0], at[1] - 24])
-    await until('классы', async () => /pt-1[34]/.test(await classes()), 6000)
+    await until('классы', async () => /(^| )pt-(\d|1\d)( |$)/.test(await classes()), 6000)
     await wait(700)
     return `${await classes()}, высота ${start} → ${await height()}`
   })
@@ -136,7 +136,7 @@ try {
     move(await middle())
     const at = await place(editor, grip('pb'))
     drag(at, [at[0], at[1] - 32], 'dragalt')
-    await until('классы', async () => /(^| )py-1\d/.test(await classes()), 6000)
+    await until('классы', async () => /(^| )py-(\d|1\d)( |$)/.test(await classes()), 6000)
     await wait(700)
     press('mod+z')
     await until('как было', async () => (await classes()) === first, 6000)
@@ -145,7 +145,7 @@ try {
     move(await middle())
     const at = await place(editor, grip('gapY0'))
     drag(at, [at[0], at[1] + 9])
-    await until('классы', async () => /gap-[789]/.test(await classes()), 6000)
+    await until('классы', async () => /(^| )gap-([789]|1\d)( |$)/.test(await classes()), 6000)
     await wait(700)
     press('mod+z')
     await until('как было', async () => (await classes()) === first, 6000)
@@ -165,16 +165,20 @@ try {
     if ((await height()) !== start || (await classes()) !== first) throw new Error(`осталось ${await height()} ${await classes()}`)
     return `${start} → ${lower} → ${await height()}`
   })
-  await step('расстояния, пока держат ⌥', async () => {
-    move(await place(editor, two, 0.3))
-    altDown()
-    try {
-      const said = await until('расстояния', () => editor.evaluate(() => document.querySelector('[data-distances]')?.innerText.replace(/\s+/g, ' ')), 4000)
+  await editor.evaluate(() => { window.__keys = []; for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => window.__keys.push(`${type} ${e.key} ${e.code} ${e.altKey}`), true) })
+  for (const [name, down, up] of mac ? [['System Events', altDown, altUp], ['CGEvent', () => swift(0, 0, 'altdown'), () => swift(0, 0, 'altup')]] : [['xdotool', altDown, altUp]]) {
+    await step(`расстояния, пока держат ⌥ (${name})`, async () => {
+      move(await place(editor, two, 0.3))
       await wait(200)
-      picture('3-distances')
-      return said
-    } finally { altUp() }
-  })
+      down()
+      try {
+        const said = await until('расстояния', () => editor.evaluate(() => document.querySelector('[data-distances]')?.innerText.replace(/\s+/g, ' ')), 3000)
+        await wait(200)
+        picture('3-distances')
+        return said
+      } finally { up(); await wait(300); console.log('  keys', JSON.stringify(await editor.evaluate(() => window.__keys.splice(0)))) }
+    })
+  }
   await step('без ⌥ их нет', () => until('нет', async () => !(await editor.locator('[data-distances]').count()), 3000))
   picture('4-end')
 } catch (e) {

@@ -4,6 +4,13 @@ import Foundation
 let a = CommandLine.arguments
 let p = CGPoint(x: Double(a[1])!, y: Double(a[2])!)
 let how = a[3]
+if how == "altdown" || how == "altup" {
+  let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 58, keyDown: how == "altdown")!
+  e.flags = how == "altdown" ? .maskAlternate : []
+  e.post(tap: .cghidEventTap)
+  usleep(100_000)
+  exit(0)
+}
 func post(_ type: CGEventType, _ button: CGMouseButton, _ count: Int64, _ at: CGPoint = p) {
   let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: button)!
   e.setIntegerValueField(.mouseEventClickState, value: count)
