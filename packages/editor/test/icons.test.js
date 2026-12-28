@@ -7,9 +7,9 @@ const { calledIn, hasWordsInRow, nameIn, settledIn, squareOf, swapsFor, titlesOf
 
 const SET = 'iconsax-react'
 const theme = { any: true, pair: true, spacing: { 4: 16, 5: 20, 6: 24 } }
-const icon = (id, props = {}, classes = '') => ({ id, tag: 'svg', icon: SET, props, dynamic: [], texts: [], className: classes ? { classes } : null })
+const icon = (id, props = {}, classes = '') => ({ id, tag: 'svg', icon: SET, props, dynamic: [], texts: [], component: null, className: classes ? { target: id, classes } : null })
 const modelOf = (...elements) => ({ theme, elements: Object.fromEntries(elements.map((el) => [el.id, el])) })
-const change = (target, changes) => ({ type: 'class', target, changes })
+const change = (target, changes) => ({ type: 'class', target, picked: undefined, changes })
 
 test('an icon that is told its size by a setting gets the new one there', () => {
   const model = modelOf(icon('a', { size: 18, color: 'currentColor' }), icon('b', {}, 'size-4'), { ...icon('c', { size: 15 }), icon: undefined })
@@ -61,7 +61,7 @@ const doc = {
 const drawing = (width, seen = width) => ({ ownerDocument: doc, getAttribute: () => width && String(width), getBoundingClientRect: () => ({ width: seen }) })
 
 test('another icon goes to each of the places, and a drawing of the code gives way as a whole', async () => {
-  const drawn = { id: 'x', props: {}, dynamic: [], className: { classes: 'shrink-0' } }
+  const drawn = { id: 'x', props: {}, dynamic: [], component: null, className: { classes: 'shrink-0' } }
   const model = modelOf(icon('a', { size: 16, variant: 'Linear' }), drawn, { ...drawn, id: 'y', className: { classes: 'md:size-4' } })
   const places = [{ id: 'a', file: 'a.tsx', was: 'Card' }, { way: 'ICONS/card', file: 'b.tsx', was: 'Card' }]
   const choice = { source: SET, name: 'Wallet' }

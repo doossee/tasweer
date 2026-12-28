@@ -214,7 +214,7 @@ export function useFraming({ model, tree, width, entered, current, say, stage, p
   const slotFor = (dom: Element): Slot | null => {
     const node = tree?.byDom.get(dom)
     const el = node && model.elements[node.id]
-    return el && !el.component && node.doms.includes(dom) && tree!.byId.get(el.id)!.length === 1 && isOpen(model, el.owner, entered) ? slotOf(model, el) : null
+    return el && !el.component && node.doms.includes(dom) && tree!.byId.get(el.id)!.length === 1 && isOpen(model, el.owner, entered) ? slotOf(model, el, dom) : null
   }
   const stuck = (why: string) => say(why, false, { label: "Поручить Claude", run: () => ask("Сдвинь эту картинку в рамке, чтобы было видно ") })
 
@@ -258,7 +258,7 @@ export function useFraming({ model, tree, width, entered, current, say, stage, p
         const property = isImage(dom) ? "fitAt" : "bgAt"
         const condition = conditionFor(slot.classes, [property], width, model.theme)
         const { util } = spotAt(property, cut.at.x, cut.at.y)
-        return stage({ type: "class", target: slot.target, changes: { [`${condition}/${property}`]: condition ? `${condition}:${util}` : util } })
+        return stage({ type: "class", target: slot.target, picked: slot.picked, changes: { [`${condition}/${property}`]: condition ? `${condition}:${util}` : util } })
       }
       const { over, index, laid } = framing
       const { file, width: wide, height: high } = whole

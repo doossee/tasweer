@@ -49,15 +49,18 @@ const isSame = (one: string, other: string) => {
   return one === other || (parts.length === others.length && parts.every((part, i) => Math.abs(Number.parseFloat(part) - Number.parseFloat(others[i])) < HAIR))
 }
 
-/** Whether the page looks like this without our help. */
-function isThere(at: Shown) {
+/** What the page shows of it now. */
+function read(at: Shown) {
   const dom = at.elements.find((one) => one.isConnected)
-  if (!dom) return true
+  if (!dom) return []
   const style = lookOf(dom)
-  const names = at.names.map(([name]) => name).filter((name) => name !== "transition")
-  const read = () => names.map((name) => style[name as "color"])
-  const wanted = read()
-  return without(read, at).every((value, i) => isSame(value, wanted[i]))
+  return at.names.flatMap(([name]) => (name === "transition" ? [] : style[name as "color"]))
+}
+/** The same without our help. */
+const ownLook = (at: Shown) => without(() => read(at), at)
+function isThere(at: Shown) {
+  const wanted = read(at)
+  return ownLook(at).every((value, i) => isSame(value, wanted[i]))
 }
 
 /** The page is asked so often. */
@@ -67,10 +70,11 @@ const LATE = 1000
 /** And a page that never gets them has to show what it is like. */
 const HELD = 8000
 
-/** It has been chosen: the look stays until the page has it from the code, so nothing jumps in between. `onLost`: the page has not got any new classes. */
+/** It has been chosen: the look stays until the page has it from the code, so nothing jumps in between. `onLost`: the page is as it was before, even if it has got new classes. */
 export function keepPreview(doms: Element[], onLost?: () => void) {
   const mine = shown
   if (!mine) return
+  const had = ownLook(mine)
   const from = performance.now()
   let come = Infinity
   const watch = new MutationObserver(() => (come = Math.min(come, performance.now())))
@@ -81,7 +85,7 @@ export function keepPreview(doms: Element[], onLost?: () => void) {
     clearInterval(timer)
     watch.disconnect()
     if (shown !== mine) return
-    if (come === Infinity && !isThere(mine)) onLost?.()
+    if (!isThere(mine) && ownLook(mine).every((value, i) => isSame(value, had[i]))) onLost?.()
     take(mine)
     shown = null
   }, ASKED)

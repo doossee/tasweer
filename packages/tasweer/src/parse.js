@@ -1,8 +1,8 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
-import { parse } from '@babel/parser'
+import { classIn, lookOf } from './looks.js'
+import { bare, children, parseSource } from './nodes.js'
 
-const PLUGINS = ['jsx', 'typescript', 'decorators-legacy']
-const SKIP_KEYS = new Set(['loc', 'start', 'end', 'extra', 'leadingComments', 'trailingComments', 'innerComments', 'errors', 'tokens'])
+export { bare, children, parseSource }
 
 /** Attribute that carries an element's id: into the browser, and from one draft edit to the next. */
 export const MARK = 'data-tsv'
@@ -10,30 +10,16 @@ export const MARK = 'data-tsv'
 /** Elements React refuses extra props on, or that never produce their own output. */
 const UNMARKED = new Set(['Fragment', 'StrictMode', 'Suspense', 'Profiler', 'Provider', 'Consumer'])
 
-export const parseSource = (code, file = '') =>
-  parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
-
-export function* children(node) {
-  for (const key of Object.keys(node)) {
-    if (SKIP_KEYS.has(key)) continue
-    const value = node[key]
-    if (Array.isArray(value)) {
-      for (const item of value) if (item && typeof item.type === 'string') yield item
-    } else if (value && typeof value.type === 'string') yield value
-  }
-}
-
 export const tagName = (node) =>
   node.type === 'JSXIdentifier' ? node.name
   : node.type === 'JSXMemberExpression' ? `${tagName(node.object)}.${node.property.name}`
   : `${node.namespace.name}:${node.name.name}`
 
-/** The first plain string that holds classes: "…", {"…"}, {`…`} or cn("…", …). */
-export function stringNode(node) {
+/** The first plain string that holds classes of a variant: "…", `…` or cn("…", …). */
+function stringNode(node) {
   if (!node) return null
   if (node.type === 'StringLiteral') return node
   if (node.type === 'TemplateLiteral') return node.expressions.length ? null : node
-  if (node.type === 'JSXExpressionContainer') return stringNode(node.expression)
   if (node.type === 'CallExpression') {
     const callee = node.callee.name
     return callee === 'cn' || callee === 'clsx' || callee === 'twMerge' ? stringNode(node.arguments[0]) : null
@@ -138,8 +124,6 @@ function keyNodes(node, out = []) {
   for (const child of children(node)) keyNodes(child, out)
   return out
 }
-/** What stands behind its types and brackets. */
-export const bare = (node) => (/^TS(As|Satisfies|NonNull)Expression$|^ParenthesizedExpression$/.test(node?.type) ? bare(node.expression) : node)
 const phraseKeys = (node) => keyNodes(node).flatMap(keyOf)
 const namesPhrase = (name, tag) => name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage')
 
@@ -156,6 +140,8 @@ const leadsTo = (e, node) => e === node || ways(e).some((way) => leadsTo(way, no
 const wholeOf = ({ unitNode: unit, slot }, node) =>
   unit === node || (slot && unit.expression === node) ? node : unit?.type === 'JSXExpressionContainer' && leadsTo(unit.expression, node) ? unit : null
 
+/** Code that makes names for what is inside it. */
+const MAKES = /Function|^(Program|BlockStatement|CatchClause|SwitchStatement|For\w*Statement|ObjectMethod|ClassMethod)$/
 /** Context of an element that has no siblings to change places with. */
 const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
@@ -216,11 +202,6 @@ export function parseModule(file, code, draft = false) {
   const values = new Map()
   const asked = (value) => phraseKeys(value.type === 'JSXExpressionContainer' && value.expression.type === 'Identifier' ? values.get(value.expression.name) : value)
 
-  const givesClass = (value) => {
-    const object = bare(value.type === 'Identifier' ? values.get(value.name) : value)
-    return object?.type === 'ObjectExpression' && object.properties.some((p) => (p.key?.name ?? p.key?.value) === 'className')
-  }
-
   const visitElement = (node, ctx) => {
     const open = node.openingElement
     const tag = tagName(open.name)
@@ -231,14 +212,18 @@ export function parseModule(file, code, draft = false) {
     const phrases = node.children.flatMap(asked)
     let className = null
     let hasClassName = false
+    const here = { code, way: ctx.way }
     for (const attr of open.attributes) {
-      // Classes may come with other things, `<Icon {...ICON} />`, and win over those that are written before them.
-      if (attr.type === 'JSXSpreadAttribute' && givesClass(attr.argument)) [className, hasClassName] = [null, true]
+      if (attr.type === 'JSXSpreadAttribute') {
+        // What comes later wins over what is written before it.
+        const given = classIn(attr.argument, here)
+        if (given !== undefined) [className, hasClassName] = [given && lookOf(given.node, given, id), true]
+      }
       if (attr.type !== 'JSXAttribute' || attr === mark) continue
       const name = tagName(attr.name)
       if (name === 'className') {
         hasClassName = true
-        className = slotOf(stringNode(attr.value), id)
+        className = attr.value && lookOf(attr.value, here, id)
         continue
       }
       const value = attr.value
@@ -294,7 +279,7 @@ export function parseModule(file, code, draft = false) {
   }
 
   const visit = (node, ctx) => {
-    let next = ctx
+    let next = MAKES.test(node.type) ? { ...ctx, way: [...ctx.way, node] } : ctx
     if (node.type === 'JSXElement') return visitElement(node, ctx)
     if (node.type === 'JSXFragment') return visitChildren(node, ctx)
     if (node.type === 'VariableDeclarator' && node.id.name) {
@@ -306,7 +291,7 @@ export function parseModule(file, code, draft = false) {
     }
     if (node.type === 'FunctionDeclaration' && node.id) {
       mod.names.add(node.id.name)
-      if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, ctx)
+      if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, next)
     }
     if (node.type === 'CallExpression' && ['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
     for (const child of children(node)) visit(child, next)
@@ -318,7 +303,7 @@ export function parseModule(file, code, draft = false) {
     return { ...ctx, owner: name, ...ALONE, loop: false }
   }
 
-  visit(ast.program, { owner: null, ...ALONE, loop: false })
+  visit(ast.program, { owner: null, ...ALONE, loop: false, way: [] })
 
   const types = typeTable(ast)
   for (const component of mod.components.values()) {

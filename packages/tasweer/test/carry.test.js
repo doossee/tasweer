@@ -31,16 +31,16 @@ function drafts(list, code = PAGE) {
   return list.map(({ tag, n = 0, ...edit }, i) => {
     const { id, texts } = [...mod.elements.values()].filter((el) => el.tag === tag)[n]
     const own = { uid: `e${i}`, file: FILE, rev: 'old', ...edit }
-    if (edit.type === 'class') return { ...own, target: id, was: classesOf(mod, id) }
+    if (edit.type === 'class') return { ...own, target: id, was: classesOf(mod, { ...edit, target: id }) }
     if (edit.type === 'insert') return { ...own, place: { [edit.place]: id }, needs: [], name: 'Блок' }
     return { ...own, id, ...(edit.type === 'text' && { index: 0, was: texts[0].value }) }
   })
 }
 /** Takes edits over to the page as the others have left it. */
-function carried(list, theirs, pick = () => undefined, more = {}) {
-  const edits = drafts(list)
-  const after = changed(PAGE, theirs)
-  const done = carry(edits, { file: FILE, before: PAGE, after, ...more }, { isModule: true, rev: 'new', parse: read, pick })
+function carried(list, theirs, pick = () => undefined, { page = PAGE, ...more } = {}) {
+  const edits = drafts(list, page)
+  const after = changed(page, theirs)
+  const done = carry(edits, { file: FILE, before: page, after, ...more }, { isModule: true, rev: 'new', parse: read, pick })
   const next = edits.map((e) => done.next.get(e))
   const { draft, failed } = fold(read(after), next.filter(Boolean))
   assert.equal(failed.size, 0)
@@ -59,6 +59,25 @@ test('правка находит свой блок, куда бы он ни у�
   assert.deepEqual([kinds, types], [[], ['text', 'class', 'text', 'prop', 'insert']])
   assert.ok(next.every((e) => e.rev === 'new'))
   assert.match(text, /<header>\s+<h1 className="text-3xl font-semibold">Выплаты<\/h1>\s+<\/header>\s+<ul>\s+<li>Новая<\/li>\s+<li>Первая<\/li>\s+<li>Последняя<\/li>\s+<\/ul>\s+<p>Вчера<\/p>\s+<Card title="Покупки" tone="loud" \/>/)
+})
+
+test('правка одного вида блока остаётся при этом виде', () => {
+  const link = '      <a className={`px-3 ${on ? "bg-primary font-bold" : "bg-card"}`}>Сегодня</a>\n'
+  const page = PAGE.replace('      <p>Сегодня</p>\n', () => link)
+  const list = [{ type: 'class', tag: 'a', picked: [1], changes: { '/bg': 'bg-muted' } }]
+  const lower = [[link, ''], ['      </ul>\n', `      </ul>\n${link.replace('font-bold', 'font-medium')}`]]
+  const done = carried(list, lower, undefined, { page })
+  assert.deepEqual([done.kinds, done.types, done.next[0].picked, done.next[0].was], [[], ['class'], [1], 'px-3 bg-card'])
+  assert.match(done.text, /<\/ul>\s+<a className=\{`px-3 \$\{on \? "bg-primary font-medium" : "bg-muted"\}`\}>/)
+  // One more way has come before it, and the edit is still about the same words.
+  const more = carried(list, [['${on ?', '${off ? "bg-off" : on ?']], undefined, { page })
+  assert.deepEqual([more.types, more.next[0].picked], [['class'], [2]])
+  assert.match(more.text, /off \? "bg-off" : on \? "bg-primary font-bold" : "bg-muted"/)
+  const open = carried(list, [['bg-card', 'bg-new']], undefined, { page })
+  assert.deepEqual([open.kinds, open.types], [['class'], [undefined]])
+  const mine = carried(list, [['bg-card', 'bg-new']], () => 'mine', { page })
+  assert.deepEqual([mine.types, mine.next[0].was], [['class'], 'px-3 bg-new'])
+  assert.match(mine.text, /: "bg-muted"\}`/)
 })
 
 test('спорная правка ждёт ответа, а остальные идут дальше', () => {
