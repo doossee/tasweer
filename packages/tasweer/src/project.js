@@ -14,7 +14,7 @@ import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './lite
 import { findPhrases, languageOf, readLocales } from './locales.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
-import { reach } from './reach.js'
+import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { EditError, unmarked } from './render.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
@@ -46,6 +46,9 @@ const BLOCKS = {
   column: '<div className="flex flex-col gap-4">\n  <p>Текст</p>\n</div>',
 }
 const WRAPS = { row: 'flex gap-4', column: 'flex flex-col gap-4' }
+
+/** Hooks of React and of common packages that keep something for one component. */
+const OWN = /^use(State|Reducer|Ref|Id|Transition|Optimistic|ActionState|Form|Disclosure|Toggle|Boolean)$/
 
 /** Whether code asks for a phrase by its key, or by the end of it. */
 const asks = (code, { key }) => key.split('.').some((_, i, names) => {
@@ -183,20 +186,23 @@ export class Project {
     return found
   }
 
+  /** What a file takes and gives, also when it holds no components. */
+  sourceOf(file, mods) {
+    const mod = mods.get(file)
+    if (mod) return mod
+    try {
+      const ast = parseSource(fs.readFileSync(path.join(this.root, file), 'utf8'), file)
+      return { file, ast, imports: importsOf(ast), ...readExports(ast) }
+    } catch {
+      return null
+    }
+  }
+
   /** The component behind an exported name, also when index files pass it on. */
   async exported(file, name, mods, any = false, depth = 0) {
     if (!file || depth > 5) return null
-    const mod = mods.get(file)
-    let source = mod
-    if (!source) {
-      try {
-        const code = fs.readFileSync(path.join(this.root, file), 'utf8')
-        const ast = parseSource(code, file)
-        source = { file, imports: importsOf(ast), ...readExports(ast) }
-      } catch {
-        return null
-      }
-    }
+    const source = this.sourceOf(file, mods)
+    if (!source) return null
     const local = source.exports.get(name)
     if (local && (source.components?.has(local) || (any && !source.imports.some((i) => i.local === local)))) return `${file}#${local}`
     const passed = source.passed.get(name) ?? (local && source.imports.find((i) => i.local === local))
@@ -238,6 +244,25 @@ export class Project {
   /** Where the thing behind an import is made. Null when it is not in the project. */
   async keyOf({ source, imported }, file, mods) {
     return this.exported(await this.resolveFile(source, file), imported, mods, true)
+  }
+
+  /** Whether each component that calls a hook gets something of its own from it. A hook of a package is known only by its name. */
+  async isOwn(hook, file, mods, depth = 0) {
+    const i = this.sourceOf(file, mods)?.imports.find((x) => x.local === hook)
+    const [home, name] = (i ? await this.keyOf(i, file, mods) : `${file}#${hook}`)?.split('#') ?? []
+    const source = home && depth < 5 && this.sourceOf(home, mods)
+    const fn = source && functionOf(source.ast, name)
+    if (!fn) return OWN.test(i && i.imported !== 'default' ? i.imported : hook)
+    const own = new Set()
+    for (const inner of new Set(hooksIn(fn))) if (await this.isOwn(inner, home, mods, depth + 1)) own.add(inner)
+    return handsOwn(fn, (inner) => own.has(inner))
+  }
+
+  /** Two components may have the same hook, but a state of one of them is not the state of the other. */
+  async checkHooks(hooks, file, mods) {
+    const own = []
+    for (const { name, line } of hooks) if (await this.isOwn(line.match(/ = ([\w$]+)/)[1], file, mods)) own.push(name)
+    if (own.length) throw new EditError(`Блок связан с тем, что рядом (${own.join(', ')}). В другом месте он потерял бы эту связь.`)
   }
 
   /** @param {boolean} [any] also names that are not functions, such as `const Dialog = Primitive.Root` */
@@ -440,6 +465,7 @@ export class Project {
     const edit = { ...input, uid: randomBytes(4).toString('hex'), file: mod.file, rev: mod.rev }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
+    if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place).hooks, mod.file, mods)
 
     const mine = this.editsFor(mod)
     const before = fold(mod, mine)
@@ -511,6 +537,7 @@ export class Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
     const { uses, hooks } = reach(live, node, there, place)
+    await this.checkHooks(hooks, live.file, mods)
     const needs = []
     for (const [name, typeOnly] of uses) {
       const i = live.imports.find((x) => x.local === name)

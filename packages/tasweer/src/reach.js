@@ -56,6 +56,45 @@ function hooked(mod, name, home) {
   return null
 }
 
+/** The function with this name at the top of a file: `function useCart() {}` or `const useCart = () => {}`. */
+export function functionOf(ast, name) {
+  const lines = ast.program.body.map((line) => line.declaration ?? line)
+  const made = lines.flatMap((line) => (line.id?.name === name ? line : (line.declarations?.find((d) => d.id.name === name)?.init ?? [])))[0]
+  return /Function/.test(made?.type) ? made : null
+}
+
+const hookIn = (node) => {
+  const name = node?.type === 'CallExpression' && (node.callee.name ?? node.callee.property?.name)
+  return /^use[A-Z]/.test(name) ? name : null
+}
+/** Hooks that a piece of code calls. */
+export const hooksIn = (node) => [hookIn(node), ...[...children(node)].flatMap(hooksIn)].filter(Boolean)
+
+/**
+ * Whether a hook hands out what it keeps for one component only: a ref, or a way to change its state.
+ * What just follows the screen, the address or the server is the same for all.
+ * @param {(hook: string) => boolean} isOwn the same about the hooks that it calls itself
+ */
+export function handsOwn(fn, isOwn) {
+  const own = new Set()
+  const has = (node) => hooksIn(node).some(isOwn) || freeNames(node).some((name) => own.has(name))
+  const given = []
+  const visit = (node) => {
+    if (node.type === 'ReturnStatement') given.push(node)
+    if (node.type === 'FunctionDeclaration' && has(node)) own.add(node.id.name)
+    if (node.type === 'VariableDeclarator' && node.init && has(node.init)) {
+      // Of `[open, setOpen]` only the second is a way to change it.
+      const { id } = node
+      const pair = id.type === 'ArrayPattern' && id.elements.length > 1 && hookIn(node.init)
+      namesOf(pair ? { ...id, elements: id.elements.slice(1) } : id, own)
+    }
+    if (!/Function/.test(node.type)) for (const child of children(node)) visit(child)
+  }
+  if (fn.body.type === 'BlockStatement') visit(fn.body)
+  else given.push(fn.body)
+  return given.some(has)
+}
+
 /** A name that a whole file knows, told apart from the same name in another file. */
 const originOf = (mod, name) => {
   const i = mod.imports.find((x) => x.local === name)

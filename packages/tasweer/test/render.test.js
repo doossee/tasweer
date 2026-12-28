@@ -924,6 +924,84 @@ test('условие остаётся на месте, когда на друг�
   await assert.rejects(stage(p, { type: 'move', id: id('Button'), place: { after: id('p') } }), /admin/)
 })
 
+test('состояние остаётся в своём компоненте, а общее для всех есть и в другом', async () => {
+  const { p } = project({
+    'src/Page.tsx': `import { useRef } from "react"
+import { useForm } from "react-hook-form"
+import { useTranslation } from "react-i18next"
+import { useDisclosure, useIsMobile, useMenu, useUser } from "./hooks"
+import { useCart } from "./store"
+
+export function Page() {
+  const { t } = useTranslation()
+  const { isOpen, onOpen } = useDisclosure()
+  const { show } = useMenu()
+  const isMobile = useIsMobile()
+  const user = useUser()
+  const box = useRef(null)
+  const { register } = useForm()
+  const rows = useCart()
+  return (
+    <main>
+      <a onClick={onOpen}>1</a>
+      <b onClick={show}>1</b>
+      <i ref={box}>1</i>
+      <u {...register("x")}>1</u>
+      <h1>{t("hi")}</h1>
+      <h2>{isMobile ? 1 : 2}</h2>
+      <h3>{user.name}</h3>
+      <h4>{rows.length}</h4>
+    </main>
+  )
+}
+
+export function Header() {
+  const { isOpen, onOpen } = useDisclosure()
+  return (
+    <header>
+      <p>x</p>
+    </header>
+  )
+}
+`,
+    'src/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <s>x</s>\n    </aside>\n  )\n}\n',
+    'src/hooks.ts': `import * as React from "react"
+import { useContext, useEffect, useState as useKept } from "react"
+const User = React.createContext(null)
+export function useDisclosure() {
+  const [isOpen, setOpen] = useKept(false)
+  const onOpen = () => setOpen(true)
+  return { isOpen, onOpen }
+}
+export const useMenu = () => {
+  const menu = useDisclosure()
+  return React.useMemo(() => ({ show: menu.onOpen }), [menu])
+}
+export function useIsMobile() {
+  const [is, setIs] = React.useState<boolean | undefined>(undefined)
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)")
+    query.addEventListener("change", () => setIs(query.matches))
+  }, [])
+  return !!is
+}
+export const useUser = () => useContext(User)
+`,
+    'src/store.ts': 'import { create } from "zustand"\nexport const useCart = create((set) => ({ rows: [], add: () => set({}) }))\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  for (const place of [{ after: id('p') }, { after: id('s') }]) {
+    for (const [tag, name] of Object.entries({ a: 'onOpen', b: 'show', i: 'box', u: 'register' })) await assert.rejects(stage(p, { type: 'move', id: id(tag), place }), new RegExp(`связан с тем, что рядом \\(${name}\\)`))
+    for (const tag of ['h1', 'h2', 'h3', 'h4']) await stage(p, { type: 'duplicate', id: id(tag) })
+    for (const tag of ['h1', 'h2', 'h3', 'h4']) await stage(p, { type: 'move', id: Object.values((await p.model()).elements).findLast((e) => e.tag === tag && e.owner.endsWith('#Page')).id, place })
+  }
+  for (const [file, from] of [['src/Page.tsx', 'export function Header'], ['src/Side.tsx', 'export function Side']]) {
+    const code = p.current(file)
+    for (const line of ['const { t } = useTranslation()', 'const isMobile = useIsMobile()', 'const user = useUser()', 'const rows = useCart()']) assert.ok(code.slice(code.indexOf(from)).includes(line), `${file}: ${line}`)
+  }
+})
+
 test('в другую ветку условия блок тоже не переносится', () => {
   const mod = parseModule('a.tsx', `export function A({ user }) {
   return <main>{user ? <section><p>{user.name}</p></section> : <aside><b>Hi</b></aside>}</main>
