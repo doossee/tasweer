@@ -616,11 +616,10 @@ export default function tasweer(given = {}, chosen = false) {
       const look = async (pick, isLast = false) => {
         const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
         const after = async (file) => wordsFor(file, await plan.after(prefix + file))
-        const files = new Map()
-        for (const file of new Set(project.edits.map((e) => then(e.file)))) if (plan.files.includes(prefix + file)) files.set(file, await after(file))
+        const edited = [...new Set(project.edits.map((e) => then(e.file)))].filter((file) => plan.files.includes(prefix + file))
+        const files = new Map(await Promise.all(edited.map(async (file) => [file, await after(file)])))
         // What the person has sent is no version of somebody else: whatever they have made of it since then stays.
-        const before = new Map()
-        if (isBack) for (const file of files.keys()) if ((await asSent(file)) !== null) before.set(file, await asSent(file))
+        const before = new Map((await Promise.all((isBack ? edited : []).map(async (file) => [file, await asSent(file)]))).filter(([, text]) => text !== null))
         const how = { isBack: isTheSame, nameOf, moved, read }
         const own = new Set(project.forecast(before, { ...how, pick: () => undefined, isLook: true }).disputes.map((d) => d.key))
         const drafts = project.forecast(files, { ...how, pick: (key) => (own.has(key) ? 'mine' : pick(key)), isLook: !isLast })

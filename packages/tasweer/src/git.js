@@ -3,6 +3,7 @@ import { isUtf8 } from 'node:buffer'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { reads } from './blobs.js'
 import { isAlike, outline } from './outline.js'
 import { CODE, codeAt, loose, moves, nameOnDisk, takenBy } from './renames.js'
 import { fileKey, isHarmless, keyIn, settle } from './settle.js'
@@ -28,12 +29,18 @@ export function git(root) {
     new Promise((resolve, reject) => {
       const child = execFile('git', args, { cwd, timeout, signal, env: { ...process.env, ...env }, maxBuffer: 1 << 26, encoding: bytes ? 'buffer' : 'utf8' }, (error, stdout, stderr) =>
         error ? reject(Object.assign(error, { stdout, stderr })) : resolve(raw || bytes ? stdout : stdout.trim()))
-      if (input !== undefined) child.stdin.end(input)
+      if (input === undefined) return
+      // It may stop before it has read everything, and says why in its own way.
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
     })
   const ref = (name) => call(['rev-parse', '--verify', '--quiet', name]).catch(() => null)
   /** From the top of the repository, which may hold more than this project. */
   let top = null
   const whole = async (args, options) => call(args, { ...options, cwd: (top ??= await call(['rev-parse', '--show-toplevel'])) })
+  let place = null
+  /** Where the project is in it, as the beginning of a path. */
+  const prefixOf = async () => (place ??= await call(['rev-parse', '--show-prefix']))
   const list = async (args) => (await whole(args, { raw: true })).split('\0').filter(Boolean)
   /** Names that git has for the files in the folder, by what a Mac makes of them. */
   const known = new Map()
@@ -90,9 +97,8 @@ export function git(root) {
   }
   /** Nobody else is in the middle of something here. */
   const idle = async () => {
-    for (const mark of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']) {
-      if (fs.existsSync(path.resolve(root, await call(['rev-parse', '--git-path', mark])))) throw new Error('В папке не закончено другое действие git: слияние или перенос коммитов. Сначала завершите его.')
-    }
+    const marks = (await call(['rev-parse', ...['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].flatMap((mark) => ['--git-path', mark])])).split('\n')
+    if (marks.some((mark) => fs.existsSync(path.resolve(root, mark)))) throw new Error('В папке не закончено другое действие git: слияние или перенос коммитов. Сначала завершите его.')
   }
   const stat = (file) => {
     try {
@@ -113,9 +119,13 @@ export function git(root) {
       fs.writeFileSync(at, content)
     }
   }
-  const readAt = (tree, file) => whole(['cat-file', '--filters', `${tree}:${file}`], { raw: true }).catch(() => null)
-  /** The same without a chance to spoil a picture. */
-  const bytesAt = (tree, file) => whole(['cat-file', '--filters', `${tree}:${file}`], { bytes: true }).catch(() => null)
+  /** A file as git keeps it, by its number or by `develop:src/Page.tsx`. */
+  const blob = reads(whole)
+  const forFolder = reads(whole, true)
+  /** A file of a commit as it would be in the folder. */
+  const bytesAt = (tree, file) => forFolder(`${tree}:${file}`, file)
+  /** The same as words. A picture would be spoiled by that. */
+  const readAt = async (tree, file) => (await bytesAt(tree, file))?.toString() ?? null
   /** Changes made to a text by two sides together, or null when they are in the same lines. */
   const merge = async (mine, base, theirs) => {
     if (mine === theirs || base === theirs) return mine
@@ -263,9 +273,9 @@ export function git(root) {
       return { top: found, prefix }
     },
     /** A file of the project as it is in a commit, by its path from the project. */
-    at: async (commit, file) => readAt(commit, `${await call(['rev-parse', '--show-prefix'])}${file}`),
+    at: async (commit, file) => readAt(commit, `${await prefixOf()}${file}`),
     /** The same for a picture. */
-    bytes: async (commit, file) => bytesAt(commit, `${await call(['rev-parse', '--show-prefix'])}${file}`),
+    bytes: async (commit, file) => bytesAt(commit, `${await prefixOf()}${file}`),
     /**
      * Whether something sent is in another commit already: as it is, or put together with the changes
      * of others into a new one.
@@ -277,8 +287,9 @@ export function git(root) {
       const files = only ?? (await list(['diff', '--name-only', '--no-renames', '-z', base, commit]).catch(() => []))
       if (!files.length) return false
       let moved = null
-      for (const file of files) {
-        let [was, wanted, is] = await Promise.all([base, commit, there].map((at) => readAt(at, file)))
+      const versions = await Promise.all(files.map((file) => Promise.all([base, commit, there].map((at) => readAt(at, file)))))
+      for (const [i, file] of files.entries()) {
+        let [was, wanted, is] = versions[i]
         if (wanted === is) continue
         let name = file
         if (is === null) {
@@ -344,18 +355,20 @@ export function git(root) {
       if (ahead) {
         const joined = await joinCommits(tip)
         tree = joined.tree
-        const blob = (version) => (version ? whole(['cat-file', 'blob', version.oid], { bytes: true }) : null)
-        for (const [file, { base, mine, theirs }] of joined.files) {
-          const versions = { base: await blob(base), mine: await blob(mine), theirs: await blob(theirs) }
+        const apart = await Promise.all([...joined.files].map(async ([file, { base, mine, theirs }]) => {
+          const sides = [base, mine, theirs]
+          return [file, sides, ...(await Promise.all(sides.map((version) => (version ? blob(version.oid) : null))))]
+        }))
+        for (const [file, sides, base, mine, theirs] of apart) {
           // Two files that have become one are versions of their own already, with the marks of git in them.
-          const isTorn = [versions.mine, versions.theirs].some((bytes) => /^<{7,} [^]*^>{7,} /m.test(wordsOf(bytes) ?? ''))
-          if (isTorn || ![base, mine, theirs].every(isFile) || [base, mine, theirs].filter(Boolean).length < 2) clash.push(file)
-          else commits.set(file, versions)
+          const isTorn = [mine, theirs].some((bytes) => /^<{7,} [^]*^>{7,} /m.test(wordsOf(bytes) ?? ''))
+          if (isTorn || !sides.every(isFile) || sides.filter(Boolean).length < 2) clash.push(file)
+          else commits.set(file, { base, mine, theirs })
         }
         // Line by line two good files may make a bad one: the same import twice, or half of a tag.
-        for (const { file, start } of await touchedByBoth(tip)) {
-          if (joined.files.has(file) || !/\.([cm]?[jt]sx?|json)$/i.test(file)) continue
-          const [base, mine, theirs, now] = await Promise.all([start, head, tip, tree].map((at) => whole(['cat-file', 'blob', `${at}:${file}`], { bytes: true }).catch(() => null)))
+        const touched = (await touchedByBoth(tip)).filter(({ file }) => !joined.files.has(file) && /\.([cm]?[jt]sx?|json)$/i.test(file))
+        const together = await Promise.all(touched.map(({ file, start }) => Promise.all([file, ...[start, head, tip, tree].map((at) => blob(`${at}:${file}`))])))
+        for (const [file, base, mine, theirs, now] of together) {
           if (![base, mine, theirs, now].map(wordsOf).includes(null) && !isSound(file, String(now), String(mine), String(theirs))) commits.set(file, { base, mine, theirs, now })
         }
       }
@@ -374,16 +387,18 @@ export function git(root) {
       const brought = (bytes, file, next) => (names.size && wordsOf(bytes) !== null ? Buffer.from(codeAt(wordsOf(bytes), file, next, moved)) : bytes)
       for (const [file, versions] of commits) for (const side of ['base', 'mine']) versions[side] = brought(versions[side], moved.was.get(file) ?? file, file)
       const over = new Map()
-      for (const file of both) {
-        // What the developer has removed stays so, whatever it is called there.
-        const next = read(file) === null ? file : (names.get(file) ?? file)
-        const there = await whole(['ls-tree', tree, '--', next])
+      // What the developer has removed stays so, whatever it is called there.
+      const nexts = both.map((file) => (read(file) === null ? file : (names.get(file) ?? file)))
+      const kinds = new Map((both.length ? await list(['ls-tree', '-z', tree, '--', ...nexts]) : []).map((line) => [line.slice(line.indexOf('\t') + 1), line]))
+      const bases = await Promise.all(both.map((file) => bytesAt(head, file)))
+      for (const [i, file] of both.entries()) {
+        const next = nexts[i]
         const here = stat(file)
-        if ((there && !there.startsWith('100')) || (here && !here.isFile())) {
+        if (!(kinds.get(next) ?? '100').startsWith('100') || (here && !here.isFile())) {
           clash.push(file)
           continue
         }
-        let base = await bytesAt(head, file)
+        let base = bases[i]
         for (const commit of back) {
           const [now, was] = await Promise.all([commit, `${commit}^`].map((at) => bytesAt(at, file)))
           if (now !== null && !isSame(now, was)) base = now
@@ -418,6 +433,7 @@ export function git(root) {
         if (!now || !isSame(content, now)) settled.set(file, content)
       }
       const inCommits = async (file) => (settled.has(file) ? settled.get(file) : ground.there(file))
+      await Promise.all([...ground.over.keys()].map(inCommits))
       const merged = new Map()
       for (const [file, { was, ...versions }] of ground.over) {
         const { content, disputes: found } = await combine(file, { ...versions, theirs: await inCommits(file) }, how)
