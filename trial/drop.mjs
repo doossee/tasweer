@@ -101,6 +101,7 @@ try {
       for (const type of ['dragenter', 'dragover', 'drop', 'dragleave']) {
         w.addEventListener(type, (e) => {
           const files = [...(e.dataTransfer?.files ?? [])].map((f) => `${f.name} ${f.type} ${f.size}`)
+          if (type !== 'drop' && window.told.some((l) => l.startsWith(`${who} ${type}`))) return
           const line = `${who} ${type} types=[${[...(e.dataTransfer?.types ?? [])]}] items=[${[...(e.dataTransfer?.items ?? [])].map((i) => i.kind + ' ' + i.type)}]${files.length ? ` files=[${files}]` : ''}`
           if (window.told.at(-1) !== line) window.told.push(line)
         }, true)
@@ -128,8 +129,10 @@ try {
   const drop = (name, from, to) => step(name, async () => {
     const before = await count()
     await carry(await from(), await to(), name.replace(/[^а-яa-z]+/gi, '-'))
-    await until(`картинка (было ${before}, стало ${await count()})`, async () => (await count()) > before, 3000)
-    return `картинок ${await count()}`
+    await until(`картинка (было ${before})`, async () => (await count()) > before, 3000)
+    const n = await count()
+    for (let i = await count(); i > 0; i--) await editor.getByRole('button', { name: /^Убрать / }).first().click().catch(() => {})
+    return `картинок ${n}`
   })
   const file = path.join(os.homedir(), 'Desktop', 'shot.png')
   run('screencapture', '-x', file)
@@ -146,12 +149,16 @@ try {
   const canvas = editor.locator('[data-canvas]')
   await drop('Finder на сайт в просмотре', () => icon, at(canvas, 0.6, 0.4))
   await drop('Finder на поле чата', () => icon, at(field, 0.4, 0.5))
+  await editor.evaluate(() => document.activeElement?.blur())
   await editor.locator('body').press('v')
-  await wait(500)
+  await until('правка', () => editor.locator('[data-overlay]').isVisible(), 4000)
   await drop('Finder на сайт в правке', () => icon, at(canvas, 0.6, 0.4))
+  await drop('Finder на верхнюю строку', () => icon, () => place(editor, editor.locator('[data-bar], header').first(), 0.3, 0.5))
   if (await list.locator('[data-sidebar]').count()) await drop('Finder на список слева', () => icon, () => place(list, list.locator('[data-sidebar]'), 0.5, 0.6))
-  for (const [name, to] of [['миниатюра на сайт', at(canvas, 0.6, 0.4)], ['миниатюра на поле чата', at(field, 0.4, 0.5)]]) {
-    await step('снимок экрана', async () => { system('key code 20 using {command down, shift down}'); await wait(1600); picture('thumb-' + (name.includes('чата') ? 2 : 1)) })
+  for (const name of ['миниатюра на сайт', 'миниатюра на весь экран']) {
+    const to = at(canvas, 0.6, 0.4)
+    if (name.includes('весь')) { await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setFullScreen(true)); await wait(3500) }
+    await step('снимок экрана', async () => { system('key code 20 using {command down, shift down}'); await wait(1600); picture('thumb-' + (name.includes('весь') ? 2 : 1)) })
     const screen = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().bounds)
     await drop(name, () => [screen.width - 90, screen.height - 75], to)
     await wait(1500)

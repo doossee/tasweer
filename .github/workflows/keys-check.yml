@@ -12,14 +12,24 @@ jobs:
   keys:
     runs-on: macos-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, ref: 3e37d9e }
+          - { name: now, ref: '' }
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: cp -R trial /tmp/trial
+      - if: matrix.ref
+        run: git checkout -q ${{ matrix.ref }}
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run package -w @tasweer/desktop -- arm64
-      - run: swiftc trial/dragfile.swift -o trial/dragfile && swiftc trial/board.swift -o trial/board
-      - run: sw_vers && node trial/drop.mjs packages/desktop trial-out
+      - run: cd /tmp/trial && swiftc dragfile.swift -o dragfile && swiftc board.swift -o board
+      - run: node /tmp/trial/drop.mjs packages/desktop trial-out
       - if: always()
         uses: actions/upload-artifact@v7
-        with: { name: keys, path: trial-out, retention-days: 2, if-no-files-found: ignore }
+        with: { name: "keys-${{ matrix.name }}", path: trial-out, retention-days: 2, if-no-files-found: ignore }
