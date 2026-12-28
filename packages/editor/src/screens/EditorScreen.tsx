@@ -1353,7 +1353,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             )}
             {carried && !staged && (
               <CanvasNote data-carried="">
-                <span>Куда вставить «{"key" in carried ? carried.name : "componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»? Нажмите там, где появится синяя линия.</span>
+                <span>Куда вставить {"key" in carried ? carried.name : `«${"componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»`}? Нажмите там, где появится синяя линия.</span>
                 <Button size="sm" variant="secondary" onClick={() => setCarried(null)}>
                   Отмена
                 </Button>
