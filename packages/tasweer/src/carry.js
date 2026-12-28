@@ -4,6 +4,7 @@ import { createTwoFilesPatch } from 'diff'
 import { changeClasses, tokens } from './classes.js'
 import { fold, foldText, output, play } from './draft.js'
 import { EditError } from './errors.js'
+import { listsIn, thingAt, thingOf } from './lists.js'
 import { findLiterals } from './literals.js'
 import { isAlike, outline } from './outline.js'
 import { pairs } from './pairs.js'
@@ -40,9 +41,24 @@ function placesFor(place, old, ids) {
   ].filter(Boolean)
 }
 
+/** An edit of a list for other code. The thing may stand elsewhere there and say something else, and where it goes to there may be more of them. */
+function* listed(edit, file, old, now) {
+  const { start } = thingAt(file, old, edit).node
+  const met = [...pairs(outline(file, old), outline(file, now)).to].find(([x]) => x.kind === 'item' && x.start === start)?.[1]
+  for (const { path, things } of listsIn(file, now).lists) {
+    const index = things.findIndex(({ node }) => node.start === met?.start)
+    if (index < 0) continue
+    const next = { ...edit, path, index, was: thingOf(now, things[index].node) }
+    yield next
+    if (edit.act === 'move') for (const to of things.keys()) yield { ...next, to }
+  }
+}
+
 /** The same edit for another draft: the first of these that gives what is wanted is the one. */
 function* forms(edit, old, now, disputes) {
   const ids = addresses(old, now)
+  // It only is seen at that block.
+  if (edit.type === 'list') return yield* listed({ ...edit, ...(ids.has(edit.id) && { id: ids.get(edit.id) }) }, old.file, unmarked(old.code), unmarked(now.code))
   const next = { ...edit }
   for (const key of ['id', 'last', 'target']) {
     if (!edit[key] || (key === 'target' && edit.target.includes('#'))) continue
@@ -67,7 +83,7 @@ function* forms(edit, old, now, disputes) {
 }
 
 /** What stands for an edit that has no place of its own any more. `like` is the edit that the person has made. */
-function rewritten(edit, file, before, after) {
+export function rewritten(edit, file, before, after) {
   const { uid, pair, page, v, name = '', literal } = edit
   const at = literal ? findLiterals(file, after, literal.value) : []
   return {
@@ -131,7 +147,7 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
     if (isMoot) done.moot.add(edit)
     if (isMoot && disputes.length) done.refused.add(edit)
     let next = null
-    const tried = edit.type === 'patch' ? [edit] : isModule ? forms(edit, before, now, disputes) : [edit]
+    const tried = edit.type === 'patch' ? [edit] : isModule ? forms(edit, before, now, disputes) : edit.type === 'list' ? listed(edit, file, before.code, now.code) : [edit]
     for (const form of tried) {
       try {
         const draft = kit.play(now, { ...form, rev })

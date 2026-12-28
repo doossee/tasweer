@@ -155,3 +155,7 @@
 @utility app-no-drag {
   -webkit-app-region: no-drag;
 }
+/* Behind a picture with parts that let things through: neither a dark logo nor a white one is lost on it. */
+@utility see-through {
+  background: #b5b3ad;
+}

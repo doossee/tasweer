@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { changeText, listsIn, thingOf } from '../src/lists.js'
+import { Project } from '../src/project.js'
+import { temp } from './site.js'
+
+/** What a file becomes when a thing of one of its lists is moved, copied or removed. */
+function change(code, name, act, index, more) {
+  const { things } = listsIn('a.ts', code).lists.find((l) => l.path === name)
+  return changeText('a.ts', code, { path: name, index, was: thingOf(code, things[index].node), act, ...more })
+}
+
+const COLUMNS = `import { x } from './x'
+import { y } from './y'
+
+const columns = [
+  // The first one
+  { key: 'name', header: x('users.name') }, // stays
+  { key: 'mail', header: x('users.mail') },
+  {
+    key: 'role',
+    header: y('users.role'),
+  },
+]
+`
+
+test('a thing goes to another place with the comments around it', () => {
+  assert.equal(
+    change(COLUMNS, 'columns', 'move', 0, { to: 2 }).slice(COLUMNS.indexOf('const')),
+    `const columns = [
+  { key: 'mail', header: x('users.mail') },
+  {
+    key: 'role',
+    header: y('users.role'),
+  },
+  // The first one
+  { key: 'name', header: x('users.name') }, // stays
+]
+`,
+  )
+  assert.equal(change("const a = [{ id: 'one' }, { id: 'two' }, { id: 'three' }]\n", 'a', 'move', 2, { to: 0 }), "const a = [{ id: 'three' }, { id: 'one' }, { id: 'two' }]\n")
+  assert.equal(change("const a = [\n  { id: 'one' },\n  { id: 'two' }\n]\n", 'a', 'move', 0, { to: 1 }), "const a = [\n  { id: 'two' },\n  { id: 'one' }\n]\n")
+})
+
+test('what is removed takes its line, its comments and its imports', () => {
+  const left = change(COLUMNS, 'columns', 'remove', 2)
+  assert.equal(left, COLUMNS.replace("import { y } from './y'\n", '').replace(/ {2}\{\n[^]*? {2}\},\n/, ''))
+  assert.equal(change(COLUMNS, 'columns', 'remove', 0), COLUMNS.replace(/ {2}\/\/ The first one\n.*\n/, ''))
+  assert.equal(change("const a = [\n  { id: 'one' },\n  { id: 'two' }\n]\n", 'a', 'remove', 1), "const a = [\n  { id: 'one' }\n]\n")
+  assert.equal(change("const a = [{ id: 'one' }, { id: 'two' }]\n", 'a', 'remove', 0), "const a = [{ id: 'two' }]\n")
+})
+
+test('a copy is told from the first one by the code, and may have phrases of its own', () => {
+  const code = "const a = [\n  { id: 'one', label: t('menu.one') },\n  { id: 'one2', label: 'Two' },\n]\n"
+  assert.equal(change(code, 'a', 'copy', 0, { keys: { 'menu.one': 'menu.one2' } }), code.replace("one') },\n", "one') },\n  { id: 'one3', label: t('menu.one2') },\n"))
+  // A name that is read is no id.
+  assert.equal(change("const a = [{ name: 'Home' }, { name: 'Work' }]\n", 'a', 'copy', 1), "const a = [{ name: 'Home' }, { name: 'Work' }, { name: 'Work' }]\n")
+})
+
+test('a thing that is there only sometimes moves with what it depends on', () => {
+  const code = "const a = [\n  { id: 'one' },\n  isAdmin && { id: 'two' },\n  ...(isAdmin ? [{ id: 'three' }] : []),\n]\n"
+  assert.equal(change(code, 'a', 'move', 2, { to: 0 }), "const a = [\n  ...(isAdmin ? [{ id: 'three' }] : []),\n  { id: 'one' },\n  isAdmin && { id: 'two' },\n]\n")
+})
+
+test('a thing is known by what the code says of it, wherever it is by now', () => {
+  const [first] = listsIn('a.ts', COLUMNS).lists
+  const was = thingOf(COLUMNS, first.things[0].node)
+  const longer = COLUMNS.replace('= [\n', "= [\n  { key: 'id', header: 'No' },\n")
+  assert.equal(changeText('a.ts', longer, { path: 'columns', index: 0, was, act: 'remove' }), change(longer, 'columns', 'remove', 1))
+  // Only its words are others.
+  const renamed = COLUMNS.replace('users.name', 'users.title')
+  assert.equal(changeText('a.ts', renamed, { path: 'columns', index: 0, was, act: 'remove' }), change(renamed, 'columns', 'remove', 0))
+  assert.throws(() => changeText('a.ts', COLUMNS, { path: 'columns', index: 0, was: '{ other: 1, header: 2 }', act: 'remove' }), /уже другой/)
+})
+
+/** A project that says in two languages what its table, its tabs and its menu are called. */
+function project(t, files) {
+  const root = temp('lists')
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  const words = (users, menu) => JSON.stringify({ users, menu, common: { new: 'New' } }, null, 2) + '\n'
+  const all = {
+    'package.json': '{"name":"x"}',
+    'src/locales/ru.json': words({ name: 'Имя', mail: 'Почта', status: 'Статус', any: 'Любой статус', on: 'Работает' }, { park: 'Парк', cars: 'Машины', gates: 'Въезды', money: 'Деньги', bills: 'Счета' }),
+    'src/locales/en.json': words({ name: 'Name', mail: 'Mail', status: 'Status', any: 'Any status', on: 'Works' }, { park: 'Park', cars: 'Cars', gates: 'Gates', money: 'Money', bills: 'Bills' }),
+    ...files,
+  }
+  for (const [name, text] of Object.entries(all)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+  const resolve = async (source, from) => {
+    const at = path.join(root, path.dirname(path.relative(root, from)), source)
+    return ['.tsx', '.ts', ''].map((end) => at + end).find((file) => fs.existsSync(file)) ?? null
+  }
+  const made = new Project({ root, resolve })
+  const find = async (groups, files = ['src/Page.tsx']) => (await made.findLists({ groups, files, page: ['Имя', 'Почта', 'Статус', 'Парк'] })).lists
+  return { find, stage: (input) => made.stage(input), edits: () => made.edits, code: (file) => made.drafted().find((d) => d.file === file)?.code }
+}
+const row = (at, ...names) => ({ at, items: names.map((name) => [name].flat()) })
+
+const PAGE = `import { useTranslation } from 'react-i18next'
+import { Table } from './Table'
+
+export function Page({ rows }) {
+  const { t } = useTranslation()
+  const columns = [
+    { key: 'name', header: t('users.name'), badge: t('common.new') },
+    { key: 'mail', header: t('users.mail'), render: (row) => <b>{t('common.new')}</b> },
+    { key: 'status', header: t('users.status') },
+    { key: 'more', header: 'Ещё' },
+  ]
+  return <Table columns={columns} rows={rows} />
+}
+`
+const TABLE = 'export const Table = ({ columns }) => <table><thead><tr>{columns.map((c) => <th key={c.key}>{c.header}</th>)}</tr></thead></table>\n'
+
+test('columns are found by their names, and one gets another name where the code has it', async (t) => {
+  const { find, stage, code } = project(t, { 'src/Page.tsx': PAGE, 'src/Table.tsx': TABLE })
+  // One of them is not on the page, and one there is not from the list.
+  const [list] = await find([row(1, 'Имя', 'Статус', 'Ещё', 'Итого')])
+  assert.deepEqual([list.path, list.index, list.ordered, list.items, list.things.map((c) => c.name)], ['Page/columns', 2, true, [0, 2, 3, -1], ['Имя', 'Почта', 'Статус', 'Ещё']])
+  assert.deepEqual(list.things[2].words, { type: 'locale', space: list.things[2].words.space, path: ['users', 'status'], locale: 'ru' })
+  assert.deepEqual(list.things[3].words, { type: 'literal', file: 'src/Page.tsx', index: 0, was: 'Ещё' })
+  await stage({ ...list.things[2].words, value: 'Состояние' })
+  await stage({ ...list.things[3].words, value: 'Прочее' })
+  assert.match(code('src/locales/ru.json'), /"status": "Состояние"/)
+  assert.match(code('src/Page.tsx'), /header: 'Прочее'/)
+})
+
+test('a page that sorts them itself, and rows that are made of data', async (t) => {
+  const { find } = project(t, { 'src/Page.tsx': PAGE, 'src/Table.tsx': TABLE })
+  assert.equal((await find([row(0, 'Ещё', 'Статус', 'Почта', 'Имя')]))[0].ordered, false)
+  // Farther on in a line there are its contents, and not its name.
+  assert.deepEqual(await find([row(0, ['A-1', '12', 'Анна', 'парковка', 'Имя'], ['A-2', '14', 'Олег', 'парковка', 'Почта'], ['A-3', '15', 'Лев', 'парковка', 'Статус'])]), [])
+})
+
+test('moving again goes on with the same edit, and back is no edit at all', async (t) => {
+  const { find, stage, edits, code } = project(t, { 'src/Page.tsx': PAGE, 'src/Table.tsx': TABLE })
+  const [{ file, path: way, things }] = await find([row(0, 'Имя', 'Почта', 'Статус', 'Ещё')])
+  const move = (index, to) => stage({ type: 'list', file, path: way, index, was: things[0].was, act: 'move', to, said: 'Имя', name: 'Колонка «Имя»' })
+  await move(0, 1)
+  await move(1, 2)
+  assert.deepEqual(edits().map((e) => [e.index, e.to]), [[0, 2]])
+  assert.deepEqual(code(file).match(/key: '\w+'/g), ["key: 'mail'", "key: 'status'", "key: 'name'", "key: 'more'"])
+  await move(2, 0)
+  assert.deepEqual(edits(), [])
+})
+
+test('a copy gets a name of its own in every language', async (t) => {
+  const { find, stage, edits, code } = project(t, { 'src/Page.tsx': PAGE, 'src/Table.tsx': TABLE })
+  const [{ file, path: way, things }] = await find([row(0, 'Имя', 'Почта', 'Статус', 'Ещё')])
+  await stage({ type: 'list', file, path: way, index: 0, was: things[0].was, act: 'copy', said: 'Имя', name: 'Колонка «Имя»' })
+  // What other places say as well stays one phrase.
+  assert.match(code(file), /\n {4}\{ key: 'name2', header: t\('users\.name2'\), badge: t\('common\.new'\) \},\n {4}\{ key: 'mail'/)
+  assert.match(code('src/locales/ru.json'), /"name": "Имя",\n {4}"name2": "Имя"/)
+  assert.match(code('src/locales/en.json'), /"name": "Name",\n {4}"name2": "Name"/)
+  assert.equal(new Set(edits().map((e) => e.pair)).size, 1)
+})
+
+test('names may stand apart from the list', async (t) => {
+  const { find } = project(t, {
+    'src/Page.tsx': `import { NAV } from './nav'\nexport const Page = () => <nav>{NAV.admin.map(([s, items]) => <Section key={s} name={s} items={items} />)}</nav>\n`,
+    'src/nav.ts': `const ITEMS = {
+  '/cars': { label: ['menu.cars', 'Cars'] },
+  '/gates': { label: ['menu.gates', 'Gates'] },
+  '/bills': { label: ['menu.bills', 'Bills'] },
+}
+const SECTIONS = { park: ['menu.park', 'Park'], money: ['menu.money', 'Money'] }
+export const NAV = {
+  guest: [
+    ['money', ['/bills']],
+    ['park', ['/cars', '/gates']],
+  ],
+  admin: [
+    ['park', ['/cars', '/gates']],
+    ['money', ['/bills']],
+  ],
+}
+`,
+  })
+  const sections = row(0, ['Парк', 'Машины', 'Въезды'], ['Деньги', 'Счета'])
+  const [lines, whole] = await find([row(1, 'Машины', 'Въезды'), sections])
+  // The same lines are there for others too, and what stands around tells whose they are.
+  assert.deepEqual([lines.path, lines.index, lines.things.map((l) => l.name)], ['NAV/admin/0/1', 1, ['Машины', 'Въезды']])
+  assert.deepEqual([whole.path, whole.things.map((l) => l.name)], ['NAV/admin', ['Парк', 'Деньги']])
+  // Their names can be others, and a copy would need more than a name.
+  assert.deepEqual(lines.things[0].words.path, ['menu', 'cars'])
+  assert.equal(lines.things[0].named, true)
+})
+
+test('a closed list to choose from is known by what is chosen', async (t) => {
+  const { find } = project(t, {
+    'src/Page.tsx': `import { Select } from './Select'
+export function Page() {
+  const { t } = useTranslation()
+  const states = [{ value: 'any', label: t('users.any') }, { value: 'on', label: t('users.on') }, { value: 'off', label: 'Выключен' }]
+  const titles = [{ title: t('users.any') }, { title: 'Другое' }]
+  return <Select options={states} aria-label={titles[0].title} />
+}
+`,
+    'src/Select.tsx': 'export const Select = ({ options }) => <button aria-haspopup="listbox">{options[0].label}</button>\n',
+  })
+  const [list] = await find([row(null, 'Любой статус')])
+  assert.deepEqual([list.path, list.items, list.things.map((o) => o.name)], ['Page/states', [0], ['Любой статус', 'Работает', 'Выключен']])
+  assert.deepEqual(await find([row(null, 'Что-то ещё')]), [])
+})

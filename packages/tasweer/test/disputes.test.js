@@ -12,10 +12,10 @@ Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhos
 const png = (n) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n, 0, 255, 254])
 
 /** A project that a colleague works on too, with short ways to what the person does and sees. */
-async function shared(t, files, options) {
-  const site = await open('', { files: { '.gitignore': '.tasweer\nnode_modules\n', ...files }, shared: true, ...options })
+async function shared(t, files, { script = '', ...options } = {}) {
+  const site = await open(script, { files: { '.gitignore': '.tasweer\nnode_modules\n', ...files }, shared: true, ...options })
   t.after(() => site.close())
-  const { inside = '' } = options ?? {}
+  const { inside = '' } = options
   const model = await site.call('model')
   const raw = (file) => fs.readFileSync(path.join(site.root, file))
   return {
@@ -38,6 +38,13 @@ async function shared(t, files, options) {
     async update() {
       site.git('fetch', '-q')
       return site.call('git-update', {})
+    },
+    /** Gives Claude something to do, and waits for what comes of it. */
+    async ask(text, tag = 'h1') {
+      await site.call('task-new', { id: Object.values((await site.call('model')).elements).find((e) => e.tag === tag).id, text, label: 'Заголовок' })
+      const done = await site.until((m) => m.tasks.every((task) => !['running', 'waiting'].includes(task.status)))
+      assert.equal(done.tasks.at(-1).status, 'done', done.tasks.at(-1).problem)
+      return done
     },
     choose: (choices) => site.call('choose', { choices }),
     decide: () => site.call('decide', {}),
@@ -465,4 +472,71 @@ test('файл, который коллеги убрали: правки в нё
     await site.call('apply', {})
     assert.match(site.read('src/Card.tsx'), /className="rounded-lg p-4" data-tone=\{tone\}>\s+<h3>\{title\}<\/h3>\s+<p>До пятницы<\/p>/)
   }
+})
+
+test('рисунок, который меняли оба, не собирается из половин', async (t) => {
+  const drawing = ['<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">', '  <rect width="40" height="40" fill="red" />', ...Array.from({ length: 6 }, (_, i) => `  <circle cx="${i}" cy="4" r="2" />`), '  <path d="M0 0h9" stroke="red" />', '</svg>', ''].join('\n')
+  const site = await shared(t, { 'src/Page.tsx': HERO.replaceAll('/tea.png', '/tea.svg'), 'public/tea.svg': drawing }, { script: `swap('fill="red"', 'fill="blue"', 'public/tea.svg'); say('Готово')` })
+  const colors = async () => (await site.picture('/tea.svg')).toString().match(/(?<=(fill|stroke)=")\w+/g)
+  await site.ask('Синий фон')
+  assert.deepEqual(await colors(), ['blue', 'red'])
+  // Another line of it.
+  site.maria.push({ 'public/tea.svg': [['stroke="red"', 'stroke="gold"']] })
+  let model = await site.update()
+  assert.deepEqual([model.choice, model.edits.map((e) => [e.type, e.stale]), await colors()], [null, [['patch', false]], ['blue', 'gold']])
+  // The same one.
+  site.maria.push({ 'public/tea.svg': [['fill="red"', 'fill="green"']] })
+  model = await site.update()
+  const [{ key, kind, picture, by }, ...rest] = model.choice.disputes
+  assert.deepEqual([rest, kind, picture, by], [[], 'file', true, undefined])
+  const version = async (side) => (await site.picture(`/__tasweer/version/${key}/${side}`)).toString().match(/fill="(\w+)"/)[1]
+  assert.deepEqual([await version('mine'), await version('theirs'), await colors()], ['blue', 'green', ['blue', 'gold']])
+  await site.choose({ [key]: 'theirs' })
+  assert.deepEqual(await colors(), ['green', 'gold'])
+  await site.choose({ [key]: 'mine' })
+  model = await site.decide()
+  assert.deepEqual([model.edits.map((e) => [e.type, e.name, e.stale]), await colors(), site.read('public/tea.svg').includes('green')], [[['patch', 'Синий фон', false]], ['blue', 'gold'], true])
+  await site.call('apply', {})
+  assert.equal(site.read('public/tea.svg'), drawing.replace('fill="red"', 'fill="blue"').replace('stroke="red"', 'stroke="gold"'))
+})
+
+/** Claude makes a block in a file of its own. */
+const PROMO = `fs.writeFileSync('src/Promo.tsx', "export function Promo() {\\n  return (\\n    <aside>\\n      <h4>Скидки</h4>\\n      <p>Всю неделю</p>\\n    </aside>\\n  )\\n}\\n")
+  swap("import { Card } from './Card'", "import { Card } from './Card'\\nimport { Promo } from './Promo'")
+  swap('      <section>', '      <Promo />\\n      <section>')
+  say('Готово')`
+
+test('файл, который есть только в правках: у коллег появился такой же', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD }, { script: PROMO })
+  let model = await site.ask('Сделай блок со скидками')
+  const title = Object.values(model.elements).find((e) => e.tag === 'h4').id
+  await site.edit({ type: 'text', id: title, index: 0, value: 'Акции' })
+  site.maria.push({ 'src/Promo.tsx': 'export function Promo() {\n  return <h4>Реклама</h4>\n}\n' })
+  model = await site.update()
+  assert.deepEqual(model.choice.disputes.map((d) => [d.kind, d.file, d.by]), [['file', 'src/Promo.tsx', undefined]])
+  assert.match(await site.page('src/Promo.tsx'), /Акции[^]*Всю неделю/)
+  model = await site.decide()
+  // Each of the edits is still there, and all that they have made.
+  assert.deepEqual(model.edits.filter((e) => e.file === 'src/Promo.tsx').map((e) => [e.type, e.like?.type, e.stale]), [['patch', undefined, false], ['patch', 'text', false]])
+  assert.match(site.read('src/Promo.tsx'), /Реклама/)
+  await site.call('apply', {})
+  assert.match(site.read('src/Promo.tsx'), /<h4>Акции<\/h4>\s+<p>Всю неделю<\/p>/)
+})
+
+test('новый файл принят, а человек уже пошёл дальше: спорить не о чем', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD }, { script: PROMO })
+  let model = await site.ask('Сделай блок со скидками')
+  await site.call('send-start', {})
+  await site.until((m) => m.delivery && ['ready', 'failed'].includes(m.delivery.status))
+  await site.call('send-go', { words: { branch: 'promo', title: 'Скидки' } })
+  await site.until((m) => !m.delivery && m.sessions[0].status === 'sent')
+  const title = Object.values(model.elements).find((e) => e.tag === 'h4').id
+  await site.edit({ type: 'text', id: title, index: 0, value: 'Акции' })
+  site.maria.git('fetch', '-q')
+  site.maria.git('merge', '-q', '--no-ff', '-m', 'Merge', 'origin/promo')
+  site.maria.push({ 'src/Promo.tsx': [['Всю неделю', 'До пятницы']] })
+  model = await site.update()
+  assert.deepEqual([model.choice, model.edits.map((e) => [e.type, e.value, e.stale])], [null, [['text', 'Акции', false]]])
+  assert.deepEqual(await site.diff(), { 'src/Promo.tsx': '-      <h4>Скидки</h4>\n+      <h4>Акции</h4>' })
+  assert.match(site.read('src/Promo.tsx'), /Скидки[^]*До пятницы/)
 })

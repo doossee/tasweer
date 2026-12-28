@@ -1,4 +1,4 @@
-import { Fragment } from "react"
+import { Fragment, type ReactNode } from "react"
 
 import type { Actions } from "@/components/Inspector"
 import type { Doing } from "@/components/Selection"
@@ -6,8 +6,9 @@ import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/c
 import { openInEditor, type Model } from "@/lib/api"
 import { inOneBox, type Block } from "@/lib/blocks"
 import { nameKeys } from "@/lib/keys"
+import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
-import { isComponent, labelOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -17,17 +18,20 @@ type Props = {
   outside: TreeNode[]
   /** Everything on the page that is made the same way, itself included. */
   alike: string[]
+  /** The thing of a list that is meant, or that the block stands in. */
+  thing: Thing | null
+  onThing: ThingDoing
   /** There is a copied block, or a copied look. */
   clip: boolean
   look: boolean
   actions: Actions
-  doing: Doing & { ask(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void }
+  doing: Doing & { ask(): void; whole(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void }
   onSelect(node: TreeNode): void
   onSelectAll(ids: string[]): void
 }
 
 /** Everything that can be done with what is under the pointer, with the keys that do the same. */
-export function ElementMenu({ model, blocks, outside, alike, clip, look, actions, doing, onSelect, onSelectAll }: Props) {
+export function ElementMenu({ model, blocks, outside, alike, thing, onThing, clip, look, actions, doing, onSelect, onSelectAll }: Props) {
   const el = blocks.length ? model.elements[blocks[0].picked] : null
   const one = blocks.length === 1
   const paste = (
@@ -46,11 +50,63 @@ export function ElementMenu({ model, blocks, outside, alike, clip, look, actions
       </>
     )
   const instance = one && isComponent(model, el) ? model.components[el.component!] : null
-  const parts = [
-    [
-      <MenuItem key="ask" command="claude" onSelect={doing.ask}>
-        Спросить Claude
+  const ask = (
+    <MenuItem key="ask" command="claude" onSelect={doing.ask}>
+      Спросить Claude
+    </MenuItem>
+  )
+  const order = (of: Thing) => {
+    const { across, back, on } = stepsOf(of)
+    return of.list.ordered && [
+      <MenuItem key="back" keys={across ? "←" : "↑"} disabled={back === null} onSelect={() => onThing.move(of.index, back!)}>
+        {across ? "Передвинуть левее" : "Передвинуть выше"}
       </MenuItem>,
+      <MenuItem key="on" keys={across ? "→" : "↓"} disabled={on === null} onSelect={() => onThing.move(of.index, on!)}>
+        {across ? "Передвинуть правее" : "Передвинуть ниже"}
+      </MenuItem>,
+    ]
+  }
+  const duplicate = (run: () => void) => (
+    <MenuItem key="duplicate" command="duplicate" onSelect={run}>
+      Сделать копию
+    </MenuItem>
+  )
+  const remove = (run: () => void) => (
+    <MenuItem key="remove" command="remove" className="text-destructive" onSelect={run}>
+      Удалить
+    </MenuItem>
+  )
+  const own = thing?.own ? thing : null
+  if (own?.inner)
+    return inParts([
+      [ask],
+      [order(own), duplicate(() => onThing.copy(own.index))],
+      [
+        <MenuItem key="whole" keys={nameKeys("Shift+Enter")} className={instance ? "text-component" : undefined} onSelect={doing.whole}>
+          Выбрать целиком: {nameOf(model, el)}
+        </MenuItem>,
+        <MenuItem key="code" onSelect={() => openInEditor(own.list.file, own.list.things[own.index].line)}>
+          Открыть код
+        </MenuItem>,
+      ],
+      [remove(() => onThing.remove(own.index))],
+    ])
+  return inParts([
+    [ask],
+    [
+      own && order(own),
+      thing && !own && (
+        <MenuSub key="thing">
+          <MenuSubTrigger>{nameOfThing(thing, thing.index)}</MenuSubTrigger>
+          <MenuSubContent>
+            {order(thing)}
+            <MenuItem onSelect={() => onThing.copy(thing.index)}>Сделать копию</MenuItem>
+            <MenuItem className="text-destructive" onSelect={() => onThing.remove(thing.index)}>
+              Удалить
+            </MenuItem>
+          </MenuSubContent>
+        </MenuSub>
+      ),
     ],
     [
       <MenuItem key="copy" keys={nameKeys("Mod+KeyC")} onSelect={doing.copy}>
@@ -60,9 +116,7 @@ export function ElementMenu({ model, blocks, outside, alike, clip, look, actions
         Вырезать
       </MenuItem>,
       paste,
-      <MenuItem key="duplicate" command="duplicate" onSelect={doing.duplicate}>
-        Сделать копию
-      </MenuItem>,
+      duplicate(own ? () => onThing.copy(own.index) : doing.duplicate),
     ],
     [
       one && (
@@ -112,16 +166,14 @@ export function ElementMenu({ model, blocks, outside, alike, clip, look, actions
         </MenuItem>
       ),
     ],
-    [
-      <MenuItem key="remove" command="remove" className="text-destructive" onSelect={doing.remove}>
-        Удалить
-      </MenuItem>,
-    ],
-  ]
-  return parts.map((items) => items.filter(Boolean)).filter((items) => items.length).map((items, i) => (
+    [remove(own ? () => onThing.remove(own.index) : doing.remove)],
+  ])
+}
+
+const inParts = (parts: ReactNode[][]) =>
+  parts.map((items) => items.flat().filter(Boolean)).filter((items) => items.length).map((items, i) => (
     <Fragment key={i}>
       {i > 0 && <MenuLine />}
       {items}
     </Fragment>
   ))
-}

@@ -20,7 +20,7 @@ const PAGE = `export function Page() {
 /**
  * A project with the editor's server and a stand-in for Claude Code. `script` is run in the copy with
  * what Claude was told in "text" and its options in "args", and answers with say(message). A shared
- * project is in git and has a server that others work with too.
+ * project is in git and has a server that others work with too. `plugins` are those of the project itself.
  */
 export async function open(script, { inside = '', files = {}, shared = false, plugins = [] } = {}) {
   const top = temp('talk')

@@ -55,7 +55,7 @@ export function DiffFile({ file, folded = false, ...made }: (FilePatch | FilePic
       </button>
       {open && "picture" in made && (
         <div className="grid place-items-center border-t p-3">
-          <img src={keptUrl(made.picture.kept)} alt={file} className="max-h-48 max-w-full rounded-md object-contain" />
+          <img src={keptUrl(made.picture.kept)} alt={file} className="see-through max-h-48 max-w-full rounded-md object-contain" />
         </div>
       )}
       {open && "patch" in made && <div className="overflow-x-auto border-t py-1.5 font-mono text-xs leading-5">

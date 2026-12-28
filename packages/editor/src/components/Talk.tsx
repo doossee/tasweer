@@ -6,7 +6,7 @@ import { DiffFile } from "@/components/DiffFile"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
-import { getCode, pictureUrl, type FilePatch, type Task } from "@/lib/api"
+import { getCode, pictureUrl, type FilePatch, type FilePicture, type Task } from "@/lib/api"
 import { inDesktop, tell } from "@/lib/desktop"
 import { useLive } from "@/lib/live"
 import { isWorking, lastShown, stateOf } from "@/lib/talks"
@@ -52,7 +52,7 @@ export function Working({ task }: { task: Task }) {
 /** What came of a message and what can be done with it. */
 function Outcome({ task, at, busy, send }: { task: Task; at: number; busy: boolean; send: Send }) {
   const { files, place } = task.turns[at]
-  const [code, setCode] = useState<FilePatch[] | null>(null)
+  const [code, setCode] = useState<(FilePatch | FilePicture)[] | null>(null)
   if (!files.length) return null
   const body = { id: task.id, turn: at }
   const [added, removed] = [files.reduce((n, f) => n + f.added, 0), files.reduce((n, f) => n + f.removed, 0)]
@@ -110,7 +110,7 @@ const Said = ({ pictures, children }: { pictures: string[]; children: ReactNode 
     {pictures.length > 0 && (
       <div className="flex flex-wrap justify-end gap-1.5">
         {pictures.map((name) => (
-          <img key={name} src={pictureUrl(name)} alt="Картинка для Claude" className="max-h-28 max-w-56 rounded-xl border object-contain" />
+          <img key={name} src={pictureUrl(name)} alt="Картинка для Claude" className="see-through max-h-28 max-w-56 rounded-xl border object-contain" />
         ))}
       </div>
     )}

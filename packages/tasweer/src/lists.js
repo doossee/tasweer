@@ -1,0 +1,263 @@
+// Lists that are written in the code: columns of a table, tabs, lines of a menu, cards. What a page makes of them has no
+// markup of its own there, so the things of a list change places right in it.
+import MagicString from 'magic-string'
+import { EditError } from './errors.js'
+import { dropImports } from './imports.js'
+import { indentAt, lineStart } from './layout.js'
+import { LABELS, TECHNICAL } from './literals.js'
+import { children, parseSource, renderedText } from './parse.js'
+
+/** Properties that say how a thing is called. A function under one of them draws its name: `header: () => t('name')`. */
+const NAMES = /^(label|title|header|heading|name|text|caption|children|content|question)|(Label|Title|Header|Name|Text)$/
+/** Properties that the code tells things by: no two in a list have the same. */
+const IDS = new Set(['key', 'id', 'value', 'name', 'type', 'path', 'to', 'href', 'slug', 'code', 'status'])
+
+const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
+const isFunction = (node) => /Function/.test(node.type)
+const bare = (node) => (/^TS(As|Satisfies|NonNull)Expression$/.test(node?.type) || node?.type === 'ParenthesizedExpression' ? bare(node.expression) : node)
+const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null)
+
+/**
+ * What a thing of a list may be called on the page: `said` are its words, or the keys of them, with their place in the file, and `ids` what the code tells it by.
+ * `depth` is how many lists stand between the thing and the words: those of the lines of a menu are not the name of its section.
+ * @param {Map<string, object>} values what the names of the file stand for
+ */
+function meantBy(thing, values) {
+  const said = []
+  const visit = (node, depth, isName) => {
+    if (!node || /^TS(?!As|Satisfies|NonNull)/.test(node.type)) return
+    const text = stringOf(node) ?? (node.type === 'JSXText' ? renderedText(node.value).trim() : null)
+    if (text !== null) return void (text && said.push({ text, depth, start: node.start }))
+    if (node.type === 'TemplateLiteral') return
+    if (isFunction(node)) return isName ? visit(node.body, depth) : undefined
+    if (node.type === 'ArrayExpression') return node.elements.forEach((e) => visit(e, depth + 1))
+    if (node.type === 'ConditionalExpression') return [node.consequent, node.alternate].forEach((e) => visit(e, depth, isName))
+    if (node.type === 'LogicalExpression' && node.operator === '&&') return visit(node.right, depth, isName)
+    if (node.type === 'ObjectExpression') {
+      const named = node.properties.some((p) => LABELS.has(nameOf(p.key)))
+      for (const p of node.properties) {
+        const name = nameOf(p.key)
+        if (p.type === 'SpreadElement' || p.computed || TECHNICAL.has(name) || (named && name === 'value')) continue
+        if (p.type === 'ObjectMethod') NAMES.test(name) && visit(p.body, depth)
+        else visit(p.value, depth, NAMES.test(name))
+      }
+      return
+    }
+    if (node.type === 'JSXAttribute') return TECHNICAL.has(nameOf(node.name)) ? undefined : visit(node.value, depth, true)
+    for (const child of children(node)) visit(child, depth, isName)
+  }
+  const of = whole(thing, values)
+  if (!of) return { said, ids: [] }
+  // A thing that is a list itself, like `['Name', 'name']`, is called by what stands right in it.
+  if (of.type === 'ArrayExpression') of.elements.forEach((e) => visit(e, 0))
+  else visit(of, 0)
+  const ids = of.type === 'ObjectExpression' ? of.properties.flatMap((p) => (IDS.has(nameOf(p.key)) ? (stringOf(bare(p.value)) ?? []) : [])) : [stringOf(of)].filter(Boolean)
+  return { said, ids }
+}
+
+/** The thing itself: without what it depends on, `isAdmin && {…}`, and what holds it, `...(isAdmin ? [{…}] : [])`. */
+function whole(thing, values, deep = 0) {
+  const node = bare(thing)
+  if (!node || deep > 5) return node
+  if (node.type === 'LogicalExpression' && node.operator === '&&') return whole(node.right, values, deep + 1)
+  if (node.type === 'Identifier' && values.has(node.name)) return whole(values.get(node.name), values, deep + 1)
+  if (node.type === 'SpreadElement') {
+    const held = whole(node.argument, values, deep + 1)
+    return held?.type === 'ArrayExpression' && held.elements.length === 1 ? whole(held.elements[0], values, deep + 1) : held?.type === 'ArrayExpression' ? null : held
+  }
+  if (node.type === 'ConditionalExpression') {
+    const [yes, no] = [node.consequent, node.alternate].map(bare)
+    const isNothing = (e) => e.type === 'NullLiteral' || (e.type === 'ArrayExpression' && !e.elements.length) || (e.type === 'Identifier' && e.name === 'undefined')
+    if (isNothing(no)) return whole(yes, values, deep + 1)
+    if (isNothing(yes)) return whole(no, values, deep + 1)
+  }
+  return node
+}
+
+/** Whether these are what a person chooses from: `{ value: 'week', label: 'Неделя' }`. */
+export const isChoice = ({ path, things }) => /option|choice/i.test(path) || things.every(({ node }) => whole(node, new Map())?.properties?.some((p) => nameOf(p.key) === 'value'))
+
+/** `['park', ['/orders']]` is one thing with its parts, and no list. Things of a list are all alike. */
+const areAlike = (things) => {
+  const kinds = new Set(things.map((t) => (stringOf(t) !== null || t?.type === 'TemplateLiteral' ? 'string' : t?.type === 'ArrayExpression' ? 'list' : /Literal$/.test(t?.type) ? 'value' : 'other')))
+  return kinds.size === 1 && !kinds.has('value')
+}
+
+const read = new Map() // Files by path and content.
+
+/**
+ * Every list of a file. `path` is the way to it by the names around it, so it outlives changes of the code beside it.
+ * `named` holds what stands under a name in the constants of the file, `{ '/orders': { label: 'Заказы' } }`: a list may have only those names.
+ * `keys` are the keys that the code puts a name into, `status.*` for t(`status.${name}`), and `sources` the files that it takes things from.
+ * @returns {{ lists: { path: string, node: object, things: { node: object, said: { text: string, depth: number, start: number }[], ids: string[] }[] }[], named: Map<string, { text: string, depth: number, start: number }[]>, keys: string[], sources: string[] }}
+ */
+export function listsIn(file, code, ast) {
+  const known = read.get(file)
+  if (known?.code === code && !ast) return known.found
+  const lists = []
+  const values = new Map()
+  const named = new Map()
+  const keys = new Set()
+  const taken = new Map()
+  const { program } = ast ?? parseSource(code, file)
+  const gather = (node) => {
+    if (node.type === 'VariableDeclarator' && node.id.name && node.init && !values.has(node.id.name)) values.set(node.id.name, node.init)
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 1 && /\w[.:]$/.test(node.quasis[0].value.cooked)) keys.add(node.quasis.map((q) => q.value.cooked).join('*'))
+    for (const child of children(node)) gather(child)
+  }
+  gather(program)
+  for (const line of program.body)
+    for (const { init } of (line.declaration ?? line).declarations ?? []) {
+      const object = bare(init)
+      if (object?.type !== 'ObjectExpression') continue
+      for (const p of object.properties) if (p.type === 'ObjectProperty' && !p.computed) named.set(String(nameOf(p.key)), meantBy(p.value, values).said)
+    }
+  const visit = (node, names) => {
+    const name = /^(VariableDeclarator|FunctionDeclaration|ClassMethod|ClassProperty|ObjectMethod|ObjectProperty|JSXAttribute)$/.test(node.type) ? nameOf(node.id ?? node.key ?? node.name) : node.type === 'JSXOpeningElement' ? nameOf(node.name) : null
+    const way = typeof name === 'string' ? [...names, name] : names
+    if (node.type !== 'ArrayExpression') {
+      for (const child of children(node)) visit(child, way)
+      return
+    }
+    const path = way.join('/')
+    const n = taken.get(path) ?? 0
+    taken.set(path, n + 1)
+    if (node.elements.length > 1 && node.elements.every(Boolean) && areAlike(node.elements.map((e) => whole(e, values)))) lists.push({ path: n ? `${path}#${n}` : path, node, things: node.elements.map((e) => ({ node: e, ...meantBy(e, values) })) })
+    node.elements.forEach((e, i) => e && visit(e, [...way, i]))
+  }
+  visit(program, [])
+  const found = { lists, named, keys: [...keys], sources: [...new Set(program.body.flatMap((line) => line.source?.value ?? []))] }
+  if (!ast) read.set(file, { code, found })
+  return found
+}
+
+/**
+ * Which thing of a list each of the things side by side on the page is, or -1. Some may be missing on either side.
+ * @param {(thing: number, item: number) => boolean} isSame
+ * @returns {{ of: number[], ordered: boolean }} `ordered` is false when the page has put them in an order of its own
+ */
+export function pairUp(things, items, isSame) {
+  const same = Array.from({ length: things }, (_, t) => Array.from({ length: items }, (_, i) => isSame(t, i)))
+  const most = Array.from({ length: things + 1 }, () => new Array(items + 1).fill(0))
+  for (let t = things - 1; t >= 0; t--) for (let i = items - 1; i >= 0; i--) most[t][i] = Math.max(most[t + 1][i], most[t][i + 1], same[t][i] ? most[t + 1][i + 1] + 1 : 0)
+  const inOrder = new Array(items).fill(-1)
+  for (let t = 0, i = 0; t < things && i < items; )
+    if (same[t][i] && most[t][i] === most[t + 1][i + 1] + 1) inOrder[i++] = t++
+    else if (most[t + 1][i] >= most[t][i + 1]) t++
+    else i++
+  const free = new Set(same.keys())
+  const anyhow = inOrder.map((_, i) => {
+    const t = [...free].find((t) => same[t][i]) ?? -1
+    free.delete(t)
+    return t
+  })
+  const count = (of) => of.filter((t) => t >= 0).length
+  const ordered = count(inOrder) >= count(anyhow) * 0.7
+  return { of: ordered ? inOrder : anyhow, ordered }
+}
+
+const spanOf = (code, { start, end, extra }) => (extra?.parenthesized ? { start: extra.parenStart, end: code.indexOf(')', end) + 1 } : { start, end })
+
+/** Where each thing of a list stands, with the comments above it and the one after it on its line. */
+function placesOf(code, { node, things }) {
+  const spans = things.map((t) => spanOf(code, t.node))
+  return spans.map(({ start, end }, i) => {
+    const before = code.slice(i ? spans[i - 1].end : node.start + 1, start)
+    const above = before.match(/\n((?:[^\S\n]*(?:\/\/[^\n]*|\/\*(?:(?!\*\/)[^])*\*\/)[^\S\n]*\n)+)[^\S\n]*$/)?.[1]
+    const from = above ? start - (before.length - before.lastIndexOf(above)) + above.match(/^[^\S\n]*/)[0].length : start
+    const after = code.slice(end, i < spans.length - 1 ? spans[i + 1].start : node.end - 1)
+    const comma = after.match(/^\s*,/)?.[0].length ?? 0
+    const note = after.slice(comma).match(/^[^\S\n]*(?:\/\/[^\n]*|\/\*[^\n]*?\*\/)(?=\r?\n|$)/)?.[0].length ?? 0
+    return { from, start, end, comma: end + comma, hasComma: comma > 0, note: end + comma + note, alone: !code.slice(lineStart(code, from), from).trim() }
+  })
+}
+
+/** What the code says of a thing, wherever it stands. */
+export const thingOf = (code, node) => code.slice(node.start, node.end).replace(/ data-tsv="[^"]*"/g, '').replace(/\s+/g, ' ')
+/** The same, whatever its words are. */
+const shapeOf = (text) => text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""')
+
+/** The thing that an edit is about: by its code, or else by its place, when only its words are others by now. */
+function find(code, lists, { path, index, was }) {
+  const own = lists.filter((l) => l.path === path)
+  const says = (list, i) => list.things[i] && thingOf(code, list.things[i].node)
+  if (own.length && says(own[0], index) === was) return { list: own[0], index }
+  for (const some of [own, lists]) {
+    const same = some.flatMap((list) => list.things.flatMap((_, i) => (says(list, i) === was ? [{ list, index: i }] : [])))
+    if (same.length === 1) return same[0]
+  }
+  if (own.length && shapeOf(says(own[0], index) ?? '') === shapeOf(was)) return { list: own[0], index }
+  throw new EditError('Этот список в коде уже другой.')
+}
+
+/** The same in the code of a file. */
+export function thingAt(file, code, edit) {
+  const { list, index } = find(code, listsIn(file, code).lists, edit)
+  return list.things[index]
+}
+
+/** The code of a copy. What the code tells things by is another in it, and so are the keys of its phrases. */
+function copyOf(code, things, { node }, keys) {
+  const s = new MagicString(code.slice(node.start, node.end))
+  const own = (thing) => (whole(thing, new Map())?.properties ?? []).filter((p) => p.type === 'ObjectProperty' && !p.computed && ['key', 'id', 'value', 'name'].includes(nameOf(p.key)) && p.value.type === 'StringLiteral')
+  for (const { key, value } of own(node)) {
+    // Words are what a person reads, and they stay.
+    if (!/^[\w./:-]+$/.test(value.value) || /^\p{Lu}/u.test(value.value) || Object.hasOwn(keys, value.value)) continue
+    const taken = new Set(things.flatMap((t) => own(t.node).flatMap((p) => (nameOf(p.key) === nameOf(key) ? p.value.value : []))))
+    let n = 2
+    while (taken.has(value.value + n)) n++
+    s.appendLeft(value.end - 1 - node.start, String(n))
+  }
+  const rename = (inner) => {
+    const text = stringOf(inner)
+    if (text !== null && Object.hasOwn(keys, text)) s.overwrite(inner.start + 1 - node.start, inner.end - 1 - node.start, keys[text])
+    else for (const child of children(inner)) rename(child)
+  }
+  rename(node)
+  return s.toString().replace(/ data-tsv="[^"]*"/g, '')
+}
+
+/** One thing of a list goes to the place of another, gets a copy right after it, or goes away. */
+export function changeList(s, file, code, ast, edit) {
+  const { list, index } = find(code, listsIn(file, code, ast).lists, edit)
+  const at = placesOf(code, list)
+  const own = at[index]
+  if (edit.act === 'copy') return void s.appendRight(own.end, `,${own.alone ? `\n${indentAt(code, own.start)}` : ' '}${copyOf(code, list.things, list.things[index], edit.keys ?? {})}`)
+  if (edit.act === 'remove') {
+    const last = index === at.length - 1
+    const until = code.slice(own.note).match(/^[^\S\n]*\n/)?.[0].length
+    // Where the last one has no comma, the one before it is the last now.
+    if (last && index && !own.hasComma) s.remove(at[index - 1].comma - 1, at[index - 1].comma)
+    if (own.alone && until) s.remove(lineStart(code, own.from), own.note + until)
+    else if (last && index) s.remove(own.hasComma ? at[index - 1].comma : at[index - 1].note, own.hasComma ? own.comma : own.note)
+    else s.remove(own.from, last ? own.comma : at[index + 1].from)
+    return
+  }
+  const order = at.map((_, i) => i)
+  order.splice(Math.max(0, Math.min(at.length - 1, edit.to)), 0, ...order.splice(index, 1))
+  for (const [i, from] of order.entries()) {
+    if (from === i) continue
+    const [place, thing] = [at[i], at[from]]
+    s.overwrite(place.from, place.end, code.slice(thing.from, thing.end))
+    const note = code.slice(thing.comma, thing.note)
+    if (place.note === place.comma) s.appendLeft(place.comma, note)
+    else if (note) s.overwrite(place.comma, place.note, note)
+    else s.remove(place.comma, place.note)
+  }
+}
+
+/** The same for a file without markup. */
+export function changeText(file, before, edit) {
+  const parsed = (code) => {
+    const ast = parseSource(code, file)
+    const importNodes = ast.program.body.filter((n) => n.type === 'ImportDeclaration')
+    return { code, ast, importNodes, imports: importNodes.flatMap((n) => n.specifiers.map((x) => ({ local: x.local.name }))) }
+  }
+  const was = parsed(before)
+  const s = new MagicString(before)
+  changeList(s, file, before, was.ast, edit)
+  const now = parsed(s.toString())
+  const rest = new MagicString(now.code)
+  dropImports(rest, now, was)
+  return rest.toString()
+}

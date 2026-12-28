@@ -175,6 +175,8 @@ function describe(model: Model, e: Edit): string {
       return `Удаление: ${e.name}`
     case "duplicate":
       return `Копия: ${e.name}`
+    case "list":
+      return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
     case "wrap":
       return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
     case "insert":
@@ -192,13 +194,15 @@ function describe(model: Model, e: Edit): string {
     case "phrase":
       return `${name(e.id)}: своя фраза`
     case "picture":
-    case "asset":
       return `Другая картинка: ${shown}`
     case "patch":
       if (shown) return `Другая картинка: ${shown}`
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       if (e.joint) return "Соединено с правками коллег"
       return `Claude: ${quote(e.name)}`
+    case "asset":
+      if (shown) return `Другая картинка: ${shown}`
+      return `Claude: ${quote(e.name ?? "")}`
     case "variant":
       return `Новый вариант ${e.name}`
   }

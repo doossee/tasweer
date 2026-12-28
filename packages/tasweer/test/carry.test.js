@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { carry } from '../src/carry.js'
-import { fold, output } from '../src/draft.js'
+import { fold, foldText, output } from '../src/draft.js'
+import { listsIn, thingOf } from '../src/lists.js'
 import { parseModule } from '../src/parse.js'
 import { classesOf } from '../src/render.js'
 
@@ -114,4 +115,52 @@ test('то, что уже отправлено и вернулось, правк
   const after = changed(PAGE, [['Платежи', 'Выплаты'], ['Первая', 'Новая']])
   const done = carry([later], { file: FILE, before: PAGE, after, under: [sent] }, { isModule: true, rev: 'new', parse: read, pick: () => undefined })
   assert.deepEqual([done.disputes.length, done.next.get(later).value, done.text], [0, 'Вчера', changed(after, [['Сегодня', 'Вчера']])])
+})
+
+const TABLE = `export function Table() {
+  const columns = [
+    { key: 'name', header: 'Имя' },
+    { key: 'mail', header: 'Почта' },
+    { key: 'status', header: 'Статус' },
+  ]
+  return <Grid columns={columns} />
+}
+`
+/** Edits of the first list of a file, taken over to the version of the others. */
+function relisted(file, before, acts, theirs, pick = () => undefined) {
+  const isModule = file === FILE
+  const [rev, now] = isModule ? ['old', 'new'] : ['', '']
+  const parse = (code) => parseModule(file, code)
+  const play = (code, edits) => (isModule ? output(parse(code), fold(parse(code), edits).draft) : foldText(file, code, edits).code)
+  const edits = acts.reduce((made, edit, i) => {
+    const code = play(before, made)
+    const [{ path, things }] = listsIn(file, code).lists
+    return [...made, { type: 'list', uid: `e${i}`, file, rev, path, was: thingOf(code, things[edit.index].node), name: 'Колонка', ...edit }]
+  }, [])
+  const after = changed(before, theirs)
+  const done = carry(edits, { file, before, after }, { isModule, rev: now, parse, pick })
+  const next = edits.map((e) => done.next.get(e))
+  return { kinds: done.disputes.map((d) => d.kind), acts: next.map((e) => e && [e.type, e.act, e.index, e.to]), keys: play(after, next.filter(Boolean)).match(/(?<=(key|to): ')[^']+/g).join(' '), done, next }
+}
+
+test('колонка находит своё место в списке, который стал длиннее', () => {
+  const first = [['= [\n', "= [\n    { key: 'id', header: '№' },\n"], ["'Имя'", "'ФИО'"]]
+  const moved = relisted(FILE, TABLE, [{ act: 'move', index: 0, to: 2 }], first)
+  assert.deepEqual([moved.kinds, moved.acts, moved.keys, moved.next[0].was], [[], [['list', 'move', 1, 3]], 'id mail status name', "{ key: 'name', header: 'ФИО' }"])
+  const gone = relisted(FILE, TABLE, [{ act: 'remove', index: 1 }, { act: 'move', index: 1, to: 0 }], first)
+  assert.deepEqual([gone.kinds, gone.acts, gone.keys], [[], [['list', 'remove', 2, undefined], ['list', 'move', 2, 1]], 'id status name'])
+  // The list has gone to another place of the file.
+  const [, list] = TABLE.match(/ {2}const columns = (\[[^]*?\n {2}\])\n/)
+  const away = relisted(FILE, TABLE, [{ act: 'move', index: 2, to: 0 }], [[`  const columns = ${list}\n`, ''], ['export function', `const COLUMNS = ${list}\n\nexport function`], ['{columns}', '{COLUMNS}']])
+  assert.deepEqual([away.kinds, away.acts, away.keys], [[], [['list', 'move', 2, 0]], 'status name mail'])
+})
+
+test('список в файле без разметки, и строка, которую изменили другие', () => {
+  const nav = "export const NAV = [\n  { to: '/a', label: 'Парк' },\n  // деньги\n  { to: '/b', label: 'Счета' },\n]\n"
+  const longer = [['= [\n', "= [\n  { to: '/', label: 'Главная' },\n"]]
+  assert.deepEqual(relisted('src/nav.ts', nav, [{ act: 'move', index: 1, to: 0 }], longer).keys, '/ /b /a')
+  const open = relisted('src/nav.ts', nav, [{ act: 'remove', index: 1 }], [['Счета', 'Финансы']])
+  assert.deepEqual([open.kinds, open.acts, open.keys], [['gone'], [undefined], '/a /b'])
+  const mine = relisted('src/nav.ts', nav, [{ act: 'remove', index: 1 }], [['Счета', 'Финансы']], () => 'mine')
+  assert.deepEqual([mine.acts, mine.keys], [[['list', 'remove', 1, undefined]], '/a'])
 })

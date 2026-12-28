@@ -9,7 +9,7 @@ import { pageModule } from '../src/phrases.js'
 
 const files = {
   'src/i18n/base/ru/home.ts': 'export const home = { title: "Панель", cards: { paid: "Платежи" } } as const\n',
-  'src/i18n/base/en/home.ts': 'export const home = { title: "Panel", cards: { paid: "Payments" } } as const\n',
+  'src/i18n/base/en/home.ts': 'export const home = { title: "Panel", soon: "Soon", cards: { paid: "Payments" } } as const\n',
   'src/i18n/later/home.ts': 'import { resources } from "../base"\nconst ru = (resources as any).ru.translation\nObject.assign(ru.home, { title: "Главная" })\n',
 }
 
@@ -38,6 +38,8 @@ test('the words on top are what the page says', () => {
   assert.deepEqual(swap('src/i18n/later/home.ts', 'Главная', 'Начало').map((c) => [c.from, c.to]), [['Главная', 'Начало']])
   assert.deepEqual(swap('src/i18n/later/home.ts', 'title: "Главная"', '').map((c) => [c.from, c.to]), [['Главная', 'Панель']])
   assert.deepEqual(swap('src/i18n/later/home.ts', '{ title', '{ cards: { paid: "Деньги" }, title').map((c) => [c.from, c.to]), [['Платежи', 'Деньги']])
+  // The base has it in the other language only.
+  assert.deepEqual(swap('src/i18n/later/home.ts', '{ title', '{ soon: "Скоро", title').map((c) => [c.from, c.to]), [[undefined, 'Скоро']])
 })
 
 /** A page that says the title and keeps its words the way i18next does. Returns what it says after the news. */

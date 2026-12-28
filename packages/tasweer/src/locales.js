@@ -197,7 +197,8 @@ export function changesOf(file, before, after, { phrases: all }) {
     const own = layers.findIndex((l) => l.space === space && l.file === file)
     // Other words are laid over these, and the page never says them.
     if (to && own < layers.length - 1) return []
-    const under = over ? layers.slice(0, own < 0 ? undefined : own).at(-1)?.value : undefined
+    // A language that has no such phrase yet says nothing in it, and has no name for it either.
+    const under = (over && layers.slice(0, own < 0 ? undefined : own).at(-1)?.value) || undefined
     return { locale, key, path: way, from: from ? from.value : under, to: to ? to.value : under }
   })
 }
@@ -218,7 +219,7 @@ function lookOf(value) {
   return look
 }
 /** "Привет, {{name}}" fits "Привет, Анна", and "Читайте <1>здесь</1>" fits "Читайте здесь". */
-function fits(value, text) {
+export function fits(value, text) {
   const { plain, pattern } = lookOf(value)
   return Boolean(plain) && (plain === text || Boolean(pattern?.test(text)))
 }
@@ -304,6 +305,33 @@ export function findPhrases(locales, keys, texts, locale = null) {
       at: Object.fromEntries(places.map(([locale, { space, path, file }]) => [locale, { space, path, file }])),
     }
   })
+}
+
+/**
+ * What a string of the code says on the page as a key of a phrase, and which phrase that is, or null when it is none.
+ * @param {string[]} texts what is on screen: it tells which phrase is meant by the last name of its key, `name` for `users.name`
+ * @returns {(raw: string) => { words: string, phrase: object } | null}
+ */
+export function sayer({ phrases: all }, locale, texts) {
+  const shown = new Set(texts)
+  const saidBy = (p) => (locale ? p.layers[locale]?.at(-1)?.value : Object.values(p.layers).map((l) => l.at(-1)?.value).find((value) => shown.has(value)))
+  const byKey = new Map(all.map((p) => [p.key, p]))
+  let byEnd
+  return (raw) => {
+    const key = keyIn([raw.replace(':', '.')])
+    const own = byKey.get(key)
+    if (own) return saidBy(own) ? { words: saidBy(own), phrase: own } : null
+    if (!/^[\w-]+(\.[\w-]+)*$/.test(key)) return null
+    if (!byEnd) {
+      byEnd = new Map()
+      for (const p of all) {
+        const words = saidBy(p)
+        if (!shown.has(words)) continue
+        for (let end = p.key, at; (at = end.indexOf('.')) >= 0; ) byEnd.set((end = end.slice(at + 1)), { words, phrase: p })
+      }
+    }
+    return byEnd.get(key) ?? null
+  }
 }
 
 /** Whether a text is put together from phrases that the code asks for by these keys. */
