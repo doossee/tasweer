@@ -212,8 +212,9 @@ export default function tasweer(given = {}, chosen = false) {
     }
     /** Where the changes that came from a message are now. */
     const placeOf = (task, i) => {
-      if (!task.turns[i]?.patches.length) return null
+      // An answer that an older version has put on the page is known only by its edits.
       if (projectOf(task).edits.some((e) => e.pair === pairOf(task, i))) return 'page'
+      if (!task.turns[i]?.patches.length) return null
       return task.turns[i].applied ? 'files' : 'off'
     }
     const taskOf = (id) => {

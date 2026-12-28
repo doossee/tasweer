@@ -324,5 +324,5 @@ export const plainTask = ({ turns, claude, code, ...task }, place = () => null) 
   // Between the answer and the page there is a moment that nobody has to see.
   status: task.status === 'review' && !task.group ? 'running' : task.status,
   text: turns[0].text,
-  turns: turns.map(({ patches, applied, details, ...t }, i) => ({ ...t, files: patches.map(({ file, patch }) => ({ file, added: count(patch, '+'), removed: count(patch, '-') })), place: patches.length ? place(i) : null })),
+  turns: turns.map(({ patches, applied, details, ...t }, i) => ({ ...t, files: patches.map(({ file, patch }) => ({ file, added: count(patch, '+'), removed: count(patch, '-') })), place: place(i) })),
 })

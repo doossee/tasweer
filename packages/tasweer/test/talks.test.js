@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { adopt } from '../src/tasks.js'
+import { adopt, pairOf, plainTask } from '../src/tasks.js'
 import { open } from './site.js'
 
 const idle = (m) => m.tasks.length > 0 && m.tasks.every((t) => !['running', 'waiting'].includes(t.status))
@@ -216,4 +216,7 @@ test('задачи прежних версий открываются как р�
   assert.equal(adopt({ ...old, status: 'running' }).status, 'failed')
   const failed = adopt({ ...old, status: 'failed', answer: 'Нужно войти', changes: [] })
   assert.deepEqual([failed.problem, failed.turns[1].answer], ['Нужно войти', ''])
+  // An accepted answer has left its edits on the page and kept nothing itself.
+  const taken = adopt({ ...old, status: 'done', changes: [] })
+  assert.deepEqual(plainTask(taken, (i) => (pairOf(taken, i) === old.id ? 'page' : null)).turns.map((t) => t.place), ['page', null])
 })
