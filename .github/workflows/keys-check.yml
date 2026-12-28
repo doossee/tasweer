@@ -28,7 +28,11 @@ jobs:
       - run: npm ci
       - run: npm run package -w @tasweer/desktop -- arm64
       - run: cd /tmp/trial && swiftc click.swift -o click
-      - run: node /tmp/trial/pics.mjs packages/desktop trial-out
+      - run: node /tmp/trial/chatpic.mjs packages/desktop trial-out/chat
+      - if: always()
+        run: node /tmp/trial/disputes-app.mjs packages/desktop trial-out/two 1
+      - if: always()
+        run: node /tmp/trial/disputes-app.mjs packages/desktop trial-out/broken 2
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: "keys-${{ matrix.name }}", path: trial-out, retention-days: 2, if-no-files-found: ignore }
