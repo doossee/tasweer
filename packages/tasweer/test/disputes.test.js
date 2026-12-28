@@ -764,3 +764,32 @@ test('страница, которая попросила файл посред�
   assert.match(await site.page('src/Page.tsx'), /Переводы[^]*Акции/)
   await first
 })
+
+test('картинка, рядом с которой в коде поменяли коллеги, остаётся картинкой, и лёгкая тоже', async (t) => {
+  const page = `const TEAS = [
+  { photo: '/tea.png', title: 'Чай' },
+]
+
+export function Page() {
+  return <main>{TEAS.map((tea) => <img key={tea.title} src={tea.photo} alt={tea.title} />)}</main>
+}
+`
+  const files = { 'src/Page.tsx': page, 'src/tea.css': ".tea {\n  color: red;\n  background: url('/tea.png');\n}\n", 'public/tea.png': png(1) }
+  const site = await shared(t, files)
+  const keep = async (bytes) => (await site.call('picture-keep', { data: bytes.toString('base64') })).kept
+  await site.edit({ type: 'picture', src: '/tea.png', ids: [site.by('img')], name: 'чашка.png', kept: await keep(png(2)), width: 8, height: 8 })
+  site.maria.push({ 'src/Page.tsx': [["title: 'Чай'", "title: 'Чай с мятой'"]] })
+  let model = await site.update()
+  const told = () => model.edits.filter((e) => !e.quiet).map((e) => [e.type, e.stale, e.picture?.file, e.picture?.light])
+  assert.deepEqual([model.choice, told()], [null, [['patch', false, 'public/chashka.png', undefined]]])
+  assert.match(await site.page('src/Page.tsx'), /"\/chashka.png",\s+title: "Чай с мятой"/)
+
+  await site.call('undo', {})
+  await site.call('picture-lighten', { pictures: [{ src: '/tea.png', kept: await keep(png(3)) }], title: 'Картинка легче' })
+  site.maria.push({ 'src/Page.tsx': [["title: 'Чай с мятой'", "title: 'Мята'"]], 'src/tea.css': [['color: red', 'color: green']] })
+  model = await site.update()
+  assert.deepEqual([model.choice, told()], [null, [['patch', false, 'public/tea-2.png', true]]])
+  assert.match(await site.page('src/Page.tsx'), /"\/tea-2.png",\s+title: "Мята"/)
+  assert.match((await site.diff())['src/tea.css'], /^-.*'\/tea\.png'.*\n\+.*'\/tea-2\.png'.*$/)
+  assert.match(site.read('src/tea.css'), /green/)
+})

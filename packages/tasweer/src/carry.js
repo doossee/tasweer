@@ -100,10 +100,10 @@ function* placesOf(edit, old, now, disputes) {
 
 /** What stands for an edit that has no place of its own any more. `like` is the edit that the person has made. */
 export function rewritten(edit, file, before, after) {
-  const { uid, pair, page, v, name = '', literal } = edit
+  const { uid, pair, page, v, name = '', literal, picture, quiet } = edit
   const at = literal ? findLiterals(file, after, literal.value) : []
   return {
-    type: 'patch', uid, file, name, ...(pair && { pair }), ...(page && { page }), ...(v && { v }), ...(edit.created && { created: true }),
+    type: 'patch', uid, file, name, ...(pair && { pair }), ...(page && { page }), ...(v && { v }), ...(edit.created && { created: true }), ...(picture && { picture }), ...(quiet && { quiet }),
     patch: patchOf(file, before, after),
     ...(literal ? { ...(at.length === 1 && { literal: { ...literal, index: 0, at: 0 } }), ...(edit.id && { id: edit.id }) } : edit.type !== 'patch' && { like: edit.like ?? edit }),
   }
