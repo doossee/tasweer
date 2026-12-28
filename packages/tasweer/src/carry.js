@@ -1,0 +1,156 @@
+// Takes drafts over to a newer version of their file, one after another, the way they were made. An edit finds its
+// place again even when the code around it is another one. It waits for the person only where both sides have changed the same thing.
+import { createTwoFilesPatch } from 'diff'
+import { changeClasses, tokens } from './classes.js'
+import { fold, foldText, output, play } from './draft.js'
+import { EditError } from './errors.js'
+import { findLiterals } from './literals.js'
+import { isAlike, outline } from './outline.js'
+import { pairs } from './pairs.js'
+import { ownKeys, parseModule } from './parse.js'
+import { rebase } from './rebase.js'
+import { classesOf, sourceOf, unmarked } from './render.js'
+import { settle } from './settle.js'
+
+/** Elements of a draft by where they stand in its code without the marks. */
+export function placed(mod) {
+  const code = unmarked(mod.code)
+  const ids = [...mod.elements.keys()]
+  return { tree: outline(mod.file, code), ids: new Map([...parseModule(mod.file, code).elements.values()].map((el, i) => [el.node.start, ids[i]])) }
+}
+/** Which element of one draft is which of another. */
+function addresses(old, now) {
+  const [from, to] = [old, now].map(placed)
+  const found = new Map()
+  for (const [x, y] of pairs(from.tree, to.tree).to) if (from.ids.has(x.start) && to.ids.has(y.start)) found.set(from.ids.get(x.start), to.ids.get(y.start))
+  return found
+}
+
+const patchOf = (file, before, after) => createTwoFilesPatch(file, file, before, after, '', '', { context: 3 })
+
+/** Where a block may go: beside the one that it was put by, or beside those that stood next to that one, or into what holds them. */
+function placesFor(place, old, ids) {
+  const [[way, id], ...rest] = Object.entries(place)
+  const goal = old.elements.get(id)
+  const row = [...old.elements.values()].filter((el) => ids.has(el.id) && (place.into ? el.parent === id : goal?.list && el.list === goal.list))
+  const [before, after] = place.into ? (place.first ? [null, row[0]] : [row.at(-1), null]) : [row.findLast((el) => el.unit < goal.unit), row.find((el) => el.unit > goal.unit)]
+  const holder = ids.get(place.into ?? goal?.parent)
+  return [
+    ids.has(id) && Object.fromEntries([[way, ids.get(id)], ...rest]), before && { after: ids.get(before.id) }, after && { before: ids.get(after.id) }, holder && { into: holder }, holder && { into: holder, first: true },
+  ].filter(Boolean)
+}
+
+/** The same edit for another draft: the first of these that gives what is wanted is the one. */
+function* forms(edit, old, now, disputes) {
+  const ids = addresses(old, now)
+  const next = { ...edit }
+  for (const key of ['id', 'last', 'target']) {
+    if (!edit[key] || (key === 'target' && edit.target.includes('#'))) continue
+    next[key] = ids.get(edit[key])
+    if (!next[key]) return
+  }
+  const element = now.elements.get(next.id)
+  if (edit.type === 'text') {
+    const { texts } = element
+    // Another text may have come to stand beside it.
+    for (const { index, value } of [...texts.filter((t) => t.value === edit.was), ...texts.filter((t) => t.value !== edit.was)]) yield { ...next, index, was: value }
+  } else if (edit.type === 'class') {
+    const was = classesOf(now, next.target)
+    const given = new Set(disputes.flatMap((d) => (d.kind === 'class' && d.side !== 'mine' ? Object.keys(d.changes.mine) : [])))
+    const changes = Object.fromEntries(Object.entries(edit.changes).filter(([key, value]) => !given.has(key) && changeClasses(was, { [key]: value }) !== tokens(was).join(' ')))
+    if (Object.keys(changes).length) yield { ...next, was, changes }
+    yield { ...next, was }
+  } else if (edit.type === 'phrase') for (const { value } of ownKeys(element)) yield { ...next, was: value }
+  else if (edit.type === 'remove' && edit.was !== undefined) yield { ...next, was: element.whole ? sourceOf(now, element.whole) : edit.was }
+  else if (edit.place) for (const place of placesFor(edit.place, old, ids)) yield { ...next, place }
+  else yield next
+}
+
+/** What stands for an edit that has no place of its own any more. `like` is the edit that the person has made. */
+function rewritten(edit, file, before, after) {
+  const { uid, pair, page, v, name = '', literal } = edit
+  const at = literal ? findLiterals(file, after, literal.value) : []
+  return {
+    type: 'patch', uid, file, name, ...(pair && { pair }), ...(page && { page }), ...(v && { v }), ...(edit.created && { created: true }),
+    patch: patchOf(file, before, after),
+    ...(literal ? { ...(at.length === 1 && { literal: { ...literal, index: 0, at: 0 } }), ...(edit.id && { id: edit.id }) } : edit.type !== 'patch' && { like: edit.like ?? edit }),
+  }
+}
+
+/**
+ * @param {object[]} edits those that stand on `before`, in the order they were made
+ * @param {{ file: string, before: string, after: string, onto?: object[], under?: object[] }} at the old version of the file and the new one. `onto` are edits that stand on the new one already,
+ *   and `under` those that it has in its code: they have been sent and have come back
+ * @param {{ isModule: boolean, rev: string, parse(code: string): object, pick(key: string): string | undefined }} how
+ * @returns {{ next: Map<object, object | null>, moot: Set<object>, refused: Set<object>, disputes: import('./settle.js').Dispute[], texts: { base: string, mine: string, theirs: string }, text: string, rest?: { from: string, to: string } }}
+ *   `next`: what has become of each edit, null when nothing is left of it. Those `moot` change nothing any more, and of those `refused` are because the person has chosen so.
+ *   An edit that is not there waits for the person. `rest` is what the edits together do not reach of the chosen text
+ */
+export function carry(edits, { file, before, after, onto = [], under = [] }, { isModule, rev, parse, pick }) {
+  const [was, is] = isModule ? [before, after].map(parse) : [{ code: before }, { code: after }]
+  const kit = isModule
+    ? { start: (mod, list) => fold(mod, list), play, text: output }
+    : {
+        start: (mod, list) => (({ code, failed }) => ({ draft: { code }, failed }))(foldText(file, mod.code, list)),
+        play(draft, edit) {
+          const { code, failed } = foldText(file, draft.code, [edit])
+          if (failed.size) throw new EditError('Для этой правки нет места.')
+          return { code }
+        },
+        text: (_, draft) => draft.code,
+      }
+  const { draft: mine, failed } = kit.start(was, [...under, ...edits])
+  const live = edits.filter((e) => !failed.has(e))
+  const [ground, first] = [kit.start(was, under).draft, kit.start(is, onto).draft]
+  const texts = { base: kit.text(was, ground), mine: kit.text(was, mine), theirs: kit.text(is, first) }
+  const whole = settle(file, texts, pick)
+  const sides = new Map(whole.disputes.map((d) => [d.key, d.kind === 'added' ? (d.side ?? 'both') : d.side]))
+  const done = { next: new Map(), moot: new Set(), refused: new Set(), disputes: whole.disputes, texts, text: whole.text }
+
+  // Nearly always only the lines have moved.
+  const moved = isModule ? rebase(live, was, is) : live
+  if (!whole.disputes.length && !onto.length && !under.length && !moved.includes(null)) {
+    const { draft, failed: lost } = kit.start(is, moved)
+    if (!lost.size && isAlike(file, kit.text(is, draft), whole.text)) {
+      live.forEach((e, i) => done.next.set(e, isModule ? { ...moved[i], rev } : e))
+      return done
+    }
+  }
+
+  let old = ground
+  let now = first
+  for (const edit of live) {
+    const made = kit.play(old, edit)
+    const step = { base: kit.text(was, old), mine: kit.text(was, made), theirs: kit.text(is, now) }
+    // What is asked here and not about all of the edits together does not matter in the end.
+    const { text, disputes } = settle(file, step, (key) => (sides.has(key) ? (sides.get(key) ?? undefined) : 'theirs'))
+    const before = old
+    old = made
+    if (disputes.some((d) => !d.side)) continue
+    const isMoot = isAlike(file, text, step.theirs)
+    if (isMoot) done.moot.add(edit)
+    if (isMoot && disputes.length) done.refused.add(edit)
+    let next = null
+    const tried = edit.type === 'patch' ? [edit] : isModule ? forms(edit, before, now, disputes) : [edit]
+    for (const form of tried) {
+      try {
+        const draft = kit.play(now, { ...form, rev })
+        if (!isAlike(file, kit.text(is, draft), text)) continue
+        next = { edit: { ...form, rev }, draft }
+        break
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+      }
+    }
+    if (!next && !isMoot) {
+      const form = { ...rewritten(edit, file, isModule ? unmarked(now.code) : now.code, text), rev }
+      next = { edit: form, draft: kit.play(now, form) }
+    }
+    done.next.set(edit, next?.edit ?? null)
+    if (next) now = next.draft
+  }
+  const left = kit.text(is, now)
+  // Whatever happens on the way, the person gets what they have chosen.
+  if (!whole.disputes.some((d) => sides.get(d.key) === null) && !isAlike(file, left, whole.text)) done.rest = { from: isModule ? unmarked(now.code) : now.code, to: whole.text }
+  return done
+}

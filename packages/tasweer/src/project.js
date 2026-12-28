@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { carry } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
@@ -14,9 +15,9 @@ import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findPhrases, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
-import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { classesOf, EditError, sourceOf, unmarked } from './render.js'
+import { fileKey } from './settle.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
@@ -182,6 +183,12 @@ export class Project {
     return stale
   }
 
+  /** Edits that the code has in it already, on a branch that they were sent to for one. */
+  present(mods) {
+    const older = this.edits.filter((e) => mods.has(e.file) && e.rev !== mods.get(e.file).rev && this.sources[e.rev])
+    return new Set(older.filter((e) => this.carried(mods.get(e.file), e.rev).moot.has(e)))
+  }
+
   /** Edits that were made together with these. */
   pairedWith(edits) {
     const pairs = new Set(edits.map((e) => e.pair).filter(Boolean))
@@ -313,14 +320,89 @@ export class Project {
     for (const mod of mods.values()) {
       const revs = new Set(this.edits.filter((e) => e.file === mod.file && e.rev !== mod.rev && this.sources[e.rev]).map((e) => e.rev))
       for (const rev of revs) {
-        const old = this.edits.filter((e) => e.file === mod.file && e.rev === rev)
-        const next = rebase(old, parseModule(mod.file, this.sources[rev]), mod)
-        if (next.some(Boolean)) this.sources[mod.rev] = mod.code
-        this.edits = this.edits.map((e) => next[old.indexOf(e)] ?? e)
+        const { next, moot } = this.carried(mod, rev)
+        // What the code has already stays the way it was made: in another branch it may be needed again.
+        const isMoved = (e) => !moot.has(e) && next.get(e)
+        if (![...next.keys()].some(isMoved)) continue
+        this.sources[mod.rev] = mod.code
+        // Those that stand on the new code already come first: the others were moved over them.
+        const rest = this.editsFor(mod).length ? this.edits.filter(isMoved) : []
+        this.edits = [...this.edits.flatMap((e) => (rest.includes(e) ? [] : (next.get(e) ?? e))), ...rest.map(isMoved)]
       }
     }
     const used = new Set([this.edits, ...this.past.map((p) => p.edits), ...this.future.map((p) => p.edits)].flat().map((e) => e.rev))
     this.sources = Object.fromEntries(Object.entries(this.sources).filter(([rev]) => used.has(rev)))
+  }
+
+  /**
+   * What becomes of the edits when files get other contents, null for one that goes away. Nothing changes yet.
+   * @param {Map<string, string | null>} files
+   * @param {{ pick(key: string): string | undefined, isBack?(edit: object): boolean, nameOf?(file: string): string }} how what the person has said about a dispute,
+   *   which edits come with the new contents and will be dropped, and what the file is called in the repository
+   * @returns {{ disputes: object[], edits: object[], sources: Record<string, string> }}
+   */
+  forecast(files, { pick, isBack = () => false, nameOf = (file) => file }) {
+    const disputes = []
+    const sources = {}
+    const refused = new Set()
+    let { edits } = this
+    for (const [file, after] of files) {
+      const isModule = this.isModule(file)
+      const before = this.exists(file) ? this.disk(file) : null
+      const mod = isModule && before !== null ? this.readOrNull(file) : null
+      const all = edits.filter((e) => e.file === file && (!isModule || (mod ? e.rev === mod.rev : e.created)))
+      const [own, under] = [all.filter((e) => !isBack(e)), all.filter(isBack)]
+      if (!own.length || after === before) continue
+      const { next, moot, rest, disputes: found, texts, refused: given } = this.taken(file, { own, under, before, after }, pick, nameOf(file))
+      disputes.push(...found.map((d) => ({ ...d, file, texts })))
+      // The code has them already.
+      for (const e of moot) if (next.has(e)) next.set(e, null)
+      for (const e of given) if (e.pair && !e.pair.includes('/')) refused.add(e.pair)
+      const rev = isModule && after !== null ? hash(after) : ''
+      if (rev) sources[rev] = after
+      const waiting = own.filter((e) => !next.has(e))
+      edits = edits.flatMap((e) => (!own.includes(e) || waiting.includes(e) ? e : (next.get(e) ?? [])))
+      if (rest) edits.push({ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: createTwoFilesPatch(file, file, rest.from, rest.to, '', '', { context: 3 }) })
+    }
+    // Of a block on its way to another file, or of a phrase with its key, there is no half.
+    return { disputes, edits: edits.filter((e) => !refused.has(e.pair)), sources }
+  }
+
+  /** The same for one file. */
+  taken(file, { own, under, before, after }, pick, name) {
+    const isModule = this.isModule(file)
+    const mine = () => (isModule ? output(parseModule(file, before ?? ''), fold(parseModule(file, before ?? ''), own).draft) : foldText(file, before ?? '', own).code)
+    // The file is there on one side only, or both have made it.
+    if (before === null || after === null) {
+      const texts = { base: before, mine: mine(), theirs: after }
+      const nothing = { moot: new Set(), refused: new Set(), texts }
+      if (texts.mine === texts.theirs) return { ...nothing, next: new Map(own.map((e) => [e, null])), disputes: [] }
+      const key = fileKey(name, after === null ? 'theirs' : undefined, after ?? before)
+      const side = pick(key) ?? null
+      const next = new Map()
+      if (side) own.forEach((e) => next.set(e, null))
+      const from = after ?? ''
+      const [first] = own
+      if (side === 'mine') next.set(first, { type: 'patch', uid: first.uid, file, rev: isModule && after !== null ? hash(after) : isModule ? hash('') : '', name: first.name ?? '', ...(after === null && { created: true }), patch: createTwoFilesPatch(file, file, from, texts.mine, '', '', { context: 3 }), like: first.like ?? first })
+      return { ...nothing, next, refused: new Set(side === 'theirs' ? own : []), disputes: [{ key, kind: 'file', side, ...(after === null && { by: 'theirs' }), base: null, mine: null, theirs: null }] }
+    }
+    return carry(own, { file, before, after, under }, { isModule, rev: isModule ? hash(after) : '', parse: (code) => parseModule(file, code), pick })
+  }
+
+  /** What becomes of the edits that stand on an older version of a file. Those that the new code disputes wait there. */
+  carried(mod, rev, pick = null) {
+    const old = this.edits.filter((e) => e.file === mod.file && e.rev === rev)
+    const onto = this.editsFor(mod)
+    const key = JSON.stringify([rev, old, onto])
+    if (pick || mod.carried?.key !== key) {
+      const parse = (code) => (code === mod.code ? mod : parseModule(mod.file, code))
+      const done = carry(old, { file: mod.file, before: this.sources[rev], after: mod.code, onto }, { isModule: true, rev: mod.rev, parse, pick: pick ?? (() => undefined) })
+      if (pick) return done
+      mod.carried = { key, old, done }
+    }
+    // The same edits may be other objects by now.
+    const { old: known, done } = mod.carried
+    return { ...done, next: new Map(old.flatMap((e, i) => (done.next.has(known[i]) ? [[e, done.next.get(known[i])]] : []))), moot: new Set(old.filter((e, i) => done.moot.has(known[i]))) }
   }
 
   async model() {
@@ -373,6 +455,7 @@ export class Project {
     const theme = this.theme()
     const colors = this.colors()
     const stale = this.stale(mods)
+    const present = this.present(mods)
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
@@ -400,7 +483,7 @@ export class Project {
       edits: this.edits.map((e) => {
         const rest = behind.find((p) => p.own.some((o) => o.uid === e.uid))
         const left = rest && [...new Set(rest.left.map(({ locale }) => (rest.own.some((o) => o.locale === locale) ? 'другие числа' : locale)))]
-        return { ...e, stale: stale.has(e), ...(left && { left }) }
+        return { ...e, stale: stale.has(e), ...(present.has(e) && { present: true }), ...(left && { left }) }
       }),
     }
   }
