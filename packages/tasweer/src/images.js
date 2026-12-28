@@ -354,7 +354,7 @@ export class Images {
     for (const root of roots) {
       for (const file of this.project.filesLike(/./, root)) {
         const full = path.join(this.project.root, file)
-        if (isPicture(file) && fs.statSync(full).size === bytes.length && isSame(fs.readFileSync(full), kept)) return file
+        if (isPicture(file) && this.project.exists(file) && fs.statSync(full).size === bytes.length && isSame(fs.readFileSync(full), kept)) return file
       }
     }
     return null
@@ -487,7 +487,9 @@ export class Images {
       const before = project.edits
       project.drop(again)
       try {
-        return await new Images(project).replace({ ...asked, src: again.picture.src, index: again.picture.index })
+        const { files } = await new Images(project).replace({ ...asked, src: again.picture.src, index: again.picture.index })
+        // With the picture of the project itself nothing is left of the edit, and the page has to get it back.
+        return { files: [...new Set([...files, again.file, again.picture.file])], select: null }
       } catch (error) {
         project.edits = before
         throw error

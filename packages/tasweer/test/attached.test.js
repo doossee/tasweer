@@ -175,6 +175,11 @@ test('рисунок SVG, который Claude сделал или измени
   for (const file of ['src/logo.svg', 'src/wave.svg']) assert.equal(await fill(await addressOf(site, file)), 'blue', file)
   assert.deepEqual(await site.at('/mark.svg').then(({ type, bytes }) => [type, String(bytes)]), ['image/svg+xml', svg('blue')])
   assert.equal(await fill('/src/wave.svg?import&react'), 'blue')
+  // One of the person can come in beside a drawing that is not on the disk yet.
+  const [photo] = await site.attach([['Гора.jpg', jpg(1)]])
+  await site.call('edit', { edit: { type: 'insert', place: { after: site.id('h1') }, pictures: [photo] } })
+  assert.equal((await site.pictures()).length, 1)
+  await site.call('undo', {})
   // Without the edits the page has what is on the disk.
   await site.call('original', { on: true })
   assert.deepEqual([await fill('/mark.svg'), await fill('/src/logo.svg')], ['red', 'red'])
