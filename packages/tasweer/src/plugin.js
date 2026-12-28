@@ -10,8 +10,10 @@ import { preview } from './draft.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
 import { readKeys, saveKeys } from './keys.js'
+import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
 import { Project } from './project.js'
+import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
 import { needsReload } from './reload.js'
 import { forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
@@ -45,6 +47,8 @@ export default function tasweer(given = {}, chosen = false) {
   let project
   /** @type {Sessions} */
   let sessions
+  /** @type {Phrases} */
+  let phrases
   let config
   let classFile
   let options
@@ -85,13 +89,14 @@ export default function tasweer(given = {}, chosen = false) {
       await project.loadPalette()
       sessions = new Sessions(config.root)
       project.load(sessions.current)
+      phrases = new Phrases({ project, modules: () => env.moduleGraph.idToModuleMap.values(), send: (event, data) => server.ws.send(event, data) })
       writeClasses()
       serve(server)
     },
 
     async resolveId(source, importer) {
       if (spare || !project) return
-      if (source === STAGE || source === STAGE + INSIDE) return `\0${source}`
+      if (source === STAGE || source === STAGE + INSIDE || source === PAGE) return `\0${source}`
       // Files that so far exist only in drafts.
       const created = project.created()
       if (!created.length) return
@@ -109,6 +114,7 @@ export default function tasweer(given = {}, chosen = false) {
     },
 
     async load(id) {
+      if (id === `\0${PAGE}` && !spare) return pageModule(config.base)
       if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
       if (spare || !project || id.startsWith('\0') || /[?&](raw|url|worker)\b/.test(id)) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
@@ -126,7 +132,7 @@ export default function tasweer(given = {}, chosen = false) {
           return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n`, map: null }
         }
         if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: `${code}\n${await draftCss(config.root, project.draftClasses())}`, map: null }
-        if (!project.isSource(path.normalize(file))) return
+        if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
         let mod
         try {
           mod = project.parse(project.rel(file), code)
@@ -139,11 +145,24 @@ export default function tasweer(given = {}, chosen = false) {
       },
     },
 
+    /** Phrases that were changed in a code editor, by a colleague, or written to their files by us. Tailwind has to see the files first. */
+    handleHotUpdate: {
+      order: 'post',
+      handler({ file, modules }) {
+        if (spare || !project) return
+        const rel = project.rel(path.normalize(file))
+        // Without an id it is only a file that Tailwind reads classes from.
+        if (phrases.tell([rel]).has(rel)) return modules.filter((m) => !m.id)
+      },
+    },
+
     transformIndexHtml(html, { path: url }) {
       if (spare || (url.startsWith('/__tasweer') && url !== '/__tasweer/stage')) return
       const source = sessions?.data.url && dataSource()
-      if (url === '/__tasweer/stage') return source ? [{ tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : []
+      const own = { tag: 'script', attrs: { type: 'module', src: `${config.base}@id/__x00__${PAGE}` }, injectTo: 'head' }
+      if (url === '/__tasweer/stage') return source ? [own, { tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : [own]
       return [
+        own,
         { tag: 'script', injectTo: 'body', children: launcher(config.base) },
         ...(source ? [{ tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : []),
         // After the one above, so that it is asked first.
@@ -458,8 +477,9 @@ export default function tasweer(given = {}, chosen = false) {
     // Requests change shared drafts, so they run one after another.
     let queue = Promise.resolve()
 
-    const refresh = async (files) => {
+    const refresh = async (files, alive = true) => {
       const env = clientOf(server)
+      const said = alive ? phrases.tell(files) : new Set()
       const targets = files.map((f) => path.join(config.root, f))
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
@@ -469,6 +489,11 @@ export default function tasweer(given = {}, chosen = false) {
         for (const mod of mods ?? []) {
           // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
           if (!mod.id) continue
+          // The page has the new phrases already, and gets the file with them the next time it is loaded.
+          if (said.has(project.rel(file))) {
+            env.moduleGraph.invalidateModule(mod)
+            continue
+          }
           if (/\.[jt]sx?$/.test(file) && needsReload(mod, read)) {
             whole = true
             env.moduleGraph.invalidateModule(mod)
@@ -478,10 +503,12 @@ export default function tasweer(given = {}, chosen = false) {
           if (project.exists(project.rel(file)) || project.created().includes(project.rel(file))) await env.reloadModule(mod)
           else env.moduleGraph.invalidateModule(mod)
         }
-        if (config.publicDir && file.startsWith(config.publicDir + path.sep)) whole = true
+        if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(project.rel(file))) whole = true
       }
       if (whole) server.ws.send({ type: 'full-reload' })
     }
+    // What the page cannot change by itself it gets in the usual way.
+    server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
     const state = async () => {
       const model = await project.model()
       const { current } = sessions
@@ -869,6 +896,7 @@ export default function tasweer(given = {}, chosen = false) {
           }
         }
         const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
+        if (shared && mayHold(shared)) phrases.take(shared, project.text(shared))
         if (shared && !project.isModule(shared) && project.edits.some((e) => e.file === shared)) {
           res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
           return res.end(project.text(shared))

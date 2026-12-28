@@ -12,13 +12,19 @@ const HOLDER = /^(index|default|resources?|strings|phrases|texts)$/i
 const isHolder = (name) => HOME.test(name) || HOLDER.test(name) || isLocale(name)
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', 'out'])
 
+const isPlace = (name, home) => {
+  const stem = name.replace(/\.(json|[cm]?[jt]s)$/, '')
+  return stem !== name && !/\.(d|test|spec|config)$/.test(stem) && (home || HOME.test(stem) || stem.split('.').some(isLocale))
+}
+/** Whether a file may hold phrases, judging by its name. */
+export const mayHold = (rel) => isPlace(rel.split('/').at(-1), rel.split('/').slice(0, -1).some((d) => HOME.test(d)))
+
 function* walk(dir, home = false, depth = 0) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (e.name.startsWith('.') || SKIP.has(e.name)) continue
     const full = path.join(dir, e.name)
-    const stem = e.name.replace(/\.(json|[cm]?[jt]s)$/, '')
     if (e.isDirectory() && depth < 9) yield* walk(full, home || HOME.test(e.name), depth + 1)
-    else if (stem !== e.name && !/\.(d|test|spec|config)$/.test(stem) && (home || HOME.test(stem) || stem.split('.').some(isLocale))) yield full
+    else if (isPlace(e.name, home)) yield full
   }
 }
 
@@ -90,9 +96,8 @@ function phrases(object, prefix = []) {
     const value = key !== null && unwrap(p.value)
     if (!value) return []
     if (value.type === 'ObjectExpression') return phrases(value, [...prefix, key])
-    if (value.type === 'StringLiteral') return [{ path: [...prefix, key], value: value.value }]
-    if (value.type === 'TemplateLiteral' && !value.expressions.length) return [{ path: [...prefix, key], value: value.quasis[0].value.cooked }]
-    return []
+    const said = value.type === 'StringLiteral' ? value.value : value.type === 'TemplateLiteral' && !value.expressions.length ? value.quasis[0].value.cooked : null
+    return said === null ? [] : [{ path: [...prefix, key], value: said, start: p.start, end: p.end }]
   })
 }
 
@@ -194,6 +199,46 @@ export function readLocales(root, read) {
     out.push(...own.values())
   }
   return { locales: [...locales], files: used, phrases: out, at: (space, locale) => spaces.get(space)?.get(locale) }
+}
+
+/** What is left of a file without its phrases. */
+function restOf(code, found) {
+  const cuts = [...new Map(found.flatMap(({ list }) => list.map(({ start, end }) => [start, end])))].sort(([a], [b]) => b - a)
+  let rest = cuts.reduce((text, [start, end]) => text.slice(0, start) + text.slice(end), code).replace(/[\s,;]+/g, '')
+  // A phrase may have come together with the names it stands under.
+  for (let before; before !== rest; ) [before, rest] = [rest, rest.replace(/(?:[\w$]+|"[^"]*"|'[^']*'):\{\}/g, '')]
+  return rest
+}
+
+/**
+ * What the page has to say differently after a change of a translation file. Null when more than phrases has changed.
+ * @param all the phrases of the project after it
+ * @returns {{ locale: string, key: string[], path: string[], from?: string, to?: string }[] | null}
+ * `key` is the way to a phrase with the names that the code puts before it, `path` the way inside its file
+ */
+export function changesOf(file, before, after, { phrases: all }) {
+  let was, now
+  try {
+    ;[was, now] = [before, after].map((code) => readFile(file, code))
+  } catch {
+    return null
+  }
+  if (restOf(before, was) !== restOf(after, now)) return null
+  const byPlace = (found) => new Map(found.flatMap(({ locale, space, names, over, list }) => list.map(({ path: way, value }) => [JSON.stringify([locale, space, way]), { locale, space, names, over, way, value }])))
+  const [old, next] = [byPlace(was), byPlace(now)]
+  return [...new Set([...old.keys(), ...next.keys()])].flatMap((id) => {
+    const from = old.get(id)
+    const to = next.get(id)
+    if (from?.value === to?.value) return []
+    const { locale, space, names, over, way } = to ?? from
+    // What the page says when there is nothing here: the words that these are laid over.
+    const layers = all.find((p) => p.key === keyIn([...names, ...way]) && (over || p.layers[locale]?.[0].space === space))?.layers[locale] ?? []
+    const own = layers.findIndex((l) => l.space === space && l.file === file)
+    // Other words are laid over these, and the page never says them.
+    if (to && own < layers.length - 1) return []
+    const under = over ? layers.slice(0, own < 0 ? undefined : own).at(-1)?.value : undefined
+    return { locale, key: [...names, ...way], path: way, from: from ? from.value : under, to: to ? to.value : under }
+  })
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

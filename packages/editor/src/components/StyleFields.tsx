@@ -32,6 +32,12 @@ const codesOf = (box: Box) => ["", "x", "y", ...ALL].map((code) => box + code)
 /** What differs from one selected element to another. */
 const MIXED = "разные"
 
+/** Words inside a line have no size of their own. */
+const sizeOf = ({ width, height }: CSSStyleDeclaration) => {
+  const sides = [width, height].map(Number.parseFloat)
+  return sides.some(Number.isNaN) ? null : sides.map(Math.round).join(" × ")
+}
+
 export type Given = { target: string; changes: Changes }
 
 type Props = {
@@ -143,7 +149,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     <section key={name} data-group={name} className="flex flex-col gap-1.5">
       <header className="flex h-7 items-center gap-2 text-xs">
         <h4 className="font-medium text-subtle">{GROUPS[name]}</h4>
-        <span className="flex-1 text-muted-foreground tabular-nums">{name === "size" && style && slots.length === 1 && `${Math.round(Number.parseFloat(style.width) || 0)} × ${Math.round(Number.parseFloat(style.height) || 0)}`}</span>
+        <span className="flex-1 text-muted-foreground tabular-nums">{name === "size" && slots.length === 1 && style && sizeOf(style)}</span>
         {missing.length > 0 &&
           adder(
             name,

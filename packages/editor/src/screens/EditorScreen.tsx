@@ -96,7 +96,11 @@ const ICONS: Partial<Record<CommandId, LucideIcon>> = {
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say: Say }
 
 export function EditorScreen({ model, busy, start, list, keys, send, say }: Props) {
-  const [path, setPath] = useState(start?.startsWith(SITE) && !start.startsWith("//") ? start : SITE)
+  const { root } = model.project
+  /** The page that was open last in each project: projects take turns on one address, and work goes on where it was left. */
+  const [pages, setPages] = useKept<Record<string, string>>("pages", {})
+  const [path, setPath] = useState(() => [start, pages[root]].find((p) => p?.startsWith(SITE) && !p.startsWith("//")) ?? SITE)
+  useEffect(() => setPages((p) => ({ ...p, [root]: path })), [path])
   /** One of the usual screens, or a width of the person's own. */
   const [kept, setView] = useKept("view", "desktop")
   const view = kept in VIEWS ? kept : String(readWidth(kept) ?? "desktop")

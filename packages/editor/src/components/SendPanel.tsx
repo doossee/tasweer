@@ -266,11 +266,11 @@ export function SentNote({ sent, model, send, say }: { sent: Sent; model: Model;
 }
 
 /** One line about a delivery, for places that have no room for more. */
-export function gistOf({ status, steps, passed, fixing }: Delivery) {
+export function gistOf({ status, steps, passed, fixing, outdated }: Delivery) {
   if (status === "sending") return "Отправляю"
   if (status === "failed") return "Не вышло отправить"
   if (fixing) return "Claude исправляет"
-  if (status === "ready") return passed ? "Можно отправлять" : "Есть ошибки"
+  if (status === "ready") return outdated ? "Правки изменились" : passed ? "Можно отправлять" : "Есть ошибки"
   const all = steps.filter((s) => s.status !== "off")
   return `Проверки ${all.filter((s) => ["ok", "failed"].includes(s.status)).length} из ${all.length}`
 }
