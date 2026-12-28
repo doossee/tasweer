@@ -3,7 +3,7 @@ import { AppWindow, Component, FileDiff, MessageSquare, MoveHorizontal, Type } f
 
 import { Search, type Ranked } from "@/components/Search"
 import { getPages, searchSite, type Model, type Task } from "@/lib/api"
-import { addressOfPage, asShown, excerpt, holding, isAt, likeness, pageName, pagesOf, pickFrom, retyped, saidOn, wayTo, type Group, type Item, type Said } from "@/lib/search"
+import { asShown, excerpt, holding, isAmong, likeness, pageName, pageOf, pagesOf, pickFrom, retyped, saidOn, type Group, type Item, type Said } from "@/lib/search"
 import { gist, requestsOf } from "@/lib/talks"
 import type { Tree } from "@/lib/tree"
 import { readWidth } from "@/lib/widths"
@@ -27,8 +27,8 @@ type Props = {
   onSession(id: string): void
   onTalk(task: Task): void
   onSaid(said: Said): void
-  /** Words that are not seen now, on a page where they should be. */
-  onSeek(page: string, text: string): void
+  /** Words that are not seen now, and the pages where they should be. */
+  onSeek(pages: string[], text: string): void
   onAsk(text: string): void
   onClose(): void
 }
@@ -79,9 +79,8 @@ export function SiteSearch({ model, start, middle, frame, path, words, actions, 
     const here = said(typed).map((s) => s.text)
     const items = found.flatMap((hit, i): Item[] => {
       if (here.some(likeness(hit.text)) || !hit.pages.length) return []
-      const own = hit.pages.some((route) => isAt(route, page))
-      const to = own ? page : (hit.pages.flatMap((route) => addressOfPage(route) ?? [])[0] ?? wayTo(hit.pages[0]))
-      return [{ id: `far ${i} ${hit.text}`, label: excerpt(asShown(hit.text), typed), note: own ? "эта страница, сейчас не видно" : (pageName(to) ?? to), icon: Type, run: () => onSeek(to, hit.text) }]
+      const to = pageOf(hit.pages, page)
+      return [{ id: `far ${i} ${hit.text}`, label: excerpt(asShown(hit.text), typed), note: isAmong(hit.pages, page) ? "эта страница, сейчас не видно" : (pageName(to) ?? to), icon: Type, run: () => onSeek(hit.pages, hit.text) }]
     })
     return items.length ? [{ name: "Ещё на сайте", items: items.slice(0, FEW), best: FAR }] : []
   }

@@ -31,7 +31,7 @@ import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, findRefusal, SITE, STAGE, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
+import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
@@ -48,7 +48,7 @@ import { around, chainOf, homeIn, isBox, isOpen, neighbours, shownBy, step, whyF
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
-import { learnPages, likeness, pageName, saidOn, type Item, type Said } from "@/lib/search"
+import { isAmong, learnPages, likeness, pageName, pageOf, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
@@ -73,6 +73,10 @@ const SCREENS: Screen[] = [
   { value: "both", label: "Компьютер и телефон", icon: Columns2 },
 ]
 const CAPTION = 28
+/** An address as the site knows it. */
+const onSite = (path: string) => `/${path.slice(SITE.length)}`
+/** What the site is searched for. */
+type Sought = { text: string } | { id: string }
 /** Longer than this, a key is held rather than pressed. */
 const HOLD = 350
 const HINT = 12_000
@@ -218,8 +222,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [talking, setTalking] = useState(0)
   /** The search is open: what stands in its field at first, and where its middle is. */
   const [searching, setSearching] = useState<{ start: string; middle: number } | null>(null)
-  /** Words that are not seen yet, or a block: the page is being opened, or a window of it. */
-  const [sought, setSought] = useState<{ path: string; text: string; here: boolean } | { path: string; id: string } | null>(null)
+  /** Words that are not seen yet, or a block, and the pages that have them: one of those is being opened, or a window of it. */
+  const [sought, setSought] = useState<(Sought & { pages: string[]; here: boolean; led: boolean }) | null>(null)
   /** What was typed in the search and is for Claude. */
   const [asked, setAsked] = useState<string | null>(null)
   /** The talk with Claude that goes on. */
@@ -383,7 +387,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const moved = [edit].flat()[0]
       const turn = turns.current
       keepPreview(everywhere())
-      const next = await send("edit", { edit, title: titleOf(edit), page: `/${path.slice(SITE.length)}` }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
+      const next = await send("edit", { edit, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
         return false
@@ -418,6 +422,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const props = Object.fromEntries(Object.entries(match?.props ?? {}).map(([k, v]) => [k, v === target.cva?.defaults[k] && !target.cva?.required?.includes(k) ? null : v]))
       actions.stage({ type: "replace", id, componentKey: target.key, props })
     },
+    async show(id) {
+      const { file, line, owner } = model.elements[id]
+      if (frame?.tree.byId.has(id) || model.components[owner ?? ""]?.system) return reveal(id)
+      const { pages } = await getPages(file).catch(() => ({ pages: [] }))
+      if (pages.length) seek(pages, { id })
+      else say("Не нашлось страницы, на которой это видно", false, { label: "Открыть код", run: () => openInEditor(file, line) })
+    },
     ask: (text) => askClaude(text),
     resolveColor(token) {
       const doc = Object.values(frames)[0]?.doc
@@ -429,7 +440,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** Where something is done. A start page without a name of its own says nothing. */
   const here = (what = "") => {
-    const at = `/${path.slice(SITE.length)}`
+    const at = onSite(path)
     return [staged?.name ?? pageName(at) ?? (at === "/" && what ? "" : at), what].filter(Boolean).join(": ")
   }
   /** What a set of edits is called when this is the first thing done in it. */
@@ -507,14 +518,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   useEffect(() => void (frame && learnPages(frame.doc)), [frame])
   const pickSaid = ({ node }: Said) => reveal(node.id, frame!.tree.byId.get(node.id)!.indexOf(node))
-  const seek = (page: string, text: string) => {
-    const to = SITE + page.slice(1)
-    const here = to === path.replace(/[?#].*$/, "")
-    if (!here) goTo(to)
-    setSought({ path: to, text, here })
+  /** Opens a page that has it, or one that leads there, and waits until it is seen. */
+  const seek = (pages: string[], what: Sought, to = pageOf(pages, onSite(path))) => {
+    const here = to === onSite(path)
+    leave()
+    if (!here) goTo(SITE + to.slice(1))
+    setSought({ ...what, pages, here, led: !isAmong(pages, to) })
   }
   useEffect(() => {
-    if (!sought || !frame || frame.doc.defaultView?.location.pathname !== sought.path) return
+    // The site opens an address later than it is given one, and tells of its own later than it opens them.
+    if (!sought || !frame || ![path, frame.doc.defaultView?.location.pathname ?? ""].every((at) => isAmong(sought.pages, onSite(at)))) return
     if ("id" in sought) {
       if (!frame.tree.byId.has(sought.id)) return
       setSought(null)
@@ -524,11 +537,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!said) return
     setSought(null)
     pickSaid(said)
-  }, [sought, frame])
+  }, [sought, frame, path])
   // Once their window is open, they are found by themselves.
   useEffect(() => {
     if (!sought) return
-    const timers = [setTimeout(() => sayHidden("id" in sought ? "Этого блока" : "Этого текста"), "here" in sought && sought.here ? LANDED : PATIENCE), setTimeout(() => setSought(null), WANTED)]
+    const what = "id" in sought ? "блок" : "текст"
+    const tell = () => (sought.led ? say(`Этот ${what} на странице, которая открывается отсюда. Откройте её, и ${what} выделится.`) : sayHidden(`Этого ${what}а`))
+    const timers = [setTimeout(tell, sought.here || sought.led ? LANDED : PATIENCE), setTimeout(() => setSought(null), WANTED)]
     return () => timers.forEach(clearTimeout)
   }, [sought])
   useEffect(() => void (current && setSought(null)), [current])
@@ -538,9 +553,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, look)
     if (id && frame?.tree.byId.has(id)) return reveal(id)
-    const to = e.page ? SITE + e.page.slice(1) : path
-    if (to !== path) goTo(to)
-    if (id) setSought({ path: to.replace(/[?#].*$/, ""), id })
+    const page = e.page ?? onSite(path)
+    if (id) return seek([page], { id }, page)
+    if (page !== onSite(path)) goTo(SITE + page.slice(1))
   }
 
   /** New blocks go into a selected box, or right after any other selected block. */
@@ -979,7 +994,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }, [frame, model])
   /** What stands around the element: it tells Claude which of several places is meant. */
   const where = (): Where => ({
-    page: `/${path.slice(SITE.length)}`,
+    page: onSite(path),
     width: devices.find((d) => d.id === barOn)!.width,
     within: current && chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.owner ?? []))].slice(0, 6) : [],
     ...(current && copies.length > 1 && !more.length && { nth: [copies.indexOf(chosen) + 1, copies.length] as [number, number] }),
@@ -1455,7 +1470,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           model={model}
           {...searching}
           frame={frame}
-          path={`/${path.slice(SITE.length)}`}
+          path={onSite(path)}
           words={words}
           actions={doable()}
           onWidth={(width) => setView(String(width))}
@@ -1470,7 +1485,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           }}
           onTalk={openTalk}
           onSaid={pickSaid}
-          onSeek={seek}
+          onSeek={(pages, text) => seek(pages, { text })}
           onAsk={askClaude}
           onClose={() => setSearching(null)}
         />
@@ -1495,7 +1510,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 /** The address of the site. A press opens the search, where another page is picked or typed. */
 function AddressButton({ path, onPress }: { path: string; onPress(shown: string): void }) {
   const nameOf = useKeyName()
-  const shown = "/" + path.slice(SITE.length)
+  const shown = onSite(path)
   return (
     <button type="button" data-slot="address" aria-label="Адрес и поиск" title="Страницы, действия и тексты сайта" className="group flex h-7 min-w-16 flex-1 cursor-text items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onPress(shown)}>
       <span className="min-w-0 flex-1 truncate text-left font-mono text-xs">{shown}</span>

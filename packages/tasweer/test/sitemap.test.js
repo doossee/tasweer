@@ -84,6 +84,10 @@ test('words are found on the pages that say them', async () => {
   const project = site()
   const find = async (text, page) => (await project.search({ text, page })).found.map((f) => [f.text, f.pages])
   assert.deepEqual((await project.pages()).pages, ['/home', '/tenants', '/tenants/:id'])
+  // A file is seen on the pages that are made of it, first on its own.
+  assert.deepEqual((await project.pages({ file: 'src/pages/Tenant.tsx' })).pages, ['/tenants/:id'])
+  assert.deepEqual((await project.pages({ file: 'src/Card.tsx' })).pages, ['/home', '/tenants/:id'])
+  assert.deepEqual((await project.pages({ file: 'src/nowhere.tsx' })).pages, [])
   // The page of the closest place comes first, and a part of a word is enough.
   assert.deepEqual(await find('выручк'), [['Выручка за месяц', ['/home']], ['Выручка одного арендатора', ['/tenants/:id']]])
   // A phrase is found in any language and told in the one the page speaks.

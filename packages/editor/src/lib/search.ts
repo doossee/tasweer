@@ -84,25 +84,28 @@ export function learnPages(doc: Document) {
 const isOpenPart = (part: string) => /^[:$]/.test(part)
 const partsOf = (path: string) => path.replace(/[?#].*$/, "").split("/").filter(Boolean)
 /** "/tenants/:id" is the address of "/tenants/42". */
-export function isAt(route: string, path: string) {
+function isAt(route: string, path: string) {
   const [asked, given] = [partsOf(route), partsOf(path)]
   return asked.length === given.length && asked.every((part, i) => isOpenPart(part) || part === given[i])
 }
 /** Where a page of the router can be opened. One of many like it needs an address that has been seen. */
-export function addressOfPage(route: string): string | null {
+function addressOfPage(route: string): string | null {
   if (!partsOf(route).some(isOpenPart)) return route
   return [...names.keys()].find((path) => isAt(route, path)) ?? null
 }
 /** The page that leads to one of many: "/tenants" for "/tenants/:id". */
-export const wayTo = (route: string) => {
+const wayTo = (route: string) => {
   const parts = partsOf(route)
   return `/${parts.slice(0, parts.findIndex(isOpenPart)).join("/")}`
 }
+export const isAmong = (routes: string[], path: string) => routes.some((route) => isAt(route, path))
+/** Which of these to open: the page that is open already, one whose address is known, or the page that leads to them. */
+export const pageOf = (routes: string[], current: string) => (isAmong(routes, current) ? current : (routes.flatMap((route) => addressOfPage(route) ?? [])[0] ?? wayTo(routes[0])))
 export const pageName = (path: string) => names.get(path.replace(/[?#].*$/, ""))
 
 /** Pages that can be opened: first as they stand in the menus of the site, then the others that the router knows. */
 export function pagesOf(routes: string[], current: string): string[] {
-  const seen = [...names.keys()].filter((path) => !routes.length || routes.some((route) => isAt(route, path)))
+  const seen = [...names.keys()].filter((path) => !routes.length || isAmong(routes, path))
   return [...new Set([...seen, ...routes.flatMap((route) => addressOfPage(route) ?? []), ...(routes.length ? [] : [current])])]
 }
 

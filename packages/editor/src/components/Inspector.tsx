@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useState } from "react"
 import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
@@ -35,14 +35,16 @@ export type Actions = {
   preview(look: Look | null): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
+  /** Shows a block on the site, on another page when it is not on this one. */
+  show(id: string): void
   /** Opens the chat about what is selected, with these words to go on from. */
   ask(text: string): void
 }
 
-function SourceLink({ file, line, children = "Открыть код" }: { file: string; line: number; children?: ReactNode }) {
+function SourceLink({ file, line }: { file: string; line: number }) {
   return (
     <RowButton size="text" title={`Открыть код: ${file}:${line}`} className="gap-1.5 text-xs text-muted-foreground" onClick={() => openInEditor(file, line)}>
-      <span className="truncate">{children}</span>
+      <span className="truncate">Открыть код</span>
       <ExternalLink className="size-3" />
     </RowButton>
   )
@@ -350,9 +352,14 @@ export function ComponentInspector({ model, component, look, actions }: { model:
         <PanelSection>
           <PanelTitle>Где используется</PanelTitle>
           {usages.map((u) => (
-            <SourceLink key={u.id} file={u.file} line={u.line}>
-              {[model.components[u.owner ?? ""]?.name, wordsOf(model, u.id)].filter(Boolean).join(": ")}
-            </SourceLink>
+            <div key={u.id} className="group flex items-center">
+              <RowButton size="text" title="Показать на сайте" className="min-w-0 flex-1 text-xs text-muted-foreground" onClick={() => actions.show(u.id)}>
+                <span className="truncate">{[model.components[u.owner ?? ""]?.name, wordsOf(model, u.id)].filter(Boolean).join(": ")}</span>
+              </RowButton>
+              <Button variant="ghost" size="icon-xs" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Открыть код: ${u.file}:${u.line}`} title={`Открыть код: ${u.file}:${u.line}`} onClick={() => openInEditor(u.file, u.line)}>
+                <ExternalLink />
+              </Button>
+            </div>
           ))}
         </PanelSection>
       )}

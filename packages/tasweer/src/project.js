@@ -64,6 +64,8 @@ const timesAsked = (code, key) => ['"', "'", '`'].reduce((n, quote) => n + code.
 const isSaid = (text) => /[^\x00-\x7F]/.test(text) || (/^\p{Lu}|\p{L} \p{L}/u.test(text.trim()) && !tokens(text).some((token) => /-|:|\[/.test(token) && propertyOf(token)))
 /** So many places are enough to choose from. */
 const FOUND = 12
+/** The pages of a site map that are made of these files, the closest to them first. */
+const closest = (pages, files) => pages.map(([at, reach]) => [at, Math.min(...files.map((file) => reach.get(file) ?? Infinity))]).filter(([, far]) => far < Infinity).sort((a, b) => a[1] - b[1]).map(([at]) => at)
 
 export class Project {
   /**
@@ -731,8 +733,10 @@ export class Project {
     return pages
   }
 
-  async pages() {
-    return { pages: [...(await this.siteMap(this.codes(this.phrases()))).keys()] }
+  /** Addresses of the site. With a file, only of the pages that it is seen on, the closest to it first. */
+  async pages({ file } = {}) {
+    const pages = [...(await this.siteMap(this.codes(this.phrases())))]
+    return { pages: file ? closest(pages, [file]) : pages.map(([at]) => at) }
   }
 
   /**
@@ -769,8 +773,7 @@ export class Project {
     return {
       found: best.map(({ text, files, phrases }) => {
         for (const [file, code] of codes) if (phrases.some((p) => asks(code, p))) files.add(file)
-        const near = pages.map(([at, reach]) => [at, Math.min(...[...files].map((file) => reach.get(file) ?? Infinity))])
-        return { text, pages: near.filter(([, far]) => far < Infinity).sort((a, b) => a[1] - b[1]).map(([at]) => at), files: [...files] }
+        return { text, pages: closest(pages, [...files]), files: [...files] }
       }),
     }
   }
