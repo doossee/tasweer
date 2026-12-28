@@ -214,7 +214,9 @@ test('когда не понять, какая из одинаковых кар�
   assert.deepEqual(places.map((p) => [p.file, p.line, p.about]), [['src/data/coffee.ts', 5, 'Кения'], ['src/data/coffee.ts', 6, 'Бразилия']])
   // The words beside it, or its place in the row, tell which one it is. A row of another length tells nothing.
   const linesOf = async (about) => (await site.call('image', { ids, src: '/images/kenya.jpg', ...about })).places.map((p) => p.line)
-  assert.deepEqual([await linesOf({ words: 'Кофе  БРАЗИЛИЯ 250 г' }), await linesOf({ nth: [[1, 3]] }), await linesOf({ nth: [[1, 2], [0, 5]], words: 'Кофе' })], [[6], [5], [5, 6]])
+  assert.deepEqual([await linesOf({ words: 'Кофе  БРАЗИЛИЯ 250 г' }), await linesOf({ nth: [[1, 3]] }), await linesOf({ nth: [[1, 2], [0, 5]] })], [[6], [5], [5, 6]])
+  // Other words in another row: the page has that one from somewhere else, although the file is the same.
+  assert.deepEqual([await linesOf({ nth: [[1, 3]], words: 'Kenya' }), await linesOf({ nth: [[1, 2]], words: 'Чайник' })], [[5], []])
   await assert.rejects(site.replace('/images/kenya.jpg', ids, 'a.png', png(1)), /в нескольких местах/)
   await site.replace('/images/kenya.jpg', ids, 'чашка.png', png(1), { index: 1 })
   assert.match((await site.changes()).code, /^\+ {2}\{ name: 'Бразилия', image: '\/images\/chashka\.png' \},$/m)
@@ -513,6 +515,90 @@ export const Page = () => (
     '<img src={`${import.meta.env.BASE_URL}photos/street.jpg`} alt="" />',
     '<section className="bg-[url(/photos/street.jpg)]" />',
   ])
+})
+
+test('картинка, которую данные называют только по имени файла, меняется в них же', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import { Card } from './Card'
+import dishes from './dishes.json'
+
+const drinks = [
+  { title: 'Чай', photo: 'tea.jpg' },
+  { title: 'Кофе', photo: 'coffee.jpg' },
+  { title: 'Ещё чай', photo: 'tea.jpg' },
+]
+const image = (name: string) => \`/images/\${name}\`
+
+export const Page = () => (
+  <main>
+    {drinks.map((drink) => <section key={drink.title}><img src={\`/images/\${drink.photo}\`} alt="" /><p>{drink.title}</p></section>)}
+    <Card photo="menu/soup.jpg" />
+    {dishes.map((dish) => <a key={dish.photo}><img src={image(dish.photo)} alt="" /></a>)}
+  </main>
+)
+`,
+    'src/Card.tsx': 'export const Card = ({ photo }: { photo: string }) => <article><img src={"/images/" + photo} alt="" /></article>\n',
+    'src/dishes.json': '[{ "photo": "rice.jpg" }]\n',
+    'src/assets/day.jpg': jpg(1),
+    ...Object.fromEntries(['tea', 'coffee', 'rice', 'menu/soup'].map((name, i) => [`public/images/${name}.jpg`, jpg(i + 2)])),
+  })
+  const section = [site.by('img'), site.by('section')]
+  const again = { nth: [[2, 3]], words: 'Ещё чай' }
+  assert.deepEqual((await site.call('image', { ids: section, src: '/images/tea.jpg', ...again })).places, [{ file: 'src/Page.tsx', line: 7, name: 'photo', about: 'Ещё чай' }])
+  await site.replace('/images/tea.jpg', section, 'Зелёный чай.png', png(1), again)
+  await site.replace('/images/coffee.jpg', section, 'tea.jpg', site.read('public/images/tea.jpg'), { file: 'public/images/tea.jpg' })
+  // Those of other folders cannot be named there, so they get a copy beside the old one.
+  await site.replace('/images/menu/soup.jpg', [site.by('img', 1), site.by('article'), site.by('Card')], 'tea.jpg', site.read('public/images/tea.jpg'), { file: 'public/images/tea.jpg' })
+  await site.replace('/images/rice.jpg', [site.by('img', 1), site.by('a')], 'day.jpg', site.read('src/assets/day.jpg'), { file: 'src/assets/day.jpg' })
+  const { code, pictures } = await site.changes()
+  assert.deepEqual(code.split('\n').filter((l) => /^\+/.test(l)).map((l) => l.slice(1).trim()), [
+    "{ title: 'Кофе', photo: 'tea.jpg' },",
+    "{ title: 'Ещё чай', photo: 'zelenyy-chay.png' },",
+    '<Card photo="menu/tea.jpg" />',
+    '[{ "photo": "day.jpg" }]',
+  ])
+  assert.deepEqual(pictures, ['public/images/day.jpg', 'public/images/menu/tea.jpg', 'public/images/zelenyy-chay.png'])
+
+  // The one that was there before takes its place again.
+  await site.replace('/images/zelenyy-chay.png', section, 'tea.jpg', site.read('public/images/tea.jpg'), { ...again, file: 'public/images/tea.jpg' })
+  const back = await site.changes()
+  assert.deepEqual([/zelenyy|Ещё чай/.test(back.code), back.pictures], [false, ['public/images/day.jpg', 'public/images/menu/tea.jpg']])
+  // There are two of that name now, but the code puts only one of the folders before it.
+  assert.equal((await site.call('image', { ids: section, src: '/images/tea.jpg', ...again })).places.length, 1)
+  await site.call('clear', {})
+  await site.lighten(['/images/rice.jpg', webp(1)])
+  assert.match((await site.changes()).code, /^\+\[\{ "photo": "rice\.webp" \}\]$/m)
+})
+
+test('картинка из данных, которые страница запрашивает сама, меняется в их файле', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import menu from './menu.json'
+
+export const Page = ({ dishes }) => <main>{[...menu, ...dishes].map((dish) => <section key={dish.title}><img src={dish.photo} alt="" /><p>{dish.title}</p></section>)}</main>
+`,
+    'src/menu.json': '[{ "title": "Чай", "photo": "/images/tea.jpg" }, { "title": "Кофе", "photo": "/images/coffee.jpg" }]\n',
+    'public/data/dishes.json': '[\n  { "title": "Плов", "photo": "/images/tea.jpg" }\n]\n',
+    'public/images/tea.jpg': jpg(1), 'public/images/coffee.jpg': jpg(2),
+  })
+  const plov = { nth: [[2, 3]], words: 'Плов' }
+  const ids = [site.by('img'), site.by('section')]
+  assert.deepEqual((await site.call('image', { ids, src: '/images/tea.jpg', ...plov })).places, [{ file: 'public/data/dishes.json', line: 2, name: 'photo', about: 'Плов' }])
+  await site.replace('/images/tea.jpg', ids, 'plov.png', png(1), plov)
+  assert.equal((await site.changes()).code, '-  { "title": "Плов", "photo": "/images/tea.jpg" }\n+  { "title": "Плов", "photo": "/images/plov.png" }')
+  assert.equal((await (await fetch(`${site.url}/data/dishes.json`)).json())[0].photo, '/images/plov.png')
+})
+
+test('одно имя для фото и для его маленькой копии по отдельности не меняется', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `const cups = [{ title: 'Чай', photo: 'tea.jpg' }]
+
+export const Page = () => cups.map((cup) => <a key={cup.title} href={\`/photos/\${cup.photo}\`}><img src={\`/thumbs/\${cup.photo}\`} alt="" /></a>)
+`,
+    'public/photos/tea.jpg': jpg(1), 'public/thumbs/tea.jpg': jpg(2),
+  })
+  const { why, places } = await site.call('image', { ids: [site.by('img'), site.by('a')], src: '/thumbs/tea.jpg' })
+  assert.deepEqual([why, places], ['Эта картинка приходит из данных, а не из кода сайта.', []])
+  await assert.rejects(site.lighten(['/thumbs/tea.jpg', webp(1)]), /приходит из данных/)
 })
 
 test('из картинок проекта первыми идут самые вероятные', async (t) => {
