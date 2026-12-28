@@ -920,6 +920,8 @@ test('одинаковые слова различает место, котор�
   assert.deepEqual(await find('Сохранить'), ['shop12.save'])
   assert.deepEqual(await find('4'), ['src/Table.tsx:count'])
   assert.deepEqual([await find('5'), await find('6')], [['src/Shop.tsx:value'], ['src/Shop.tsx:of']])
+  const joined = async (text) => (await p.findWords({ text, keys: ['shop1.save', 'shop1.name'] })).joined
+  assert.deepEqual([await joined('Сохранить · Alfa'), await joined('Alfa')], [true, false], 'имя из данных не собрано из фраз, хотя они и стоят рядом')
   // Handed to a function, or far from here: on the page such a number is mostly another one.
   assert.deepEqual([await find('0'), await find('7'), await find('3', ['src/Table.tsx'])], [[], [], []])
 })

@@ -349,7 +349,7 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
-export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[] }>('words', query)
+export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */
 export const getPages = (file?: string) => call<{ pages: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first. */

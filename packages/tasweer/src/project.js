@@ -12,7 +12,7 @@ import { bornId, fold, foldText, output, play } from './draft.js'
 import { entryOf, findGate } from './gate.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findPhrases, formsOf, isAsked, languageOf, likeOf, plainKey, readLocales } from './locales.js'
+import { findPhrases, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
@@ -671,7 +671,7 @@ export class Project {
   }
 
   /**
-   * Where the words on a page come from: phrases of the translation files, or strings of the code.
+   * Where the words on a page come from: phrases of the translation files, or strings of the code. `joined` is set for a text that is put together from phrases.
    * @param {{ text: string, keys?: string[], files?: string[], page?: string[] }} asked
    */
   async findWords({ text, keys = [], files = [], page = [] }) {
@@ -696,7 +696,7 @@ export class Project {
       })
     })
     const found = await this.nearest(phrases, literals, files, all)
-    return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND) }
+    return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND), joined: isJoined(all, keys, wanted) }
   }
 
   /** Each of these files with those it takes things from right after it. */

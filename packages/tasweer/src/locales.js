@@ -222,6 +222,11 @@ function fits(value, text) {
   const { plain, pattern } = lookOf(value)
   return Boolean(plain) && (plain === text || Boolean(pattern?.test(text)))
 }
+/** Whether these words are among others: "Свободно {{count}}" in "Парковка · Свободно 5". */
+const isWithin = (value, text) => {
+  const { plain, pattern } = lookOf(value)
+  return /\p{L}{2}/u.test(plain) && (text.includes(plain) || Boolean(pattern && new RegExp(pattern.source.slice(1, -1)).test(text)))
+}
 /** The number that "{{count}} мест" shows as "1 250 мест". */
 function countIn(value, text) {
   const said = text.match(lookOf(value).pattern ?? /^$/)?.[1]
@@ -300,6 +305,9 @@ export function findPhrases(locales, keys, texts, locale = null) {
     }
   })
 }
+
+/** Whether a text is put together from phrases that the code asks for by these keys. */
+export const isJoined = (locales, keys, text) => findPhrases(locales, keys, []).some((p) => Object.values(p.values).some((value) => isWithin(value, text)))
 
 /** The language a page speaks: the one with most of its words. */
 export function languageOf({ locales, phrases: all }, texts) {

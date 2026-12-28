@@ -613,7 +613,7 @@ export function DeviceFrame(props: Props) {
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, null)) + 1)
     const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument) }
     const { activeElement } = document
-    const { locale, phrases, literals } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [] }))
+    const { locale, phrases, literals, joined } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [], joined: false }))
     // By now the person may be busy with something else, and the keyboard is theirs.
     if (!said.isConnected || latest.current.interactive || latest.current.selected !== selected || document.activeElement !== activeElement) return
     const stage = (edit: EditInput) => latest.current.onStage(edit)
@@ -639,8 +639,8 @@ export function DeviceFrame(props: Props) {
       })
     if (found.length === 1) return found[0].write()
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })
-    const joined = near.find((el) => el.phrases.length && el.dynamicText)
-    if (joined) return props.onFields(joined.id, 'Этот текст собирается из частей, все они в панели справа')
+    const parts = joined && near.find((el) => el.phrases.length && el.dynamicText)
+    if (parts) return props.onFields(parts.id, 'Этот текст собирается из частей, все они в панели справа')
     if (!open && part) pick(part)
     props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.', open)
   }
