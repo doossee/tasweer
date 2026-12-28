@@ -28,3 +28,11 @@ test('пишет новые слова в тех же кавычках', () => {
   assert.match(writeLiteral(code, attribute, 'a "b"'), /title=\{"a \\"b\\""\}/)
   for (const at of [title, note, attribute]) assert.equal(findLiterals('a.tsx', writeLiteral(code, at, 'x\'"`${}\\y'), 'x\'"`${}\\y').length, 1)
 })
+
+test('пробелы по краям строки остаются', () => {
+  const row = 'export const Row = () => <p>{"Всего: "}{n}{`\\u00a0шт`}</p>'
+  const [total] = findLiterals('a.tsx', row, 'Всего:')
+  assert.match(writeLiteral(row, total, 'Итого:'), /<p>\{"Итого: "\}\{n\}/)
+  const [unit] = findLiterals('a.tsx', row, 'шт')
+  assert.match(writeLiteral(row, unit, 'кг'), /\{`\u00a0кг`\}<\/p>/)
+})

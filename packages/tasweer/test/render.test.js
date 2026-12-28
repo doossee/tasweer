@@ -74,6 +74,9 @@ test('no edits leave the source untouched', () => assert.equal(run(), PAGE))
 test('text keeps indentation and escapes JSX', () => {
   assert.match(run({ type: 'text', id: el('p').id, index: 0, value: 'Three' }), /<p>\n {8}Three\n {6}<\/p>/)
   assert.match(run({ type: 'text', id: el('h1').id, index: 0, value: 'a < b' }), /\{"a < b"\}/)
+  const sum = parseModule('a.tsx', 'export const A = () => <p>Total:&nbsp;<b>1</b>&#160; kg\n</p>')
+  const { id } = sum.elements.values().next().value
+  assert.match(render(sum, [{ type: 'text', id, index: 0, value: 'Sum:' }, { type: 'text', id, index: 2, value: 'g' }]).code, /<p>Sum:&nbsp;<b>1<\/b>&#160; g\n<\/p>/)
 })
 
 test('props are changed, added and removed', () => {

@@ -43,6 +43,15 @@ test('the name of a file or of its object belongs to the key', () => {
   assert.match(write(all, files, paid, 'ru', 'Оплаты'), /home = \{ title: "Панель", cards: \{ paid: "Оплаты"/)
 })
 
+test('a phrase put together by the code is left to the code', () => {
+  const own = { 'src/i18n/ru.ts': 'export default { rows: `Строк: ${count}`, all: `Все` }\n', 'src/i18n/en.ts': 'export default { rows: "Rows", all: "All" }\n' }
+  const all = phrasesOf(own)
+  const [rows] = findPhrases(all, ['rows'], ['Rows'])
+  assert.equal(write(all, own, rows, 'ru', 'Ряды'), null)
+  const [every] = findPhrases(all, ['all'], ['Все'])
+  assert.match(write(all, own, every, 'ru', 'Весь список'), /all: 'Весь список'/)
+})
+
 test('phrases laid over others win, and are changed where they stand', () => {
   const all = phrasesOf(files)
   const [title] = findPhrases(all, ['home.title'], ['Главная'])

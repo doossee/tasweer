@@ -62,9 +62,10 @@ export function findLiterals(file, code, text) {
   return word && code.includes(word) ? stringsIn(file, code).filter((s) => !s.markup && !s.aside && plainText(s.value) === text) : []
 }
 
-/** Written with the quotes that were there. */
-export function writeLiteral(code, { start, end, attribute }, value) {
+/** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */
+export function writeLiteral(code, { start, end, attribute, value: was }, words) {
   const quote = code[start]
+  const value = was.match(/^\s*/)[0] + words + was.match(/\s*$/)[0]
   let text
   if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
   else if (quote === '`') text = `\`${value.replace(/[`\\]|\$(?=\{)/g, '\\$&')}\``

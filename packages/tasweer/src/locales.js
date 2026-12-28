@@ -318,7 +318,9 @@ export function setPhrase(file, code, { index, inner, path: way, value }) {
   for (let i = 0; i < full.length; i++) {
     const property = at.properties.findLast((p) => keyOf(p) === full[i])
     const node = property && unwrap(property.value)
-    if (node && i === full.length - 1) return ['StringLiteral', 'TemplateLiteral'].includes(node.type) ? code.slice(0, node.start) + literal(value) + code.slice(node.end) : null
+    // `${count} rows` is put together by the code, and words would take the place of that.
+    const isPlain = node?.type === 'StringLiteral' || (node?.type === 'TemplateLiteral' && !node.expressions.length)
+    if (node && i === full.length - 1) return isPlain ? code.slice(0, node.start) + literal(value) + code.slice(node.end) : null
     if (node?.type === 'ObjectExpression') at = node
     else if (node) return null
     else {

@@ -110,8 +110,7 @@ const change = {
     const child = node.children[placeOf(texts, edit)]
     if (child?.type !== 'JSXText') throw new EditError(edit.was === undefined ? 'Этот текст приходит из данных, а не из разметки.' : 'Этого текста здесь уже нет: код изменился.')
     const raw = mod.code.slice(child.start, child.end)
-    const lead = raw.length - raw.trimStart().length
-    const tail = raw.length - raw.trimEnd().length
+    const [lead, tail] = [/^(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
     s.overwrite(child.start + lead, child.end - tail, jsxText(edit.value))
   },
   prop(s, mod, edit) {
