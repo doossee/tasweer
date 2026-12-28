@@ -145,14 +145,15 @@ export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApp
               <EditRow key={e[0].uid} model={model} edits={e} page={page} onShow={onShow} onDrop={onDrop} />
             ))}
             {leftIn(model.edits).length > 0 && <TranslateButton model={model} send={send} className="my-1.5 ml-2" />}
-            {model.written.length > 0 && <Written model={model} />}
+            {model.written.length > 0 && <Written model={model} sent={session?.status === "sent"} />}
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             {diff?.files.map((f) => <DiffFile key={f.file} {...f} />)}
           </div>
         </div>
       </div>
-      <footer className="flex shrink-0 flex-col gap-2 p-2.5">
+      {/* When all of it has been sent, there is nothing left to do here. */}
+      <footer hidden={session?.status === "sent" && !live} className="flex shrink-0 flex-col gap-2 p-2.5">
         {model.git.repo ? (
           <>
             <Button variant="ghost" size="sm" className="self-start px-1.5 text-muted-foreground" aria-expanded={committing} onClick={() => setCommitting(!committing)}>
@@ -212,12 +213,12 @@ export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApp
   )
 }
 
-/** What is in the files already, and waits for a commit. */
-function Written({ model: { written, told, git } }: { model: Model }) {
+/** What is in the files already, and waits for a commit or for those who look at the request. */
+function Written({ model: { written, told, git }, sent }: { model: Model; sent: boolean }) {
   const others = written.filter((file) => !told.some((e) => e.file === file))
   return (
     <section data-written="" className="flex flex-col pt-1">
-      <PanelNote className="px-2 pb-1">Записано в файлы{git.repo && ", в коммите ещё нет"}</PanelNote>
+      <PanelNote className="px-2 pb-1">Записано в файлы{sent ? " и отправлено" : git.repo && ", в коммите ещё нет"}</PanelNote>
       {told.map((e) => (
         <div key={e.uid} className="px-2 py-1.5">
           <p className="wrap-break-word">

@@ -15,7 +15,8 @@ import type { Model } from "@/lib/api"
 import { fixedLook, quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
-import { acting, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
+import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -208,14 +209,17 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
       {!custom &&
         slot &&
         (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
-          const at = acting(slot.classes, [property], width, model.theme)
-          const condition = conditionFor(slot.classes, [property], width, model.theme)
+          const { classes, target } = slot
+          const sides = sidesOf(property)
+          const find = (properties: string[]) => acting(classes, properties, width, model.theme)
+          const at = sides ? decides(sides, find) : find([property])
+          const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : [property], width, model.theme)
           return (
             <ClassControl
               key={property}
               property={property}
               note={conditionLabel(condition, model.theme) ?? ""}
-              util={at?.util ?? ""}
+              util={at ? (sides ? restated(property, at.util) : at.util) : ""}
               shown={shownNow(property, style, model.theme)}
               kept={Boolean(at && at.condition !== condition)}
               theme={model.theme}
@@ -223,7 +227,7 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
               resolveColor={actions.resolveColor}
               look="bare"
               onPreview={actions.preview}
-              onChange={(next) => actions.stage({ type: "class", target: slot.target, changes: { [`${condition}/${property}`]: next && (condition ? `${condition}:${next}` : next) } })}
+              onChange={(next) => actions.stage({ type: "class", target, changes: sides ? sideChanges(sides, classes, condition, next) : { [`${condition}/${property}`]: next && (condition ? `${condition}:${next}` : next) } })}
             />
           )
         })}

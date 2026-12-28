@@ -11,12 +11,10 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { acting, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, shownNow, stepBy, stepFor, stepsOf, worksOn, type Acting, type Group } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, shownNow, stepBy, stepFor, stepsOf, worksOn, type Acting, type Group } from "@/lib/properties"
+import { ALL, codesOf, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
 
 const SPACE = ["p", "m"] as const
-type Box = (typeof SPACE)[number]
-type Side = "t" | "r" | "b" | "l"
-const ALL = ["t", "r", "b", "l"] as const
 const NAMES = { p: "Отступ внутри", m: "Отступ снаружи" }
 const EDGES = [
   ["t", "сверху", ArrowUpToLine],
@@ -29,9 +27,6 @@ const PAIRS: { codes: Side[]; label: string; Icon: LucideIcon }[] = [
   { codes: ["t", "b"], label: "по высоте", Icon: UnfoldVertical },
 ]
 const CSS = { t: "Top", b: "Bottom", l: "Left", r: "Right" }
-/** Sides of a box have one field together instead of a line for each class. */
-const isBox = (property: string): property is Box => property === "p" || property === "m"
-const codesOf = (box: Box) => ["", "x", "y", ...ALL].map((code) => box + code)
 
 /** What differs from one selected element to another. */
 const MIXED = "разные"
@@ -230,30 +225,10 @@ type SpaceProps = {
   give(make: (classes: string) => Changes): void
 }
 
-/** The classes for four sides, as few of them as it takes, in place of those that are there. */
-function sideChanges(box: Box, classes: string, condition: string, sides: Record<Side, string | null>): Changes {
-  const changes: Changes = Object.fromEntries(codesOf(box).filter((code) => given(classes, [code], condition)).map((code) => [`${condition}/${code}`, null]))
-  const put = (code: string, value: string | null) => {
-    if (value === null) return
-    const util = `${value.startsWith("-") ? "-" : ""}${box}${code}-${value.replace(/^-/, "")}`
-    changes[`${condition}/${box}${code}`] = condition ? `${condition}:${util}` : util
-  }
-  const { t, r, b, l } = sides
-  if (t === b && l === r && t === l) put("", t)
-  else {
-    l === r ? put("x", l) : (put("l", l), put("r", r))
-    t === b ? put("y", t) : (put("t", t), put("b", b))
-  }
-  return changes
-}
-/** What stands behind the name of a class for a side: "4", "auto" or "-2". */
-const amount = (util: string) => util.replace(/^(-?)[pm][xytrbl]?-/, "$1")
-const chain = (box: Box, code: Side) => [box, box + (code === "l" || code === "r" ? "x" : "y"), box + code]
-
 /** Room inside or outside of a block: by pairs of sides, or each side by itself. */
 function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview, give }: SpaceProps) {
   const css = box === "p" ? "padding" : "margin"
-  const sidesOf = (classes: string) => Object.fromEntries(ALL.map((code) => [code, find(classes, ...chain(box, code))])) as Record<Side, Acting | null>
+  const sidesOf = (classes: string) => Object.fromEntries(ALL.map((code) => [code, find(classes, ...chainTo(box + code))])) as Record<Side, Acting | null>
   const stepOf = (at: Acting | null) => at && stepBy(at.property, at.util, theme)
   const all = slots.map((slot) => sidesOf(slot.classes))
   const mixed = (code: Side) => all.some((at) => stepOf(at[code])?.name !== stepOf(all[0][code])?.name)
@@ -265,15 +240,8 @@ function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview
 
   const pairs = apart ? EDGES.map(([code, label, Icon]) => ({ codes: [code] as Side[], label, Icon })) : PAIRS
   const propertyFor = (codes: Side[]) => box + (codes.length > 1 ? (codes[0] === "l" ? "x" : "y") : codes[0])
-  const placed = (classes: string, codes: Side[]) => placeOf(classes, ...new Set(codes.flatMap((code) => chain(box, code))))
-  const set = (codes: Side[], util: string | null) =>
-    give((classes) => {
-      // The other sides keep what the place gives them.
-      const condition = placed(classes, codes)
-      const sides = Object.fromEntries(ALL.map((code) => [code, given(classes, chain(box, code), condition)?.util ?? null]).map(([code, own]) => [code, own && amount(own)])) as Record<Side, string | null>
-      for (const code of codes) sides[code] = util && amount(util)
-      return sideChanges(box, classes, condition, sides)
-    })
+  const placed = (classes: string, codes: Side[]) => placeOf(classes, ...new Set(codes.flatMap((code) => chainTo(box + code))))
+  const set = (codes: Side[], util: string | null) => give((classes) => sideChanges({ box, codes }, classes, placed(classes, codes), util))
 
   return (
     <div data-field={NAMES[box]} className="grid grid-cols-5 items-start gap-2">
@@ -293,7 +261,7 @@ function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview
             step={step(codes[0])}
             steps={stepsOf(propertyFor(codes), theme)}
             shown={mixed(codes[0]) ? MIXED : now(codes[0])}
-            kept={slots.some(({ classes }) => codes.some((code) => (find(classes, ...chain(box, code))?.condition ?? placed(classes, codes)) !== placed(classes, codes)))}
+            kept={slots.some(({ classes }) => codes.some((code) => (find(classes, ...chainTo(box + code))?.condition ?? placed(classes, codes)) !== placed(classes, codes)))}
             find={(typed) => stepFor(propertyFor(codes), typed, theme)}
             onPreview={(chosen) => onPreview(chosen?.css ? Object.fromEntries(codes.map((code) => [`${css}${CSS[code]}`, chosen.css!])) : null)}
             onChange={(util) => set(codes, util)}

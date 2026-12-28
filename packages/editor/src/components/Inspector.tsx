@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
-import { fixedLook, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Look } from "@/lib/preview"
@@ -155,6 +155,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const slot = slotOf(model, el)
   const style = useStyle(dom, model)
   const fixed = instance && fixedLook(model, instance)
+  const deaf = isDeaf(model, el)
+  const wraps = block.moves && !isAfloat(dom)
 
   return (
     <>
@@ -250,9 +252,9 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!custom && !slot && (
+      {!custom && !slot && (!deaf || wraps) && (
         <PanelSection>
-          <PanelNote>{isDeaf(model, el) ? `${nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
+          <PanelNote>{deaf ? `${nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
         </PanelSection>
       )}
 
@@ -268,12 +270,16 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               <ArrowDown />
               Позже
             </Button>
-            <Button variant="secondary" title="Обернуть в ряд" onClick={() => doing.wrap("row")}>
-              <Columns2 />В ряд
-            </Button>
-            <Button variant="secondary" title="Обернуть в колонку" onClick={() => doing.wrap("column")}>
-              <Rows2 />В колонку
-            </Button>
+            {wraps && (
+              <>
+                <Button variant="secondary" title="Обернуть в ряд" onClick={() => doing.wrap("row")}>
+                  <Columns2 />В ряд
+                </Button>
+                <Button variant="secondary" title="Обернуть в колонку" onClick={() => doing.wrap("column")}>
+                  <Rows2 />В колонку
+                </Button>
+              </>
+            )}
             <Button variant="secondary" title={keyName("duplicate")} onClick={doing.duplicate}>
               <Copy />
               Копия

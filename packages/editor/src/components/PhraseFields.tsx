@@ -2,12 +2,13 @@ import { useEffect, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 
 import type { Send } from "@/App"
-import { TextField } from "@/components/Field"
+import { TextInput } from "@/components/Field"
 import { RestNote } from "@/components/RestNote"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findPhrases, findWords, type EditInput, type ElementInfo, type Model, type Phrase } from "@/lib/api"
 import { useKept } from "@/lib/kept"
+import { cn } from "@/lib/utils"
 import { leftIn, places } from "@/lib/words"
 
 type Props = {
@@ -56,16 +57,26 @@ export function PhraseFields({ model, el, shown, files, page, send, onStage }: P
   return (
     <PanelSection data-section="phrases">
       <PanelTitle>Тексты</PanelTitle>
-      {phrases.map((p) => (
-        <div key={p.key + Object.values(p.at)[0].space} title={p.key} className="flex flex-col gap-1.5">
-          {[locale, ...others].map(
-            (l) =>
-              l && l in p.values && (l === locale || all || !locale || !(locale in p.values)) && <TextField key={l} label={l} value={p.values[l]} onCommit={(value) => onStage({ type: "locale", ...p.at[l], locale: l, value, ids: [el.id], ...(locale && l !== locale && { aside: true }) })} />
-          )}
-          {p.uses > 1 && <PanelNote>Стоит в {places(p.uses)} и изменится во всех.</PanelNote>}
-          <RestNote model={model} left={leftOf(p)} send={send} />
-        </div>
-      ))}
+      {phrases.map((p) => {
+        const own = locale && locale in p.values ? [locale] : []
+        const languages = own.length && !all ? own : [...own, ...others.filter((l) => l in p.values)]
+        /** The one on the site needs no name when it is alone. */
+        const named = languages.length > 1 || !own.length
+        return (
+          <div key={p.key + Object.values(p.at)[0].space} title={p.key} className="flex flex-col gap-1.5">
+            <div className={cn(named && "grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1.5")}>
+              {languages.map((l) => (
+                <div key={l} data-field={l} className="contents">
+                  {named && <span className="text-xs text-subtle">{l}</span>}
+                  <TextInput label={`Текст, ${l}`} value={p.values[l]} onCommit={(value) => onStage({ type: "locale", ...p.at[l], locale: l, value, ids: [el.id], ...(locale && l !== locale && { aside: true }) })} />
+                </div>
+              ))}
+            </div>
+            {p.uses > 1 && <PanelNote>Стоит в {places(p.uses)} и изменится во всех.</PanelNote>}
+            <RestNote model={model} left={leftOf(p)} send={send} />
+          </div>
+        )
+      })}
       {locale && others.length > 0 && (
         <RowButton size="text" className="self-start text-xs text-muted-foreground" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
