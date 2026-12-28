@@ -190,18 +190,30 @@ function find(code, lists, { path, index, was }) {
   throw new EditError('Этот список в коде уже другой.')
 }
 
-/** The code of a copy. What the code tells things by is another in it. */
-function copyOf(code, things, { node }) {
+/** The same in the code of a file. */
+export function thingAt(file, code, edit) {
+  const { list, index } = find(code, listsIn(file, code).lists, edit)
+  return list.things[index]
+}
+
+/** The code of a copy. What the code tells things by is another in it, and so are the keys of its phrases. */
+function copyOf(code, things, { node }, keys) {
   const s = new MagicString(code.slice(node.start, node.end))
   const own = (thing) => (whole(thing, new Map())?.properties ?? []).filter((p) => p.type === 'ObjectProperty' && !p.computed && ['key', 'id', 'value', 'name'].includes(nameOf(p.key)) && p.value.type === 'StringLiteral')
   for (const { key, value } of own(node)) {
     // Words are what a person reads, and they stay.
-    if (!/^[\w./:-]+$/.test(value.value) || /^\p{Lu}/u.test(value.value)) continue
+    if (!/^[\w./:-]+$/.test(value.value) || /^\p{Lu}/u.test(value.value) || Object.hasOwn(keys, value.value)) continue
     const taken = new Set(things.flatMap((t) => own(t.node).flatMap((p) => (nameOf(p.key) === nameOf(key) ? p.value.value : []))))
     let n = 2
     while (taken.has(value.value + n)) n++
     s.appendLeft(value.end - 1 - node.start, String(n))
   }
+  const rename = (inner) => {
+    const text = stringOf(inner)
+    if (text !== null && Object.hasOwn(keys, text)) s.overwrite(inner.start + 1 - node.start, inner.end - 1 - node.start, keys[text])
+    else for (const child of children(inner)) rename(child)
+  }
+  rename(node)
   return s.toString().replace(/ data-tsv="[^"]*"/g, '')
 }
 
@@ -210,7 +222,7 @@ export function changeList(s, file, code, ast, edit) {
   const { list, index } = find(code, listsIn(file, code, ast).lists, edit)
   const at = placesOf(code, list)
   const own = at[index]
-  if (edit.act === 'copy') return void s.appendRight(own.end, `,${own.alone ? `\n${indentAt(code, own.start)}` : ' '}${copyOf(code, list.things, list.things[index])}`)
+  if (edit.act === 'copy') return void s.appendRight(own.end, `,${own.alone ? `\n${indentAt(code, own.start)}` : ' '}${copyOf(code, list.things, list.things[index], edit.keys ?? {})}`)
   if (edit.act === 'remove') {
     const last = index === at.length - 1
     const until = code.slice(own.note).match(/^[^\S\n]*\n/)?.[0].length

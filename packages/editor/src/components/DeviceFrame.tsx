@@ -20,7 +20,7 @@ import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { chainOf, findDrops, homeOf, isOpen, line, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { rectOfThing, type Thing } from "@/lib/things"
+import { gapAt, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -51,8 +51,11 @@ type Props = {
   copy: number
   /** What is selected together with it. */
   more: string[]
-  /** A part of the selected element that is meant: a column of a table, or a tab. */
+  /** The thing of a list that is selected: a part of the element, like a column of a table or a tab, or all of it. */
   thing: Thing | null
+  onThing: ThingDoing
+  /** Whether there is one under the last press is not known yet. */
+  isAsking(): boolean
   marks: boolean
   /** Elements with an open task. */
   pins: string[]
@@ -116,12 +119,18 @@ type Held = {
   kept: boolean
   x: number
   y: number
+  /** The very element that was pressed, and whether it is in the thing that was selected before. */
+  on: Element | null
+  again: boolean
   active: boolean
+  /** A thing of a list goes to another place in it, and the block stays. */
+  thing: Thing | null
   /** The pointer, while it is over the site. */
   at: Pointer | null
   fits: ReturnType<typeof judge>
   /** Where it goes if it is let go now. */
   to: Drop | null
+  gap: number | null
   waiting: boolean
   free?(): void
 }
@@ -410,6 +419,9 @@ export function DeviceFrame(props: Props) {
     return dom && tree!.byDom.get(dom as Element)!
   }
 
+  /** The part of the selected element that is meant. */
+  const part = props.thing?.inner && props.thing.items[0].ownerDocument === doc() ? rectOfThing(props.thing.items[props.thing.at]) : null
+
   const aimedAt = (hit: TreeNode | null) => meant(model, tree!, hit, entered, chosen[0])
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
@@ -460,13 +472,14 @@ export function DeviceFrame(props: Props) {
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
     const at = point(e)
-    if (!kept) pick(node, doc()!.elementFromPoint(at.x, at.y))
+    const on = doc()!.elementFromPoint(at.x, at.y)
+    if (!kept) pick(node, on)
     if (node) {
-      drag.current = hold(node, kept, at)
+      drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
-  const hold = (node: TreeNode | null, kept = false, at = { x: 0, y: 0 }): Held => ({ node, whole: node, kept, ...at, active: !node, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, waiting: false })
+  const hold = (node: TreeNode | null): Held => ({ node, whole: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
   // What has no place yet goes with the pointer, and no button is held down.
   useEffect(() => {
     if (!props.carried) return
@@ -488,9 +501,12 @@ export function DeviceFrame(props: Props) {
     if (!d) return setHover(under(e))
     const { x, y } = point(e)
     if (!d.active) {
-      if (Math.hypot(x - d.x, y - d.y) * shown < 5) return
+      if (Math.hypot(x - d.x, y - d.y) * shown < 5 || props.isAsking()) return
+      // A column is taken by its head, and by its cells only when it is selected already: they are what the whole table is taken by.
+      const { thing } = props
+      d.thing = thing?.list.ordered && !d.kept && (d.again || (d.on && thing.items[thing.at].contains(d.on))) ? thing : null
       const whole = wholeOf(model, tree!, d.node!.id, homeOf(model, d.node!.id, entered))
-      const why = whyFixed([model.elements[whole]])
+      const why = !d.thing && whyFixed([model.elements[whole]])
       if (why) {
         drag.current = null
         props.onLocked(why)
@@ -511,6 +527,11 @@ export function DeviceFrame(props: Props) {
   }
   const aim = () => {
     const d = drag.current!
+    if (d.thing) {
+      const found = gapAt(d.thing.items, point(d.at!))
+      d.gap = found?.gap ?? null
+      return setDrop(found && { line: found.line, place: null, into: false })
+    }
     const found = dropsAt(point(d.at!), d.whole)
     const next = d.fits(found)
     d.waiting = next === undefined
@@ -539,6 +560,11 @@ export function DeviceFrame(props: Props) {
     const d = drag.current
     if (!d?.node) return
     if (d.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
+    if (d.active && d.thing && d.gap !== null) {
+      const { list, index } = d.thing
+      const to = placeAt(list, index, d.gap)
+      if (to !== index) props.onThing.move(index, to)
+    }
     if (d.kept && !d.active) pick(d.node)
     letGo()
   }
@@ -758,7 +784,6 @@ export function DeviceFrame(props: Props) {
 
   const page = doc()
   const aimed = tree && page && props.aim?.({ doc: page, tree, shown, point, place, dropsAt, scrollAt })
-  const part = props.thing?.inner && props.thing.items[0].ownerDocument === page ? rectOfThing(props.thing) : null
   const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? rectOf(chosen)) : null
   const near = anchor && onCanvas(anchor)
   const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")

@@ -186,6 +186,8 @@ export type Where = {
   nth?: [number, number]
   /** Others that are selected together with it. */
   also?: { id: string; label: string }[]
+  /** The one thing of a list that is meant in it, and where the code has it. */
+  thing?: { name: string; file: string; line: number; code: string }
 }
 
 export type DataSource = { name?: string; url: string; paths?: string[] }
@@ -214,8 +216,8 @@ export type EditInput =
   | { type: 'locale'; space: string; path: string[]; locale: string; value: string; ids?: string[]; alone?: string; aside?: boolean }
   /** `id` is the block that shows the words. */
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
-  /** A thing of a list of the code. `was` is what the code says of it. */
-  | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; name: string; id?: string }
+  /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
+  | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; said: string; name: string; id?: string }
   | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
@@ -366,8 +368,8 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
 export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
-/** A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself. */
-export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; things: { name: string; was: string }[] }
+/** A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself. One that is `named` has only its name in the list: what it is the code says somewhere else. */
+export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; things: { name: string; was: string; line: number; named?: true }[] }
 /** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[] }) => call<{ lists: ThingList[] }>('lists', query)
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */

@@ -19,7 +19,7 @@ import { inCode, propName, valueName } from "@/lib/names"
 import { acting, chainTo, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
-import type { Thing, ThingDoing } from "@/lib/things"
+import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf, REPEATS, timesOf, type Part } from "@/lib/words"
@@ -130,7 +130,10 @@ type Props = {
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
   /** The thing of a list that is selected: a part of the element, or all of it. */
-  thing: { of: Thing; name: string; doing: ThingDoing } | null
+  thing: Thing | null
+  onThing: ThingDoing
+  /** Not the thing is meant, but the whole element. */
+  onWhole(): void
   full: boolean
   actions: Actions
   onFull(): void
@@ -142,7 +145,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, part, thing, full, actions, onFull, outside, onSelect, onSwap }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, onSwap }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -156,11 +159,11 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, fu
 
   return (
     <Panel data-quick="" className="max-w-full flex-row items-center gap-0.5 rounded-xl p-1 shadow-lg">
-      {thing?.of.inner ? (
+      {thing?.inner ? (
         <>
-          <ThingBar thing={thing.of} name={thing.name} doing={thing.doing} />
+          <ThingBar thing={thing} name={nameOfThing(thing, thing.index)} doing={onThing} />
           <Tooltip label={`Выбрать ${nameOf(model, el)} целиком`} keys="⇧Enter">
-            <Button variant="ghost" size="sm" className={cn("max-w-32 px-2", instance && "text-component", custom && "text-custom")} onClick={thing.doing.leave}>
+            <Button variant="ghost" size="sm" className={cn("max-w-32 px-2", instance && "text-component", custom && "text-custom")} onClick={onWhole}>
               <span className="truncate">{nameOf(model, el)}</span>
             </Button>
           </Tooltip>
@@ -273,7 +276,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, fu
                 />
               )
             })}
-          {thing && <ThingBar thing={thing.of} name={`${thing.of.index + 1} из ${thing.of.list.things.length}`} doing={thing.doing} />}
+          {thing && <ThingBar thing={thing} name={`${thing.index + 1} из ${thing.list.things.length}`} doing={onThing} />}
         </>
       )}
 

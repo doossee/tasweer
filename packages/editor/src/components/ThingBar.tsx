@@ -1,17 +1,16 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Copy, Trash2, type LucideIcon } from "lucide-react"
 
+import { ThingRows } from "@/components/ThingRows"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { RowButton } from "@/components/ui/row-button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { CommandId } from "@/lib/keys"
-import { besideOf, isAcross, type Thing, type ThingDoing } from "@/lib/things"
+import { stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 
 /** Stands by a thing of a list that is written in the code: a column, a tab, a line of a menu. */
 export function ThingBar({ thing, name, doing }: { thing: Thing; name: string; doing: ThingDoing }) {
   const { list, index } = thing
-  const [back, on] = [besideOf(thing, true), besideOf(thing, false)]
-  const [Before, After] = isAcross(thing) ? [ArrowLeft, ArrowRight] : [ArrowUp, ArrowDown]
+  const { across, back, on } = stepsOf(thing)
   const button = (label: string, Icon: LucideIcon, run: (() => void) | null, command?: CommandId, keys?: string) => (
     <Tooltip label={label} command={command} keys={keys}>
       <Button variant="ghost" size="icon-sm" aria-label={label} disabled={!run} onClick={run ?? undefined}>
@@ -30,24 +29,18 @@ export function ThingBar({ thing, name, doing }: { thing: Thing; name: string; d
             </Button>
           </PopoverTrigger>
         </Tooltip>
-        <PopoverContent side="top" className="max-h-80 w-60 overflow-y-auto">
-          {list.things.map((one, i) => (
-            <PopoverClose asChild key={i}>
-              <RowButton aria-selected={i === index} disabled={!list.items.includes(i)} title={list.items.includes(i) ? undefined : "Сейчас не видно на странице"} className="disabled:opacity-50" onClick={() => doing.pick(i)}>
-                <span className="truncate">{one.name}</span>
-              </RowButton>
-            </PopoverClose>
-          ))}
+        <PopoverContent side="top" className="w-60 p-1">
+          <ThingRows things={thing} doing={doing} className="max-h-80" />
         </PopoverContent>
       </Popover>
       {list.ordered && (
         <>
-          {button("Раньше", Before, back === null ? null : () => doing.move(back))}
-          {button("Позже", After, on === null ? null : () => doing.move(on))}
+          {button(across ? "Левее" : "Выше", across ? ArrowLeft : ArrowUp, back === null ? null : () => doing.move(index, back), undefined, across ? "←" : "↑")}
+          {button(across ? "Правее" : "Ниже", across ? ArrowRight : ArrowDown, on === null ? null : () => doing.move(index, on), undefined, across ? "→" : "↓")}
         </>
       )}
-      {button("Сделать копию", Copy, doing.copy, "duplicate")}
-      {button("Удалить", Trash2, doing.remove, "remove")}
+      {button("Сделать копию", Copy, () => doing.copy(index), "duplicate")}
+      {button("Удалить", Trash2, () => doing.remove(index), "remove")}
     </div>
   )
 }

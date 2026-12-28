@@ -14,7 +14,7 @@ import { entryOf, findGate } from './gate.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { changeText, isChoice, listsIn, pairUp, thingOf } from './lists.js'
+import { changeText, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales, sayer } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
@@ -800,17 +800,25 @@ export class Project {
 
   /** The list that fits each group best. `whole` is set when nothing in the group is left without a thing of the list. */
   matchLists(groups, read, says) {
-    const named = new Map(read.toReversed().flatMap((r) => [...r.named]))
+    const shown = new Set(groups.flatMap(({ items }) => items.flat()))
     const keys = [...new Set(read.flatMap((r) => r.keys))]
+    const named = Map.groupBy(read.flatMap(({ file, named }) => [...named].map(([id, said]) => ({ id, file, said }))), (told) => told.id)
     /** A dash in place of a number is no name. */
     const wordsOf = (text) => says(text) ?? (isSaid(text) && /[\p{L}\d]/u.test(text) ? plainText(text) : null)
-    const byId = (id) => named.get(id)?.map(({ text }) => wordsOf(text)).find(Boolean) ?? keys.map((key) => says(key.replace('*', id))).find(Boolean) ?? null
-    const namesOf = ({ said, ids }) => {
+    /** More than one place may tell of the same name: a page has its title, and a line of the menu its own. */
+    const byId = (id, file) => {
+      const told = (named.get(id) ?? []).toSorted((a, b) => (b.file === file) - (a.file === file)).flatMap(({ said }) => said.map(({ text }) => wordsOf(text)))
+      const names = [...told, ...keys.map((key) => says(key.replace('*', id)))].filter(Boolean)
+      return names.find((words) => shown.has(words)) ?? names[0] ?? null
+    }
+    const namesOf = ({ said, ids }, file) => {
       const labels = said.flatMap(({ text, depth }) => { const words = wordsOf(text); return words ? [{ words, depth }] : [] })
       const top = Math.min(...labels.map((l) => l.depth))
-      return top === 0 || !ids.length ? labels.filter((l) => l.depth === top).map((l) => l.words) : ids.map(byId).filter(Boolean)
+      return top === 0 || !ids.length ? labels.filter((l) => l.depth === top).map((l) => l.words) : ids.map((id) => byId(id, file)).filter(Boolean)
     }
-    const lists = read.flatMap(({ file, far, code, lists }) => lists.map(({ path, things }) => ({ file, far, code, path, things, names: things.map(namesOf) })))
+    /** Only its name stands in the list, and what it is the code tells in another place. */
+    const isNamed = ({ said, ids }) => !said.some(({ text, depth }) => !depth && wordsOf(text) && !(ids.includes(text) && says(text)))
+    const lists = read.flatMap(({ file, far, code, lists }) => lists.map(({ path, things }) => ({ file, far, code, path, things, names: things.map((thing) => namesOf(thing, file)) })))
     const matches = groups.map(({ items, at }, group) =>
       lists.flatMap(({ names, ...list }) => {
         // The first of its words that is a name is what a thing is called: a table has those of all its columns.
@@ -837,7 +845,7 @@ export class Project {
         whole: !list.left && groups[group].items.length > 1,
         list: {
           group, file: list.file, path: list.path, index: list.index, ordered: list.ordered, items: list.of,
-          things: list.things.map(({ node, ids }, i) => ({ name: list.names[i][0] ?? ids[0] ?? '', was: thingOf(list.code, node) })),
+          things: list.things.map((thing, i) => ({ name: list.names[i][0] ?? thing.ids[0] ?? '', was: thingOf(list.code, thing.node), line: thing.node.loc.start.line, ...(isNamed(thing) && { named: true }) })),
         },
       }
     })
@@ -1019,6 +1027,19 @@ export class Project {
     return phrase && was ? formsOf(all, phrase).flatMap((form) => (form === phrase ? [] : (form.layers[locale]?.filter((l) => l.space === space && l.value === was) ?? []))) : []
   }
 
+  /** A free name next to the one of a phrase, and all that goes by it: the forms for one, few and many are one phrase. */
+  keyBeside(all, { space, path: way }) {
+    const parent = way.slice(0, -1).join('.')
+    const last = plainKey(way.at(-1))
+    const near = all.phrases.filter((p) => Object.values(p.layers).some((list) => list.some((l) => l.space === space && l.path.slice(0, -1).join('.') === parent)))
+    const names = new Set(near.map((p) => plainKey(p.path.at(-1))))
+    const base = /\d$/.test(last) ? `${last}Copy` : last
+    let n = 2
+    while (names.has(base + n)) n++
+    const renamed = (key) => key.slice(0, key.lastIndexOf(last)) + base + n + key.slice(key.lastIndexOf(last) + last.length)
+    return { forms: near.filter((p) => plainKey(p.path.at(-1)) === last), renamed }
+  }
+
   /** One element gets a phrase of its own: a new key next to the old one, with the words of the old one in all other languages. */
   async separate(phrase, all, { space, path: way, locale, value, id, keys, alone, aside }) {
     const files = []
@@ -1027,18 +1048,10 @@ export class Project {
       if (alone) files.push(...this.putPhrase({ space, path, locale, value: alone }).files)
       else if (alone !== undefined) this.edits = this.edits.filter((e) => !(e.type === 'locale' && e.space === space && e.locale === locale && e.path.join('.') === path.join('.')))
     }
-    const parent = way.slice(0, -1).join('.')
-    const last = plainKey(way.at(-1))
-    // The forms of a phrase for one, few and many go together.
-    const near = all.phrases.filter((p) => Object.values(p.layers).some((list) => list.some((l) => l.space === space && l.path.slice(0, -1).join('.') === parent)))
-    const names = new Set(near.map((p) => plainKey(p.path.at(-1))))
-    const base = /\d$/.test(last) ? `${last}Copy` : last
-    let n = 2
-    while (names.has(base + n)) n++
-    const renamed = (key) => key.slice(0, key.lastIndexOf(last)) + base + n + key.slice(key.lastIndexOf(last) + last.length)
+    const { forms, renamed } = this.keyBeside(all, { space, path: way })
     const pair = newId()
     for (const was of keys) files.push(...(await this.stage({ type: 'phrase', id, was, value: renamed(was), pair, quiet: true })).files)
-    for (const form of near.filter((p) => plainKey(p.path.at(-1)) === last)) {
+    for (const form of forms) {
       for (const [language, list] of Object.entries(form.layers)) {
         const { space, path: at, value: said } = list.at(-1)
         const mine = form === phrase && language === locale
@@ -1183,23 +1196,54 @@ export class Project {
 
   /**
    * A thing of a list goes to another place in it, gets a copy, or goes away. Moving the same one again only changes where it lands.
-   * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove', to?: number, name: string, id?: string }} input
-   *   `was` is what the code says of it, and `id` the element that shows the list
+   * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove', to?: number, said?: string, name: string, id?: string }} input
+   *   `was` is what the code says of it, `said` the words it is called by on the page, and `id` the element that shows the list
    */
-  stageList({ file, path: way, index, was, act, to, name, kind, id }) {
+  stageList({ file, path: way, index, was, act, to, said, name, id }) {
     this.writable(file)
     const mod = this.isModule(file) ? this.read(file) : null
-    const mine = this.edits.filter((e) => e.file === file && (!mod || e.rev === mod.rev))
+    const before = this.edits
+    const mine = before.filter((e) => e.file === file && (!mod || e.rev === mod.rev))
     const last = mine.at(-1)
     const again = act === 'move' && last?.type === 'list' && last.act === 'move' && last.path === way && last.to === index && last.was === was ? last : null
-    const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', path: way, index, was, act, ...(act === 'move' && { to }), name, kind, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1, index: again.index }) }
     const rest = mine.filter((e) => e !== again)
-    if (mod) {
-      this.sources[mod.rev] = mod.code
-      play(fold(mod, rest).draft, edit)
-    } else changeText(file, foldText(file, this.disk(file), rest).code, edit)
-    this.edits = [...this.edits.filter((e) => e !== again), ...(again?.index === to ? [] : [edit])]
-    return { files: [file], select: null }
+    const draft = mod ? fold(mod, rest).draft : { code: foldText(file, this.disk(file), rest).code }
+    const pair = newId()
+    try {
+      const copied = act === 'copy' ? this.copyWords(thingAt(file, draft.code, { path: way, index, was }), said, pair) : null
+      const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', path: way, index, was, act, ...(act === 'move' && { to }), ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1, index: again.index }) }
+      if (mod) {
+        this.sources[mod.rev] = mod.code
+        play(draft, edit)
+      } else changeText(file, draft.code, edit)
+      // Moved back to where it was, it has not moved.
+      this.edits = [...this.edits.filter((e) => e !== again), ...(again && again.index === to ? [] : [edit])]
+      return { files: [file, ...(copied?.files ?? [])], select: null }
+    } catch (error) {
+      this.edits = before
+      throw error
+    }
+  }
+
+  /** The copy of a thing has words of its own from the start: whoever calls it something else does not mean the other one. What many places say stays one phrase, unless it is the name of the thing. */
+  copyWords({ said: labels }, name, pair) {
+    const all = this.phrases()
+    const keys = {}
+    const files = []
+    const codes = this.codes(all)
+    for (const { text } of labels) {
+      const [found] = text in keys ? [] : findPhrases(all, [text], [name])
+      const phrase = found?.named && all.phrases.find((p) => p.key === found.key)
+      if (!phrase || (!found.shown && this.sharing(phrase, codes, []).uses > 1)) continue
+      const { forms, renamed } = this.keyBeside(all, Object.values(phrase.layers)[0].at(-1))
+      keys[text] = renamed(text)
+      for (const form of forms)
+        for (const [locale, list] of Object.entries(form.layers)) {
+          const { space, path: at, value } = list.at(-1)
+          if (value) files.push(...this.putPhrase({ space, path: [...at.slice(0, -1), renamed(at.at(-1))], locale, value, after: at.at(-1), pair, quiet: true }).files)
+        }
+    }
+    return { keys, files }
   }
 
   /** Every file of the drafts with its drafted contents. Pictures are no code, and have none. */

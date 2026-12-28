@@ -197,7 +197,8 @@ export function changesOf(file, before, after, { phrases: all }) {
     const own = layers.findIndex((l) => l.space === space && l.file === file)
     // Other words are laid over these, and the page never says them.
     if (to && own < layers.length - 1) return []
-    const under = over ? layers.slice(0, own < 0 ? undefined : own).at(-1)?.value : undefined
+    // A language that has no such phrase yet says nothing in it, and has no name for it either.
+    const under = (over && layers.slice(0, own < 0 ? undefined : own).at(-1)?.value) || undefined
     return { locale, key, path: way, from: from ? from.value : under, to: to ? to.value : under }
   })
 }

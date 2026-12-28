@@ -55,7 +55,7 @@ import { isAmong, learnPages, likeness, pageName, pageOf, saidOn, type Item, typ
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
-import { besideOf, kindOf, useThing, type ThingDoing } from "@/lib/things"
+import { nameOfThing, stepsOf, useThings } from "@/lib/things"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
@@ -591,22 +591,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** Everything that is selected, or can be: the keys, the menu and the bar all come here. */
   const free = tool === "select" && !staged && !model.showOriginal
-  const { thing, expect } = useThing({ model, frame, chosen: picks.length === 1 ? chosen : undefined, touched, open: free, onTouch: setTouched })
-  const thingName = thing && `${kindOf(thing, target?.component ? model.components[target.component].name : "").one} «${thing.list.things[thing.index].name}»`
-  const changeThing = async (act: "move" | "copy" | "remove", to?: number) => {
-    if (!thing || busy) return
-    const { file, path: way, things } = thing.list
-    expect(act === "copy" ? thing.index + 1 : (to ?? thing.index))
-    if (act === "remove") setTouched(null)
-    await actions.stage({ type: "list", file, path: way, index: thing.index, was: things[thing.index].was, act, to, name: thingName!, id: current! })
-  }
-  const onThing: ThingDoing = {
-    pick: (index) => setTouched(thing!.items[thing!.list.items.indexOf(index)]),
-    move: (to) => void changeThing("move", to),
-    copy: () => void changeThing("copy"),
-    remove: () => void changeThing("remove"),
-    leave: () => setTouched(null),
-  }
+  const { thing, things, doing: onThing, isAsking } = useThings({
+    model, frame, touched,
+    chosen: picks.length === 1 ? chosen : undefined,
+    open: free,
+    onTouch(item) {
+      setTouched(item)
+      // It may be shown by another copy of the selected element.
+      const at = item ? copies.findIndex(({ doms }) => doms.some((dom) => dom.contains(item) || item.contains(dom))) : -1
+      if (at >= 0) setNow((now) => ({ ...now, copy: at }))
+    },
+    onGone: ({ inner }) => (inner ? setTouched(null) : setSelected(target?.parent && model.elements[target.parent] ? target.parent : null)),
+    onStage: async (edit) => !busy && (await actions.stage(edit)),
+    onStuck: (name) => say(`${name}: в списке только имя, а всё остальное описано в другом месте кода`, false, { label: "Поручить Claude", run: () => askClaude("Сделай рядом копию и назови её ") }),
+  })
   const paste = (from: Clip) => {
     if (!target || !frame?.tree.byId.has(target.id)) return setCarried(from)
     const to = isBeside(from, model, blocks[0]) ? { after: blocks[0].id } : place
@@ -722,8 +720,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!target || staged || tool === "view" || (document.activeElement && document.activeElement !== document.body)) return false
     const way = e.code === "Enter" ? (e.shiftKey ? "out" : "in") : e.code === "Tab" ? (e.shiftKey ? "previous" : "next") : null
     if (thing?.inner && way && way !== "in") {
-      const next = way === "out" ? null : besideOf(thing, way === "previous")
-      if (way === "out") onThing.leave()
+      const { back, on } = stepsOf(thing)
+      const next = way === "previous" ? back : on
+      if (way === "out") setTouched(null)
       else if (next !== null) onThing.pick(next)
       return true
     }
@@ -735,9 +734,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const back = e.code === "ArrowUp" || e.code === "ArrowLeft"
     if (!back && e.code !== "ArrowDown" && e.code !== "ArrowRight") return false
     if (thing?.own) {
-      const to = besideOf(thing, back)
+      const steps = stepsOf(thing)
+      const to = back ? steps.back : steps.on
       if (!thing.list.ordered) say("Порядок на странице задаёт не этот список, а данные")
-      else if (to !== null) onThing.move(to)
+      else if (to !== null) onThing.move(thing.index, to)
       return true
     }
     const why = whyFixed(blocks) ?? (inOneBox(blocks) ? null : "Эти блоки стоят в разных местах, вместе их переставляют мышью.")
@@ -810,9 +810,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         setPanels(true)
         return setInserting(true)
       case "duplicate":
-        return thing?.own ? onThing.copy() : target ? doing.duplicate() : false
+        return thing?.own ? onThing.copy(thing.index) : target ? doing.duplicate() : false
       case "remove":
-        return thing?.own ? onThing.remove() : target ? doing.remove() : false
+        return thing?.own ? onThing.remove(thing.index) : target ? doing.remove() : false
       case "copy-look":
         return target ? doing.copyLook() : false
       case "paste-look":
@@ -909,7 +909,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
       if (press !== "Escape") return
       if (model.showOriginal) compare(false)
-      else if (thing?.inner) onThing.leave()
+      else if (thing?.inner) setTouched(null)
       else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
       else if (entered) goBack()
       else setOpened(null)
@@ -1055,9 +1055,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     within: current && chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.owner ?? []))].slice(0, 6) : [],
     ...(current && copies.length > 1 && !more.length && { nth: [copies.indexOf(chosen) + 1, copies.length] as [number, number] }),
     ...(picks.length > 1 && { also: picks.slice(1).map((id) => ({ id, label: labelOf(model, id) })) }),
+    ...(thing && { thing: { name: nameOfThing(thing, thing.index), file: thing.list.file, line: thing.list.things[thing.index].line, code: thing.list.things[thing.index].was } }),
   })
   const core = staged && rootOf(model, staged)
-  const subject = staged && core ? { id: core.id, name: staged.name, reach: staged.usages.length > 1 ? `в ${places(staged.usages.length)}` : null, where: where() } : current ? { id: current, name: labelAll(model, picks), reach: (picks.length === 1 && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
+  const subject = staged && core ? { id: core.id, name: staged.name, reach: staged.usages.length > 1 ? `в ${places(staged.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
   const reachOf = (c: ComponentInfo) => (c.usages.length ? `${fixedLook(model, c) ? "стоит" : "правки изменят его"} в ${places(c.usages.length)}` : "пока нигде не стоит")
   const askClaude = (text?: string) => {
     enter("chat")
@@ -1157,10 +1158,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       blocks={blocks}
       outside={outside}
       alike={twins}
+      thing={thing}
+      onThing={onThing}
       clip={Boolean(clip)}
       look={Boolean(look)}
       actions={actions}
-      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: () => askClaude(), reload }}
+      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: () => askClaude(), whole: () => setTouched(null), reload }}
       onSelect={pick}
       onSelectAll={selectAll}
     />
@@ -1186,7 +1189,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             ) : picks.length > 1 ? (
               <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} />
+              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -1416,7 +1419,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     selected={model.showOriginal ? null : current}
                     copy={copy}
                     more={model.showOriginal ? NONE : more}
-                    thing={thing}
+                    thing={thing?.own ? thing : null}
+                    isAsking={isAsking}
+                    onThing={onThing}
                     pins={tool === "view" ? [] : busyTasks.flatMap((t) => t.element ?? [])}
                     marks={checkOn && tool !== "view" && !entered}
                     interactive={tool === "view"}
@@ -1428,7 +1433,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? { of: thing, name: thingName!, doing: onThing } : null} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? swapPicture : undefined} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={() => setTouched(null)} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? swapPicture : undefined} onFull={() => toggleTab("props")} />
                       ))
                     }
                     menu={menu}
