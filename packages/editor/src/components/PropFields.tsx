@@ -1,0 +1,110 @@
+import { useState } from "react"
+
+import { Field, TextField } from "@/components/Field"
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
+import type { ElementInfo, Prop } from "@/lib/api"
+
+/** More switches than this, and those that nobody has touched wait in the list. */
+const MANY = 6
+
+type Value = string | number | boolean | null
+type Props = {
+  el: ElementInfo
+  props: Prop[]
+  /** Null takes the prop away. */
+  onChange(name: string, value: Value): void
+}
+
+/** What one copy of a component or a tag can be told. */
+export function PropFields({ el, props, onChange }: Props) {
+  const [adding, setAdding] = useState<string | null>(null)
+  const few = props.filter((p) => p.kind === "flag").length <= MANY
+  const isShown = (p: Prop) => p.name in el.props || p.name === adding || p.kind === "choice" || (p.kind === "flag" && few)
+  const missing = props.filter((p) => !isShown(p))
+  const set = (p: Prop, value: Value) => {
+    setAdding(null)
+    onChange(p.name, value)
+  }
+  return (
+    <>
+      {props.filter(isShown).map((p) => {
+        const given = el.props[p.name]
+        if (p.kind === "flag") {
+          const usual = p.fallback === true
+          return (
+            <Field key={p.name} label={p.name} title={p.note}>
+              <Switch aria-label={p.name} checked={given === undefined ? usual : given !== false && given !== "false"} onCheckedChange={(on) => set(p, p.optional && on === usual ? null : on)} />
+            </Field>
+          )
+        }
+        if (p.kind === "choice")
+          return (
+            <Field key={p.name} label={p.name} title={p.note}>
+              <Select value={String(given ?? p.fallback ?? "")} onValueChange={(v) => set(p, p.values!.find((o) => String(o) === v)!)}>
+                <SelectTrigger aria-label={p.name}>Выберите</SelectTrigger>
+                <SelectContent>
+                  {p.values!.map((v) => (
+                    <SelectItem key={v} value={String(v)}>
+                      {v}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )
+        const number = p.kind === "number"
+        return (
+          <TextField
+            key={p.name}
+            label={p.name}
+            title={p.note}
+            value={String(given ?? "")}
+            focus={p.name === adding}
+            onLeave={() => setAdding(null)}
+            onCommit={(v) => {
+              if (number && v.trim() && Number.isNaN(Number(v))) return
+              set(p, !v.trim() && p.optional ? null : number ? Number(v) : v)
+            }}
+          />
+        )
+      })}
+      {missing.length > 0 && (
+        <Select key={missing.length} onValueChange={setAdding}>
+          <SelectTrigger aria-label="Добавить настройку" className="border-dashed bg-transparent">
+            Добавить
+          </SelectTrigger>
+          <SelectContent>
+            {missing.map((p) => (
+              <SelectItem key={p.name} value={p.name} title={p.note}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </>
+  )
+}
+
+const word = (name: string): Prop => ({ name, kind: "text", optional: true, fallback: null })
+const sign = (name: string): Prop => ({ name, kind: "flag", optional: true, fallback: null })
+/** The same for plain tags, where no type tells what there is to say. */
+const TAGS: Record<string, Prop[]> = {
+  img: [word("alt"), word("src")],
+  a: [word("href"), word("title")],
+  Link: [word("to"), word("title")],
+  NavLink: [word("to"), word("title")],
+  button: [sign("disabled"), word("title"), word("aria-label")],
+  input: [word("placeholder"), sign("disabled"), sign("required")],
+  textarea: [word("placeholder"), sign("disabled"), sign("required")],
+}
+
+/** Words the code hands over as they are, for props that no type tells about. */
+const HIDDEN = ["key", "type", "role", "id", "htmlFor", "path", "name", "className"]
+
+export function propsOf(el: ElementInfo, known: Prop[] | undefined): Prop[] {
+  const list = known ?? TAGS[el.tag] ?? []
+  const others = Object.entries(el.props).filter(([name, value]) => typeof value === "string" && !HIDDEN.includes(name) && !list.some((p) => p.name === name))
+  return [...list, ...others.map(([name]) => ({ ...word(name), optional: false }))]
+}

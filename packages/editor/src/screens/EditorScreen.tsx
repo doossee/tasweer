@@ -26,11 +26,12 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place } from "@/lib/api"
 import { useFrame } from "@/lib/desktop"
 import { commandOf, isTyping, nameKeys, pressOf, type CommandId, type COMMANDS, type Keys } from "@/lib/keys"
+import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
 import { CHAT, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
-import { around, canHold, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { around, canHold, chainOf, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { useSlide } from "@/lib/slide"
 import { keepState, ORDER, type PageState } from "@/lib/states"
@@ -63,14 +64,6 @@ const LANDED = 600
 const GAP = 16
 /** The width of the site stays as it is for so long after the room for it has last changed. */
 const SETTLE = 90
-
-/** Small habits of this developer, kept between visits. */
-function useKept<T>(name: string, initial: T) {
-  const key = `tasweer-${name}`
-  const [value, setValue] = useState<T>(() => JSON.parse(localStorage.getItem(key) ?? "null") ?? initial)
-  useEffect(() => localStorage.setItem(key, JSON.stringify(value)), [key, value])
-  return [value, setValue] as const
-}
 
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say: Say }
 
@@ -541,6 +534,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const chosen = copies[copy] ?? copies[0]
   const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
   const shown = chosen ? shownBy(model, frame.tree, chosen, entered) : []
+  const files = chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.file ?? []))] : []
   /** The language of a page does not change from one word to the next. */
   const words = useMemo(() => (frame ? wordsOn(frame.doc) : []), [frame?.doc, current])
 
@@ -637,7 +631,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             {staged ? (
               <ComponentInspector model={model} component={staged} look={look} actions={actions} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} shown={shown} page={words} actions={actions} send={send} />
+              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} shown={shown} files={files} page={words} actions={actions} send={send} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}

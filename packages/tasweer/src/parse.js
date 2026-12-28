@@ -287,6 +287,7 @@ export function parseModule(file, code, draft = false) {
   for (const component of mod.components.values()) {
     const body = code.slice(component.start, component.end)
     component.options = readOptions(component, types)
+    component.props = readProps(component, types)
     // Text and children only: safe to put on a page without knowing what else it needs.
     component.plain = !component.fn.params?.length
     component.children = /\bchildren\b/.test(body)
@@ -333,13 +334,60 @@ function typeTable(ast) {
 const membersOf = (type, types) => {
   if (type?.type === 'TSTypeLiteral') return type.members
   if (type?.type === 'TSIntersectionType') return type.types.flatMap((t) => membersOf(t, types))
-  if (type?.type === 'TSTypeReference') return membersOf(types.get(type.typeName.name), types)
-  return []
+  if (type?.type !== 'TSTypeReference') return []
+  const name = typeName(type)
+  // Props<T> with something done to them are the same props.
+  return membersOf(/^(Readonly|Partial|Required|PropsWithChildren)$/.test(name) ? (type.typeParameters ?? type.typeArguments)?.params[0] : types.get(name), types)
 }
-const propsType = (component, types) => {
+const typeName = ({ typeName: name }) => name.name ?? name.right?.name
+const patternOf = (component) => {
   const first = component.fn.params?.[0]
-  const pattern = first?.type === 'AssignmentPattern' ? first.left : first
-  return pattern?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
+  return first?.type === 'AssignmentPattern' ? first.left : first
+}
+const propsType = (component, types) => patternOf(component)?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
+/** The value a prop has when nobody gives one, if it is written right in the function's parameters. */
+const fallbackOf = (component, name) => {
+  const pattern = patternOf(component)
+  const own = pattern?.type === 'ObjectPattern' ? pattern.properties.find((p) => p.key?.name === name)?.value : null
+  const value = own?.type === 'AssignmentPattern' ? own.right : null
+  return ['StringLiteral', 'NumericLiteral', 'BooleanLiteral'].includes(value?.type) ? value.value : null
+}
+
+/** Props that only mean something to the code, to React or to the browser. */
+const INNER = /^(key|ref|className|style|children|id|type|role|name|htmlFor|as|asChild|form|tabIndex|autoComplete|testId)$|^on[A-Z]|class(es|Names?)?$/i
+/** Any markup fits here, and a name like this says that words are meant. */
+const WORDS = /label|title|text|description|sub|hint|note|caption|heading|message|name$/i
+
+/** What kind of value a prop takes, of those that can be given without writing code. */
+function kindOf(type, types, name, depth = 0) {
+  if (!type || depth > 6) return null
+  const deeper = (t) => kindOf(t, types, name, depth + 1)
+  const literal = type.type === 'TSLiteralType' ? type.literal.value : undefined
+  if (type.type === 'TSBooleanKeyword' || typeof literal === 'boolean') return { kind: 'flag' }
+  if (type.type === 'TSStringKeyword') return { kind: 'text' }
+  if (type.type === 'TSNumberKeyword') return { kind: 'number' }
+  if (type.type === 'TSParenthesizedType') return deeper(type.typeAnnotation)
+  if (type.type === 'TSTypeReference') return typeName(type) === 'ReactNode' ? (WORDS.test(name) ? { kind: 'text' } : null) : deeper(types.get(typeName(type)))
+  if (type.type !== 'TSUnionType') return null
+  const parts = type.types.filter((t) => !['TSUndefinedKeyword', 'TSNullKeyword'].includes(t.type))
+  if (parts.length === 1) return deeper(parts[0])
+  const values = parts.map((t) => (t.type === 'TSLiteralType' ? t.literal.value : null))
+  if (values.every((v) => ['string', 'number'].includes(typeof v))) return { kind: 'choice', values }
+  const kinds = parts.map((t) => deeper(t)?.kind)
+  return ['flag', 'text', 'number'].filter((kind) => kinds.includes(kind)).map((kind) => ({ kind }))[0] ?? null
+}
+
+/** What a copy of the component can be told: switches, words, numbers and choices, by its props type. */
+function readProps(component, types) {
+  const seen = new Set()
+  return membersOf(propsType(component, types), types).flatMap((m) => {
+    const name = m.key?.name
+    const found = m.type === 'TSPropertySignature' && name && !INNER.test(name) && !seen.has(name) && kindOf(m.typeAnnotation?.typeAnnotation, types, name)
+    if (!found) return []
+    seen.add(name)
+    const note = m.leadingComments?.at(-1)?.value.split('\n').map((l) => l.replace(/^[\s*]+/, '').trim()).find((l) => l && !l.startsWith('@'))
+    return [{ name, ...found, optional: Boolean(m.optional), fallback: fallbackOf(component, name), ...(note && { note }) }]
+  })
 }
 
 /** Props that a new instance could not do without, and that nobody but the developer can fill in. */
@@ -356,8 +404,6 @@ function requiredProps(component, types) {
  * union of plain strings. The values have no classes of their own, so `typed` closes style editing.
  */
 function readOptions(component, types) {
-  const first = component.fn.params?.[0]
-  const pattern = first?.type === 'AssignmentPattern' ? first.left : first
   const literals = (type) => {
     if (type?.type === 'TSTypeReference') return literals(types.get(type.typeName.name))
     if (type?.type !== 'TSUnionType') return null
@@ -373,8 +419,7 @@ function readOptions(component, types) {
     // The HTML type of a button is behaviour, not a look.
     if (!values || name === 'type') continue
     groups[name] = Object.fromEntries(values.map((v) => [v, null]))
-    const own = pattern?.type === 'ObjectPattern' && pattern.properties.find((p) => p.key?.name === name)?.value
-    const fallback = own?.type === 'AssignmentPattern' && own.right.type === 'StringLiteral' ? own.right.value : null
+    const fallback = fallbackOf(component, name)
     defaults[name] = fallback ?? values[0]
     if (!fallback) required.push(name)
   }

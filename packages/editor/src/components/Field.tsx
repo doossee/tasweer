@@ -4,9 +4,9 @@ import { useEffect, useState } from "react"
 import { Input } from "@/components/ui/input"
 
 /** A labelled line of the inspector. */
-export function Field({ label, note, children }: { label: string; note?: ReactNode; children: ReactNode }) {
+export function Field({ label, title, note, children }: { label: string; /** Shown on hover. */ title?: string; note?: ReactNode; children: ReactNode }) {
   return (
-    <div data-field={label} className="grid grid-cols-5 items-center gap-2">
+    <div data-field={label} title={title} className="grid grid-cols-5 items-center gap-2">
       <div className="col-span-2 text-xs text-subtle">
         {label}
         {note && <div className="text-muted-foreground">{note}</div>}
@@ -17,15 +17,16 @@ export function Field({ label, note, children }: { label: string; note?: ReactNo
 }
 
 /** Saves on Enter or when the field loses focus, so one phrase is one edit. */
-export function TextField({ label, value, onCommit }: { label: string; value: string; onCommit(value: string): void }) {
+export function TextField({ label, title, value, focus, onLeave, onCommit }: { label: string; title?: string; value: string; /** Takes the keyboard as soon as it appears. */ focus?: boolean; /** Left as it was. */ onLeave?(): void; onCommit(value: string): void }) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   const commit = () => {
     if (draft !== value) onCommit(draft)
+    else onLeave?.()
   }
   return (
-    <Field label={label}>
-      <Input aria-label={label} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
+    <Field label={label} title={title}>
+      <Input autoFocus={focus} aria-label={label} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
     </Field>
   )
 }

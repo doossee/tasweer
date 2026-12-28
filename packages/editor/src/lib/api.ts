@@ -62,6 +62,9 @@ export type Cva = {
   required?: string[]
 }
 
+/** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string }
+
 export type ComponentInfo = {
   key: string
   name: string
@@ -77,6 +80,7 @@ export type ComponentInfo = {
   /** False when it drops a className given from outside. */
   takesClass: boolean
   takesChildren: boolean
+  props: Prop[]
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */
@@ -236,11 +240,11 @@ export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
-/** `page` holds words from all over the page: they tell which language it speaks. */
-export const findPhrases = (query: { keys: string[]; texts: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
+/** `keys` are what the code around the words asks for, `files` is where that code is, and `page` holds words from all over the page: they tell which language it speaks. */
+export const findPhrases = (query: { keys: string[]; texts: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
-/** Where the code keeps words that a page shows. `keys` are what the code around them asks for, `files` is where that code is. */
+/** Where the code keeps words that a page shows. */
 export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[] }>('words', query)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })

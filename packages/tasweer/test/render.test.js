@@ -368,16 +368,16 @@ test('phrases are found and changed in every kind of translation file', async ()
   })
   const el = Object.values((await p.model()).elements).find((e) => e.file === 'src/T.tsx')
   assert.deepEqual(el.phrases.sort(), ['common:home.title', 'save'])
-  const [title] = p.findPhrases({ keys: ['common:home.title'] }).phrases
+  const [title] = (await p.findPhrases({ keys: ['common:home.title'] })).phrases
   assert.deepEqual(title.values, { ru: 'Привет, {{name}}', en: '' })
-  assert.equal(p.findPhrases({ texts: ['Привет, Анна'] }).phrases[0].key, 'common.home.title')
+  assert.equal((await p.findPhrases({ texts: ['Привет, Анна'] })).phrases[0].key, 'common.home.title')
   await stage(p, { type: 'locale', ...title.at.en, locale: 'en', value: 'Hi "all"' })
-  const [save] = p.findPhrases({ texts: ['Save'] }).phrases
+  const [save] = (await p.findPhrases({ texts: ['Save'] })).phrases
   await stage(p, { type: 'locale', ...save.at.ru, locale: 'ru', value: "Со'хранить" })
   const out = Object.fromEntries((await p.output()).map((o) => [o.file, o.after]))
   assert.deepEqual(JSON.parse(out['public/locales/en/common.json']), { home: { title: 'Hi "all"' } })
   assert.match(out['src/i18n/messages.ts'], /ru: \{ save: 'Со\\'хранить' \}/)
-  assert.equal(p.findPhrases({ texts: ['Hi "all"'] }).phrases.length, 1)
+  assert.equal((await p.findPhrases({ texts: ['Hi "all"'] })).phrases.length, 1)
 })
 
 test('applied drafts can be taken back until the file changes', async () => {
@@ -423,6 +423,37 @@ test('variants are read from the props type when there is no cva', () => {
 export const Btn = ({ variant = "b", tone }: P) => <button className={tone}>{variant}</button>`)
   const { groups, defaults, required, typed } = mod.components.get('Btn').options
   assert.deepEqual([Object.keys(groups), defaults, required, typed], [['variant', 'tone'], { variant: 'b', tone: 'x' }, ['tone'], true])
+})
+
+test('props that need no code are read from the types', () => {
+  const mod = parseModule('src/Card.tsx', `
+type Tone = 'calm' | 'loud'
+interface CardProps {
+  label: string
+  /** Shows a spinner in place of the value. */
+  busy?: boolean
+  value: React.ReactNode
+  hint?: React.ReactNode
+  icon?: React.ReactNode
+  columns?: 1 | 2 | 3
+  rows?: number
+  tone?: Tone
+  mark?: boolean | 'off'
+  onOpen?: () => void
+  className?: string
+  items: string[]
+}
+export const Card = ({ busy = true, columns = 2, rows, ...rest }: Readonly<CardProps>) => <div {...rest}>{rows}</div>`)
+  const props = Object.fromEntries(mod.components.get('Card').props.map(({ name, ...p }) => [name, p]))
+  assert.deepEqual(Object.keys(props), ['label', 'busy', 'hint', 'columns', 'rows', 'tone', 'mark'])
+  assert.deepEqual(props.busy, { kind: 'flag', optional: true, fallback: true, note: 'Shows a spinner in place of the value.' })
+  assert.deepEqual(props.columns, { kind: 'choice', values: [1, 2, 3], optional: true, fallback: 2 })
+  assert.deepEqual([props.label.kind, props.label.optional, props.rows.kind, props.mark.kind], ['text', false, 'number', 'flag'])
+})
+
+test('keys of phrases are read also where only a part of them is known', () => {
+  const mod = parseModule('src/T.tsx', 'export const T = ({ s, ok }) => <p title={t(ok ? "a.yes" : "a.no")}>{t(`status.${s}`)}{t(`${s}`)}</p>')
+  assert.deepEqual([...mod.elements.values()][0].phrases.sort(), ['a.no', 'a.yes', 'status.*'])
 })
 
 test('компонент с именем встроенного объекта не подменяет его', () => {

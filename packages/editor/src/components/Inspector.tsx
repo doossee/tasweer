@@ -7,6 +7,7 @@ import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
 import { PhraseFields } from "@/components/PhraseFields"
+import { PropFields, propsOf } from "@/components/PropFields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -94,15 +95,15 @@ type ElementProps = {
   model: Model
   id: string
   match: Match | null
-  /** Its texts as they are on screen. */
+  /** Its texts as they are on screen, the files with the code around it, and words from all over the page. */
   shown: string[]
-  /** Words from all over the page. */
+  files: string[]
   page: string[]
   actions: Actions
   send: Send
 }
 
-export function ElementInspector({ model, id, match, shown, page, actions, send }: ElementProps) {
+export function ElementInspector({ model, id, match, shown, files, page, actions, send }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -116,7 +117,13 @@ export function ElementInspector({ model, id, match, shown, page, actions, send 
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
-  const fields = Object.entries(el.props).filter(([k, v]) => typeof v === "string" && !(k in look) && !["key", "type", "role", "id", "htmlFor", "path"].includes(k))
+  const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name))
+  /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
+  const words = props.filter((p) => p.kind === "text")
+  const spoken = !instance || el.texts.length > 0 || words.some((p) => p.name in el.props)
+  const content = !instance ? props : spoken ? words : []
+  const settings = props.filter((p) => !content.includes(p))
+  const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
   const deaf = !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
   const slot: Slot | null = el.className ?? (el.hasClassName || deaf ? null : { target: el.id, classes: "" })
 
@@ -167,6 +174,7 @@ export function ElementInspector({ model, id, match, shown, page, actions, send 
               </Select>
             </Field>
           ))}
+          <PropFields el={el} props={settings} onChange={setProp} />
           <Button variant="component" onClick={() => actions.open(instance.key, look)}>
             <Component />
             Открыть компонент
@@ -175,21 +183,18 @@ export function ElementInspector({ model, id, match, shown, page, actions, send 
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || fields.length > 0 || el.dynamicText) && (
+      {(el.texts.length > 0 || content.length > 0) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} onCommit={(v) => v.trim() && stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}
-          {fields.map(([name, value]) => (
-            <TextField key={name} label={name} value={String(value)} onCommit={(v) => stage({ type: "prop", id, name, value: v })} />
-          ))}
-          {el.dynamicText && <PanelNote>Часть текста приходит из данных. Меняйте её там, где она задана.</PanelNote>}
+          <PropFields el={el} props={content} onChange={setProp} />
         </PanelSection>
       )}
 
       {(el.phrases.length > 0 || el.dynamicText || el.dynamic.length > 0) && (
-        <PhraseFields el={el} shown={shown} page={page} version={model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()} onStage={stage} />
+        <PhraseFields el={el} shown={shown} files={files} page={page} version={model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()} onStage={stage} />
       )}
 
       {!custom && slot && (
