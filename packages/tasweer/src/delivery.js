@@ -223,10 +223,14 @@ export class Delivery {
     if (copies.has(this.dir)) drop(this.dir)
   }
 
-  /** Whether the server has a branch right now. */
-  async lives(branch) {
+  /** The last commit of a branch as the server has it right now, or null when there is no such branch. */
+  async newest(branch) {
     const { repo } = this.host
-    return repo.call(['ls-remote', '--exit-code', '--heads', this.server, `refs/heads/${branch}`], { env: await repo.unattended(), timeout: 30_000 }).then(() => true, () => false)
+    const answer = await repo.call(['ls-remote', '--exit-code', '--heads', this.server, `refs/heads/${branch}`], { env: await repo.unattended(), timeout: 30_000 }).catch((error) => {
+      if (error.code === 2) return ''
+      throw new Error(`Сервер не отвечает или не пускает. Проверьте связь и попробуйте ещё раз.\n${tail(error.stderr ?? '', 4, 600)}`.trim())
+    })
+    return answer.split('\t')[0] || null
   }
 
   /** Decides where the edits go: a branch of their own that starts from a lasting one, or the branch of a task the folder is on. */
@@ -246,7 +250,9 @@ export class Delivery {
     const lasting = []
     for (const name of new Set([main, 'develop', 'dev', 'main', 'master'])) if (name && (await there(name))) lasting.push(name)
     const { sent } = session
-    const open = sent && !sent.merged && (await this.lives(sent.branch)) && !(await repo.holds(`refs/remotes/${this.server}/${sent.target}`, sent)) ? sent : null
+    // While the server is away, the request is where it was.
+    const lives = sent && !sent.merged && (await this.newest(sent.branch).catch(() => there(sent.branch)))
+    const open = lives && !(await repo.holds(`refs/remotes/${this.server}/${sent.target}`, sent)) ? sent : null
     if (branch && branch !== main && !LASTING.test(branch)) {
       let least = Infinity
       for (const name of lasting) {
@@ -651,7 +657,7 @@ export class Delivery {
       const [branch, title] = [this.words.branch.trim(), this.words.title.trim()]
       if (!title) throw new Error('Напишите название.')
       if (!branch || !(await this.fits(branch))) throw new Error('Такое имя ветки не подойдёт: нужны латинские буквы, цифры, дефис и косая черта.')
-      if (!this.open && !this.task && (await this.lives(branch))) throw new Error(`Ветка ${branch} на сервере уже есть. Назовите свою иначе.`)
+      if (!this.open && !this.task && (await this.newest(branch))) throw new Error(`Ветка ${branch} на сервере уже есть. Назовите свою иначе.`)
       if (this.files.length && title !== (await this.git(['log', '-1', '--format=%B', this.tip]))) {
         // A check may have left the copy somewhere else, and only this commit is ours to change.
         await this.checkout(this.tip)
@@ -661,17 +667,22 @@ export class Delivery {
         if (!ok) throw new Error(`${hooks ? `Проверка проекта при коммите (${this.hooks.join(', ')}) не пропустила это название. Поправьте его или отправьте без проверки.` : 'Коммит не создан.'}\n${tail(log, 8, 600)}`)
         this.tip = await this.git(['rev-parse', 'HEAD'])
       }
-      const answer = await this.push(branch, title)
-      const made = answer.match(/https?:\/\/\S+\/-\/merge_requests\/\d+/)?.[0]
-      const offered = this.place?.kind === 'github' ? this.compared(branch, title) : answer.match(/https?:\/\/\S+/)?.[0]
       const { open, joined, tip } = this
+      // All that can fail comes before the push. After it the edits are with the colleagues, whatever happens here.
       const commit = joined ? await repo.commitOver(open.base, this.wanted, title) : tip
       // What went along from files on the disk will meet them there when it comes back. The rest is still the person's own.
       const along = (f) => f.base === f.head || this.mixed.includes(f.file)
       const unsaved = this.host.files.filter((f) => typeof f.disk === 'string' && f.disk !== f.head && along(f)).map((f) => ({ file: f.file, content: f.disk }))
       const disk = unsaved.length ? await repo.commitOver('HEAD', unsaved, title) : null
+      const answer = await this.push(branch, title).catch(async (error) => {
+        // The server may have taken it before the answer was lost, or before the person has stopped waiting.
+        if ((await this.newest(branch).catch(() => null)) !== tip) throw error
+        return ''
+      })
+      const made = answer.match(/https?:\/\/\S+\/-\/merge_requests\/\d+/)?.[0]
+      const offered = this.place?.kind === 'github' ? this.compared(branch, title) : answer.match(/https?:\/\/\S+/)?.[0]
       // Without these a branch that is deleted after the merge would take the commits with it.
-      for (const [name, at] of Object.entries({ commit, tip, ...(disk && { disk }) })) await repo.call(['update-ref', `refs/tasweer/sent/${this.host.session.id}/${name}`, at])
+      for (const [name, at] of Object.entries({ commit, tip, ...(disk && { disk }) })) await repo.call(['update-ref', `refs/tasweer/sent/${this.host.session.id}/${name}`, at]).catch(() => {})
       this.status = 'sent'
       this.drop()
       return {

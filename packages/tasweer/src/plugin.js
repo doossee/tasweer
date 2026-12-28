@@ -369,6 +369,8 @@ export default function tasweer(given = {}, chosen = false) {
     async function deliver(auto) {
       const session = sessions.current
       if (!session) throw new EditError('Отправлять пока нечего.')
+      // What is on its way to the server is not called back.
+      if (deliveries.get(session.id)?.status === 'sending') return
       const files = await outgoing()
       const { edits } = await project.model()
       deliveries.get(session.id)?.stop()
@@ -406,7 +408,7 @@ export default function tasweer(given = {}, chosen = false) {
     async function dispatch(session, delivery) {
       const sent = await delivery.send()
       if (!sent) return
-      deliveries.delete(session.id)
+      if (deliveries.get(session.id) === delivery) deliveries.delete(session.id)
       session.sent = { ...sent, marks: delivery.marks, edits: delivery.edits }
       sessions.save()
       queue = queue.then(async () => {

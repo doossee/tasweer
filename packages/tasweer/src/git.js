@@ -31,10 +31,13 @@ export function git(root) {
     const remotes = (await call(['remote'])).split('\n').filter(Boolean)
     return remotes.find((r) => upstream?.startsWith(`${r}/`)) ?? (remotes.includes('origin') ? 'origin' : (remotes[0] ?? null))
   }
-  /** There is nobody to answer a question about a password. And what git says is looked through for words that are known in English. */
+  /** There is nobody to answer a question about a password, or to notice that the connection is dead. And what git says is looked through for words that are known in English. */
   const unattended = async () => {
     const ssh = process.env.GIT_SSH_COMMAND ?? (await call(['config', 'core.sshCommand']).catch(() => 'ssh'))
-    return { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes`, LANGUAGE: 'en' }
+    return {
+      GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4`,
+      GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '300', LANGUAGE: 'en',
+    }
   }
   /** Nobody else is in the middle of something here. */
   const idle = async () => {

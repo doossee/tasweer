@@ -301,6 +301,41 @@ test('отложенное и другие рабочие папки git ост�
   assert.deepEqual([listed.includes(disk), listed.includes(copy)], [true, false])
 })
 
+test('что сервер принял, то отправлено, а пока его нет, запрос остаётся тем же', async () => {
+  const { dir, server, mine, edit, start } = team()
+  const branches = () => execFileSync('git', ['branch', '--format=%(refname:short)'], { cwd: server }).toString().trim().split('\n')
+  const session = { id: 's1', name: 'Шапка' }
+  // Nothing that goes wrong here afterwards changes that.
+  mine.put('.git/refs/tasweer/sent/s1/tip.lock', '')
+  const first = await start([await edit('src/b.tsx', text({ 3: 'правка\n' }))], { session })
+  const { rmSync } = fs
+  fs.rmSync = () => {
+    throw new Error('ENOTEMPTY')
+  }
+  try {
+    session.sent = await first.send()
+  } finally {
+    fs.rmSync = rmSync
+  }
+  assert.deepEqual([first.problem, first.status, session.sent?.branch], ['', 'sent', 'tasweer/shapka'])
+  // Without a connection it is not known that the branch is there, and it is not taken for gone.
+  fs.renameSync(server, `${server}-away`)
+  const second = await start([await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))], { session })
+  assert.deepEqual([second.status, second.plain().again, second.words.branch], ['ready', true, 'tasweer/shapka'])
+  const other = await start([await edit('src/карточка.tsx', text({ 3: 'правка\n' }))], { session: { id: 's2', name: 'Подвал' } })
+  assert.equal(await other.send(), null)
+  assert.match(other.problem, /^Сервер не отвечает или не пускает\./)
+  fs.renameSync(`${server}-away`, server)
+  // The person stops waiting for a server that has the branch already and thinks on.
+  fs.writeFileSync(path.join(server, 'hooks/post-receive'), `#!/bin/sh\ntouch '${dir}/got'\nsleep 5\n`, { mode: 0o755 })
+  const going = other.send()
+  while (!fs.existsSync(path.join(dir, 'got'))) await new Promise((done) => setTimeout(done, 20))
+  other.stop()
+  assert.equal((await going)?.branch, 'tasweer/podval')
+  assert.deepEqual(branches(), ['develop', 'tasweer/podval', 'tasweer/shapka'])
+  second.stop()
+})
+
 test('в ветке задачи правки ложатся в неё же, вместе с её коммитами', async () => {
   const { mine, repo, edit, start, of } = team()
   mine.git('checkout', '-qb', 'feat/cards')
