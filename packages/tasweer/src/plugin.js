@@ -395,6 +395,7 @@ export default function tasweer(given = {}, chosen = false) {
         // In the branch of a task the folder gets the commit too: the person goes on from there.
         if (delivery.task) await update().then(({ dependencies }) => (news.dependencies ||= dependencies))
         await accept()
+        await stand(true)
       }).catch((error) => config.logger.error(`[tasweer] ${error.stack}`))
       await queue
       tell('message')
@@ -431,6 +432,25 @@ export default function tasweer(given = {}, chosen = false) {
     reopen()
     sweepCopies(repo)
     server.httpServer?.once('close', () => deliveries.forEach((d) => d.stop()))
+    /**
+     * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
+     * will do, and when it says something new the editor asks again.
+     */
+    let stands = null
+    let asking = null
+    const stand = async (fresh = false) => {
+      if (fresh) {
+        await asking
+        stands = null
+      }
+      asking ??= repo.status().then((next) => {
+        const other = stands && JSON.stringify(stands) !== JSON.stringify(next)
+        stands = next
+        asking = null
+        if (other) tell('message')
+      })
+      return stands ?? asking.then(() => stands)
+    }
     /** What the last look at the server of the repository gave, and whether an update brought other dependencies. */
     const news = { checking: false, failed: null, dependencies: false, server: false }
     /** Without a server there is nobody to send edits to. */
@@ -441,7 +461,7 @@ export default function tasweer(given = {}, chosen = false) {
       if (news.checking || Date.now() - looked < 15_000) return
       looked = Date.now()
       news.checking = true
-      const before = JSON.stringify([await repo.status(), news.failed])
+      const before = JSON.stringify([await stand(true), news.failed])
       await knowServer()
       try {
         await repo.fetch()
@@ -451,7 +471,7 @@ export default function tasweer(given = {}, chosen = false) {
       }
       news.checking = false
       await (queue = queue.then(accept).catch(() => {}))
-      if (JSON.stringify([await repo.status(), news.failed]) !== before) tell('message')
+      if (JSON.stringify([await stand(true), news.failed]) !== before) tell('message')
     }
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
@@ -462,6 +482,7 @@ export default function tasweer(given = {}, chosen = false) {
           await reopen()
           await accept()
         }
+        await stand(true)
         const next = await state()
         sessions.save()
         return { ...next, clash }
@@ -515,7 +536,7 @@ export default function tasweer(given = {}, chosen = false) {
       if (current) Object.assign(current, project.state(), { written: [...written] })
       return {
         ...model,
-        git: { ...(await repo.status()), ...news },
+        git: { ...(await stand()), ...news },
         written: [...written],
         session: current?.id ?? null,
         sessions: sessions.summary(),
@@ -828,6 +849,7 @@ export default function tasweer(given = {}, chosen = false) {
             const commit = await repo.commitTo(current.branch, [...files].map(([file, content]) => ({ file, content })), text)
             current.saved = { commit, edits: fingerprint(project.edits) }
             sessions.save()
+            await stand(true)
             return { ...(await state()), commit, branch: current.branch }
           } catch (error) {
             throw new EditError(`Коммит не создан. ${(error.stderr || error.message).trim()}`)
@@ -837,6 +859,7 @@ export default function tasweer(given = {}, chosen = false) {
         try {
           const commit = await repo.commit([...written], text)
           written.clear()
+          await stand(true)
           return { ...(await state()), applied, commit }
         } catch (error) {
           return { ...(await state()), applied, commitError: (error.stderr || error.stdout || error.message).trim() }

@@ -358,6 +358,8 @@ export class Project {
     if (this.steps?.css !== css) {
       const value = themeOf(this.root, css)
       knowSizes(Object.keys(value.text))
+      // With other names of sizes a class may mean something else.
+      seen.clear()
       this.steps = { css, value }
     }
     return this.steps.value
@@ -975,6 +977,19 @@ function relativeImport(from, to) {
   return rel.startsWith('.') ? rel : `./${rel}`
 }
 
+/** Thousands of elements share a few hundred sets of classes, and they are looked through after each edit. */
+const seen = new Map()
+const about = (classes) => {
+  let known = seen.get(classes)
+  if (!known) {
+    if (seen.size > 5000) seen.clear()
+    const all = tokens(classes)
+    known = { keys: new Set(all.map(classKey)), coloured: all.filter((cls) => ['bg', 'color', 'borderColor'].includes(propertyOf(splitClass(cls).util))) }
+    seen.set(classes, known)
+  }
+  return known
+}
+
 /** Markup that does the job of a system component without using it. */
 function findHandWritten(elements, components) {
   const system = (name) => Object.values(components).find((c) => c.system && c.name === name)?.key
@@ -982,7 +997,7 @@ function findHandWritten(elements, components) {
   for (const el of Object.values(elements)) {
     if (!el.owner || components[el.owner]?.system) continue
     if (el.component) continue
-    const keys = new Set(tokens(el.className?.classes ?? '').map(classKey))
+    const { keys } = about(el.className?.classes ?? '')
     const has = (...props) => props.some((p) => keys.has(`/${p}`))
     const isLink = el.tag === 'a' || el.tag === 'Link' || el.tag === 'NavLink'
     const clickable = el.dynamic.includes('onClick') || el.props.role === 'button'
@@ -1004,10 +1019,7 @@ function findHandWritten(elements, components) {
 function findStrays(elements, components, colors) {
   return Object.values(elements).flatMap((el) => {
     if (!el.owner || !el.className || components[el.owner]?.system) return []
-    const classes = tokens(el.className.classes).filter((cls) => {
-      const { util } = splitClass(cls)
-      return ['bg', 'color', 'borderColor'].includes(propertyOf(util)) && !isToken(util.replace(/^[a-z]+-/, ''), colors)
-    })
+    const classes = about(el.className.classes).coloured.filter((cls) => !isToken(splitClass(cls).util.replace(/^[a-z]+-/, ''), colors))
     return classes.length ? [{ id: el.id, classes }] : []
   })
 }
