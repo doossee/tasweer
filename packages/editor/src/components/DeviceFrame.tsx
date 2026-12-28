@@ -223,6 +223,16 @@ export function DeviceFrame(props: Props) {
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
+    // The site stays in its frame: a link to another one would open it here, or in place of the whole editor.
+    d.defaultView.addEventListener('click', (e) => {
+      const a = (e.target as Element).closest?.<HTMLAnchorElement>('a[href]')
+      // One with a window of its own opens it by itself.
+      if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || !/^(_self|_parent|_top)?$/i.test(a.target)) return
+      const own = a.origin === location.origin
+      if (own ? !/^_(parent|top)$/i.test(a.target) : !a.protocol.startsWith('http')) return
+      e.preventDefault()
+      own ? d.defaultView!.location.assign(a.href) : window.open(a.href, '_blank', 'noopener')
+    })
     for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
     d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
     // React tells of the errors that a boundary has caught only here.

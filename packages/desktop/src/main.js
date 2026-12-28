@@ -230,9 +230,10 @@ function createView(root) {
     }
     return { action: 'deny' }
   })
+  // Nothing but the editor opens here. The site in it could put a page of its own in this place.
   webContents.on('will-navigate', (event) => {
     const { url } = projects.map.get(root) ?? {}
-    if (url && new URL(event.url).origin === new URL(url).origin) return
+    if (url && event.url.startsWith(new URL('__tasweer/', url).href)) return
     event.preventDefault()
     openOutside(event.url)
   })
