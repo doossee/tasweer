@@ -84,6 +84,12 @@ test('правки остаются в наборе, пока их нет в в�
     site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')
     model = await site.call('git-update', {})
     assert.deepEqual([model.clash, values(model), model.sessions[0].status], [[], ['Важная'], 'draft'])
+    // In the branch of a task the folder gets the commit at once, whatever that branch was made from.
+    site.git('switch', '-qc', 'feat/x', 'origin/main')
+    await site.call('send-start', { auto: true })
+    model = await site.until((m) => !m.delivery && !m.edits.length)
+    assert.equal(site.git('log', '-1', '--format=%s', 'refs/heads/feat/x'), 'fix: the title')
+    assert.match(fs.readFileSync(other, 'utf8'), /<b>Важная<\/b>/)
   } finally {
     await site.close()
   }

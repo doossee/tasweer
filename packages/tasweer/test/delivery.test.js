@@ -106,18 +106,23 @@ test('проверка, которая не проходила и раньше, 
 test('после ответа коллег правки уходят в ту же ветку, поверх чужих', async () => {
   const { dir, colleague, mine, repo, edit, start, of } = team()
   const session = { id: 's1', name: 'Новая шапка' }
+  // As in a clone of one branch: the others do not come by themselves.
+  mine.git('config', 'remote.origin.fetch', '+refs/heads/develop:refs/remotes/origin/develop')
   const first = await start([await edit('src/b.tsx', text({ 3: 'правка\n' })), await edit('src/карточка.tsx', text({ 3: 'лишнее\n' })), { file: 'src/c.tsx', mine: 'новый\n', base: null, head: null }], { session })
   assert.equal(first.words.branch, 'tasweer/novaya-shapka')
   session.sent = await first.send()
   assert.equal(of('tasweer/novaya-shapka', 'app/src/c.tsx'), 'новый\n')
   colleague.git('fetch', '-q')
   colleague.git('checkout', '-q', 'tasweer/novaya-shapka')
+  // One edit has changed, one was taken back, and the new file is gone.
+  const better = await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))
+  const late = await start([better], { session })
   colleague.put('app/src/b.tsx', text({ 3: 'правка\n', 15: 'коллега\n' }))
   colleague.git('commit', '-qam', 'more')
   colleague.git('push', '-q', 'origin', 'HEAD')
+  assert.deepEqual([await late.send(), late.status, late.problem], [null, 'failed', 'Пока шли проверки, в этой ветке на сервере появилось новое. Попробуйте ещё раз: правки лягут поверх.'])
   fs.rmSync(path.join(dir, 'options'))
-  // One edit has changed, one was taken back, and the new file is gone.
-  const second = await start([await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))], { session })
+  const second = await start([better], { session })
   assert.equal(second.problem, '')
   assert.deepEqual([second.words.branch, second.plain().again], ['tasweer/novaya-shapka', true])
   second.type({ title: 'После ответа' })
@@ -337,8 +342,9 @@ test('что сервер принял, то отправлено, а пока �
 })
 
 test('в ветке задачи правки ложатся в неё же, вместе с её коммитами', async () => {
-  const { mine, repo, edit, start, of } = team()
-  mine.git('checkout', '-qb', 'feat/cards')
+  const { dir, server, colleague, mine, repo, edit, start, of, options } = team()
+  // It follows the branch that it was made from.
+  mine.git('checkout', '-qb', 'feat/cards', 'origin/develop')
   mine.put('app/src/карточка.tsx', text({ 5: 'коммит\n' }))
   mine.git('commit', '-qam', 'feat(app): cards')
   const file = await edit('src/b.tsx', text({ 3: 'правка\n' }))
@@ -349,8 +355,21 @@ test('в ветке задачи правки ложатся в неё же, в�
   await delivery.send()
   assert.equal(of('feat/cards', 'app/src/карточка.tsx'), text({ 5: 'коммит\n' }))
   assert.equal(of('feat/cards', 'app/src/b.tsx'), text({ 3: 'правка\n' }))
-  assert.deepEqual(await repo.update(), { clash: [], dependencies: false })
+  assert.equal(options()[1], 'merge_request.target=develop')
+  assert.deepEqual(await repo.update([], 'origin/feat/cards'), { clash: [], dependencies: false })
   assert.equal(mine.git('status', '--porcelain'), '')
+  // The next time both sides have something new, and the request may have got other words.
+  colleague.git('fetch', '-q')
+  colleague.git('checkout', '-q', 'feat/cards')
+  colleague.git('commit', '-q', '--allow-empty', '-m', 'colleague')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  mine.git('commit', '-q', '--allow-empty', '-m', 'mine')
+  mine.git('config', 'merge.ff', 'only')
+  fs.rmSync(path.join(dir, 'options'))
+  const second = await start([await edit('src/b.tsx', text({ 3: 'правка\n', 9: 'ещё\n' }))])
+  assert.deepEqual([Boolean(await second.send()), second.problem, second.extra], [true, '', 1])
+  assert.deepEqual(options(), ['merge_request.create'])
+  assert.deepEqual(execFileSync('git', ['log', '--no-merges', '--format=%s', 'develop..feat/cards'], { cwd: server }).toString().trim().split('\n').sort(), ['colleague', 'feat(app): cards', 'fix(app): update b', 'fix(app): update b', 'mine'])
 })
 
 test('Claude пишет слова и смотрит код, а набранное человеком не трогает', async () => {
@@ -423,6 +442,15 @@ test('проверки проекта находятся сами', () => {
   assert.deepEqual(found('app', ['make check', { name: 'Тесты', command: 'make test', folder: '.' }]), ['app: make check', '.: make test'])
   put('other/package.json', PACKAGE({ test: 'echo "Error: no test specified" && exit 1' }))
   assert.deepEqual(found('other'), ['.: bash scripts/check.sh'])
+})
+
+test('ссылка на GitHub открывается и с длинным описанием', () => {
+  const delivery = new Delivery({ files: [] })
+  Object.assign(delivery, { place: pageOf('git@github.com:a/b.git'), target: 'main' })
+  delivery.type({ body: 'Описание правок. '.repeat(300) })
+  const link = delivery.compared('fix/x', 'Название')
+  assert.ok(link.length > 7000 && link.length <= 8000, String(link.length))
+  assert.match(new URL(link).searchParams.get('body'), /^Описание правок\. [^]*…$/)
 })
 
 test('страница репозитория по адресу git', () => {

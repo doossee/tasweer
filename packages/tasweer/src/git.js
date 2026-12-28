@@ -17,7 +17,8 @@ export function git(root) {
   const list = async (args) => (await whole(args, { raw: true })).split('\0').filter(Boolean)
   /** Files of the developer's own that are not in a commit yet, the new ones too. */
   const own = async () => {
-    const [changed, fresh] = await Promise.all([list(['diff', '--name-only', '--no-renames', '-z', 'HEAD']), list(['ls-files', '--others', '--exclude-standard', '-z'])])
+    // An update leaves the folders of submodules as they are, and that is nobody's change.
+    const [changed, fresh] = await Promise.all([list(['diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', 'HEAD']), list(['ls-files', '--others', '--exclude-standard', '-z'])])
     return new Set([...changed, ...fresh])
   }
   const upstreamOf = async (branch) => {
@@ -149,8 +150,8 @@ export function git(root) {
       }
       return true
     },
-    /** The branch and how far it is from the one it follows, as of the last fetch. */
-    async status() {
+    /** The branch and how far it is from the one it follows, or from another one on a server, as of the last fetch. */
+    async status(follow) {
       const nothing = { branch: null, upstream: null, ahead: 0, behind: 0 }
       try {
         await call(['rev-parse', '--is-inside-work-tree'])
@@ -158,7 +159,7 @@ export function git(root) {
         return { repo: false, ...nothing }
       }
       const branch = await call(['branch', '--show-current']).catch(() => '')
-      const upstream = await upstreamOf(branch).catch(() => null)
+      const upstream = follow ?? (await upstreamOf(branch).catch(() => null))
       if (!upstream) return { repo: true, ...nothing, branch }
       const [ahead, behind] = (await call(['rev-list', '--left-right', '--count', `HEAD...refs/remotes/${upstream}`]).catch(() => '0 0')).split(/\s+/).map(Number)
       return { repo: true, branch, upstream, ahead, behind }
@@ -176,11 +177,12 @@ export function git(root) {
      * sent and are in the new code already. Where the same lines were changed on both sides, nothing
      * is done at all.
      * @param {{ base: string, commit: string, tip: string, disk: string | null }[]} sent
+     * @param {string} [follow] a branch of a server, when it is not the one that the developer's follows
      * @returns {Promise<{ clash: string[], dependencies: boolean }>} files that stand in the way
      */
-    async update(sent = []) {
+    async update(sent = [], follow) {
       await idle()
-      const { upstream, ahead, behind } = await this.status()
+      const { upstream, ahead, behind } = await this.status(follow)
       if (!behind) return { clash: [], dependencies: false }
       const tip = await ref(`refs/remotes/${upstream}`)
       let tree = tip

@@ -151,6 +151,8 @@ export class Delivery {
     this.wanted = []
     /** Commits of the person's own that are not on the server yet. */
     this.extra = 0
+    /** The last commit that the branch had on the server when the edits were laid. */
+    this.known = null
     this.control = new AbortController()
   }
 
@@ -203,14 +205,20 @@ export class Delivery {
       this.set('copy', { status: 'ok' })
       this.find()
     } catch (error) {
-      if (!this.stopped) {
-        this.problem = (error.stderr || error.message).trim()
-        this.status = 'failed'
-        this.steps[0].status = 'failed'
-      }
-      return this.drop()
+      if (this.stopped) return this.drop()
+      return this.fail(error)
     }
     await this.work()
+  }
+
+  /** From here it goes only from the start. */
+  fail(error) {
+    this.problem = (error.stderr || error.message).trim()
+    this.status = 'failed'
+    for (const step of this.steps) if (step.status === 'running') step.status = 'failed'
+    this.control.abort()
+    this.drop()
+    this.host.changed()
   }
 
   stop() {
@@ -233,6 +241,20 @@ export class Delivery {
     return answer.split('\t')[0] || null
   }
 
+  /** The same with all its commits here. While the server is away, the branch is what it was last. */
+  async bring(branch) {
+    const { repo } = this.host
+    const at = `refs/remotes/${this.server}/${branch}`
+    try {
+      const tip = await this.newest(branch)
+      // A clone of one branch does not get the others by itself.
+      if (tip && tip !== (await repo.ref(at))) await repo.call(['fetch', '--quiet', '--no-recurse-submodules', this.server, `+refs/heads/${branch}:${at}`], { env: await repo.unattended(), timeout: 60_000 })
+      return tip
+    } catch {
+      return repo.ref(at)
+    }
+  }
+
   /** Decides where the edits go: a branch of their own that starts from a lasting one, or the branch of a task the folder is on. */
   async plan() {
     const { repo, session } = this.host
@@ -245,31 +267,32 @@ export class Delivery {
     const head = await repo.ref('HEAD')
     if (!head) throw new Error('В репозитории ещё нет ни одного коммита.')
     const there = (name) => repo.ref(`refs/remotes/${this.server}/${name}`)
-    const ahead = async (commit) => commit ? Number(await repo.call(['rev-list', '--count', '--no-merges', `${commit}..HEAD`])) : 0
+    const count = async (...commits) => Number(await repo.call(['rev-list', '--count', ...commits]))
     const main = (await repo.call(['symbolic-ref', '--quiet', '--short', `refs/remotes/${this.server}/HEAD`]).catch(() => '')).slice(this.server.length + 1)
     const lasting = []
     for (const name of new Set([main, 'develop', 'dev', 'main', 'master'])) if (name && (await there(name))) lasting.push(name)
     const { sent } = session
-    // While the server is away, the request is where it was.
-    const lives = sent && !sent.merged && (await this.newest(sent.branch).catch(() => there(sent.branch)))
-    const open = lives && !(await repo.holds(`refs/remotes/${this.server}/${sent.target}`, sent)) ? sent : null
+    const last = sent && !sent.merged ? await this.bring(sent.branch) : null
+    const open = last && !(await repo.holds(`refs/remotes/${this.server}/${sent.target}`, sent)) ? sent : null
     if (branch && branch !== main && !LASTING.test(branch)) {
       let least = Infinity
       for (const name of lasting) {
-        const far = Number(await repo.call(['rev-list', '--count', `refs/remotes/${this.server}/${name}..HEAD`]))
+        const far = await count(`refs/remotes/${this.server}/${name}..HEAD`)
         if (far < least) [least, this.target] = [far, name]
       }
-      const join = upstream && (await repo.ref(`refs/remotes/${upstream}`))
-      Object.assign(this, { task: true, from: head, join, extra: await ahead(join ?? (await there(this.target))), open: open?.branch === branch ? open : null })
+      // Its place on the server has the same name, whatever it follows: a branch made from develop follows develop at first.
+      const extra = await count('--no-merges', 'HEAD', '--not', `--remotes=${this.server}`)
+      const known = await this.bring(branch)
+      Object.assign(this, { task: branch, from: head, join: known, known, extra, open: open?.branch === branch ? open : null })
       this.words.branch = branch
     } else if (open) {
       // Sent already and not taken yet: new edits join the same request. Those that the folder has got stay in it as they are.
-      Object.assign(this, { open, joined: !open.taken, target: open.target, from: await there(open.branch) })
+      Object.assign(this, { open, joined: !open.taken, target: open.target, from: last, known: last })
       this.words.branch = open.branch
     } else {
       this.target = branch && (await there(branch)) ? branch : lasting[0]
       const join = await there(this.target)
-      Object.assign(this, { from: head, join, extra: await ahead(join) })
+      if (join) Object.assign(this, { from: head, join, extra: await count('--no-merges', `${join}..HEAD`) })
     }
     if (!this.target) throw new Error('На сервере нет ветки, в которую можно предложить правки.')
   }
@@ -285,7 +308,7 @@ export class Delivery {
     copies.set(this.dir, top)
     await this.git([...QUIET, 'worktree', 'add', '--quiet', '--detach', this.dir, this.from], { cwd: top })
     if (this.join) {
-      await this.git([...QUIET, 'merge', '--quiet', '--no-edit', this.join]).catch(async (error) => {
+      await this.git([...QUIET, 'merge', '--quiet', '--ff', '--no-edit', this.join]).catch(async (error) => {
         this.clash = error instanceof Stopped ? [] : names(await this.git(['diff', '--name-only', '--diff-filter=U', '-z'], { raw: true }))
         throw this.clash.length ? new Error('Ваши коммиты не соединяются с новыми на сервере. Сначала обновите ветку.') : error
       })
@@ -416,7 +439,7 @@ export class Delivery {
     const commit = (hooked, ...rest) => this.run(this.step('hooks') ? 'hooks' : 'copy', ['git', ...(hooked ? [] : QUIET), 'commit', '--quiet', ...rest])
     const done = await commit(hooks, ...flags, '-F', file)
     // A hook that adds everything it finds would send files that nobody has seen.
-    const more = done.ok && hooks ? names(await this.git(['diff', '--name-only', '--no-renames', '-z', this.base, 'HEAD'], { raw: true })).filter((f) => !this.files.includes(f)) : []
+    const more = done.ok && hooks && this.hooks.length ? names(await this.git(['diff', '--name-only', '--no-renames', '-z', this.base, 'HEAD'], { raw: true })).filter((f) => !this.files.includes(f)) : []
     if (!more.length) return done
     this.set('hooks', { note: `Хуки добавили и другие файлы, они не уйдут: ${more.slice(0, 5).join(', ')}${more.length > 5 ? ' и ещё' : ''}` })
     await this.git(['reset', '--quiet', this.base, '--', ...more])
@@ -657,7 +680,12 @@ export class Delivery {
       const [branch, title] = [this.words.branch.trim(), this.words.title.trim()]
       if (!title) throw new Error('Напишите название.')
       if (!branch || !(await this.fits(branch))) throw new Error('Такое имя ветки не подойдёт: нужны латинские буквы, цифры, дефис и косая черта.')
-      if (!this.open && !this.task && (await this.newest(branch))) throw new Error(`Ветка ${branch} на сервере уже есть. Назовите свою иначе.`)
+      const now = await this.newest(branch)
+      if (now && !this.open && !this.task) throw new Error(`Ветка ${branch} на сервере уже есть. Назовите свою иначе.`)
+      if (now !== this.known) {
+        this.fail(new Error('Пока шли проверки, в этой ветке на сервере появилось новое. Попробуйте ещё раз: правки лягут поверх.'))
+        return null
+      }
       if (this.files.length && title !== (await this.git(['log', '-1', '--format=%B', this.tip]))) {
         // A check may have left the copy somewhere else, and only this commit is ours to change.
         await this.checkout(this.tip)
@@ -681,8 +709,9 @@ export class Delivery {
       })
       const made = answer.match(/https?:\/\/\S+\/-\/merge_requests\/\d+/)?.[0]
       const offered = this.place?.kind === 'github' ? this.compared(branch, title) : answer.match(/https?:\/\/\S+/)?.[0]
-      // Without these a branch that is deleted after the merge would take the commits with it.
-      for (const [name, at] of Object.entries({ commit, tip, ...(disk && { disk }) })) await repo.call(['update-ref', `refs/tasweer/sent/${this.host.session.id}/${name}`, at]).catch(() => {})
+      // Without the first ones a branch that is deleted after the merge would take the commits with it.
+      const own = `refs/tasweer/sent/${this.host.session.id}`
+      for (const [ref, at] of [[`${own}/commit`, commit], [`${own}/tip`, tip], [`${own}/disk`, disk], [`refs/remotes/${this.server}/${branch}`, tip]]) if (at) await repo.call(['update-ref', ref, at]).catch(() => {})
       this.status = 'sent'
       this.drop()
       return {
@@ -699,13 +728,18 @@ export class Delivery {
 
   /** The page where GitHub offers to open a request, with everything filled in. */
   compared(branch, title) {
-    return `${this.place.page}/compare/${encodeURIComponent(this.target)}...${encodeURIComponent(branch)}?${new URLSearchParams({ expand: '1', title, body: this.shown('body').slice(0, 5000) })}`
+    const link = (body) => `${this.place.page}/compare/${encodeURIComponent(this.target)}...${encodeURIComponent(branch)}?${new URLSearchParams({ expand: '1', title, body })}`
+    let body = this.shown('body').slice(0, 5000)
+    // GitHub does not open a longer link, and a Russian letter takes six in it.
+    while (body.length > 1 && link(body).length > 8000) body = `${body.slice(0, -200)}…`
+    return link(body)
   }
 
   /** @returns {Promise<string>} what the server said */
   async push(branch, title) {
-    // GitLab opens the request itself when the push asks for it.
-    const request = this.open || this.place?.kind === 'github' ? [] : ['create', `target=${this.target}`, `title=${title}`, `description=${this.shown('body').replace(/\r?\n/g, '\\n')}`].flatMap((o) => ['-o', `merge_request.${o}`])
+    // GitLab opens the request itself when the push asks for it. In a branch that is there already it may be open, and keeps its words and its target.
+    const words = this.known ? [] : [`target=${this.target}`, `title=${title}`, `description=${this.shown('body').replace(/\r?\n/g, '\\n')}`]
+    const request = this.open || this.place?.kind === 'github' ? [] : ['create', ...words].flatMap((o) => ['-o', `merge_request.${o}`])
     const env = await this.host.repo.unattended()
     const go = (options) => this.run('push', ['git', 'push', ...(this.refused === 'push' ? ['--no-verify'] : []), ...options, this.server, `${this.tip}:refs/heads/${branch}`], '.', this.control.signal, env)
     let done = await go(request)

@@ -66,6 +66,24 @@ test('разные строки одного файла соединяются, 
   assert.equal(mine.git('show', `${kept}:app/страница.tsx`), text({ 15: 'моё\n' }).trim())
 })
 
+test('вложенный репозиторий, который остался на прежнем коммите, обновлению не мешает', async () => {
+  const { colleague, mine, repo } = pair()
+  const point = (to) => {
+    colleague.git('update-index', '--add', '--cacheinfo', `160000,${to.repeat(40)},shared`)
+    colleague.git('commit', '-qm', `shared ${to}`)
+    colleague.git('push', '-q', 'origin', 'HEAD')
+  }
+  point('1')
+  await repo.fetch()
+  await repo.update()
+  execFileSync('git', ['init', '-q', path.join(mine.root, 'shared')])
+  mine.git('-C', 'shared', 'commit', '-q', '--allow-empty', '-m', 'inside')
+  point('2')
+  await repo.fetch()
+  assert.deepEqual((await repo.update()).clash, [])
+  assert.match(mine.git('ls-files', '-s', 'shared'), /^160000 2{40}/)
+})
+
 test('одни и те же строки, удалённый и новый файл: ничего не меняется', async () => {
   const { mine, push, repo } = pair()
   push({ 'app/страница.tsx': text({ 1: 'их\n' }), 'app/b.tsx': null, 'app/c.tsx': 'их' })

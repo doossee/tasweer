@@ -413,7 +413,7 @@ export default function tasweer(given = {}, chosen = false) {
       sessions.save()
       queue = queue.then(async () => {
         // In the branch of a task the folder gets the commit too: the person goes on from there.
-        if (delivery.task) await update().then(({ dependencies }) => (news.dependencies ||= dependencies))
+        if (delivery.task && delivery.task === (await repo.status()).branch) await update(`${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
         await accept()
         await stand(true)
       }).catch((error) => config.logger.error(`[tasweer] ${error.stack}`))
@@ -421,7 +421,7 @@ export default function tasweer(given = {}, chosen = false) {
       tell('message')
     }
     /** The sent sets are known to the update: their files on the disk are not a second version of the same thing. */
-    const update = () => repo.update(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])))
+    const update = (follow) => repo.update(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), follow)
     /** Edits that came back with the code of the branch are not edits any more. */
     async function accept() {
       for (const session of sessions.list) {
