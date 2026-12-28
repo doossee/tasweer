@@ -116,7 +116,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instances ? [] : usualOf(first, dom)}
+            usual={instances ? [] : usualOf(first, dom, model.theme.pair)}
             only={instances ? [...PLACING, ...(component ? slots.flatMap((slot) => ownLook(slot.classes)) : [])] : undefined}
             onPreview={actions.preview}
             onChange={(given) => actions.stage(given.map((one) => ({ type: "class", ...one })))}

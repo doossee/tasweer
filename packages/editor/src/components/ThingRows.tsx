@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { carry, pullOf } from "@/lib/drag"
-import { nameOfThing, type ThingDoing, type Things } from "@/lib/things"
+import { calledOf, nameOfThing, type ThingDoing, type Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 
 /** Pixels before a press becomes dragging. */
@@ -98,7 +98,7 @@ export function ThingRows({ things, doing, className }: { things: Things; doing:
       <ul ref={rows} data-things="" className={cn("overflow-y-auto select-none", gap !== null && "cursor-grabbing", className)} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={letGo}>
         {list.things.map((thing, i) => {
           const unseen = !closed && !list.items.includes(i)
-          const name = naming?.index === i ? naming.words : thing.name
+          const name = naming?.index === i ? naming.words : calledOf(thing)
           if (naming?.index === i && !naming.ready)
             return (
               <li key={i} className="flex h-7 items-center">

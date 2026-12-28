@@ -36,7 +36,9 @@ export type ThingDoing = {
   remove(index: number): void
   rename(index: number, words: string): Promise<unknown>
 }
-export const nameOfThing = ({ kind, list }: Things, index: number) => `${kind.one} «${list.things[index].name}»`
+/** What a thing is called, with dots for what the page puts into its name. */
+export const calledOf = ({ name }: { name: string }) => name.replace(/\{\{[^}]*\}\}/g, "…")
+export const nameOfThing = ({ kind, list }: Things, index: number) => `${kind.one} «${calledOf(list.things[index])}»`
 /** What there is of it on the page. */
 export const itemOf = (thing: Things | null) => (thing && thing.at !== null ? thing.items[thing.at] : null)
 

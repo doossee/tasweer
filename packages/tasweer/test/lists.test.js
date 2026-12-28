@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { changeText, listsIn, thingOf } from '../src/lists.js'
+import { changeText, fillGaps, listsIn, thingOf } from '../src/lists.js'
 import { Project } from '../src/project.js'
 import { temp } from './site.js'
 
@@ -205,4 +205,43 @@ export function Page() {
   const [list] = await find([row(null, 'Любой статус')])
   assert.deepEqual([list.path, list.items, list.things.map((o) => o.name)], ['Page/states', [0], ['Любой статус', 'Работает', 'Выключен']])
   assert.deepEqual(await find([row(null, 'Что-то ещё')]), [])
+})
+
+const MADE = `const mailColumn = (t) => ({ key: 'mail', header: t('users.mail') })
+const plain = (key, header) => ({ key, header })
+function roleColumn({ t }, isWide) {
+  const header = isWide ? t('users.roleAndPlace') : t('users.role')
+  return { key: 'role', header, cell: () => 'Nobody' }
+}
+const base = (t) => [plain('id', 'Number'), { key: 'name', header: t('users.name') }]
+const other = (t) => { const header = t('users.other'); return header }
+
+export const columns = (t, c) => [
+  ...base(t),
+  mailColumn(t),
+  roleColumn(c, true),
+  plain('state', 'State'),
+  elsewhere(t),
+]
+`
+
+test('a thing that a function of the file makes is called by what the function says', () => {
+  const { things } = listsIn('a.ts', MADE).lists.find((l) => l.path === 'columns')
+  assert.deepEqual(things.map(({ said, ids, parts }) => [said.map((s) => s.text), ids, parts?.map((p) => p.said.at(-1).text)]), [
+    [[], [], ['Number', 'users.name']],
+    [['users.mail'], ['mail'], undefined],
+    [['users.roleAndPlace', 'users.role'], ['role'], undefined],
+    // What it is given is said right in the list.
+    [['state', 'State'], [], undefined],
+    [[], [], undefined],
+  ])
+})
+
+test('things without a name are known by those around them', () => {
+  const nameless = (...all) => (t) => all.includes(t)
+  assert.deepEqual(fillGaps([-1, 1, -1, 3], 4, nameless(0, 2)), [0, 1, 2, 3])
+  assert.deepEqual(fillGaps([0, -1, -1], 3, nameless(1, 2)), [0, 1, 2])
+  // One is missing on the page, or one of them has a name, and it is not there.
+  assert.deepEqual(fillGaps([0, -1, 3], 4, nameless(1, 2)), [0, -1, 3])
+  assert.deepEqual(fillGaps([0, -1, -1, 3], 4, nameless(1)), [0, -1, -1, 3])
 })

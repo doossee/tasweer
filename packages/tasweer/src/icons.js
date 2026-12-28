@@ -1,0 +1,179 @@
+// Icons of the site: the sets that the project takes them from, the places of the code that say which one is shown,
+// and another one in such a place.
+import MagicString from 'magic-string'
+import { EditError } from './errors.js'
+import { addImports, dropImports } from './imports.js'
+import { references } from './names.js'
+import { children, parseModule, tagName } from './parse.js'
+
+/** A package that gives icons by their names: `lucide-react`, `react-icons/fa`, `@phosphor-icons/react`. */
+export const isSet = (source) => /^(?![./~#]|@\/).*(icon|lucide|feather|phosphor)/i.test(source)
+
+/** The sets that the project takes its icons from, the one that is used most first. */
+export function setsOf(mods) {
+  const uses = new Map()
+  for (const { imports } of mods)
+    for (const { source, imported, typeOnly } of imports) if (!typeOnly && imported !== 'default' && isSet(source)) uses.set(source, (uses.get(source) ?? 0) + 1)
+  return [...uses].sort((a, b) => b[1] - a[1]).map(([source]) => source)
+}
+
+/** The icon behind a tag: `<Home />`, or `<Icons.Home />` where a set comes as a whole. */
+export function iconOf(mod, tag) {
+  const [local, part] = tag.split('.')
+  const i = mod.imports.find((x) => x.local === local && !x.typeOnly && isSet(x.source))
+  if (!i || i.imported === 'default' || (i.imported === '*') !== Boolean(part)) return null
+  return { source: i.source, name: part ?? i.imported, whole: part ? local : null }
+}
+
+const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
+const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.type === 'JSXExpressionContainer' ? stringOf(node.expression) : null)
+
+/** What a place of the code stands in, from the file down to itself. */
+function wayTo(ast, { start, end }) {
+  const way = [ast.program]
+  for (let next = ast.program; next; ) {
+    next = [...children(next)].find((child) => child.start <= start && child.end >= end)
+    if (next) way.push(next)
+  }
+  return way
+}
+
+/** The names around a place: `ICONS`, `/orders`. They outlive changes of the code beside it. */
+const namesAround = (way) => way.flatMap((node, i) => {
+  if (node.type === 'ArrayExpression') return node.elements.indexOf(way[i + 1])
+  return /^(VariableDeclarator|FunctionDeclaration|ClassMethod|ClassProperty|ObjectMethod|ObjectProperty|JSXAttribute|JSXOpeningElement)$/.test(node.type) ? (nameOf(node.id ?? node.key ?? node.name) ?? []) : []
+})
+
+/** What the code says of the thing that a place belongs to: `/orders` for `{ to: '/orders', icon: Cart }` and `{ '/orders': Cart }`. */
+const wordsAround = (way) => way.flatMap((node, i) => {
+  if (node.type === 'ObjectProperty') return nameOf(node.key) ?? []
+  if (node.type === 'SwitchCase') return stringOf(node.test) ?? []
+  const beside = node.type === 'ObjectExpression' ? node.properties.filter((p) => p !== way[i + 1]).map((p) => p.value) : node.type === 'JSXOpeningElement' ? node.attributes.map((a) => a.value) : node.type === 'ArrayExpression' && way[i + 1]?.type !== 'ObjectExpression' ? node.elements : []
+  return beside.flatMap((one) => stringOf(one) ?? [])
+})
+
+/**
+ * Places of a file that give an icon of a set as a value: `{ '/orders': Cart }`, `icon={Cart}`. A tag is an element and has an id of its own.
+ * @param {string[] | null} names only these icons
+ * @returns {{ start: number, end: number, short: boolean, was: string, way: string, words: string[], line: number }[]}
+ */
+export function saidIn(mod, source, names = null) {
+  const own = new Map(mod.imports.flatMap((i) => (i.source === source && !i.typeOnly && !/^(\*|default)$/.test(i.imported) && (!names || names.includes(i.imported)) ? [[i.local, i.imported]] : [])))
+  if (!own.size) return []
+  const taken = new Map()
+  return references(mod.ast.program).flatMap(({ name, type, short, start, end }) => {
+    if (!own.has(name) || type) return []
+    const way = wayTo(mod.ast, { start, end })
+    if (way.some((n) => /^(Import|Export)(Default|Namespace)?Specifier$/.test(n.type)) || /^JSX(Identifier|MemberExpression)$/.test(way.at(-1).type)) return []
+    const around = namesAround(way).join('/')
+    const n = taken.get(`${around} ${name}`) ?? 0
+    taken.set(`${around} ${name}`, n + 1)
+    return [{ start, end, short, was: own.get(name), way: n ? `${around}#${n}` : around, words: wordsAround(way), line: way.at(-1).loc.start.line }]
+  })
+}
+
+/** What an icon is called in a file that has something else by its name: beside `Link` of a router, `LinkIcon`. */
+export const otherName = (name) => `${name.replace(/Icon$/, '')}Icon`
+const wanted = ({ name, source }) => [{ component: name, imported: name, importPath: source, other: otherName(name) }]
+
+/** Attributes that say how a drawing behaves where it stands, and not how it is drawn. */
+const STAYS = /^(key|ref|className|style|id|role|title|slot|tabIndex|on[A-Z]\w*|aria-.*|data-.*)$/
+
+const attrOf = (name, value) => (value === true ? name : typeof value === 'string' && !/["\\\n]/.test(value) ? `${name}="${value}"` : `${name}={${JSON.stringify(value)}}`)
+/** The markup of an icon. */
+export const tagOf = (local, props = {}, more = []) => `<${[local, ...Object.entries(props).map(([name, value]) => attrOf(name, value)), ...more].join(' ')} />`
+
+/**
+ * Puts another icon where one stands. In a tag only its name changes. A drawing that is written out in the code, or is a component
+ * of the project, gives way to a tag with `props`.
+ * @param {{ id?: string, way?: string, was: string | null, name: string, source: string, from?: string, props?: Record<string, string | number | boolean> }} edit `from` is the set of the old one, where it is another
+ */
+export function changeIcon(s, mod, edit) {
+  if (!isSet(edit.source) || !/^[A-Z]\w*$/.test(edit.name)) throw new EditError('Такой иконки в наборе нет.')
+  const gone = () => new EditError('Иконка в коде уже другая.')
+  if (!edit.id) {
+    const all = saidIn(mod, edit.from ?? edit.source, [edit.was])
+    const same = all.filter((one) => one.way === edit.way)
+    const [place, ...rest] = same.length ? same : all
+    if (!place || rest.length) throw gone()
+    const local = addImports(s, mod, wanted(edit)).get(edit.name)
+    s.overwrite(place.start, place.end, place.short ? `${mod.code.slice(place.start, place.end)}: ${local}` : local)
+    return
+  }
+  const element = mod.elements.get(edit.id)
+  if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+  const { openingElement: open, closingElement: close, start, end } = element.node
+  const icon = iconOf(mod, element.tag)
+  if (edit.was !== null) {
+    if (icon?.name !== edit.was) throw gone()
+    const next = icon.whole && icon.source === edit.source ? `${icon.whole}.${edit.name}` : addImports(s, mod, wanted(edit), { after: edit.id }).get(edit.name)
+    for (const tag of [open, close]) if (tag) s.overwrite(tag.name.start, tag.name.end, next)
+    return
+  }
+  const local = addImports(s, mod, wanted(edit), { after: edit.id }).get(edit.name)
+  const kept = open.attributes.filter((a) => a.type === 'JSXAttribute' && STAYS.test(tagName(a.name))).map((a) => mod.code.slice(a.start, a.end))
+  s.overwrite(start, end, tagOf(local, edit.props, kept))
+}
+
+/** The same in a file without markup. */
+export function changeIconIn(file, code, edit) {
+  const was = parseModule(file, code)
+  const s = new MagicString(code)
+  changeIcon(s, was, edit)
+  const now = parseModule(file, s.toString())
+  const rest = new MagicString(now.code)
+  dropImports(rest, now, was)
+  return rest.toString()
+}
+
+const LEVELS = 3
+const trimmed = (word) => String(word).split(/[?#]/)[0].replace(/(.)\/$/, '$1')
+
+/**
+ * Where the code says which icon this is.
+ * @param {import('./project.js').Project} project
+ * @param {{ ids: string[], source: string, names: string[], said?: string[] }} asked `ids` are the elements that it comes through, the nearest first, `names` what the set calls it, and `said` the words that stand with it on the page and in its data
+ * @returns {Promise<{ file: string, line: number, was: string, id?: string, way?: string, by?: string, words: string[] }[]>} one place, or several that only the person can tell apart. `by` is the element that is given the icon
+ */
+export async function findIcon(project, { ids, source, names, said = [] }) {
+  const files = []
+  for (const id of ids) {
+    const { file, live, element } = project.find(id)
+    if (!element) continue
+    files.push(file)
+    const icon = iconOf(live, element.tag)
+    if (icon?.source === source && names.includes(icon.name)) return [{ file, id, line: element.line, was: icon.name, words: [] }]
+    // `<Tag icon={Star} />`: what an element is given is said in its tag, and tags inside of it speak for themselves.
+    const { start, end } = element.node.openingElement
+    const inner = [...live.elements.values()].filter((e) => e.node.start > start && e.node.end <= end).map((e) => e.node)
+    const given = saidIn(live, source, names).filter((p) => p.start > start && p.end < end && !inner.some((n) => n.start < p.start && n.end > p.end))
+    if (given.length) return given.map((p) => ({ ...plain(file, p), by: id }))
+  }
+  const heard = new Set(said.flatMap((word) => [String(word), trimmed(word)]))
+  const seen = new Set()
+  let near = files
+  for (let level = 0; level <= LEVELS && near.length; level++) {
+    const found = []
+    const next = []
+    for (const file of new Set(near)) {
+      if (seen.has(file)) continue
+      seen.add(file)
+      const mod = project.readable(file)
+      if (!mod) continue
+      found.push(...saidIn(mod, source, names).map((p) => plain(file, p)))
+      for (const i of mod.imports) if (!isSet(i.source)) next.push(await project.resolveFile(i.source, file))
+    }
+    if (found.length) return closest(found, heard)
+    near = next.filter((file) => file && project.exists(file) && /\.[jt]sx?$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
+  }
+  return []
+}
+
+const plain = (file, { way, was, words, line }) => ({ file, way, was, words, line })
+
+/** Of the places that show the same icon, those whose words stand with it on the page. */
+function closest(places, heard) {
+  const rated = places.map((place) => place.words.filter((word) => heard.has(word) || heard.has(trimmed(word))).length)
+  const most = Math.max(...rated)
+  return places.filter((_, i) => rated[i] === most)
+}

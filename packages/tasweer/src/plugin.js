@@ -10,6 +10,7 @@ import { Delta } from './delta.js'
 import { preview } from './draft.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
+import { iconsModule } from './iconset.js'
 import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
@@ -36,6 +37,8 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/wo
 /** An SVG opened as a page of its own could run a script at the address of the site. In a picture it never does. */
 const ALONE = { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
 const STAGE = 'virtual:tasweer-stage'
+/** Followed by the package that the icons come from. */
+const ICONS = 'virtual:tasweer-icons/'
 /** The stage that stands inside the app itself. */
 const INSIDE = '-inside'
 
@@ -117,7 +120,9 @@ export default function tasweer(given = {}, chosen = false) {
 
     async resolveId(source, importer) {
       if (spare || !project) return
-      if (source === STAGE || source === STAGE + INSIDE || source === PAGE) return `\0${source}`
+      if (source === STAGE || source === STAGE + INSIDE || source === PAGE || source.startsWith(ICONS)) return `\0${source}`
+      // A set may belong to a package of a shared repository that the app itself knows nothing of.
+      if (importer === `\0${ICONS}${source}`) return this.resolve(source, path.join(config.root, project.iconsIn(source) ?? 'index.html'), { skipSelf: true })
       const [plain, question] = source.split(/\?(.*)/)
       const created = createdAt(plain, importer)
       if (!importer || !asksMore(source)) return created && posix(path.join(config.root, created))
@@ -130,6 +135,7 @@ export default function tasweer(given = {}, chosen = false) {
     async load(id) {
       if (id === `\0${PAGE}` && !spare) return pageModule(config.base)
       if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
+      if (id.startsWith(`\0${ICONS}`) && !spare) return iconsModule(id.slice(ICONS.length + 1))
       if (spare || !project || id.startsWith('\0')) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
@@ -794,6 +800,7 @@ export default function tasweer(given = {}, chosen = false) {
       'picture-list': ({ src }) => ({ pictures: new Images(project).choice(src) }),
       /** Whether another picture can take the place of this one, and where the code names it. */
       image: (asked) => project.findImage(asked),
+      icon: (asked) => project.findIcon(asked),
       'picture-weigh': ({ src }) => new Images(project).weigh(src),
       /** Lighter files for pictures of the site, each wherever the code names it. */
       'picture-lighten': ({ pictures, title, page }) =>
