@@ -102,6 +102,9 @@ const originOf = (mod, name) => {
   return `${i.source.startsWith('.') ? new URL(i.source, `file:///${mod.file}`).pathname : i.source}#${i.imported}`
 }
 
+/** React lends its types to every file, also without an import: `React.MouseEvent`. */
+const isLent = (mod, name) => /^(React|JSX)$/.test(name) && mod.imports.some((i) => i.local === name && i.source === 'react')
+
 const leaves = (line) => /^(Return|Throw|Break|Continue)Statement$/.test((line.type === 'BlockStatement' ? line.body.at(-1) : line)?.type)
 /** Conditions that hold at the end of the way: of `{user && …}`, and of all that comes after `if (!user) return`. */
 function guardsOf(mod, way) {
@@ -145,7 +148,7 @@ export function reach(from, node, to, place) {
     const theirs = homeOf(there, name)
     if (!home) {
       // An import finds a name of its own in another file.
-      const hidden = top.has(name) ? theirs && from.file === to.file : theirs || topNames(to.ast).has(name)
+      const hidden = top.has(name) ? theirs && from.file === to.file : theirs || (topNames(to.ast).has(name) && !isLent(to, name))
       if (hidden) throw new EditError(`Блок использует ${name}, а в этом месте так называется другое.`)
       if (name === owner && from.file === to.file && !here.includes(from.components.get(owner)?.fn)) throw new EditError(`${name} нельзя положить внутрь него самого.`)
       take(used.filter((x) => x.name === name))

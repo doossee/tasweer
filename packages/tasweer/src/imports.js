@@ -13,6 +13,9 @@ const common = (a, b) => {
   return a.slice(0, i).split('/').length - 1
 }
 
+/** Packages come first, and the files next door last. */
+const rank = (importPath) => (importPath.startsWith('.') ? 2 : /^[@~]\//.test(importPath) ? 1 : 0)
+
 /** Another name for what comes to a file where its own is taken. A hook stays a hook. */
 function rename(name, taken) {
   const next = /^use[A-Z]/.test(name) ? `useUi${name.slice(3)}` : /^[a-z]/.test(name) ? `ui${name[0].toUpperCase()}${name.slice(1)}` : `Ui${name}`
@@ -52,7 +55,7 @@ export function addImports(s, mod, wanted, place) {
     else from.named.push({ name: imported, spec: local === imported ? local : `${imported} as ${local}` })
     missing.set(key, from)
   }
-  const lines = [...missing.values()].sort((a, b) => compare(a.importPath, b.importPath)).map((from) => addLine(s, mod, from)).filter(Boolean)
+  const lines = [...missing.values()].sort((a, b) => rank(a.importPath) - rank(b.importPath) || compare(a.importPath, b.importPath)).map((from) => addLine(s, mod, from)).filter(Boolean)
   if (lines.length) addFirst(s, mod, lines.join('\n'))
   return locals
 }
@@ -70,7 +73,6 @@ function addFirst(s, { code, ast: { program } }, lines) {
 }
 
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
-
 function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const { code, importNodes: nodes } = mod
   named.sort((a, b) => compare(a.name, b.name))

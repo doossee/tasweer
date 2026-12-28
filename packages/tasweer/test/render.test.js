@@ -1002,6 +1002,32 @@ export function Side() {
 `)
 })
 
+test('первые импорты файла встают по порядку, а типы React известны и без импорта', async () => {
+  const { p } = project({
+    'src/Home.tsx': `import { Go } from "./go"
+import { cn } from "@/lib/cn"
+import { Link } from "react-router"
+
+export function Home() {
+  return (
+    <main>
+      <Link to="/" className={cn("p-4")}><Go /></Link>
+      <button onClick={(event: React.MouseEvent) => event.preventDefault()}>Go</button>
+    </main>
+  )
+}
+`,
+    'src/Side.tsx': 'export const Side = () => <aside><p>x</p></aside>\n',
+    'src/Bar.tsx': 'import * as React from "react"\n\nexport const Bar = () => <nav><b>x</b></nav>\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await stage(p, { type: 'move', id: id('Link'), place: { after: id('p') } })
+  assert.match(p.current('src/Side.tsx'), /^import \{ Link \} from "react-router"\nimport \{ cn \} from "@\/lib\/cn"\nimport \{ Go \} from ".\/go"\n\nexport const Side/)
+  await stage(p, { type: 'move', id: id('button'), place: { after: id('b') } })
+  assert.match(p.current('src/Bar.tsx'), /^import \* as React from "react"\n\nexport const Bar = .*React\.MouseEvent/)
+})
+
 test('условие остаётся на месте, когда на другой странице о нём не знают', async () => {
   const { p } = project({
     'src/Home.tsx': 'import { Button } from "./ui"\n\nexport function Home({ admin }) {\n  return (\n    <main>\n      <h1>Hi</h1>\n      {admin && <Button>Go</Button>}\n    </main>\n  )\n}\n',
