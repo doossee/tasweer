@@ -13,7 +13,7 @@ const idle = (m) => m.tasks.length > 0 && m.tasks.every((t) => !['running', 'wai
 
 /** For Claude's stand-in: `given` are the files it has been told of, and `put` shows one of them at the end of the block it was asked about. */
 const HANDS = `
-    const given = [...text.matchAll(/^  \\.tasweer\\/(\\S+): ([^,\\n]+)(?:, в коде её адрес ([^,\\n]+))?/gm)].map(([, shown, file, address]) => ({ shown, file, address }))
+    const given = [...text.matchAll(/^  \\.tasweer\\/(\\S+) \\([^)]+\\): ([^,\\n]+)(?:, в коде её адрес ([^,\\n]+))?/gm)].map(([, shown, file, address]) => ({ shown, file, address }))
     const [, here] = text.match(/Место: ([^:]+)/)
     const put = ({ file, address }) => {
       const name = 'photo' + fs.readFileSync(here, 'utf8').split('photo').length
@@ -56,7 +56,7 @@ test('картинка из чата встаёт на сайт вместе с 
   assert.deepEqual(task.turns[0].files, [{ file: 'src/Page.tsx', added: 2, removed: 0 }, { file: 'src/assets/letniy-banner.jpg', added: 0, removed: 0 }])
   assert.deepEqual(Object.keys(task.turns[0]).sort(), ['answer', 'files', 'pictures', 'place', 'text'])
   assert.equal(model.edits.filter((e) => !e.quiet).length, 1, 'о картинке отдельно не говорится')
-  assert.match(site.told()[0].text, /\.tasweer\/\S+\.png: src\/assets\/letniy-banner\.jpg, 1600 × 900/)
+  assert.match(site.told()[0].text, /\.tasweer\/\S+\.png \(«Летний баннер\.jpg»\): src\/assets\/letniy-banner\.jpg, 1600 × 900/)
   const address = await addressOf(site, 'src/assets/letniy-banner.jpg')
   assert.deepEqual(await site.at(address), { type: 'image/jpeg', bytes: jpg(2) })
   const { files } = await site.call('task-code', { id: task.id, turn: 0 })

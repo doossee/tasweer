@@ -35,9 +35,9 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
  *   those that may go on the site itself, and `assets` the ones that the answer has put there
  * @typedef {{ file: string, created?: boolean, patch: string }} Patch
  * @typedef {{ kept: string, name: string, width?: number, height?: number }} Original
- * @typedef {{ shown: string, kept: string, file: string, address: string | null, fresh: boolean, width?: number, height?: number }} Given
- *   where a picture of the talk is going to be in the project. `shown` is what Claude looks at, `address` how a page names the file, unless
- *   it is imported, and it is not `fresh` when the project has it already
+ * @typedef {{ shown: string, name?: string, kept: string, file: string, address: string | null, fresh: boolean, width?: number, height?: number }} Given
+ *   where a picture of the talk is going to be in the project. `shown` is what Claude looks at, `name` what the person calls it, `address`
+ *   how a page names the file, unless it is imported, and it is not `fresh` when the project has it already
  */
 
 const turn = (text, { pictures = [], originals = {} } = {}) => ({ text, pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
@@ -204,7 +204,7 @@ export function prompt(task, { uiDir, resumed = false, place = () => null, other
       '- Если тексты лежат в файлах перевода, меняй и добавляй их там, на всех языках проекта.',
       '- Вид должен работать и на телефоне, и на компьютере: без отступов и размеров в пикселях.',
       asked.some((t) => t.pictures.length) && `- Сначала открой приложенные картинки инструментом Read. Обычно они показывают, что имеется в виду: снимок этого сайта или образец. Рамка вокруг выбранного элемента – от редактора. На папку ${SHOWN} в коде не ссылайся: на сайте её не будет.`,
-      given.length > 0 && `- Бывает, что человек просит поставить на сайт саму приложенную картинку: «поставь это фото», «вот логотип». Тогда бери её файл, он уже лежит в проекте, и подключай его так, как в проекте подключают другие картинки. Если картинка только образец, на её файл не ссылайся.\n${given.map(({ shown, file, address, width, height }) => `  ${SHOWN}/${shown}: ${file}${address ? `, в коде её адрес ${address}` : ''}${width && height ? `, ${width} × ${height}` : ''}`).join('\n')}`,
+      given.length > 0 && `- Бывает, что человек просит поставить на сайт саму приложенную картинку: «поставь это фото», «вот логотип». Тогда бери её файл, он уже лежит в проекте, и подключай его так, как в проекте подключают другие картинки. Если картинка только образец, на её файл не ссылайся.\n${given.map(({ shown, name, file, address, width, height }) => `  ${SHOWN}/${shown}${name ? ` («${short(name)}»)` : ''}: ${file}${address ? `, в коде её адрес ${address}` : ''}${width && height ? `, ${width} × ${height}` : ''}`).join('\n')}`,
       '- Не добавляй зависимости и не меняй настройки сборки.',
       '- Если просьбу нельзя выполнить, ничего не меняй и коротко объясни почему.',
       '- В конце напиши одним-двумя предложениями простыми словами, что изменилось. На языке комментария. О том, что сборка, тесты и браузер не запускались, не пиши: их проверят отдельно.',

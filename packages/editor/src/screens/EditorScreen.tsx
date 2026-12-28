@@ -1045,8 +1045,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const node = holderOf(latestModel.current, tree, over.dom, entered)
     setCarried(null)
     if (node) setSelected(node.id, tree.byId.get(node.id)!.indexOf(node))
+    // Beside others it is known by its name.
+    const which = pictures.list.length ? `картинку «${files[0]?.name}»` : "эту картинку"
     pictures.add(files)
-    askClaude(files.length ? "Поставь эту картинку вместо старой" : "Замени эту картинку: ")
+    askClaude(files.length ? `Поставь ${which} вместо старой` : "Замени эту картинку: ")
   }
   /** The page may show another file by now than when it was selected. */
   const swapPicture = () => {

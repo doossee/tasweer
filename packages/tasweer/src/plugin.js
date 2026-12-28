@@ -303,7 +303,7 @@ export default function tasweer(given = {}, chosen = false) {
       for (const [shown, { kept, name, width, height }] of task.turns.flatMap((t) => Object.entries(t.originals ?? {}))) {
         if (!project.assets.has(kept)) continue
         const { file, fresh } = await images.place({ kept, name }, about)
-        given.push({ shown, kept, file, fresh, address: images.isShared(file) ? images.addressOf(file) : null, width, height })
+        given.push({ shown, name, kept, file, fresh, address: images.isShared(file) ? images.addressOf(file) : null, width, height })
       }
       return given
     }
