@@ -124,8 +124,12 @@ test('вместе с чем-то ещё правки ждут нажатия, �
     await site.call('send-start', { auto: true })
     model = await site.until(over)
     assert.deepEqual([model.delivery.passed, model.delivery.mixed, model.delivery.extra, model.sessions[0].sent], [true, [], 1, null])
+    // The disk is full, and that does not end the server.
+    const full = path.join(site.root, '.tasweer/sessions.json.tmp')
+    fs.mkdirSync(full)
     await site.call('send-go', {})
     await site.until((m) => m.sessions[0].sent)
+    fs.rmdirSync(full)
     const there = site.git('show', 'refs/remotes/origin/fix/title:src/Page.tsx')
     assert.deepEqual([/Приходы/.test(there), /не для коллег/.test(there)], [true, false])
     site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')

@@ -46,14 +46,15 @@ function team(files = {}) {
   const repo = git(root)
   /** What Tasweer knows of an edit: the file with it, without it, and in the last commit. */
   const edit = async (file, mineText, base) => ({ file, mine: mineText, base: base === undefined ? fs.readFileSync(path.join(root, file), 'utf8') : base, head: await repo.at('HEAD', file) })
-  const start = async (files, { session = { id: 's1', name: 'Правки 1 января' }, ...host } = {}) => {
-    const delivery = new Delivery({ repo, session, off: [], requests: [], files, changed() {}, heard() {}, ready() {}, ...host })
+  const prepare = (files, { session = { id: 's1', name: 'Правки 1 января' }, ...host } = {}) => new Delivery({ repo, session, off: [], requests: [], files, changed() {}, heard() {}, ready() {}, ...host })
+  const start = async (files, host) => {
+    const delivery = prepare(files, host)
     await delivery.start()
     return delivery
   }
   const of = (branch, file) => execFileSync('git', ['show', `${branch}:${file}`], { cwd: server }).toString()
   const state = () => [mine.git('rev-parse', 'HEAD'), mine.git('status', '--porcelain'), mine.git('branch', '--list'), mine.git('stash', 'list')]
-  return { dir, server, colleague, mine, push, repo, edit, start, of, state, options: () => fs.readFileSync(path.join(dir, 'options'), 'utf8').trim().split('\n') }
+  return { dir, server, colleague, mine, push, repo, edit, prepare, start, of, state, options: () => fs.readFileSync(path.join(dir, 'options'), 'utf8').trim().split('\n') }
 }
 const step = (delivery, id) => delivery.steps.find((s) => s.id.startsWith(id))
 
@@ -360,6 +361,22 @@ test('что сервер принял, то отправлено, а пока �
   assert.equal((await going)?.branch, 'tasweer/podval')
   assert.deepEqual(branches(), ['develop', 'tasweer/podval', 'tasweer/shapka'])
   second.stop()
+})
+
+test('ничто не ждёт без конца и ничего не остаётся после остановки', { timeout: 20_000 }, async () => {
+  const { dir, mine, edit, prepare, start } = team()
+  const files = [await edit('src/b.tsx', text({ 3: 'правка\n' }))]
+  // The first one leaves something running behind it, the second one a lock, as a git that was killed.
+  const failed = await start(files, { checks: ['sleep 600 & echo готово', 'touch "$(git rev-parse --git-path index.lock)"; exit 1'] })
+  assert.deepEqual(failed.steps.filter((s) => s.command).map((s) => s.status), ['ok', 'failed'])
+  assert.deepEqual([failed.status, failed.problem.split('\n')[0]], ['failed', 'Git остановился с ошибкой. Попробуйте ещё раз.'])
+  failed.turn(failed.steps.at(-1).id, true)
+  assert.equal(failed.status, 'failed')
+  // A command that is told to end may write something more before it does.
+  const check = `trap 'sleep 0.3; mkdir -p "$PWD/dist"; touch "${dir}/ended"; exit' TERM; echo go; while :; do sleep 0.05; done`
+  const stopped = prepare(files, { checks: [check], heard: (id, line) => line === 'go' && stopped.stop() })
+  await stopped.start()
+  assert.deepEqual([fs.existsSync(path.join(dir, 'ended')), fs.existsSync(path.dirname(stopped.dir)), mine.git('worktree', 'list').split('\n').length], [true, false, 1])
 })
 
 test('в ветке задачи правки ложатся в неё же, вместе с её коммитами', async () => {

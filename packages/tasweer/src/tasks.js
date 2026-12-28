@@ -106,10 +106,21 @@ async function rulesAbove(root) {
   return { prefix, rules }
 }
 
+/** Copies hold the code of the project, so they do not outlive Tasweer. */
+const copies = new Set()
+const drop = (dir) => {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+    copies.delete(dir)
+  } catch {}
+}
+process.on('exit', () => copies.forEach(drop))
+
 /** The copy of a talk always stands in the same place: by it Claude Code finds what was said before. */
 async function copyProject(id, root, drafted) {
   const dir = path.join(fs.realpathSync(os.tmpdir()), `tasweer-task-${id}`)
-  fs.rmSync(dir, { recursive: true, force: true })
+  drop(dir)
+  copies.add(dir)
   fs.mkdirSync(dir, { mode: 0o700 })
   const put = (file, content) => {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
@@ -292,7 +303,7 @@ export class Tasks {
       Object.assign(asked.at(-1), { answer: answer || 'Готово.', patches })
       task.status = patches.length ? 'review' : 'answered'
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
+      drop(dir)
     }
   }
 

@@ -33,6 +33,8 @@ const put = (file, text) => {
 }
 const names = (list) => list.split('\0').filter(Boolean)
 const most = (words) => [...new Set(words)].sort((a, b) => words.filter((w) => w === b).length - words.filter((w) => w === a).length)[0]
+/** What went wrong, for the person. */
+const why = (error) => (error.stderr ? `Git остановился с ошибкой. Попробуйте ещё раз.\n${error.stderr}` : error.message).trim()
 /** What a tool said, without the numbers that differ from run to run. */
 const said = (log) => new Set(log.split('\n').map((l) => l.replace(/\d+/g, '#').trim()).filter(Boolean))
 
@@ -43,14 +45,14 @@ const remove = (dir) => {
   } catch {}
 }
 const copies = new Map()
-function drop(dir) {
+function drop(dir, top) {
   try {
-    execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: copies.get(dir), stdio: 'ignore' })
+    execFileSync('git', ['worktree', 'remove', '--force', '--force', dir], { cwd: top, stdio: 'ignore' })
   } catch {}
-  copies.delete(dir)
   remove(path.dirname(dir))
+  if (!fs.existsSync(path.dirname(dir))) copies.delete(dir)
 }
-process.on('exit', () => [...copies.keys()].forEach(drop))
+process.on('exit', () => copies.forEach((top, dir) => drop(dir, top)))
 
 /** Copies that were left because Tasweer did not get to close as usual. */
 export async function sweepCopies(repo) {
@@ -215,7 +217,7 @@ export class Delivery {
 
   /** From here it goes only from the start. */
   fail(error) {
-    this.problem = (error.stderr || error.message).trim()
+    this.problem = why(error)
     this.status = 'failed'
     for (const step of this.steps) if (step.status === 'running') step.status = 'failed'
     this.control.abort()
@@ -229,8 +231,9 @@ export class Delivery {
     this.drop()
   }
 
+  /** Whatever was stopped may go on writing for a moment, so it is done once more when all of that has ended. */
   drop() {
-    if (copies.has(this.dir)) drop(this.dir)
+    if (this.dir) drop(this.dir, this.top)
   }
 
   /** The last commit of a branch as the server has it right now, or null when there is no such branch. */
@@ -512,20 +515,24 @@ export class Delivery {
     this.working = true
     this.status = 'preparing'
     this.host.changed()
+    let parts = []
     try {
       const next = (test) => this.steps.find((s) => s.status === 'waiting' && test(s))
       while (next(() => true)) {
         const commands = async () => {
           for (let step; (step = next((s) => s.command)); ) await this.check(step)
         }
-        await Promise.all([commands(), next((s) => s.id === 'describe') && this.describe(), next((s) => s.id === 'review') && this.review()])
+        parts = [commands(), next((s) => s.id === 'describe') && this.describe(), next((s) => s.id === 'review') && this.review()]
+        await Promise.all(parts)
         await this.compare()
       }
       this.status = 'ready'
       this.host.changed()
       this.host.ready()
     } catch (error) {
-      if (!this.stopped) throw error
+      if (!this.stopped) this.fail(error)
+      await Promise.allSettled(parts)
+      this.drop()
     } finally {
       this.working = false
     }
@@ -660,7 +667,7 @@ export class Delivery {
   /** The person switches a check on or off, or wants it once more. */
   turn(id, on) {
     const step = this.step(id)
-    if (!step || id === 'copy' || id === 'hooks' || this.status === 'sending') return
+    if (!step || id === 'copy' || id === 'hooks' || !['preparing', 'ready'].includes(this.status)) return
     step.control?.abort()
     if (id === 'review') this.findings = []
     Object.assign(step, { status: on ? 'waiting' : 'off', note: '', old: undefined })
@@ -744,9 +751,8 @@ export class Delivery {
         url: made ?? open?.url ?? offered ?? null, made: Boolean(made ?? open?.made), at: new Date().toISOString(),
       }
     } catch (error) {
-      if (this.stopped) return null
-      this.status = 'ready'
-      this.problem = (error.stderr || error.message).trim()
+      if (this.stopped) this.drop()
+      else Object.assign(this, { status: 'ready', problem: why(error) })
       return null
     }
   }

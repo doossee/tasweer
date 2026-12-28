@@ -190,6 +190,8 @@ export default function tasweer(given = {}, chosen = false) {
 
   function serve(server) {
     const repo = git(config.root)
+    /** Something that nobody waits for has failed. */
+    const report = (error) => config.logger.error(`[tasweer] ${error.stack}`)
     const written = new Set()
     const listeners = new Set()
     const tell = (event, data = {}) => {
@@ -253,7 +255,7 @@ export default function tasweer(given = {}, chosen = false) {
           .reverse()
           .map((t) => ({ label: t.label, text: t.turns[answered(t)].text, answer: t.turns[answered(t)].answer })),
       heard,
-      finished: (task) => (queue = queue.then(() => settle(task)).catch((error) => config.logger.error(`[tasweer] ${error.stack}`))),
+      finished: (task) => (queue = queue.then(() => settle(task)).catch(report)),
       changed() {
         sessions.save()
         tell('message')
@@ -393,11 +395,11 @@ export default function tasweer(given = {}, chosen = false) {
         changed: () => tell('message'),
         heard: (step, line) => heardStep(session.id, step, line),
         // What is not an edit goes only when the person has seen that it does.
-        ready: () => delivery.auto && delivery.passed && !delivery.mixed.length && !delivery.extra && dispatch(session, delivery),
+        ready: () => delivery.auto && delivery.passed && !delivery.mixed.length && !delivery.extra && dispatch(session, delivery).catch(report),
       })
       Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries(edits.filter((e) => !e.stale).map((e) => [e.uid, e.v ?? 0])) })
       deliveries.set(session.id, delivery)
-      delivery.start().catch((error) => config.logger.error(`[tasweer] ${error.stack}`))
+      delivery.start().catch(report)
     }
     const delivering = () => {
       const delivery = deliveries.get(sessions.current?.id)
@@ -425,7 +427,7 @@ export default function tasweer(given = {}, chosen = false) {
         if (delivery.task && delivery.task === (await repo.status()).branch) await update(`${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
         await accept()
         await stand(true)
-      }).catch((error) => config.logger.error(`[tasweer] ${error.stack}`))
+      }).catch(report)
       await queue
       tell('message')
     }
@@ -850,7 +852,7 @@ export default function tasweer(given = {}, chosen = false) {
         const delivery = delivering()
         delivery.type(words)
         if (delivery.status !== 'ready') throw new EditError('Проверки ещё идут.')
-        dispatch(sessions.current, delivery)
+        dispatch(sessions.current, delivery).catch(report)
         return state()
       },
       'send-stop'() {
@@ -1031,7 +1033,7 @@ export default function tasweer(given = {}, chosen = false) {
         const have = req.headers['x-tasweer-have']
         send(200, 'application/json', have !== undefined && answer.elements ? delta.pack(answer, Number(have)) : JSON.stringify(answer))
       } catch (error) {
-        if (!(error instanceof EditError)) config.logger.error(`[tasweer] ${error.stack}`)
+        if (!(error instanceof EditError)) report(error)
         send(error instanceof EditError ? 422 : 500, 'application/json', JSON.stringify({ error: error.message }))
       }
     })

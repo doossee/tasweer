@@ -124,20 +124,28 @@ export function run(command, { cwd, signal, env, onLine }) {
       if (line && !line.startsWith('> ')) onLine?.(line.slice(0, 200))
     }
     for (const out of [child.stdout, child.stderr]) out.setEncoding('utf8').on('data', hear)
-    const end = () => {
-      stop(child)
-      setTimeout(() => stop(child, 'SIGKILL'), 3000).unref()
-    }
-    signal.addEventListener('abort', end, { once: true })
+    let timer = null
     const done = (code) => {
+      clearTimeout(timer)
       running.delete(child)
-      signal.removeEventListener('abort', end)
+      signal.removeEventListener('abort', abort)
       resolve({ ok: code === 0, code, log: log.trim() })
     }
+    // What a command has left running holds its output open, and may even be out of reach.
+    const end = (code) => {
+      stop(child)
+      timer ??= setTimeout(() => {
+        stop(child, 'SIGKILL')
+        done(code)
+      }, 3000)
+    }
+    const abort = () => end(null)
+    signal.addEventListener('abort', abort, { once: true })
     child.on('error', (error) => {
       log += error.message
       done(null)
     })
+    child.on('exit', end)
     child.on('close', done)
   })
 }

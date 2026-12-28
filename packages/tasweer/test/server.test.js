@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -105,6 +106,18 @@ test('Claude правит копию с черновиками, а файлы п
   assert.match(patches.find((p) => p.file === 'src/Page.tsx').patch, /-.*Черновик[^]*\+.*Готово/)
   // The editor gets the sizes, and the code only when it is asked for.
   assert.deepEqual(plainTask(task).turns[0].files.find((f) => f.file === 'src/Page.tsx'), { file: 'src/Page.tsx', added: 1, removed: 1 })
+})
+
+test('копия проекта для Claude не остаётся, когда Tasweer закрывают', () => {
+  const [root, tmp] = ['site', 'tmp'].map((name) => fs.mkdtempSync(path.join(os.tmpdir(), `tasweer-${name}-`)))
+  fs.writeFileSync(path.join(root, 'page.js'), 'код')
+  const script = `
+    import { Tasks } from '${new URL('../src/tasks.js', import.meta.url)}'
+    const heard = ({ step }) => step === 'Думает' && process.exit()
+    const tasks = new Tasks({ root: '${root}', uiDir: () => 'src/ui', drafted: () => [], heard, changed() {} })
+    tasks.start(tasks.create({ text: 'Крупнее', pictures: [] }))`
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TMPDIR: tmp, TASWEER_CLAUDE: '/nowhere/claude' } })
+  assert.deepEqual(fs.readdirSync(tmp), [])
 })
 
 test('ошибка Claude видна в задаче, ответ без изменений тоже', async () => {
