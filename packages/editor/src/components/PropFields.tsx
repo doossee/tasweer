@@ -106,8 +106,11 @@ const TAGS: Record<string, Prop[]> = {
 /** Words the code hands over as they are, for props that no type tells about. */
 const HIDDEN = ["key", "type", "role", "id", "htmlFor", "path", "name", "className"]
 
+/** How a drawing is drawn is no matter of words, and neither is a colour that is none. */
+const DRAWN = /^(xmlns|viewBox|preserveAspectRatio|focusable|aria-hidden|d|points|(fill|clip)(Rule|Path)|(fill|stroke) (none|currentColor))( |$)/
+
 export function propsOf(el: ElementInfo, known: Prop[] | undefined): Prop[] {
   const list = known ?? TAGS[el.tag] ?? []
-  const others = Object.entries(el.props).filter(([name, value]) => typeof value === "string" && !HIDDEN.includes(name) && !list.some((p) => p.name === name))
+  const others = Object.entries(el.props).filter(([name, value]) => typeof value === "string" && !HIDDEN.includes(name) && !(DRAWN.test(`${name} ${value}`) && !known) && !list.some((p) => p.name === name))
   return [...list, ...others.map(([name]) => ({ ...word(name), optional: false }))]
 }
