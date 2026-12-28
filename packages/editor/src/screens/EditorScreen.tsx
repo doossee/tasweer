@@ -1120,8 +1120,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setCarried(null)
     if (node) setSelected(node.id, tree.byId.get(node.id)!.indexOf(node))
     // Beside others it is known by its name.
-    const which = pictures.list.length ? `картинку «${files[0]?.name}»` : "эту картинку"
-    pictures.add(files)
+    const others = pictures.list.filter((p) => p.file !== files[0])
+    const which = others.length ? `картинку «${files[0]?.name}»` : "эту картинку"
+    if (others.length === pictures.list.length) pictures.add(files)
     askClaude(files.length ? `Поставь ${which} вместо старой` : "Замени эту картинку: ")
   }
   /** The page may show another file by now than when it was selected. */
@@ -1177,7 +1178,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!put) return void (given && setCarried({ files }))
     const made = put.model
     if (node) follow(turn, node.id, tree.byId.get(node.id)!.indexOf(node))
-    if (given || put.heavy || told >= TOLD) return
+    // Out of the chat it has come here instead of going to Claude.
+    const own = pictures.list.filter((p) => files.includes(p.file))
+    for (const { id } of own) pictures.remove(id)
+    if (given || own.length || put.heavy || told >= TOLD) return
     setTold(told + 1)
     // It may have been meant for Claude.
     const run = async () => {
@@ -1187,6 +1191,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
     say(files.length > 1 ? "Картинки стоят на сайте" : "Картинка стоит на сайте", false, { label: "Отдать Claude", run })
   }
+  /** They have no place on the site yet, and look for one. */
+  const bringPictures = (files: File[]) => {
+    pickTool("select")
+    void photos.put(files, null)
+  }
+  const takesPictures = !staged && !model.showOriginal
   const shoot = async () => {
     const shot = await shootPage(canvas.current!, where().width)
     shot ? pictures.add([shot], true) : say("Снимок не получился", true)
@@ -1349,6 +1359,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       talking={talking}
       pictures={pictures}
       onShoot={inDesktop && !staged ? shoot : undefined}
+      onSite={takesPictures ? bringPictures : undefined}
       read={read}
       onRead={(news) => setRead((r) => (r.includes(news) ? r : [...r, news]))}
       onLift={setLift}
@@ -1652,14 +1663,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             <HeldSign
               pictures={pictures}
               viewing={!free}
-              onSite={
-                staged || model.showOriginal
-                  ? undefined
-                  : (files) => {
-                      pickTool("select")
-                      void photos.put(files, null)
-                    }
-              }
+              onSite={takesPictures ? bringPictures : undefined}
               onStay={() => pickTool("select")}
             />
             {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (

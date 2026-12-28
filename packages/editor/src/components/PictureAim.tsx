@@ -132,7 +132,7 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, o
   const drag = {
     onDragOver(e: DragEvent) {
       const landing = aim(e)
-      pictures.hold(e.nativeEvent, landing && !landing.asks ? "site" : "claude")
+      if (landing || !pictures.moved) pictures.hold(e.nativeEvent, landing && !landing.asks ? "site" : "claude")
     },
     onDragLeave: leave,
     onDrop(e: DragEvent) {
