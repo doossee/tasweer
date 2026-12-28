@@ -14,7 +14,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
 import { quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
-import { acting, conditionLabel, shownNow } from "@/lib/properties"
+import { acting, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -194,7 +194,7 @@ export function QuickBar({ model, id, dom, width, match, full, actions, onFull, 
         slot &&
         (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
           const at = acting(slot.classes, [property], width, model.theme)
-          const condition = at?.condition ?? ""
+          const condition = conditionFor(slot.classes, [property], width, model.theme)
           return (
             <ClassControl
               key={property}
@@ -202,6 +202,7 @@ export function QuickBar({ model, id, dom, width, match, full, actions, onFull, 
               note={conditionLabel(condition, model.theme) ?? ""}
               util={at?.util ?? ""}
               shown={shownNow(property, style, model.theme)}
+              kept={Boolean(at && at.condition !== condition)}
               theme={model.theme}
               colors={model.colors}
               resolveColor={actions.resolveColor}

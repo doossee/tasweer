@@ -45,7 +45,7 @@ import { bestMatch, samples, type Match } from "@/lib/match"
 import { around, chainOf, homeIn, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
-import { turnsOf } from "@/lib/properties"
+import { limitOf, turnsOf } from "@/lib/properties"
 import { learnPages, likeness, pageName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
@@ -344,8 +344,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     toggleTab("check")
   }
 
-  /** The selected elements on every screen, with all their copies. */
-  const everywhere = () => Object.values(frames).flatMap((f) => picks.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
+  /** The selected elements with all their copies, on every screen or on those that are narrower than this. */
+  const everywhere = (most = Infinity) => devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => picks.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
   const actions: Actions = {
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
@@ -360,10 +360,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (next.select) setSelected(next.select)
       else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
       const only = Array.isArray(edit) ? null : edit
-      if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key === "/radius" && value && value !== "rounded-none")) setTimeout(() => cornersSeen.current(only.target), LANDED)
+      if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key.endsWith("/radius") && value && !value.endsWith("rounded-none"))) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
     },
-    preview: (look) => preview(everywhere(), look),
+    preview: (look) => preview(everywhere(limitOf(devices.find((d) => d.id === barOn)!.width, model.theme)?.[1]), look),
     open(key, cell = {}) {
       setEntered(key)
       setCell({ ...model.components[key].cva?.defaults, ...cell })

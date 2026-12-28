@@ -21,7 +21,7 @@ test('размеры Tailwind 4 берутся из темы и из своих 
       --shadow-panel: 0 1px 2px black;
     }`
   const theme = themeOf(demo, css)
-  assert.equal(theme.any, true)
+  assert.deepEqual([theme.any, theme.max], [true, true])
   assert.deepEqual([theme.text.row, theme.text.sm, theme.text['row--line-height']], [14, 14, undefined])
   assert.deepEqual([theme.radius.lg, theme.radius.md, theme.radius.sm], [10, 8, 4])
   assert.deepEqual([theme.spacing['4'], theme.spacing['0.5'], theme.spacing.gutter, theme.spacing.px], [16, 2, 18, 1])
@@ -52,4 +52,29 @@ test('размеры Tailwind 3 берутся из его собранного 
   assert.deepEqual([theme.text, theme.radius, theme.spacing], [{ sm: 14 }, { DEFAULT: 4, '2xl': 12 }, { 4: 16, px: 1 }])
   assert.deepEqual([theme.screens, theme.shadow, theme.weight, theme.font], [{ md: 768 }, { panel: '' }, { bold: 700 }, {}])
   fs.rmSync(root, { recursive: true })
+})
+
+test('классы «до ширины» есть с Tailwind 3.2 и только у простых экранов', () => {
+  const has = (version, screens) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-theme-'))
+    const tw = path.join(root, 'node_modules/tailwindcss')
+    fs.mkdirSync(tw, { recursive: true })
+    fs.writeFileSync(path.join(root, 'package.json'), '{}')
+    fs.writeFileSync(path.join(root, 'tailwind.config.js'), '')
+    fs.writeFileSync(path.join(tw, 'package.json'), JSON.stringify({ name: 'tailwindcss', version }))
+    fs.writeFileSync(path.join(tw, 'loadConfig.js'), `module.exports = () => ({ theme: { screens: ${JSON.stringify(screens)} } })`)
+    fs.writeFileSync(path.join(tw, 'resolveConfig.js'), 'module.exports = (config) => config')
+    const { max } = themeOf(root, '')
+    fs.rmSync(root, { recursive: true })
+    return max
+  }
+  assert.equal(has('3.4.17', { sm: '640px', md: '768px' }), true)
+  assert.equal(has('3.1.8', { sm: '640px' }), false)
+  assert.equal(has('3.4.17', { sm: '640px', md: '48rem' }), false)
+  assert.equal(has('3.4.17', { sm: '640px', tall: { raw: '(min-height: 800px)' } }), false)
+})
+
+test('из двух имён одного размера первым идёт то, что проект дал сам', () => {
+  const names = Object.keys(themeOf(demo, '@theme { --radius-card: 0.75rem; }').radius)
+  assert.ok(names.indexOf('card') < names.indexOf('xl'))
 })

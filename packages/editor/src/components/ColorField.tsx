@@ -1,7 +1,8 @@
 import { ChevronDown, Palette } from "lucide-react"
 
+import { PickList } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverClose, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { cn } from "@/lib/utils"
 import { colorName } from "tasweer/classes"
@@ -20,6 +21,8 @@ type Props = {
   now?: string
   /** Said instead of its name. */
   shown?: string
+  /** It cannot be taken away here. */
+  kept?: boolean
   /** Open from the start. */
   fresh?: boolean
   colors: string[]
@@ -47,7 +50,7 @@ function paint(color: string) {
 const NOTHING = "0,0,0,0"
 
 /** Picks a colour token. There is no free colour input on purpose. */
-export function ColorField({ label, title, look = "field", value, now, shown, fresh, colors, resolveColor, onPreview, onChange }: Props) {
+export function ColorField({ label, title, look = "field", value, now, shown, kept, fresh, colors, resolveColor, onPreview, onChange }: Props) {
   const token = colorName(value)
   const known = colors.includes(token)
   // What it has from the blocks around goes by the name of its token too.
@@ -68,7 +71,7 @@ export function ColorField({ label, title, look = "field", value, now, shown, fr
           </RowButton>
         )}
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-80 w-60 overflow-y-auto" onPointerLeave={() => onPreview?.(null)}>
+      <PickList align="end" className="w-60" onPointerLeave={() => onPreview?.(null)}>
         {colors.map((c) => (
           <PopoverClose asChild key={c}>
             <RowButton aria-selected={c === token} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
@@ -77,12 +80,12 @@ export function ColorField({ label, title, look = "field", value, now, shown, fr
             </RowButton>
           </PopoverClose>
         ))}
-        {value && (
+        {value && !kept && (
           <PopoverClose asChild>
             <RowButton onClick={() => onChange(null)}>Убрать цвет</RowButton>
           </PopoverClose>
         )}
-      </PopoverContent>
+      </PickList>
     </Popover>
   )
 }

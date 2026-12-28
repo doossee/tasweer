@@ -39,7 +39,8 @@ function fromCss(root, css) {
     }
   })()
   const own = variables(css)
-  const all = new Map([...stock, ...own])
+  // Of two names of one size the project's own goes first.
+  const all = new Map([...own, ...stock, ...own])
   const family = (prefix) => {
     const steps = {}
     // "--text-*: initial" puts away what Tailwind has of its own, and "--text-xs: initial" only that one.
@@ -52,23 +53,27 @@ function fromCss(root, css) {
   }
   const unit = sized(all.get('--spacing') ?? '0.25rem', all)
   const spacing = { ...Object.fromEntries(SPACE.map((n) => [n, n * unit])), px: 1, ...family('spacing') }
-  return { any: true, spacing, ...Object.fromEntries(Object.entries(FAMILIES).map(([kind, prefix]) => [kind, family(prefix)])) }
+  return { any: true, max: true, spacing, ...Object.fromEntries(Object.entries(FAMILIES).map(([kind, prefix]) => [kind, family(prefix)])) }
 }
 
 function fromConfig({ require, config }, css) {
   const { theme } = require('tailwindcss/resolveConfig')(config)
   const values = variables(css)
+  const own = (name) => sizes({ ...config.theme?.extend?.[name], ...theme[name] }, values)
+  const widths = Object.values(theme.screens ?? {})
   const screens = Object.fromEntries(Object.entries(theme.screens ?? {}).filter(([, value]) => typeof value === 'string'))
   const { DEFAULT: _, ...shadow } = theme.boxShadow ?? {}
   return {
     any: false,
-    spacing: sizes(theme.spacing, values),
-    text: sizes(theme.fontSize, values),
-    radius: sizes(theme.borderRadius, values),
+    // "max-sm:" came with 3.2, and only for screens that are plain widths in one unit.
+    max: require('tailwindcss/package.json').version.split('.')[1] > 1 && widths.every((w) => typeof w === 'string') && new Set(widths.map((w) => w.replace(/[\d.]/g, ''))).size === 1,
+    spacing: own('spacing'),
+    text: own('fontSize'),
+    radius: own('borderRadius'),
     leading: sizes(theme.lineHeight, values),
     tracking: sizes(theme.letterSpacing, values),
     weight: sizes(theme.fontWeight, values),
-    maxW: sizes(theme.maxWidth, values),
+    maxW: own('maxWidth'),
     screens: sizes(screens, values),
     shadow: Object.fromEntries(Object.keys(shadow).map((name) => [name, ''])),
     font: Object.fromEntries(Object.keys(theme.fontFamily ?? {}).map((name) => [name, ''])),
@@ -77,7 +82,7 @@ function fromConfig({ require, config }, css) {
 
 /**
  * @param {string} css the stylesheet that brings Tailwind in
- * @returns {{ any: boolean } & Record<string, Record<string, number | string>>} steps by kind, a number is pixels or a plain number; `any`: every number is a step of spacing
+ * @returns {{ any: boolean, max: boolean } & Record<string, Record<string, number | string>>} steps by kind, a number is pixels or a plain number; `any`: every number is a step of spacing; `max`: there are classes for screens up to a width
  */
 export function themeOf(root, css) {
   let theme

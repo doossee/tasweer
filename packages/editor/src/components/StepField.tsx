@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent } from "react"
 import { ChevronDown, type LucideIcon } from "lucide-react"
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
-import type { Step } from "@/lib/properties"
+import { isSame, stepsWith, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 /** A row of quick presses is one edit. */
@@ -22,7 +22,11 @@ type Props = {
   shown?: string
   /** Something may be typed. Otherwise there is only the list. */
   find?(typed: string): Step | null
+  /** It cannot be left without a value here. */
+  kept?: boolean
   icon?: LucideIcon
+  /** Takes the keyboard as soon as it appears. */
+  focus?: boolean
   /** The list is open from the start. */
   fresh?: boolean
   className?: string
@@ -36,8 +40,8 @@ function next(steps: Step[], from: number, way: number) {
   return way > 0 ? sized.find((s) => s.px! > from + 0.01) : sized.findLast((s) => s.px! < from - 0.01)
 }
 
-/** One step of the design system: typed, picked from the list, or pulled by the icon. Arrows go through the steps. */
-export function StepField({ label, title, step, steps, shown = "", find, icon: Icon, fresh = false, className, onPreview, onChange }: Props) {
+/** One size or word: typed, picked from the steps of the design system, or pulled by the icon. Arrows go through the steps. */
+export function StepField({ label, title, step, steps, shown = "", find, kept, icon: Icon, focus, fresh = false, className, onPreview, onChange }: Props) {
   const [open, setOpen] = useState(fresh)
   const [typed, setTyped] = useState<string | null>(null)
   /** What is chosen already, while the code does not have it yet. */
@@ -53,9 +57,10 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
     clearTimeout(timer.current)
     waiting.current = null
     setTyped(null)
-    setAhead(chosen)
-    if (chosen?.util !== step?.util) onChange(chosen?.util ?? null)
-    else onPreview?.(null)
+    const same = isSame(chosen, step)
+    setAhead(same ? null : chosen)
+    if (same) onPreview?.(null)
+    else onChange(chosen?.util ?? null)
   }
   // Left in the middle of it, the field still keeps what was chosen.
   const last = useRef(commit)
@@ -85,7 +90,7 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
   }
   const save = () => {
     if (typed === null) return
-    if (!typed.trim()) return commit(null)
+    if (!typed.trim()) return kept ? setTyped(null) : commit(null)
     const found = find!(typed)
     if (found) commit(found)
     else setTyped(null)
@@ -122,6 +127,7 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
         {find ? (
           <input
             ref={input}
+            autoFocus={focus}
             aria-label={label}
             data-given={typed === null || undefined}
             autoComplete="off"
@@ -148,8 +154,9 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
         </PopoverTrigger>
       </div>
       <StepList
-        steps={now && !steps.some((s) => s.util === now.util) ? [now, ...steps] : steps}
+        steps={stepsWith(steps, now)}
         now={now}
+        kept={kept}
         onPreview={onPreview}
         onPick={(chosen) => {
           setOpen(false)
@@ -160,16 +167,13 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
   )
 }
 
-/** The steps in a list. Each one shows itself on the page while the pointer is on it. */
-export function StepList({ steps, now, align = "end", onPreview, onPick }: { steps: Step[]; now: Step | null; align?: "start" | "end"; onPreview?(step: Step | null): void; onPick(step: Step | null): void }) {
-  const show = (step: Step | null) => ({ onPointerEnter: () => onPreview?.(step), onFocus: () => onPreview?.(step) })
+/** A list where each line may show itself on the page while the pointer or the keyboard is on it. */
+export function PickList({ className, ...props }: ComponentProps<typeof PopoverContent>) {
   return (
     <PopoverContent
-      align={align}
-      className="max-h-80 w-52 overflow-y-auto"
-      onPointerLeave={() => onPreview?.(null)}
+      className={cn("max-h-80 overflow-y-auto", className)}
       onOpenAutoFocus={(e) => {
-        // The list opens at what is chosen now.
+        // The list opens at what is chosen now, and nothing changes on the page yet.
         e.preventDefault()
         const list = e.currentTarget as HTMLElement
         const at = list.querySelector<HTMLElement>("[aria-selected=true]") ?? list.querySelector("button")
@@ -184,18 +188,26 @@ export function StepList({ steps, now, align = "end", onPreview, onPick }: { ste
         const from = at < 0 ? rows.findIndex((r) => r.getAttribute("aria-selected") === "true") : at
         rows[Math.max(0, Math.min(rows.length - 1, from + (e.key === "ArrowDown" ? 1 : -1)))]?.focus()
       }}
-    >
+      {...props}
+    />
+  )
+}
+
+/** The steps in a list. */
+export function StepList({ steps, now, kept, align = "end", onPreview, onPick }: { steps: Step[]; now: Step | null; kept?: boolean; align?: "start" | "end"; onPreview?(step: Step | null): void; onPick(step: Step | null): void }) {
+  return (
+    <PickList align={align} className="w-52" onPointerLeave={() => onPreview?.(null)}>
       {steps.map((s) => (
-        <RowButton key={s.util} data-step={s.util} aria-selected={s.util === now?.util} title={s.util} {...show(s)} onClick={() => onPick(s)}>
+        <RowButton key={s.util} data-step={s.util} aria-selected={isSame(s, now)} title={s.util} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
           <span className="flex-1 truncate">{s.name}</span>
           {s.code && s.code !== s.name && <span className="text-xs text-muted-foreground">{s.code}</span>}
         </RowButton>
       ))}
-      {now && (
+      {now && !kept && (
         <RowButton className="mt-1 border-t text-muted-foreground" onClick={() => onPick(null)}>
           Убрать
         </RowButton>
       )}
-    </PopoverContent>
+    </PickList>
   )
 }

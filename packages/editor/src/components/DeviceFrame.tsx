@@ -537,11 +537,13 @@ export function DeviceFrame(props: Props) {
     const { left, top, right, bottom } = onCanvas(r)
     return { left, top, width: right - left, height: bottom - top }
   }
+  /** A square frame would hide how round the block is. */
+  const round = ({ doms }: TreeNode) => (doms.length === 1 ? doc()!.defaultView!.getComputedStyle(doms[0]).borderRadius.replace(/[\d.]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   const outline = (id: string, kind: OutlineKind, label?: string) =>
     tree?.byId.get(id)?.map((n, i) => {
         const r = rectOf([n])
-        return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={place(r)} label={i === 0 ? label : undefined} inside={onCanvas(r).top < 20} />
+        return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={i === 0 ? label : undefined} inside={onCanvas(r).top < 20} />
       })
 
   useLayoutEffect(() => {
