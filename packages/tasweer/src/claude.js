@@ -17,10 +17,18 @@ const progress = ({ name, input }) => {
   return name === 'Edit' || name === 'Write' ? `Меняет ${path.basename(file)}` : name === 'Read' ? `Читает ${path.basename(file)}` : 'Ищет в коде'
 }
 
+/** "resets 5:30pm (Asia/Tashkent)", "resets Oct 9 at 5pm": the time is the one of this computer. */
+function backAt(reason) {
+  const [, month, day, hour, minutes = '00', half] = /resets? (?:at )?(?:([a-z]{3})[a-z]* (\d+),? (?:\d{4},? )?(?:at )?)?(\d{1,2})(?::(\d\d))? ?([ap])m\b/i.exec(reason) ?? []
+  if (!hour) return 'Попробуйте позже.'
+  const date = month ? `${new Date(`${month} ${day}, 2000`).toLocaleDateString('ru', { day: 'numeric', month: 'long' })} ` : ''
+  return `Снова заработает ${date}в ${(hour % 12) + (/p/i.test(half) ? 12 : 0)}:${minutes}.`
+}
+
 /** In words for the person, who does not see the terminal. */
-function explain(reason) {
+export function explain(reason) {
   if (/not logged in|n't signed in|authentication error|\/login\b|invalid api key|authentication_error|OAuth token/i.test(reason)) return SIGN_IN
-  if (/hit your .*limit|usage limit|rate.?limit/i.test(reason)) return `Лимит Claude на сейчас исчерпан. ${reason}`
+  if (/hit your .*limit|(usage|session|weekly|hour) limit|rate.?limit/i.test(reason)) return `Лимит Claude исчерпан. ${backAt(reason)}`
   return reason
 }
 

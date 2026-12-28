@@ -509,7 +509,7 @@ export class Project {
         needs.push({ component: name, imported: i.imported, importPath: source })
       } else if (name !== 'React' && target !== live.file) {
         const exported = [...live.exports].find(([, local]) => local === name)
-        if (!exported) throw new EditError(`Блок использует ${name}, а это имя не экспортируется из ${live.file}.`)
+        if (!exported) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
         needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file) })
       }
     }
@@ -860,7 +860,7 @@ export class Project {
         const mod = this.read(edit.file)
         this.sources[mod.rev] = mod.code
         play(fold(mod, this.editsFor(mod)).draft, edit)
-      } else if (foldText(edit.file, this.disk(edit.file), next.filter((e) => e.file === edit.file)).failed.has(edit)) throw new EditError(`${edit.file} с тех пор изменился. Запустите задачу ещё раз.`)
+      } else if (foldText(edit.file, this.disk(edit.file), next.filter((e) => e.file === edit.file)).failed.has(edit)) throw new EditError('Код с тех пор изменился. Поручите это ещё раз.')
     }
     this.edits = next
     return { files: edits.map((e) => e.file), select: null }
@@ -931,12 +931,12 @@ export class Project {
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
       const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []
-      if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`${name} не принимает классы снаружи. Откройте его или оберните в ряд.`)
+      if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`Вид ${name} меняется только внутри него. Откройте его или оберните в ряд.`)
     }
     const holder = edit.place?.into && live.elements.get(edit.place.into)
     if (holder) {
       const [file, name] = (await this.componentKey(holder.tag, live, mods))?.split('#') ?? []
-      if (mods.get(file)?.components.get(name)?.takesChildren === false) throw new EditError(`Внутрь ${name} ничего не положить: этот компонент не показывает вложенное.`)
+      if (mods.get(file)?.components.get(name)?.takesChildren === false) throw new EditError(`Внутрь ${name} ничего не положить: он показывает только своё.`)
     }
     if (edit.type === 'variant') {
       const cva = [...live.cvas.values()].find((c) => c.id === edit.cva)
@@ -955,7 +955,7 @@ export class Project {
       if (!element || !component) throw new EditError('Элемент или компонент не найден.')
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
       edit.wrap = name === 'Button' && !['button', 'div', 'span'].includes(element.tag)
-      if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не умеет оборачивать ссылку (нет asChild), поэтому замена невозможна.`)
+      if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не бывает ссылкой, поэтому заменить её на него нельзя.`)
     }
     if (edit.type === 'insert') {
       // A block carried over from another file comes ready.
@@ -1020,7 +1020,7 @@ export class Project {
     if (!step) return { drafts: [], files: [] }
     for (const [file, { before, after }] of Object.entries(step.files ?? {})) {
       if (now(file) !== (back ? after : before)) {
-        throw new EditError(`Файл ${file} изменился после «Применить», поэтому вернуть его нельзя.`)
+        throw new EditError('После «Применить» этот код изменили ещё раз, поэтому вернуть его нельзя.')
       }
     }
     for (const [file, { before, after }] of Object.entries(step.files ?? {})) this.put(file, back ? before : after)

@@ -12,6 +12,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model } from "@/lib/api"
+import { valueName } from "@/lib/names"
 import { pageName } from "@/lib/search"
 import { cn } from "@/lib/utils"
 import { labelOf, leftIn, linesOf, madeIn, nameOf, plural, seenAt } from "@/lib/words"
@@ -52,7 +53,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
   const lines = edits.flatMap((e) => linesOf(model, e).map((line) => ({ ...line, uid: e.uid })))
   const { id, key, look } = seenAt(model, edit)
   const away = edit.page && edit.page !== page ? (pageName(edit.page) ?? edit.page) : ""
-  const about = [key ? [model.components[key].name, ...Object.values(look ?? {})].join(", ") : id && blockOf(model, edit, id), away, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")
+  const about = [key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, edit, id), away, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")
   const drop = (label: string, icon: ReactNode, uid: string | string[], changes?: Changes) => (
     <Button variant="ghost" size="icon-sm" className="pointer-events-auto text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100" aria-label={label} title={label} onClick={() => onDrop(uid, changes)}>
       {icon}
@@ -126,7 +127,7 @@ export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApp
               <EditRow key={e[0].uid} model={model} edits={e} page={page} onShow={onShow} onDrop={onDrop} />
             ))}
             {leftIn(model.edits).length > 0 && <TranslateButton model={model} send={send} className="my-1.5 ml-2" />}
-            {model.written.length > 0 && <PanelNote className="p-2">Записано в файлы, но не в коммите: {model.written.join(", ")}</PanelNote>}
+            {model.written.length > 0 && <PanelNote className="p-2" title={model.written.join("\n")}>Записано в файлы, но не в коммите: {plural(model.written.length, "файл", "файла", "файлов")}</PanelNote>}
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             {diff?.files.map((f) => <DiffFile key={f.file} {...f} />)}

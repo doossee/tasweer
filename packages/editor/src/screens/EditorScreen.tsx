@@ -432,7 +432,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const from = model.elements[piece.ids[0]]
     const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) setSelected(next.select)
-    if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
+    if (next?.left) say("Блок вставлен без условия, при котором он показывался: здесь его не проверить, поэтому блок виден всегда")
   }
   const select = (id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }) => {
     if (id && carried) {

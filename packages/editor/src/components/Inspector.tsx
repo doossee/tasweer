@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
@@ -19,10 +19,11 @@ import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
 import { isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
+import { inCode, propName, valueName } from "@/lib/names"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours } from "@/lib/tree"
-import { isComponent, nameOf, places, plural } from "@/lib/words"
+import { isComponent, nameOf, places, plural, wordsOf } from "@/lib/words"
 
 export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
@@ -34,12 +35,10 @@ export type Actions = {
   swap(id: string, match: Match | null): void
 }
 
-function SourceLink({ file, line }: { file: string; line: number }) {
+function SourceLink({ file, line, children = "Открыть код" }: { file: string; line: number; children?: ReactNode }) {
   return (
-    <RowButton size="text" title="Открыть в редакторе кода" className="gap-1.5 text-muted-foreground" onClick={() => openInEditor(file, line)}>
-      <span className="truncate font-mono text-xs">
-        {file.replace(/^src\//, "")}:{line}
-      </span>
+    <RowButton size="text" title={`Открыть код: ${file}:${line}`} className="gap-1.5 text-xs text-muted-foreground" onClick={() => openInEditor(file, line)}>
+      <span className="truncate">{children}</span>
       <ExternalLink className="size-3" />
     </RowButton>
   )
@@ -75,7 +74,7 @@ function NewVariant({ component, from, el, actions }: { component: ComponentInfo
   return (
     <PanelSection>
       <PanelTitle>Новый вариант</PanelTitle>
-      <PanelNote>Копия «{source}», которую можно изменить внутри компонента.</PanelNote>
+      <PanelNote>Копия варианта «{valueName(source)}», которую можно изменить внутри компонента.</PanelNote>
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -143,7 +142,7 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
             <>
               <p>
                 На {Math.round(match.score * 100)}% похож на {target.name}
-                {Object.keys(match.props).length > 0 && ` (${Object.values(match.props).join(", ")})`}
+                {Object.keys(match.props).length > 0 && ` (${Object.values(match.props).map(valueName).join(", ")})`}
               </p>
               {match.differs.length > 0 && <PanelNote>После замены изменится: {match.differs.join(", ")}.</PanelNote>}
             </>
@@ -163,17 +162,17 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
       {instance && (
         <PanelSection>
           {groups.map(([group, values]) => (
-            <Field key={group} label={group}>
+            <Field key={group} label={propName(group)} title={inCode(propName(group), group)}>
               <Select
                 disabled={el.dynamic.includes(group)}
                 value={el.dynamic.includes(group) ? "" : look[group]}
                 onValueChange={(v) => stage({ type: "prop", id, name: group, value: v === instance.cva!.defaults[group] && !required(group) ? null : v })}
               >
-                <SelectTrigger aria-label={group}>Задаётся в коде</SelectTrigger>
+                <SelectTrigger aria-label={propName(group)}>Задаётся в коде</SelectTrigger>
                 <SelectContent>
                   {Object.keys(values).map((v) => (
-                    <SelectItem key={v} value={v}>
-                      {v}
+                    <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                      {valueName(v)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -223,7 +222,7 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
       )}
       {!custom && !slot && (
         <PanelSection>
-          <PanelNote>{isDeaf(model, el) ? `${nameOf(model, el)} не принимает размещение снаружи. Измените его внутри компонента или оберните в ряд.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
+          <PanelNote>{isDeaf(model, el) ? `${nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
         </PanelSection>
       )}
 
@@ -283,8 +282,8 @@ export function ComponentInspector({ model, component, look, actions }: { model:
         return (
           slot && (
             <PanelSection key={group} data-section={group}>
-              <PanelTitle>
-                {group}: {value}
+              <PanelTitle title={`${group}: ${value}`}>
+                {propName(group)}: {valueName(value).toLowerCase()}
               </PanelTitle>
               <PanelNote>Стоит в {places(using(group, value))}</PanelNote>
               {fields(slot)}
@@ -308,7 +307,9 @@ export function ComponentInspector({ model, component, look, actions }: { model:
         <PanelSection>
           <PanelTitle>Где используется</PanelTitle>
           {usages.map((u) => (
-            <SourceLink key={u.id} file={u.file} line={u.line} />
+            <SourceLink key={u.id} file={u.file} line={u.line}>
+              {[model.components[u.owner ?? ""]?.name, wordsOf(model, u.id)].filter(Boolean).join(": ")}
+            </SourceLink>
           ))}
         </PanelSection>
       )}

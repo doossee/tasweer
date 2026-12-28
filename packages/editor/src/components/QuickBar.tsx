@@ -14,6 +14,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
 import { quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
+import { inCode, propName, valueName } from "@/lib/names"
 import { acting, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
@@ -168,13 +169,13 @@ export function QuickBar({ model, id, dom, width, match, full, actions, onFull, 
               value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
               onValueChange={(v) => actions.stage({ type: "prop", id, name: group, value: v === fallback && !instance.cva!.required?.includes(group) ? null : v })}
             >
-              <SelectTrigger look="bare" aria-label={group} title={group}>
-                {group}
+              <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
+                {propName(group)}
               </SelectTrigger>
               <SelectContent>
                 {Object.keys(values).map((v) => (
-                  <SelectItem key={v} value={v}>
-                    {v}
+                  <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                    {valueName(v)}
                   </SelectItem>
                 ))}
               </SelectContent>

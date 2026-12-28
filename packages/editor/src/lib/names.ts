@@ -1,0 +1,46 @@
+// What the code names in English, in the words of the person: settings of components, their usual values and the colours of a design system.
+
+const PROPS: Record<string, string> = {
+  variant: "Вариант", size: "Размер", tone: "Тон", color: "Цвет", align: "Выравнивание", side: "Сторона", orientation: "Направление", type: "Тип",
+  title: "Заголовок", subtitle: "Подзаголовок", label: "Подпись", description: "Описание", text: "Текст", value: "Значение", hint: "Подсказка", placeholder: "Подсказка в поле", message: "Сообщение", error: "Ошибка",
+  icon: "Иконка", src: "Адрес картинки", alt: "Описание картинки", href: "Адрес ссылки", to: "Куда ведёт", "aria-label": "Имя для чтения вслух",
+  open: "Открыто", active: "Активно", selected: "Выбрано", checked: "Отмечено", loading: "Загрузка", disabled: "Недоступно", required: "Обязательно", readOnly: "Только чтение", empty: "Пусто",
+  count: "Количество", total: "Всего", percent: "Процент", progress: "Прогресс", danger: "Опасное действие",
+}
+
+const TONES: Record<string, string> = {
+  primary: "Главный", secondary: "Второстепенный", accent: "Акцент", muted: "Приглушённый", neutral: "Нейтральный", success: "Успех", warning: "Внимание", danger: "Опасность", destructive: "Опасное действие", error: "Ошибка", info: "Сведения",
+}
+
+const VALUES: Record<string, string> = {
+  ...TONES,
+  default: "Обычный", outline: "Контурный", ghost: "Прозрачный", link: "Как ссылка", solid: "Сплошной", soft: "Мягкий",
+  xs: "Очень маленький", sm: "Маленький", md: "Средний", lg: "Большой", xl: "Очень большой", icon: "Под иконку",
+  left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу", start: "В начале", center: "По центру", end: "В конце", horizontal: "В ряд", vertical: "В колонку", none: "Нет", auto: "Авто",
+}
+
+const COLORS: Record<string, string> = {
+  ...TONES,
+  background: "Фон страницы", foreground: "Основной текст", "muted-foreground": "Приглушённый текст", card: "Карточка", popover: "Всплывающее окно", border: "Линии и рамки", input: "Поле ввода", ring: "Обводка в фокусе",
+  divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+}
+/** What stands after the name of a colour: `primary-foreground`, `success-bg`. */
+const SHADES: Record<string, string> = { foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент" }
+
+const known = (list: Record<string, string>, name: string) => (Object.hasOwn(list, name) ? list[name] : null)
+
+/** `isLoading` is the same as `loading`. */
+export const propName = (name: string) => known(PROPS, name.replace(/^is([A-Z])/, (_, first) => first.toLowerCase())) ?? name
+export const valueName = (value: string | number) => known(VALUES, String(value)) ?? String(value)
+
+/** "primary/90", or a colour that is written out: "[#ff5500]". */
+export function colorWords(value: string) {
+  const [token, opacity] = value.split("/")
+  const [first, ...rest] = token.split("-")
+  const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
+  const name = known(COLORS, token) ?? (known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
+  return opacity ? `${name} ${opacity}%` : name
+}
+
+/** For the tooltip of such words: what the code calls it, and what the developers have written about it. */
+export const inCode = (said: string, code: string | number, note?: string) => [said !== String(code) && code, note].filter(Boolean).join(": ") || undefined

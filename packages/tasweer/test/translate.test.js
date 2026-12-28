@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { explain } from '../src/claude.js'
 import { open } from './site.js'
 
 const WORDS = {
@@ -83,4 +84,14 @@ test('у отдельной фразы копии свои переводы, и 
   } finally {
     await site.close()
   }
+})
+
+test('лимит Claude назван по-русски и со временем этого компьютера', () => {
+  const said = (when) => explain(`You've hit your limit · resets ${when}`)
+  assert.equal(said('5pm'), 'Лимит Claude исчерпан. Снова заработает в 17:00.')
+  assert.equal(said('12:30am (Asia/Tashkent)'), 'Лимит Claude исчерпан. Снова заработает в 0:30.')
+  assert.equal(said('Oct 9 at 9am (Asia/Tashkent)'), 'Лимит Claude исчерпан. Снова заработает 9 октября в 9:00.')
+  assert.equal(said('Jan 2, 2027, 12pm'), 'Лимит Claude исчерпан. Снова заработает 2 января в 12:00.')
+  assert.equal(explain('API Error: 429 rate_limit_error'), 'Лимит Claude исчерпан. Попробуйте позже.')
+  assert.equal(explain('Request timed out'), 'Request timed out')
 })

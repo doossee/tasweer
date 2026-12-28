@@ -1,4 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
+import { propName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { firstWords, type Tree } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
@@ -62,6 +63,12 @@ export const labelAll = (model: Model, ids: string[]) => (ids.length === 1 ? lab
 /** In how many places a change of this element shows. */
 export const usagesOf = (model: Model, id: string) => model.components[model.elements[id].owner ?? ""]?.usages.length ?? 0
 
+/** The value of a setting: a word of the design system or what was typed. */
+const toldOf = (value: string | number | boolean | null) => {
+  if (value === null) return "по умолчанию"
+  if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
+  return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
+}
 const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
@@ -111,22 +118,26 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
 
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
+  const far = (way: string, file: string) => {
+    const home = Object.values(model.components).find((c) => c.file === file && c.exported)
+    return home ? ` ${way} ${home.name}` : ""
+  }
   switch (e.type) {
     case "text":
       return `Текст: ${quote(e.value)}`
     case "prop":
-      return e.value === null ? `${name(e.id)}: ${e.name} по умолчанию` : `${name(e.id)}: ${e.name} = ${e.value}`
+      return `${propName(e.name)}: ${toldOf(e.value)}`
     case "move":
       return `Перенос: ${e.name}`
     case "remove":
-      if (e.to) return `Перенос в ${e.to.split("/").at(-1)}: ${e.name}`
+      if (e.to) return `Перенос${far("в", e.to)}: ${e.name}`
       return `Удаление: ${e.name}`
     case "duplicate":
       return `Копия: ${e.name}`
     case "wrap":
       return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
     case "insert":
-      if (e.from) return `${e.pair ? "Перенос" : "Копия"} из ${e.from.split("/").at(-1)}: ${e.name}`
+      if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")

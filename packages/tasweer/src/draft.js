@@ -77,7 +77,7 @@ export function play(draft, edit) {
     next = parseModule(draft.file, code, true)
   } catch (error) {
     if (error instanceof EditError) throw error
-    throw new EditError(`Правка ломает код: ${error.message}`)
+    throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
   }
   return marked(next, edit.uid)
 }

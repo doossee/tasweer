@@ -4,6 +4,7 @@ import { PickList } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
+import { colorWords, inCode } from "@/lib/names"
 import { cn } from "@/lib/utils"
 import { colorName } from "tasweer/classes"
 
@@ -55,7 +56,8 @@ export function ColorField({ label, title, look = "field", value, now, shown, ke
   const known = colors.includes(token)
   // What it has from the blocks around goes by the name of its token too.
   const seen = !value && now ? paint(now) : NOTHING
-  const taken = seen === NOTHING ? "нет" : (colors.find((c) => paint(resolveColor(c)) === seen) ?? "не из токенов")
+  const same = seen === NOTHING ? undefined : colors.find((c) => paint(resolveColor(c)) === seen)
+  const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : "не из дизайн-системы"
   return (
     <Popover defaultOpen={fresh} onOpenChange={(open) => open || onPreview?.(null)}>
       <PopoverTrigger asChild>
@@ -64,9 +66,9 @@ export function ColorField({ label, title, look = "field", value, now, shown, ke
             {value ? <Swatch color={known ? resolveColor(token) : "transparent"} /> : seen === NOTHING ? <Palette /> : <Swatch color={now!} />}
           </Button>
         ) : (
-          <RowButton aria-label={label} className={cn("justify-between border bg-input px-2.5 text-foreground", value && !known && "border-custom")}>
+          <RowButton aria-label={label} title={inCode(value ? colorWords(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && !known && "border-custom")}>
             <Swatch color={known ? resolveColor(token) : (!value && now) || "transparent"} />
-            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value || shown || taken}</span>
+            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? colorWords(value) : shown || taken}</span>
             <ChevronDown className="text-muted-foreground" />
           </RowButton>
         )}
@@ -74,9 +76,9 @@ export function ColorField({ label, title, look = "field", value, now, shown, ke
       <PickList align="end" className="w-60" onPointerLeave={() => onPreview?.(null)}>
         {colors.map((c) => (
           <PopoverClose asChild key={c}>
-            <RowButton aria-selected={c === token} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
+            <RowButton aria-selected={c === token} title={inCode(colorWords(c), c)} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
               <Swatch color={resolveColor(c)} />
-              <span className="truncate">{c}</span>
+              <span className="truncate">{colorWords(c)}</span>
             </RowButton>
           </PopoverClose>
         ))}

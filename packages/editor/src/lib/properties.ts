@@ -2,6 +2,7 @@ import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, Al
 import { changeClasses, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, Theme } from "@/lib/api"
+import { colorWords } from "@/lib/names"
 
 /** One thing that can be chosen for a property. */
 export type Step = {
@@ -53,6 +54,8 @@ const PADDING = 128
 const FAR = 256
 
 const WEIGHTS: Record<string, string> = { thin: "Самый тонкий", extralight: "Очень тонкий", light: "Тонкий", normal: "Обычный", medium: "Средний", semibold: "Полужирный", bold: "Жирный", extrabold: "Очень жирный", black: "Самый жирный" }
+const FONTS: Record<string, string> = { sans: "Без засечек", serif: "С засечками", mono: "Как в коде" }
+const SHADOWS: Record<string, string> = { xs: "Едва заметная", sm: "Маленькая", md: "Средняя", lg: "Большая", xl: "Очень большая", "2xl": "Огромная" }
 const SIDES = { t: ["сверху", "Top"], r: ["справа", "Right"], b: ["снизу", "Bottom"], l: ["слева", "Left"] } as const
 
 const ROOM: Record<string, LucideIcon> = { "": SquareDashed, x: UnfoldHorizontal, y: UnfoldVertical }
@@ -85,7 +88,7 @@ export const PROPERTIES: Record<string, Property> = {
   align: { label: "Выравнивание", group: "text", css: ["textAlign"], icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
   leading: { label: "Высота строки", group: "text", css: ["lineHeight"], steps: leading },
   tracking: { label: "Между буквами", group: "text", css: ["letterSpacing"], steps: (t) => Object.entries(t.tracking).map(([code, value]) => ({ util: `tracking-${code}`, name: String(value).replace(/^(-?[\d.]+)em$/, (_, n) => `${round(n * 100)}%`), code, css: String(value) })) },
-  font: { label: "Вид шрифта", group: "text", steps: (t) => Object.keys(t.font).map((code) => ({ util: `font-${code}`, name: code })) },
+  font: { label: "Вид шрифта", group: "text", steps: (t) => Object.keys(t.font).map((code) => ({ util: `font-${code}`, name: FONTS[code] ?? code, code })) },
   italic: { label: "Наклон", group: "text", css: ["fontStyle"], steps: words({ italic: "Курсив", "not-italic": "Прямой" }, { italic: "italic", "not-italic": "normal" }) },
   line: { label: "Черта", group: "text", css: ["textDecorationLine"], steps: words({ underline: "Подчёркнут", "line-through": "Зачёркнут", "no-underline": "Без черты" }, { underline: "underline", "line-through": "line-through", "no-underline": "none" }) },
   letters: { label: "Буквы", group: "text", css: ["textTransform"], steps: words({ uppercase: "ЗАГЛАВНЫЕ", lowercase: "строчные", capitalize: "С Заглавной", "normal-case": "Как написано" }, { uppercase: "uppercase", lowercase: "lowercase", capitalize: "capitalize", "normal-case": "none" }) },
@@ -137,7 +140,7 @@ export const PROPERTIES: Record<string, Property> = {
   borderColor: { label: "Цвет рамки", group: "look", color: "border", css: ["borderColor"] },
   borderStyle: { label: "Вид рамки", group: "look", css: ["borderStyle"], steps: words({ "border-solid": "Сплошная", "border-dashed": "Штрихи", "border-dotted": "Точки" }, { "border-solid": "solid", "border-dashed": "dashed", "border-dotted": "dotted" }) },
   ...edges,
-  shadow: { label: "Тень", group: "look", steps: (t) => [{ util: "shadow-none", name: "нет" }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: code }))] },
+  shadow: { label: "Тень", group: "look", steps: (t) => [{ util: "shadow-none", name: "нет" }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: SHADOWS[code] ?? code, code }))] },
   opacity: { label: "Непрозрачность", group: "look", css: ["opacity"], steps: () => ["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "5", "0"].map((n) => ({ util: `opacity-${n}`, name: `${n}%`, css: String(Number(n) / 100) })) },
   overflow: { label: "Что выходит за край", group: "look", css: ["overflow"], steps: words({ "overflow-visible": "Видно", "overflow-hidden": "Обрезать", "overflow-auto": "Прокручивать" }, { "overflow-visible": "visible", "overflow-hidden": "hidden", "overflow-auto": "auto" }) },
   fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
@@ -253,7 +256,7 @@ export function describeChange(key: string, value: string | null, theme: Theme) 
   const when = conditionLabel(condition, theme) ?? condition
   const { util } = splitClass(value ?? "")
   const def = PROPERTIES[property]
-  const name = !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? util.replace(/^[a-z]+-/, "") : def ? stepBy(property, util, theme)!.name : value
+  const name = !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? colorWords(util.replace(/^[a-z]+-/, "")).toLowerCase() : def ? stepBy(property, util, theme)!.name : value
   return `${def?.label ?? property}${when && ` ${when}`}: ${name}`
 }
 

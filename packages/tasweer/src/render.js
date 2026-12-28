@@ -64,7 +64,7 @@ export const spotOf = (goal, place) => (place.into ? goal.node : (goal.listNode 
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod.elements, id)
-  if (!element.list) throw new EditError('Это корень компонента, отдельно от него этот элемент не живёт.')
+  if (!element.list) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
@@ -108,7 +108,7 @@ function put(s, mod, place, text) {
     return inside(s, mod, node, place.first ? 'first' : 'last', text)
   }
   const goal = need(mod.elements, place.before ?? place.after)
-  if (!goal.list) throw new EditError('Рядом с корнем компонента нет места для других блоков.')
+  if (!goal.list) throw new EditError('Рядом с основой страницы или компонента ничего не поставить. Выберите место внутри неё.')
   putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
 }
 
@@ -151,7 +151,7 @@ const change = {
     }
     const element = need(mod.elements, edit.target)
     if (element.className) return rewrite(element.className, changeClasses(element.className.classes, edit.changes))
-    if (element.hasClassName) throw new EditError('Классы этого элемента собираются в коде, их нельзя править здесь.')
+    if (element.hasClassName) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
     const classes = changeClasses('', edit.changes)
     if (classes) setAttr(s, mod, element, 'className', classes)
   },
