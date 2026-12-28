@@ -1,7 +1,7 @@
 import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
 import { propName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
-import { chainOf, firstWords, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
 export function plural(n: number, one: string, few: string, many: string) {
@@ -65,8 +65,31 @@ export const labelAll = (model: Model, ids: string[]) => (ids.length === 1 ? lab
 export const timesOf = (copies: number) => (copies > 1 ? `×${copies}` : "")
 export const REPEATS = "Повторяется на странице. В коде это один блок"
 
-/** In how many places a change of this element shows. */
-export const usagesOf = (model: Model, id: string) => model.components[model.elements[id].owner ?? ""]?.usages.length ?? 0
+const counted = new WeakMap<Model["components"], Map<string, number>>()
+/** In how many places the inside of a component is seen: one that stands in another is seen as often as that one. */
+export function timesSeen(model: Model, key: string | null): number {
+  const usages = model.components[key ?? ""]?.usages
+  if (!usages?.length) return 1
+  if (!counted.has(model.components)) counted.set(model.components, new Map())
+  const known = counted.get(model.components)!
+  if (!known.has(key!)) {
+    // One that stands in itself is counted once.
+    known.set(key!, 0)
+    known.set(key!, Math.max(1, usages.reduce((sum, id) => sum + timesSeen(model, model.elements[id]?.owner ?? null), 0)))
+  }
+  return known.get(key!)!
+}
+
+/** The component that a block belongs to, where it stands on this page, and where else a change of the block is seen. */
+export type Part = { name: string; place: TreeNode; reach: string }
+export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
+  const homes = homesOf(model, node, null)
+  if (!homes.length) return null
+  const [{ home, place }] = homes
+  const times = timesSeen(model, home)
+  const reach = isFrame(model, tree, homes.at(-1)!.place) ? "на всех страницах" : times > 1 ? `в ${places(times)}` : null
+  return reach ? { name: model.components[home].name, place, reach } : null
+}
 
 /** The value of a setting: a word of the design system or what was typed. */
 const toldOf = (value: string | number | boolean | null) => {

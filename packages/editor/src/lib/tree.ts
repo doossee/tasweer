@@ -150,6 +150,77 @@ export function reachable(model: Model, node: TreeNode | null, entered: string |
   return null
 }
 
+/** The component that has to be open for this block to be worked with: the one that is, or else the one it is a part of. */
+export function homeOf(model: Model, id: string, entered: string | null): string | null {
+  let { owner } = model.elements[id]
+  if (isOpen(model, owner, entered)) return entered
+  // One that stands in a single place is open together with what is around it.
+  for (const seen = new Set<string>(); owner && !seen.has(owner); ) {
+    seen.add(owner)
+    const c: Model['components'][string] | undefined = model.components[owner]
+    if (c?.kind !== 'single' || !c.usages.length) break
+    owner = model.elements[c.usages[0]]?.owner ?? null
+  }
+  return owner
+}
+
+/** Where the component stands that this block is a part of. */
+function placeOf(model: Model, node: TreeNode, home: string): TreeNode | null {
+  const chain = chainOf(node.parent).filter((n) => model.elements[n.id])
+  // One that hands its props on to another component is the place of both.
+  return chain.find((n) => model.elements[n.id].component === home) ?? chain[chain.findLastIndex((n) => isOpen(model, model.elements[n.id].owner, home)) + 1] ?? null
+}
+
+/** The components that a block lies in as their part, nearest first: where each of them stands, and which one it is. */
+export function homesOf(model: Model, node: TreeNode | null, entered: string | null): { home: string; place: TreeNode }[] {
+  const homes: { home: string; place: TreeNode }[] = []
+  for (let at = node; at && model.elements[at.id]; at = homes.at(-1)!.place) {
+    const home = homeOf(model, at.id, entered)
+    const place: TreeNode | null = home === null || home === entered ? null : placeOf(model, at, home)
+    if (!place) break
+    homes.push({ home: home!, place })
+  }
+  return homes
+}
+
+const shareOf = (r: Rect, { left, top, right, bottom }: Rect) =>
+  (Math.max(0, Math.min(r.right, right) - Math.max(r.left, left)) * Math.max(0, Math.min(r.bottom, bottom) - Math.max(r.top, top))) / ((right - left) * (bottom - top))
+
+/** The frame of a site is no block of a page: it holds all that is there, or most of the window while it cannot be taken from its place. */
+export function isFrame(model: Model, tree: Tree, node: TreeNode): boolean {
+  const rect = rectOf([node])
+  const all = rectOf(tree.roots)
+  if (!rect || !all) return false
+  const { clientWidth, clientHeight } = node.doms[0].ownerDocument.documentElement
+  return shareOf(rect, all) > 0.95 || (shareOf(rect, { left: 0, top: 0, right: clientWidth, bottom: clientHeight }) > 0.6 && !model.elements[wholeOf(model, tree, node.id, null)].moves)
+}
+
+/**
+ * What a press on this node is about. The insides of a component are closed, but not those of one whose part is selected already, while the pointer
+ * stays in it. A frame gives way to its own parts, and what lies beside the component that is open is the page again.
+ */
+export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: string | null, selected: TreeNode | null = null): TreeNode | null {
+  const chain = chainOf(hit)
+  const nearer = (a: TreeNode | null, b: TreeNode | null) => (a && b ? (chain.indexOf(b) < chain.indexOf(a) ? b : a) : (a ?? b))
+  let node = reachable(model, hit, entered) ?? (entered ? reachable(model, hit, null) : null)
+  const around = homesOf(model, selected, entered).find(({ place }) => chain.includes(place))
+  if (around) node = nearer(node, reachable(model, hit, around.home))
+  while (node && node !== hit && isFrame(model, tree, node)) {
+    const part = model.elements[chain[chain.indexOf(node) - 1].id]
+    const inside: TreeNode | null = part ? reachable(model, hit, part.owner) : null
+    if (nearer(node, inside) === node) break
+    node = inside
+  }
+  return node
+}
+
+/** One level deeper than a component: the part of it that this node lies in. */
+export function partAt(model: Model, node: TreeNode, hit: TreeNode | null): TreeNode | null {
+  const { component } = model.elements[node.id]
+  const part = component && model.components[component].kind !== 'single' ? reachable(model, hit, component) : null
+  return part && part !== node && chainOf(part).includes(node) ? part : null
+}
+
 /** The block that holds this one on screen, whatever components are in between. */
 const holderOf = (model: Model, node: TreeNode) => {
   const { parent } = model.elements[node.id]
@@ -160,6 +231,21 @@ const holderOf = (model: Model, node: TreeNode) => {
 export function around(model: Model, node: TreeNode, entered: string | null): TreeNode[] {
   const found: TreeNode[] = []
   for (let n = reachable(model, node.parent, entered); n; n = reachable(model, n.parent, entered)) if (n.id !== node.id) found.push(n)
+  return found
+}
+
+/** The same through all the components that the node is a part of, up to the page. */
+export function aroundAll(model: Model, node: TreeNode, entered: string | null): TreeNode[] {
+  const found: TreeNode[] = []
+  const add = (nodes: TreeNode[]) => nodes.forEach((n) => [node, ...found].some((o) => o.id === n.id) || found.push(n))
+  let at = node
+  for (const { home, place } of homesOf(model, node, entered)) {
+    const within = chainOf(at).slice(0, chainOf(at).indexOf(place))
+    add(around(model, at, home).filter((n) => within.includes(n)))
+    at = reachable(model, place, homeOf(model, place.id, entered)) ?? place
+    add([at])
+  }
+  add(around(model, at, entered))
   return found
 }
 
