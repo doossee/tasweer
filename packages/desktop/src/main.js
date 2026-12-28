@@ -135,6 +135,13 @@ function tellFrame({ webContents }) {
 const words = {
   // Packages that the project itself lists, after its files came from another commit.
   install: () => calls.renew({ root: settings.active }),
+  claude: () => calls.claude(),
+  /** Claude has finished while the person was busy with something else. */
+  ready() {
+    if (window.isFocused()) return
+    app.dock?.bounce('informational')
+    app.dock?.setBadge('•')
+  },
   sidebar: () => calls.sidebar(),
   'list/enter': () => enterList(),
   'list/leave': () => enterEditor(),
@@ -172,6 +179,19 @@ function enterEditor() {
   update()
 }
 
+/** Larger pictures Claude sees no better. */
+const SHOT = 1600
+
+/** A picture of a part of the editor, which the person shows to Claude. The place is in the editor's own pixels. */
+async function shoot(webContents, id, place) {
+  const zoom = webContents.getZoomFactor()
+  const [x, y, width, height] = place.map((n) => Math.round(n * zoom))
+  const image = await webContents.capturePage({ x, y, width, height }).catch(() => null)
+  const small = image && image.getSize().width > SHOT ? image.resize({ width: SHOT }) : image
+  const data = small && !small.isEmpty() ? small.toJPEG(88).toString('base64') : null
+  await webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('tasweer-shot', { detail: ${JSON.stringify({ id, data })} }))`).catch(() => {})
+}
+
 function closeView(root, view) {
   views.delete(root)
   window.contentView.removeChildView(view)
@@ -199,9 +219,12 @@ function createView(root) {
   webContents.setUserAgent(webContents.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ \S*tasweer\S*\/\S+/i, '') + ` Tasweer/${app.getVersion()}`)
   webContents.setWindowOpenHandler(({ url }) => {
     const word = url.match(/^tasweer:\/\/(.+?)\/?$/)?.[1]
+    const shot = word?.match(/^shot\/(shot-\d+)((?:\/\d+){4})$/)
     if (!word) openOutside(url)
     // Only the editor on screen: the others are loading or waiting out of sight.
-    else if (Object.hasOwn(words, word) && root === settings.active) {
+    else if (root !== settings.active) return { action: 'deny' }
+    else if (shot) shoot(webContents, shot[1], shot[2].slice(1).split('/').map(Number))
+    else if (Object.hasOwn(words, word)) {
       words[word]()
       update()
     }
@@ -415,6 +438,7 @@ function createWindow() {
   window.on('resize', layout)
   for (const name of ['enter-full-screen', 'leave-full-screen']) window.on(name, update)
   window.on('focus', () => {
+    app.dock?.setBadge('')
     projects.refresh()
     // Asking starts Claude Code, so it stops once the answer is yes.
     if (!claude?.busy && !claude?.signedIn) checkClaude()

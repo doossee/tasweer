@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { EditError } from './render.js'
+import { adopt } from './tasks.js'
 
 const LATIN = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' }
 
@@ -20,7 +21,7 @@ export class Sessions {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'))
       this.data = { ...this.data, ...saved.data }
       // Drafts made before version 0.3 are addressed differently and cannot be replayed.
-      this.list = saved.list.map((s) => ({ past: [], future: [], ...s, edits: s.edits.filter((e) => e.uid), tasks: (s.tasks ?? []).map((t) => (['running', 'waiting'].includes(t.status) ? { ...t, status: 'failed', step: '', answer: 'Прервано: Tasweer был закрыт.' } : t)) }))
+      this.list = saved.list.map((s) => ({ past: [], future: [], ...s, edits: s.edits.filter((e) => e.uid), tasks: (s.tasks ?? []).map(adopt) }))
       this.current = this.list.find((s) => s.id === saved.current) ?? null
     } catch {}
   }

@@ -5,10 +5,12 @@ import { Button } from "@/components/ui/button"
 import { ProjectsSidebar } from "@/components/ProjectsSidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { inDesktop } from "@/lib/desktop"
+import { freeKeyboard } from "@/lib/focus"
 import { KeysContext, keysWith } from "@/lib/keys"
 import { useList } from "@/lib/list"
 import { useSlide } from "@/lib/slide"
 import { getModel, post, watch, type Model } from "@/lib/api"
+import { hear } from "@/lib/live"
 import { EditorScreen } from "@/screens/EditorScreen"
 
 export type Send = (name: string, body?: object) => Promise<Model | null>
@@ -16,7 +18,8 @@ type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be do
 export type ToastAct = { label: string; run(): void }
 export type Say = (text: string, bad?: boolean, act?: ToastAct) => void
 
-const toastVariants = cva("fixed bottom-20 flex items-center gap-3 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
+/** At the top: the chat, its answers and the choice of variants stand below. */
+const toastVariants = cva("fixed top-13 flex items-center gap-3 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
   variants: { bad: { true: "bg-removed text-destructive", false: "bg-popover text-popover-foreground" } },
 })
 
@@ -74,18 +77,26 @@ export function App() {
       (e) => setFailed(e.message)
     )
     let timer = 0
-    const stop = watch(() => {
-      clearTimeout(timer)
-      timer = window.setTimeout(load, 120)
-    }, () => setToast({ text: "Интерфейс Tasweer изменился", reload: true }), ({ method, path }) => setToast({ text: `Остановлен запрос ${method} ${path}: данные открыты только для чтения` }), ({ error, ...speech }) => {
-      setModel((m) => m && { ...m, speech })
-      if (error) say(error, true)
+    const stop = watch({
+      onChange() {
+        clearTimeout(timer)
+        timer = window.setTimeout(load, 120)
+      },
+      onInterface: () => setToast({ text: "Интерфейс Tasweer изменился", reload: true }),
+      onBlocked: ({ method, path }) => setToast({ text: `Остановлен запрос ${method} ${path}: данные открыты только для чтения` }),
+      onSpeech({ error, ...speech }) {
+        setModel((m) => m && { ...m, speech })
+        if (error) say(error, true)
+      },
+      onTalk: hear,
     })
     return () => {
       clearTimeout(timer)
       stop()
     }
   }, [])
+
+  useEffect(freeKeyboard, [])
 
   // The app's window has its own list of projects and says here which set of edits was picked in it.
   useEffect(() => {

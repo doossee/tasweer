@@ -205,6 +205,11 @@ export class Project {
     return { edits: this.edits, sources: this.sources, past: this.past, future: this.future }
   }
 
+  /** The same project with the drafts of a session that is not open. */
+  as({ edits, sources, past, future }) {
+    return Object.assign(Object.create(Project.prototype), this, { edits, sources: { ...sources }, past, future, showOriginal: false })
+  }
+
   /** Follow files that changed on disk: move drafts along with the code they belong to. */
   follow(mods) {
     for (const mod of mods.values()) {
@@ -488,15 +493,16 @@ export class Project {
   }
 
   /**
-   * Take in whole files changed elsewhere, as one draft that stands or falls together.
-   * @param {{ file: string, before: string | null, after: string }[]} changes `before` is the drafted code they started from
+   * Take in files changed elsewhere, as one draft that stands or falls together.
+   * @param {({ file: string, before: string | null, after: string } | { file: string, created?: boolean, patch: string })[]} changes
+   *   whole files or ready patches; `before` is the drafted code they started from
    */
   stagePatches(changes, pair, name) {
-    const edits = changes.map(({ file, before, after }) => ({
+    const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
       type: 'patch', uid: randomBytes(4).toString('hex'), pair, name, file,
       rev: this.isModule(file) ? this.read(file).rev : '',
-      ...(before === null && { created: true }),
-      patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
+      ...(created && { created: true }),
+      patch: patch ?? createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
     }))
     const next = [...this.edits, ...edits]
     for (const edit of edits) {
@@ -545,11 +551,10 @@ export class Project {
     }
   }
 
-  /** Every file of the drafts with its drafted contents. Edits that came from the tasks in `without` are left out. */
-  drafted(without = []) {
-    const kept = this.edits.filter((e) => !without.includes(e.pair))
-    return [...new Set(kept.map((e) => e.file))].map((file) => {
-      const mine = kept.filter((e) => e.file === file)
+  /** Every file of the drafts with its drafted contents. */
+  drafted() {
+    return [...new Set(this.edits.map((e) => e.file))].map((file) => {
+      const mine = this.edits.filter((e) => e.file === file)
       if (!this.isModule(file)) return { file, code: foldText(file, this.disk(file), mine).code }
       const mod = this.read(file)
       return { file, code: output(mod, fold(mod, mine.filter((e) => e.rev === mod.rev)).draft) }

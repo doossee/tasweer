@@ -91,26 +91,40 @@ export type Phrase = { key: string; values: Record<string, string>; at: Record<s
 
 export type FilePatch = { file: string; patch: string }
 
+/** A message to Claude and what came of it. */
+export type Turn = {
+  text: string
+  pictures: string[]
+  answer: string
+  /** Files that were changed, with the number of lines. */
+  files: { file: string; added: number; removed: number }[]
+  /** Where the changes are now: among the edits on the page, written to the project, or taken back. */
+  place: 'page' | 'files' | 'off' | null
+}
+
+/** A talk with Claude about one element. */
 export type Task = {
   id: string
   element: string
   file: string
   line: number
   label: string
+  /** The first message. */
   text: string
   /** Variants of one request share a group until one of them is chosen. */
   group?: string | null
   variant?: number
-  /** Later remarks to the same task. */
-  more: string[]
-  /** Pictures of the request, and then of each remark. Older tasks have none. */
-  pictures?: string[][]
+  turns: Turn[]
+  /** "review" is a variant that is ready to be looked at. */
   status: 'waiting' | 'running' | 'review' | 'answered' | 'done' | 'failed'
   /** What Claude is doing right now. */
   step: string
-  answer: string
-  files: FilePatch[]
+  /** Why the last message has no answer. */
+  problem: string
 }
+
+/** What stands around the element that Claude is told about. */
+export type Where = { page: string; width: number; /** Components from the nearest one to the farthest. */ within: string[]; /** Which of the same elements, and of how many. */ nth?: [number, number] }
 
 export type DataSource = { name?: string; url: string; paths?: string[] }
 
@@ -195,6 +209,8 @@ export type Model = {
   /** Set when the commit went to the session branch. */
   branch?: string
   commitError?: string
+  /** The variant that was chosen. */
+  kept?: string | null
 }
 
 export type CommitTarget = 'session' | 'current'
@@ -251,12 +267,24 @@ export const forgetProject = (root: string) => call<{ projects: OtherProject[] }
 export const getSpeech = () => call<{ speech: Speech }>('speech-get', {})
 export const speechToText = (audio: string, words: string[]) => call<{ text: string }>('speech-text', { audio, words })
 export const post = (name: string, body: object = {}) => call<Model>(name, body)
-export const watch = (onChange: () => void, onInterface: () => void, onBlocked: (request: { method: string; path: string }) => void, onSpeech: (speech: Speech) => void) => {
+/** The code behind one of Claude's answers. */
+export const getCode = (id: string, turn: number) => call<{ files: FilePatch[] }>('task-code', { id, turn })
+/** What Claude does and says at the moment, many times a second. */
+export type TalkNews = { id: string; step: string; words?: string }
+type Listeners = {
+  onChange(): void
+  onInterface(): void
+  onBlocked(request: { method: string; path: string }): void
+  onSpeech(speech: Speech): void
+  onTalk(news: TalkNews): void
+}
+export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Listeners) => {
   const events = new EventSource(`${API}events`)
   events.onmessage = onChange
   events.addEventListener('interface', onInterface)
   events.addEventListener('blocked', (e) => onBlocked(JSON.parse(e.data)))
   events.addEventListener('speech', (e) => onSpeech(JSON.parse(e.data)))
+  events.addEventListener('talk', (e) => onTalk(JSON.parse(e.data)))
   return () => events.close()
 }
 

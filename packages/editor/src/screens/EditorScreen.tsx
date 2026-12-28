@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { ArrowLeft, CircleAlert, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
 import { ChangesPanel } from "@/components/ChangesPanel"
@@ -12,9 +12,10 @@ import { ComponentInspector, ElementInspector, type Actions } from "@/components
 import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
 import { QuickBar } from "@/components/QuickBar"
 import { SessionMenu } from "@/components/SessionMenu"
-import { ChatPanel, requestsOf, VariantNote } from "@/components/TaskPanel"
+import { ChatPanel } from "@/components/ChatPanel"
 import { SidePanel, type TabInfo } from "@/components/SidePanel"
 import { StateMenu, StateNote } from "@/components/StateMenu"
+import { VariantNote } from "@/components/VariantNote"
 import { ViewMenu } from "@/components/ViewMenu"
 import { ZoomButton } from "@/components/ZoomButton"
 import { WidthsDialog } from "@/components/WidthsDialog"
@@ -23,8 +24,8 @@ import { Input } from "@/components/ui/input"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place } from "@/lib/api"
-import { useFrame } from "@/lib/desktop"
+import { SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Where } from "@/lib/api"
+import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { commandOf, isTyping, nameKeys, pressOf, type CommandId, type COMMANDS, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
@@ -33,8 +34,10 @@ import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from 
 import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
 import { around, canHold, chainOf, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
+import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { keepState, ORDER, type PageState } from "@/lib/states"
+import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
@@ -64,6 +67,8 @@ const LANDED = 600
 const GAP = 16
 /** The width of the site stays as it is for so long after the room for it has last changed. */
 const SETTLE = 90
+
+const ignore = () => {}
 
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say: Say }
 
@@ -163,7 +168,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [asking, setAsking] = useState(0)
   /** Counts the presses of the microphone's key. */
   const [talking, setTalking] = useState(0)
+  /** The talk with Claude that goes on. */
   const [opened, setOpened] = useState<string | null>(null)
+  /** Answers that have been on screen. The others call for attention. */
+  const [read, setRead] = useState(() => model.tasks.map(newsOf))
+  // What lies in another set of edits is not news.
+  useEffect(() => setRead((r) => [...new Set([...r, ...model.tasks.map(newsOf)])]), [model.session])
+  /** What the page has stumbled over since it has edits. */
+  const [broken, setBroken] = useState<string | null>(null)
+  /** The answer over the chat's line hides so much of the site from below. */
+  const [lift, setLift] = useState(0)
   const [checking, setChecking] = useState(false)
   const [problems, setProblems] = useState<Problem[] | null>(null)
   /** Problems the developer has seen and let through. */
@@ -195,7 +209,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const component = entered ? (model.components[entered] ?? null) : null
   const staged = component?.system ? component : null
   const current = selected && model.elements[selected] ? selected : null
-  const open = requestsOf(model.tasks).filter((t) => t.status !== "done")
+  const busyTasks = requestsOf(model.tasks).filter((t) => (t.group ? model.tasks.some((o) => o.group === t.group && isWorking(o)) : isWorking(t)))
+  /** What the button of a hidden chat counts: work that goes on and answers nobody has read. */
+  const calling = busyTasks.length + model.tasks.filter((t) => isOver(t) && !read.includes(newsOf(t))).length
   /** The request whose variants are being tried on. A new one shows itself, an old one is opened from the list. */
   const [choosing, setChoosing] = useState<string | null>(null)
   const groups = [...new Set(model.tasks.flatMap((t) => t.group ?? []))]
@@ -206,6 +222,27 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (added) setChoosing(added)
   }, [groups.join()])
   const choice = choosing && groups.includes(choosing) ? choosing : null
+  const before = useRef(model.tasks)
+  // Claude has finished something. If nobody is looking at that talk, it says so itself.
+  useEffect(() => {
+    const was = before.current
+    before.current = model.tasks
+    for (const t of model.tasks) {
+      const old = was.find((o) => o.id === t.id)
+      if (!old || !isWorking(old) || isWorking(t)) continue
+      if (inDesktop) tell("ready")
+      const seenNow = t.group ? choosing === t.group : t.id === opened && chatting
+      if (seenNow || t.problem.startsWith("Остановлено")) continue
+      if (t.group && was.some((o) => o.group === t.group && !isWorking(o))) continue
+      if (t.status === "failed") say(`${t.label}: ${gist(t.problem)}`, true, { label: "Открыть", run: () => openTask(t.id) })
+      else say(t.group ? `${t.label}: первый вариант готов` : `Claude: ${gist(t.turns.findLast((turn) => turn.answer)?.answer ?? "")}`, false, { label: "Открыть", run: () => (t.group ? setChoosing(t.group) : openTask(t.id)) })
+    }
+  }, [model.tasks])
+  // The chat is about what is selected: another element is another talk.
+  const about = model.tasks.find((t) => t.id === opened)?.element
+  useEffect(() => {
+    if (current && about && current !== about) setOpened(null)
+  }, [current])
   /** Outlines would only be in the way of comparing. */
   const sendVariant: Send = (name, body) => {
     setSelected(null)
@@ -472,7 +509,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (press !== "Escape") return
       if (carried) setCarried(null)
       else if (model.showOriginal) compare(false)
-      else selected ? setSelected(null) : setEntered(null)
+      else if (selected) setSelected(null)
+      else if (entered) setEntered(null)
+      else setOpened(null)
     }
     // What has been used last is the active area. The top line and menus belong to none.
     const onTouch = (e: Event) => {
@@ -592,20 +631,35 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     while (!main && node?.children.length === 1) node = node.children[0]
     return node && model.elements[node.id] ? node.id : null
   }, [frame, model])
-  const subject = current ? { id: current, name: labelOf(model, current), usages: usagesOf(model, current) } : page ? { id: page, name: "Вся страница", usages: 0 } : null
+  /** What stands around the element: it tells Claude which of several places is meant. */
+  const where = (): Where => ({
+    page: `/${path.slice(SITE.length)}`,
+    width: devices.find((d) => d.name === barOn)!.width,
+    within: current && chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.owner ?? []))].slice(0, 6) : [],
+    ...(current && copies.length > 1 && { nth: [copies.indexOf(chosen) + 1, copies.length] as [number, number] }),
+  })
+  const subject = current ? { id: current, name: labelOf(model, current), usages: usagesOf(model, current), where: where() } : page ? { id: page, name: "Вся страница", usages: 0, where: where() } : null
   const askClaude = () => {
-    // Asking about something else, or about what is finished, starts a new talk.
-    const old = model.tasks.find((t) => t.id === opened)
-    if (current && old && (old.element !== current || old.status === "done")) setOpened(null)
     enter("chat")
     setPanels(true)
     setChat((c) => ({ ...c, hidden: false }))
     setAsking((n) => n + 1)
   }
   const pictures = usePictures(say, () => askClaude())
+  const shoot = async () => {
+    const shot = await shootPage(canvas.current!, where().width)
+    shot ? pictures.add([shot]) : say("Снимок не получился", true)
+  }
   const openTask = (id: string) => {
     askClaude()
     setOpened(id)
+  }
+
+  /** Whoever has made the last edit is asked to put it right. */
+  const maker = model.tasks.find((t) => !t.group && t.id === model.edits.at(-1)?.pair?.split("/")[0])
+  const repair = async () => {
+    const next = await send("task-more", { id: maker!.id, text: `После этой правки страница ${where().page} сломалась. Ошибка: ${broken}. Найди причину и исправь.` })
+    if (next) openTask(maker!.id)
   }
 
   const hint = (id: CommandId) => (keys[id] ? ` (${nameKeys(keys[id])})` : "")
@@ -694,6 +748,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       focus={asking}
       talking={talking}
       pictures={pictures}
+      onShoot={inDesktop && !staged ? shoot : undefined}
+      read={read}
+      onRead={(news) => setRead((r) => (r.includes(news) ? r : [...r, news]))}
+      onLift={setLift}
       say={say}
       send={send}
       onOpen={(t) => {
@@ -803,9 +861,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               )}
               {!chatting && (
                 <Tooltip label="Вернуть чат с Claude" command="claude">
-                  <Button variant="ghost" size={open.length ? "sm" : "icon-sm"} className={cn(open.length > 0 && "gap-1 px-1.5")} aria-label="Чат с Claude" onClick={askClaude}>
+                  <Button variant="ghost" size={calling ? "sm" : "icon-sm"} className={cn(calling > 0 && "gap-1 px-1.5")} aria-label="Чат с Claude" onClick={askClaude}>
                     <MessageSquare />
-                    {open.length > 0 && <span className="text-xs text-component tabular-nums">{open.length}</span>}
+                    {calling > 0 && <span className="text-xs text-component tabular-nums">{calling}</span>}
                   </Button>
                 </Tooltip>
               )}
@@ -840,7 +898,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", !panels && "pt-2")}>
         {chat.place === "left" && talk}
         <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className="relative min-h-0 flex-1">
+          {/* Notes over the site stand above the answer over the chat's line. */}
+          <div className="relative min-h-0 flex-1" style={{ "--lift": `${lift}px` } as CSSProperties}>
             <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
               {size.width > 0 &&
                 devices.map((device) => (
@@ -852,7 +911,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     entered={entered}
                     selected={model.showOriginal ? null : current}
                     copy={copy}
-                    pins={tool === "view" ? [] : open.map((t) => t.element)}
+                    pins={tool === "view" ? [] : busyTasks.map((t) => t.element)}
                     marks={checkOn && tool !== "view" && !entered}
                     interactive={tool === "view"}
                     height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0))}
@@ -873,6 +932,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       setSelected(null)
                     }}
                     onReady={onReady}
+                    onHealth={device === devices[0] ? setBroken : ignore}
                     onLocked={(message) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })}
                     onFields={(id, message) => {
                       setSelected(id)
@@ -898,6 +958,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               </CanvasNote>
             )}
+            {broken && model.edits.length > 0 && !model.showOriginal && !staged && !checking && (
+              <CanvasNote data-broken="" className="top-4 bottom-auto">
+                <CircleAlert className="size-4 shrink-0 text-destructive" />
+                <span className="max-w-96 min-w-0 truncate" title={broken}>
+                  После правки страница сломалась: {broken}
+                </span>
+                <Button size="sm" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
+                  Вернуть как было
+                </Button>
+                {maker && !isWorking(maker) && (
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={repair}>
+                    Исправить с Claude
+                  </Button>
+                )}
+              </CanvasNote>
+            )}
             {carried && !staged && (
               <CanvasNote data-carried="">
                 <span>Нажмите на блок, рядом с которым вставить «{"componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»</span>
@@ -906,7 +982,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               </CanvasNote>
             )}
-            {choice && !carried && !model.showOriginal && !staged && <VariantNote model={model} group={choice} busy={busy} send={sendVariant} onCode={(t) => openTask(t.id)} onClose={() => setChoosing(null)} />}
+            {choice && !carried && !model.showOriginal && !staged && (
+              <VariantNote
+                model={model}
+                group={choice}
+                busy={busy}
+                send={sendVariant}
+                onCode={(t) => openTask(t.id)}
+                // The talk goes on with the chosen one.
+                onKept={openTask}
+                onClose={() => setChoosing(null)}
+              />
+            )}
             {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
             {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (
               <CanvasNote>

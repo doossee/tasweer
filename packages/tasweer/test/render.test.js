@@ -523,5 +523,7 @@ test('вариант от Claude начинается со страницы бе
   const before = p.drafted()[0].code
   await p.track(() => p.stagePatches([{ file: 'src/Home.tsx', before, after: before.replace('text-xl', 'text-5xl') }, { file: 'src/New.tsx', before: null, after: 'export const New = () => <b>N</b>\n' }], 'first', 'T'))
   assert.match(p.drafted()[0].code, /text-5xl/)
-  assert.deepEqual(p.drafted(['first']), [{ file: 'src/Home.tsx', code: before }])
+  const base = p.as({ ...p.state(), edits: p.edits.filter((e) => e.pair !== 'first') })
+  assert.deepEqual(base.drafted(), [{ file: 'src/Home.tsx', code: before }])
+  assert.equal(p.edits.length, 3, 'сам проект не меняется')
 })

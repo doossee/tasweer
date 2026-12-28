@@ -143,6 +143,11 @@
   }
 }
 
+/* While a picture of the page is taken for Claude, only the outline of what is selected stands over the page. */
+[data-shooting] :is([data-quick], [data-slot="canvas-note"], [data-pin], [data-above], [role="status"]) {
+  visibility: hidden !important;
+}
+
 /* The Mac app has no title bar of its own: the window is dragged by its top strip. */
 @utility app-drag {
   -webkit-app-region: drag;

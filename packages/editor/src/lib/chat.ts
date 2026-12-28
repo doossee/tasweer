@@ -6,6 +6,14 @@ export const PLACES = [
 ] as const
 export type ChatPlace = (typeof PLACES)[number]["id"]
 
+/** Which Claude does the work. The names are the ones Claude Code knows. */
+export const MODELS = [
+  { id: "", label: "Как в Claude Code", about: "" },
+  { id: "opus", label: "Opus", about: "вдумчивее" },
+  { id: "sonnet", label: "Sonnet", about: "быстрее" },
+  { id: "haiku", label: "Haiku", about: "самая быстрая" },
+] as const
+
 export type Chat = {
   /** It stands in sight unless it was sent away. */
   hidden: boolean

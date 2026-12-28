@@ -38,6 +38,8 @@ type Props = {
   onSelect(id: string | null, options?: { open?: boolean; copy?: number }): void
   onStage(edit: EditInput): void
   onNavigate(path: string): void
+  /** What the page has stumbled over, or null while it is all right. */
+  onHealth(problem: string | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   onLocked(message: string): void
@@ -113,6 +115,9 @@ export function DeviceFrame(props: Props) {
   const read = useRef<Tree | null>(null)
   const typing = useRef(false)
 
+  /** The last error of the page. One that React has caught breaks a part of the page, any other only counts when nothing is left of it. */
+  const fault = useRef<{ message: string; at: number; caught: boolean } | null>(null)
+
   /** Set while the frame loads an address we gave it: until then it still reports the old one. */
   const moving = useRef(false)
 
@@ -122,6 +127,15 @@ export function DeviceFrame(props: Props) {
     moving.current = false
     const d = doc()
     if (!d?.defaultView) return
+    fault.current = null
+    const health = (tree: Tree) => {
+      const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
+      latest.current.onHealth(overlay || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null))
+    }
+    const failed = (message: unknown, caught: boolean) => {
+      fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
+      refresh()
+    }
     let queued = false
     let texts = false
     /** The page is not read again before this moment, however often it changes. */
@@ -140,6 +154,7 @@ export function DeviceFrame(props: Props) {
           setTree(tree)
           setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
           latest.current.onReady(latest.current.device.name, d, tree, texts)
+          health(tree)
           texts = false
           follow()
           const now = performance.now()
@@ -186,10 +201,25 @@ export function DeviceFrame(props: Props) {
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
     for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
+    d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
+    // React tells of the errors that a boundary has caught only here.
+    const { console: log } = d.defaultView as unknown as { console: Console }
+    const { error } = log
+    log.error = (...said: unknown[]) => {
+      if (said.some((part) => typeof part === 'string' && part.includes('The above error occurred in'))) failed((said.find((part) => (part as Error | null)?.message) as Error | undefined)?.message, true)
+      error.apply(log, said)
+    }
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()
   }, [])
+
+  // Another set of edits is another page. The error may have come a moment before the news of the edit that caused it.
+  useEffect(() => {
+    if (!fault.current || performance.now() - fault.current.at < 1500) return
+    fault.current = null
+    latest.current.onHealth(null)
+  }, [model.edits])
 
   // Follow links clicked in "use the site" mode, so both frames stay on one page.
   useEffect(() => {
@@ -477,7 +507,8 @@ export function DeviceFrame(props: Props) {
             data-device={device.width}
             onLoad={onLoad}
             className="origin-top-left border-0"
-            style={{ width: device.width, height: height / scale, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
+            // A little more than is seen: parts of a pixel would leave a line of the background below.
+            style={{ width: device.width, height: Math.ceil(height / scale) + 1, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
           />
           {!caption && overflow && (
             <Badge variant="destructive" className="absolute top-2 left-2 z-10">

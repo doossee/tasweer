@@ -56,7 +56,7 @@ test('данные другого сервера открыты для чтен�
 })
 
 /** Runs one task with a stand-in for Claude Code that does what the script says. */
-async function runTask(script, { pictures = [], picture } = {}) {
+async function runTask(script, { pictures = [], picture, more = [], host: own = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-test-'))
   const file = (name, text) => {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
@@ -71,7 +71,16 @@ async function runTask(script, { pictures = [], picture } = {}) {
   try {
     return await new Promise((resolve) => {
       const drafted = [{ file: 'src/Page.tsx', code: 'export const Page = () => <h1>Черновик</h1>\n' }]
-      const host = { root, picture, uiDir: () => 'src/ui', drafted: () => drafted, changed: () => ['review', 'answered', 'failed'].includes(task.status) && resolve({ task, root, disk: fs.readFileSync(path.join(root, 'src/Page.tsx'), 'utf8') }) }
+      let left = [...more]
+      const host = {
+        root, picture, uiDir: () => 'src/ui', drafted: () => drafted,
+        changed() {
+          if (!['review', 'answered', 'failed'].includes(task.status)) return
+          if (left.length) return tasks.say(task, left.shift(), [])
+          resolve({ task, root, disk: fs.readFileSync(path.join(root, 'src/Page.tsx'), 'utf8') })
+        },
+        ...own,
+      }
       const tasks = new Tasks(host)
       const task = tasks.create({ file: 'src/Page.tsx', line: 1, label: 'Заголовок', code: '<h1>', text: 'Измени', pictures })
       tasks.start(task)
@@ -88,18 +97,21 @@ test('Claude правит копию с черновиками, а файлы п
     fs.writeFileSync('src/Page.tsx', fs.readFileSync('src/Page.tsx', 'utf8').replace('Черновик', 'Готово'))
     fs.writeFileSync('src/New.tsx', 'export const New = 1\\n')
     result({ is_error: false, result: 'Сделано' })`)
-  assert.equal(task.status, 'review', task.answer)
-  assert.equal(task.answer, 'Сделано')
+  assert.equal(task.status, 'review', task.problem)
+  const [{ answer, patches }] = task.turns
+  assert.equal(answer, 'Сделано')
   assert.match(disk, /На диске/)
-  const { files } = plainTask(task)
-  assert.deepEqual(files.map((f) => f.file).sort(), ['src/New.tsx', 'src/Page.tsx'])
-  assert.match(files.find((f) => f.file === 'src/Page.tsx').patch, /-.*Черновик[^]*\+.*Готово/)
+  assert.deepEqual(patches.map((p) => p.file).sort(), ['src/New.tsx', 'src/Page.tsx'])
+  assert.match(patches.find((p) => p.file === 'src/Page.tsx').patch, /-.*Черновик[^]*\+.*Готово/)
+  // The editor gets the sizes, and the code only when it is asked for.
+  assert.deepEqual(plainTask(task).turns[0].files.find((f) => f.file === 'src/Page.tsx'), { file: 'src/Page.tsx', added: 1, removed: 1 })
 })
 
 test('ошибка Claude видна в задаче, ответ без изменений тоже', async () => {
   const failed = await runTask(`result({ is_error: true, result: 'Нужно войти' })`)
   assert.equal(failed.task.status, 'failed')
-  assert.equal(failed.task.answer, 'Нужно войти')
+  assert.equal(failed.task.problem, 'Нужно войти')
+  assert.equal(failed.task.turns[0].answer, '')
   const answered = await runTask(`result({ is_error: false, result: 'Так нельзя' })`)
   assert.equal(answered.task.status, 'answered')
 })
@@ -168,7 +180,7 @@ test('после первого ответа приходит только то,
 })
 
 test('у каждого варианта своё направление', () => {
-  const task = { label: 'Заголовок', file: 'src/Page.tsx', line: 1, code: '<h1>', text: 'Сделай лучше' }
+  const task = { label: 'Заголовок', file: 'src/Page.tsx', line: 1, code: '<h1>', turns: [{ text: 'Сделай лучше', pictures: [], answer: '', patches: [] }] }
   const texts = DIRECTIONS.map((_, i) => prompt({ ...task, variant: i + 1 }, { uiDir: 'src/ui' }))
   DIRECTIONS.forEach((direction, i) => assert.deepEqual(texts.map((t) => t.includes(direction)), DIRECTIONS.map((_, j) => i === j)))
   assert.doesNotMatch(prompt(task, { uiDir: 'src/ui' }), /вариант/)
@@ -184,11 +196,11 @@ test('картинки доходят до Claude и не считаются п�
   assert.throws(() => pictures.keep(Array(7).fill(png.toString('base64'))), /не больше/)
   const { task } = await runTask(
     `const [shown] = fs.readdirSync('.tasweer'); result({ is_error: false, result: shown + ' ' + fs.statSync('.tasweer/' + shown).size })`,
-    { pictures: [[name]], picture: (file) => pictures.file(file) }
+    { pictures: [name], picture: (file) => pictures.file(file) }
   )
-  assert.equal(task.answer, `${name} ${png.length}`)
+  assert.equal(task.turns[0].answer, `${name} ${png.length}`)
   assert.equal(task.status, 'answered')
-  const text = prompt(task, { uiDir: 'src/ui' })
+  const text = prompt({ ...task, turns: [{ ...task.turns[0], answer: '' }] }, { uiDir: 'src/ui' })
   assert.match(text, new RegExp(`\\.tasweer/${name}`))
   assert.match(text, /инструментом Read/)
   pictures.sweep([task])

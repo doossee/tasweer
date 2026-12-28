@@ -20,7 +20,7 @@ import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
-import { DIRECTIONS, plainTask, Tasks } from './tasks.js'
+import { answered, DIRECTIONS, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -166,38 +166,146 @@ export default function tasweer(given = {}, chosen = false) {
     }
     const pictures = new Pictures(config.root)
     const sweep = () => pictures.sweep(sessions.list.flatMap((s) => s.tasks))
-    const tasks = new Tasks({
-      root: config.root,
-      picture: (name) => pictures.file(name),
-      uiDir: () => project.uiDir,
-      // A variant starts from the page as it was, not from another variant that is being tried on.
-      drafted: (task) => project.drafted(task.group ? variantsOf(task.group).map((t) => t.id) : []),
-      changed() {
-        sessions.save()
-        for (const res of listeners) res.write('data: changed\n\n')
-      },
-    })
+    const working = (task) => ['running', 'waiting'].includes(task.status)
+    const sessionOf = (task) => sessions.list.find((s) => s.tasks.includes(task))
+    /** The project with the edits that a task belongs to: by now another set may be open. */
+    const projectOf = (task) => {
+      const session = sessionOf(task)
+      if (!session || session === sessions.current) return project
+      const other = project.as(session)
+      other.follow(other.scan().mods)
+      return other
+    }
+    /** Where the changes that came from a message are now. */
+    const placeOf = (task, i) => {
+      if (!task.turns[i]?.patches.length) return null
+      if (projectOf(task).edits.some((e) => e.pair === pairOf(task, i))) return 'page'
+      return task.turns[i].applied ? 'files' : 'off'
+    }
     const taskOf = (id) => {
       const task = sessions.current?.tasks.find((t) => t.id === id)
       if (!task) throw new EditError('Задача не найдена.')
       return task
     }
-    const variantsOf = (group) => (sessions.current?.tasks ?? []).filter((t) => t.group === group)
-    const tried = (task) => project.edits.some((e) => e.pair === task.id)
+    const variantsOf = (group) => sessions.list.flatMap((s) => s.tasks).filter((t) => group && t.group === group)
+    const pairsOf = (task) => task.turns.map((_, i) => pairOf(task, i))
+    const tried = (task) => project.edits.some((e) => pairsOf(task).includes(e.pair))
+    /** What the element is in the code that Claude will see. */
+    const locate = (id, from = project) => {
+      const file = id.replace(/:[^:]+:\d+$/, '')
+      const mod = from.isModule(file) && from.live(from.read(file))
+      const element = mod && mod.elements.get(id)
+      if (!element) return null
+      const plain = from.drafted().find((d) => d.file === file)?.code ?? mod.code
+      const code = unmarked(mod.code.slice(element.node.start, element.node.end))
+      // Imports dropped on the way out shift the lines Claude will see.
+      const place = plain.indexOf(code)
+      return { file, line: place < 0 ? element.line : plain.slice(0, place).split('\n').length, code: code.slice(0, 4000) }
+    }
+    /** What Claude starts from. For a variant it is the page as it was, not another variant that is being tried on. */
+    const baseOf = (task) => {
+      const from = projectOf(task)
+      const pairs = variantsOf(task.group).flatMap(pairsOf)
+      return pairs.length ? from.as({ ...from.state(), edits: from.edits.filter((e) => !pairs.includes(e.pair)) }) : from
+    }
+    const tasks = new Tasks({
+      root: config.root,
+      picture: (name) => pictures.file(name),
+      uiDir: () => project.uiDir,
+      drafted: (task) => baseOf(task).drafted(),
+      locate: (task) => locate(task.element, baseOf(task)),
+      place: placeOf,
+      others: (task) =>
+        (sessionOf(task)?.tasks ?? [])
+          .filter((t) => t !== task && (!t.group || t.group !== task.group) && answered(t) >= 0)
+          .slice(0, 5)
+          .reverse()
+          .map((t) => ({ label: t.label, text: t.turns[answered(t)].text, answer: t.turns[answered(t)].answer })),
+      heard,
+      finished: (task) => (queue = queue.then(() => settle(task)).catch((error) => config.logger.error(`[tasweer] ${error.stack}`))),
+      changed() {
+        sessions.save()
+        for (const res of listeners) res.write('data: changed\n\n')
+      },
+    })
+    /** Words come many times a second, and nobody reads that fast. */
+    const quiet = new Map()
+    function heard(task, words) {
+      const news = { ...quiet.get(task.id)?.news, id: task.id, step: task.step, ...(words !== null && { words }) }
+      if (quiet.has(task.id)) return void (quiet.get(task.id).news = news)
+      quiet.set(task.id, { news: {} })
+      tell('talk', news)
+      setTimeout(() => {
+        const { news: next } = quiet.get(task.id)
+        quiet.delete(task.id)
+        if (next.id && working(task)) tell('talk', next)
+      }, 100)
+    }
+    /** Edits of a message go to the drafts, where they show on the page and wait for "apply" as always. */
+    const putOn = (task, i, where = project) => where.stagePatches(task.turns[i].patches, pairOf(task, i), task.group ? `${task.turns[0].text} Вариант ${task.variant}` : task.turns[i].text)
+    /** Groups in which the person has already looked for themselves. */
+    const compared = new Set()
+    const wear = (task) => {
+      const before = project.edits
+      try {
+        const files = takeOff(task.group)
+        return [...new Set([...files, ...putOn(task, answered(task)).files])]
+      } catch (error) {
+        project.edits = before
+        throw error
+      }
+    }
+    /** What Claude has done goes to the page at once: it is a draft, and one press takes it back. */
+    async function settle(task) {
+      const session = sessionOf(task)
+      if (!session || task.status !== 'review') return
+      if (task.group) {
+        // Of several variants the first one that is ready shows itself.
+        const on = variantsOf(task.group).find(tried)
+        if (session === sessions.current && (on === task || (!on && !compared.has(task.group)))) await change(() => wear(task))
+        return
+      }
+      const i = answered(task)
+      try {
+        if (session === sessions.current) await change(() => putOn(task, i))
+        else {
+          const other = projectOf(task)
+          await other.track(() => putOn(task, i, other))
+          Object.assign(session, other.state(), { updated: new Date().toISOString() })
+        }
+        task.status = 'done'
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+        // The message stays without an answer, so it can be asked again.
+        Object.assign(task.turns[i], { answer: '', patches: [] })
+        Object.assign(task, { status: 'failed', claude: null, problem: 'Пока Claude работал, это место в коде изменилось, и правка к нему уже не подходит. Повторите, и он сделает то же на новом коде.' })
+      }
+    }
     /** Takes a tried variant off the page. Returns the files that change. */
     const takeOff = (group) =>
       variantsOf(group).flatMap((task) => {
-        const edits = project.edits.filter((e) => e.pair === task.id)
+        const edits = project.edits.filter((e) => pairsOf(task).includes(e.pair))
         return edits.length ? project.unstage(edits[0].uid) : []
       })
     /** The variant on the page is the chosen one, and the others are not needed any more. */
     const keep = (group) => {
       const chosen = variantsOf(group).find(tried)
-      if (!chosen) return
+      if (!chosen) return null
       for (const task of variantsOf(group)) if (task !== chosen) tasks.stop(task)
-      Object.assign(chosen, { status: 'done', changes: [], group: null })
-      sessions.current.tasks = sessions.current.tasks.filter((t) => t.group !== group)
+      sessions.current.tasks = sessions.current.tasks.filter((t) => t === chosen || t.group !== group)
+      Object.assign(chosen, { status: 'done', group: null })
       sweep()
+      return chosen
+    }
+    /** Edits leave the drafts when they are written to the files, and come back when that is undone. */
+    const follow = (before) => {
+      const has = (edits, pair) => edits.some((e) => e.pair === pair)
+      for (const task of sessions.current?.tasks ?? []) {
+        task.turns.forEach((turn, i) => {
+          const was = has(before, pairOf(task, i))
+          if (was !== has(project.edits, pairOf(task, i))) turn.applied = was
+        })
+      }
     }
     const reopen = async () => {
       written.clear()
@@ -278,7 +386,7 @@ export default function tasweer(given = {}, chosen = false) {
         written: [...written],
         session: current?.id ?? null,
         sessions: sessions.summary(),
-        tasks: (current?.tasks ?? []).map(plainTask),
+        tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
         speech: speech(),
@@ -308,7 +416,9 @@ export default function tasweer(given = {}, chosen = false) {
     }
     const travel = async (from, to, back) => {
       const hidden = reveal()
+      const before = project.edits
       const { drafts, files } = project.travel(from, to, back)
+      if (files.length) follow(before)
       const dirty = await repo.dirty(files).catch(() => files)
       for (const file of files) dirty.includes(file) ? written.add(file) : written.delete(file)
       await refresh([...new Set([...drafts, ...hidden])])
@@ -416,21 +526,14 @@ export default function tasweer(given = {}, chosen = false) {
         server.ws.send({ type: 'full-reload' })
         return state()
       },
-      async 'task-new'({ id, text, label, variants, pictures: shown }) {
+      async 'task-new'({ id, text, label, variants, pictures: shown, where, model }) {
         if (shown?.length && !text?.trim()) text = 'Сделай как на картинке.'
         if (variants && !text?.trim()) text = 'Сделай этот элемент лучше.'
         if (!text?.trim()) throw new EditError('Напишите, что нужно изменить.')
-        const file = id.replace(/:[^:]+:\d+$/, '')
-        const mod = project.isModule(file) && project.live(project.read(file))
-        const element = mod && mod.elements.get(id)
-        if (!element) throw new EditError('Элемент не найден.')
+        const place = locate(id)
+        if (!place) throw new EditError('Элемент не найден.')
         if (!sessions.current) sessions.create()
-        const plain = project.drafted().find((d) => d.file === file)?.code ?? mod.code
-        const code = unmarked(mod.code.slice(element.node.start, element.node.end))
-        // Imports dropped on the way out shift the lines Claude will see.
-        const place = plain.indexOf(code)
-        const line = place < 0 ? element.line : plain.slice(0, place).split('\n').length
-        const asked = { element: id, file, line, label: String(label ?? element.tag), text: text.trim(), code: code.slice(0, 4000), pictures: [pictures.keep(shown)] }
+        const asked = { element: id, ...place, label: String(label ?? 'Элемент'), text: text.trim(), pictures: pictures.keep(shown), where, model: MODELS.includes(model) ? model : null }
         const group = variants ? randomUUID() : null
         const made = variants ? DIRECTIONS.map((_, i) => tasks.create({ ...asked, group, variant: i + 1 })) : [tasks.create(asked)]
         sessions.current.tasks.unshift(...made)
@@ -438,18 +541,14 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      'task-more'({ id, text, pictures: shown }) {
+      /** The next message of the same talk. Without words the last one is asked again. */
+      'task-more'({ id, text, pictures: shown, model }) {
         const task = taskOf(id)
         const kept = pictures.keep(shown)
         if (kept.length && !text?.trim()) text = 'Посмотри на картинку.'
-        if (text?.trim()) {
-          task.more.push(text.trim())
-          // Tasks of earlier versions have none.
-          task.pictures ??= []
-          task.pictures[task.more.length] = kept
-          for (let i = 0; i < task.more.length; i++) task.pictures[i] ??= []
-        }
-        tasks.start(task)
+        if (model !== undefined) task.model = MODELS.includes(model) ? model : null
+        if (text?.trim()) tasks.say(task, text.trim(), kept)
+        else if (task.status === 'failed') tasks.start(task)
         sessions.save()
         return state()
       },
@@ -458,34 +557,28 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      /** The proposal joins the drafts: it shows on the page, and files wait for "apply" as always. */
-      'task-accept': ({ id }) =>
+      /** Takes what came of a message off the page, or puts it back. */
+      'task-hide': ({ id, turn }) => change(() => project.unstage(project.edits.find((e) => e.pair === pairOf(taskOf(id), turn))?.uid)),
+      'task-show': ({ id, turn }) =>
         change(() => {
           const task = taskOf(id)
-          if (task.status !== 'review') throw new EditError('У этой задачи нет изменений.')
-          const result = project.stagePatches(task.changes, task.id, task.text)
-          Object.assign(task, { status: 'done', changes: [] })
-          return result
+          if (placeOf(task, turn) !== 'off') throw new EditError('Эта правка уже на сайте.')
+          return putOn(task, turn)
         }),
+      /** The code behind an answer is asked for only when somebody wants to read it. */
+      'task-code': ({ id, turn }) => ({ files: (taskOf(id).turns[turn]?.patches ?? []).map(({ file, patch }) => ({ file, patch: plainPatch(patch) })) }),
       /** Puts one variant on the page in place of another, or takes them all off. */
       'variant-try': ({ group, id = null }) =>
         change(() => {
+          compared.add(group)
           const task = id && taskOf(id)
           if (task && task.status !== 'review') throw new EditError('Этот вариант ещё не готов.')
-          const before = project.edits
-          const files = takeOff(group)
-          try {
-            if (task) files.push(...project.stagePatches(task.changes, task.id, `${task.text} Вариант ${task.variant}`).files)
-          } catch (error) {
-            project.edits = before
-            throw error
-          }
-          return [...new Set(files)]
+          return task ? wear(task) : takeOff(group)
         }),
-      'variant-keep'({ group }) {
-        keep(group)
+      async 'variant-keep'({ group }) {
+        const chosen = keep(group)
         sessions.save()
-        return state()
+        return { ...(await state()), kept: chosen?.id ?? null }
       },
       'variant-drop': ({ group }) =>
         change(() => {
@@ -567,10 +660,12 @@ export default function tasweer(given = {}, chosen = false) {
     }
     const write = async () => {
       project.showOriginal = false
-      const count = project.edits.length
+      const before = project.edits
+      const count = before.length
       // What goes into the files is chosen.
       for (const group of new Set((sessions.current?.tasks ?? []).map((t) => t.group).filter(Boolean))) keep(group)
       const files = await project.write()
+      follow(before)
       files.forEach((f) => written.add(f))
       if (sessions.current) sessions.current.applied += count - project.edits.length
       return files

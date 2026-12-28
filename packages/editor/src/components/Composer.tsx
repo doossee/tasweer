@@ -1,0 +1,173 @@
+import { useEffect, useRef } from "react"
+import { ArrowUp, Camera, ImagePlus, Layers2, Square, SquareDashedMousePointer, X } from "lucide-react"
+
+import { VoiceButton, type VoiceButtonProps } from "@/components/VoiceButton"
+import { Button } from "@/components/ui/button"
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { RowButton } from "@/components/ui/row-button"
+import { Textarea } from "@/components/ui/textarea"
+import { Tooltip } from "@/components/ui/tooltip"
+import type { Pictures } from "@/lib/pictures"
+import { cn } from "@/lib/utils"
+
+export type VoiceProps = Pick<VoiceButtonProps, "speech" | "words" | "call" | "say">
+
+type Props = {
+  label: string
+  placeholder: string
+  text: string
+  onText(change: (text: string) => string): void
+  /** What the words are about, shown beside them. */
+  about?: string
+  focus?: number
+  /** Nothing where speech cannot be recognised. */
+  voice?: VoiceProps | null
+  /** Shown to Claude together with the words. */
+  pictures: Pictures
+  /** Takes a picture of the page as it is on screen, where that is possible. */
+  onShoot?(): void
+  /** Claude is at work: with nothing written, the round button stops it. */
+  onStop?(): void
+  onSubmit(text: string): Promise<boolean>
+  onVariants?(text: string): Promise<boolean>
+  /** Everything in one row, where there is width for it. */
+  row?: boolean
+  className?: string
+}
+
+/** The field where Claude is told what to do. Enter sends, Shift+Enter starts a new line. */
+export function Composer({ label, placeholder, text, onText, about, focus, voice, pictures, onShoot, onStop, onSubmit, onVariants, row, className }: Props) {
+  const field = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (focus) field.current?.focus()
+  }, [focus])
+  /** What was said joins what is written, and can be corrected before it is sent. */
+  const onSpoken = (said: string) => {
+    onText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said))
+    field.current?.focus()
+  }
+  const { list, dragged } = pictures
+  const ready = Boolean(text.trim() || list.length)
+  const send = async (how: (text: string) => Promise<boolean>) => {
+    if (!(await how(text.trim()))) return
+    onText(() => "")
+    pictures.clear()
+  }
+  const submit = () => void (ready && send(onSubmit))
+  return (
+    <form
+      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className, dragged && "ring-2 ring-ring")}
+      onSubmit={(e) => {
+        e.preventDefault()
+        submit()
+      }}
+    >
+      {list.length > 0 && (
+        <ul aria-label="Картинки для Claude" className="flex flex-wrap gap-2 px-3 pt-2.5">
+          {list.map((p) => (
+            <li key={p.id} className="relative">
+              <img src={p.url} alt={p.name} title={p.name} className="h-14 max-w-32 rounded-lg border object-cover" />
+              <Button variant="secondary" size="icon-xs" className="absolute -top-1.5 -right-1.5 rounded-full" aria-label={`Убрать ${p.name}`} title="Убрать" onClick={() => pictures.remove(p.id)}>
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={cn("flex min-w-0", row ? "items-end" : "flex-col")}>
+        <Textarea
+          ref={field}
+          value={text}
+          aria-label={label}
+          placeholder={dragged ? "Отпустите картинку, и Claude её увидит" : placeholder}
+          className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
+          onChange={(e) => onText(() => e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              submit()
+            }
+            // From an empty field the keyboard goes back to the page.
+            if (e.key === "Escape" && !e.shiftKey && !text) e.currentTarget.blur()
+          }}
+        />
+        <div className={cn("flex items-center gap-1 p-1.5", row && "max-w-3/5 shrink-0")}>
+          {about && (
+            <span className="flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground" title={about}>
+              <SquareDashedMousePointer className="size-3.5 shrink-0" />
+              <span className="truncate">{about}</span>
+            </span>
+          )}
+          {!row && <span className="flex-1" />}
+          {onVariants && (
+            <Button variant="ghost" size="sm" aria-label="Три варианта" title="Три отдельные задачи. Можно без слов: Claude сам предложит, как сделать лучше" onClick={() => send(onVariants)}>
+              <Layers2 />
+              <span className="@max-[640px]:hidden">Три варианта</span>
+            </Button>
+          )}
+          <PictureButton onFiles={pictures.add} onShoot={onShoot} />
+          {voice && <VoiceButton {...voice} onText={onSpoken} />}
+          {onStop && !ready ? (
+            <Button size="icon-sm" aria-label="Остановить" title="Остановить" onClick={onStop}>
+              <Square />
+            </Button>
+          ) : (
+            <Button type="submit" size="icon-sm" aria-label="Поручить" title="Поручить (Enter)" disabled={!ready}>
+              <ArrowUp />
+            </Button>
+          )}
+        </div>
+      </div>
+    </form>
+  )
+}
+
+/** A picture from the computer, or in the app also one of the page as it is now. */
+function PictureButton({ onFiles, onShoot }: { onFiles(files: Iterable<File>): void; onShoot?(): void }) {
+  const picker = useRef<HTMLInputElement>(null)
+  const pick = () => picker.current?.click()
+  const button = (
+    <Button variant="ghost" size="icon-sm" aria-label="Приложить картинку" onClick={onShoot ? undefined : pick}>
+      <ImagePlus />
+    </Button>
+  )
+  return (
+    <>
+      <input
+        ref={picker}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          onFiles([...e.target.files!])
+          // The same file can be picked again.
+          e.target.value = ""
+        }}
+      />
+      {onShoot ? (
+        <Popover>
+          <Tooltip label="Показать картинку. Её можно и вставить, и перетащить">
+            <PopoverTrigger asChild>{button}</PopoverTrigger>
+          </Tooltip>
+          <PopoverContent side="top" align="end" className="w-60">
+            <PopoverClose asChild>
+              <RowButton onClick={onShoot}>
+                <Camera />
+                Снимок этой страницы
+              </RowButton>
+            </PopoverClose>
+            <PopoverClose asChild>
+              <RowButton onClick={pick}>
+                <ImagePlus />
+                Картинка с компьютера…
+              </RowButton>
+            </PopoverClose>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <Tooltip label="Показать картинку. Её можно и вставить, и перетащить">{button}</Tooltip>
+      )}
+    </>
+  )
+}
