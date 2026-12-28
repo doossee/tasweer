@@ -16,6 +16,10 @@ export const isDeaf = (model: Model, el: ElementInfo) => !el.hasClassName && el.
 /** Where the classes of an element are, or can be. Nothing when code puts them together. */
 export const slotOf = (model: Model, el: ElementInfo): Slot | null => el.className ?? (el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" })
 
+/** The names that the code asks for the texts of an element by. A component that is told none in its tag has its own. */
+export const keysOf = (model: Model, el: ElementInfo) =>
+  el.phrases.length || !el.component ? el.phrases : [...new Set(Object.values(model.elements).flatMap((e) => (e.owner === el.component ? e.phrases : [])))]
+
 /** The block that a component starts with. */
 export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)
 

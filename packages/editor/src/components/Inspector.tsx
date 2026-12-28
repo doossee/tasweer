@@ -22,7 +22,7 @@ import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, typ
 import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, isAfloat, isDeaf, keysOf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Within } from "@/lib/grips"
@@ -275,7 +275,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       )}
 
       {(el.phrases.length > 0 || el.dynamicText || el.dynamic.length > 0) && (
-        <PhraseFields model={model} el={el} shown={shown} files={files} page={page} send={send} onStage={stage} />
+        <PhraseFields model={model} el={el} keys={keysOf(model, el)} shown={shown} files={files} page={page} send={send} onStage={stage} />
       )}
 
       {!custom && slot && (

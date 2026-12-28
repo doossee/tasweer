@@ -14,6 +14,8 @@ import { leftIn, places } from "@/lib/words"
 type Props = {
   model: Model
   el: ElementInfo
+  /** The names that the code asks for its texts by. */
+  keys: string[]
   /** Texts of the element as they are on screen. */
   shown: string[]
   /** Where the code around it is. */
@@ -25,18 +27,18 @@ type Props = {
 }
 
 /** Texts that come from translation files: in the language on screen, and in the others when they are asked for. */
-export function PhraseFields({ model, el, shown, files, page, send, onStage }: Props) {
+export function PhraseFields({ model, el, keys, shown, files, page, send, onStage }: Props) {
   /** `written`: the words are in the code itself, and a double click on the site finds them. */
   const [found, setFound] = useState<{ locale: string | null; phrases: Phrase[]; written?: boolean } | null>(null)
   const [all, setAll] = useKept("languages", false)
   /** Changes with every draft, so the fields follow undo. */
   const version = model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()
-  const query = JSON.stringify({ keys: el.phrases, texts: shown, files, page, ids: [el.id] })
+  const query = JSON.stringify({ keys, texts: shown, files, page, ids: [el.id] })
   useEffect(() => {
     let alive = true
     const ask = async () => {
       const found = await findPhrases(JSON.parse(query))
-      const { literals } = found.phrases.length || !shown.length ? { literals: [] } : await findWords({ text: shown[0], keys: el.phrases, files, page })
+      const { literals } = found.phrases.length || !shown.length ? { literals: [] } : await findWords({ text: shown[0], keys, files, page })
       if (alive) setFound({ ...found, written: literals.length > 0 })
     }
     ask().catch(() => {})
