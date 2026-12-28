@@ -1,6 +1,6 @@
 name: Keys check (temporary)
 
-# Real keys, a real mouse and real menus in the packed app, before 1.16.0 goes out.
+# A screenshot carried into the packed app by a real mouse.
 on:
   push:
     branches: [claude/mac-keys-check]
@@ -18,8 +18,8 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run package -w @tasweer/desktop -- arm64
-      - run: swiftc trial/click.swift -o trial/click && swiftc trial/layout.swift -o trial/layout
-      - run: node trial/keys2.mjs packages/desktop trial-out
+      - run: swiftc trial/dragfile.swift -o trial/dragfile && swiftc trial/board.swift -o trial/board
+      - run: sw_vers && node trial/drop.mjs packages/desktop trial-out
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: keys, path: trial-out, retention-days: 2, if-no-files-found: ignore }
