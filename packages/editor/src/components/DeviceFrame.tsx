@@ -448,7 +448,7 @@ export function DeviceFrame(props: Props) {
   useEffect(() => {
     if (interactive) return
     const onKey = (e: KeyboardEvent) => {
-      if (/^Alt/.test(e.code)) setMeasuring(e.altKey && !onGrip.current)
+      setMeasuring(e.altKey && !onGrip.current)
       if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
     }
     // The key may come up in another window.
