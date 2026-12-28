@@ -150,6 +150,19 @@ test('набор правок называется сам и переимено�
   assert.throws(() => sessions.rename(first.id, ' '))
 })
 
+test('набор без имени называется первым, что в нём сделано', () => {
+  const sessions = new Sessions(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-title-')))
+  sessions.create()
+  sessions.entitle('Сделай кнопку «Экспорт» крупнее и поставь её первой, а потом выровняй заголовок')
+  assert.equal(sessions.current.name, 'Сделай кнопку «Экспорт» крупнее и поставь её первой, а…')
+  sessions.entitle('Другое')
+  assert.match(sessions.current.name, /^Сделай/)
+  // A name that a person has given stays.
+  sessions.create('Шапка')
+  sessions.entitle('Главная: «Выгрузить»')
+  assert.equal(sessions.current.name, 'Шапка')
+})
+
 test('правка текста не трогает стили, новый класс добавляет только себя', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-css-'))
   fs.mkdirSync(path.join(root, 'src'))

@@ -5,6 +5,9 @@ import { EditError } from './render.js'
 import { slug } from './slug.js'
 import { adopt } from './tasks.js'
 
+/** Letters of a name that a list still has room for. */
+const LONG = 60
+
 export class Sessions {
   constructor(root) {
     this.dir = path.join(root, '.tasweer')
@@ -42,7 +45,7 @@ export class Sessions {
     let id = base
     for (let n = 2; this.list.some((s) => s.id === id || s.branch === `tasweer/${id}`); n++) id = `${base}-${n}`
     const now = new Date().toISOString()
-    this.current = { id, name: title, branch: `tasweer/${id}`, created: now, updated: now, edits: [], sources: {}, past: [], future: [], tasks: [], saved: null, applied: 0 }
+    this.current = { id, name: title, auto: !name?.trim(), branch: `tasweer/${id}`, created: now, updated: now, edits: [], sources: {}, past: [], future: [], tasks: [], saved: null, applied: 0 }
     this.list.unshift(this.current)
     return this.current
   }
@@ -57,11 +60,19 @@ export class Sessions {
     return (this.current = this.find(id))
   }
 
+  /** A set that nobody has named is called by the first thing that was done in it. */
+  entitle(text) {
+    const words = text?.replace(/\s+/g, ' ').trim()
+    if (!this.current?.auto || !words) return
+    this.rename(this.current.id, words.length > LONG ? `${words.slice(0, LONG).replace(/\s+\S*$/, '')}…` : words)
+  }
+
   /** The branch follows the name until something has been committed to it. */
   rename(id, name) {
     const session = this.find(id)
     if (!name?.trim()) throw new EditError('Назовите набор правок.')
     session.name = name.trim()
+    session.auto = false
     if (session.saved) return
     const base = `tasweer/${slug(session.name)}`
     session.branch = base

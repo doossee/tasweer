@@ -46,7 +46,7 @@ import { around, canHold, chainOf, canMove, isOpen, neighbours, shownBy, step, w
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { turnsOf } from "@/lib/properties"
-import { learnPages, likeness, saidOn, type Item, type Said } from "@/lib/search"
+import { learnPages, likeness, pageName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
@@ -350,7 +350,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       keepPreview(everywhere())
-      const next = await send("edit", { edit }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
+      const next = await send("edit", { edit, title: titleOf(edit) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
         return false
@@ -382,6 +382,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },
   }
+  const here = () => {
+    const at = `/${path.slice(SITE.length)}`
+    return staged?.name ?? pageName(at) ?? at
+  }
+  /** What a set of edits is called when this is the first thing done in it. */
+  const titleOf = (edit: EditInput | EditInput[]) => {
+    const [first] = [edit].flat()
+    if (first.type === "text" || first.type === "locale" || first.type === "literal") return `${here()}: «${first.value}»`
+    if ("name" in first && first.type !== "prop" && first.type !== "variant") return `${here()}: ${first.name}`
+    const id = "id" in first ? first.id : "target" in first ? first.target : ""
+    return model.elements[id] ? `${here()}: ${labelOf(model, id)}` : here()
+  }
   /** What cannot be done by hand can be asked of Claude. */
   const entrust = (id: string, text: string): ToastAct => ({
     label: "Поручить Claude",
@@ -401,7 +413,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const putInto = async (place: Place, piece: Piece | Clip) => {
     if (!("key" in piece)) return void actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
-    const next = await send("paste", { place, clip: piece.key, name: piece.name }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
+    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: `${here()}: ${piece.name}` }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) setSelected(next.select)
   }
   const select = (id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }) => {

@@ -555,7 +555,7 @@ export default function tasweer(given = {}, chosen = false) {
       project.showOriginal = false
       return files
     }
-    const change = async (run) => {
+    const change = async (run, title) => {
       if (!sessions.current) sessions.create()
       let select = null
       const files = await project.track(async () => {
@@ -564,13 +564,14 @@ export default function tasweer(given = {}, chosen = false) {
         return result.files ?? result
       })
       await refresh([...new Set([...files, ...reveal()])])
+      sessions.entitle(title)
       const next = await state()
       sessions.current.updated = new Date().toISOString()
       sessions.save()
       return { ...next, select }
     }
     /** All of it or nothing. */
-    const together = (run) =>
+    const together = (run, title) =>
       change(async () => {
         const before = project.edits
         try {
@@ -579,7 +580,7 @@ export default function tasweer(given = {}, chosen = false) {
           project.edits = before
           throw error
         }
-      })
+      }, title)
     const travel = async (from, to, back) => {
       const hidden = reveal()
       const before = project.edits
@@ -602,13 +603,13 @@ export default function tasweer(given = {}, chosen = false) {
     const routes = {
       model: () => state(),
       /** Several edits sent together count as one step for undo. */
-      edit: ({ edit }) => together(() => project.stageAll([edit].flat())),
+      edit: ({ edit, title }) => together(() => project.stageAll([edit].flat()), title),
       unstage: ({ uid }) => change(() => project.unstage(uid)),
       copy({ ids, clip }) {
         project.copy(ids, clip)
         return {}
       },
-      paste: ({ place, clip, name }) => together(() => project.paste(place, clip, name)),
+      paste: ({ place, clip, name, title }) => together(() => project.paste(place, clip, name), title),
       clear: () =>
         change(() => {
           const files = [...new Set(project.edits.map((e) => e.file))]
@@ -687,12 +688,14 @@ export default function tasweer(given = {}, chosen = false) {
         return state()
       },
       async 'task-new'({ id, text, label, variants, pictures: shown, where, model }) {
+        const title = text?.trim() || `${label}: ${variants ? 'варианты' : 'как на картинке'}`
         if (shown?.length && !text?.trim()) text = 'Сделай как на картинке.'
         if (variants && !text?.trim()) text = 'Сделай этот элемент лучше.'
         if (!text?.trim()) throw new EditError('Напишите, что нужно изменить.')
         const place = locate(id)
         if (!place) throw new EditError('Элемент не найден.')
         if (!sessions.current) sessions.create()
+        sessions.entitle(title)
         // Other elements that were selected with it: by now they may stand on other lines.
         const also = (where?.also ?? []).flatMap((o) => {
           const at = locate(o.id)

@@ -79,7 +79,7 @@ export function SessionMenu({ model, send, say, onSwitch, onBare }: { model: Mod
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" className="max-w-72 min-w-16 shrink gap-1 px-2 text-sm" aria-label="Наборы правок" title={`${model.project.name}: ${current?.name ?? "без правок"}${model.git.behind ? `. Новых изменений в ${model.git.branch}: ${model.git.behind}` : ""}`}>
           <span className="truncate">{current?.name ?? model.project.name}</span>
-          {model.git.branch && <span className="min-w-0 shrink-2 truncate font-normal text-muted-foreground @max-[1024px]:hidden">{model.git.branch}</span>}
+          {model.git.branch && <span className="max-w-32 shrink-0 truncate font-normal text-muted-foreground @max-[1024px]:hidden">{model.git.branch}</span>}
           {model.git.behind > 0 && (
             <span className="flex shrink-0 items-center text-xs text-component tabular-nums">
               <ArrowDown className="size-3!" />
