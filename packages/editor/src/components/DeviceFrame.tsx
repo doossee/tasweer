@@ -48,7 +48,7 @@ type Props = {
   /** What the sides of the site are pulled by. */
   edges?: ReactNode
   /** `add`: together with what is selected already, or without it. */
-  onSelect(id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }): void
+  onSelect(id: string | null, options?: { open?: boolean; /** What is meant inside of it. */ part?: TreeNode | null; copy?: number; add?: boolean }): void
   onStage(edit: EditInput): void
   /** Something new that looks for its place: it goes with the pointer until a press puts it down, or nothing does. */
   carried: object | null
@@ -476,7 +476,7 @@ export function DeviceFrame(props: Props) {
     const said = wordsAt(doc()!, x, y)
     if (said && editText(said, hit)) return
     const component = model.elements[picked.id].component
-    const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true }) : null
+    const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true, part: reachable(model, hit, component) }) : null
     // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
     // The component opens where there are none, or none to change.
     if (said && (over(said, x, y) || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, hit, open)

@@ -21,13 +21,14 @@ import { isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
-import { neighbours } from "@/lib/tree"
+import { neighbours, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf } from "@/lib/words"
 
 export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
-  open(key: string, look?: Record<string, string>): void
+  /** `part`: what is meant inside of it. */
+  open(key: string, look?: Record<string, string>, part?: TreeNode | null): void
   resolveColor(token: string): string
   /** Shows a look on the page while it is being chosen. */
   preview(look: Look | null): void

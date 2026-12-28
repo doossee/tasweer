@@ -330,6 +330,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setEntered(null)
     setSelected(null)
   }
+  /** Where a component was opened from, and what was selected in it at first. */
+  const origin = useRef<{ key: string; id: string | null; copy: number; part?: string } | null>(null)
+  /** Back from a component, to the block it was opened from. */
+  const goBack = () => {
+    const from = origin.current?.key === entered ? origin.current : null
+    setEntered(null)
+    setSelected(from?.id && model.elements[from.id] ? from.id : null, from?.copy)
+  }
   const goTo = (next: string) => {
     setPath(next)
     setSelected(null)
@@ -370,10 +378,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       return true
     },
     preview: (look) => preview(everywhere(), look),
-    open(key, cell = {}) {
+    open(key, cell = {}, part) {
+      // One that is edited on the site starts with a part of it that can be seen, best of all in the copy that was selected.
+      const own = model.components[key].system || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
+      const first = own.find((n) => n === part) ?? own.find((n) => chosen && chainOf(n).includes(chosen)) ?? own[0]
+      origin.current = { ...(entered && origin.current ? origin.current : { id: current, copy }), key, part: first?.id }
       setEntered(key)
       setCell({ ...model.components[key].cva?.defaults, ...cell })
-      setSelected(null)
+      setSelected(first?.id ?? null, first && frame!.tree.byId.get(first.id)!.indexOf(first))
       if (tool === "view") setTool("select")
     },
     swap(id, match) {
@@ -441,11 +453,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (place && !(await putInto(place, piece))) setCarried(piece)
   }
   const tryPiece = (place: Place) => findRefusal("key" in carried! ? { place, clip: carried.key } : { edit: [{ type: "insert", place, ...carried } as EditInput] })
-  const select = (id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }) => {
+  const select = (id: string | null, options?: { open?: boolean; part?: TreeNode | null; copy?: number; add?: boolean }) => {
     if (id && options?.add) return addSelected(id)
     if (!id || !options?.open) return setSelected(id, options?.copy)
     const el = model.elements[id]
-    actions.open(el.component!, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))
+    actions.open(el.component!, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])), options.part)
   }
   const latestSelect = useRef(select)
   useEffect(() => void (latestSelect.current = select))
@@ -784,8 +796,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
       if (press !== "Escape") return
       if (model.showOriginal) compare(false)
-      else if (selected) setSelected(null)
-      else if (entered) setEntered(null)
+      else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
+      else if (entered) goBack()
       else setOpened(null)
     }
     // What has been used last is the active area. The top line and menus belong to none.
@@ -1147,7 +1159,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             <div className="flex min-w-52 flex-1 justify-center">
               {component ? (
                 <div className="app-no-drag flex min-w-0 items-center gap-2">
-                  <Button variant="component" size="sm" onClick={leave}>
+                  <Button variant="component" size="sm" onClick={goBack}>
                     <ArrowLeft />
                     На сайт
                   </Button>
@@ -1155,6 +1167,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     {component.name}
                     <span className="text-muted-foreground"> · правки изменят его в {places(component.usages.length)}</span>
                   </span>
+                  {!low && !staged && screenTools}
                 </div>
               ) : (
                 <div data-address="" className="app-no-drag flex h-8 w-full max-w-md min-w-0 items-center rounded-lg bg-input px-0.5">
@@ -1348,7 +1361,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               <div className="grid grid-cols-[minmax(max-content,1fr)_minmax(0,42rem)_minmax(max-content,1fr)] items-center gap-2">
                 <div className="flex items-center gap-1">{modeTools}</div>
                 {talk}
-                <div className="flex items-center justify-end gap-0.5">{!component && screenTools}</div>
+                <div className="flex items-center justify-end gap-0.5">{!staged && screenTools}</div>
               </div>
             </div>
           )}
