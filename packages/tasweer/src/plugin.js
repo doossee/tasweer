@@ -6,7 +6,7 @@ import { createTwoFilesPatch } from 'diff'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
-import { plainDisputes } from './disputes.js'
+import { plainDisputes, VERSION_TYPES } from './disputes.js'
 import { preview } from './draft.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
@@ -126,7 +126,7 @@ export default function tasweer(given = {}, chosen = false) {
       if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
       if (spare || !project || id.startsWith('\0') || /[?&](raw|url|worker)\b/.test(id)) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
-      if (project.edits.some((e) => e.file === rel)) return project.isModule(rel) ? (project.exists(rel) ? undefined : '') : project.text(rel)
+      if (project.trial.has(rel) || project.edits.some((e) => e.file === rel)) return project.isModule(rel) ? (project.exists(rel) ? undefined : '') : project.shownText(rel)
     },
 
     transform: {
@@ -149,7 +149,7 @@ export default function tasweer(given = {}, chosen = false) {
           return // A syntax error: Vite reports it better than we would.
         }
         const gate = await project.gate()
-        return preview(project.showOriginal ? mod : project.live(mod), gate?.file === mod.file ? gate : null)
+        return preview(project.shown(mod), gate?.file === mod.file ? gate : null)
       },
     },
 
@@ -457,47 +457,115 @@ export default function tasweer(given = {}, chosen = false) {
       sessions.save()
       queue = queue.then(async () => {
         // In the branch of a task the folder gets the commit too: the person goes on from there.
-        if (delivery.task && delivery.task === (await repo.status()).branch) await update(`${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
+        if (delivery.task && delivery.task === (await repo.status()).branch) await update({}, `${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
         await accept()
         await stand(true)
       }).catch(report)
       await queue
       tell('message')
     }
-    /** What an update would make of the folder and of the drafts, with the answers of the person. Nothing changes yet. */
-    const foresee = async (branch, choices = {}) => {
-      const pick = (key) => choices[key]
+    /** What the person keeps when they say nothing: their own, and of two new things both. */
+    const usual = ({ kind }) => (kind === 'added' ? 'both' : 'mine')
+    const isOpen = (d) => !d.side && d.kind !== 'added'
+    /** A file by its path from the project, or null when it belongs to another part of the repository. */
+    const insideOf = (prefix) => (file) => (file.startsWith(prefix) ? file.slice(prefix.length) : null)
+    /**
+     * What an update would make of the folder and of the edits. Nothing changes yet.
+     * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing
+     */
+    const foresee = async (branch) => {
       const { prefix } = await repo.place()
-      const inside = (file) => (file.startsWith(prefix) ? file.slice(prefix.length) : null)
+      const inside = insideOf(prefix)
       // The sent sets are known to the update: their files on the disk are not a second version of the same thing.
-      const sets = sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : []))
-      const plan = await repo.plan(sets, branch, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
-      if (!plan) return null
-      const files = new Map()
-      for (const file of new Set(project.edits.map((e) => e.file))) if (plan.files.includes(prefix + file)) files.set(file, (await plan.after(prefix + file))?.toString() ?? null)
+      const ground = await repo.ground(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), branch)
+      if (!ground) return null
       const { sent } = sessions.current ?? {}
-      const isBack = Boolean(sent && !sent.taken) && (sent.merged || sent.task || (await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent))) && (await repo.holds(plan.tree, sent))
-      const drafts = project.forecast(files, { pick, isBack: (e) => isBack && sent.marks[e.uid] === (e.v ?? 0), nameOf: (file) => prefix + file })
-      // One place is one question, however many versions of the person's own there are: they see the last one.
-      const disputes = [...plan.disputes]
-      for (const d of drafts.disputes.map((d) => ({ ...d, file: prefix + d.file }))) {
-        const same = disputes.findIndex((o) => o.file === d.file && o.key === d.key)
-        same < 0 ? disputes.push(d) : disputes.splice(same, 1, d)
+      const isBack = Boolean(sent && !sent.taken) && (sent.merged || sent.task || (await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent))) && (await repo.holds(ground.tree, sent))
+      return async (pick) => {
+        const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
+        const after = async (file) => (await plan.after(prefix + file))?.toString() ?? null
+        const files = new Map()
+        for (const file of new Set(project.edits.map((e) => e.file))) if (plan.files.includes(prefix + file)) files.set(file, await after(file))
+        const drafts = project.forecast(files, { pick, isBack: (e) => isBack && sent.marks[e.uid] === (e.v ?? 0), nameOf: (file) => prefix + file })
+        // One place is one question, however many versions of their own the person has there. They see the last one.
+        const disputes = [...plan.disputes]
+        for (const d of drafts.disputes.map((d) => ({ ...d, file: prefix + d.file }))) {
+          const same = disputes.findIndex((o) => o.file === d.file && o.key === d.key)
+          same < 0 ? disputes.push(d) : disputes.splice(same, 1, d)
+        }
+        return { plan, drafts, disputes, inside, textOf: async (file) => (drafts.texts.has(file) ? drafts.texts.get(file) : after(file)), authors: () => repo.authorsOf([...new Set(disputes.map((d) => d.file))], plan.head, plan.tip) }
       }
-      return { plan, drafts, disputes, inside }
     }
-    /** Brings the branch up to date, unless there is something to ask about: then nothing changes until all of it is answered. */
-    const update = async (branch, choices) => {
-      const found = await foresee(branch, choices)
-      if (!found) return { clash: [], dependencies: false }
-      const { plan, drafts, disputes, inside } = found
-      if (plan.clash.length || disputes.some((d) => !d.side && d.kind !== 'added')) return { clash: plan.clash, dependencies: false, disputes: plan.clash.length ? [] : await plainDisputes(disputes, (file) => shownIn(inside(file)), (d) => repo.authorOf(d.file, plan.head, plan.tip)) }
+    /** The same for edits that wait because the code has other things in their places by now. */
+    const reconsider = async () => {
+      const { prefix } = await repo.place().catch(() => ({ prefix: '' }))
+      return async (pick) => {
+        const drafts = project.decide({ pick, nameOf: (file) => prefix + file })
+        return { drafts, disputes: drafts.disputes.map((d) => ({ ...d, file: prefix + d.file })), inside: insideOf(prefix), textOf: async (file) => drafts.texts.get(file), authors: async () => new Map() }
+      }
+    }
+    /** What there is to decide about: whose version the page has there now, and how to see the outcome. */
+    const MATTERS = { update: { now: 'mine', begin: foresee }, edits: { now: 'theirs', begin: reconsider } }
+    /**
+     * What the person is choosing between right now, and what they have said so far.
+     * @type {{ about: 'update' | 'edits', look: Function, answers: Record<string, 'mine' | 'theirs' | 'both'>, bytes: Map<string, { mine: Buffer | null, theirs: Buffer | null } | undefined>, disputes: object[] } | null}
+     */
+    let choice = null
+    /** Every question gets an answer: the one the person has given, or the usual one. The page shows what comes of them, and nothing else changes. */
+    const weigh = async (about, choices = {}, known = null) => {
+      const { now, begin } = MATTERS[about]
+      const answers = { ...choices }
+      const look = known ?? (await begin())
+      let found = null
+      // One answer may bring up another question.
+      for (let i = 0; look && i < 5; i++) {
+        found = await look((key) => answers[key])
+        const open = found.disputes.filter((d) => !d.side)
+        if (!open.length) break
+        for (const d of open) answers[d.key] = usual(d)
+      }
+      const disputes = found?.disputes ?? []
+      const files = [...new Set(disputes.flatMap((d) => (d.texts.theirs === null && d.texts.mine === null ? [] : (found.inside(d.file) ?? []))))]
+      const before = files.length ? await look(() => now) : null
+      const versions = new Map()
+      for (const file of files) versions.set(file, { from: await before.textOf(file), to: await found.textOf(file) })
+      const { files: changed, unseen } = await project.tryOn(versions)
+      await refresh(changed)
+      choice = disputes.length ? { about, look, answers, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), (file) => unseen.includes(found.inside(file))) } : null
+    }
+    /** The choice is made or put off: nothing is tried on any more. Returns the files that the page showed so. */
+    const lookAway = () => {
+      const files = [...project.trial.keys()]
+      project.trial = new Map()
+      choice = null
+      return files
+    }
+    /** What the person edits meanwhile is their version from now on. */
+    const reweigh = (choices) => choice && weigh(choice.about, { ...choice.answers, ...choices }, choice.look)
+    /** What it takes to undo the last update, for as long as nothing else has been done. */
+    let undoable = null
+    const printNow = () => JSON.stringify([sessions.current?.id, project.edits])
+    const KEPT = ['edits', 'sources', 'past', 'future', 'written', 'sent', 'applied']
+    /** Brings the branch up to date. As long as there is something to ask about, nothing changes at all. */
+    const update = async (choices = {}, branch) => {
+      const look = await foresee(branch)
+      if (!look) return { clash: [], dependencies: false }
+      const { plan, drafts, disputes } = await look((key) => choices[key])
+      if (plan.clash.length || disputes.some(isOpen)) return { clash: plan.clash, dependencies: false, isAsking: !plan.clash.length }
       const { edits, sources } = project
-      await repo.carryOut(plan)
-      // The page may have read the new files already and moved the edits as far as it goes without answers.
+      if (sessions.current) Object.assign(sessions.current, project.state(), { written: [...written] })
+      const before = { sets: structuredClone(sessions.list.map((s) => ({ id: s.id, ...Object.fromEntries(KEPT.map((name) => [name, s[name]])) }))), dependencies: news.dependencies }
+      const tried = lookAway()
+      const point = await repo.carryOut(plan)
+      // The page may have read the new files already and moved the edits as far as they go without answers.
       Object.assign(project, { edits, sources })
-      await project.track(() => Object.assign(project, { edits: drafts.edits, sources: { ...sources, ...drafts.sources } }))
-      follow(edits)
+      const put = () => void Object.assign(project, { edits: drafts.edits, sources: { ...sources, ...drafts.sources } })
+      // Edits that only stand on other lines now are nothing to undo.
+      if (drafts.disputes.length || drafts.edits.length !== edits.length) await project.track(put)
+      else put()
+      follow(edits.filter((e) => !drafts.refused.has(e)))
+      await refresh([...new Set([...tried, ...drafts.texts.keys()])])
+      undoable = { point, ...before }
       return { clash: [], dependencies: plan.dependencies }
     }
     /** What the page has made of a file: its blocks, or its phrases. */
@@ -509,7 +577,7 @@ export default function tasweer(given = {}, chosen = false) {
         for (const { key, layers } of all.phrases) for (const [locale, places] of Object.entries(layers)) if (places.some((at) => at.file === file && at.path.join('\n') === way.slice(-at.path.length).join('\n'))) return { key, locale }
         return null
       }
-      return { live: mod && project.live(mod), words: all?.files.has(file) ? words : null }
+      return { live: mod && project.tried(mod), words: all?.files.has(file) ? words : null }
     }
     /** Edits that came back with the code of the branch are not edits any more. */
     async function accept() {
@@ -586,20 +654,27 @@ export default function tasweer(given = {}, chosen = false) {
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
       try {
-        const { clash, dependencies, disputes = [] } = await run()
+        const { clash, dependencies, isAsking } = await run()
         news.dependencies ||= dependencies
-        if (!clash.length && !disputes.length) {
+        if (!clash.length && !isAsking) {
           await reopen()
           await accept()
+          if (undoable) undoable.print ??= printNow()
         }
         await stand(true)
         const next = await state()
         sessions.save()
-        return { ...next, clash, disputes }
+        return { ...next, clash }
       } catch (error) {
         throw new EditError(`${what} ${(error.stderr || error.message).trim()}`)
       }
     }
+    const bringUp = (answers) =>
+      move('Обновить не получилось.', async () => {
+        const done = await update(answers)
+        if (done.isAsking) await weigh('update', answers)
+        return done
+      })
     const delta = new Delta()
     let address = null
     // Local addresses always work. Any other one has to be listed in tasweer.json.
@@ -646,13 +721,14 @@ export default function tasweer(given = {}, chosen = false) {
       if (current) Object.assign(current, project.state(), { written: [...written] })
       return {
         ...model,
-        git: { ...(await stand()), ...news },
+        git: { ...(await stand()), ...news, back: Boolean(undoable?.print) && undoable.print === printNow() },
         written: [...written],
         told: project.told(written),
         session: current?.id ?? null,
         sessions: sessions.summary(),
         tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
         delivery: plainDelivery(),
+        choice: choice && { about: choice.about, disputes: choice.disputes },
         translation,
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
@@ -683,6 +759,7 @@ export default function tasweer(given = {}, chosen = false) {
         return result.files ?? result
       })
       await refresh([...new Set([...files, ...reveal()])])
+      await reweigh()
       if (first) sessions.entitle(title)
       const next = await state()
       sessions.current.updated = new Date().toISOString()
@@ -709,11 +786,13 @@ export default function tasweer(given = {}, chosen = false) {
       const dirty = await repo.dirty(files).catch(() => files)
       for (const file of files) dirty.includes(file) && !(back && step.files[file].first) ? written.add(file) : written.delete(file)
       await refresh([...new Set([...drafts, ...hidden])])
+      await reweigh()
       const next = await state()
       sessions.save()
       return next
     }
     const switchTo = async (session) => {
+      choice = null
       await refresh(project.load(session))
       await reopen()
       sessions.save()
@@ -912,9 +991,57 @@ export default function tasweer(given = {}, chosen = false) {
         await look()
         return { branches: await repo.branches() }
       },
-      /** `choices`: whose version stays in each of the disputes. */
-      'git-update': ({ choices }) => move('Обновить не получилось.', () => update(undefined, choices)),
-      'git-switch': ({ branch }) => move('Сменить ветку не получилось.', () => repo.switch(branch)),
+      /** With something to decide first, the answer has the choice in it, and nothing else has changed. */
+      'git-update': () => bringUp(),
+      'git-switch': ({ branch }) =>
+        move('Сменить ветку не получилось.', async () => {
+          const done = await repo.switch(branch)
+          if (done.clash.length) return done
+          undoable = null
+          await refresh(lookAway())
+          return done
+        }),
+      /** The branch, the files and the edits become what they were before the last update. */
+      'git-back': () =>
+        move('Вернуть не получилось.', async () => {
+          if (undoable?.print !== printNow()) throw new EditError('После обновления вы уже что-то поменяли. Отмените это, и можно будет вернуть.')
+          const { point, sets, dependencies } = undoable
+          await repo.back(point)
+          undoable = null
+          news.dependencies = dependencies
+          const { edits } = project
+          for (const { id, ...kept } of sets) Object.assign(sessions.list.find((s) => s.id === id) ?? {}, kept)
+          await refresh([...lookAway(), ...project.load(sessions.current)])
+          follow(edits)
+          return { clash: [], dependencies: false }
+        }),
+      /**
+       * Whose version stays. `about` begins it for edits that wait, `choices` are answers to some of the questions, and with none of them it is put off.
+       * @param {{ about?: 'edits', choices?: Record<string, 'mine' | 'theirs' | 'both'> }} body
+       */
+      async choose({ about, choices }) {
+        if (about) await weigh(about)
+        else if (choices) await reweigh(choices)
+        else await refresh(lookAway())
+        return state()
+      },
+      /** All is chosen. The branch is brought up to date then, or edits that have waited find their places. */
+      async decide() {
+        if (!choice) return state()
+        const { about, answers } = choice
+        if (about === 'update') return bringUp(answers)
+        const { drafts, disputes } = await (await reconsider())((key) => answers[key])
+        if (disputes.some(isOpen)) {
+          await weigh(about, answers)
+          return state()
+        }
+        const before = project.edits
+        return change(() => {
+          Object.assign(project, { edits: drafts.edits, sources: drafts.sources })
+          follow(before.filter((e) => !drafts.refused.has(e)))
+          return [...lookAway(), ...drafts.texts.keys()]
+        })
+      },
       /** Everything that has to be done before the edits may go to a review. Nothing leaves this computer yet. */
       async 'send-start'({ auto = false }) {
         await deliver(Boolean(auto))
@@ -1064,10 +1191,10 @@ export default function tasweer(given = {}, chosen = false) {
           }
         }
         const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
-        if (shared && mayHold(shared)) phrases.take(shared, project.text(shared))
+        if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
         if (shared && !project.isModule(shared) && project.edits.some((e) => e.file === shared)) {
           res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-          return res.end(project.text(shared))
+          return res.end(project.shownText(shared))
         }
         return next()
       }
@@ -1094,6 +1221,15 @@ export default function tasweer(given = {}, chosen = false) {
           const file = PICTURE.test(picture) && pictures.file(picture)
           if (!file || !fs.existsSync(file)) return send(404, 'text/plain', 'Not found')
           return send(200, PICTURE_TYPES[path.extname(file)], fs.readFileSync(file))
+        }
+        // Both versions of a picture that the person is choosing between.
+        const [, key, side] = name.match(/^version\/([\w-]+)\/(mine|theirs)$/) ?? []
+        if (key) {
+          const bytes = choice?.bytes.get(key)?.[side]
+          const type = VERSION_TYPES[path.extname(choice?.disputes.find((d) => d.key === key)?.file ?? '').toLowerCase()]
+          if (!bytes || !type) return send(404, 'text/plain', 'Not found')
+          res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+          return send(200, type, bytes)
         }
         if (name === 'stage') {
           const own = project.disk('index.html')

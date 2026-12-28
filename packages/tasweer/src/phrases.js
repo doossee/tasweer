@@ -34,10 +34,11 @@ export class Phrases {
     const loaded = [...modules()]
     const urls = LIBRARIES.flatMap((name) => loaded.find((m) => name.test(m.id ?? ''))?.url ?? [])
     if (!urls.length) return done
-    const all = project.phrases()
+    const read = (file) => project.shownText(file)
+    const all = project.phrases(read)
     const changes = []
     for (const file of known) {
-      const code = project.text(file)
+      const code = read(file)
       const found = code === null ? null : changesOf(file, this.taken.get(file), code, all)
       if (!found) continue
       this.taken.set(file, code)

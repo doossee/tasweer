@@ -1,10 +1,13 @@
 // Tells the editor what a dispute is about: which block of the page it is, and what each side has made of it.
+import path from 'node:path'
 import { placed } from './carry.js'
 import { indentAt } from './layout.js'
 import { holdersOf, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
 
 const SIDES = ['base', 'mine', 'theirs']
+/** Files that can be shown instead of named. */
+export const VERSION_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.svg': 'image/svg+xml' }
 /** Nobody reads more than that to choose. */
 const LONG = 6000
 
@@ -52,9 +55,14 @@ function version(d, side) {
 /**
  * @param {(import('./settle.js').Dispute & { file: string, texts: Record<'base' | 'mine' | 'theirs', string | null> })[]} disputes
  * @param {(file: string) => { live: object | null, words: ((way: string[]) => { key: string, locale: string } | null) | null }} at what the page has made of a file: its module with the drafts, and its phrases when it holds translations
- * @param {(file: string, line: number | null) => Promise<{ name: string, at: string } | null>} authorOf
+ * @param {Map<string, { name: string | null, at: string }>} authors who has made the other version of a file
+ * @param {(file: string) => boolean} isUnseen whether the page cannot show what is chosen
  */
-export function plainDisputes(disputes, at, authorOf) {
+export function plainDisputes(disputes, at, authors, isUnseen) {
+  // In the order they stand in their files.
+  const placeOf = (d) => d.line ?? [d.mine, d.theirs].flatMap(listOf)[0]?.start ?? 0
+  const files = [...new Set(disputes.map((d) => d.file))]
+  const sorted = disputes.toSorted((a, b) => files.indexOf(a.file) - files.indexOf(b.file) || placeOf(a) - placeOf(b))
   const seen = new Map()
   const pageOf = (file) => {
     if (!seen.has(file)) {
@@ -76,7 +84,7 @@ export function plainDisputes(disputes, at, authorOf) {
     }
     return null
   }
-  return Promise.all(disputes.map(async (d) => {
+  return sorted.map((d) => {
     const [unit] = [d.mine, d.theirs, d.base].flatMap(listOf)
     const way = unit?.rows ? wayTo(unit) : []
     const phrase = way.length ? pageOf(d.file).words?.(way) : null
@@ -84,12 +92,14 @@ export function plainDisputes(disputes, at, authorOf) {
     return {
       key: d.key, kind: d.kind, file: d.file, side: d.side, line,
       ...(d.by && { by: d.by }),
+      ...(isUnseen(d.file) && { unseen: true }),
       id: idOf(d),
-      ...(way.length > 0 && { name: way.at(-1) }),
+      ...(way.length > 0 && { way }),
+      ...(d.kind === 'file' && path.posix.extname(d.file).toLowerCase() in VERSION_TYPES && { picture: true }),
       ...(phrase && { phrase }),
       ...(d.changes && { changes: d.changes }),
       ...Object.fromEntries(SIDES.map((side) => [side, d.kind === 'file' ? null : version(d, side)])),
-      who: await authorOf(d),
+      who: authors.get(d.file) ?? null,
     }
-  }))
+  })
 }
