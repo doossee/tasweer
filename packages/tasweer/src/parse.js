@@ -159,7 +159,7 @@ const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
 /** @param {boolean} [draft] every known element carries a mark, so one without it is new */
 export function parseModule(file, code, draft = false) {
-  const ast = parseSource(code)
+  const ast = parseSource(code, file)
   const mod = {
     file, code, ast,
     elements: new Map(),

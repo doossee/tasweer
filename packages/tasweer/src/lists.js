@@ -238,7 +238,8 @@ export function changeList(s, file, code, ast, edit) {
 export function changeText(file, before, edit) {
   const parsed = (code) => {
     const ast = parseSource(code, file)
-    return { code, ast, importNodes: ast.program.body.filter((n) => n.type === 'ImportDeclaration') }
+    const importNodes = ast.program.body.filter((n) => n.type === 'ImportDeclaration')
+    return { code, ast, importNodes, imports: importNodes.flatMap((n) => n.specifiers.map((x) => ({ local: x.local.name }))) }
   }
   const was = parsed(before)
   const s = new MagicString(before)

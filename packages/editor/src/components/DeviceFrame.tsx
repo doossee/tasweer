@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
+import type { PageView } from "@/components/PictureAim"
 import { contentIn, controlsIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
@@ -14,6 +15,7 @@ import { addressIn, pageOf } from "@/lib/frame"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
+import { holderOf, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { chainOf, findDrops, homeOf, isOpen, line, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -93,6 +95,12 @@ type Props = {
   onTouch(): void
   /** Something is dropped or pasted on the site, and the site has left it alone. */
   onHanded(e: Event): void
+  /** Pictures from outside look for their place, over everything else on the page. */
+  aim?(view: PageView): ReactNode
+  /** One was asked for in the place of another. `open`: the component that it is in can be opened instead. */
+  onSwap(over: Spot, open?: (() => void) | null): void
+  /** Which place of the code a picture is meant by. */
+  question: Question | null
   /** The site is the active area of the window. */
   on: boolean
 }
@@ -118,7 +126,7 @@ type Held = {
   free?(): void
 }
 
-/** One of the places in the code that hold the same words. */
+/** One of the places in the code that hold the same words, or the same picture. */
 type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
@@ -174,7 +182,7 @@ export function DeviceFrame(props: Props) {
   const [drop, setDrop] = useState<Drop | null>(null)
   const [editing, setEditing] = useState(false)
   /** The words under the pointer stand in several places of the code. */
-  const [choice, setChoice] = useState<{ found: Source[]; rect: Rect } | null>(null)
+  const [choice, setChoice] = useState<{ found: Source[]; rect: Rect; ask?: string; /** It has gone away, with an answer or without one. */ onEnd?(): void } | null>(null)
   const [overflow, setOverflow] = useState(false)
   /** The colour of the page goes under it too: any other would shine through at the round corners. */
   const [paper, setPaper] = useState("transparent")
@@ -261,6 +269,8 @@ export function DeviceFrame(props: Props) {
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)
+    // A picture takes its room only when it has come.
+    d.addEventListener('load', follow, { capture: true })
     // Panels come and go beside the site, and it takes another width.
     d.defaultView.addEventListener('resize', () => {
       measure()
@@ -493,13 +503,15 @@ export function DeviceFrame(props: Props) {
     d.at = e.nativeEvent
     aim()
   }
+  /** Where a block can go from there. Something new has no home yet: it finds one where the pointer is. */
+  const dropsAt = (at: { x: number; y: number }, whole: TreeNode | null = null) => {
+    const over = nodeOn(at)
+    const near = whole ?? aimedAt(over)
+    return findDrops(model, tree!, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y)
+  }
   const aim = () => {
     const d = drag.current!
-    const { x, y } = point(d.at!)
-    const over = nodeAt(d.at!)
-    // Something new has no home yet: it finds one where the pointer is.
-    const at = d.whole ?? aimedAt(over)
-    const found = findDrops(model, tree!, at ? homeOf(model, at.id, entered) : entered, d.whole, over, x, y)
+    const found = dropsAt(point(d.at!), d.whole)
     const next = d.fits(found)
     d.waiting = next === undefined
     // One that takes nothing is not shown, but whoever lets go there hears why.
@@ -531,9 +543,10 @@ export function DeviceFrame(props: Props) {
     letGo()
   }
 
-  /** The words that the menu was opened on, if they can be changed, and the place, if something can be pressed there. */
+  /** The words that the menu was opened on, if they can be changed, the place, if something can be pressed there, and the picture. */
   const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
   const [button, setButton] = useState<{ x: number; y: number } | null>(null)
+  const [photo, setPhoto] = useState<Spot | null>(null)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
@@ -543,6 +556,8 @@ export function DeviceFrame(props: Props) {
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
+    const picture = pictureAt(doc()!, x, y, true)
+    setPhoto(picture && spotOf(picture, tree!))
     setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
@@ -550,12 +565,14 @@ export function DeviceFrame(props: Props) {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (!e.shiftKey && !e.altKey) dive(point(e))
   }
-  /** What a double click is for: to write the words at a point, or to open the component there. */
+  /** What a double click is for: to write the words at a point, to take another picture, or to open the component there. */
   const dive = ({ x, y }: { x: number; y: number }) => {
     const hit = nodeOn({ x, y })
     const picked = aimedAt(hit)
     if (!picked) return
-    const said = wordsAt(doc()!, x, y)
+    const picture = pictureAt(doc()!, x, y)
+    const spot = picture && spotOf(picture, tree!)
+    const said = spot ? null : wordsAt(doc()!, x, y)
     const isAimed = said && isOn(said, x, y)
     // Something see-through may lie over the words, and then the press has got to another block.
     const from = isAimed ? nodeOf(said) : hit
@@ -566,6 +583,10 @@ export function DeviceFrame(props: Props) {
     // The design system has a stage, where the look of its components is changed. The parts of any other are worked with right here.
     const open = own && own.kind !== 'single' && (!part || (own.system && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
     const deeper = () => (open ? open() : part && pick(part))
+    if (spot) {
+      pick(holderOf(model, tree!, picture, entered))
+      return props.onSwap(spot, open)
+    }
     // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
     // It goes into the component where there are none, or none to change.
     if (said && (isAimed || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && !part && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, from, open, part)
@@ -653,6 +674,19 @@ export function DeviceFrame(props: Props) {
 
   // The question goes away together with the selection it was about.
   useEffect(() => setChoice(null), [selected, interactive, path])
+  // The same about a picture comes from outside, where it may have been asked for in other ways, and has to hear when nobody answers.
+  useEffect(() => {
+    const { question } = props
+    if (!question) return
+    const found = question.places.map(({ file, line, name, about }, i) => ({
+      title: about ?? (name ? propName(name) : 'Картинка в коде'),
+      note: `${file.split('/').at(-1)}, строка ${line}`,
+      file,
+      write: () => (question.answer(i), setChoice(null)),
+    }))
+    setChoice({ found, rect: seenOf(question.over.dom), ask: 'Эта картинка есть в коде в нескольких местах. Какую заменить?', onEnd: () => question.answer(null) })
+  }, [props.question])
+  useEffect(() => () => choice?.onEnd?.(), [choice])
 
   const wheel = useRef({ x: 0, y: 0, waiting: false })
   const onWheel = (e: WheelEvent) => {
@@ -722,8 +756,10 @@ export function DeviceFrame(props: Props) {
     outlined.current = !interactive && Boolean(marks || entered || hover || pointed || selected || pins.length)
   })
 
-  const part = props.thing?.inner && props.thing.items[0].ownerDocument === doc() ? rectOfThing(props.thing) : null
-  const anchor = props.bar && !editing && !drop && !choice ? (part ?? rectOf(chosen)) : null
+  const page = doc()
+  const aimed = tree && page && props.aim?.({ doc: page, tree, shown, point, place, dropsAt, scrollAt })
+  const part = props.thing?.inner && props.thing.items[0].ownerDocument === page ? rectOfThing(props.thing) : null
+  const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? rectOf(chosen)) : null
   const near = anchor && onCanvas(anchor)
   const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
 
@@ -771,7 +807,7 @@ export function DeviceFrame(props: Props) {
                 >
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
                   {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
-                  {!editing && !drop && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
+                  {!editing && !drop && !aimed && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && more.filter(known).map((id) => outline(id, "selected"))}
                   {!editing && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
@@ -784,6 +820,7 @@ export function DeviceFrame(props: Props) {
                       </span>
                     )
                   }))}
+                  {aimed}
                   {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
                 </div>
               </MenuTrigger>
@@ -793,12 +830,17 @@ export function DeviceFrame(props: Props) {
                     Изменить текст
                   </MenuItem>
                 )}
+                {photo && (
+                  <MenuItem keys={words ? undefined : "двойной щелчок"} onSelect={() => props.onSwap(photo)}>
+                    {photo.dom.localName === "img" ? "Заменить картинку…" : "Заменить фон…"}
+                  </MenuItem>
+                )}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
                     Нажать на сайте
                   </MenuItem>
                 )}
-                {(words || button) && <MenuLine />}
+                {(words || photo || button) && <MenuLine />}
                 {props.menu}
               </MenuContent>
             </Menu>
@@ -807,7 +849,7 @@ export function DeviceFrame(props: Props) {
         {choice && !interactive && (
           <Floating rect={onCanvas(choice.rect)} height={height}>
             <Panel data-choice="" className="w-80 gap-0.5 p-1.5 shadow-lg">
-              <PanelNote className="px-2 py-1.5">Этот текст есть в коде в нескольких местах. Какое изменить?</PanelNote>
+              <PanelNote className="px-2 py-1.5">{choice.ask ?? "Этот текст есть в коде в нескольких местах. Какое изменить?"}</PanelNote>
               <div className="max-h-60 overflow-y-auto">
                 {choice.found.map((at) => (
                   <RowButton key={at.file + at.note} size="lg" title={at.file} onClick={at.write}>
