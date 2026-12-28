@@ -19,7 +19,7 @@ jobs:
       - run: npm ci
       - run: npm run package -w @tasweer/desktop -- arm64
       - run: swiftc trial/click.swift -o trial/click && swiftc trial/layout.swift -o trial/layout
-      - run: node trial/keys.mjs packages/desktop trial-out
+      - run: node trial/keys2.mjs packages/desktop trial-out
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: keys, path: trial-out, retention-days: 2, if-no-files-found: ignore }
