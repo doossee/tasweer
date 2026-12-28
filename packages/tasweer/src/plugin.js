@@ -789,6 +789,14 @@ export default function tasweer(given = {}, chosen = false) {
       'picture-keep': ({ data }) => project.assets.keep(data),
       /** Whether another picture can take the place of this one, and where the code names it. */
       image: (asked) => project.findImage(asked),
+      'picture-weigh': ({ src }) => new Images(project).weigh(src),
+      /** Lighter files for pictures of the site, each wherever the code names it. */
+      'picture-lighten': ({ pictures, title, page }) =>
+        together(async () => {
+          const files = []
+          for (const one of pictures) files.push(...(await new Images(project).lighten(one)).files)
+          return files
+        }, title, page),
       /** Whether something that is being carried can go to a place. */
       fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
       clear: () =>

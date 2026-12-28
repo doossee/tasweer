@@ -196,8 +196,8 @@ export type Changes = Record<string, string | null>
 export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
 export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
-/** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. */
-export type Photo = { kept: string; name: string; width: number; height: number; bytes: number }
+/** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back. */
+export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean }
 /** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
 export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string }
 /** Where the code names it. `about` is what the data around says of itself. */
@@ -233,7 +233,7 @@ type ServerEdit =
   | { type: 'phrase'; id: string; was: string; value: string }
 
 /** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[] } }
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; light?: boolean } }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -400,11 +400,14 @@ export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Li
 /** Where the page finds a picture shown to Claude. */
 export const pictureUrl = (name: string) => `${API}picture/${name}`
 /** Gives the server a picture for the site, in base64. It comes back in a kind that browsers show. */
-export const keepPicture = (data: string) => call<{ kept: string; bytes: number }>('picture-keep', { data })
+export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy'>>('picture-keep', { data })
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
 export const findPicture = ({ src, ids, sheet, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, sheet, nth, words })
+
+/** The weight of a picture of the site. It is unknown for one from elsewhere, and `heavy` only where a lighter one can take its place. */
+export const weighPicture = (src: string) => call<{ bytes: number | null; heavy: boolean }>('picture-weigh', { src })
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

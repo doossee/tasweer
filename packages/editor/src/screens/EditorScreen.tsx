@@ -1037,6 +1037,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     tree: frame?.tree,
     say,
     stage: actions.stage,
+    onLighten: (pictures) => send("picture-lighten", { pictures, title: here("картинка"), page: onSite(path) }),
     onCarry: (files) => setCarried({ files }),
     onStuck: (why, over, files) => say(why, false, { label: "Поручить Claude", run: () => askToSwap(files, over) }),
   })
@@ -1064,10 +1065,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const turn = turns.current
     const was = new Set(model.edits.map((e) => e.uid))
     setCarried(null)
-    const made = await photos.put(files, goal)
-    if (!made) return void (given && setCarried({ files }))
+    const put = await photos.put(files, goal)
+    if (!put) return void (given && setCarried({ files }))
+    const made = put.model
     if (node) follow(turn, node.id, tree.byId.get(node.id)!.indexOf(node))
-    if (given || told >= TOLD) return
+    if (given || put.heavy || told >= TOLD) return
     setTold(told + 1)
     // It may have been meant for Claude.
     const run = async () => {
@@ -1162,7 +1164,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             ) : picks.length > 1 ? (
               <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} />
+              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}

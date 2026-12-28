@@ -140,9 +140,10 @@ type ElementProps = {
   send: Send
   onSelect(node: TreeNode): void
   onSwap(): void
+  onLighten(src: string, file: File): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, actions, doing, send, onSelect, onSwap }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, actions, doing, send, onSelect, onSwap, onLighten }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -244,7 +245,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       {(el.texts.length > 0 || content.length > 0 || picture) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
-          {picture && <PictureField dom={picture} onSwap={onSwap} />}
+          {picture && <PictureField dom={picture} onSwap={onSwap} onLighten={onLighten} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}

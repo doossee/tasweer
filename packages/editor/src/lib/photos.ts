@@ -2,9 +2,11 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown } from "@/lib/api"
+import { addressOf, findPicture, keptUrl, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown } from "@/lib/api"
+import { lighter } from "@/lib/lighter"
 import { keep } from "@/lib/pictures"
 import { chainOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { weightOf } from "@/lib/words"
 
 /** A picture on the page. */
 export type Spot = Shown & { dom: Element }
@@ -92,17 +94,32 @@ export function seenOf(dom: Element): Rect {
   return { left, top, right, bottom }
 }
 
+/** How wide the whole picture is on the page, with the parts that its frame cuts off. */
+export function widthOn(dom: Element, { width, height }: { width: number; height: number }): number {
+  const box = dom.getBoundingClientRect()
+  return Math.max(box.width, (box.height * width) / height)
+}
+
+/** The block that something put at a place is going to be in. */
+const boxAt = (tree: Tree, place: Place) => {
+  const dom = tree.byId.get(addressOf(place))?.[0]?.doms[0]
+  return ("into" in place ? dom : dom?.parentElement) ?? null
+}
+const roomIn = (box: Element) => {
+  const { paddingLeft, paddingRight } = lookOf(box)
+  return box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+}
+
 /** What the page does to a picture that is put at a place. */
 export function lookAt(tree: Tree, place: Place, photos: Photo[]) {
-  const dom = tree.byId.get(addressOf(place))?.[0]?.doms[0]
-  const box = "into" in place ? dom : dom?.parentElement
+  const box = boxAt(tree, place)
   if (!box) return undefined
   const probe = box.ownerDocument.createElement("img")
   box.append(probe)
   const fluid = lookOf(probe).maxWidth !== "none"
   probe.remove()
-  const { display, alignItems, flexDirection, paddingLeft, paddingRight } = lookOf(box)
-  const room = box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+  const { display, alignItems, flexDirection } = lookOf(box)
+  const room = roomIn(box)
   const stretches = display.includes("flex") && /^(normal|stretch)$/.test(alignItems)
   // One that is wider than the column anyway takes all of it.
   return { fluid, stretch: stretches && (flexDirection.startsWith("row") || photos.some((p) => p.width < room)) }
@@ -128,6 +145,8 @@ type Options = {
   tree: Tree | undefined
   say: Say
   stage(edit: EditInput): Promise<Model | null>
+  /** Puts lighter files in the place of pictures of the site. */
+  onLighten(pictures: { src: string; kept: string }[]): Promise<Model | null>
   /** Pictures that do not know their place yet. */
   onCarry(files: File[]): void
   /** This picture cannot be changed by hand. `files` are those that were to take its place, if they have been chosen already. */
@@ -135,7 +154,7 @@ type Options = {
 }
 
 /** Puts pictures of the person on the site. */
-export function usePhotos({ tree, say, stage, onCarry, onStuck }: Options) {
+export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Options) {
   /** They are on their way. */
   const [busy, setBusy] = useState(false)
   const [question, setQuestion] = useState<Question | null>(null)
@@ -154,14 +173,44 @@ export function usePhotos({ tree, say, stage, onCarry, onStuck }: Options) {
     const index = goal.index ?? (await locate(goal.over, files))
     return index === null ? null : { type: "picture", ...shown, ...photos[0], index }
   }
-  /** Without a place they wait for one. Returns what came of it. */
+  /** The same pictures in lighter files. */
+  const lighten = async (all: { src: string; file: File }[]) => {
+    setBusy(true)
+    try {
+      const photos = await Promise.all(all.map(({ file }) => keep(file)))
+      const made = await onLighten(all.map(({ src }, i) => ({ src, kept: photos[i].kept })))
+      if (made) say(`${all.length > 1 ? "Картинки стали легче" : "Картинка стала легче"}: ${weightOf(photos.reduce((sum, p) => sum + p.bytes, 0))}`)
+    } catch (error) {
+      fail(error as Error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  /** Says that pictures which have just been put on the page are too heavy for it, if there are lighter ones. */
+  const offer = async (heavy: { photo: Photo; shown: number }[], { edits }: Model) => {
+    // Two files may be the same picture, and then it stands in the project once.
+    const places = new Map(heavy.map((one) => [edits.findLast((e) => e.type === "asset" && e.kept === one.photo.kept)?.file, one]))
+    const found = await Promise.all([...places].map(async ([at, { photo, shown }]) => {
+      const file = at ? await lighter({ ...photo, url: keptUrl(photo.kept) }, shown).catch(() => null) : null
+      return file && { src: `/${at}`, file, was: photo.bytes }
+    }))
+    const all = found.filter((one) => one !== null)
+    if (!all.length) return
+    const [was, now] = [all.reduce((sum, one) => sum + one.was, 0), all.reduce((sum, { file }) => sum + file.size, 0)]
+    say(`${all.length > 1 ? "Картинки весят" : "Картинка весит"} ${weightOf(was)}, страница будет открываться дольше`, false, { label: `Уменьшить до ${weightOf(now)}`, run: () => void lighten(all) })
+  }
+  /** Without a place they wait for one. Returns what came of it, and whether there is still something to say about them. */
   const put = async (files: File[], goal: Goal | null) => {
     setBusy(true)
     try {
       const photos = await Promise.all(files.map(keep))
       if (!goal) return onCarry(files), null
+      const box = !goal.over && tree ? boxAt(tree, goal.place) : null
+      const heavy = photos.filter((p) => p.heavy).map((photo) => ({ photo, shown: goal.over ? widthOn(goal.over.dom, photo) : box ? roomIn(box) : photo.width }))
       const edit = await editOf(goal, photos, files)
-      return edit && (await stage(edit))
+      const model = edit && (await stage(edit))
+      if (model && heavy.length) void offer(heavy, model)
+      return model && { model, heavy: heavy.length > 0 }
     } catch (error) {
       return fail(error as Error), null
     } finally {
@@ -172,6 +221,7 @@ export function usePhotos({ tree, say, stage, onCarry, onStuck }: Options) {
     busy,
     question,
     put,
+    lighten,
     /** Asks for new ones. */
     async pick(place: Place | null) {
       const files = await pickFiles(true)
