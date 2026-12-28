@@ -12,7 +12,7 @@ export const places = (n: number) => plural(n, "месте", "местах", "м
 
 const TAGS: Record<string, string> = {
   main: "Содержимое", section: "Секция", header: "Шапка", footer: "Подвал", nav: "Навигация", aside: "Боковая панель",
-  form: "Форма", ul: "Список", ol: "Список", li: "Пункт списка", img: "Картинка", svg: "Иконка", button: "Кнопка", input: "Поле", a: "Ссылка", Link: "Ссылка",
+  form: "Форма", ul: "Список", ol: "Список", li: "Пункт списка", img: "Картинка", svg: "Иконка", button: "Кнопка", input: "Поле", a: "Ссылка", Link: "Ссылка", NavLink: "Ссылка",
   h1: "Заголовок 1", h2: "Заголовок 2", h3: "Заголовок 3", p: "Абзац", span: "Текст", label: "Подпись",
 }
 
@@ -25,7 +25,8 @@ export function nameOf(model: Model, el: ElementInfo): string {
     if (classes.includes("flex")) return classes.includes("flex-col") ? "Колонка" : "Ряд"
     return "Блок"
   }
-  return TAGS[el.tag] ?? el.tag
+  // `item.icon`: which one it is, only the data knows.
+  return TAGS[el.tag] ?? (/icon$/i.test(el.tag) ? TAGS.svg : el.tag)
 }
 
 /** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */

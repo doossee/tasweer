@@ -441,6 +441,22 @@ export class Project {
     return { files: [mod.file], select: after.draft.elements.has(born) ? born : null }
   }
 
+  /** Edits that were made as one, in their order. */
+  async stageAll(edits) {
+    const files = new Set()
+    let select = null
+    /** A block that has gone to another file has another address there, and the next ones may stand after it. */
+    const born = new Map()
+    for (const edit of edits) {
+      const at = edit.place && born.get(addressOf(edit.place))
+      const done = await this.stage(at ? { ...edit, place: { [Object.keys(edit.place)[0]]: at } } : edit)
+      if (edit.type === 'move' && done.select) born.set(edit.id, done.select)
+      for (const file of done.files) files.add(file)
+      select = done.select ?? select
+    }
+    return { files: [...files], select }
+  }
+
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods) {
     const live = this.live(mod)

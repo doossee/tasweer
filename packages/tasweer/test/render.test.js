@@ -390,6 +390,20 @@ test('a block moves to another file with its imports, and back as one step', asy
   assert.equal(p.edits.length, 0)
 })
 
+test('several blocks move to another file in their order', async () => {
+  const { p } = project({ ...files, 'src/parts/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <p>x</p>\n    </aside>\n  )\n}\n' })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  // The second is told to stand after the first, whose address is another one by then.
+  await p.track(() => p.stageAll([
+    { type: 'move', id: id('h1'), name: 'h1', place: { after: id('p') } },
+    { type: 'move', id: id('Button'), name: 'Button', place: { after: id('h1') } },
+  ]))
+  const side = (await p.output()).find((o) => o.file === 'src/parts/Side.tsx').after
+  assert.match(side, /<p>x<\/p>\s*<h1 className="text-xl">Hello<\/h1>\s*<Button>Go<\/Button>\s*<\/aside>/)
+  assert.equal(p.past.length, 1)
+})
+
 test('copied blocks go anywhere with all they need, even when they are gone from their place', async () => {
   const { p } = project({
     ...files,

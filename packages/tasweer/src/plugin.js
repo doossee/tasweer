@@ -554,17 +554,7 @@ export default function tasweer(given = {}, chosen = false) {
     const routes = {
       model: () => state(),
       /** Several edits sent together count as one step for undo. */
-      edit: ({ edit }) =>
-        together(async () => {
-          const files = []
-          let select = null
-          for (const e of [edit].flat()) {
-            const done = await project.stage(e)
-            files.push(...done.files)
-            select = done.select ?? select
-          }
-          return { files: [...new Set(files)], select }
-        }),
+      edit: ({ edit }) => together(() => project.stageAll([edit].flat())),
       unstage: ({ uid }) => change(() => project.unstage(uid)),
       copy({ ids, clip }) {
         project.copy(ids, clip)

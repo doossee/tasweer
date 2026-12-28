@@ -69,6 +69,9 @@ type Source = { title: string; note: string; write(): void }
 
 const QUIET = "tasweer-quiet"
 
+/** The background of a page, which is white when it has none. */
+const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => d.defaultView!.getComputedStyle(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
+
 const outlineVariants = cva("pointer-events-none absolute", {
   variants: {
     tone: { plain: "border-mark", component: "border-mark-component", custom: "border-mark-custom" },
@@ -116,6 +119,8 @@ export function DeviceFrame(props: Props) {
   /** The words under the pointer stand in several places of the code. */
   const [choice, setChoice] = useState<{ found: Source[]; rect: Rect } | null>(null)
   const [overflow, setOverflow] = useState(false)
+  /** The colour of the page goes under it too: any other would shine through at the round corners. */
+  const [paper, setPaper] = useState("transparent")
   const [, redraw] = useState(0)
   /** `kept`: one of several that are selected. */
   const drag = useRef<{ node: TreeNode; kept: boolean; x: number; y: number; active: boolean } | null>(null)
@@ -163,6 +168,7 @@ export function DeviceFrame(props: Props) {
           read.current = tree
           setTree(tree)
           setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
+          setPaper(paperOf(d))
           latest.current.onReady(latest.current.device.id, d, tree, texts)
           health(tree)
           texts = false
@@ -540,14 +546,15 @@ export function DeviceFrame(props: Props) {
         </figcaption>
       )}
       <div className="relative">
-        <div data-on={props.on || undefined} className="relative overflow-clip rounded-xl bg-mark-foreground" style={{ width: device.width * scale, height }}>
+        <div data-on={props.on || undefined} className="relative overflow-clip rounded-xl" style={{ width: device.width * scale, height, background: paper }}>
           <iframe
             ref={iframe}
             src={path}
             title={device.name}
             data-device={device.width}
             onLoad={onLoad}
-            className="origin-top-left border-0"
+            // Without a scheme of its own a page in a dark window would get a white sheet under it.
+            className="origin-top-left border-0 scheme-normal"
             // A little more than is seen: parts of a pixel would leave a line of the background below.
             style={{ width: device.width, height: Math.ceil(height / scale) + 1, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
           />

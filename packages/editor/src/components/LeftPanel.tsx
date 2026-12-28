@@ -63,7 +63,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
       {rows.map(({ node, key, depth, parent }) => {
         const el = model.elements[node.id]
         const component = isComponent(model, el)
-        const Icon = component ? Component : el.texts.length ? Type : parent ? LayersIcon : Box
+        const Icon = component ? Component : el.texts.length || (el.dynamicText && !parent) ? Type : parent ? LayersIcon : Box
         const text = el.texts[0]?.value
         const hint = component && text ? text : text || parent ? "" : firstWords(node)
         const picked = selected === node || more.includes(node.id)

@@ -1219,6 +1219,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             {comparing && (
               <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
             )}
+            {checking && !staged && (
+              <CanvasNote data-checking="" className="py-2 pr-4">
+                <LoaderCircle className="size-4 shrink-0 animate-spin text-component" />
+                <span>{model.showOriginal ? "Сравниваю со страницей без ваших правок" : "Проверяю, как страница держится на ширинах от 320 до 1536"}</span>
+              </CanvasNote>
+            )}
             {model.showOriginal && !checking && (
               <CanvasNote data-before="">
                 <span>Так было до правок</span>
