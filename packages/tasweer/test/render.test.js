@@ -13,7 +13,7 @@ import { rebase } from '../src/rebase.js'
 import { EditError } from '../src/render.js'
 import { detect } from '../src/config.js'
 import { addImports } from '../src/imports.js'
-import { slug } from '../src/sessions.js'
+import { slug } from '../src/slug.js'
 import { template } from '../src/templates.js'
 import MagicString from 'magic-string'
 

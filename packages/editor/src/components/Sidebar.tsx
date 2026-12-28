@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { Check, ChevronDown, ChevronRight, Ellipsis, GitBranch, LoaderCircle, PanelLeft, Plus } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Ellipsis, GitBranch, GitPullRequestArrow, LoaderCircle, PanelLeft, Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { RowButton } from "@/components/ui/row-button"
@@ -44,7 +44,8 @@ const FEW = 6
 function SessionState({ session: { working, status, edits } }: { session: Session }) {
   if (working) return <LoaderCircle className="animate-spin text-component" />
   if (status === "empty") return null
-  if (status === "applied") return <Check className="text-muted-foreground" />
+  if (status === "applied" || status === "merged") return <Check className="text-muted-foreground" />
+  if (status === "sent") return <GitPullRequestArrow className="text-component" />
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
       {status === "saved" ? <GitBranch className="text-component" /> : <i className="size-1.5 rounded-full bg-custom" />}

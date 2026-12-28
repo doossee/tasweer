@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react"
-import { Check, GitCommitHorizontal, SplitSquareHorizontal, Trash2 } from "lucide-react"
+import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2 } from "lucide-react"
 
+import type { Say, Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
+import { gistOf, SendPanel, SentNote } from "@/components/SendPanel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +11,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type CommitTarget, type Diff, type Model } from "@/lib/api"
+import { cn } from "@/lib/utils"
 import { describe, plural } from "@/lib/words"
 
 type Props = {
@@ -18,13 +21,23 @@ type Props = {
   onClear(): void
   onApply(): void
   onCommit(message: string, target: CommitTarget): void
+  /** Starts everything that goes before a review. */
+  onSend(): void
+  /** Claude puts right what the checks have found. */
+  onFix(): void
   /** Shows the page as it was, or brings the edits back. */
   onOriginal(): void
+  send: Send
+  say: Say
 }
 
 /** All that differs from the files on disk: the edits, the code they make, and the ways to keep it. */
-export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, onOriginal }: Props) {
+export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
   const session = model.sessions.find((s) => s.id === model.session)
+  const { delivery } = model
+  /** While the edits are checked one may look at the list again. */
+  const [aside, setAside] = useState<string | null>(null)
+  const [committing, setCommitting] = useState(false)
   const [diff, setDiff] = useState<Diff | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [target, setTarget] = useState<CommitTarget>("session")
@@ -33,10 +46,14 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
   }, [model.edits, model.written])
   const live = model.edits.some((e) => !e.stale)
   const text = message ?? session?.name ?? ""
+  const sent = session?.sent
 
-  if (!model.edits.length && !model.written.length) return <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
+  if (delivery && aside !== delivery.key) return <SendPanel delivery={delivery} busy={busy} send={send} onBack={() => setAside(delivery.key)} onFix={onFix} />
+  const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
+  if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
     <>
+      {note}
       <div className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="grid gap-3 p-2 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <div className="min-w-0">
@@ -72,41 +89,61 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
           </div>
         </div>
       </div>
-      {diff && diff.dirty.length > 0 && (
-        <p className="mx-2.5 shrink-0 rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">В этих файлах есть ваши незакоммиченные правки, они тоже попадут в коммит: {diff.dirty.join(", ")}</p>
-      )}
       <footer className="flex shrink-0 flex-col gap-2 p-2.5">
         {model.git.repo ? (
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (text.trim()) onCommit(text, target)
-            }}
-          >
-            <Segmented aria-label="Куда коммитить" value={target} onValueChange={(v) => setTarget(v as CommitTarget)}>
-              <SegmentedItem value="session" title={`Ветка ${session?.branch}. Ваши файлы не изменятся.`}>
-                <span className="truncate">Отдельная ветка</span>
-              </SegmentedItem>
-              <SegmentedItem value="current" title="Файлы будут записаны и закоммичены в текущую ветку.">
-                <span className="truncate">{model.git.branch || "Текущая"}</span>
-              </SegmentedItem>
-            </Segmented>
-            <div className="flex gap-2">
-              <Input className="flex-1" value={text} aria-label="Сообщение коммита" placeholder="Сообщение коммита" onChange={(e) => setMessage(e.target.value)} />
-              <Button type="submit" variant="secondary" disabled={!text.trim() || busy || (!live && !model.written.length)}>
-                <GitCommitHorizontal />
-                Коммит
-              </Button>
-            </div>
-          </form>
+          <>
+            <Button variant="ghost" size="sm" className="self-start px-1.5 text-muted-foreground" aria-expanded={committing} onClick={() => setCommitting(!committing)}>
+              <ChevronRight className={cn("transition-transform", committing && "rotate-90")} />
+              Сделать коммит здесь
+            </Button>
+            {committing && (
+              <form
+                className="flex flex-col gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (text.trim()) onCommit(text, target)
+                }}
+              >
+                {diff && diff.dirty.length > 0 && <p className="rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">В этих файлах есть ваши незакоммиченные правки, они тоже попадут в коммит: {diff.dirty.join(", ")}</p>}
+                <Segmented aria-label="Куда коммитить" value={target} onValueChange={(v) => setTarget(v as CommitTarget)}>
+                  <SegmentedItem value="session" title={`Ветка ${session?.branch}. Ваши файлы не изменятся.`}>
+                    <span className="truncate">Отдельная ветка</span>
+                  </SegmentedItem>
+                  <SegmentedItem value="current" title="Файлы будут записаны и закоммичены в текущую ветку.">
+                    <span className="truncate">{model.git.branch || "Текущая"}</span>
+                  </SegmentedItem>
+                </Segmented>
+                <div className="flex gap-2">
+                  <Input className="flex-1" value={text} aria-label="Сообщение коммита" placeholder="Сообщение коммита" onChange={(e) => setMessage(e.target.value)} />
+                  <Button type="submit" variant="secondary" disabled={!text.trim() || busy || (!live && !model.written.length)}>
+                    <GitCommitHorizontal />
+                    Коммит
+                  </Button>
+                </div>
+              </form>
+            )}
+          </>
         ) : (
           <PanelNote>Папка не под git, коммит недоступен</PanelNote>
         )}
-        <Button disabled={!live || busy} onClick={onApply}>
+        <Button variant={model.git.server ? "secondary" : "default"} disabled={!live || busy} onClick={onApply}>
           <Check />
           Записать в файлы
         </Button>
+        {delivery ? (
+          <Button onClick={() => setAside(null)}>
+            {delivery.status === "ready" ? <SendIcon /> : <LoaderCircle className={cn(delivery.status !== "failed" && "animate-spin")} />}
+            {gistOf(delivery)}
+          </Button>
+        ) : (
+          model.git.server &&
+          session?.status !== "sent" && (
+            <Button disabled={busy || (!live && !model.written.length)} onClick={onSend}>
+              <SendIcon />
+              {sent && !sent.merged ? "Отправить новые правки" : "Отправить на проверку"}
+            </Button>
+          )
+        )}
       </footer>
     </>
   )

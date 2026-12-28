@@ -81,4 +81,6 @@ export const STATUS: Record<Session["status"], { label: string; tone: "default" 
   saved: { label: "В ветке", tone: "component" },
   applied: { label: "Применён", tone: "success" },
   empty: { label: "Без правок", tone: "default" },
+  sent: { label: "На проверке", tone: "component" },
+  merged: { label: "Принято", tone: "success" },
 }

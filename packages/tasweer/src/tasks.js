@@ -1,12 +1,12 @@
 // Talks with Claude Code about elements of the page. It works on a copy of the project, so nothing
 // of the developer's changes: what it has done joins the drafts, where it can be taken back.
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createInterface } from 'node:readline'
 import { applyPatch, createTwoFilesPatch } from 'diff'
+import { ask, Lost, SHOWN } from './claude.js'
 
 /** Three, so that variants of one element are made side by side. */
 const PARALLEL = 3
@@ -18,12 +18,8 @@ export const DIRECTIONS = [
 ]
 /** Claude Code knows them by these names, and picks the newest of each itself. */
 export const MODELS = ['opus', 'sonnet', 'haiku']
-const SIGN_IN = 'Claude Code не вошёл в аккаунт. Откройте терминал, выполните claude и войдите, затем повторите задачу. В приложении Tasweer есть кнопка входа в списке слева.'
-const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep']
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.tasweer'])
 const LIMIT = 1 << 20
-/** Where the pictures of a request lie in the copy: a folder that is never compared, so they do not count as changes. */
-const SHOWN = '.tasweer'
 /** What Claude Code reads by itself wherever it works. */
 const NOTES = ['CLAUDE.md', '.claude/CLAUDE.md']
 /** Hooks and permissions of the project are made for the project itself, not for a copy without its packages. */
@@ -31,7 +27,8 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
 
 /**
  * A message and what came of it. Messages written while Claude is busy are answered together, in the last of them.
- * @typedef {{ text: string, pictures: string[], answer: string, patches: Patch[], applied?: boolean }} Turn
+ * @typedef {{ text: string, details?: string, pictures: string[], answer: string, patches: Patch[], applied?: boolean }} Turn
+ *   `details` go to Claude and are not shown: the person has seen them elsewhere
  * @typedef {{ file: string, created?: boolean, patch: string }} Patch
  */
 
@@ -153,7 +150,7 @@ const short = (text) => (text.length > 200 ? `${text.slice(0, 200)}…` : text).
 export function prompt(task, { uiDir, resumed = false, place = () => null, others = [] }) {
   const asked = unanswered(task)
   const earlier = task.turns.slice(0, task.turns.length - asked.length)
-  const said = ({ text, pictures }) => text + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
+  const said = ({ text, details, pictures }) => text + (details ? `\n\n${details}` : '') + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
   const { page, width, within = [], nth } = task.where ?? {}
   const where = [
     page && `Страница: ${page}${width ? `, ширина экрана ${width}` : ''}`,
@@ -163,7 +160,7 @@ export function prompt(task, { uiDir, resumed = false, place = () => null, other
   const parts = [
     !resumed && 'Ты правишь код сайта на React вместе с человеком. Он смотрит на страницу в визуальном редакторе, выбирает на ней элемент и пишет, что изменить. Твои правки сразу появляются у него на странице.',
     resumed && `Человек пишет дальше. ${PLACED[place(earlier.length - 1)] ?? ''} Код мог измениться с прошлого раза, поэтому перед правкой прочитай файл заново.`.replace('  ', ' '),
-    [`Элемент: ${task.label}`, `Место: ${task.file}:${task.line}`, ...where, 'Код элемента:', task.code].join('\n'),
+    [...(task.element ? [`Элемент: ${task.label}`, `Место: ${task.file}:${task.line}`] : []), ...where, ...(task.element ? ['Код элемента:', task.code] : [])].join('\n'),
     !resumed && others.length > 0 && `Недавно человек просил и о другом:\n${others.map((o) => `- ${o.label}: «${short(o.text)}». Ответ: ${short(o.answer)}`).join('\n')}`,
     !resumed && earlier.length > 0 && `Ваш разговор до этого:\n\n${earlier.map((t, i) => [`Человек: ${said(t)}`, t.answer && `Ты: ${t.answer}`, PLACED[place(i)] && `(${PLACED[place(i)]})`].filter(Boolean).join('\n')).join('\n\n')}`,
     `Комментарий:\n${asked.map(said).join('\n\nУточнение: ')}`,
@@ -182,91 +179,6 @@ export function prompt(task, { uiDir, resumed = false, place = () => null, other
     ].filter(Boolean).join('\n'),
   ]
   return `${parts.filter(Boolean).join('\n\n')}\n`
-}
-
-/** What a tool call looks like to someone who just waits. */
-const progress = ({ name, input }) => {
-  const file = String(input?.file_path ?? input?.path ?? '')
-  if (path.basename(path.dirname(file)) === SHOWN) return 'Смотрит картинку'
-  return name === 'Edit' || name === 'Write' ? `Меняет ${path.basename(file)}` : name === 'Read' ? `Читает ${path.basename(file)}` : 'Ищет в коде'
-}
-
-/** A task must not go on alone after the editor is closed. */
-const children = new Set()
-process.on('exit', () => children.forEach((c) => c.kill()))
-
-/** The conversation that was to be continued is no longer on this computer. */
-class Lost extends Error {}
-
-/** In words for the person, who does not see the terminal. */
-function explain(reason) {
-  if (/not logged in|n't signed in|authentication error|\/login\b|invalid api key|authentication_error|OAuth token/i.test(reason)) return SIGN_IN
-  if (/hit your .*limit|usage limit|rate.?limit/i.test(reason)) return `Лимит Claude на сейчас исчерпан. ${reason}`
-  return reason
-}
-
-/**
- * One run of Claude Code without a terminal. It can read and edit the copy, and nothing else.
- * @param {{ model?: string, resume?: string, onStep(step: string): void, onWords(text: string): void, onSession(id: string): void }} options
- * @returns {Promise<string>} the answer
- */
-function runClaude(text, cwd, signal, options, without = []) {
-  const { model, resume, onStep, onWords, onSession } = options
-  const flags = [
-    ['--output-format', 'stream-json'], ['--verbose'], ['--include-partial-messages'], ['--permission-mode', 'acceptEdits'],
-    ['--tools', TOOLS.join(',')], ['--strict-mcp-config'], ...(model ? [['--model', model]] : []), ...(resume ? [['--resume', resume]] : []),
-  ]
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.env.TASWEER_CLAUDE ?? 'claude', ['-p', ...flags.filter(([name]) => !without.includes(name)).flat()], { cwd, stdio: ['pipe', 'pipe', 'pipe'], signal })
-    children.add(child)
-    child.on('close', () => children.delete(child))
-    let errors = ''
-    let result = null
-    let words = ''
-    child.stderr.on('data', (d) => (errors = (errors + d).slice(-2000)))
-    child.stdin.on('error', () => {})
-    child.stdin.end(text)
-    const hear = {
-      system: (m) => m.subtype === 'init' && m.session_id && onSession(m.session_id),
-      stream_event({ event }) {
-        if (event?.type === 'content_block_start') {
-          words = ''
-          if (event.content_block?.type === 'thinking') onStep('Думает')
-        }
-        if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta') onWords((words += event.delta.text))
-      },
-      assistant({ message }) {
-        for (const part of message?.content ?? []) {
-          if (part.type === 'tool_use') onStep(progress(part))
-          if (part.type === 'text') onWords(part.text)
-        }
-      },
-      result: (m) => (result = m),
-    }
-    createInterface({ input: child.stdout }).on('line', (line) => {
-      let message
-      try {
-        message = JSON.parse(line)
-      } catch {
-        return
-      }
-      if (Object.hasOwn(hear, message?.type)) hear[message.type](message)
-    })
-    child.on('error', (error) => {
-      if (signal.aborted) return resolve('')
-      reject(new Error(error.code === 'ENOENT' ? 'Claude Code не найден. Установите его, выполните в терминале claude и войдите, затем запустите задачу ещё раз.' : error.message))
-    })
-    child.on('close', () => {
-      if (signal.aborted) return resolve('')
-      if (result && !result.is_error && !/^error/.test(result.subtype ?? '')) return resolve(String(result.result ?? '').trim() || 'Готово.')
-      const reason = String(result?.result || result?.errors?.join('\n') || errors || 'Claude Code завершился без ответа.').trim()
-      if (resume && /no conversation found/i.test(`${reason} ${errors}`)) return reject(new Lost(reason))
-      // An older Claude Code does without what it does not know yet.
-      const unknown = reason.match(/unknown option '(--[\w-]+)/)?.[1]
-      if (unknown && !without.includes(unknown) && unknown !== '--tools') return resolve(runClaude(text, cwd, signal, options, [...without, unknown]))
-      reject(new Error(explain(reason)))
-    })
-  })
 }
 
 export class Tasks {
@@ -290,8 +202,8 @@ export class Tasks {
     this.waiting = []
   }
 
-  create({ text, pictures, ...about }) {
-    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [turn(text, pictures)], ...about }
+  create({ text, details, pictures, ...about }) {
+    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [{ ...turn(text, pictures), ...(details && { details }) }], ...about }
   }
 
   start(task) {
@@ -353,6 +265,8 @@ export class Tasks {
       }
       for (const name of task.turns.flatMap((t) => t.pictures)) put(`${SHOWN}/${name}`, fs.readFileSync(this.host.picture(name)))
       const on = {
+        tools: ['Read', 'Edit', 'Write', 'Glob', 'Grep'],
+        flags: [['--permission-mode', 'acceptEdits']],
         model: task.model,
         onStep: (step) => this.hear(task, signal, { step }),
         onWords: (words) => this.hear(task, signal, {}, words),
@@ -363,9 +277,9 @@ export class Tasks {
       const asked = unanswered(task)
       const about = { uiDir: this.host.uiDir(), place: (i) => this.host.place?.(task, i) ?? null, others: this.host.others?.(task) }
       const [whole, next] = [prompt(task, about), prompt(task, { ...about, resumed: true })]
-      const again = () => runClaude(whole, cwd, signal, on)
-      const answer = await (task.claude
-        ? runClaude(next, cwd, signal, { ...on, resume: task.claude }).catch((error) => {
+      const again = () => ask(whole, cwd, signal, on)
+      const { text: answer } = await (task.claude
+        ? ask(next, cwd, signal, { ...on, resume: task.claude }).catch((error) => {
             if (error instanceof Lost) return again()
             throw error
           })
@@ -374,7 +288,7 @@ export class Tasks {
       const patches = changesIn(cwd, before).map(patchOf)
       // The new version of a variant holds the changes of the ones before it.
       if (task.group) for (const t of task.turns) t.patches = []
-      Object.assign(asked.at(-1), { answer, patches })
+      Object.assign(asked.at(-1), { answer: answer || 'Готово.', patches })
       task.status = patches.length ? 'review' : 'answered'
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -398,5 +312,5 @@ export const plainTask = ({ turns, claude, code, ...task }, place = () => null) 
   // Between the answer and the page there is a moment that nobody has to see.
   status: task.status === 'review' && !task.group ? 'running' : task.status,
   text: turns[0].text,
-  turns: turns.map(({ patches, applied, ...t }, i) => ({ ...t, files: patches.map(({ file, patch }) => ({ file, added: count(patch, '+'), removed: count(patch, '-') })), place: patches.length ? place(i) : null })),
+  turns: turns.map(({ patches, applied, details, ...t }, i) => ({ ...t, files: patches.map(({ file, patch }) => ({ file, added: count(patch, '+'), removed: count(patch, '-') })), place: patches.length ? place(i) : null })),
 })

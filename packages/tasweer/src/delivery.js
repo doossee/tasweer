@@ -1,0 +1,680 @@
+// The way of the edits to the people who look at them: a branch from the newest code, the checks of
+// the project, a push and a request to merge. All of it goes on in a copy of the repository beside
+// the developer's folder (a git worktree), so nothing in that folder changes.
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { checksOf, managerOf, run, tail } from './checks.js'
+import { ask, dataOf } from './claude.js'
+import { slug } from './slug.js'
+
+/** Branches that live on and that nobody works in directly. Any other one is somebody's task. */
+const LASTING = /^(develop|development|dev|main|master|trunk|next|stage|staging|prod|production|release)$|^release\//
+const TYPED = /^(\w+)(?:\(([^)]+)\))?!?: /
+/** Where the results of the checks go in the description. */
+const RESULTS = '{{checks}}'
+const TEMPLATE = /^(default|(pull|merge)_request_template)\.md$/i
+const FOLDER = 'tasweer-send-'
+/** Hooks of the project are for the person's commit and push, not for what is done here to prepare them. */
+const QUIET = ['-c', `core.hooksPath=${os.devNull}`]
+
+class Stopped extends Error {}
+
+const readText = (file) => {
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null
+  const content = fs.readFileSync(file)
+  return content.includes(0) ? null : content.toString()
+}
+const put = (file, text) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+}
+const names = (list) => list.split('\0').filter(Boolean)
+const most = (words) => [...new Set(words)].sort((a, b) => words.filter((w) => w === b).length - words.filter((w) => w === a).length)[0]
+/** What a tool said, without the numbers that differ from run to run. */
+const said = (log) => new Set(log.split('\n').map((l) => l.replace(/\d+/g, '#').trim()).filter(Boolean))
+
+const copies = new Map()
+function drop(dir) {
+  try {
+    execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: copies.get(dir), stdio: 'ignore' })
+  } catch {}
+  copies.delete(dir)
+  fs.rmSync(path.dirname(dir), { recursive: true, force: true })
+}
+process.on('exit', () => [...copies.keys()].forEach(drop))
+
+/** Copies that were left because Tasweer did not get to close as usual. */
+export async function sweepCopies(repo) {
+  const tmp = fs.realpathSync(os.tmpdir())
+  for (const name of fs.readdirSync(tmp).filter((n) => n.startsWith(FOLDER))) {
+    try {
+      process.kill(Number(name.slice(FOLDER.length).split('-')[0]), 0)
+    } catch (error) {
+      if (error.code === 'ESRCH') fs.rmSync(path.join(tmp, name), { recursive: true, force: true })
+    }
+  }
+  await repo.call(['worktree', 'prune']).catch(() => {})
+}
+
+/**
+ * Packages are linked one by one: what tools keep beside them, such as .vite and .cache, stays
+ * apart, and packages of this very repository lead into the copy.
+ */
+function linkPackages(top, copy, folder) {
+  const [from, to] = [top, copy].map((dir) => path.join(dir, folder, 'node_modules'))
+  if (!fs.existsSync(from) || fs.existsSync(to)) return
+  const link = (name) => {
+    try {
+      const real = path.relative(top, fs.realpathSync(path.join(from, name)))
+      const own = !real.startsWith('..') && !real.split(path.sep).includes('node_modules')
+      fs.symlinkSync(own ? path.join(copy, real) : path.join(from, name), path.join(to, name))
+    } catch {} // It leads nowhere in the folder either.
+  }
+  fs.mkdirSync(to, { recursive: true })
+  for (const name of fs.readdirSync(from)) {
+    if (name.startsWith('@')) {
+      fs.mkdirSync(path.join(to, name))
+      for (const inner of fs.readdirSync(path.join(from, name))) link(path.join(name, inner))
+    } else if (!name.startsWith('.') || name === '.bin' || name === '.pnpm') link(name)
+  }
+}
+
+/** Where a server shows a repository, by the address git uses. */
+export function pageOf(url) {
+  const [, host, rest] = url.match(/^(?:https?:\/\/(?:[^@/]*@)?|ssh:\/\/(?:[^@/]*@)?|[^@/:]+@)([\w-]+(?:\.[\w-]+)+)(?::\d+)?[:/](.+?)(?:\.git)?\/?$/) ?? []
+  return host ? { page: `https://${host}/${rest}`, kind: /gitlab/.test(host) ? 'gitlab' : host === 'github.com' ? 'github' : null } : null
+}
+
+const shape = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
+const TEXT = { type: 'string' }
+const DESCRIBED = shape({ branch: TEXT, title: TEXT, description: TEXT })
+const REVIEWED = shape({ findings: { type: 'array', items: shape({ file: TEXT, line: { type: 'integer' }, serious: { type: 'boolean' }, text: TEXT }) } })
+/** Here Claude only looks. */
+const LOOKING = { tools: ['Read', 'Glob', 'Grep'], flags: [['--no-session-persistence'], ['--disallowedTools', 'Read(**/.env)', 'Read(**/.env.*)']] }
+
+/**
+ * @typedef {{ id: string, label: string, command?: string, folder?: string, status: 'waiting' | 'running' | 'ok' | 'failed' | 'off', seconds?: number, note?: string, old?: boolean }} Step
+ *   `old`: it fails without the edits too, so they are not to blame
+ * @typedef {{ branch: string, server: string, target: string, base: string, commit: string, tip: string, disk: string | null, title: string, url: string | null, made: boolean, at: string, merged?: boolean }} Sent
+ *   `base` and `commit` hold the edits between them, `tip` is what was pushed: others may work in the branch too. `disk`: the files as they were in the folder, when they had something that is in no commit. `made`: the request to merge is open
+ */
+export class Delivery {
+  /**
+   * @param {{
+   *   repo: ReturnType<typeof import('./git.js').git>,
+   *   session: { id: string, name: string, sent?: Sent },
+   *   checks?: (string | object)[],
+   *   off: string[],
+   *   requests: string[],
+   *   files: { file: string, mine: string, base: string | null, head: string | null }[],
+   *   changed(): void,
+   *   heard(step: string, line: string): void,
+   *   ready(): void,
+   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit. `requests`: what the person asked Claude for
+   */
+  constructor(host) {
+    this.host = host
+    /** Tells one try from another. */
+    this.key = randomUUID()
+    /** @type {'preparing' | 'ready' | 'sending' | 'sent' | 'failed' | 'stopped'} */
+    this.status = 'preparing'
+    /** @type {Step[]} */
+    this.steps = [{ id: 'copy', label: 'Правки на свежем коде', status: 'running' }]
+    this.logs = new Map()
+    /** @type {{ file: string, line: number | null, serious: boolean, text: string }[]} */
+    this.findings = []
+    /** The words of the request. What the person has typed stays as it is, whatever Claude comes up with. */
+    this.words = { branch: '', title: '', body: '' }
+    this.typed = new Set()
+    this.problem = ''
+    /** Files where the code on the server is another one by now. */
+    this.clash = []
+    /** Files that also hold changes of the person's own, which had to come along. */
+    this.mixed = []
+    /** What the files of an open request would be without the work of others in it. */
+    this.wanted = []
+    /** Commits of the person's own that are not on the server yet. */
+    this.extra = 0
+    this.control = new AbortController()
+  }
+
+  get stopped() {
+    return this.control.signal.aborted
+  }
+
+  /** Nothing stands in the way: what fails without the edits too does not count. */
+  get passed() {
+    return this.steps.every((s) => s.status !== 'failed' || s.old)
+  }
+
+  step(id) {
+    return this.steps.find((s) => s.id === id)
+  }
+
+  set(id, news) {
+    Object.assign(this.step(id), news)
+    if (!this.stopped) this.host.changed()
+  }
+
+  /** git in the copy. */
+  async git(args, options) {
+    const out = await this.host.repo.call(args, { cwd: this.dir, ...options })
+    if (this.stopped) throw new Stopped()
+    return out
+  }
+
+  /** A command of the project in the copy, with its output shown as it comes. */
+  async run(id, command, folder = '.', signal = this.control.signal, env) {
+    const done = await run(command, { cwd: path.join(this.dir, folder), signal, env, onLine: (line) => this.host.heard(id, line) })
+    if (this.stopped) throw new Stopped()
+    return done
+  }
+
+  async start() {
+    try {
+      await this.plan()
+      await this.copy()
+      await this.commit()
+      this.set('copy', { status: 'ok' })
+      this.find()
+    } catch (error) {
+      if (!this.stopped) {
+        this.problem = (error.stderr || error.message).trim()
+        this.status = 'failed'
+        this.steps[0].status = 'failed'
+      }
+      return this.drop()
+    }
+    await this.work()
+  }
+
+  stop() {
+    this.control.abort()
+    this.status = 'stopped'
+    this.drop()
+  }
+
+  drop() {
+    if (copies.has(this.dir)) drop(this.dir)
+  }
+
+  /** Whether the server has a branch right now. */
+  async lives(branch) {
+    const { repo } = this.host
+    return repo.call(['ls-remote', '--exit-code', '--heads', this.server, `refs/heads/${branch}`], { env: await repo.unattended(), timeout: 30_000 }).then(() => true, () => false)
+  }
+
+  /** Decides where the edits go: a branch of their own that starts from a lasting one, or the branch of a task the folder is on. */
+  async plan() {
+    const { repo, session } = this.host
+    await repo.fetch().catch(() => this.set('copy', { note: 'Сервер не отвечает, беру код, полученный раньше' }))
+    const { branch, upstream } = await repo.status()
+    this.server = await repo.serverOf(upstream)
+    if (!this.server) throw new Error('У репозитория нет сервера, отправлять некуда.')
+    this.place = pageOf(await repo.call(['remote', 'get-url', '--push', this.server]))
+    const head = await repo.ref('HEAD')
+    if (!head) throw new Error('В репозитории ещё нет ни одного коммита.')
+    const there = (name) => repo.ref(`refs/remotes/${this.server}/${name}`)
+    const main = (await repo.call(['symbolic-ref', '--quiet', '--short', `refs/remotes/${this.server}/HEAD`]).catch(() => '')).slice(this.server.length + 1)
+    const lasting = []
+    for (const name of new Set([main, 'develop', 'dev', 'main', 'master'])) if (name && (await there(name))) lasting.push(name)
+    const { sent } = session
+    const open = sent && !sent.merged && (await this.lives(sent.branch)) && !(await repo.holds(`refs/remotes/${this.server}/${sent.target}`, sent)) ? sent : null
+    if (branch && branch !== main && !LASTING.test(branch)) {
+      let least = Infinity
+      for (const name of lasting) {
+        const far = Number(await repo.call(['rev-list', '--count', `refs/remotes/${this.server}/${name}..HEAD`]))
+        if (far < least) [least, this.target] = [far, name]
+      }
+      Object.assign(this, { task: true, from: head, join: upstream && (await repo.ref(`refs/remotes/${upstream}`)), open: open?.branch === branch ? open : null })
+      this.words.branch = branch
+    } else if (open) {
+      // Sent already and not taken yet: new edits join the same request.
+      Object.assign(this, { open, target: open.target, from: await there(open.branch) })
+      this.words.branch = open.branch
+    } else {
+      this.target = branch && (await there(branch)) ? branch : lasting[0]
+      if (this.target) Object.assign(this, { from: head, join: await there(this.target), extra: Number(await repo.call(['rev-list', '--count', '--no-merges', `refs/remotes/${this.server}/${this.target}..HEAD`])) })
+    }
+    if (!this.target) throw new Error('На сервере нет ветки, в которую можно предложить правки.')
+  }
+
+  async copy() {
+    const { repo, files } = this.host
+    const { top, prefix } = await repo.place()
+    if (!files.length && !this.extra) throw new Error('Отправлять пока нечего.')
+    if (this.stopped) throw new Stopped()
+    Object.assign(this, { top, prefix, folder: prefix.replace(/\/$/, '') || '.' })
+    // Some tools show the name of the folder, so it is the usual one.
+    this.dir = path.join(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `${FOLDER}${process.pid}-`)), path.basename(top))
+    copies.set(this.dir, top)
+    await this.git([...QUIET, 'worktree', 'add', '--quiet', '--detach', this.dir, this.from], { cwd: top })
+    if (this.join) {
+      await this.git([...QUIET, 'merge', '--quiet', '--no-edit', this.join]).catch(async (error) => {
+        this.clash = error instanceof Stopped ? [] : names(await this.git(['diff', '--name-only', '--diff-filter=U', '-z'], { raw: true }))
+        throw this.clash.length ? new Error('Ваши коммиты не соединяются с новыми на сервере. Сначала обновите ветку.') : error
+      })
+    }
+    this.base = await this.git(['rev-parse', 'HEAD'])
+    await this.lay(files)
+    await this.furnish()
+  }
+
+  /** Puts the edits over the newest code, and only them: other changes in the same files stay in the folder. */
+  async lay(files) {
+    const { repo } = this.host
+    const open = this.open && !this.task ? this.open : null
+    for (const { file, ...texts } of files) {
+      const full = path.join(this.dir, this.prefix, file)
+      const now = readText(full)
+      let next
+      if (open) {
+        // What was sent before is there, perhaps with somebody's additions.
+        const wanted = await this.over(await repo.at(open.base, file), texts, file)
+        if (wanted !== null) this.wanted.push({ file, content: wanted })
+        const sent = await repo.at(open.commit, file)
+        next = wanted === null || (now !== wanted && (now === null) !== (sent === null)) ? null : now === null ? wanted : await repo.merge(wanted, sent, now)
+      } else next = await this.over(now, texts, file)
+      if (next === null) this.clash.push(file)
+      else if (next !== now) put(full, next)
+    }
+    if (open) await this.takeBack(open, files.map((f) => f.file))
+    if (this.clash.length) throw new Error('В этих файлах код на сервере уже другой, и правки к нему не подходят. Обновите ветку: правки, которым не нашлось места, будут отмечены в списке.')
+  }
+
+  /** The edits over some version of a file. Where they touch changes of the person's own, those come along. */
+  async over(text, { mine, base, head }, file) {
+    const { repo } = this.host
+    if (text === null) {
+      // Deleted by others in the meantime, or a new one of the person's own.
+      if (head !== null) return null
+      if (base !== null) this.mixed.push(file)
+      return mine
+    }
+    if (base === null) return text === mine ? mine : null
+    const alone = await repo.merge(mine, base, text)
+    if (alone !== null || head === null || head === base) return alone
+    const together = await repo.merge(mine, head, text)
+    if (together !== null) this.mixed.push(file)
+    return together
+  }
+
+  /** Files that were sent and have no edits any more go back to what they were. */
+  async takeBack({ base, commit }, files) {
+    const { repo } = this.host
+    const sent = names(await repo.call(['diff', '--name-only', '--no-renames', '-z', '--relative', base, commit], { raw: true }))
+    for (const file of sent.filter((f) => !files.includes(f))) {
+      const full = path.join(this.dir, this.prefix, file)
+      const [was, then, now] = [await repo.at(base, file), await repo.at(commit, file), readText(full)]
+      if (now === null || then === null) continue
+      if (was === null) now === then ? fs.rmSync(full) : this.clash.push(file)
+      else {
+        const next = await repo.merge(was, then, now)
+        next === null ? this.clash.push(file) : put(full, next)
+      }
+    }
+  }
+
+  /** What the checks need and git does not keep: packages, generated code, files the project lists for its copies. */
+  async furnish() {
+    const { top, dir } = this
+    const list = async (...args) => names(await this.git(['ls-files', '-z', ...args], { cwd: top, raw: true })).filter((f) => !f.includes('node_modules/'))
+    const ignored = await list('--others', '--ignored', '--exclude-standard', '--', `${this.prefix}src`)
+    // The same list that Claude Code goes by when it makes a worktree.
+    const wanted = fs.existsSync(path.join(top, '.worktreeinclude')) ? await list('--others', '--ignored', '--exclude-from=.worktreeinclude') : []
+    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|json)$/.test(f)), ...wanted]) {
+      const to = path.join(dir, file)
+      if (fs.existsSync(to) || !fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })?.isFile()) continue
+      fs.mkdirSync(path.dirname(to), { recursive: true })
+      fs.copyFileSync(path.join(top, file), to)
+    }
+    const { name, lock, folder } = managerOf(dir, this.folder)
+    if (lock && readText(path.join(dir, lock)) !== readText(path.join(top, lock))) {
+      this.set('copy', { note: 'Ставлю пакеты новой версии проекта' })
+      const { ok } = await this.run('copy', { npm: 'npm ci --prefer-offline --no-audit --no-fund', pnpm: 'pnpm install --frozen-lockfile --prefer-offline', yarn: 'yarn install --frozen-lockfile', bun: 'bun install --frozen-lockfile' }[name], folder)
+      if (!ok) fs.rmSync(path.join(dir, folder, 'node_modules'), { recursive: true, force: true })
+      this.set('copy', { note: ok ? '' : 'Пакеты новой версии не поставились, проверяю с теми, что есть' })
+    }
+    for (const file of await list('--', 'package.json', '*/package.json')) linkPackages(top, dir, path.dirname(file))
+    // The folder with the hooks of husky is not kept in git.
+    const hooks = await this.git(['config', '--default', '', 'core.hooksPath'])
+    if (hooks && !path.isAbsolute(hooks) && !fs.existsSync(path.join(dir, hooks)) && fs.existsSync(path.join(top, hooks))) {
+      fs.mkdirSync(path.dirname(path.join(dir, hooks)), { recursive: true })
+      fs.symlinkSync(path.join(top, hooks), path.join(dir, hooks))
+    }
+  }
+
+  /** The commit is made at once, because checks look at commits. Its words may still change. */
+  async commit() {
+    await this.git(['add', '--all', '--', this.folder])
+    this.files = names(await this.git(['diff', '--cached', '--name-only', '--no-renames', '-z', this.base], { raw: true }))
+    if (!this.files.length && !this.extra) throw new Error(this.open ? 'Всё это уже отправлено.' : `Эти правки уже есть в ветке ${this.target}.`)
+    await this.guess()
+    this.tip = this.base
+    if (!this.files.length) return
+    const hooks = path.resolve(this.dir, await this.git(['rev-parse', '--git-path', 'hooks']))
+    if (['pre-commit', 'prepare-commit-msg', 'commit-msg'].some((name) => fs.existsSync(path.join(hooks, name)))) {
+      this.steps.push({ id: 'hooks', label: 'Проверки при коммите', status: 'running' })
+      const { ok, log } = await this.write(this.words.title)
+      this.logs.set('hooks', log)
+      this.set('hooks', { status: ok ? 'ok' : 'failed' })
+      if (!ok) await this.write(this.words.title, '--no-verify')
+    } else {
+      const { ok, log } = await this.write(this.words.title)
+      if (!ok) throw new Error(`Коммит не создан. ${log}`)
+    }
+    this.tip = await this.git(['rev-parse', 'HEAD'])
+  }
+
+  /** `git commit` as the person would run it, with the hooks. */
+  write(message, ...flags) {
+    const file = path.join(path.dirname(this.dir), 'message')
+    fs.writeFileSync(file, `${message}\n`)
+    return this.run(this.step('hooks') ? 'hooks' : 'copy', ['git', 'commit', '--quiet', ...flags, '-F', file])
+  }
+
+  /** A title and a branch in the way the repository names them. Claude has better ones in a while, if it is there. */
+  async guess() {
+    const { session } = this.host
+    const list = async (...args) => (await this.git(args)).split('\n').filter(Boolean)
+    this.subjects = await list('log', '-40', '--no-merges', '--format=%s', this.base, '--', this.folder)
+    this.branches = (await list('for-each-ref', '--sort=-committerdate', '--format=%(refname)', `refs/remotes/${this.server}`)).map((r) => r.slice(`refs/remotes/${this.server}/`.length)).filter((b) => b !== 'HEAD')
+    const about = [...new Set(this.files.map((f) => path.basename(/^index\.\w+$/.test(path.basename(f)) ? path.dirname(f) : f).replace(/\.\w+$/, '')))]
+    const typed = this.subjects.map((s) => s.match(TYPED)).filter(Boolean)
+    const russian = this.subjects.filter((s) => /[а-яё]/i.test(s)).length > this.subjects.length / 2
+    const what = `${russian ? 'поправить' : 'update'} ${about.slice(0, 3).join(', ')}${about.length > 3 ? ` +${about.length - 3}` : ''}`
+    const scope = most(typed.map((m) => m[2]).filter(Boolean))
+    this.words.title = !this.files.length ? (this.subjects[0] ?? '') : typed.length > this.subjects.length * 0.4 ? `fix${scope ? `(${scope})` : ''}: ${what}` : what[0].toUpperCase() + what.slice(1)
+    if (this.words.branch) return
+    const kinds = this.branches.map((b) => b.match(/^(\w+)\//)?.[1])
+    const kind = ['fix', 'bugfix', 'feat', 'feature'].find((k) => kinds.includes(k)) ?? 'tasweer'
+    // The name that a set of edits gets by itself says nothing.
+    this.words.branch = await this.free(`${kind}/${slug(/^Правки \d/.test(session.name) ? about.slice(0, 3).join(' ') : session.name)}`)
+  }
+
+  /** The same name, or the first one after it that nobody has taken. */
+  async free(name) {
+    let found = name
+    for (let n = 2; this.branches.includes(found) || (await this.host.repo.ref(`refs/heads/${found}`)); n++) found = `${name}-${n}`
+    return found
+  }
+
+  /** Everything that is to be done before sending. */
+  find() {
+    this.rules = ['REVIEW.md', '.github/REVIEW.md', 'docs/REVIEW.md'].find((f) => fs.existsSync(path.join(this.dir, f)))
+    const about = this.files.length > 0
+    this.steps.push(
+      ...(about ? [{ id: 'describe', label: 'Название и описание от Claude' }] : []),
+      ...checksOf(this.dir, this.folder, this.host.checks),
+      ...(about ? [{ id: 'review', label: this.rules ? `Взгляд Claude по ${path.basename(this.rules)}` : 'Взгляд Claude' }] : []),
+    )
+    for (const step of this.steps) step.status ??= this.host.off.includes(step.id) ? 'off' : 'waiting'
+  }
+
+  /** Goes on until nothing waits. Claude looks and writes while the commands of the project run one after another. */
+  async work() {
+    if (this.working) return
+    this.working = true
+    this.status = 'preparing'
+    this.host.changed()
+    try {
+      const next = (test) => this.steps.find((s) => s.status === 'waiting' && test(s))
+      while (next(() => true)) {
+        const commands = async () => {
+          for (let step; (step = next((s) => s.command)); ) await this.check(step)
+        }
+        await Promise.all([commands(), next((s) => s.id === 'describe') && this.describe(), next((s) => s.id === 'review') && this.review()])
+        await this.compare()
+      }
+      this.status = 'ready'
+      this.host.changed()
+      this.host.ready()
+    } catch (error) {
+      if (!this.stopped) throw error
+    } finally {
+      this.working = false
+    }
+  }
+
+  /** @param {Step} step */
+  async check(step) {
+    const from = Date.now()
+    const { signal } = (step.control = new AbortController())
+    this.set(step.id, { status: 'running', old: undefined, note: '' })
+    const { ok, log } = await this.run(step.id, step.command, step.folder, AbortSignal.any([signal, this.control.signal]))
+    this.logs.set(step.id, log)
+    // It may have been switched off or asked for anew while it ran.
+    if (!signal.aborted) this.set(step.id, { status: ok ? 'ok' : 'failed', seconds: Math.round((Date.now() - from) / 1000) })
+  }
+
+  /** A check may have been failing before the edits: what fails is run on the code without them. */
+  async compare() {
+    const failed = this.steps.filter((s) => s.command && s.status === 'failed' && s.old === undefined)
+    if (!failed.length || !this.files.length) return
+    const go = (commit) => this.git([...QUIET, 'checkout', '--quiet', '--detach', '--force', commit])
+    await go(this.base)
+    for (const step of failed) {
+      this.set(step.id, { status: 'running', note: 'Смотрю, проходит ли она без ваших правок' })
+      const { ok, log } = await this.run(step.id, step.command, step.folder)
+      const known = said(log)
+      const fresh = [...said(this.logs.get(step.id))].some((l) => !known.has(l) && (/fail|error|✗|×|✖|❌|not ok/i.test(l) || this.files.some((f) => l.includes(path.basename(f)))))
+      this.set(step.id, { status: 'failed', old: !ok && !fresh, note: '' })
+    }
+    await go(this.tip)
+  }
+
+  /** What Claude is shown of the edits. */
+  async diff() {
+    const text = await this.git(['diff', '--no-color', '-U4', this.base, this.tip], { raw: true })
+    return text.length > 80_000 ? `${text.slice(0, 80_000)}\n(дальше обрезано, остальное читай в файлах)` : text
+  }
+
+  /** The form of a request to merge that the repository keeps. */
+  template() {
+    for (const folder of ['.gitlab/merge_request_templates', '.github', 'docs', '.']) {
+      const at = path.join(this.dir, folder)
+      const found = fs.existsSync(at) ? fs.readdirSync(at).filter((n) => n.endsWith('.md')) : []
+      const name = found.find((n) => TEMPLATE.test(n)) ?? (folder.endsWith('templates') && found.length === 1 ? found[0] : null)
+      if (name) return readText(path.join(at, name))
+    }
+    return null
+  }
+
+  async describe() {
+    this.set('describe', { status: 'running', note: '' })
+    const template = this.template()
+    try {
+      const checks = this.steps.filter((s) => s.command && s.status !== 'off').map((s) => s.command)
+      const { requests } = this.host
+      const found = await this.look('describe', DESCRIBED, 240_000, [
+        'Правки сайта уходят коллегам на проверку. Напиши к ним название ветки, название запроса на слияние (оно же текст коммита) и описание.',
+        this.open && 'Это новый коммит в запрос, который уже открыт. Название должно говорить только о нём.',
+        requests.length > 0 && `О чём просил человек, который их делал:\n${requests.map((r) => `- ${r}`).join('\n')}`,
+        `Последние коммиты в этой части кода:\n${this.subjects.slice(0, 20).join('\n')}`,
+        `Последние ветки на сервере:\n${this.branches.slice(0, 20).join('\n')}`,
+        template && `Шаблон описания:\n${template}`,
+        `Правки:\n${await this.diff()}`,
+        [
+          'Правила:',
+          '- Следуй правилам этого репозитория: язык, вид названий ветки и коммита, разделы описания. Они в CLAUDE.md, CONTRIBUTING.md и в файлах, на которые те ссылаются. Чего там нет, делай как в последних коммитах и ветках.',
+          '- Имя ветки короткое, латиницей, о смысле правок.',
+          '- В описании расскажи простыми словами, что изменится для человека на сайте и зачем. Коротко. Только то, что видно из правок и просьб, без выдумок.',
+          `- Проверки выполняет Tasweer: ${checks.join(', ') || 'их в проекте нет'}. Где место их результатам, поставь отдельной строкой ${RESULTS}, вне блока кода. Сам результатов не пиши.`,
+          template && '- Сохрани заголовки шаблона. Подсказки в комментариях убери. Пункты, которых по правкам не проверить, оставь неотмеченными. Строки, которые заполняет только команда проекта, убери.',
+        ],
+      ])
+      const branch = String(found?.branch ?? '').trim()
+      if (!found?.title) throw new Error('Claude не ответил.')
+      if (!this.typed.has('title')) this.words.title = String(found.title).trim().split('\n')[0]
+      if (!this.typed.has('body')) this.words.body = String(found.description ?? '').trim()
+      if (branch && !this.typed.has('branch') && !this.open && !this.task && (await this.fits(branch))) this.words.branch = await this.free(branch)
+      this.set('describe', { status: 'ok' })
+    } catch (error) {
+      if (this.stopped) throw error
+      // Without Claude the person writes the words, so nothing stops here.
+      if (!this.typed.has('body')) this.words.body = [template?.replace(/<!--[\s\S]*?-->\n*/g, '').trim(), RESULTS].filter(Boolean).join('\n\n')
+      this.set('describe', { status: 'off', note: error.message })
+    }
+  }
+
+  async review() {
+    const step = this.step('review')
+    const { signal } = (step.control = new AbortController())
+    this.findings = []
+    this.set('review', { status: 'running', note: '' })
+    try {
+      const found = await this.look('review', REVIEWED, 900_000, [
+        'Посмотри правки сайта, перед тем как они уйдут коллегам на проверку. Ты только смотришь и ничего не меняешь.',
+        this.rules ? `Что и как проверять, написано в ${this.rules}. Прочитай его и файлы правил, на которые он ссылается, и следуй им.` : 'Проверь, что правки не ломают поведение и соблюдают правила репозитория из CLAUDE.md и файлов, на которые он ссылается.',
+        `Правки:\n${await this.diff()}`,
+        [
+          'Правила ответа:',
+          '- Только о строках, которые добавлены или изменены в этих правках. Остальной код читай, чтобы понять их.',
+          '- Замечание нужно, только если можешь показать, что именно не так. Вкус и мелочи не считаются. Линтер, типы и тесты запускаются отдельно, их не повторяй.',
+          '- serious: true, если с этим нельзя сливать: ошибка для пользователя, дыра в безопасности или прямое нарушение правил репозитория.',
+          '- text: одно-два предложения простыми словами на русском: что не так и что сделать.',
+          '- Не больше семи, важные первыми. Если всё хорошо, список пустой.',
+        ],
+      ], signal)
+      if (signal.aborted) return
+      if (!Array.isArray(found?.findings)) throw new Error('Claude не ответил.')
+      this.findings = found.findings.filter((f) => f?.text).slice(0, 10).map((f) => ({ file: this.own(String(f.file ?? '')), line: Number(f.line) || null, serious: Boolean(f.serious), text: String(f.text) }))
+      this.set('review', { status: this.findings.some((f) => f.serious) ? 'failed' : 'ok' })
+    } catch (error) {
+      if (this.stopped) throw error
+      if (!signal.aborted) this.set('review', { status: 'off', note: error.message })
+    }
+  }
+
+  /** One question to Claude about the copy. */
+  async look(id, schema, time, parts, signal = this.control.signal) {
+    const text = parts.filter(Boolean).map((p) => (Array.isArray(p) ? p.filter(Boolean).join('\n') : p)).join('\n\n')
+    const answer = await ask(text, this.dir, AbortSignal.any([this.control.signal, signal, AbortSignal.timeout(time)]), { ...LOOKING, schema, model: id === 'describe' ? 'sonnet' : null, onStep: (line) => this.host.heard(id, line) })
+    if (this.stopped) throw new Stopped()
+    return dataOf(answer)
+  }
+
+  /** A path in the repository as the project knows it. */
+  own(file) {
+    return file.startsWith(this.prefix) ? file.slice(this.prefix.length) : file
+  }
+
+  fits(branch) {
+    return this.host.repo.call(['check-ref-format', `refs/heads/${branch}`]).then(() => true, () => false)
+  }
+
+  /** The person switches a check on or off, or wants it once more. */
+  turn(id, on) {
+    const step = this.step(id)
+    if (!step || id === 'copy' || id === 'hooks' || this.status === 'sending') return
+    step.control?.abort()
+    if (id === 'review') this.findings = []
+    Object.assign(step, { status: on ? 'waiting' : 'off', note: '', old: undefined })
+    if (on) this.work()
+  }
+
+  /** Words of the request that the person has typed. */
+  type(words) {
+    for (const name of Object.keys(this.words)) {
+      if (typeof words[name] !== 'string' || words[name] === this.shown(name)) continue
+      this.words[name] = words[name]
+      this.typed.add(name)
+    }
+  }
+
+  /** The words as they go out: with what the checks said in its place. */
+  shown(name) {
+    if (name !== 'body' || !this.words.body.includes(RESULTS)) return this.words[name]
+    const ran = this.steps.filter((s) => s.command && ['ok', 'failed'].includes(s.status))
+    const results = ran.map((s) => `$ ${s.command}\n${tail(this.logs.get(s.id) ?? '', 5, 1000)}`.trim()).join('\n\n').replaceAll('```', "'''")
+    return this.words.body.replaceAll(RESULTS, () => (results ? `\`\`\`\n${results}\n\`\`\`` : '')).trim()
+  }
+
+  /**
+   * The step that leaves this computer. It is made only when the person says so.
+   * @returns {Promise<Sent | null>} null when it did not work out, and `problem` tells why
+   */
+  async send() {
+    const { repo } = this.host
+    this.status = 'sending'
+    this.problem = ''
+    this.host.changed()
+    try {
+      const [branch, title] = [this.words.branch.trim(), this.words.title.trim()]
+      if (!title) throw new Error('Напишите название.')
+      if (!branch || !(await this.fits(branch))) throw new Error('Такое имя ветки не подойдёт: нужны латинские буквы, цифры, дефис и косая черта.')
+      if (!this.open && !this.task && (await this.lives(branch))) throw new Error(`Ветка ${branch} на сервере уже есть. Назовите свою иначе.`)
+      if (this.files.length && title !== (await this.git(['log', '-1', '--format=%B']))) {
+        const { ok, log } = await this.write(title, '--amend', ...(this.step('hooks')?.status === 'failed' ? ['--no-verify'] : []))
+        if (!ok) throw new Error(`Проект не принял такое название коммита.\n${tail(log, 8, 600)}`)
+        this.tip = await this.git(['rev-parse', 'HEAD'])
+      }
+      const answer = await this.push(branch, title)
+      const made = answer.match(/https?:\/\/\S+\/-\/merge_requests\/\d+/)?.[0]
+      const offered = this.place?.kind === 'github' ? this.compared(branch, title) : answer.match(/https?:\/\/\S+/)?.[0]
+      const { open, tip } = this
+      const joined = open && !this.task
+      const commit = joined ? await repo.commitOver(open.base, this.wanted, title) : tip
+      // What was sent from files on the disk will meet them there when it comes back.
+      const unsaved = this.host.files.filter((f) => typeof f.disk === 'string' && f.disk !== f.head).map((f) => ({ file: f.file, content: f.disk }))
+      const disk = unsaved.length ? await repo.commitOver('HEAD', unsaved, title) : null
+      // Without these a branch that is deleted after the merge would take the commits with it.
+      for (const [name, at] of Object.entries({ commit, tip, ...(disk && { disk }) })) await repo.call(['update-ref', `refs/tasweer/sent/${this.host.session.id}/${name}`, at])
+      this.status = 'sent'
+      this.drop()
+      return {
+        branch, server: this.server, target: this.target, base: joined ? open.base : this.base, commit, tip, disk, title: open?.title ?? title,
+        url: made ?? open?.url ?? offered ?? null, made: Boolean(made ?? open?.made), at: new Date().toISOString(),
+      }
+    } catch (error) {
+      if (this.stopped) return null
+      this.status = 'ready'
+      this.problem = (error.stderr || error.message).trim()
+      return null
+    }
+  }
+
+  /** The page where GitHub offers to open a request, with everything filled in. */
+  compared(branch, title) {
+    return `${this.place.page}/compare/${encodeURIComponent(this.target)}...${encodeURIComponent(branch)}?${new URLSearchParams({ expand: '1', title, body: this.shown('body').slice(0, 5000) })}`
+  }
+
+  /** @returns {Promise<string>} what the server said */
+  async push(branch, title) {
+    // GitLab opens the request itself when the push asks for it.
+    const request = this.open || this.place?.kind === 'github' ? [] : ['create', `target=${this.target}`, `title=${title}`, `description=${this.shown('body').replace(/\r?\n/g, '\\n')}`].flatMap((o) => ['-o', `merge_request.${o}`])
+    const env = await this.host.repo.unattended()
+    const go = (options) => this.run('push', ['git', 'push', ...options, this.server, `${this.tip}:refs/heads/${branch}`], '.', this.control.signal, env)
+    let done = await go(request)
+    if (!done.ok && request.length && /does not support push options/.test(done.log)) done = await go([])
+    if (done.ok) return done.log
+    const reason = tail(done.log.replace(/^remote: ?/gm, '').replace(/^hint: .*$/gm, ''), 12, 1500)
+    if (/permission denied|could not read|authentication failed|access denied|not allowed to push/i.test(reason)) throw new Error(`Сервер не пустил. Проверьте, что с этого компьютера работает git push.\n${reason}`)
+    throw new Error(`Сервер не принял ветку.\n${reason}`)
+  }
+
+  /** What there is to put right, for Claude: a line for the talk, and the details that the person has seen already. */
+  complaint() {
+    const failed = this.steps.filter((s) => s.status === 'failed' && !s.old && s.id !== 'review')
+    const details = [
+      ...failed.map((s) => `Проверка «${s.label}»${s.command ? ` (${s.command})` : ''} не прошла. Конец её вывода:\n${tail(this.logs.get(s.id) ?? '', 80)}`),
+      this.findings.length > 0 && `Замечания к правкам:\n${this.findings.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''}: ${f.text}`).join('\n')}`,
+    ]
+    const names = [...failed.map((s) => `«${s.label}»`), this.findings.length > 0 && 'замечания Claude'].filter(Boolean)
+    return { text: `Исправь то, что нашли проверки: ${names.join(', ')}.`, details: details.filter(Boolean).join('\n\n') }
+  }
+
+  /** For the editor: everything but the logs. */
+  plain() {
+    const { key, status, target, problem, clash, mixed, extra, findings, task, open, passed } = this
+    return {
+      key, status, target, problem, clash, mixed, extra, findings, passed, task: Boolean(task), again: Boolean(open),
+      branch: this.words.branch, title: this.words.title, body: ['preparing', 'failed'].includes(status) ? null : this.shown('body'),
+      // There is something to read of a check that has run.
+      steps: this.steps.map(({ control, folder, ...step }) => ({ ...step, said: Boolean(this.logs.get(step.id)) })),
+    }
+  }
+}

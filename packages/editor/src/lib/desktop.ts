@@ -79,7 +79,7 @@ export const tell = (word: "sidebar" | "list/enter" | "list/leave" | "room/on" |
 
 /** Lets the app's window be opened, and edited in Tasweer, as an ordinary page. */
 function sample(): Desktop {
-  const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, working: false, commit: null })
+  const session = (id: string, name: string, status: Session["status"]): Session => ({ id, name, status, branch: `tasweer/${id}`, updated: new Date().toISOString(), edits: 0, tasks: 0, working: false, commit: null, sent: null })
   let state: DesktopState = {
     lights: true, version: "1.4.0", sidebar: true, list: true, keys: {}, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
     claude: { installed: true, signedIn: false, busy: false },

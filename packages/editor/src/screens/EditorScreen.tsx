@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { ArrowLeft, CircleAlert, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X } from "lucide-react"
+import { ArrowLeft, CircleAlert, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
+import { ApplyButton } from "@/components/ApplyButton"
 import { ChangesPanel } from "@/components/ChangesPanel"
 import { ComponentStage, type Look } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
@@ -11,6 +12,7 @@ import { InsertMenu, PIECES, type Piece } from "@/components/InsertMenu"
 import { ComponentInspector, ElementInspector, type Actions } from "@/components/Inspector"
 import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
 import { QuickBar } from "@/components/QuickBar"
+import { gistOf } from "@/components/SendPanel"
 import { SessionMenu } from "@/components/SessionMenu"
 import { ChatPanel } from "@/components/ChatPanel"
 import { SidePanel, type TabInfo } from "@/components/SidePanel"
@@ -179,7 +181,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The answer over the chat's line hides so much of the site from below. */
   const [lift, setLift] = useState(0)
   const [checking, setChecking] = useState(false)
-  const [problems, setProblems] = useState<Problem[] | null>(null)
+  /** What breaks at other widths, and what was about to be done with the edits. */
+  const [problems, setProblems] = useState<{ found: Problem[]; then: "apply" | "send" } | null>(null)
   /** Problems the developer has seen and let through. */
   const accepted = useRef(new Set<string>())
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -238,6 +241,26 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       else say(t.group ? `${t.label}: первый вариант готов` : `Claude: ${gist(t.turns.findLast((turn) => turn.answer)?.answer ?? "")}`, false, { label: "Открыть", run: () => (t.group ? setChoosing(t.group) : openTask(t.id)) })
     }
   }, [model.tasks])
+  const { delivery } = model
+  const session = model.sessions.find((s) => s.id === model.session)
+  const sent = session?.sent
+  const underway = delivery && (delivery.fixing || ["preparing", "sending"].includes(delivery.status))
+  const way = useRef({ status: delivery?.status, key: delivery?.key, at: sent?.at, session: model.session })
+  // The same with the checks and the sending: they go on while the person is busy with something else.
+  useEffect(() => {
+    const was = way.current
+    way.current = { status: delivery?.status, key: delivery?.key, at: sent?.at, session: model.session }
+    if (was.session !== model.session) return
+    const look = { label: "Посмотреть", run: () => showTab("changes") }
+    if (sent && sent.at !== was.at) {
+      const { url } = sent
+      say(sent.made ? "Правки отправлены на проверку" : `Ветка ${sent.branch} отправлена`, false, url ? { label: sent.made ? "Открыть запрос" : "Создать запрос", run: () => window.open(url) } : undefined)
+    } else if (delivery && delivery.key === was.key && delivery.status !== was.status && !inSight(dock, "changes")) {
+      if (delivery.status === "ready") say(delivery.problem ? "Отправить не получилось" : delivery.passed ? "Проверки прошли, правки можно отправлять" : "Проверки нашли ошибки", Boolean(delivery.problem) || !delivery.passed, look)
+      if (delivery.status === "failed") say("Отправить не получилось", true, look)
+    } else return
+    if (inDesktop) tell("ready")
+  }, [delivery?.key, delivery?.status, sent?.at, model.session])
   // The chat is about what is selected: another element is another talk.
   const about = model.tasks.find((t) => t.id === opened)?.element
   useEffect(() => {
@@ -340,7 +363,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** Before the files change, the page is tried at every common width. */
   const check = () => checkWidths(path).catch(() => [])
-  const tryApply = async () => {
+  const tryApply = async (then: "apply" | "send" = "apply") => {
     setChecking(true)
     let found = (await check()).filter((p) => !accepted.current.has(problemKey(p)))
     // The page may have been broken before: only what these edits have caused is worth a stop.
@@ -350,8 +373,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       found = found.filter((p) => !before.has(problemKey(p)))
     }
     setChecking(false)
-    if (!found.length) return apply()
-    setProblems(found)
+    if (!found.length) return finishers[then]()
+    setProblems({ found, then })
   }
   const show = (p: Problem) => {
     setProblems(null)
@@ -362,6 +385,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const apply = async () => {
     const next = await send("apply")
     if (next) finish(`Записано: ${plural(next.applied!.length, "файл", "файла", "файлов")}`)
+  }
+  /** What goes before a review goes on by itself, and the panel shows how far it is. */
+  const deliver = async () => {
+    showTab("changes")
+    await send("send-start", {})
+  }
+  const finishers = { apply, send: deliver }
+  /** The talk about what the checks have found is about the whole project, not about an element. */
+  const fixChecks = async () => {
+    const next = await send("send-fix", { where: { page: path, width: devices[0].width, within: [] } })
+    if (next) openTask(next.tasks[0].id)
   }
   const commit = async (message: string, target: CommitTarget) => {
     const next = await send("commit", { message, target })
@@ -698,9 +732,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             busy={busy || checking}
             onDrop={(uid) => send("unstage", { uid })}
             onClear={() => send("clear")}
-            onApply={tryApply}
+            onApply={() => tryApply()}
             onCommit={commit}
+            onSend={() => tryApply("send")}
+            onFix={fixChecks}
             onOriginal={() => compare(!model.showOriginal)}
+            send={send}
+            say={say}
           />
         )
       case "check":
@@ -715,7 +753,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 setChecking(true)
                 const found = await check()
                 setChecking(false)
-                if (found.length) setProblems(found)
+                if (found.length) setProblems({ found, then: "apply" })
                 else say("Страница держится на всех ширинах: от 320 до 1536")
               }}
             >
@@ -757,7 +795,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       onOpen={(t) => {
         if (!t) return setOpened(null)
         t.group ? setChoosing(t.group) : setOpened(t.id)
-        if (model.elements[t.element] && t.element !== page) reveal(t.element)
+        if (t.element && model.elements[t.element] && t.element !== page) reveal(t.element)
       }}
     />
   )
@@ -872,17 +910,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   <PanelRight />
                 </Button>
               </Tooltip>
-              {model.edits.length > 0 && (
-                <>
-                  <Tooltip label="Изменения" command="changes">
-                    <Button variant="ghost" size="sm" className="ml-1 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground" aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
-                      {plural(model.edits.length, "правка", "правки", "правок")}
-                    </Button>
-                  </Tooltip>
-                  <Button size="sm" className="ml-1" disabled={!model.edits.some((e) => !e.stale) || busy || checking} onClick={tryApply}>
-                    {checking ? "Проверяю" : "Применить"}
+              {(model.edits.length > 0 || model.written.length > 0 || delivery) && (
+                <Tooltip label="Изменения" command="changes">
+                  <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
+                    {underway && <LoaderCircle className="animate-spin text-component" />}
+                    {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(model.edits.length, "правка", "правки", "правок") : "Записано"}
                   </Button>
-                </>
+                </Tooltip>
+              )}
+              {model.edits.length > 0 && (
+                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking} sent={session?.status === "sent"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
               )}
             </div>
           </div>
@@ -911,7 +948,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     entered={entered}
                     selected={model.showOriginal ? null : current}
                     copy={copy}
-                    pins={tool === "view" ? [] : busyTasks.map((t) => t.element)}
+                    pins={tool === "view" ? [] : busyTasks.flatMap((t) => t.element ?? [])}
                     marks={checkOn && tool !== "view" && !entered}
                     interactive={tool === "view"}
                     height={Math.max(100, size.height - (devices.length > 1 ? CAPTION : 0))}
@@ -1024,13 +1061,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
       {problems && (
         <WidthsDialog
-          problems={problems}
+          problems={problems.found}
+          then={problems.then}
           onClose={() => setProblems(null)}
           onShow={show}
-          onApply={() => {
-            for (const p of problems) accepted.current.add(problemKey(p))
+          onGo={() => {
+            for (const p of problems.found) accepted.current.add(problemKey(p))
             setProblems(null)
-            apply()
+            finishers[problems.then]()
           }}
         />
       )}

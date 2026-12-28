@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
 import { changeConfig, readConfig } from './config.js'
+import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { preview } from './draft.js'
 import { git } from './git.js'
@@ -213,7 +214,7 @@ export default function tasweer(given = {}, chosen = false) {
       picture: (name) => pictures.file(name),
       uiDir: () => project.uiDir,
       drafted: (task) => baseOf(task).drafted(),
-      locate: (task) => locate(task.element, baseOf(task)),
+      locate: (task) => task.element && locate(task.element, baseOf(task)),
       place: placeOf,
       others: (task) =>
         (sessionOf(task)?.tasks ?? [])
@@ -225,22 +226,25 @@ export default function tasweer(given = {}, chosen = false) {
       finished: (task) => (queue = queue.then(() => settle(task)).catch((error) => config.logger.error(`[tasweer] ${error.stack}`))),
       changed() {
         sessions.save()
-        for (const res of listeners) res.write('data: changed\n\n')
+        tell('message')
       },
     })
     /** Words come many times a second, and nobody reads that fast. */
     const quiet = new Map()
-    function heard(task, words) {
-      const news = { ...quiet.get(task.id)?.news, id: task.id, step: task.step, ...(words !== null && { words }) }
-      if (quiet.has(task.id)) return void (quiet.get(task.id).news = news)
-      quiet.set(task.id, { news: {} })
-      tell('talk', news)
+    const often = (event, id, news, still) => {
+      if (quiet.has(id)) return void Object.assign(quiet.get(id), news)
+      quiet.set(id, {})
+      tell(event, { id, ...news })
       setTimeout(() => {
-        const { news: next } = quiet.get(task.id)
-        quiet.delete(task.id)
-        if (next.id && working(task)) tell('talk', next)
+        const next = quiet.get(id)
+        quiet.delete(id)
+        if (Object.keys(next).length && still()) tell(event, { id, ...next })
       }, 100)
     }
+    function heard(task, words) {
+      often('talk', task.id, { step: task.step, ...(words !== null && { words }) }, () => working(task))
+    }
+    const heardStep = (session, step, line) => often('talk', `${session}/${step}`, { step: line }, () => deliveries.has(session))
     /** Edits of a message go to the drafts, where they show on the page and wait for "apply" as always. */
     const putOn = (task, i, where = project) => where.stagePatches(task.turns[i].patches, pairOf(task, i), task.group ? `${task.turns[0].text} Вариант ${task.variant}` : task.turns[i].text)
     /** Groups in which the person has already looked for themselves. */
@@ -274,6 +278,8 @@ export default function tasweer(given = {}, chosen = false) {
           Object.assign(session, other.state(), { updated: new Date().toISOString() })
         }
         task.status = 'done'
+        const waiting = deliveries.get(session.id)
+        if (waiting?.fixing === task.id && session === sessions.current && waiting.print !== printOf()) await deliver(waiting.auto)
       } catch (error) {
         if (!(error instanceof EditError)) throw error
         // The message stays without an answer, so it can be asked again.
@@ -307,6 +313,91 @@ export default function tasweer(given = {}, chosen = false) {
         })
       }
     }
+    /** Edits on their way to a review, by the set they come from. */
+    const deliveries = new Map()
+    /** The edits as files: what is written and not in a commit yet, and the drafts over it. */
+    const outgoing = async () => {
+      const files = new Map()
+      const at = (file) => repo.at('HEAD', file)
+      for (const file of written) if (project.exists(file)) files.set(file, { file, mine: project.disk(file), base: await at(file), head: await at(file), disk: project.disk(file) })
+      for (const { file, before, after } of await project.output()) {
+        const head = await at(file)
+        if (after !== (written.has(file) ? head : before)) files.set(file, { file, mine: after, base: written.has(file) ? head : before, head, disk: before })
+      }
+      return [...files.values()]
+    }
+    const printOf = () => fingerprint(project.edits) + [...written]
+    async function deliver(auto) {
+      const session = sessions.current
+      if (!session) throw new EditError('Отправлять пока нечего.')
+      const files = await outgoing()
+      deliveries.get(session.id)?.stop()
+      const delivery = new Delivery({
+        repo,
+        session,
+        checks: options.checks,
+        off: sessions.off,
+        requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
+        files,
+        changed: () => tell('message'),
+        heard: (step, line) => heardStep(session.id, step, line),
+        ready: () => delivery.auto && delivery.passed && dispatch(session, delivery),
+      })
+      Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries(project.edits.map((e) => [e.uid, e.v ?? 0])) })
+      deliveries.set(session.id, delivery)
+      delivery.start().catch((error) => config.logger.error(`[tasweer] ${error.stack}`))
+    }
+    const delivering = () => {
+      const delivery = deliveries.get(sessions.current?.id)
+      if (!delivery) throw new EditError('Эта отправка уже закончена.')
+      return delivery
+    }
+    /** What the panel needs to know about the way of the open set to a review. */
+    const plainDelivery = () => {
+      const { current } = sessions
+      const delivery = current && deliveries.get(current.id)
+      if (!delivery) return null
+      const fixing = current.tasks.some((task) => task.id === delivery.fixing && !['done', 'failed'].includes(task.status))
+      return { ...delivery.plain(), id: current.id, auto: delivery.auto, outdated: delivery.print !== printOf(), fixing }
+    }
+    /** The edits leave this computer. The person has said so. */
+    async function dispatch(session, delivery) {
+      const sent = await delivery.send()
+      if (!sent) return
+      deliveries.delete(session.id)
+      session.sent = { ...sent, marks: delivery.marks, edits: delivery.edits }
+      sessions.save()
+      queue = queue.then(async () => {
+        // In the branch of a task the folder gets the commit too: the person goes on from there.
+        if (delivery.task) await update().then(({ dependencies }) => (news.dependencies ||= dependencies))
+        await accept()
+      }).catch((error) => config.logger.error(`[tasweer] ${error.stack}`))
+      await queue
+      tell('message')
+    }
+    /** The sent sets are known to the update: their files on the disk are not a second version of the same thing. */
+    const update = () => repo.update(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])))
+    /** Edits that came back with the code of the branch are not edits any more. */
+    async function accept() {
+      for (const session of sessions.list) {
+        const { sent } = session
+        if (!sent || sent.taken) continue
+        sent.merged ||= await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent)
+        if (!(await repo.holds('HEAD', sent))) continue
+        sent.taken = true
+        const own = session === sessions.current ? project : session
+        const left = own.edits.filter((e) => sent.marks[e.uid] !== (e.v ?? 0))
+        const gone = own.edits.filter((e) => !left.includes(e))
+        const before = own.edits
+        own.edits = left
+        session.applied += gone.length
+        if (own !== project) continue
+        follow(before)
+        await reopen()
+        await refresh([...new Set(gone.map((e) => e.file))])
+      }
+      sessions.save()
+    }
     const reopen = async () => {
       written.clear()
       const files = sessions.current?.written ?? []
@@ -314,14 +405,20 @@ export default function tasweer(given = {}, chosen = false) {
       for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
     }
     reopen()
+    sweepCopies(repo)
+    server.httpServer?.once('close', () => deliveries.forEach((d) => d.stop()))
     /** What the last look at the server of the repository gave, and whether an update brought other dependencies. */
-    const news = { checking: false, failed: null, dependencies: false }
+    const news = { checking: false, failed: null, dependencies: false, server: false }
+    /** Without a server there is nobody to send edits to. */
+    const knowServer = () => repo.serverOf().then((name) => (news.server = Boolean(name)), () => {})
+    knowServer()
     let looked = 0
     const look = async () => {
       if (news.checking || Date.now() - looked < 15_000) return
       looked = Date.now()
       news.checking = true
       const before = JSON.stringify([await repo.status(), news.failed])
+      await knowServer()
       try {
         await repo.fetch()
         news.failed = null
@@ -329,14 +426,18 @@ export default function tasweer(given = {}, chosen = false) {
         news.failed = error.killed ? 'Сервер не ответил за минуту.' : (error.stderr || error.message).trim().split('\n').at(-1)
       }
       news.checking = false
-      if (JSON.stringify([await repo.status(), news.failed]) !== before) for (const res of listeners) res.write('data: changed\n\n')
+      await (queue = queue.then(accept).catch(() => {}))
+      if (JSON.stringify([await repo.status(), news.failed]) !== before) tell('message')
     }
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
       try {
         const { clash, dependencies } = await run()
         news.dependencies ||= dependencies
-        if (!clash.length) await reopen()
+        if (!clash.length) {
+          await reopen()
+          await accept()
+        }
         const next = await state()
         sessions.save()
         return { ...next, clash }
@@ -387,6 +488,7 @@ export default function tasweer(given = {}, chosen = false) {
         session: current?.id ?? null,
         sessions: sessions.summary(),
         tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
+        delivery: plainDelivery(),
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
         speech: speech(),
@@ -470,6 +572,9 @@ export default function tasweer(given = {}, chosen = false) {
         return state()
       },
       'session-remove'({ id }) {
+        deliveries.get(id)?.stop()
+        deliveries.delete(id)
+        for (const name of ['commit', 'tip', 'disk']) repo.call(['update-ref', '-d', `refs/tasweer/sent/${id}/${name}`]).catch(() => {})
         sessions.remove(id)
         sweep()
         return switchTo(sessions.current)
@@ -616,8 +721,56 @@ export default function tasweer(given = {}, chosen = false) {
         await look()
         return { branches: await repo.branches() }
       },
-      'git-update': () => move('Обновить не получилось.', () => repo.update()),
+      'git-update': () => move('Обновить не получилось.', update),
       'git-switch': ({ branch }) => move('Сменить ветку не получилось.', () => repo.switch(branch)),
+      /** Everything that has to be done before the edits may go to a review. Nothing leaves this computer yet. */
+      async 'send-start'({ auto = false }) {
+        await deliver(Boolean(auto))
+        return state()
+      },
+      /** One of the checks is switched on or off, or started anew. The choice is kept for the next time. */
+      'send-step'({ id, on, keep: kept }) {
+        const delivery = delivering()
+        delivery.turn(id, Boolean(on))
+        if (kept) {
+          sessions.off = sessions.off.filter((s) => s !== id).concat(on ? [] : id)
+          sessions.save()
+        }
+        return state()
+      },
+      /** What the person has typed. */
+      'send-words'({ words = {}, auto }) {
+        const delivery = delivering()
+        delivery.type(words)
+        if (auto !== undefined) delivery.auto = Boolean(auto)
+        return state()
+      },
+      /** The step that is seen by others. */
+      async 'send-go'({ words = {} }) {
+        const delivery = delivering()
+        delivery.type(words)
+        if (delivery.status !== 'ready') throw new EditError('Проверки ещё идут.')
+        dispatch(sessions.current, delivery)
+        return state()
+      },
+      'send-stop'() {
+        const { id } = sessions.current ?? {}
+        deliveries.get(id)?.stop()
+        deliveries.delete(id)
+        return state()
+      },
+      'send-log': ({ id }) => ({ log: delivering().logs.get(id) ?? '' }),
+      /** Claude is shown what the checks have found, and works on the edits themselves. When it is done the checks start over. */
+      'send-fix'({ where, model }) {
+        const delivery = delivering()
+        const { text, details } = delivery.complaint()
+        const task = tasks.create({ element: null, label: 'Проверки', text, details, where, model: MODELS.includes(model) ? model : null })
+        sessions.current.tasks.unshift(task)
+        delivery.fixing = task.id
+        tasks.start(task)
+        sessions.save()
+        return state()
+      },
       async apply() {
         const files = await write()
         const next = await state()
@@ -671,10 +824,7 @@ export default function tasweer(given = {}, chosen = false) {
       return files
     }
 
-    server.watcher.on('all', (event, file) => {
-      if (!file.startsWith(project.src)) return
-      for (const res of listeners) res.write('data: changed\n\n')
-    })
+    server.watcher.on('all', (event, file) => file.startsWith(project.src) && tell('message'))
 
     // The editor may be rebuilt while it is open, for one when it edits itself.
     if (fs.existsSync(path.join(EDITOR, 'index.html'))) {
@@ -761,7 +911,7 @@ export default function tasweer(given = {}, chosen = false) {
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         // These take long and leave the drafts alone.
-        const apart = name === 'project-open' || name === 'speech-text' || name === 'git-look'
+        const apart = ['project-open', 'speech-text', 'git-look', 'send-log'].includes(name)
         const result = apart ? handler(body) : queue.then(() => handler(body))
         if (!apart) queue = result.catch(() => {})
         const answer = await result

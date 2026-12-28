@@ -368,7 +368,7 @@ export class Project {
     let next = [...mine, edit]
     if (at >= 0) {
       const old = mine[at]
-      const joined = { ...old, ...edit, uid: old.uid }
+      const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
       if (edit.type === 'class') joined.changes = { ...old.changes, ...edit.changes }
       const without = mine.filter((e) => e !== old)
       next = mine.with(at, joined)
@@ -482,7 +482,7 @@ export class Project {
     const { file, index, inner } = at
     const same = (e) => e.type === 'locale' && e.file === file && e.index === index && e.locale === locale && e.path.join('.') === way.join('.')
     const old = this.edits.find(same)
-    const edit = { type: 'locale', uid: old?.uid ?? randomBytes(4).toString('hex'), file, rev: '', space, path: way, locale, index, inner, value }
+    const edit = { type: 'locale', uid: old?.uid ?? randomBytes(4).toString('hex'), ...(old && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
     const rest = this.edits.filter((e) => !same(e))
     const code = this.disk(file)
     const before = foldText(file, code, rest.filter((e) => e.file === file))

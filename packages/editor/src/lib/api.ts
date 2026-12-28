@@ -16,7 +16,52 @@ export type Session = {
   /** Claude is busy with one of its tasks. */
   working: boolean
   commit: string | null
-  status: 'draft' | 'saved' | 'applied' | 'empty'
+  /** Where the edits were sent for a review. */
+  sent: Sent | null
+  status: 'draft' | 'saved' | 'applied' | 'empty' | 'sent' | 'merged'
+}
+
+/** `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken. */
+export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean }
+
+/** `old`: it fails without the edits too. `said`: there is something to read. */
+export type SendStep = { id: string; label: string; command?: string; status: 'waiting' | 'running' | 'ok' | 'failed' | 'off'; seconds?: number; note?: string; old?: boolean; said?: boolean }
+export type Finding = { file: string; line: number | null; serious: boolean; text: string }
+export type Words = { title: string; branch: string; body: string }
+/** Edits on their way to a review. */
+export type Delivery = {
+  /** Another one with every new try. */
+  key: string
+  /** The set of edits it comes from. */
+  id: string
+  status: 'preparing' | 'ready' | 'sending' | 'sent' | 'failed' | 'stopped'
+  steps: SendStep[]
+  findings: Finding[]
+  /** Nothing stands in the way. */
+  passed: boolean
+  title: string
+  branch: string
+  /** Known when the checks are over: what they said goes into it. */
+  body: string | null
+  /** The branch the edits are offered to. */
+  target: string
+  /** They go to the branch the folder is on. */
+  task: boolean
+  /** They join a request that is open already. */
+  again: boolean
+  problem: string
+  /** Files that have other code on the server in the same places. */
+  clash: string[]
+  /** Files with unfinished changes of the person's own, which come along. */
+  mixed: string[]
+  /** The person's own commits that come along. */
+  extra: number
+  /** Goes by itself when everything has passed. */
+  auto: boolean
+  /** Something has been edited since the checks began. */
+  outdated: boolean
+  /** Claude is working on what the checks have found. */
+  fixing: boolean
 }
 
 export type ProjectInfo = { name: string; root: string; url: string | null }
@@ -105,7 +150,8 @@ export type Turn = {
 /** A talk with Claude about one element. */
 export type Task = {
   id: string
-  element: string
+  /** Nothing when the talk is about the project itself. */
+  element: string | null
   file: string
   line: number
   label: string
@@ -170,6 +216,8 @@ export type Git = {
   failed: string | null
   /** The new version needs other packages than those installed. */
   dependencies: boolean
+  /** The repository has a server, so edits can be sent to others. */
+  server: boolean
 }
 /** `remote` is set for a branch that is not on this computer yet. */
 export type Branch = { name: string; remote: string | null }
@@ -179,6 +227,7 @@ export type Model = {
   components: Record<string, ComponentInfo>
   insertable: Insertable[]
   tasks: Task[]
+  delivery: Delivery | null
   data: { url: string | null; writes: boolean; sources: DataSource[] }
   /** Shortcuts the person has changed. */
   keys: Record<string, string>
@@ -269,7 +318,9 @@ export const speechToText = (audio: string, words: string[]) => call<{ text: str
 export const post = (name: string, body: object = {}) => call<Model>(name, body)
 /** The code behind one of Claude's answers. */
 export const getCode = (id: string, turn: number) => call<{ files: FilePatch[] }>('task-code', { id, turn })
-/** What Claude does and says at the moment, many times a second. */
+/** What a check has printed. */
+export const getLog = (id: string) => call<{ log: string }>('send-log', { id })
+/** What Claude does and says at the moment, or a check prints, many times a second. */
 export type TalkNews = { id: string; step: string; words?: string }
 type Listeners = {
   onChange(): void

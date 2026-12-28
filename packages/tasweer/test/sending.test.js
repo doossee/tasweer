@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { open } from './site.js'
+
+Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
+
+/** The project's check does not like a word, and Claude knows a better one. */
+const CLAUDE = `
+  const data = (d) => print({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: d })
+  if (text.includes('название ветки')) data({ branch: 'fix/title', title: 'fix: the title', body: 'About it' })
+  else if (text.includes('замечания')) data({ findings: [] })
+  else if (text.includes('слово плохо')) { swap('плохо', 'хорошо'); say('Поменял слово.') }
+  else say('Нечего менять.')`
+const CHECK = `const text = require('fs').readFileSync('src/Page.tsx', 'utf8'); if (text.includes('плохо')) { console.log('слово плохо'); process.exit(1) }`
+const files = { 'package.json': JSON.stringify({ type: 'module', scripts: { check: 'node check.cjs' } }), 'check.cjs': CHECK, '.gitignore': '.tasweer\n' }
+const over = (m) => m.delivery && ['ready', 'failed'].includes(m.delivery.status) && !m.delivery.fixing
+
+test('правки проверяются, Claude исправляет найденное, а после приёма они уходят из набора', async () => {
+  const site = await open(CLAUDE, { files, shared: true })
+  const word = (value) => site.call('edit', { edit: { type: 'text', id: site.id('h1'), index: 0, value } })
+  try {
+    // Written into the file first and edited more after that.
+    await word('Приходы')
+    assert.equal((await site.call('apply', {})).edits.length, 0)
+    assert.equal((await word('Это плохо')).git.server, true)
+    await site.call('send-start', {})
+    let model = await site.until(over)
+    assert.equal(model.delivery.passed, false, JSON.stringify(model.delivery))
+    assert.deepEqual(model.delivery.steps.filter((s) => s.status === 'failed').map((s) => s.label), ['Проверки проекта'])
+    assert.match((await site.call('send-log', { id: model.delivery.steps.find((s) => s.status === 'failed').id })).log, /слово плохо/)
+
+    await site.call('send-fix', { where: { page: '/', width: 1280, within: [] } })
+    model = await site.until((m) => over(m) && m.delivery.passed)
+    assert.deepEqual([model.tasks[0].label, model.tasks[0].element, model.edits.length], ['Проверки', null, 2])
+    assert.deepEqual([model.delivery.branch, model.delivery.title, model.delivery.outdated], ['fix/title', 'fix: the title', false])
+
+    // It goes by itself when the person has allowed that, and the folder is as it was.
+    await site.call('send-stop', {})
+    await site.call('send-start', { auto: true })
+    model = await site.until((m) => m.sessions[0].sent)
+    assert.deepEqual([model.delivery, model.sessions[0].status, model.edits.length], [null, 'sent', 2])
+    assert.match(fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8'), /Приходы/)
+    assert.match(site.git('show', 'refs/remotes/origin/fix/title:src/Page.tsx'), /Это хорошо/)
+
+    // Accepted: the update brings the edits with the code, and nothing of them is left here.
+    site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')
+    model = await site.call('git-update', {})
+    assert.deepEqual([model.clash, model.edits.length, model.written, model.git.behind, model.sessions[0].status], [[], 0, [], 0, 'merged'])
+    assert.match(fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8'), /Это хорошо/)
+    assert.equal(site.git('status', '--porcelain', '--untracked-files=no'), '')
+  } finally {
+    await site.close()
+  }
+})
