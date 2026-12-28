@@ -54,12 +54,15 @@ function layOver(field: Field, box: HTMLElement) {
   Object.assign(box.style, { left: `${left - at.left}px`, top: `${top - at.top}px` })
 }
 
+const PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
+
 /**
  * Puts a box to type in in place of the words. The page goes back to what React rendered before the new ones arrive,
- * and `onDone` gets them, or nothing when they are the same.
+ * and `onDone` gets them, or nothing when they are the same, and the press on the site that has ended the typing.
  */
-export function typeOver(words: Words, parts: Part[], onDone: (next: string | null) => void) {
+export function typeOver(words: Words, parts: Part[], onDone: (next: string | null, press?: MouseEvent) => void) {
   const d = words.ownerDocument
+  const win = d.defaultView!
   const box = d.createElement('span')
   box.contentEditable = 'plaintext-only'
   box.style.cssText = 'outline:none;cursor:text;white-space:pre-wrap;min-width:1ch;user-select:text'
@@ -89,23 +92,51 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   // The parts of the code would be gone with the first letter.
   if (parts.length > 1) selection?.collapseToEnd()
   let done = false
-  const finish = (save: boolean) => {
+  let release = () => {}
+  const over = new Promise<void>((done) => (release = done))
+  // Vite waits for these: with a reload from the start, with a change of the code from the first letter. See packages/tasweer/src/phrases.js.
+  Object.assign(win, { tasweerTyping: over })
+  box.addEventListener('input', () => Object.assign(win, { tasweerTyped: over }), { once: true })
+  const finish = (save: boolean, press?: MouseEvent) => {
     if (done) return
     done = true
     const next = said()
+    gone.disconnect()
+    win.removeEventListener('pagehide', leave)
+    if (!press) free()
     if (isField(words)) {
       box.remove()
       words.placeholder = hint
     } else box.replaceWith(words)
-    onDone(save && next && next !== was ? next : null)
+    onDone(save && next && next !== was ? next : null, press)
+    release()
   }
-  box.addEventListener('blur', () => finish(true))
+  const leave = () => finish(true)
+  const free = () => PRESS.forEach((type) => win.removeEventListener(type, onPress, true))
+  /** The words may stand in a link or a button, and beside them are others: until the press that ends the typing is over, the site hears nothing of it. */
+  const onPress = (e: Event) => {
+    const inside = !done && box.contains(e.target as Node)
+    // The press before was let go outside of the site.
+    if (done && e.type === 'pointerdown') return free()
+    e.stopImmediatePropagation()
+    if (!inside || e.type === 'click') e.preventDefault()
+    // One that has begun in the box may end beside it: that is how words are selected.
+    if (!inside && e.type === 'pointerdown') finish(true, e as MouseEvent)
+    if (done && e.type === 'pointerup') setTimeout(free)
+  }
+  for (const type of PRESS) win.addEventListener(type, onPress, true)
+  win.addEventListener('pagehide', leave)
+  // The site has closed the window that the words are in.
+  const gone = new MutationObserver(() => box.isConnected || leave())
+  gone.observe(d, { childList: true, subtree: true })
+  box.addEventListener('blur', leave)
   box.addEventListener('keydown', (e) => {
     e.stopPropagation()
+    // These keys belong to a word that is still being put together from several.
+    if (e.isComposing) return
     if (e.key === 'Enter') finish(true)
     if (e.key === 'Escape') finish(false)
   })
   // A button would otherwise swallow the space key and submit its form.
   box.addEventListener('keyup', (e) => e.key === ' ' && e.preventDefault())
-  box.addEventListener('click', (e) => e.preventDefault())
 }

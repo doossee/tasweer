@@ -313,8 +313,8 @@ export function DeviceFrame(props: Props) {
     const box = overlay.current!.getBoundingClientRect()
     return { x: (e.clientX - box.left - zoom.x) / shown, y: (e.clientY - box.top - zoom.y) / shown }
   }
-  const nodeAt = (e: Pointer): TreeNode | null => {
-    const { x, y } = point(e)
+  const nodeAt = (e: Pointer) => nodeOn(point(e))
+  const nodeOn = ({ x, y }: { x: number; y: number }): TreeNode | null => {
     let dom: Element | null = doc()?.elementFromPoint(x, y) ?? null
     while (dom && !tree?.byDom.has(dom)) dom = dom.parentElement
     return dom ? tree!.byDom.get(dom)! : null
@@ -419,13 +419,14 @@ export function DeviceFrame(props: Props) {
     setChoice(null)
     setEditing(true)
     typing.current = true
-    typeOver(said, parts, (next) => {
+    typeOver(said, parts, (next, press) => {
       typing.current = false
       setEditing(false)
       // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
       if (document.activeElement === iframe.current) iframe.current!.blur()
       window.focus()
       if (next) onSave(next)
+      if (press) pick(reachable(model, nodeOn(press), entered))
     })
   }
 
@@ -452,8 +453,10 @@ export function DeviceFrame(props: Props) {
     // What the words come through on their way to the page: closed components, and the block that hands the words to them.
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, entered)) + 1)
     const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument) }
+    const { activeElement } = document
     const { locale, phrases, literals } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [] }))
-    if (!said.isConnected) return
+    // By now the person may be busy with something else, and the keyboard is theirs.
+    if (!said.isConnected || latest.current.interactive || latest.current.selected !== selected || document.activeElement !== activeElement) return
     const stage = (edit: EditInput) => latest.current.onStage(edit)
     const found: Source[] = []
     for (const p of phrases) {
