@@ -56,9 +56,15 @@ export type OwnKeys = Partial<Record<string, string>>
 
 /** What presses the site itself while it is edited. */
 export const PRESS = `${MAC ? "⌥" : "Alt"} и щелчок`
+/** What picks the smallest thing under the pointer, whatever it is a part of. */
+export const DEEP = `${MAC ? "⌘" : "Ctrl"} и щелчок`
+export const isDeep = (e: Pick<MouseEvent, "metaKey" | "ctrlKey">) => (MAC ? e.metaKey : e.ctrlKey)
+/** On a Mac a press with ⌃ is the right button. */
+export const isRight = (e: Pick<MouseEvent, "button" | "ctrlKey">) => e.button !== 0 || (MAC && e.ctrlKey)
 
 /** These move over the page, where they have one meaning each. */
 export const FIXED = [
+  [DEEP, "Выбрать самое мелкое под курсором"],
   [PRESS, "Нажать на сайте"],
   ["⇧ и щелчок", "Выбрать несколько"],
   ["⌘A", "Выбрать всех соседей"],

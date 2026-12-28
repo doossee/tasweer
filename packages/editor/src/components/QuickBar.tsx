@@ -20,7 +20,7 @@ import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, labelOf, nameOf, REPEATS, timesOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf, REPEATS, timesOf, type Part } from "@/lib/words"
 
 const SPACE = 8
 
@@ -52,9 +52,11 @@ export const controlsIn = (blocks: Element[], { left, top, right, bottom }: Rect
   }).length
 
 const SETTLE = 400
+/** Room around the pointer: a hand is never quite still. */
+const CLEAR = 6
 
 /** Stands by the selected element on the side where it hides the least of the page, and stays inside the canvas when the element does not. */
-export function Floating({ rect, around, height, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
+export function Floating({ rect, around, height, press, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** Where the pointer was pressed: a second press there is still for the page. */ press?: { x: number; y: number } | null; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   /** The side is chosen once: a bar that jumps while the element changes is hard to use. */
   const side = useRef({ name: "", since: 0 })
@@ -70,6 +72,8 @@ export function Floating({ rect, around, height, hides, children }: { rect: Rect
     const above = rect.top - h - SPACE
     const below = rect.bottom + SPACE
     const middle = Math.max(0, Math.min((rect.top + rect.bottom - h) / 2, height - h))
+    const at = press && { x: press.x - frame.left, y: press.y - frame.top }
+    const clear = ({ left, top }: { left: number; top: number }) => !at || at.x < left - CLEAR || at.x > left + w + CLEAR || at.y < top - CLEAR || at.y > top + h + CLEAR
     const sides = [
       { name: "above", left: within(rect.left), top: above },
       { name: "below", left: within(rect.left), top: below },
@@ -79,17 +83,19 @@ export function Floating({ rect, around, height, hides, children }: { rect: Rect
       { name: "below-end", left: within(rect.right - w), top: below },
       ...(around ? [{ name: "over", left: within(rect.left), top: around.top - h - SPACE }, { name: "under", left: within(rect.left), top: around.bottom + SPACE }] : []),
     ].filter((s) => s.top >= 0 && s.top + h <= height && s.left >= least && s.left <= Math.max(least, most))
-    let at = sides.find((s) => s.name === side.current.name)
-    if (!at || Date.now() - side.current.since < SETTLE) {
+    let chosen = sides.find((s) => s.name === side.current.name)
+    if (!chosen || Date.now() - side.current.since < SETTLE) {
       let fewest = Infinity
-      for (const s of sides) {
+      for (const s of sides.some(clear) ? sides.filter(clear) : sides) {
         const hidden = hides?.({ left: s.left, top: s.top, right: s.left + w, bottom: s.top + h }) ?? 0
-        if (hidden < fewest) [at, fewest] = [s, hidden]
+        if (hidden < fewest) [chosen, fewest] = [s, hidden]
         if (!hidden) break
       }
-      side.current = { name: at?.name ?? "", since: side.current.since || Date.now() }
+      side.current = { name: chosen?.name ?? "", since: side.current.since || Date.now() }
     }
-    const { left, top } = at ?? { left: within(rect.left), top: height - h - SPACE }
+    // One that takes the whole window has the bar inside.
+    const inside = [rect.left, rect.right - w].map((left) => ({ left: within(left), top: height - h - SPACE }))
+    const { left, top } = chosen ?? inside.find(clear) ?? inside[0]
     bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
   }
   const latest = useRef(place)
@@ -119,6 +125,8 @@ type Props = {
   /** Width of the screen it is changed on. */
   width: number
   match: Match | null
+  /** The component that it is a part of, when that is not only here. */
+  part: Part | null
   full: boolean
   actions: Actions
   onFull(): void
@@ -128,7 +136,7 @@ type Props = {
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, full, actions, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, part, full, actions, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -166,6 +174,14 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
           ))}
         </PopoverContent>
       </Popover>
+
+      {part && (
+        <Tooltip label={`Часть ${part.name}: вид изменится ${part.reach}. Нажмите, чтобы выбрать ${part.name} целиком`}>
+          <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
+            {part.reach}
+          </Button>
+        </Tooltip>
+      )}
 
       {custom && target && (
         <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>

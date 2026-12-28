@@ -205,21 +205,58 @@ export function changesOf(file, before, after, { phrases: all }) {
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const line = (s) => s.replace(/\s+/g, ' ').trim()
 const seen = new Map() // What each phrase looks like on a page.
-/** "Привет, {{name}}" fits "Привет, Анна", and "Читайте <1>здесь</1>" fits "Читайте здесь". */
-function fits(value, text) {
+function lookOf(value) {
   let look = seen.get(value)
   if (!look) {
     const plain = line(value.replace(/<\/?[\w-]+\s*\/?>/g, ''))
-    const parts = plain.split(/\{\{?[^}]+\}\}?/)
-    look = { plain, pattern: parts.length > 1 && parts.join('').trim().length > 2 ? new RegExp(`^${parts.map(escape).join('.+')}$`) : null }
+    const parts = plain.split(/(\{\{?[^}]+\}\}?)/)
+    const words = parts.filter((_, i) => i % 2 === 0)
+    const pattern = parts.map((part, i) => (i % 2 ? (/^\{+\s*count\b/.test(part) ? '(.+)' : '.+') : escape(part))).join('')
+    look = { plain, pattern: parts.length > 1 && words.join('').trim().length > 2 ? new RegExp(`^${pattern}$`) : null }
     seen.set(value, look)
   }
-  return Boolean(look.plain) && (look.plain === text || Boolean(look.pattern?.test(text)))
+  return look
+}
+/** "Привет, {{name}}" fits "Привет, Анна", and "Читайте <1>здесь</1>" fits "Читайте здесь". */
+function fits(value, text) {
+  const { plain, pattern } = lookOf(value)
+  return Boolean(plain) && (plain === text || Boolean(pattern?.test(text)))
+}
+/** Whether these words are among others: "Свободно {{count}}" in "Парковка · Свободно 5". */
+const isWithin = (value, text) => {
+  const { plain, pattern } = lookOf(value)
+  return /\p{L}{2}/u.test(plain) && (text.includes(plain) || Boolean(pattern && new RegExp(pattern.source.slice(1, -1)).test(text)))
+}
+/** The number that "{{count}} мест" shows as "1 250 мест". */
+function countIn(value, text) {
+  const said = text.match(lookOf(value).pattern ?? /^$/)?.[1]
+  const number = said ? Number(said.replace(/\s/g, '').replace(',', '.')) : Number.NaN
+  return Number.isNaN(number) ? null : number
 }
 
 const PLURAL = /_(zero|one|two|few|many|other)$/
 /** A key, or its last name, without the form that depends on a number. */
 export const plainKey = (key) => key.replace(PLURAL, '')
+const formFor = (locale, number) => {
+  try {
+    return new Intl.PluralRules(locale.replaceAll('_', '-')).select(number)
+  } catch {
+    return 'other' // Not a language that the computer knows.
+  }
+}
+/** A number that a form is for: 1, 2, 5. */
+export function likeOf(locale, key) {
+  const form = key.match(PLURAL)?.[1]
+  return (form && [1, 2, 3, 5, 0, 11, 100, 1.5].find((n) => formFor(locale, n) === form)) ?? null
+}
+const spaceOf = ({ layers }) => Object.values(layers)[0]?.[0]?.space
+/** All forms of a phrase that depends on a number: `rows_one`, `rows_many` and `rows` itself. None for one that says the same with any. */
+export function formsOf({ phrases: all }, phrase) {
+  const plain = plainKey(phrase.key)
+  const forms = all.filter((p) => plainKey(p.key) === plain && spaceOf(p) === spaceOf(phrase))
+  // `step_one` and `step_two` are only names.
+  return forms.some((p) => /_(many|other)$/.test(p.key)) ? forms : []
+}
 /** Whether the code means this phrase by a key. `title` may stand for `home.title`, but then only the words on the page can tell. */
 const means = (p, key) => {
   const own = [p.key, p.path.join('.')]
@@ -236,10 +273,11 @@ const nearly = (p, key) => {
 export const isAsked = (p, raw) => [means, nearly].some((fits) => fits(p, keyIn([raw.replace(':', '.')])))
 
 /**
- * Phrases an element shows: by the keys in its code, or else by what is on screen.
+ * Phrases an element shows: by the keys in its code, or else by what is on screen. Of the forms for one, few and many it is the one that goes with the number there.
  * `named` is true for those the code asks for by name, `shown` for those whose words are among the texts.
  */
-export function findPhrases({ phrases: all }, keys, texts) {
+export function findPhrases(locales, keys, texts, locale = null) {
+  const { phrases: all } = locales
   const shows = (p) => Object.values(p.layers).some((places) => places.some(({ value }) => texts.some((t) => fits(value, t))))
   const named = keys.flatMap((raw) => {
     const key = keyIn([raw.replace(':', '.')])
@@ -248,8 +286,16 @@ export function findPhrases({ phrases: all }, keys, texts) {
     if (shown.length) return shown
     return same.length ? (key.includes('*') ? [] : same) : all.filter((p) => nearly(p, key) && shows(p))
   })
-  const found = named.length ? named : texts.some((t) => /\p{L}/u.test(t)) ? all.filter(shows) : []
-  return [...new Set(found)].slice(0, 12).map((p) => {
+  const found = new Set(named.length ? named : texts.some((t) => /\p{L}/u.test(t)) ? all.filter(shows) : [])
+  for (const p of found) {
+    const forms = found.size > 1 ? formsOf(locales, p).filter((form) => found.has(form)) : []
+    if (forms.length < 2) continue
+    const [count] = forms.flatMap(({ layers }) => (layers[locale] ?? []).flatMap(({ value }) => texts.map((t) => countIn(value, t)))).filter((n) => n !== null)
+    const ends = (form) => forms.find(({ key }) => key.endsWith(`_${form}`))
+    const best = (count !== undefined && ends(formFor(locale, count))) || ends('other') || forms.at(-1)
+    for (const form of forms) if (form !== best) found.delete(form)
+  }
+  return [...found].map((p) => {
     // What is on screen tells which of the layers the page has taken.
     const places = Object.entries(p.layers).map(([locale, list]) => [locale, list.findLast(({ value }) => texts.some((t) => fits(value, t))) ?? list.at(-1)])
     return {
@@ -259,6 +305,9 @@ export function findPhrases({ phrases: all }, keys, texts) {
     }
   })
 }
+
+/** Whether a text is put together from phrases that the code asks for by these keys. */
+export const isJoined = (locales, keys, text) => findPhrases(locales, keys, []).some((p) => Object.values(p.values).some((value) => isWithin(value, text)))
 
 /** The language a page speaks: the one with most of its words. */
 export function languageOf({ locales, phrases: all }, texts) {

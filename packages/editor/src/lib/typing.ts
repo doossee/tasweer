@@ -1,4 +1,5 @@
 // Typing right on the page, over the words that are there.
+import { painted } from './corners'
 import { line } from './tree'
 
 type Field = HTMLInputElement | HTMLTextAreaElement
@@ -8,12 +9,28 @@ export type Words = Text | Field
 const isField = (words: Words): words is Field => 'placeholder' in words
 export const saidBy = (words: Words) => line(isField(words) ? words.placeholder : words.nodeValue)
 
+/** Whether a point is on the words themselves: the browser finds the nearest text, even when it is far from the pointer. */
+export const isOn = (words: Words, x: number, y: number) => [...rangeOf(words).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+
+const PICTURES = 'img, svg, svg *, video, canvas, iframe'
+/** Words that something see-through is laid over: the empty field of a list to choose from, or a link the size of its card. */
+function below(d: Document, x: number, y: number): Text | null {
+  for (const el of d.elementsFromPoint(x, y)) {
+    const text = [...el.childNodes].find((n): n is Text => n.nodeType === 3 && isOn(n as Text, x, y))
+    if (text) return text
+    const look = d.defaultView!.getComputedStyle(el)
+    if (look.opacity !== '0' && (el.matches(PICTURES) || painted(look))) return null
+  }
+  return null
+}
+
 /** The words at a point, or the nearest ones. A field gives its hint while there is nothing else in it. */
 export function wordsAt(d: Document, x: number, y: number): Words | null {
   const at = d.elementFromPoint(x, y)
   if (at?.matches('input, textarea') && (at as Field).placeholder && !(at as Field).value) return at as Field
   const found = d.caretRangeFromPoint(x, y)?.startContainer
-  return found?.nodeType === 3 ? (found as Text) : null
+  if (found?.nodeType !== 3) return below(d, x, y)
+  return isOn(found as Text, x, y) ? (found as Text) : (below(d, x, y) ?? (found as Text))
 }
 
 /** The place of the words on the page. */
@@ -65,7 +82,8 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   const win = d.defaultView!
   const box = d.createElement('span')
   box.contentEditable = 'plaintext-only'
-  box.style.cssText = 'outline:none;cursor:text;white-space:pre-wrap;min-width:1ch;user-select:text'
+  // What lies over the words would take the presses.
+  box.style.cssText = 'position:relative;z-index:1;outline:none;cursor:text;white-space:pre-wrap;min-width:1ch;user-select:text'
   for (const part of parts) {
     if (typeof part === 'string') {
       box.append(part)

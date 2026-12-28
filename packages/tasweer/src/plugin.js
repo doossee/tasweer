@@ -370,7 +370,7 @@ export default function tasweer(given = {}, chosen = false) {
         const put = queue.then(() => session === sessions.current && change(() => project.stageTranslations(asked, said)))
         queue = put.catch(() => {})
         await put
-        if (said.some((words, i) => asked[i].left.some(({ locale }) => !words[locale]))) problem = 'Claude перевёл не все фразы. Попробуйте ещё раз или впишите остальные сами.'
+        if (said.some((words, i) => asked[i].left.some(({ as }) => !words[as]))) problem = 'Claude перевёл не все фразы. Попробуйте ещё раз или впишите остальные сами.'
       } catch (error) {
         problem = error.message
       }

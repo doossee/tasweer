@@ -6,8 +6,8 @@ import type { Model } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { leftIn } from "@/lib/words"
 
-/** Languages that a change of words has not reached. */
-export const stayed = (left: string[]) => `${left.join(", ")} ${left.length > 1 ? "остались прежними" : "остался прежним"}`
+/** What a change of words has not reached: other languages, and the forms for other numbers. */
+export const stayed = (left: string[]) => `прежние слова: ${left.join(", ")}`
 
 /** Claude translates all such phrases of the set at once. */
 export function TranslateButton({ model, send, quiet, className }: { model: Model; send: Send; quiet?: boolean; className?: string }) {
@@ -22,11 +22,11 @@ export function TranslateButton({ model, send, quiet, className }: { model: Mode
 
 /** The same in one line: about one phrase, or about all edits when no languages are given. */
 export function RestNote({ model, left, className, send }: { model: Model; left?: string[]; className?: string; send: Send }) {
-  const all = leftIn(model.edits)
-  if (!(left ?? all).length) return null
+  const rest = left ?? leftIn(model.edits)
+  if (!rest.length) return null
   return (
     <div data-rest="" className={cn("flex flex-wrap items-center justify-between text-xs text-muted-foreground", className)}>
-      <span className="text-pretty">{left ? stayed(left) : `На ${all.join(", ")} слова прежние`}</span>
+      <span className="text-pretty first-letter:uppercase">{stayed(rest)}</span>
       <TranslateButton model={model} send={send} quiet className="-mr-1.5 px-1.5" />
     </div>
   )
