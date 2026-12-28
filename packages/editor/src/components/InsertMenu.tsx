@@ -1,27 +1,32 @@
 import { useState, type Ref } from "react"
-import { Columns2, Component, Heading, ImagePlus, Plus, Rows2, Type, type LucideIcon } from "lucide-react"
+import { Columns2, Component, Heading, ImagePlus, Plus, Rows2, Smile, Type, type LucideIcon } from "lucide-react"
 
+import { IconPicker } from "@/components/IconPicker"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { EditInput, Model } from "@/lib/api"
+import { usualLook } from "@/lib/icons"
 import { fits } from "@/lib/search"
 import { calledOf } from "@/lib/words"
 
 type Insert = Extract<EditInput, { type: "insert" }>
-export type Piece = { block: NonNullable<Insert["block"]> } | { componentKey: string }
+export type Piece = { block: NonNullable<Insert["block"]> } | { componentKey: string } | Pick<Extract<Insert, { icon: unknown }>, "icon">
 
-const BLOCKS: [NonNullable<Insert["block"]>, string, LucideIcon][] = [
-  ["heading", "Заголовок", Heading],
-  ["text", "Абзац", Type],
-  ["row", "Ряд", Columns2],
-  ["column", "Колонка", Rows2],
+/** What it is, its name, and other words that it is looked for by. */
+const BLOCKS: [NonNullable<Insert["block"]>, string, string, LucideIcon][] = [
+  ["heading", "Заголовок", "текст название title heading", Heading],
+  ["text", "Абзац", "текст подпись описание text paragraph", Type],
+  ["row", "Ряд", "рядом строка row", Columns2],
+  ["column", "Колонка", "столбец стопка column stack", Rows2],
 ]
 
 type Props = {
   model: Model
+  /** The page that new blocks go to. */
+  doc: Document | undefined
   /** The component being edited: it cannot hold itself. */
   owner: string | null
   /** Where the piece will go, in words. Null when nothing is selected: then the place is asked for afterwards. */
@@ -38,17 +43,22 @@ type Props = {
 /** A list that is longer than this is looked through by typing. */
 const LONG = 6
 
-/** New blocks for the page: components of the system first, then plain text and containers. */
-export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert, onPicture, ref }: Props) {
+/** New blocks for the page: the plain ones, which any page is made of, and then the components of the project, those of its system first. */
+export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture, ref }: Props) {
   const [typed, setTyped] = useState("")
+  /** An icon is being chosen. */
+  const [icons, setIcons] = useState(false)
   const all = model.insertable.filter((c) => c.key !== owner).sort((a, b) => Number(b.system) - Number(a.system) || b.uses - a.uses)
   const components = all.filter((c) => fits(c.name, calledOf(c.name), typed))
-  const blocks: { name: string; icon: LucideIcon; run(): void }[] = [
-    ...BLOCKS.map(([block, name, icon]) => ({ name, words: "", icon, run: () => onInsert({ block }) })),
+  /** `on`: the menu goes on with it. */
+  const blocks: { name: string; icon: LucideIcon; on?: boolean; run(): void }[] = [
+    ...BLOCKS.map(([block, name, words, icon]) => ({ name, words, icon, run: () => onInsert({ block }) })),
     { name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, run: onPicture },
+    ...(doc && model.icons.length ? [{ name: "Иконка…", words: "значок знак символ пиктограмма icon", icon: Smile, on: true, run: () => setIcons(true) }] : []),
   ].filter(({ name, words }) => fits(name, words, typed))
   const change = (open: boolean) => {
     setTyped("")
+    setIcons(false)
     onOpenChange(open)
   }
   return (
@@ -58,45 +68,62 @@ export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert, 
           <Plus />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="max-h-96 w-64 overflow-y-auto">
-        {all.length > LONG && (
-          <form
-            className="sticky -top-1.5 -m-1.5 mb-0 bg-popover p-1.5"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const [component] = components
-              const [block] = blocks
-              if (!typed.trim() || !(component || block)) return
+      {icons ? (
+        <PopoverContent className="w-80">
+          <IconPicker
+            model={model}
+            doc={doc!}
+            onPick={({ source, name }) => {
               change(false)
-              component ? onInsert({ componentKey: component.key }) : block.run()
+              onInsert({ icon: { name, source, props: usualLook(model, source) } })
             }}
-          >
-            <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
-          </form>
-        )}
-        <PanelNote className="px-2 py-1.5">{where ?? "Выберите, что вставить, потом покажите место на сайте."}</PanelNote>
-        {components.map((c) => (
-          <PopoverClose asChild key={c.key}>
-            <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
-              <Component />
-              <span className="truncate">{c.name}</span>
-            </RowButton>
-          </PopoverClose>
-        ))}
-        {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
-        {!components.length && !blocks.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
-        {blocks.map(({ name, icon: Icon, run }) => (
-          <PopoverClose asChild key={name}>
-            <RowButton onClick={run}>
-              <Icon />
-              {name}
-            </RowButton>
-          </PopoverClose>
-        ))}
-      </PopoverContent>
+          />
+        </PopoverContent>
+      ) : (
+        <PopoverContent className="max-h-112 w-64 overflow-y-auto">
+          {all.length > LONG && (
+            <form
+              className="sticky -top-1.5 -m-1.5 mb-0 bg-popover p-1.5"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const [component] = components
+                const [block] = blocks
+                if (!typed.trim() || !(component || block)) return
+                if (!block?.on) change(false)
+                block ? block.run() : onInsert({ componentKey: component.key })
+              }}
+            >
+              <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            </form>
+          )}
+          <PanelNote className="px-2 py-1.5">{where ?? "Выберите, что вставить, потом покажите место на сайте."}</PanelNote>
+          <div className="grid grid-cols-2">
+            {blocks.map(({ name, icon: Icon, on, run }) => {
+              const cell = (
+                <RowButton key={name} onClick={run}>
+                  <Icon />
+                  {name}
+                </RowButton>
+              )
+              return on ? cell : <PopoverClose asChild key={name}>{cell}</PopoverClose>
+            })}
+          </div>
+          {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
+          {!components.length && !blocks.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
+          {components.map((c) => (
+            <PopoverClose asChild key={c.key}>
+              <RowButton variant="component" onClick={() => onInsert({ componentKey: c.key })}>
+                <Component />
+                <span className="truncate">{c.name}</span>
+              </RowButton>
+            </PopoverClose>
+          ))}
+        </PopoverContent>
+      )}
     </Popover>
   )
 }
 
-/** Names of the plain blocks. */
-export const PIECES = Object.fromEntries(BLOCKS.map(([block, name]) => [block, name])) as Record<NonNullable<Insert["block"]>, string>
+/** What it is called while a place is looked for. */
+export const nameOfPiece = (model: Model, piece: Piece) =>
+  "icon" in piece ? "Иконка" : "componentKey" in piece ? model.components[piece.componentKey]?.name : BLOCKS.find(([block]) => block === piece.block)![1]
