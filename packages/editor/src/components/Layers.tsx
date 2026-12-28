@@ -87,7 +87,9 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
   const aim = () => {
     const d = drag.current!
     const { top, bottom, left } = list.current!.parentElement!.getBoundingClientRect()
-    const line = document.elementFromPoint(left + 30, Math.min(bottom - 1, Math.max(top, d.y)))?.closest("li")
+    const all = list.current!.getBoundingClientRect()
+    // Over the first line and under the last one it is still that line.
+    const line = document.elementFromPoint(left + 30, Math.min(bottom - 1, all.bottom - 1, Math.max(top, all.top, d.y)))?.closest("li")
     const index = line ? [...list.current!.children].indexOf(line) : -1
     const at = line?.getBoundingClientRect()
     const to = at && rows[index] ? dropAt(model, tree!, entered, rows, index, (d.y - at.top) / at.height, d.whole, closed.has(rows[index].key)) : null
