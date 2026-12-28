@@ -95,7 +95,7 @@ try {
     await editor.keyboard.press('v')
     await h1.dblclick({ force: true })
     await wait(500)
-    await editor.keyboard.press('Control+a')
+    await editor.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
     await editor.keyboard.type('My payments')
     await editor.keyboard.press('Enter')
     await until('правка', async () => (await edits()).length === 1, 6000)
