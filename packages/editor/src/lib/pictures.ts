@@ -41,9 +41,9 @@ export function keep(file: File): Promise<Photo> {
   return kept
 }
 async function bring(file: File): Promise<Photo> {
-  const { kept, bytes } = await keepPicture(bytesOf(await urlOf(file)))
-  const { naturalWidth, naturalHeight } = await imageAt(keptUrl(kept))
-  return { kept, bytes, name: file.name, width: naturalWidth, height: naturalHeight }
+  const about = await keepPicture(bytesOf(await urlOf(file)))
+  const { naturalWidth, naturalHeight } = await imageAt(keptUrl(about.kept))
+  return { ...about, name: file.name, width: naturalWidth, height: naturalHeight }
 }
 
 /** A drawing may be as small as an icon, and Claude has to see what is in it. */

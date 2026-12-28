@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import MagicString from 'magic-string'
-import { isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
+import { isHeavy, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
 import { EditError } from './errors.js'
 import { addImports, dropImports } from './imports.js'
 import { sameEnds } from './layout.js'
@@ -12,7 +12,7 @@ import { parseModule, parseSource, tagName } from './parse.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
-import { addressesIn, isBase, isPicture, partOf, placesIn, placesOf, swapped } from './sources.js'
+import { addressesIn, isBase, isPicture, partOf, placesIn, placesOf, renamed, swapped } from './sources.js'
 
 /** Attributes that name a picture and do not show it, or do something else altogether. */
 const ASIDE = /^(on[A-Z]\w*|key|id|ref|href|to|alt|title|aria-.*)$/
@@ -50,6 +50,8 @@ const drawnIn = (address) => {
 const line = (text) => text.replace(/\s+/g, ' ').trim().toLowerCase()
 const camel = (stem) => wordsOf(stem).map((word, i) => (i ? word[0].toUpperCase() + word.slice(1) : word)).join('')
 const dirOf = (file) => path.posix.dirname(file)
+/** Pictures of a library, or of another project, are not for this one to change. */
+const isOwn = (file) => !file.startsWith('..') && !file.includes('node_modules/')
 /** How far two folders are from each other. */
 const apart = (a, b) => {
   const [one, two] = [a, b].map((dir) => dir.split('/'))
@@ -277,13 +279,13 @@ export class Images {
     return found
   }
 
-  /** Places of a stylesheet that show the picture. */
-  styled(file, shown) {
-    const code = this.project.text(file) ?? ''
+  /** Places of a stylesheet that show the picture. A style in the code looks for it from the page, and not from its own file. */
+  styled(file, shown, inCode = null) {
+    const code = inCode ?? this.project.text(file) ?? ''
     if (!shown.file || !code.includes('url(')) return []
     return [...code.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/g)].flatMap((m) => {
       const [address] = m[2].split(/[?#]/)
-      const at = address.startsWith('/') ? this.fileAt(address) : isFar(address) ? null : this.isHere(path.posix.join(dirOf(file), decoded(address)))
+      const at = address.startsWith('/') || inCode !== null ? this.fileAt(address) : isFar(address) ? null : this.isHere(path.posix.join(dirOf(file), decoded(address)))
       return at === shown.file ? [{ file, css: code, start: m.index, end: m.index + m[0].length, target: { file: at }, line: code.slice(0, m.index).split('\n').length, name: 'url' }] : []
     })
   }
@@ -292,17 +294,21 @@ export class Images {
   async examples() {
     if (this.seen) return this.seen
     const found = []
-    for (const [file, code] of this.codes) {
-      for (const { 0: whole, 1: text, index } of code.matchAll(/["'`]((?:[^"'`\n\\]|\\.)*?\.(?:png|jpe?g|gif|webp|avif|svg))(?:\?[^"'`\n]*)?["'`]/gi)) {
-        const before = code.slice(Math.max(0, index - 30), index)
-        const isImport = /(\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*$/.test(before)
-        const isNear = /\bnew URL\(\s*$/.test(before)
-        const based = text.replace(/^.*\$\{import\.meta\.env\.BASE_URL\}/, '/')
-        const at = isImport ? await this.importOf(text, file) : isNear ? this.isHere(path.posix.join(dirOf(file), text)) : this.fileAt(addressesIn(based)[0] ?? based)
-        if (at) found.push({ from: file, file: at, source: whole.slice(1, -1), form: isImport || isNear || !this.isShared(at) ? 'import' : 'address' })
-      }
-    }
+    for (const [file, code] of this.codes) found.push(...(await this.namedIn(file, code)))
     return (this.seen = found)
+  }
+
+  async namedIn(file, code) {
+    const found = []
+    for (const { 0: whole, 1: text, index } of code.matchAll(/["'`]((?:[^"'`\n\\]|\\.)*?\.(?:png|jpe?g|gif|webp|avif|svg))(?:\?[^"'`\n]*)?["'`]/gi)) {
+      const before = code.slice(Math.max(0, index - 30), index)
+      const isImport = /(\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*$/.test(before)
+      const isNear = /\bnew URL\(\s*$/.test(before)
+      const based = text.replace(/^.*\$\{import\.meta\.env\.BASE_URL\}/, '/')
+      const at = isImport ? await this.importOf(text, file) : isNear ? this.isHere(path.posix.join(dirOf(file), text)) : this.fileAt(addressesIn(based)[0] ?? based)
+      if (at) found.push({ from: file, file: at, source: whole.slice(1, -1), start: index + 1, form: isImport || isNear || !this.isShared(at) ? 'import' : 'address' })
+    }
+    return found
   }
 
   isShared(file) {
@@ -371,9 +377,13 @@ export class Images {
     if (same) return { file: same.file, fresh: true }
     const kind = path.extname(kept).slice(1)
     const home = folder ?? (await this.folder(from, kind === 'svg', only))
-    const full = path.join(this.project.root, home)
-    const beside = [...(fs.existsSync(full) ? fs.readdirSync(full) : []), ...drafts.filter((e) => dirOf(e.file) === home).map((e) => path.posix.basename(e.file))].filter(isPicture)
-    return { file: `${home}/${nameFor({ given: name, was, owner, kind, beside })}`, fresh: true }
+    return { file: `${home}/${nameFor({ given: name, was, owner, kind, beside: this.inside(home, drafts) })}`, fresh: true }
+  }
+
+  /** Names of the pictures in a folder, with those that are on their way there. */
+  inside(folder, drafts) {
+    const full = path.join(this.project.root, folder)
+    return [...(fs.existsSync(full) ? fs.readdirSync(full) : []), ...drafts.filter((e) => dirOf(e.file) === folder).map((e) => path.posix.basename(e.file))].filter(isPicture)
   }
 
   /** The address of a picture of the public folder, as the code writes it. */
@@ -494,7 +504,7 @@ export class Images {
       }
     }
     const old = place.target.file
-    const inside = old && !old.startsWith('..') && !old.includes('node_modules/')
+    const inside = old && isOwn(old)
     const only = place.name === 'className' ? 'address' : null
     const [from, owner] = [place.mod?.file ?? place.file, place.element?.owner ?? null]
     const was = again ? again.picture.was : (old ?? null)
@@ -551,6 +561,81 @@ export class Images {
     const { files } = this.project.stagePatches([{ file, before, after }], pair, picture.name)
     Object.assign(this.project.edits.at(-1), { picture, ...(id && { id }) })
     return files
+  }
+
+  /** How much the file behind a picture of the page weighs, and whether a lighter one could take its place. One from elsewhere has no file here. */
+  async weigh(src) {
+    const file = this.fileAt(src)
+    if (!file) return { bytes: null, heavy: false }
+    const bytes = this.project.bytes(file)
+    return { bytes: bytes.length, heavy: isHeavy(bytes) && isOwn(file) && (!this.project.exists(file) || (await this.renaming(file, file)).length > 0) }
+  }
+
+  /**
+   * Puts a lighter file in the place of a picture, wherever the code names it. With a picture that so far exists only in drafts
+   * it is as if the light one had been there from the start. One of the project stays on the disk: something else may need it.
+   * @param {{ src: string, kept: string }} asked `src` is its address on the page
+   */
+  async lighten({ src, kept }) {
+    const { project } = this
+    const old = this.fileAt(src)
+    if (!old || !project.assets.has(kept ?? '')) throw new EditError('Этой картинки уже нет. Выберите её ещё раз.')
+    const waits = !project.exists(old)
+    const file = this.beside(old, path.extname(kept), waits)
+    if (waits) {
+      const before = project.edits
+      project.edits = before.map((e) => {
+        const next = JSON.parse(JSON.stringify(e), (key, value) => (typeof value === 'string' ? renamed(value, old, file) : value))
+        if (e.type === 'asset' && e.file === old) next.kept = kept
+        return JSON.stringify(next) === JSON.stringify(e) ? e : { ...next, v: (e.v ?? 0) + 1 }
+      })
+      const changed = project.edits.filter((e, i) => e !== before[i]).map((e) => e.file)
+      return { files: [...new Set([...changed, old])], select: null }
+    }
+    const changes = await this.renaming(old, file)
+    if (!changes.length) throw new EditError(FROM_DATA)
+    const [pair, picture] = [newId(), { file, was: old, src, name: path.posix.basename(file), light: true }]
+    const { files } = project.stagePatches(changes, pair, picture.name)
+    // One picture is told of once, in however many files it is named.
+    project.edits = project.edits.map((e) => (e.pair === pair ? { ...e, picture, ...(e.file !== files[0] && { quiet: true }) } : e))
+    project.bring({ file, kept, pair })
+    return { files: [...files, file], select: null }
+  }
+
+  /** What the same picture is called in another file: `hero.png` and `hero.webp` lie side by side. One that `waits` for the edits gives its name up. */
+  beside(old, end, waits) {
+    const { edits, promised } = this.project
+    const stem = stemOf(old)
+    const taken = this.inside(dirOf(old), [...edits.filter((e) => e.type === 'asset' && !(waits && e.file === old)), ...promised()]).map((name) => name.toLowerCase())
+    let name = stem + end
+    for (let n = 2; taken.includes(name.toLowerCase()); n++) name = `${stem}-${n}${end}`
+    return `${dirOf(old)}/${name}`
+  }
+
+  /** Files that name a picture, as they are once it goes by another name. */
+  async renaming(old, file) {
+    const { project } = this
+    const [from, to] = [old, file].map((one) => path.posix.basename(one))
+    const data = project.filesLike(/\.json$/).map((at) => [at, project.text(at) ?? ''])
+    const sheets = project.filesLike(/\.(css|scss|sass|less)$/)
+    const changes = []
+    const change = (file, code, places) => {
+      const text = new MagicString(code)
+      let last = 0
+      // A style may hold a string, and is the same place then.
+      for (const { start, end } of places.sort((a, b) => a.start - b.start)) {
+        const next = start < last ? null : swapped(code.slice(start, end), from, to)
+        if (next) text.overwrite(start, (last = end), next)
+      }
+      if (last) changes.push({ file, before: code, after: text.toString() })
+    }
+    for (const [at, code] of [...this.codes, ...data]) {
+      if (!code.includes(from) && !code.includes(encodeURI(from))) continue
+      const strings = (await this.namedIn(at, code)).filter((e) => e.file === old).map(({ start, source }) => ({ start, end: start + source.length }))
+      change(at, code, [...strings, ...this.styled(at, { file: old }, code)])
+    }
+    for (const at of sheets) change(at, project.text(at) ?? '', this.styled(at, { file: old }))
+    return changes
   }
 
   /** What most pictures of the site have in their tags. */
