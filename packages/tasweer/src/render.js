@@ -116,10 +116,18 @@ function takeOut(s, mod, { whole, listNode, slot }) {
   else setAttr(s, mod, slot.holder, tagName(slot.attr.name), null)
 }
 
+/** Whatever comes or goes beside a text shifts it, so it is known by its words too. */
+function placeOf(texts, { index, was }) {
+  if (was === undefined || texts.some((t) => t.index === index && t.value === was)) return index
+  const same = texts.filter((t) => t.value === was)
+  return same.length === 1 ? same[0].index : -1
+}
+
 const change = {
   text(s, mod, edit) {
-    const child = need(mod.elements, edit.id).node.children[edit.index]
-    if (child?.type !== 'JSXText') throw new EditError('Этот текст приходит из данных, а не из разметки.')
+    const { node, texts } = need(mod.elements, edit.id)
+    const child = node.children[placeOf(texts, edit)]
+    if (child?.type !== 'JSXText') throw new EditError(edit.was === undefined ? 'Этот текст приходит из данных, а не из разметки.' : 'Этого текста здесь уже нет: код изменился.')
     const raw = mod.code.slice(child.start, child.end)
     const lead = raw.length - raw.trimStart().length
     const tail = raw.length - raw.trimEnd().length

@@ -41,8 +41,8 @@ export function rebase(edits, before, after) {
       next.place = Object.fromEntries(Object.entries(edit.place).map(([k, v]) => [k, typeof v === 'string' ? move(v) : v]))
       if (Object.values(next.place).includes(null)) return null
     }
-    // Text rewritten in the code meanwhile must not be overwritten silently.
-    if (edit.type === 'text' && textOf(before, edit) !== textOf(after, next)) return null
+    // Text rewritten in the code meanwhile must not be overwritten silently. One that stood elsewhere by the time of the edit is looked for by its words.
+    if (edit.type === 'text' && [undefined, textOf(before, edit)].includes(edit.was) && textOf(before, edit) !== textOf(after, next)) return null
     return next
   })
 }

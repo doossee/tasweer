@@ -419,20 +419,24 @@ export class Project {
     const live = this.live(mod)
     const edit = { ...input, uid: randomBytes(4).toString('hex'), file: mod.file, rev: mod.rev }
     await this.prepare(edit, live, mods)
-    play(live, edit)
+    const played = play(live, edit)
 
     const mine = this.editsFor(mod)
     const before = fold(mod, mine)
     const at = this.continued(edit, mine)
     let next = [...mine, edit]
-    if (at >= 0) {
+    if (played.code === live.code) next = mine
+    else if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
       if (edit.type === 'class') joined.changes = { ...old.changes, ...edit.changes }
+      if (edit.type === 'text') joined.was = old.was
       const without = mine.filter((e) => e !== old)
-      next = mine.with(at, joined)
-      if (fold(mod, without).draft.code === fold(mod, next).draft.code) next = without
-    } else if (play(live, edit).code === live.code) next = mine
+      const merged = mine.with(at, joined)
+      const { code } = fold(mod, merged).draft
+      // With a neighbour gone in between, another text may stand in the same place.
+      if (edit.type !== 'text' || code === played.code) next = fold(mod, without).draft.code === code ? without : merged
+    }
     const after = fold(mod, next)
     if (after.failed.size > before.failed.size) throw new EditError('Правка не сочетается с предыдущими.')
     if (output(mod, after.draft) === mod.code) next = next.filter((e) => after.failed.has(e))
@@ -787,6 +791,7 @@ export class Project {
 
   /** Fill in what the server knows and the editor does not. */
   async prepare(edit, live, mods) {
+    if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
       const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []

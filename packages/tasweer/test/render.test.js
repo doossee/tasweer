@@ -355,6 +355,32 @@ test('drafts merge, vanish when they cancel out, and leave one by one', async ()
   assert.deepEqual(p.edits.map((e) => e.value), ['One'])
 })
 
+test('правка текста находит свои слова, что бы ни ушло рядом с ними', async () => {
+  const { root, p, read } = project({ 'src/Home.tsx': 'export function Home() {\n  return (\n    <p>\n      One\n      <br />\n      Two\n      <br />\n      Three\n    </p>\n  )\n}\n' })
+  const id = async (tag) => Object.values((await p.model()).elements).find((e) => e.tag === tag).id
+  const said = async () => (await p.output())[0].after.match(/<p>([^]*)<\/p>/)[1].replace(/\s+/g, ' ').trim()
+  await stage(p, { type: 'text', id: await id('p'), index: 2, value: 'TWO' })
+  await stage(p, { type: 'remove', id: await id('br') })
+  // The third text stands where the second one was.
+  await stage(p, { type: 'text', id: await id('p'), index: 2, value: 'THREE' })
+  assert.equal(await said(), 'One TWO <br /> THREE')
+  p.unstage(p.edits[1].uid)
+  assert.equal(await said(), 'One <br /> TWO <br /> THREE')
+  p.unstage(p.edits[0].uid)
+  await stage(p, { type: 'remove', id: await id('br') })
+  p.edits.reverse()
+  assert.equal(await said(), 'One Two <br /> THREE')
+  // The line of the removed one is another by now, and the text is still the same.
+  fs.writeFileSync(path.join(root, 'src/Home.tsx'), read('src/Home.tsx').replace('<br />', '<br className="wide" />'))
+  assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['remove', true], ['text', false]])
+  assert.equal(await said(), 'One <br className="wide" /> Two <br /> THREE')
+  fs.writeFileSync(path.join(root, 'src/Home.tsx'), read('src/Home.tsx').replace('Three', 'Drei'))
+  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [true, true])
+  // Drafts from before the words were kept go by the place alone.
+  p.edits = [{ type: 'text', uid: 'a', file: 'src/Home.tsx', rev: p.read('src/Home.tsx').rev, id: await id('p'), index: 0, value: 'Eins' }]
+  assert.equal(await said(), 'Eins <br className="wide" /> Two <br /> Drei')
+})
+
 test('components are inserted with their parts, or not offered at all', async () => {
   const { p } = project(files)
   const { insertable, elements } = await p.model()
