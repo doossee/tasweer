@@ -156,6 +156,7 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
       <StepList
         steps={stepsWith(steps, now)}
         now={now}
+        near={size()}
         kept={kept}
         onPreview={onPreview}
         onPick={(chosen) => {
@@ -167,6 +168,8 @@ export function StepField({ label, title, step, steps, shown = "", find, kept, i
   )
 }
 
+/** What is chosen now, or comes closest to what the page has. */
+const HERE = "[aria-selected=true], [data-near]"
 /** A list where each line may show itself on the page while the pointer or the keyboard is on it. */
 export function PickList({ className, ...props }: ComponentProps<typeof PopoverContent>) {
   return (
@@ -176,7 +179,7 @@ export function PickList({ className, ...props }: ComponentProps<typeof PopoverC
         // The list opens at what is chosen now, and nothing changes on the page yet.
         e.preventDefault()
         const list = e.currentTarget as HTMLElement
-        const at = list.querySelector<HTMLElement>("[aria-selected=true]") ?? list.querySelector("button")
+        const at = list.querySelector<HTMLElement>(HERE) ?? list.querySelector("button")
         at?.scrollIntoView({ block: "center" })
         list.focus()
       }}
@@ -185,7 +188,7 @@ export function PickList({ className, ...props }: ComponentProps<typeof PopoverC
         e.preventDefault()
         const rows = [...e.currentTarget.querySelectorAll("button")]
         const at = rows.indexOf(document.activeElement as HTMLButtonElement)
-        const from = at < 0 ? rows.findIndex((r) => r.getAttribute("aria-selected") === "true") : at
+        const from = at < 0 ? rows.findIndex((r) => r.matches(HERE)) : at
         rows[Math.max(0, Math.min(rows.length - 1, from + (e.key === "ArrowDown" ? 1 : -1)))]?.focus()
       }}
       {...props}
@@ -193,12 +196,25 @@ export function PickList({ className, ...props }: ComponentProps<typeof PopoverC
   )
 }
 
+type StepListProps = {
+  steps: Step[]
+  now: Step | null
+  /** What the page has in pixels while nothing is chosen: the list opens there. */
+  near?: number
+  kept?: boolean
+  align?: "start" | "end"
+  onPreview?(step: Step | null): void
+  onPick(step: Step | null): void
+}
+
 /** The steps in a list. */
-export function StepList({ steps, now, kept, align = "end", onPreview, onPick }: { steps: Step[]; now: Step | null; kept?: boolean; align?: "start" | "end"; onPreview?(step: Step | null): void; onPick(step: Step | null): void }) {
+export function StepList({ steps, now, near, kept, align = "end", onPreview, onPick }: StepListProps) {
+  const off = (s: Step) => (s.px === undefined ? Infinity : Math.abs(s.px - near!))
+  const closest = now || !near ? null : steps.reduce((best, s) => (off(s) < off(best) ? s : best))
   return (
     <PickList align={align} className="w-52" onPointerLeave={() => onPreview?.(null)}>
       {steps.map((s) => (
-        <RowButton key={s.util} data-step={s.util} aria-selected={isSame(s, now)} title={s.util} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
+        <RowButton key={s.util} data-step={s.util} data-near={s === closest || undefined} aria-selected={isSame(s, now)} title={s.util} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
           <span className="flex-1 truncate">{s.name}</span>
           {s.code && s.code !== s.name && <span className="text-xs text-muted-foreground">{s.code}</span>}
         </RowButton>

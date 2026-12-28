@@ -95,6 +95,8 @@ export type ElementInfo = {
   hasElements: boolean
   dynamicText: boolean
   component: string | null
+  /** The set of icons that it comes from. */
+  icon?: string
 }
 
 export type Cva = {
@@ -206,6 +208,10 @@ export type OwnPicture = { file: string; version: string; bytes: number; now?: t
 export type Whole = Pick<Photo, 'kept' | 'name' | 'width' | 'height'> & { at: { x: number; y: number } }
 /** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
 export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string }
+/** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
+export type IconLook = Record<string, string | number | boolean>
+/** Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set. */
+export type IconPlace = { file: string; line: number; was: string | null; id?: string; way?: string; by?: string; words: string[] }
 /** Where the code names it. `about` is what the data around says of itself. */
 export type PhotoPlace = { file: string; line: number; name: string | null; about: string | null }
 
@@ -225,6 +231,9 @@ export type EditInput =
   | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
+  /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
+  | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
   | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
@@ -332,6 +341,8 @@ export type Model = {
   /** The CSS behind each colour token. */
   colorValues: Record<string, string>
   theme: Theme
+  /** The sets that the project takes its icons from, the one that is used most first. */
+  icons: string[]
   /** What the last edit put on the page. */
   select?: string | null
   /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */
@@ -468,6 +479,9 @@ export const listPictures = (src?: string) => call<{ pictures: OwnPicture[] }>('
 export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
 export const findPicture = ({ src, ids, sheet, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, sheet, nth, words })
+
+/** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
+export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
 
 /** The weight of a picture of the site. It is unknown for one from elsewhere, and `heavy` only where a lighter one can take its place. */
 export const weighPicture = (src: string) => call<{ bytes: number | null; heavy: boolean }>('picture-weigh', { src })

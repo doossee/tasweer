@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { EditError } from './errors.js'
+import { placeless } from './exif.js'
 import { wordsOf } from './slug.js'
 
 const LIMIT = 40 << 20
@@ -105,6 +106,7 @@ export class Assets {
       if (!bytes) throw new EditError(`Браузеры не показывают картинки ${alien}. Сохраните её как JPEG или PNG.`)
     }
     if (!kind) throw new EditError('На сайт можно поставить картинку PNG, JPEG, WebP, AVIF, GIF или SVG.')
+    bytes = placeless(bytes)
     return { kept: this.put(bytes, kind), bytes: bytes.length, heavy: isHeavy(bytes) }
   }
 

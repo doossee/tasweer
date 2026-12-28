@@ -2,7 +2,7 @@
 import { typeOf } from './assets.js'
 import { placed } from './carry.js'
 import { indentAt } from './layout.js'
-import { saidBy } from './lists.js'
+import { wordsIn } from './lists.js'
 import { holdersOf, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
 
@@ -39,7 +39,7 @@ const blockOf = (unit, say) => {
   const inside = [...unitsOf(unit)]
   const element = unit.kind === 'item' ? null : inside.find((u) => u.kind === 'element')
   if (!element && unit.kind !== 'item') return null
-  const { said, ids } = saidBy((element ?? unit).node)
+  const { said, ids } = wordsIn((element ?? unit).node)
   return { tag: element?.tag ?? '', text: said.map(say).find(Boolean) ?? inside.find((u) => u.kind === 'text')?.own ?? (element ? '' : (ids[0] ?? '')) }
 }
 

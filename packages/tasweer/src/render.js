@@ -1,6 +1,7 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
+import { changeIcon } from './icons.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
@@ -129,6 +130,7 @@ const change = {
     for (const { start, end } of keys) s.overwrite(start + 1, end - 1, edit.value)
   },
   list: (s, mod, edit) => changeList(s, mod.file, mod.code, mod.ast, edit),
+  icon: changeIcon,
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
   },

@@ -1,4 +1,4 @@
-import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
+import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, Scaling, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
 import { changeClasses, colorName, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, Theme } from "@/lib/api"
@@ -133,7 +133,7 @@ export const PROPERTIES: Record<string, Property> = {
 
   w: { label: "Ширина", group: "size", icon: MoveHorizontal, css: ["width"], steps: spacing("w", Infinity, [auto("w"), ...full("w"), ...shares("w")]), sized: true },
   h: { label: "Высота", group: "size", css: ["height"], steps: spacing("h", Infinity, [auto("h"), ...full("h"), screen("h")]), sized: true },
-  size: { label: "Ширина и высота", group: "size", css: ["width", "height"], steps: spacing("size", FAR), sized: true },
+  size: { label: "Ширина и высота", group: "size", icon: Scaling, css: ["width", "height"], steps: spacing("size", FAR), sized: true },
   maxW: { label: "Не шире", group: "size", icon: FoldHorizontal, css: ["maxWidth"], steps: (t) => [{ util: "max-w-none", name: "без предела", css: "none" }, { util: "max-w-full", name: "100%", css: "100%" }, ...sizes(t.maxW).filter(([code]) => !(code in t.spacing)).map(([code, px]) => ({ util: `max-w-${code}`, name: round(px), code, px, css: `${px}px` }))], sized: true },
   minW: { label: "Не уже", group: "size", css: ["minWidth"], steps: spacing("min-w", FAR, [{ util: "min-w-full", name: "100%", css: "100%" }]), sized: true },
   maxH: { label: "Не выше", group: "size", css: ["maxHeight"], steps: spacing("max-h", Infinity, [{ util: "max-h-full", name: "100%", css: "100%" }, screen("max-h")]), sized: true },

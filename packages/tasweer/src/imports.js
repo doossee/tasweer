@@ -27,7 +27,7 @@ function rename(name, taken) {
 
 /**
  * Make names of other files available in this module, at one place of it at least.
- * @param {{ component: string, imported?: string, importPath: string | null, local?: string, resolved?: string[], typeOnly?: boolean }[]} wanted
+ * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean }[]} wanted `other` is what it goes by where its own name is taken
  * @param {Set<string>} [taken] names that mean something else here. A component called Error or Map would take the place of the built-in one this file uses
  * @returns {Map<string, string>} the local name of each
  */
@@ -35,7 +35,7 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
   const locals = new Map()
   const hidden = hiddenAt(mod, place)
   const missing = new Map()
-  for (const { component, imported = component, importPath, local: own = component, resolved = [], typeOnly = false } of wanted) {
+  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false } of wanted) {
     const sources = [importPath, ...resolved]
     const alone = /^(\*|default)$/.test(imported)
     // React is the same by either of its two names.
@@ -43,7 +43,7 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
     if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
-    const local = known?.local ?? (!importPath ? own : taken.has(component) ? rename(component, taken) : component)
+    const local = known?.local ?? (!importPath ? own : [component, other].find((name) => name && !taken.has(name)) ?? rename(component, taken))
     locals.set(component, local)
     if (known || !importPath) continue
     taken.add(local)
@@ -83,9 +83,12 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const host = !base && nodes.find((n) => sources.includes(n.source.value) && (n.importKind === 'type') === typeOnly && n.specifiers.some((x) => x.type === 'ImportSpecifier'))
   if (host) {
     const present = host.specifiers.filter((x) => x.type === 'ImportSpecifier')
+    // Where each name has a line of its own, a new one gets one too.
+    const [indent, ...others] = present.map((x) => code.slice(lineStart(code, x.start), x.start))
+    const gap = [indent, ...others].every((before) => !before.trim()) ? `,\n${indent}` : ', '
     for (const { name, spec } of named) {
       const next = present.find((x) => compare(x.imported.name, name) > 0)
-      next ? s.appendLeft(next.start, `${spec}, `) : s.appendLeft(present.at(-1).end, `, ${spec}`)
+      next ? s.appendLeft(next.start, `${spec}${gap}`) : s.appendLeft(present.at(-1).end, `${gap}${spec}`)
     }
     return
   }
