@@ -579,6 +579,8 @@ export class Project {
     const locale = languageOf(all, page)
     const phrases = findPhrases(all, keys, [wanted]).filter((p) => p.shown)
     if (phrases.some((p) => p.named)) return { locale, phrases, literals: [] }
+    // A table names what it says when it is empty, and the words of its columns are named elsewhere.
+    if (!phrases.length && keys.length) phrases.push(...findPhrases(all, [], [wanted]))
     const literals = this.codes(all).flatMap(([file, code]) => findLiterals(file, code, wanted).map(({ line, name }, index) => ({ file, line, name, index })))
     return { locale, ...(await this.nearest(phrases, literals, files, all)) }
   }

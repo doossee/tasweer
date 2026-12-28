@@ -210,9 +210,13 @@ function listsOf({ elements }: Model): Lists {
 /** Neighbours in the code, in order. */
 export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf(model).get(el.list) ?? []) : [])
 
-export const canMove = (el: ElementInfo) => el.moves
-export const whyFixed = (el: ElementInfo) =>
-  el.loop ? 'Этот блок повторяется из списка данных: порядок задают данные.' : el.list ? 'Этот блок собирается в коде, отдельно его не перенести.' : 'Это корень компонента, отдельно его не перенести.'
+/** The first reason why these cannot be taken from their places. */
+export function whyFixed(els: ElementInfo[]): string | null {
+  const el = els.find((e) => !e.moves)
+  if (!el) return null
+  if (el.loop) return 'Этот блок повторяется из списка данных: порядок и количество задают данные.'
+  return el.list ? 'Этот блок собирается в коде, отдельно от остального его не взять.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
+}
 
 const fills = (n: TreeNode, { doms }: TreeNode) => {
   // What a menu has opened over the page hangs elsewhere in the document and is not a part of the place.

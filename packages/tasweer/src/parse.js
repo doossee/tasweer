@@ -201,6 +201,10 @@ export function parseModule(file, code, draft = false) {
     mod.cvas.set(name, cva)
   }
 
+  /** What the names of the code stand for by the time an element uses them: `columns={columns}` says the words of its columns. */
+  const values = new Map()
+  const asked = (value) => phraseKeys(value.type === 'JSXExpressionContainer' && value.expression.type === 'Identifier' ? values.get(value.expression.name) : value)
+
   const visitElement = (node, ctx) => {
     const open = node.openingElement
     const tag = tagName(open.name)
@@ -208,7 +212,7 @@ export function parseModule(file, code, draft = false) {
     const id = mark?.value.value ?? (draft ? `new ${at(node)}` : at(node))
     const props = {}
     const dynamic = []
-    const phrases = node.children.flatMap((c) => phraseKeys(c))
+    const phrases = node.children.flatMap(asked)
     let className = null
     let hasClassName = false
     for (const attr of open.attributes) {
@@ -225,7 +229,8 @@ export function parseModule(file, code, draft = false) {
       else if (['StringLiteral', 'NumericLiteral', 'BooleanLiteral'].includes(inner.type)) props[name] = inner.value
       else {
         dynamic.push(name)
-        phrases.push(...phraseKeys(value))
+        // What a handler says is said later and somewhere else.
+        phrases.push(...(/^on[A-Z]/.test(name) ? phraseKeys(value) : asked(value)))
       }
       if (typeof props[name] === 'string' && (name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage'))) phrases.push(props[name])
     }
@@ -276,6 +281,7 @@ export function parseModule(file, code, draft = false) {
     if (node.type === 'JSXFragment') return visitChildren(node, ctx)
     if (node.type === 'VariableDeclarator' && node.id.name) {
       mod.names.add(node.id.name)
+      values.set(node.id.name, node.init)
       if (node.init?.type === 'CallExpression' && node.init.callee.name === 'cva') readCva(node.id.name, node.init)
       const init = node.init?.type === 'CallExpression' ? node.init.arguments.find((a) => /Function/.test(a.type)) : node.init
       if (/^[A-Z]/.test(node.id.name) && init && /Function/.test(init.type)) next = enter(node.id.name, init, ctx)

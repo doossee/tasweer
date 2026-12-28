@@ -6,7 +6,7 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Model, Place } from "@/lib/api"
 import { dropAt, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
 import { point } from "@/lib/pointed"
-import { canMove, firstWords, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { firstWords, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf } from "@/lib/words"
 
@@ -67,9 +67,10 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
     if (!d) return
     if (!d.active) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < PULL) return
-      if (!canMove(model.elements[d.whole])) {
+      const why = whyFixed([model.elements[d.whole]])
+      if (why) {
         drag.current = null
-        return onLocked(whyFixed(model.elements[d.whole]))
+        return onLocked(why)
       }
       d.active = true
       point(null)

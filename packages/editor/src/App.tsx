@@ -148,7 +148,8 @@ export function App() {
           </main>
         )}
         {toast && (
-          <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })}>
+          // It may cover what the person wants to press next, so a press puts it away.
+          <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })} onClick={() => !toast.reload && setToast(null)}>
             {toast.text}
             {toast.act && (
               <Button

@@ -1,5 +1,4 @@
-import type { ReactNode } from "react"
-import { useEffect, useState } from "react"
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
 
 import { Input } from "@/components/ui/input"
 
@@ -16,7 +15,7 @@ export function Field({ label, title, note, children }: { label: string; /** Sho
   )
 }
 
-/** Saves on Enter or when the field loses focus, so one phrase is one edit. */
+/** Saves on Enter or when the field loses focus, so one phrase is one edit. Esc brings back what was there, and then leaves the field. */
 export function TextField({ label, title, value, focus, onLeave, onCommit }: { label: string; title?: string; value: string; /** Takes the keyboard as soon as it appears. */ focus?: boolean; /** Left as it was. */ onLeave?(): void; onCommit(value: string): void }) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
@@ -24,9 +23,13 @@ export function TextField({ label, title, value, focus, onLeave, onCommit }: { l
     if (draft !== value) onCommit(draft)
     else onLeave?.()
   }
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") commit()
+    if (e.key === "Escape") draft === value ? e.currentTarget.blur() : setDraft(value)
+  }
   return (
     <Field label={label} title={title}>
-      <Input autoFocus={focus} aria-label={label} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
+      <Input autoFocus={focus} aria-label={label} data-given={draft === value || undefined} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={onKeyDown} />
     </Field>
   )
 }

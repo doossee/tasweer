@@ -73,7 +73,7 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
   }
   const size = () => now?.px ?? (Number.parseFloat(shown) || 0)
 
-  const onKeyDown = (e: KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault()
       go(next(steps, size(), e.key === "ArrowUp" ? 1 : -1))
@@ -81,10 +81,7 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
       e.preventDefault()
       save()
       input.current?.select()
-    } else if (e.key === "Escape" && typed !== null) {
-      e.stopPropagation()
-      setTyped(null)
-    }
+    } else if (e.key === "Escape") typed === null ? e.currentTarget.blur() : setTyped(null)
   }
   const save = () => {
     if (typed === null) return
@@ -126,6 +123,7 @@ export function StepField({ label, title, step, steps, shown = "", find, icon: I
           <input
             ref={input}
             aria-label={label}
+            data-given={typed === null || undefined}
             autoComplete="off"
             className={cn("h-full w-full min-w-0 bg-transparent pr-1 text-sm outline-none placeholder:text-muted-foreground", Icon ? "pl-1.5" : "pl-2.5")}
             value={value}

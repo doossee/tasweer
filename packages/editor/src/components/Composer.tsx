@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ArrowUp, Camera, ImagePlus, Layers2, Square, SquareDashedMousePointer, X } from "lucide-react"
 
 import { VoiceButton, type VoiceButtonProps } from "@/components/VoiceButton"
@@ -48,9 +48,12 @@ export function Composer({ label, placeholder, text, onText, about, focus, voice
   }
   const { list, dragged } = pictures
   const ready = Boolean(text.trim() || list.length)
+  /** Nothing has been written since the last words were sent. */
+  const [given, setGiven] = useState(true)
   const send = async (how: (text: string) => Promise<boolean>) => {
     if (!(await how(text.trim()))) return
     onText(() => "")
+    setGiven(true)
     pictures.clear()
   }
   const submit = () => void (ready && send(onSubmit))
@@ -79,9 +82,13 @@ export function Composer({ label, placeholder, text, onText, about, focus, voice
           ref={field}
           value={text}
           aria-label={label}
+          data-given={(given && !text) || undefined}
           placeholder={dragged ? "Отпустите картинку, и Claude её увидит" : placeholder}
           className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
-          onChange={(e) => onText(() => e.target.value)}
+          onChange={(e) => {
+            setGiven(false)
+            onText(() => e.target.value)
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()

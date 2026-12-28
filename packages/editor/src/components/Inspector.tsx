@@ -21,7 +21,7 @@ import { isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
-import { canMove, neighbours } from "@/lib/tree"
+import { neighbours } from "@/lib/tree"
 import { isComponent, nameOf, places, plural } from "@/lib/words"
 
 export type Actions = {
@@ -227,7 +227,7 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
         </PanelSection>
       )}
 
-      {canMove(block) && (
+      {block.moves && (
         <PanelSection>
           <PanelTitle>Блок</PanelTitle>
           <div className="grid grid-cols-2 gap-2">

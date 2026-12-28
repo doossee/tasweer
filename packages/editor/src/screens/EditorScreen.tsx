@@ -42,7 +42,7 @@ import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { around, canHold, chainOf, canMove, isOpen, isShell, neighbours, shownBy, step, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { around, canHold, chainOf, isOpen, isShell, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { turnsOf } from "@/lib/properties"
@@ -493,12 +493,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     else say("Рядом с этим блоком вставить нельзя, выберите другой")
   }
   const [look, setTaken] = useState<Taken | null>(null)
+  /** A block that cannot be taken from its place says why. */
+  const take = (edits: () => EditInput[]) => {
+    const why = whyFixed(blocks)
+    if (why) locked(why)
+    else actions.stage(edits())
+  }
   const doing = {
     wrap: (direction: "row" | "column") => void actions.stage(wrapAll(model, blocks, direction)),
-    duplicate: () => void actions.stage(copyAll(model, blocks)),
-    remove: () => void actions.stage(removeAll(model, blocks)),
+    duplicate: () => take(() => copyAll(model, blocks)),
+    remove: () => take(() => removeAll(model, blocks)),
     move(place: Place) {
-      if (!blocks.some((el) => el.id === addressOf(place))) actions.stage(moveAll(model, blocks, place))
+      if (!blocks.some((el) => el.id === addressOf(place))) take(() => moveAll(model, blocks, place))
     },
     copyLook() {
       if (!target) return
@@ -600,7 +606,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
     const back = e.code === "ArrowUp" || e.code === "ArrowLeft"
     if (!back && e.code !== "ArrowDown" && e.code !== "ArrowRight") return false
-    if (!blocks.every(canMove) || !inOneBox(blocks)) return true
+    const why = whyFixed(blocks) ?? (inOneBox(blocks) ? null : "Эти блоки стоят в разных местах, вместе их переставляют мышью.")
+    if (why) {
+      locked(why)
+      return true
+    }
     const row = neighbours(model, blocks[0])
     const other = back ? row.findLast((o) => o.unit < blocks[0].unit) : row.find((o) => o.unit > blocks.at(-1)!.unit)
     if (other && !busy) doing.move(back ? { before: other.id } : { after: other.id })
@@ -746,8 +756,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const press = pressOf(e)
       const command = commandOf(e, keys)
       // Text that is being typed has its own copy, undo and the rest. Only the areas of the window can still be changed, and the keys looked up.
-      if ((e.target as HTMLElement).closest("input, textarea")) {
-        if (command && (command.group === "Области" || command.id === "keys") && !isTyping(e, press)) onCommand(e, command)
+      const field = (e.target as HTMLElement).closest("input, textarea")
+      if (field) {
+        // What has been given to the site is taken back there.
+        const back = (command?.id === "undo" || command?.id === "redo") && field.matches("[data-given]")
+        if (command && (back || command.group === "Области" || command.id === "keys") && !isTyping(e, press)) onCommand(e, command)
         return
       }
       if (command) return onCommand(e, command)

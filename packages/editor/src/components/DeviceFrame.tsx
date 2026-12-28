@@ -11,8 +11,8 @@ import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model } from "@/lib/api"
 import { usePointed } from "@/lib/pointed"
-import { canMove, chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
-import { partsOf, typeOver, type Part } from "@/lib/typing"
+import { chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
@@ -343,10 +343,10 @@ export function DeviceFrame(props: Props) {
     if (!d.active) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5) return
       const whole = wholeOf(model, tree!, d.node.id, entered)
-      const el = model.elements[whole]
-      if (!canMove(el)) {
+      const why = whyFixed([model.elements[whole]])
+      if (why) {
         drag.current = null
-        props.onLocked(whyFixed(el))
+        props.onLocked(why)
         return
       }
       d.whole = chainOf(d.node).find((n) => n.id === whole)!
@@ -367,20 +367,16 @@ export function DeviceFrame(props: Props) {
   }
 
   /** The words that the menu was opened on, if they can be changed. */
-  const [words, setWords] = useState<{ text: Text; hit: TreeNode } | null>(null)
+  const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
     const node = reachable(model, hit, entered)
     if (!node || !isPicked(node.id)) pick(node)
     const { x, y } = point(e)
-    const text = textAt(x, y)
-    const found = text && over(text, x, y) ? text : node && more.length === 0 ? ownText(node) : null
-    setWords(found && hit ? { text: found, hit } : null)
-  }
-  const textAt = (x: number, y: number) => {
-    const found = doc()!.caretRangeFromPoint(x, y)?.startContainer
-    return found?.nodeType === 3 ? (found as Text) : null
+    const said = wordsAt(doc()!, x, y)
+    const found = said && over(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
+    setWords(found && hit ? { said: found, hit } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
 
@@ -389,21 +385,22 @@ export function DeviceFrame(props: Props) {
     const picked = reachable(model, hit, entered)
     if (!picked || e.shiftKey) return
     const { x, y } = point(e)
-    const text = textAt(x, y)
-    if (text && editText(text, hit)) return
+    const said = wordsAt(doc()!, x, y)
+    if (said && editText(said, hit)) return
     const component = model.elements[picked.id].component
     const open = component && model.components[component].kind !== 'single' ? () => props.onSelect(picked.id, { open: true }) : null
-    // Words under the pointer are what a double click is about. The component opens where there are none, or none to change.
-    if (text && (over(text, x, y) || (!open && hit?.doms.some((dom) => dom.contains(text))))) return void editWords(text, hit, open)
+    // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
+    // The component opens where there are none, or none to change.
+    if (said && (over(said, x, y) || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, hit, open)
     open?.()
   }
 
   /** The keyboard stays with the page until the words are ready. */
-  const type = (text: Text, parts: Part[], onSave: (next: string) => void) => {
+  const type = (said: Words, parts: Part[], onSave: (next: string) => void) => {
     setChoice(null)
     setEditing(true)
     typing.current = true
-    typeOver(text, parts, (next) => {
+    typeOver(said, parts, (next) => {
       typing.current = false
       setEditing(false)
       // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
@@ -414,31 +411,30 @@ export function DeviceFrame(props: Props) {
   }
 
   /** Words that the markup itself holds, that of a closed component too: like its phrases, they change right where they are read. */
-  const editText = (text: Text, hit: TreeNode | null) => {
-    const value = (text.nodeValue ?? '').trim()
-    const owner = chainOf(hit).find((n) => model.elements[n.id]?.texts.some((t) => t.value === value))
-    if (!owner) return false
-    const index = model.elements[owner.id].texts.find((t) => t.value === value)!.index
-    type(text, [value], (next) => latest.current.onStage({ type: 'text', id: owner.id, index, value: next }))
-    return true
+  const editText = (said: Words, hit: TreeNode | null) => {
+    const value = saidBy(said)
+    for (const { id } of chainOf(hit)) {
+      const el = model.elements[id]
+      const text = said.nodeType === 3 && el?.texts.find((t) => line(t.value) === value)
+      if (!text && (said.nodeType === 3 || el?.props.placeholder !== value)) continue
+      type(said, [value], (next) => latest.current.onStage(text ? { type: 'text', id, index: text.index, value: next } : { type: 'prop', id, name: 'placeholder', value: next }))
+      return true
+    }
+    return false
   }
 
   /** The browser finds the nearest text, even when it is far from the pointer. */
-  const over = (text: Text, x: number, y: number) => {
-    const range = text.ownerDocument.createRange()
-    range.selectNodeContents(text)
-    return [...range.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
-  }
+  const over = (said: Words, x: number, y: number) => [...rangeOf(said).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
 
   /** Words that the code keeps apart from the markup: a phrase of a translation file, or a string of a list. */
-  const editWords = async (text: Text, hit: TreeNode | null, open: (() => void) | null) => {
-    const value = line(text.nodeValue)
+  const editWords = async (said: Words, hit: TreeNode | null, open: (() => void) | null) => {
+    const value = saidBy(said)
     const chain = chainOf(hit).flatMap((n) => model.elements[n.id] ?? [])
     // What the words come through on their way to the page: closed components, and the block that hands the words to them.
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, entered)) + 1)
-    const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(text.ownerDocument) }
+    const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument) }
     const { locale, phrases, literals } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [] }))
-    if (!text.isConnected) return
+    if (!said.isConnected) return
     const stage = (edit: EditInput) => latest.current.onStage(edit)
     const found: Source[] = []
     for (const p of phrases) {
@@ -449,21 +445,17 @@ export function DeviceFrame(props: Props) {
       found.push({
         title: p.key,
         note: p.at[to].file.split('/').at(-1)!,
-        write: () => type(text, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next })),
+        write: () => type(said, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next })),
       })
     }
     for (const at of literals)
       found.push({
         title: at.file.split('/').at(-1)!,
         note: `строка ${at.line}${at.name ? `, ${at.name}` : ''}`,
-        write: () => type(text, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next })),
+        write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next })),
       })
     if (found.length === 1) return found[0].write()
-    if (found.length) {
-      const range = text.ownerDocument.createRange()
-      range.selectNodeContents(text)
-      return setChoice({ found, rect: range.getBoundingClientRect() })
-    }
+    if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })
     const joined = near.find((el) => el.phrases.length && el.dynamicText)
     if (joined) props.onFields(joined.id, 'Этот текст собирается из частей, все они в панели справа')
     else if (open) open()
@@ -599,7 +591,7 @@ export function DeviceFrame(props: Props) {
               <MenuContent>
                 {words && (
                   <>
-                    <MenuItem keys="двойной щелчок" onSelect={() => editText(words.text, words.hit) || editWords(words.text, words.hit, null)}>
+                    <MenuItem keys="двойной щелчок" onSelect={() => editText(words.said, words.hit) || editWords(words.said, words.hit, null)}>
                       Изменить текст
                     </MenuItem>
                     <MenuLine />

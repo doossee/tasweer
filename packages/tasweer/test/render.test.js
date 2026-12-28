@@ -572,6 +572,26 @@ test('keys of phrases are read also where only a part of them is known', () => {
   assert.deepEqual([...mod.elements.values()][0].phrases.sort(), ['a.no', 'a.yes', 'status.*'])
 })
 
+test('слова столбцов таблицы находятся по имени, под которым их передали', async () => {
+  const { p } = project({
+    ...files,
+    'src/locales/ru.json': '{"users":{"name":"Название","empty":"Пусто","saved":"Готово"},"shops":{"name":"Название"}}',
+    'src/T.tsx': `export function T({ rows }) {
+  const columns = useMemo(() => [{ key: "name", title: t("users.name"), render: (row) => <b>{t("users.row")}</b> }], [t])
+  const save = () => toast(t("users.saved"))
+  return <Table columns={columns} empty={t("users.empty")} onSave={save} rows={rows} />
+}
+`,
+    'src/Shops.tsx': 'export const Shops = () => <Table title={t("shops.name")} />\n',
+  })
+  const el = Object.values((await p.model()).elements).find((e) => e.file === 'src/T.tsx' && e.tag === 'Table')
+  assert.deepEqual(el.phrases, ['users.name', 'users.empty'])
+  const words = async (keys) => (await p.findWords({ text: 'Название', keys, files: ['src/T.tsx'] })).phrases.map((f) => f.key)
+  assert.deepEqual(await words(el.phrases), ['users.name'])
+  // The words that are named right here are others, but these can still be told by the file.
+  assert.deepEqual(await words(['users.empty']), ['users.name'])
+})
+
 test('компонент с именем встроенного объекта не подменяет его', () => {
   const mod = parseModule('a.tsx', `import x from './x'\n\nexport const A = () => {\n  if (!x) throw new Error('no')\n  return <div>{x}</div>\n}\n`)
   const s = new MagicString(mod.code)
