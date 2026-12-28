@@ -8,7 +8,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { lookAtGit, type Branch, type Git, type Model } from "@/lib/api"
 import { inDesktop, tell } from "@/lib/desktop"
-import { madeIn, plural } from "@/lib/words"
+import { isHeldUp, madeIn, plural } from "@/lib/words"
 
 type Props = { model: Model; send: Send; say: Say; /** Both sides have changed the same things, or edits wait: the changes tell about it. */ onChanges(): void }
 
@@ -44,10 +44,11 @@ export function useBranch({ model, send, say, onChanges }: Props) {
       onChanges()
       return false
     }
-    const waitIn = (at: Model) => madeIn(at).filter(([e]) => e.stale && !e.present).length
-    const waiting = waitIn(next) - waitIn(model)
+    const waitIn = (at: Model) => madeIn(at).filter(([e]) => e.stale && !e.present)
+    const waiting = waitIn(next).length - waitIn(model).length
+    const why = waitIn(next).every(([e]) => isHeldUp(next, e)) ? "в файле ошибка" : `код на ${waiting > 1 ? "их местах" : "её месте"} здесь другой`
     const done = branch ? `Открыта ветка ${branch}` : `Ветка ${next.git.branch} обновлена`
-    if (waiting > 0) say(`${done}. ${plural(waiting, "правка ждёт", "правки ждут", "правок ждут")}: код на ${waiting > 1 ? "их местах" : "её месте"} здесь другой`, false, { label: "Посмотреть", run: onChanges })
+    if (waiting > 0) say(`${done}. ${plural(waiting, "правка ждёт", "правки ждут", "правок ждут")}: ${why}`, false, { label: "Посмотреть", run: onChanges })
     else say(done, false, next.git.back ? { label: "Вернуть как было", run: () => void back() } : undefined)
     return true
   }

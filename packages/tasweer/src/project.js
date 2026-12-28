@@ -96,6 +96,14 @@ const tidied = (edits) => {
     return quiet ? { ...one, picture: { file: e.file } } : e
   })
 }
+const isReadable = (file, code, read = parseModule) => {
+  try {
+    return Boolean(read(file, code))
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return false
+  }
+}
 /** Questions about a file, by names that no other file has for its own. */
 const askIn = (name, pick, run) => {
   const done = run((key) => pick(keyIn(name, key)))
@@ -312,6 +320,7 @@ export class Project {
 
   /** Whether code from another version would run here: all that it asks for has to be in the folder already. */
   async stands(file, before, after) {
+    if (!isReadable(file, after)) return false
     const mods = new Map()
     const [was, is] = [before, after].map((code) => {
       const ast = parseSource(code, file)
@@ -594,6 +603,11 @@ export class Project {
       const all = edits.filter((e) => e.file === file && (!isModule || e.rev === (mod?.rev ?? hash(''))))
       const [own, under] = [all.filter((e) => !isBack(e)), all.filter(isBack)]
       if (!own.length || after === before) continue
+      // Somebody has left it half-written. The edits wait until it can be read again.
+      if (isModule && after !== null && !isReadable(file, after, read)) {
+        texts.set(file, after)
+        continue
+      }
       const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : this.taken(file, { own, under, before, after }, pick, nameOf(file), { isLook, read })
       disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
       texts.set(file, done.text)

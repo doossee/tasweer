@@ -455,6 +455,29 @@ test('про иконку сказано, какая она и у чего ст�
   })
 })
 
+test('страницу, которую коллега не дописал, правки пережидают', async (t) => {
+  const site = await shared(t, WORDS)
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })
+  site.maria.push({ 'src/Page.tsx': [['</main>', '</mai']] })
+  let model = await site.update()
+  assert.deepEqual([model.choice, model.git.behind, model.broken.map((b) => b.file), model.edits.map((e) => [e.value, e.stale])], [null, 0, ['src/Page.tsx'], [['Выплаты', true]]])
+  site.maria.push({ 'src/Page.tsx': [['</mai', '</main>'], ['Сегодня', 'Вчера']] })
+  model = await site.update()
+  assert.deepEqual([model.broken, model.edits.map((e) => [e.value, e.stale])], [[], [['Выплаты', false]]])
+  assert.match(await site.page('src/Page.tsx'), /Выплаты[^]*Вчера/)
+
+  // In a file of the person's own the two versions are there to choose from, and the page shows only the one that it can.
+  site.put('src/Card.tsx', CARD.replace('p-4', 'p-6'))
+  site.maria.push({ 'src/Card.tsx': [[CARD.match(/.*p-4.*/)[0], '<<<<<<<']] })
+  model = await site.update()
+  const [{ key, kind, unseen }] = model.choice.disputes
+  assert.deepEqual([kind, unseen], ['lines', undefined])
+  assert.equal((await site.choose({ [key]: 'theirs' })).choice.disputes[0].unseen, true)
+  await site.choose({ [key]: 'mine' })
+  model = await site.decide()
+  assert.deepEqual([model.git.behind, model.broken, /p-6/.test(site.read('src/Card.tsx'))], [0, [], true])
+})
+
 test('проект в папке репозитория: соседние папки обновляются сами', async (t) => {
   const site = await shared(t, { 'app/src/Page.tsx': PAGE, 'app/src/Card.tsx': CARD, 'app/package.json': '{"type":"module"}', 'api/index.js': 'one\n' }, { inside: 'app' })
   await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })

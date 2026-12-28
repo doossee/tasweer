@@ -248,8 +248,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [read, setRead] = useState(() => model.tasks.map(newsOf))
   // What lies in another set of edits is not news.
   useEffect(() => setRead((r) => [...new Set([...r, ...model.tasks.map(newsOf)])]), [model.session])
-  /** What the page has stumbled over since it has edits. */
+  /** What the page has stumbled over. While nothing has been done since an update, it is the update that has broken it, maybe only because it needs packages that are not here yet. */
   const [broken, setBroken] = useState<string | null>(null)
+  const lacks = model.git.back && model.git.dependencies && inDesktop
+  /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
+  const flawed = model.broken.find(({ file }) => broken?.includes(file))
   /** The answer over the chat's line hides so much of the site from below. */
   const [lift, setLift] = useState(0)
   const [checking, setChecking] = useState(false)
@@ -1621,16 +1624,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               </CanvasNote>
             )}
-            {broken && model.edits.length > 0 && !model.showOriginal && !staged && !checking && (
-              <CanvasNote data-broken="" className="top-4 bottom-auto">
+            {broken && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
+              // The word about the update is still up there, so the note leaves it its place.
+              <CanvasNote data-broken="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
-                <span className="max-w-96 min-w-0 truncate" title={broken}>
-                  После правки страница сломалась: {broken}
+                <span className="max-w-120 min-w-0 truncate" title={broken}>
+                  После {model.git.back ? "обновления" : "правки"} страница сломалась: {flawed ? `ошибка в ${flawed.file.split("/").at(-1)}` : broken}
                 </span>
-                <Button size="sm" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
+                {lacks && (
+                  <Button size="sm" onClick={() => tell("install")}>
+                    Установить зависимости
+                  </Button>
+                )}
+                <Button size="sm" variant={lacks ? "secondary" : "default"} disabled={busy || !(model.git.back || model.canUndo)} onClick={() => send(model.git.back ? "git-back" : "undo")}>
                   Вернуть как было
                 </Button>
-                {maker && !isWorking(maker) && (
+                {maker && !isWorking(maker) && !model.git.back && (
                   <Button size="sm" variant="secondary" disabled={busy} onClick={repair}>
                     Исправить с Claude
                   </Button>

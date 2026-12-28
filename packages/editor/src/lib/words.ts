@@ -133,6 +133,9 @@ export function madeIn(model: Model): Edit[][] {
   return [...made.values()]
 }
 
+/** It waits only because its file cannot be read now: somebody has left it half-written. */
+export const isHeldUp = (model: Model, { file }: Edit) => model.broken.some((b) => b.file === file)
+
 /** Languages that some of these edits have not reached. */
 export const leftIn = (edits: Edit[]) => [...new Set(edits.flatMap((e) => e.left ?? []))]
 

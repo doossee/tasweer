@@ -17,7 +17,7 @@ import type { IconChoice } from "@/lib/icons"
 import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
 import { cn } from "@/lib/utils"
-import { blockOf, leftIn, linesOf, madeIn, plural, seenAt } from "@/lib/words"
+import { blockOf, isHeldUp, leftIn, linesOf, madeIn, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -96,7 +96,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{[edit.present ? "Уже в коде" : edit.waits && "Ждёт решения", about, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")}</p>
           {drop("Убрать правку", <Trash2 />, edits.map((e) => e.uid))}
         </div>
-        {edit.stale && !edit.present && !edit.waits && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
+        {edit.stale && !edit.present && !edit.waits && <Badge variant="destructive">{isHeldUp(model, edit) ? "В файле ошибка, правка подождёт" : "Код уже другой, правка не применится"}</Badge>}
       </div>
     </div>
   )
