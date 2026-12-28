@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2 } from "lucide-react"
+import { useEffect, useState, type ReactNode } from "react"
+import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
@@ -10,14 +10,20 @@ import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { getDiff, type CommitTarget, type Diff, type Model } from "@/lib/api"
+import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model } from "@/lib/api"
+import { pageName } from "@/lib/search"
 import { cn } from "@/lib/utils"
-import { describe, madeIn, plural } from "@/lib/words"
+import { labelOf, linesOf, madeIn, nameOf, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
   busy: boolean
-  onDrop(uid: string): void
+  /** The page that is open. */
+  page: string
+  /** Shows the block of an edit on its page. */
+  onShow(edit: Edit): void
+  /** Takes an edit back, or only a part of it. */
+  onDrop(uid: string, changes?: Changes): void
   onClear(): void
   onApply(): void
   onCommit(message: string, target: CommitTarget): void
@@ -31,8 +37,47 @@ type Props = {
   say: Say
 }
 
+/** What a person calls the block of an edit. Its words are not said twice, and inside of a component they differ from copy to copy. */
+function blockOf(model: Model, edit: Edit, id: string) {
+  const el = model.elements[id]
+  const home = model.components[el.owner ?? ""]
+  if (home && home.kind !== "single") return `${home.name}: ${nameOf(model, el)}`
+  return ["text", "locale", "literal"].includes(edit.type) ? nameOf(model, el) : labelOf(model, id)
+}
+
+/** One edit in words. A press shows its block on the site. */
+function EditRow({ model, edit, page, onShow, onDrop }: { edit: Edit } & Pick<Props, "model" | "page" | "onShow" | "onDrop">) {
+  const lines = linesOf(model, edit)
+  const { id, key, look } = seenAt(model, edit)
+  const away = edit.page && edit.page !== page ? (pageName(edit.page) ?? edit.page) : ""
+  const about = [key ? [model.components[key].name, ...Object.values(look ?? {})].join(", ") : id && blockOf(model, edit, id), away].filter(Boolean).join(" · ")
+  const drop = (label: string, icon: ReactNode, changes?: Changes) => (
+    <Button variant="ghost" size="icon-sm" className="pointer-events-auto text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100" aria-label={label} title={label} onClick={() => onDrop(edit.uid, changes)}>
+      {icon}
+    </Button>
+  )
+  return (
+    <div data-edit="" className="group relative rounded-lg py-1 pr-1 pl-2 hover:bg-accent">
+      {(key || id || away) && <button type="button" aria-label={`Показать на сайте: ${lines[0].text}`} className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onShow(edit)} />}
+      <div className="pointer-events-none relative">
+        {lines.map(({ text, back }) => (
+          <div key={text} className="flex items-center gap-1">
+            <p className="min-w-0 flex-1 py-0.5 wrap-break-word">{text}</p>
+            {lines.length > 1 && drop("Убрать только это", <X />, back)}
+          </div>
+        ))}
+        <div className="flex items-center gap-1">
+          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{about}</p>
+          {drop("Убрать правку", <Trash2 />)}
+        </div>
+        {edit.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
+      </div>
+    </div>
+  )
+}
+
 /** All that differs from the files on disk: the edits, the code they make, and the ways to keep it. */
-export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
+export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
   const session = model.sessions.find((s) => s.id === model.session)
   const { delivery } = model
   /** While the edits are checked one may look at the list again. */
@@ -72,16 +117,7 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
               )}
             </div>
             {edits.map((e) => (
-              <div key={e.uid} data-edit="" className="group flex items-start gap-1 rounded-lg py-1.5 pr-1 pl-2 hover:bg-accent">
-                <div className="min-w-0 flex-1">
-                  <p className="wrap-break-word">{describe(model, e)}</p>
-                  <p className="truncate text-xs text-muted-foreground">{e.file}</p>
-                  {e.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
-                </div>
-                <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label="Убрать правку" onClick={() => onDrop(e.uid)}>
-                  <Trash2 />
-                </Button>
-              </div>
+              <EditRow key={e.uid} model={model} edit={e} page={page} onShow={onShow} onDrop={onDrop} />
             ))}
             {model.written.length > 0 && <PanelNote className="p-2">Записано в файлы, но не в коммите: {model.written.join(", ")}</PanelNote>}
           </div>

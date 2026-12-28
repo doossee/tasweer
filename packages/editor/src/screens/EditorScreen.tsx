@@ -31,7 +31,7 @@ import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
+import { addressOf, SITE, STAGE, type CommitTarget, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
@@ -56,7 +56,7 @@ import { cn } from "@/lib/utils"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { knowPage, labelAll, labelOf, madeIn, places, plural, usagesOf } from "@/lib/words"
+import { knowPage, labelAll, labelOf, madeIn, places, plural, seenAt, usagesOf } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -204,8 +204,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [talking, setTalking] = useState(0)
   /** The search is open: what stands in its field at first, and where its middle is. */
   const [searching, setSearching] = useState<{ start: string; middle: number } | null>(null)
-  /** Words that are looked for on a page that is being opened. */
-  const [sought, setSought] = useState<{ path: string; text: string } | null>(null)
+  /** Words or a block that are looked for on a page that is being opened. */
+  const [sought, setSought] = useState<{ path: string; text: string } | { path: string; id: string } | null>(null)
   /** What was typed in the search and is for Claude. */
   const [asked, setAsked] = useState<string | null>(null)
   /** The talk with Claude that goes on. */
@@ -351,7 +351,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       keepPreview(everywhere())
-      const next = await send("edit", { edit, title: titleOf(edit) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
+      const next = await send("edit", { edit, title: titleOf(edit), page: `/${path.slice(SITE.length)}` }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
         return false
@@ -424,7 +424,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const putInto = async (place: Place, piece: Piece | Clip) => {
     if (!("key" in piece)) return void actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
-    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name) }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
+    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) setSelected(next.select)
     if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
   }
@@ -468,6 +468,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   useEffect(() => {
     if (!sought || !frame || frame.doc.defaultView?.location.pathname !== sought.path) return
+    if ("id" in sought) {
+      if (!frame.tree.byId.has(sought.id)) return
+      setSought(null)
+      return reveal(sought.id)
+    }
     const [said] = saidOn(model, frame, likeness(sought.text), 1)
     if (!said) return
     setSought(null)
@@ -477,10 +482,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!sought) return
     const timer = setTimeout(() => {
       setSought(null)
-      say("Страница открыта, но этих слов на ней сейчас не видно. Они появятся, когда вы откроете нужное окно, вкладку или запись в просмотре.")
+      say(`Страница открыта, но ${"id" in sought ? "этого блока на ней сейчас не видно. Он появится" : "этих слов на ней сейчас не видно. Они появятся"}, когда вы откроете нужное окно, вкладку или запись в просмотре.`)
     }, PATIENCE)
     return () => clearTimeout(timer)
   }, [sought])
+
+  /** The block of an edit, on the page where it was made. */
+  const showEdit = (e: Edit) => {
+    const { id, key, look } = seenAt(model, e)
+    if (key) return actions.open(key, look)
+    if (id && frame?.tree.byId.has(id)) return reveal(id)
+    const to = e.page ? SITE + e.page.slice(1) : path
+    if (to !== path) goTo(to)
+    if (id) setSought({ path: to.replace(/[?#].*$/, ""), id })
+  }
 
   /** New blocks go into a selected box, or right after any other selected block. */
   const target = current ? model.elements[current] : null
@@ -1015,7 +1030,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           <ChangesPanel
             model={model}
             busy={busy || checking}
-            onDrop={(uid) => send("unstage", { uid })}
+            page={where().page}
+            onShow={showEdit}
+            onDrop={(uid, changes) => send("unstage", { uid, changes })}
             onClear={() => send("clear")}
             onApply={() => tryApply()}
             onCommit={commit}

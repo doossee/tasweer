@@ -471,7 +471,7 @@ export function DeviceFrame(props: Props) {
       found.push({
         title: at.file.split('/').at(-1)!,
         note: `строка ${at.line}${at.name ? `, ${at.name}` : ''}`,
-        write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next })),
+        write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),
       })
     if (found.length === 1) return found[0].write()
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })

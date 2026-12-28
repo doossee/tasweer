@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
+import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
@@ -16,7 +16,7 @@ import { freeNames, topNames } from './names.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { reach } from './reach.js'
-import { checkGuards, EditError, spotOf, unmarked } from './render.js'
+import { checkGuards, classesOf, EditError, spotOf, unmarked } from './render.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
@@ -421,7 +421,7 @@ export class Project {
     this.follow(new Map([[mod.file, mod]]))
     if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods)
     const live = this.live(mod)
-    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev }
+    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input.target) }) }
     await this.prepare(edit, live, mods)
     play(live, edit)
 
@@ -432,7 +432,7 @@ export class Project {
     if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
-      if (edit.type === 'class') joined.changes = { ...old.changes, ...edit.changes }
+      if (edit.type === 'class') Object.assign(joined, { changes: { ...old.changes, ...edit.changes }, was: old.was })
       const without = mine.filter((e) => e !== old)
       next = mine.with(at, joined)
       if (fold(mod, without).draft.code === fold(mod, next).draft.code) next = without
@@ -834,7 +834,7 @@ export class Project {
   }
 
   /** Other words in a string of the code. Changing the same string again goes on with the same edit. */
-  stageLiteral({ file, index, was, value }) {
+  stageLiteral({ file, index, was, value, id }) {
     const next = plainText(String(value ?? ''))
     if (!next) throw new EditError('Текст не может быть пустым.')
     const same = this.edits.findLast((e) => e.file === file)
@@ -848,7 +848,7 @@ export class Project {
       const place = findLiterals(file, code, start)[index]
       if (!place) throw new EditError('Этот текст в коде уже другой. Обновите страницу редактора.')
       const done = this.stagePatches([{ file, before: code, after: writeLiteral(code, place, next) }], null, next)
-      this.edits.at(-1).literal = { index, was: start, value: next }
+      Object.assign(this.edits.at(-1), { literal: { index, was: start, value: next }, ...(id && { id }) })
       return done
     } catch (error) {
       this.edits = before
@@ -993,9 +993,17 @@ export class Project {
     fs.writeFileSync(full, code)
   }
 
-  /** Drop an edit, with the other half if it was made as a pair. */
-  unstage(uid) {
-    const pair = this.edits.find((e) => e.uid === uid)?.pair
+  /** Drop an edit, with the other half if it was made as a pair. Of an edit of classes a part can go: `changes` put these properties back. */
+  unstage(uid, changes) {
+    const edit = this.edits.find((e) => e.uid === uid)
+    if (edit && changes) {
+      const next = { ...edit, v: (edit.v ?? 0) + 1, changes: { ...edit.changes, ...changes } }
+      if (changeClasses(edit.was, next.changes) !== tokens(edit.was).join(' ')) {
+        this.edits = this.edits.map((e) => (e === edit ? next : e))
+        return [edit.file]
+      }
+    }
+    const pair = edit?.pair
     const all = pair ? this.edits.filter((e) => e.pair === pair).map((e) => e.uid) : [uid]
     return all.reverse().flatMap((one) => this.unstageOne(one))
   }

@@ -199,7 +199,8 @@ export type EditInput =
   | { type: 'duplicate'; id: string; /** The end of a row of neighbours. */ last?: string; name: string }
   /** `ids` are the elements that the words come through, the nearest first. `alone`: only that one gets them, and all others get these back. */
   | { type: 'locale'; space: string; path: string[]; locale: string; value: string; ids?: string[]; alone?: string }
-  | { type: 'literal'; file: string; index: number; was: string; value: string }
+  /** `id` is the block that shows the words. */
+  | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
@@ -213,8 +214,8 @@ type ServerEdit =
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
   | { type: 'phrase'; id: string; was: string; value: string }
 
-/** `quiet`: it only comes along with another of its pair. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean }
+/** `quiet`: it only comes along with another of its pair. `page` is where it was made, and `was` holds the classes before an edit of classes. */
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }

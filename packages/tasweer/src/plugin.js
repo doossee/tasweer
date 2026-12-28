@@ -291,6 +291,13 @@ export default function tasweer(given = {}, chosen = false) {
         throw error
       }
     }
+    /** New edits remember the page that they were made on. */
+    const signed = async (where, page, run) => {
+      const known = new Set(where.edits.map((e) => e.uid))
+      const result = await run()
+      for (const e of where.edits) if (page && !known.has(e.uid)) e.page = page
+      return result
+    }
     /** What Claude has done goes to the page at once: it is a draft, and one press takes it back. */
     async function settle(task) {
       const session = sessionOf(task)
@@ -298,15 +305,15 @@ export default function tasweer(given = {}, chosen = false) {
       if (task.group) {
         // Of several variants the first one that is ready shows itself.
         const on = variantsOf(task.group).find(tried)
-        if (session === sessions.current && (on === task || (!on && !compared.has(task.group)))) await change(() => wear(task))
+        if (session === sessions.current && (on === task || (!on && !compared.has(task.group)))) await change(() => wear(task), undefined, task.where?.page)
         return
       }
       const i = answered(task)
       try {
-        if (session === sessions.current) await change(() => putOn(task, i))
+        if (session === sessions.current) await change(() => putOn(task, i), undefined, task.where?.page)
         else {
           const other = projectOf(task)
-          await other.track(() => putOn(task, i, other))
+          await other.track(() => signed(other, task.where?.page, () => putOn(task, i, other)))
           Object.assign(session, other.state(), { updated: new Date().toISOString() })
         }
         task.status = 'done'
@@ -592,12 +599,12 @@ export default function tasweer(given = {}, chosen = false) {
       return files
     }
     /** Drafts live in the session: note the time and save after every change. */
-    const change = async (run, title) => {
+    const change = async (run, title, page) => {
       if (!sessions.current) sessions.create()
       const first = untouched()
       let told = { select: null, left: null, shared: null }
       const files = await project.track(async () => {
-        const result = await run()
+        const result = await signed(project, page, run)
         if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null }
         return result.files ?? result
       })
@@ -609,7 +616,7 @@ export default function tasweer(given = {}, chosen = false) {
       return { ...next, ...told }
     }
     /** All of it or nothing. */
-    const together = (run, title) =>
+    const together = (run, title, page) =>
       change(async () => {
         const before = project.edits
         try {
@@ -618,7 +625,7 @@ export default function tasweer(given = {}, chosen = false) {
           project.edits = before
           throw error
         }
-      }, title)
+      }, title, page)
     const travel = async (from, to, back) => {
       const hidden = reveal()
       const before = project.edits
@@ -642,13 +649,13 @@ export default function tasweer(given = {}, chosen = false) {
     const routes = {
       model: () => state(),
       /** Several edits sent together count as one step for undo. */
-      edit: ({ edit, title }) => together(() => project.stageAll([edit].flat()), title),
-      unstage: ({ uid }) => change(() => project.unstage(uid)),
+      edit: ({ edit, title, page }) => together(() => project.stageAll([edit].flat()), title, page),
+      unstage: ({ uid, changes }) => change(() => project.unstage(uid, changes)),
       copy({ ids, clip }) {
         project.copy(ids, clip)
         return {}
       },
-      paste: ({ place, clip, name, title }) => together(() => project.paste(place, clip, name), title),
+      paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
       clear: () =>
         change(() => {
           const files = [...new Set(project.edits.map((e) => e.file))]
@@ -771,7 +778,7 @@ export default function tasweer(given = {}, chosen = false) {
           const task = taskOf(id)
           if (placeOf(task, turn) !== 'off') throw new EditError('Эта правка уже на сайте.')
           return putOn(task, turn)
-        }),
+        }, undefined, taskOf(id).where?.page),
       /** The code behind an answer is asked for only when somebody wants to read it. */
       'task-code': ({ id, turn }) => ({ files: (taskOf(id).turns[turn]?.patches ?? []).map(({ file, patch }) => ({ file, patch: plainPatch(patch) })) }),
       /** Puts one variant on the page in place of another, or takes them all off. */
@@ -781,7 +788,7 @@ export default function tasweer(given = {}, chosen = false) {
           const task = id && taskOf(id)
           if (task && task.status !== 'review') throw new EditError('Этот вариант ещё не готов.')
           return task ? wear(task) : takeOff(group)
-        }),
+        }, undefined, id && taskOf(id).where?.page),
       async 'variant-keep'({ group }) {
         const chosen = keep(group)
         sessions.save()

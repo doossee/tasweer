@@ -1,7 +1,7 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { propertyOf, splitClass, tokens } from "tasweer/classes"
+import { changeClasses, propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { Theme } from "@/lib/api"
+import type { Changes, Theme } from "@/lib/api"
 
 /** One thing that can be chosen for a property. */
 export type Step = {
@@ -310,4 +310,52 @@ export function given(classes: string, properties: string[], condition: string):
     if (mod === condition && rank >= 0 && (!found || rank >= found.rank)) found = { condition, property: property!, util, rank }
   }
   return found && { condition, property: found.property, util: found.util }
+}
+
+const WHOLE: Record<string, string[]> = { gap: ["gapX", "gapY"], size: ["w", "h"], borderWidth: ["borderT", "borderR", "borderB", "borderL"] }
+/** Properties that set the same thing, the farthest first: for the left side `p`, `px` and `pl`. */
+export function chainTo(property: string): string[] {
+  const [, box, side] = property.match(/^([pm])([xytrbl])$/) ?? []
+  const whole = Object.keys(WHOLE).find((name) => WHOLE[name].includes(property))
+  return [...(box ? (/[xy]/.test(side) ? [box] : [box, box + (/[lr]/.test(side) ? "x" : "y")]) : whole ? [whole] : []), property]
+}
+/** The smallest things that a property sets: `px` sets `pl` and `pr`. */
+const endsOf = (property: string) => {
+  const [, box, side = ""] = property.match(/^([pm])([xy])?$/) ?? []
+  return box ? [...(side === "x" ? "lr" : side === "y" ? "tb" : "trbl")].map((one) => box + one) : (WHOLE[property] ?? [property])
+}
+
+/** What an edit of classes has really changed, property by property, and what puts each of them back. */
+export function changedBy(was: string, changes: Changes, theme: Theme): { key: string; value: string | null; back: Changes }[] {
+  const now = changeClasses(was, changes)
+  const look = (classes: string, end: string, condition: string) => {
+    const at = given(classes, chainTo(end), condition)
+    const step = at && stepBy(at.property, at.util, theme)
+    return step && (step.px ?? step.css ?? step.util)
+  }
+  return Object.entries(changes).flatMap(([key, value]) => {
+    const { condition, property } = splitKey(key)
+    const differs = (classes: string, end: string) => look(classes, end, condition) !== look(was, end, condition)
+    const ends = endsOf(property)
+    // What has given way to other sides of the same edit is told by them.
+    if (!ends.some((end) => differs(now, end) && (value || !given(now, chainTo(end), condition)))) return []
+    const under = (at: string) => {
+      const other = splitKey(at)
+      return other.condition === condition ? other.property : ""
+    }
+    const own = (name: string) => {
+      const util = given(was, [name], condition)?.util
+      return util ? (condition ? `${condition}:${util}` : util) : null
+    }
+    const back: Changes = Object.fromEntries(Object.keys(changes).filter((at) => under(at) && endsOf(under(at)).every((end) => ends.includes(end))).map((at) => [at, own(under(at))]))
+    // One class for all sides was there, and other sides keep what they have now.
+    const wide = given(was, chainTo(property).slice(0, -1), condition)
+    const step = wide && !given(now, [wide.property], condition) && stepBy(wide.property, wide.util, theme)
+    const same = step && (stepsOf(property, theme).find((s) => s.name === step.name) ?? stepFor(property, step.name, theme))
+    if (same && !back[key]) back[key] = condition ? `${condition}:${same.util}` : same.util
+    const next = changeClasses(now, back)
+    const kin = Object.keys(changes).filter((at) => under(at) && chainTo(endsOf(under(at))[0])[0] === chainTo(ends[0])[0])
+    if (!kin.some((at) => endsOf(under(at)).some((end) => differs(next, end)))) for (const at of kin) back[at] = own(under(at))
+    return [{ key, value, back }]
+  })
 }

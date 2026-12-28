@@ -55,6 +55,8 @@ function rename(s, element, name) {
 }
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
+/** The classes that an edit of classes changes. */
+export const classesOf = (mod, target) => (target.includes('#') ? [...mod.cvas.values()].flatMap(slots).find((x) => x.target === target) : mod.elements.get(target)?.className)?.classes ?? ''
 
 /** The part of the code that holds a place: a box, or what the place is next to stands in. */
 export const spotOf = (goal, place) => (place.into ? goal.node : (goal.listNode ?? goal.slot?.attr))

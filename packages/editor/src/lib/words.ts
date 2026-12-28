@@ -1,5 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
-import { describeChange } from "@/lib/properties"
+import { changedBy, describeChange } from "@/lib/properties"
 import { firstWords, type Tree } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
@@ -74,7 +74,29 @@ const changesOf = (changes: Changes) => {
 /** The edits as the person has made them, without what the server has added to them. */
 export const madeIn = (model: Model) => model.edits.filter((e) => !e.quiet)
 
-export function describe(model: Model, e: Edit): string {
+/** Where an edit can be seen: its block, or the component whose look it changes. */
+export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look?: Record<string, string> } {
+  const target = e.type === "class" ? e.target : ""
+  if (e.type === "variant" || target.includes("#"))
+    return Object.values(model.components).flatMap(({ key, cva }) => {
+      if (!cva) return []
+      if (e.type === "variant") return cva.id === e.cva ? { key, look: { [e.group]: e.name } } : []
+      const at = Object.entries(cva.groups).flatMap(([group, values]) => Object.keys(values).flatMap((name) => (values[name]?.target === target ? { key, look: { [group]: name } } : [])))
+      return cva.base?.target === target ? { key } : at
+    })[0] ?? {}
+  // A block that the edit has made, or the one that it was made on.
+  const ids = [`${e.file}:+${e.uid}:0`, target, "id" in e ? e.id : null, model.tasks.find((t) => t.id === e.pair?.split("/")[0])?.element]
+  return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
+}
+
+/** What an edit has done, thing by thing. `back` takes only this one back. */
+export function linesOf(model: Model, e: Edit): { text: string; back?: Changes }[] {
+  if (e.type !== "class" || e.was === undefined) return [{ text: describe(model, e) }]
+  const all = changedBy(e.was, e.changes, model.theme)
+  return all.length ? all.map(({ key, value, back }) => ({ text: describeChange(key, value, model.theme), back })) : [{ text: describe(model, e) }]
+}
+
+function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
   switch (e.type) {
     case "text":
