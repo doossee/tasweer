@@ -102,6 +102,8 @@ export type ElementInfo = {
   component: string | null
   /** The set of icons that it comes from. */
   icon?: string
+  /** It draws something that a file can take the place of. */
+  drawing?: true
 }
 
 export type Cva = {
@@ -211,8 +213,13 @@ export type Photo = { kept: string; name: string; width: number; height: number;
 export type OwnPicture = { file: string; version: string; bytes: number; now?: true }
 /** The picture that another one was cut from, so that its frame shows this part of it: shares of what is cut off, in per cent, on the left and at the top. */
 export type Whole = Pick<Photo, 'kept' | 'name' | 'width' | 'height'> & { at: { x: number; y: number } }
-/** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
-export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string }
+/**
+ * Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element.
+ * In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. A drawing of the code has no address, and has `lines`: what they say.
+ */
+export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string; lines?: string }
+/** How a drawing of the code is seen on the page: how large it is, what the styles of the site say of its colours and lines, and whether it takes all the room only because nothing says its size. */
+export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string; strokeWidth?: string }; loose: boolean }
 /** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
 export type IconLook = Record<string, string | number | boolean>
 /** Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set. */
@@ -242,7 +249,9 @@ export type EditInput =
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
   | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
-  | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole })
+  | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; drawn?: undefined })
+  /** A file in the place of a drawing that the code holds itself. */
+  | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
   /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
   | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
@@ -257,7 +266,7 @@ type ServerEdit =
   | { type: 'phrase'; id: string; was: string; value: string }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
+export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -482,11 +491,13 @@ export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' |
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** The pictures that the project has, the likeliest first. `src` is the address of the one that is to be replaced. */
-export const listPictures = (src?: string) => call<{ pictures: OwnPicture[] }>('picture-list', { src })
+export const listPictures = (over?: Shown | null) => call<{ pictures: OwnPicture[] }>('picture-list', over?.lines === undefined ? { src: over?.src } : { drawn: true })
 /** Where the page finds one of them. */
 export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
-export const findPicture = ({ src, ids, sheet, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, sheet, nth, words })
+export const findPicture = ({ src, ids, sheet, nth, words, lines }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', lines === undefined ? { src, ids, sheet, nth, words } : { ids, lines, drawn: true })
+/** Why this file cannot take the place of a drawing, if it cannot. */
+export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }) => call<{ why: string | null }>('image', edit)
 
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)

@@ -168,7 +168,7 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
 
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
-  const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? []].flat().map((file) => file.split("/").at(-1)!)
+  const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? e.picture?.name ?? []].flat().map((file) => file.split("/").at(-1)!)
   const far = (way: string, file: string) => {
     const home = Object.values(model.components).find((c) => c.file === file && c.exported)
     return home ? ` ${way} ${home.name}` : ""

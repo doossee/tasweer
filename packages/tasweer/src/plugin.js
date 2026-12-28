@@ -1058,7 +1058,7 @@ export default function tasweer(given = {}, chosen = false) {
       /** A picture for the site. It waits until an edit puts it somewhere. */
       'picture-keep': ({ data }) => project.assets.keep(data),
       /** Those that the project has, to choose one of them. */
-      'picture-list': ({ src }) => ({ pictures: new Images(project).choice(src) }),
+      'picture-list': ({ src, drawn }) => ({ pictures: new Images(project).choice(src, drawn) }),
       /** Whether another picture can take the place of this one, and where the code names it. */
       image: (asked) => project.findImage(asked),
       icon: (asked) => project.findIcon(asked),

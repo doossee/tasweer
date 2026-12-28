@@ -3,6 +3,7 @@ import { useEffect, useReducer, useRef, useState } from "react"
 
 import type { Say } from "@/App"
 import { keptUrl, SITE, type EditInput, type Model, type Slot, type Whole } from "@/lib/api"
+import { isDrawing } from "@/lib/drawings"
 import { slotOf } from "@/lib/kinds"
 import { trimmed, type Region } from "@/lib/lighter"
 import { arrived, fileName, isImage, isSeen, sourceOf, spotOf, type Goal, type Spot } from "@/lib/photos"
@@ -129,8 +130,9 @@ export function cutIn(dom: Element, model: Model): Cut | null {
   return whole ? cutOn(dom, whole.at, whole) : cutOn(dom)
 }
 
-/** The same while the page changes. */
-export function useCut(dom: Element | null | undefined, model: Model): Cut | null {
+/** The same while the page changes. A drawing of the code is always seen as a whole. */
+export function useCut(picture: Element | null | undefined, model: Model): Cut | null {
+  const dom = picture && !isDrawing(picture) ? picture : null
   const [, again] = useReducer((n: number) => n + 1, 0)
   const style = useStyle(dom ?? undefined, model)
   const src = dom && !isImage(dom) ? sourceOf(dom) : null

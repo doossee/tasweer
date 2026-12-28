@@ -2,7 +2,9 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Shown, type Whole } from "@/lib/api"
+import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Shown, type Whole } from "@/lib/api"
+import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
+import { drawingAround, tryIcon } from "@/lib/icons"
 import { lighter } from "@/lib/lighter"
 import { keep, ownFile } from "@/lib/pictures"
 import { preview, without, type Look } from "@/lib/preview"
@@ -18,13 +20,24 @@ const behind = (dom: Element) => lookOf(dom).backgroundImage.match(ADDRESS)?.[1]
 export const isImage = (dom: Element) => dom.localName === "img"
 /** Whoever points at words, or at a field, does not mean the picture behind them. */
 const speaks = (dom: Element) => dom.matches("input, textarea, select") || [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())
+/** Words that are seen. A drawing may have its name in it for those who cannot see it. */
+const hasWords = (dom: Element) => {
+  const long = (one: Element) => one.textContent!.replace(/\s+/g, "").length
+  return long(dom) > [...(isDrawing(dom) ? [dom] : dom.querySelectorAll("svg:not(svg svg)"))].reduce((sum, svg) => sum + long(svg), 0)
+}
 /** Nothing is seen through it. A colour that lets something through is written with its share. */
 const covers = (dom: Element) => !/^transparent$|^rgba|\//.test(lookOf(dom).backgroundColor)
 const isEmpty = (dom: Element) => !dom.textContent!.trim() && !dom.querySelector("img, svg, video, canvas, input, button")
 
+/** Tells which drawings of the code are pictures: those that a file can take the place of. */
+type Draws = (svg: Element) => boolean
+const none: Draws = () => false
+
 /** The picture under a point of the page, also through a veil that lies over it. A box with nothing in it but a picture behind is one too, and with `any` so is every other box that has one. */
-export function pictureAt(doc: Document, x: number, y: number, any = false): Element | null {
+export function pictureAt(doc: Document, x: number, y: number, draws = none, any = false): Element | null {
   for (const dom of doc.elementsFromPoint(x, y)) {
+    const svg = drawingAround(dom)
+    if (svg && draws(svg)) return svg
     if (isImage(dom) || (behind(dom) && (any || isEmpty(dom)))) return dom
     if (speaks(dom) || covers(dom)) return null
   }
@@ -34,15 +47,17 @@ export function pictureAt(doc: Document, x: number, y: number, any = false): Ele
 /** So many elements a frame of a picture may be made of. */
 const FRAME = 12
 /** The picture that a block is, or only frames: a link around it, or an avatar. */
-export function pictureIn({ doms }: TreeNode): Element | null {
-  if (doms.some((dom) => dom.textContent!.trim())) return null
-  const all = doms.flatMap((dom) => [dom, ...dom.querySelectorAll("*")])
-  const found = all.length > FRAME ? [] : all.filter((dom) => isImage(dom) || (behind(dom) && isEmpty(dom)))
+export function pictureIn({ doms }: TreeNode, draws = none): Element | null {
+  if (doms.some(hasWords)) return null
+  // However many lines a drawing has, it is one thing.
+  const all = doms.flatMap((dom) => (isDrawing(dom) ? [dom] : [dom, ...dom.querySelectorAll(":not(svg *)")]))
+  const found = all.length > FRAME ? [] : all.filter((dom) => (isDrawing(dom) ? draws(dom) : isImage(dom) || (behind(dom) && isEmpty(dom))))
   return found.length === 1 ? found[0] : null
 }
 
-/** How the site itself calls the picture. One that only lives in the memory of the page has no address. */
+/** How the site itself calls the picture. One that only lives in the memory of the page has no address, and a drawing of the code is known by what it says. */
 export function sourceOf(dom: Element): string | null {
+  if (isDrawing(dom)) return saidBy(dom)
   const given = isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom)
   if (!given || given.startsWith("data:")) return given || null
   const url = URL.parse(given, dom.ownerDocument.baseURI)
@@ -64,7 +79,7 @@ export function fileName(src: string): string {
 export function holderOf(model: Model, tree: Tree, dom: Element, entered: string | null): TreeNode | null {
   const node = blockOf(tree, dom)
   const block = meant(model, tree, node, entered)
-  return node && model.elements[node.id] && !(block && pictureIn(block) === dom) ? node : block
+  return node && model.elements[node.id] && !(block && pictureIn(block, (svg) => svg === dom) === dom) ? node : block
 }
 
 /** Words that stand with a picture of a list, enough to find it there. */
@@ -73,6 +88,10 @@ const MOST_WORDS = 1000
 /** What the server is asked about: the picture with all that it comes through on its way to the page. */
 export function spotOf(dom: Element, tree: Tree): Spot | null {
   const src = sourceOf(dom)
+  if (isDrawing(dom)) {
+    const ids = waysTo(tree, dom)
+    return ids.length ? { dom, src: src!, ids, lines: linesOf(dom) } : null
+  }
   const chain = chainOf(blockOf(tree, dom))
   if (!src || !chain.length) return null
   const rows = chain.flatMap((node) => {
@@ -96,7 +115,14 @@ export function onScreens({ src, ids, nth }: Spot, trees: Tree[]): Element[] {
   return trees.flatMap((tree) => (tree.byId.get(ids[0]) ?? []).flatMap((node) => node.doms).flatMap((dom) => [dom, ...dom.querySelectorAll("*")]).filter((dom) => isIt(dom, tree)))
 }
 /** What the picture would look like with another file in it. What lies over it stays. */
-export const lookWith = (dom: Element, url: string): Look => (isImage(dom) ? { content: `url("${url}")` } : { backgroundImage: lookOf(dom).backgroundImage.replace(ADDRESS, `url("${url}")`) })
+const lookWith = (dom: Element, url: string): Look => (isImage(dom) ? { content: `url("${url}")` } : { backgroundImage: lookOf(dom).backgroundImage.replace(ADDRESS, `url("${url}")`) })
+/** Shows another file in the place of a picture on these screens, or takes it back. Nothing goes into the code. */
+export function tryPicture(doms: Element[], file: { url: string; size: { width: number; height: number } } | null) {
+  const [first] = doms
+  const isDrawn = Boolean(first && isDrawing(first))
+  tryIcon(isDrawn ? doms : null, file && isDrawn ? drawnFrom(file.url, file.size) : null)
+  preview(isDrawn ? [] : doms, file && first && !isDrawn ? lookWith(first, file.url) : null)
+}
 
 /** An element of a page that has been loaded anew still stands in the old one, which nobody sees any more. */
 export const isSeen = (dom: Element) => dom.isConnected && Boolean(dom.ownerDocument.defaultView)
@@ -108,6 +134,7 @@ export async function arrived(dom: Element, was: string | null) {
     // Behind a block it may still be the one that is only tried there.
     const src = isImage(dom) ? read() : without(read)
     if (!src || src === was) continue
+    if (isDrawing(dom)) return
     if (!isImage(dom)) return Object.assign(new Image(), { src }).decode().catch(() => {})
     if ((dom as HTMLImageElement).complete) return
   }
@@ -203,12 +230,18 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
   }
   /** The files that the person takes. When the project has nothing to offer they are asked for right away. */
   const choose = async (over: Spot | null): Promise<File[]> => {
-    const { pictures: own } = await listPictures(over?.src).catch(() => ({ pictures: [] }))
+    const { pictures: own } = await listPictures(over).catch(() => ({ pictures: [] }))
     const chosen = own.every((one) => one.now) ? "file" : await new Promise<OwnPicture | "file" | null>((answer) => setChoice({ own, over, answer })).finally(() => setChoice(null))
     return chosen === "file" ? pickFiles(!over) : chosen ? [await ownFile(chosen)] : []
   }
   const editOf = async (goal: Goal, photos: Photo[], files: File[]): Promise<EditInput | null> => {
     if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos) }
+    if (goal.over.lines !== undefined) {
+      const { dom, ids, lines } = goal.over
+      const edit = { type: "picture" as const, ids, lines, ...photos[0], drawn: standingOf(dom) }
+      const { why } = await fitDrawing(edit)
+      return why ? (onStuck(why, goal.over, files), null) : edit
+    }
     const { dom: _, ...shown } = goal.over
     const index = goal.index ?? (await locate(goal.over, files))?.index
     return index === undefined ? null : { type: "picture", ...shown, ...photos[0], index, whole: goal.whole }
@@ -282,7 +315,7 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
         fail(error as Error)
       } finally {
         // It may have been tried on the page before that.
-        preview([], null)
+        tryPicture([], null)
       }
     },
   }

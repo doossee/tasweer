@@ -26,6 +26,8 @@ export type PageView = {
   dropsAt(at: Point): Drop[]
   /** Returns whether anything has moved. */
   scrollAt(at: Point, dx: number, dy: number): boolean | undefined
+  /** Whether a file can take the place of this drawing. */
+  draws(svg: Element): boolean
 }
 
 /** Where the pictures go if they are let go now. The code may not name the one under them: then only Claude can find out where it comes from. */
@@ -58,7 +60,7 @@ const STAY = 350
 
 /** Pictures look for their place on the page: between its blocks, or in the place of another one. */
 export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, onCancel }: Props) {
-  const { doc, tree, shown, point, place, dropsAt, scrollAt } = view
+  const { doc, tree, shown, point, place, dropsAt, scrollAt, draws } = view
   const [to, setTo] = useState<Landing | null>(null)
   const box = useRef<HTMLDivElement>(null)
   /** The pointer while it is over the page, whether nobody knows yet what fits there, and since when it is at an end of the page. */
@@ -78,7 +80,7 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, o
   }
   /** What is likely, and whether it is certain. */
   const find = (at: Point): { landing: Landing | null; sure: boolean } => {
-    const dom = several ? null : pictureAt(doc, at.x, at.y)
+    const dom = several ? null : pictureAt(doc, at.x, at.y, draws)
     const line = dom && seenOf(dom)
     const over = line && inMiddle(line, at) ? spotOf(dom, tree) : null
     if (over) {

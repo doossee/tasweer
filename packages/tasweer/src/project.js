@@ -11,6 +11,7 @@ import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, to
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
+import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
 import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
@@ -753,6 +754,8 @@ export class Project {
         const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
         info.component = await this.componentKey(el.tag, mod, lives)
         info.icon = iconOf(mod, el.tag)?.source
+        // A drawing that another one can take the place of.
+        info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
         info.owner = el.owner ? `${mod.file}#${el.owner}` : null
         info.className = className && plainSlot(className)
         info.line = lineOnDisk(el)

@@ -41,11 +41,12 @@ import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Chang
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
+import { canReplace } from "@/lib/drawings"
 import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
-import { faceOf, hasWordsInRow, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
+import { faceOf, hasWordsInRow, iconIn, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -296,9 +297,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const chosen = copies[copy] ?? copies[0]
   /** The picture that is selected, or that what is selected only frames. */
   const picture = useMemo(() => {
-    const dom = chosen && !more.length ? pictureIn(chosen) : null
+    // A small drawing is an icon where the project has a set to take another one from.
+    const draws = (svg: Element) => canReplace(model, frame!.tree, svg, entered) && !(model.icons.length && iconIn([svg]))
+    const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
-  }, [chosen, more, model])
+  }, [chosen, more, model, entered])
   knowPage(frame?.tree, [chosen, ...more.map((id) => frame?.tree.byId.get(id)?.[moreAt?.[id] ?? 0])].filter((n) => n !== undefined))
   /** The component whose insides are worked with: the one that is open, or else the one that the selected block is a part of. */
   const home = current ? homeOf(model, current, entered) : entered
@@ -1170,8 +1173,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Where another icon is being chosen, and for which block. */
   const [picking, setPicking] = useState<{ id: string | null; at: "bar" | "panel" } | null>(null)
   useEffect(() => void (picking && picking.id !== current && setPicking(null)), [current])
+  const drawn = icon && frame?.tree ? spotOf(icon.svg, frame.tree) : null
   const iconDoing: IconDoing | null = icon && {
     icon,
+    onOwn: drawn && (() => void photos.swap(drawn)),
     at: picking?.id === current ? picking.at : null,
     onOpen: (at) => setPicking(at && { id: current, at }),
     async put(choice, places) {

@@ -122,10 +122,14 @@ function aboutOf(svg: Element): string {
 const [LARGE, HIGH] = [96, 72]
 const sizeOf = (dom: Element) => { const { width, height } = dom.getBoundingClientRect(); return Math.max(width, height) }
 export const isLarge = (dom: Element) => sizeOf(dom) > LARGE
+/** The whole drawing that something is a part of. */
+export function drawingAround(dom: Element): Element | null {
+  const svg = dom.closest("svg")
+  return svg && ((svg.parentElement && drawingAround(svg.parentElement)) ?? svg)
+}
 /** The icon that something on the page is, or the only one in it while it is a single line: a button, or a row of a menu. */
 export function iconIn(doms: Element[]): Element | null {
-  const outer = (dom: Element): Element => { const svg = dom.parentElement?.closest("svg"); return svg ? outer(svg) : dom }
-  const all = new Set(doms.flatMap((dom) => (dom.closest("svg") ? [outer(dom.closest("svg")!)] : [...dom.querySelectorAll("svg")].map(outer))))
+  const all = new Set(doms.flatMap((dom) => drawingAround(dom) ?? [...dom.querySelectorAll("svg")].map((svg) => drawingAround(svg)!)))
   const [svg] = all
   if (all.size !== 1) return null
   const whole = doms.some((dom) => svg.contains(dom))
@@ -359,25 +363,32 @@ export function told(model: Model, edit: EditInput, icon?: Icon | null): EditInp
 const TRIED = "data-tasweer-tried"
 const DRAWN = "data-tasweer-drawn"
 let trying: Element[] = []
-/** Shows another drawing in the place of an icon. What React has put there stays, only out of sight, or the site would break on its next change. */
-export function tryIcon(svg: Element | null, markup: string | null) {
+/** Reads what a drawing of the page says, without the one that is tried in its place. */
+export function untried(svg: Element): Element {
+  const copy = svg.cloneNode(true) as Element
+  copy.removeAttribute(TRIED)
+  copy.querySelector(`:scope > [${DRAWN}]`)?.remove()
+  return copy
+}
+/** Shows another drawing in the place of an icon, or of the same one on several screens. What React has put there stays, only out of sight, or the site would break on its next change. */
+export function tryIcon(svg: Element | Element[] | null, markup: string | null) {
   for (const dom of trying) {
     dom.removeAttribute(TRIED)
     dom.querySelector(`:scope > [${DRAWN}]`)?.remove()
   }
-  trying = []
-  if (!svg?.isConnected || !markup) return
-  const doc = svg.ownerDocument
-  if (!doc.querySelector(`style[${TRIED}]`)) {
-    const style = doc.createElement("style")
-    style.setAttribute(TRIED, "")
-    style.textContent = `svg[${TRIED}] > :not([${DRAWN}]) { display: none !important }`
-    doc.head.append(style)
+  trying = markup ? [svg ?? []].flat().filter((dom) => dom.isConnected) : []
+  for (const dom of trying) {
+    const doc = dom.ownerDocument
+    if (!doc.querySelector(`style[${TRIED}]`)) {
+      const style = doc.createElement("style")
+      style.setAttribute(TRIED, "")
+      style.textContent = `svg[${TRIED}] > :not([${DRAWN}]) { display: none !important }`
+      doc.head.append(style)
+    }
+    const [drawn] = new DOMParser().parseFromString(markup!, "text/html").body.children
+    const { x = 0, y = 0 } = (dom as SVGSVGElement).viewBox?.baseVal ?? {}
+    for (const [name, value] of Object.entries({ x, y, width: "100%", height: "100%", [DRAWN]: "" })) drawn.setAttribute(name, String(value))
+    dom.append(doc.importNode(drawn, true))
+    dom.setAttribute(TRIED, "")
   }
-  const [drawn] = new DOMParser().parseFromString(markup, "text/html").body.children
-  const { x = 0, y = 0 } = (svg as SVGSVGElement).viewBox?.baseVal ?? {}
-  for (const [name, value] of Object.entries({ x, y, width: "100%", height: "100%", [DRAWN]: "" })) drawn.setAttribute(name, String(value))
-  svg.append(doc.importNode(drawn, true))
-  svg.setAttribute(TRIED, "")
-  trying = [svg]
 }

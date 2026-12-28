@@ -22,6 +22,8 @@ type Props = {
   onPick(one: IconChoice): void
   /** What there is to say about the place. */
   children?: ReactNode
+  /** What else can be done, beside the last words. */
+  foot?: ReactNode
 }
 
 /** Icons in a row, and the sides of the box for one. */
@@ -56,7 +58,7 @@ function useDrawings(set: IconSet | null, look: IconLook) {
 }
 
 /** Icons of the project's sets to choose from, found by typing. */
-export function IconPicker({ model, doc, icon = null, onTry, onPick, children }: Props) {
+export function IconPicker({ model, doc, icon = null, onTry, onPick, children, foot }: Props) {
   const sources = icon?.sources ?? model.icons
   const [source, setSource] = useState(sources[0])
   const [set, setSet] = useState<IconSet | null | undefined>()
@@ -182,7 +184,10 @@ export function IconPicker({ model, doc, icon = null, onTry, onPick, children }:
           ))}
         </div>
       </div>
-      <PanelNote className="truncate px-1.5">{called ? calledIn(set!, called[0]) : set ? plural(rest.length, "иконка", "иконки", "иконок") : " "}</PanelNote>
+      <div className="flex items-center justify-between gap-3 pl-1.5">
+        <PanelNote className="truncate">{called ? calledIn(set!, called[0]) : set ? plural(rest.length, "иконка", "иконки", "иконок") : " "}</PanelNote>
+        {foot}
+      </div>
     </form>
   )
 }
