@@ -32,7 +32,7 @@ import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { addressOf, findRefusal, SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
-import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
+import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
@@ -359,8 +359,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         preview([], null)
         return false
       }
-      // What appeared becomes selected; after a removal, the box it was in.
-      if (next.select) setSelected(next.select)
+      // What appeared becomes selected, in a copy the same that was picked; after a removal, the box it was in.
+      const last = [edit].flat().at(-1)!
+      const source = "id" in last && blocks.find((el) => el.id === last.id)
+      if (next.select) setSelected(source ? nthOf(next, next.select, nthIn(model, source)) : next.select)
       else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
       const only = Array.isArray(edit) ? null : edit
       if (only?.type === "insert" && next.select && next.elements[next.select].texts.length) setWriting(next.select)
@@ -428,7 +430,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!("key" in piece)) return actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
     const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name) }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
-    if (next?.select) setSelected(next.select)
+    if (next?.select) setSelected(nthOf(next, next.select, piece.nth))
     if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
     return Boolean(next)
   }

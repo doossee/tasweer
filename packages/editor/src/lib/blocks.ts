@@ -18,6 +18,17 @@ export function outermost(model: Model, ids: string[], whole: (id: string) => st
   return found.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
 }
 
+/** Which of the elements of a block is the picked one, in the order of the code. */
+export const nthIn = (model: Model, { id, picked }: Block) => {
+  const ids = Object.keys(model.elements)
+  return ids.indexOf(picked) - ids.indexOf(id)
+}
+/** The same one in a copy of the block, whose elements are numbered in that order. */
+export const nthOf = (model: Model, copy: string, n: number) => {
+  const id = copy.replace(/\d+$/, String(n))
+  return model.elements[id] ? id : copy
+}
+
 /** Whether they stand in one box, so that they can be wrapped together. */
 export const inOneBox = (blocks: ElementInfo[]) => blocks.every((el) => el.list && el.list === blocks[0].list)
 /** Nothing else stands between them. */
