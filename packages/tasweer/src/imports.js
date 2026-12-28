@@ -27,13 +27,12 @@ function rename(name, taken) {
 /**
  * Make names of other files available in this module, at one place of it at least.
  * @param {{ component: string, imported?: string, importPath: string | null, local?: string, resolved?: string[], typeOnly?: boolean }[]} wanted
+ * @param {Set<string>} [taken] names that mean something else here. A component called Error or Map would take the place of the built-in one this file uses
  * @returns {Map<string, string>} the local name of each
  */
-export function addImports(s, mod, wanted, place) {
+export function addImports(s, mod, wanted, place, taken = new Set([...mod.names, ...used(mod.ast)])) {
   const locals = new Map()
   const hidden = hiddenAt(mod, place)
-  // A component called Error or Map would take the place of the built-in one this file uses.
-  const taken = new Set([...mod.names, ...used(mod.ast)])
   const missing = new Map()
   for (const { component, imported = component, importPath, local: own = component, resolved = [], typeOnly = false } of wanted) {
     const sources = [importPath, ...resolved]
