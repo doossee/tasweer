@@ -331,6 +331,11 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
 export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[] }>('words', query)
+/** Addresses that the site's router knows: "/tenants/:id" among them. */
+export const getPages = () => call<{ pages: string[] }>('pages', {})
+/** Where the code of the site says something. The pages closest to that place come first. */
+export type Hit = { text: string; pages: string[]; files: string[] }
+export const searchSite = (query: { text: string; page: string[] }) => call<{ found: Hit[] }>('search', query)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })
 export const getSpeech = () => call<{ speech: Speech }>('speech-get', {})

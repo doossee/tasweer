@@ -1,10 +1,14 @@
+import { useState } from "react"
 import { Columns2, Component, Heading, Plus, Rows2, Type, type LucideIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { EditInput, Model } from "@/lib/api"
+import { fits } from "@/lib/search"
+import { calledOf } from "@/lib/words"
 
 type Insert = Extract<EditInput, { type: "insert" }>
 export type Piece = { block: NonNullable<Insert["block"]> } | { componentKey: string }
@@ -27,17 +31,42 @@ type Props = {
   onInsert(piece: Piece): void
 }
 
+/** A list that is longer than this is looked through by typing. */
+const LONG = 6
+
 /** New blocks for the page: components of the system first, then plain text and containers. */
 export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }: Props) {
-  const components = model.insertable.filter((c) => c.key !== owner).sort((a, b) => Number(b.system) - Number(a.system) || b.uses - a.uses)
+  const [typed, setTyped] = useState("")
+  const all = model.insertable.filter((c) => c.key !== owner).sort((a, b) => Number(b.system) - Number(a.system) || b.uses - a.uses)
+  const components = all.filter((c) => fits(c.name, calledOf(c.name), typed))
+  const blocks = BLOCKS.filter(([, name]) => fits(name, "", typed))
+  const change = (open: boolean) => {
+    setTyped("")
+    onOpenChange(open)
+  }
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" aria-label="Вставить" title="Вставить (I)">
           <Plus />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="max-h-96 w-64 overflow-y-auto">
+        {all.length > LONG && (
+          <form
+            className="sticky -top-1.5 -m-1.5 mb-0 bg-popover p-1.5"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const [component] = components
+              const [block] = blocks
+              if (!typed.trim() || !(component || block)) return
+              change(false)
+              onInsert(component ? { componentKey: component.key } : { block: block[0] })
+            }}
+          >
+            <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </form>
+        )}
         <PanelNote className="px-2 py-1.5">{where ?? "Выберите, что вставить, потом покажите место на сайте."}</PanelNote>
         {components.map((c) => (
           <PopoverClose asChild key={c.key}>
@@ -47,8 +76,9 @@ export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }
             </RowButton>
           </PopoverClose>
         ))}
-        <div className="my-1.5 h-px bg-border" />
-        {BLOCKS.map(([block, name, Icon]) => (
+        {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
+        {!components.length && !blocks.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
+        {blocks.map(([block, name, Icon]) => (
           <PopoverClose asChild key={block}>
             <RowButton onClick={() => onInsert({ block })}>
               <Icon />

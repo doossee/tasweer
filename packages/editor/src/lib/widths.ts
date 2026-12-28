@@ -5,6 +5,15 @@ export type Problem = { width: number; kind: 'wide' | 'cut'; id: string | null; 
 
 export const WIDTHS = [320, 390, 768, 1024, 1280, 1536]
 
+/** Narrower than any phone, and wider than any display. */
+export const NARROWEST = 280
+const WIDEST = 3840
+/** A width as it is typed or kept, held within what makes sense. Null when it is no width at all. */
+export function readWidth(text: string) {
+  const width = Math.round(Number(text.replace(/px|\s/g, '')))
+  return width > 0 ? Math.min(WIDEST, Math.max(NARROWEST, width)) : null
+}
+
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 /** The element or its closest ancestor known to the source. */

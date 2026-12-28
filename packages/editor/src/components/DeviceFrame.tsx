@@ -16,7 +16,8 @@ import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
 import { dropFrame, keepFrame, onZoomWheel, showIn, useZoom } from "@/lib/zoom"
 
-export type Device = { name: string; width: number }
+/** The first screen is always the same frame: another width does not load the site anew. */
+export type Device = { id: "main" | "side"; name: string; width: number }
 
 type Props = {
   device: Device
@@ -40,6 +41,8 @@ type Props = {
   bar?: ReactNode
   /** What the right button offers for the selected element. */
   menu?: ReactNode
+  /** What the sides of the site are pulled by. */
+  edges?: ReactNode
   /** `add`: together with what is selected already, or without it. */
   onSelect(id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }): void
   onStage(edit: EditInput): void
@@ -99,7 +102,7 @@ const toneOf = (model: Model, id: string): Tone =>
 
 export function DeviceFrame(props: Props) {
   const { device, path, model, entered, selected, copy, more, marks, pins, interactive, height, caption, scale } = props
-  const zoom = useZoom(device.name)
+  const zoom = useZoom(device.id)
   /** Pixels of the canvas in one pixel of the page. */
   const shown = scale * zoom.by
   const iframe = useRef<HTMLIFrameElement>(null)
@@ -160,7 +163,7 @@ export function DeviceFrame(props: Props) {
           read.current = tree
           setTree(tree)
           setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
-          latest.current.onReady(latest.current.device.name, d, tree, texts)
+          latest.current.onReady(latest.current.device.id, d, tree, texts)
           health(tree)
           texts = false
           follow()
@@ -278,13 +281,13 @@ export function DeviceFrame(props: Props) {
     const rect = rectOf(chosen)
     if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) chosen[0].doms[0].scrollIntoView({ block: 'center' })
     const now = rectOf(chosen)
-    if (now) showIn(device.name, atScale(now))
+    if (now) showIn(device.id, atScale(now))
   }, [selected, copy, chosen.length > 0])
 
   /** At usual size, as the closer look counts it. */
   const atScale = (r: Rect): Rect => ({ left: r.left * scale, top: r.top * scale, right: r.right * scale, bottom: r.bottom * scale })
   useLayoutEffect(() =>
-    keepFrame(device.name, {
+    keepFrame(device.id, {
       width: device.width * scale,
       height,
       target() {
@@ -293,7 +296,7 @@ export function DeviceFrame(props: Props) {
       },
     })
   )
-  useEffect(() => () => dropFrame(device.name), [device.name])
+  useEffect(() => () => dropFrame(device.id), [device.id])
 
   const point = (e: React.MouseEvent) => {
     const box = overlay.current!.getBoundingClientRect()
@@ -468,7 +471,7 @@ export function DeviceFrame(props: Props) {
     setChoice(null)
     const box = overlay.current!.getBoundingClientRect()
     const own = { x: e.clientX - box.left, y: e.clientY - box.top }
-    const { dx, dy } = onZoomWheel(device.name, e, own)
+    const { dx, dy } = onZoomWheel(device.id, e, own)
     if (!dx && !dy) return
     const sum = wheel.current
     sum.x += dx / shown
@@ -484,7 +487,7 @@ export function DeviceFrame(props: Props) {
   /** While the site is in use it gets the wheel itself, after what the closer look has taken. */
   const onSiteWheel = (e: WheelEvent) => {
     if (e.defaultPrevented) return
-    const { dx, dy } = onZoomWheel(device.name, e, { x: e.clientX * shown + zoom.x, y: e.clientY * shown + zoom.y })
+    const { dx, dy } = onZoomWheel(device.id, e, { x: e.clientX * shown + zoom.x, y: e.clientY * shown + zoom.y })
     if (Math.abs(dx) < 1 && Math.abs(dy) < 1) e.preventDefault()
   }
   const wheels = useRef({ onWheel, onSiteWheel })
@@ -628,6 +631,7 @@ export function DeviceFrame(props: Props) {
             {props.bar}
           </Floating>
         )}
+        {props.edges}
       </div>
     </figure>
   )

@@ -196,6 +196,9 @@ const CONDITIONS: Record<string, string> = {
 /** Conditions a new property can be added for. The base value is for phones and grows from there. */
 export const addable = (theme: Theme) => ["", ...sizes(theme.screens).map(([name]) => name), "hover", "active", "focus-visible", "disabled", "dark"]
 
+/** Widths of the window where the look of a site may change. */
+export const turnsOf = (theme: Theme) => [...new Set(sizes(theme.screens).map(([, width]) => width))]
+
 export const splitKey = (key: string) => {
   const cut = key.lastIndexOf("/")
   return { condition: key.slice(0, cut), property: key.slice(cut + 1) }

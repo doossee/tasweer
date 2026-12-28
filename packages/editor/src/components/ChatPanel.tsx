@@ -54,6 +54,9 @@ type Props = {
   subject: Subject | null
   opened: string | null
   focus: number
+  /** Words that were typed somewhere else, to go on with here. */
+  asked: string | null
+  onAsked(): void
   talking: number
   pictures: Pictures
   onShoot?(): void
@@ -68,11 +71,16 @@ type Props = {
 }
 
 /** Everything said to Claude about this site, next to the site itself. */
-export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, talking, pictures, onShoot, read, onRead, onLift, send, say, onOpen }: Props) {
+export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, asked, onAsked, talking, pictures, onShoot, read, onRead, onLift, send, say, onOpen }: Props) {
   const { place, wide } = chat
   const nameOf = useKeyName()
   const [claude, setClaude] = useModel()
   const [text, setText] = useState("")
+  useEffect(() => {
+    if (!asked) return
+    setText(asked)
+    onAsked()
+  }, [asked])
   const voice = model.speech && { speech: model.speech, words: [...new Set(model.insertable.map((c) => c.name))], call: talking, say }
   const box = useRef<HTMLDivElement>(null)
   const above = useRef<HTMLDivElement>(null)

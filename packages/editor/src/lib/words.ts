@@ -28,6 +28,16 @@ export function nameOf(model: Model, el: ElementInfo): string {
   return TAGS[el.tag] ?? el.tag
 }
 
+/** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */
+const CALLED: Record<string, string> = {
+  accordion: "аккордеон", alert: "сообщение", avatar: "аватар", badge: "метка бейдж", banner: "баннер", breadcrumb: "крошки", button: "кнопка", calendar: "календарь дата", card: "карточка",
+  chart: "график", checkbox: "флажок галочка", combobox: "выбор", date: "дата", dialog: "окно диалог", drawer: "панель", dropdown: "меню список", empty: "пусто", field: "поле", footer: "подвал", form: "форма",
+  header: "шапка", icon: "иконка", image: "картинка", input: "поле ввод", label: "подпись", link: "ссылка", list: "список", loader: "загрузка", menu: "меню", modal: "окно", nav: "меню навигация", page: "страница",
+  pagination: "страницы", popover: "окошко", progress: "прогресс", radio: "переключатель", search: "поиск", select: "выбор список", separator: "линия разделитель", sheet: "панель", sidebar: "меню слева",
+  skeleton: "загрузка", slider: "ползунок", spinner: "загрузка", stat: "показатель", status: "состояние", switch: "переключатель", table: "таблица", tabs: "вкладки", tag: "метка", textarea: "поле текст", toast: "сообщение", tooltip: "подсказка",
+}
+export const calledOf = (name: string) => name.split(/(?=[A-Z])/).flatMap((part) => CALLED[part.toLowerCase()] ?? []).join(" ")
+
 let page: Tree | undefined
 /** The page that is open. A block whose words come from somewhere else is told from others by what it shows there. */
 export const knowPage = (tree: Tree | undefined) => void (page = tree)

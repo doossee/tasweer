@@ -38,7 +38,7 @@ export const isRunning = ({ root, url }) =>
 /** Other projects, and whether their dev server answers right now. */
 export const others = (root) =>
   Promise.all(
-    read().filter((p) => p.root !== root).map(async (p) => {
+    known().filter((p) => p.root !== root).map(async (p) => {
       const running = await isRunning(p)
       return { ...p, running }
     })

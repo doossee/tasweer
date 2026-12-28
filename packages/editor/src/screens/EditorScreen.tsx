@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { ArrowLeft, CircleAlert, Columns2, Component, Eye, FileDiff, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X } from "lucide-react"
+import { ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { ApplyButton } from "@/components/ApplyButton"
@@ -18,22 +18,23 @@ import { gistOf } from "@/components/SendPanel"
 import { SessionMenu } from "@/components/SessionMenu"
 import { ChatPanel } from "@/components/ChatPanel"
 import { SidePanel, type TabInfo } from "@/components/SidePanel"
+import { SiteEdge } from "@/components/SiteEdge"
+import { SiteSearch } from "@/components/SiteSearch"
 import { StateMenu, StateNote } from "@/components/StateMenu"
 import { VariantNote } from "@/components/VariantNote"
-import { ViewMenu } from "@/components/ViewMenu"
+import { ViewMenu, type Screen } from "@/components/ViewMenu"
 import { ZoomButton } from "@/components/ZoomButton"
 import { WidthsDialog } from "@/components/WidthsDialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Where } from "@/lib/api"
+import { addressOf, SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
-import { commandOf, isTyping, nameKeys, pressOf, type CommandId, type COMMANDS, type Keys } from "@/lib/keys"
+import { commandOf, COMMANDS, isTyping, nameKeys, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
@@ -43,29 +44,29 @@ import { bestMatch, samples, type Match } from "@/lib/match"
 import { around, canHold, chainOf, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
+import { turnsOf } from "@/lib/properties"
+import { learnPages, likeness, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
-import { keepState, ORDER, type PageState } from "@/lib/states"
+import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
-import { checkWidths, problemKey, type Problem } from "@/lib/widths"
+import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
 import { knowPage, labelAll, labelOf, places, plural, usagesOf } from "@/lib/words"
 
-const DESKTOP: Device = { name: "Компьютер", width: 1280 }
-const PHONE: Device = { name: "Телефон", width: 390 }
-const TABLET: Device = { name: "Планшет", width: 768 }
-const VIEWS = { both: [DESKTOP, PHONE], desktop: [DESKTOP], tablet: [TABLET], phone: [PHONE] }
-/** A number is a width that a check has pointed at. */
-type View = keyof typeof VIEWS | number
+const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
+const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
+const TABLET: Device = { id: "main", name: "Планшет", width: 768 }
+const VIEWS: Record<string, Device[]> = { both: [DESKTOP, { ...PHONE, id: "side" }], desktop: [DESKTOP], tablet: [TABLET], phone: [PHONE] }
 type Tool = "select" | "view"
 
-const SCREENS = [
+const SCREENS: Screen[] = [
   { value: "desktop", label: "Компьютер", icon: Monitor },
-  { value: "tablet", label: "Планшет", icon: Tablet },
-  { value: "phone", label: "Телефон", icon: Smartphone },
+  { value: "tablet", label: "Планшет", icon: Tablet, note: String(TABLET.width) },
+  { value: "phone", label: "Телефон", icon: Smartphone, note: String(PHONE.width) },
   { value: "both", label: "Компьютер и телефон", icon: Columns2 },
 ]
 const CAPTION = 28
@@ -74,20 +75,31 @@ const HOLD = 350
 const HINT = 12_000
 /** By this time an edit has reached the page. */
 const LANDED = 600
+/** So long words are waited for on a page that has just been opened. */
+const PATIENCE = 5000
 const GAP = 16
+/** So close to all the room there is, the site takes all of it. */
+const EDGE = 8
 /** The width of the site stays as it is for so long after the room for it has last changed. */
 const SETTLE = 90
 
 const ignore = () => {}
 const NONE: string[] = []
 
+/** Groups of commands as they are needed, most often first. */
+const USEFUL = ["Правка", "Панели", "Режимы", "Области"]
+const ICONS: Partial<Record<CommandId, LucideIcon>> = {
+  list: PanelLeft, panel: PanelRight, edit: MousePointer2, view: Eye, layers: LayersIcon, props: SlidersHorizontal, claude: MessageSquare,
+  changes: FileDiff, check: ScanSearch, system: Component, keys: Keyboard, insert: Plus, undo: Undo2, redo: Redo2, state: CircleDashed,
+}
+
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say: Say }
 
 export function EditorScreen({ model, busy, start, list, keys, send, say }: Props) {
   const [path, setPath] = useState(start?.startsWith(SITE) && !start.startsWith("//") ? start : SITE)
-  const [kept, setKept] = useKept<keyof typeof VIEWS>("view", "desktop")
-  const [probe, setProbe] = useState<number | null>(null)
-  const view: View = probe ?? (kept in VIEWS ? kept : "desktop")
+  /** One of the usual screens, or a width of the person's own. */
+  const [kept, setView] = useKept("view", "desktop")
+  const view = kept in VIEWS ? kept : String(readWidth(kept) ?? "desktop")
   const [tool, setTool] = useState<Tool>(start ? "select" : "view")
   const [panels, setPanels] = useState(true)
   const { lights } = useFrame()
@@ -185,6 +197,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [asking, setAsking] = useState(0)
   /** Counts the presses of the microphone's key. */
   const [talking, setTalking] = useState(0)
+  /** The search is open: what stands in its field at first, and where its middle is. */
+  const [searching, setSearching] = useState<{ start: string; middle: number } | null>(null)
+  /** Words that are looked for on a page that is being opened. */
+  const [sought, setSought] = useState<{ path: string; text: string } | null>(null)
+  /** What was typed in the search and is for Claude. */
+  const [asked, setAsked] = useState<string | null>(null)
   /** The talk with Claude that goes on. */
   const [opened, setOpened] = useState<string | null>(null)
   /** Answers that have been on screen. The others call for attention. */
@@ -216,9 +234,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const timer = setTimeout(settle, SETTLE)
     return () => clearTimeout(timer)
   }, [size.width])
-  const devices = useMemo<Device[]>(() => (typeof view === "number" ? [{ name: "Ширина", width: view }] : view === "desktop" ? [{ ...DESKTOP, width: wide }] : VIEWS[view]), [view, wide])
+  const devices = useMemo<Device[]>(() => (view === "desktop" ? [{ ...DESKTOP, width: wide }] : (VIEWS[view] ?? [{ id: "main", name: "Своя ширина", width: Number(view) }])), [view, wide])
   /** A device that left the screen leaves an empty document behind. */
-  const frames = useMemo(() => Object.fromEntries(Object.entries(allFrames).filter(([name]) => devices.some((d) => d.name === name))), [allFrames, devices])
+  const frames = useMemo(() => Object.fromEntries(devices.flatMap(({ id }) => (allFrames[id] ? [[id, allFrames[id]]] : []))), [allFrames, devices])
   const [matches, setMatches] = useState<Record<string, Match>>({})
   const frame: { doc: Document; tree: Tree } | undefined = Object.values(frames)[0]
   knowPage(frame?.tree)
@@ -294,6 +312,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!busy && (n === 0 || wanted?.status === "review")) sendVariant("variant-try", { group: choice, id: wanted?.id ?? null })
   }
   const scale = Math.min(1, Math.max(1, size.width - GAP * (devices.length - 1)) / devices.reduce((sum, d) => sum + d.width, 0))
+  /** Where the site takes all the room, a panel beside it is pulled instead. */
+  const whole = devices[0].width * scale > size.width - EDGE
+  const edges = devices.length > 1 ? [] : (["left", "right"] as const).filter((side) => !whole || !(side === "right" ? docked : chatting && chat.place === "left"))
+  const pull = (width: number) => setView(width > size.width - EDGE ? "desktop" : String(readWidth(String(Math.max(1, width)))))
 
   const leave = () => {
     setEntered(null)
@@ -395,12 +417,41 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Pointing at something in a list means working on it, not using the site. */
   const work = () => setTool((t) => (t === "view" ? "select" : t))
   /** Hand-written markup may sit inside a reused component: enter it first. */
-  const reveal = (id: string) => {
+  const reveal = (id: string, copy = 0) => {
     work()
     const { owner } = model.elements[id]
     setEntered(owner && !isOpen(model, owner, null) ? owner : null)
-    setSelected(id)
+    setSelected(id, copy)
   }
+
+  /** The search stands where the address is, or over the site when there is none. */
+  const search = (start = "") => {
+    enter("site")
+    const { left, width } = (document.querySelector("[data-address]") ?? canvas.current!).getBoundingClientRect()
+    setSearching((open) => (open ? null : { start, middle: left + width / 2 }))
+  }
+  useEffect(() => void (frame && learnPages(frame.doc)), [frame])
+  const pickSaid = ({ node }: Said) => reveal(node.id, frame!.tree.byId.get(node.id)!.indexOf(node))
+  const seek = (page: string, text: string) => {
+    const to = SITE + page.slice(1)
+    if (to !== path.replace(/[?#].*$/, "")) goTo(to)
+    setSought({ path: to, text })
+  }
+  useEffect(() => {
+    if (!sought || !frame || frame.doc.defaultView?.location.pathname !== sought.path) return
+    const [said] = saidOn(model, frame, likeness(sought.text), 1)
+    if (!said) return
+    setSought(null)
+    pickSaid(said)
+  }, [sought, frame])
+  useEffect(() => {
+    if (!sought) return
+    const timer = setTimeout(() => {
+      setSought(null)
+      say("Страница открыта, но этих слов на ней сейчас не видно. Они появятся, когда вы откроете нужное окно, вкладку или запись в просмотре.")
+    }, PATIENCE)
+    return () => clearTimeout(timer)
+  }, [sought])
 
   /** New blocks go into a selected box, or right after any other selected block. */
   const target = current ? model.elements[current] : null
@@ -463,7 +514,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const show = (p: Problem) => {
     setProblems(null)
     setEntered(null)
-    setProbe(p.width)
+    setView(String(p.width))
     if (p.id && model.elements[p.id]) reveal(p.id)
   }
   const apply = async () => {
@@ -534,6 +585,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Everything a shortcut can do. Returns false when there is nothing to do now, and the key stays free. */
   const run = (id: CommandId): void | false => {
     switch (id) {
+      case "search":
+        return search()
       case "grow":
         return grow()
       case "list":
@@ -597,6 +650,47 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "redo":
         return void send(id)
     }
+  }
+  /** Whether there is anything for it to do now. The keys that lead from one area to another are of no use in a list. */
+  const can = (id: CommandId) => {
+    switch (id) {
+      case "search":
+      case "grow":
+      case "go-list":
+      case "go-site":
+      case "go-panel":
+        return false
+      case "edit":
+        return tool !== "select"
+      case "view":
+        return tool !== "view"
+      // Each of the states has a line of its own there.
+      case "state":
+        return false
+      case "closer":
+      case "farther":
+      case "whole":
+      case "props":
+        return !staged
+      case "insert":
+        return !staged && tool !== "view"
+      case "original":
+        return model.edits.length > 0
+      case "voice":
+        return Boolean(model.speech)
+      case "closer-selected":
+      case "duplicate":
+      case "remove":
+      case "copy-look":
+        return Boolean(target) && !staged
+      case "paste-look":
+        return Boolean(target && look) && !staged
+      case "undo":
+        return model.canUndo
+      case "redo":
+        return model.canRedo
+    }
+    return true
   }
   const onCommand = (e: KeyboardEvent, command: (typeof COMMANDS)[number]) => {
     if (command.id === "original" && model.edits.length) onCompareKey(e)
@@ -741,7 +835,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** S goes through all the states and back to the usual page. */
   const nextState = () => pickState(ORDER[(ORDER.indexOf(pageState) + 1) % ORDER.length])
 
-  const barOn = devices.find((d) => d.name === active)?.name ?? devices[0].name
+  const barOn = devices.find((d) => d.id === active)?.id ?? devices[0].id
 
   /** A component on its stage is changed in the properties. Leaving it brings back what stood there. */
   const wasOpen = useRef(dock)
@@ -763,17 +857,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** What stands around the element: it tells Claude which of several places is meant. */
   const where = (): Where => ({
     page: `/${path.slice(SITE.length)}`,
-    width: devices.find((d) => d.name === barOn)!.width,
+    width: devices.find((d) => d.id === barOn)!.width,
     within: current && chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.owner ?? []))].slice(0, 6) : [],
     ...(current && copies.length > 1 && !more.length && { nth: [copies.indexOf(chosen) + 1, copies.length] as [number, number] }),
     ...(picks.length > 1 && { also: picks.slice(1).map((id) => ({ id, label: labelOf(model, id) })) }),
   })
   const subject = current ? { id: current, name: labelAll(model, picks), usages: picks.length > 1 ? 0 : usagesOf(model, current), where: where() } : page ? { id: page, name: "Вся страница", usages: 0, where: where() } : null
-  const askClaude = () => {
+  const askClaude = (text?: string) => {
     enter("chat")
     setPanels(true)
     setChat((c) => ({ ...c, hidden: false }))
     setAsking((n) => n + 1)
+    if (text) setAsked(text)
   }
   const pictures = usePictures(say, () => askClaude())
   const shoot = async () => {
@@ -785,6 +880,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setOpened(id)
   }
 
+  /** What a talk is about is shown together with it. */
+  const followTalk = (t: Task) => {
+    t.group ? setChoosing(t.group) : setOpened(t.id)
+    if (t.element && model.elements[t.element] && t.element !== page) reveal(t.element)
+  }
+  const openTalk = (t: Task) => {
+    if (!t.group) askClaude()
+    followTalk(t)
+  }
+
   /** Whoever has made the last edit is asked to put it right. */
   const maker = model.tasks.find((t) => !t.group && t.id === model.edits.at(-1)?.pair?.split("/")[0])
   const repair = async () => {
@@ -793,6 +898,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
 
   const hint = (id: CommandId) => (keys[id] ? ` (${nameKeys(keys[id])})` : "")
+  /** What the search can do besides opening things. */
+  const doable = (): Item[] => [
+    ...USEFUL.flatMap((group) => COMMANDS.filter((c) => c.group === group && can(c.id))).map((c): Item => ({ id: c.id, label: c.label, words: "words" in c ? c.words : "", keys: nameKeys(keys[c.id]), icon: ICONS[c.id] ?? CornerDownRight, run: () => void run(c.id) })),
+    ...SCREENS.filter((s) => s.value !== view).map((s): Item => ({ id: `screen ${s.value}`, label: `Экран: ${s.label.toLowerCase()}`, words: "размер ширина устройство", icon: s.icon, run: () => setView(s.value) })),
+    ...ORDER.filter((s) => s !== pageState).map((s): Item => ({ id: `state ${s}`, label: `Состояние: ${STATES[s].label.toLowerCase()}`, words: STATES[s].note, icon: CircleDashed, run: () => pickState(s) })),
+    { id: "reload", label: "Обновить страницу", words: "перезагрузить заново", icon: RotateCw, run: reload },
+    ...(model.edits.some((e) => !e.stale) && !busy && !checking
+      ? [
+          { id: "apply", label: "Применить правки", words: "записать сохранить в код", icon: Check, run: () => void tryApply() },
+          ...(model.git.server ? [{ id: "send", label: "Отправить на проверку", words: "запрос слияние merge request pull ветка", icon: GitPullRequestArrow, run: () => void tryApply("send") }] : []),
+        ]
+      : []),
+    { id: "new", label: "Начать новый набор правок", words: "ветка сначала", icon: Plus, run: () => (leave(), void send("session-new")) },
+  ]
   const tabs: Record<Tab, TabInfo> = {
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
@@ -810,7 +929,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       clip={Boolean(clip)}
       look={Boolean(look)}
       actions={actions}
-      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: askClaude, reload }}
+      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: () => askClaude(), reload }}
       onSelect={pick}
       onSelectAll={selectAll}
     />
@@ -834,9 +953,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             {staged ? (
               <ComponentInspector model={model} component={staged} look={cell} actions={actions} />
             ) : picks.length > 1 ? (
-              <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.name === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
+              <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} dom={chosen?.doms[0]} width={devices.find((d) => d.name === barOn)!.width} shown={shown} files={files} page={words} actions={actions} send={send} />
+              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} actions={actions} send={send} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -909,11 +1028,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       onLift={setLift}
       say={say}
       send={send}
-      onOpen={(t) => {
-        if (!t) return setOpened(null)
-        t.group ? setChoosing(t.group) : setOpened(t.id)
-        if (t.element && model.elements[t.element] && t.element !== page) reveal(t.element)
-      }}
+      asked={asked}
+      onAsked={() => setAsked(null)}
+      onOpen={(t) => (t ? followTalk(t) : setOpened(null))}
     />
   )
 
@@ -948,14 +1065,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       <StateMenu state={pageState} onPick={pickState} />
       <DataMenu model={model} send={send} />
       {!staged && <ZoomButton name={barOn} />}
-      <ViewMenu
-        views={SCREENS}
-        value={String(view)}
-        onPick={(v) => {
-          setProbe(null)
-          setKept(v as keyof typeof VIEWS)
-        }}
-      />
+      <ViewMenu screens={SCREENS} value={view} width={devices[0].width} turns={turnsOf(model.theme)} onPick={setView} />
     </>
   )
 
@@ -994,7 +1104,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       <RotateCw className="size-3.5" />
                     </Button>
                   </Tooltip>
-                  <AddressInput path={path} onGo={goTo} />
+                  <AddressButton path={path} onPress={search} />
                   {!low && screenTools}
                 </div>
               )}
@@ -1016,7 +1126,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               )}
               {!chatting && (
                 <Tooltip label="Вернуть чат с Claude" command="claude">
-                  <Button variant="ghost" size={calling ? "sm" : "icon-sm"} className={cn(calling > 0 && "gap-1 px-1.5")} aria-label="Чат с Claude" onClick={askClaude}>
+                  <Button variant="ghost" size={calling ? "sm" : "icon-sm"} className={cn(calling > 0 && "gap-1 px-1.5")} aria-label="Чат с Claude" onClick={() => askClaude()}>
                     <MessageSquare />
                     {calling > 0 && <span className="text-xs text-component tabular-nums">{calling}</span>}
                   </Button>
@@ -1058,7 +1168,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               {size.width > 0 &&
                 devices.map((device) => (
                   <DeviceFrame
-                    key={device.name}
+                    key={device.id}
                     device={device}
                     path={path}
                     model={model}
@@ -1073,7 +1183,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     caption={devices.length > 1}
                     scale={scale}
                     bar={
-                      current && !staged && !model.showOriginal && device.name === barOn &&
+                      current && !staged && !model.showOriginal && device.id === barOn &&
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
@@ -1081,8 +1191,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       ))
                     }
                     menu={menu}
+                    edges={edges.map((side) => (
+                      <SiteEdge key={side} side={side} width={device.width} own={!whole} onPull={pull} onReset={() => setView("desktop")} />
+                    ))}
                     onSelect={(id, options) => {
-                      setActive(device.name)
+                      setActive(device.id)
                       select(id, options)
                     }}
                     onStage={(edit) => (edit.type === "move" && picks.length > 1 && picks.includes(edit.id) ? doing.move(edit.place) : actions.stage(edit))}
@@ -1178,6 +1291,31 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       </div>
       {chat.place === "bottom" && talk}
 
+      {searching && (
+        <SiteSearch
+          model={model}
+          {...searching}
+          frame={frame}
+          path={`/${path.slice(SITE.length)}`}
+          words={words}
+          actions={doable()}
+          onWidth={(width) => setView(String(width))}
+          onPage={(page) => {
+            setEntered(null)
+            goTo(SITE + page.slice(1))
+          }}
+          onComponent={(key) => actions.open(key)}
+          onSession={(id) => {
+            leave()
+            send("session-open", { id })
+          }}
+          onTalk={openTalk}
+          onSaid={pickSaid}
+          onSeek={seek}
+          onAsk={askClaude}
+          onClose={() => setSearching(null)}
+        />
+      )}
       {problems && (
         <WidthsDialog
           problems={problems.found}
@@ -1195,20 +1333,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   )
 }
 
-/** The site's own address: there is no separate list of pages. */
-function AddressInput({ path, onGo }: { path: string; onGo(path: string): void }) {
+/** The address of the site. A press opens the search, where another page is picked or typed. */
+function AddressButton({ path, onPress }: { path: string; onPress(shown: string): void }) {
+  const nameOf = useKeyName()
   const shown = "/" + path.slice(SITE.length)
-  const [draft, setDraft] = useState(shown)
-  useEffect(() => setDraft(shown), [shown])
   return (
-    <form
-      className="flex min-w-16 flex-1 items-center"
-      onSubmit={(e) => {
-        e.preventDefault()
-        onGo(SITE + draft.replace(/^\/+/, ""))
-      }}
-    >
-      <Input aria-label="Адрес" className="h-7 border-0 bg-transparent px-1.5 font-mono text-xs" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => setDraft(shown)} />
-    </form>
+    <button type="button" data-slot="address" aria-label="Адрес и поиск" title="Страницы, действия и тексты сайта" className="group flex h-7 min-w-16 flex-1 cursor-text items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onPress(shown)}>
+      <span className="min-w-0 flex-1 truncate text-left font-mono text-xs">{shown}</span>
+      <kbd className="font-sans text-xs text-muted-foreground opacity-60 group-hover:opacity-100 @max-[800px]:hidden">{nameOf("search")}</kbd>
+    </button>
   )
 }

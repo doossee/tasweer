@@ -10,13 +10,14 @@ import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { entryOf, findGate } from './gate.js'
 import { cut, startOf } from './layout.js'
-import { findLiterals, plainText, writeLiteral } from './literals.js'
+import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findPhrases, languageOf, readLocales } from './locales.js'
 import { freeNames, topNames } from './names.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { reach } from './reach.js'
 import { checkGuards, EditError, unmarked } from './render.js'
+import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
 
@@ -46,6 +47,16 @@ const BLOCKS = {
   column: '<div className="flex flex-col gap-4">\n  <p>Текст</p>\n</div>',
 }
 const WRAPS = { row: 'flex gap-4', column: 'flex flex-col gap-4' }
+
+/** Whether code asks for a phrase by its key, or by the end of it. */
+const asks = (code, { key }) => key.split('.').some((_, i, names) => {
+  const name = names.slice(i).join('.')
+  return (i === 0 || i < names.length - 1) && ['"', "'", '`'].some((q) => code.includes(q + name + q))
+})
+/** A string that reads like words for a person, and not like a key, an address or a list of classes. */
+const isSaid = (text) => /[^\x00-\x7F]/.test(text) || (/^\p{Lu}|\p{L} \p{L}/u.test(text.trim()) && !tokens(text).some((token) => /-|:|\[/.test(token) && propertyOf(token)))
+/** So many places are enough to choose from. */
+const FOUND = 12
 
 export class Project {
   /**
@@ -546,10 +557,6 @@ export class Project {
   /** The same words may stand in many places. Those named in the code around come first, then those named near it, and then anywhere. */
   async nearest(phrases, literals, files, all) {
     if (phrases.length + literals.length < 2) return { phrases, literals }
-    const asks = (code, { key }) => key.split('.').some((_, i, names) => {
-      const name = names.slice(i).join('.')
-      return (i === 0 || i < names.length - 1) && ['"', "'", '`'].some((q) => code.includes(q + name + q))
-    })
     const codes = this.codes(all)
     const used = await Promise.all(files.filter((f) => this.isModule(f)).flatMap((f) => this.read(f).imports.map((i) => this.resolveFile(i.source, f))))
     for (const around of [files, used].map((list) => codes.filter(([file]) => list.includes(file))).concat([codes])) {
@@ -558,6 +565,93 @@ export class Project {
       if (named.length || written.length) return { phrases: named, literals: written }
     }
     return { phrases, literals }
+  }
+
+  /** Every page of the site, and how far from it each file is that it is made of. */
+  async siteMap(codes) {
+    const named = (name) => {
+      const at = codes.find(([, code]) => new RegExp(`\\bconst ${name}\\b`).test(code))
+      try {
+        const constants = at && constantsOf(parseSource(at[1], at[0]))
+        const value = (name) => writtenOut(constants.get(name), value)
+        return at ? value(name) : null
+      } catch {
+        return null
+      }
+    }
+    const routes = codes.map(([file, code]) => [file, routesIn(file, code, named)]).filter(([, found]) => found.length)
+    const routers = new Set(routes.map(([file]) => file))
+    const code = new Map(codes)
+    const asked = new Map()
+    const askedIn = (file) => {
+      if (!asked.has(file)) asked.set(file, Promise.all([...new Set(askedBy(code.get(file) ?? ''))].map((source) => this.resolveFile(source, file))))
+      return asked.get(file)
+    }
+    /** A router knows every page there is, so the way does not lead through it. */
+    const spread = async (starts, far, reach) => {
+      for (let next = starts; next.length; far++) {
+        const fresh = [...new Set(next)].filter((file) => file && !reach.has(file))
+        for (const file of fresh) reach.set(file, far)
+        next = (await Promise.all(fresh.filter((file) => next === starts || !routers.has(file)).map(askedIn))).flat()
+      }
+      return reach
+    }
+    const pages = new Map()
+    for (const [file, found] of routes) {
+      const resolved = (sources) => Promise.all(sources.map((source) => this.resolveFile(source, file)))
+      for (const { path: at, own, around } of found) {
+        const mine = (await resolved(own)).filter(Boolean)
+        const reach = await spread(mine.length ? mine : [file], 0, pages.get(at) ?? new Map())
+        pages.set(at, await spread(await resolved(around), 100, reach))
+      }
+    }
+    const entry = !pages.size && entryOf(this.disk('index.html'))?.file
+    if (entry) pages.set('/', await spread([entry], 0, new Map()))
+    return pages
+  }
+
+  async pages() {
+    return { pages: [...(await this.siteMap(this.codes(this.phrases()))).keys()] }
+  }
+
+  /**
+   * Where the site says these words, or a part of them, with the pages closest to that place.
+   * @param {{ text: string, page?: string[] }} asked `page` with words that are on screen: they tell which language it is
+   */
+  async search({ text, page = [] }) {
+    const low = (words) => plainText(words).toLowerCase().replaceAll('ё', 'е')
+    const wanted = low(String(text ?? ''))
+    const word = rarest(wanted)
+    if (!word || wanted.length < 2) return { found: [] }
+    const all = this.phrases()
+    const codes = this.codes(all)
+    const locale = languageOf(all, page)
+    const hits = new Map()
+    const add = (words, more) => {
+      const said = low(words)
+      const at = said.indexOf(wanted)
+      if (at < 0) return
+      const hit = hits.get(words) ?? { text: words, rank: said === wanted ? 0 : !at ? 1 : /[\s«"(]/.test(said[at - 1]) ? 2 : 3, files: new Set(), phrases: [] }
+      hits.set(words, hit)
+      if (more.file) hit.files.add(more.file)
+      if (more.phrase) hit.phrases.push(more.phrase)
+    }
+    for (const phrase of all.phrases) {
+      const values = [locale, ...all.locales].flatMap((l) => phrase.layers[l]?.at(-1)?.value || [])
+      const shown = values.find((value) => low(value).includes(wanted))
+      if (shown) add(shown, { phrase })
+    }
+    for (const [file, code] of codes) if (code.toLowerCase().replaceAll('ё', 'е').includes(word)) for (const { value, markup } of stringsIn(file, code)) if (markup || isSaid(value)) add(plainText(value), { file })
+    const best = [...hits.values()].sort((a, b) => a.rank - b.rank || a.text.length - b.text.length).slice(0, FOUND)
+    if (!best.length) return { found: [] }
+    const pages = [...(await this.siteMap(codes))]
+    return {
+      found: best.map(({ text, files, phrases }) => {
+        for (const [file, code] of codes) if (phrases.some((p) => asks(code, p))) files.add(file)
+        const near = pages.map(([at, reach]) => [at, Math.min(...[...files].map((file) => reach.get(file) ?? Infinity))])
+        return { text, pages: near.filter(([, far]) => far < Infinity).sort((a, b) => a[1] - b[1]).map(([at]) => at), files: [...files] }
+      }),
+    }
   }
 
   stagePhrase({ space, path: way, locale, value }) {

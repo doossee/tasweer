@@ -9,11 +9,11 @@ const CLASSES = new Set(['cn', 'clsx', 'cx', 'cva', 'twMerge', 'require', 'impor
 export const plainText = (text) => text.replace(/\s+/g, ' ').trim()
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
 
-/** Every string of the code that says exactly this, in order. */
-export function findLiterals(file, code, text) {
-  // Most files do not have the words at all, and parsing them all would take a second.
-  const longest = text.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0]
-  if (!longest || !code.includes(longest)) return []
+/**
+ * Every string of the code that a visitor may read, in order.
+ * `name` is the property or attribute it belongs to, `attribute` is set for one written right in a tag, and `markup` for plain words between tags.
+ */
+export function stringsIn(file, code) {
   let ast
   try {
     ast = parseSource(code, file)
@@ -21,8 +21,10 @@ export function findLiterals(file, code, text) {
     return [] // The page shows what is wrong with the file.
   }
   const found = []
+  const add = (node, value, more) => found.push({ value, start: node.start, end: node.end, line: node.loc.start.line, ...more })
   const visit = (node, name, attribute) => {
     if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
+    if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, markup: true })
     if (node.type === 'JSXAttribute') {
       if (node.value && !TECHNICAL.has(nameOf(node.name))) visit(node.value, nameOf(node.name), node.value.type === 'StringLiteral')
       return
@@ -34,11 +36,20 @@ export function findLiterals(file, code, text) {
     }
     if (node.type === 'CallExpression' && CLASSES.has(nameOf(node.callee))) return
     const value = node.type === 'StringLiteral' ? node.value : node.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null
-    if (value !== null && plainText(value) === text) found.push({ start: node.start, end: node.end, line: node.loc.start.line, name, attribute })
+    if (value !== null) add(node, value, { name, attribute })
     for (const child of children(node)) visit(child, node.type === 'ArrayExpression' ? name : nameOf(node.id) ?? name, false)
   }
   visit(ast.program, null, false)
   return found
+}
+
+/** The longest word is the rarest. Most files do not have it at all, and parsing them all would take a second. */
+export const rarest = (text) => text.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0]
+
+/** Every string of the code that says exactly this, in order. */
+export function findLiterals(file, code, text) {
+  const word = rarest(text)
+  return word && code.includes(word) ? stringsIn(file, code).filter((s) => !s.markup && plainText(s.value) === text) : []
 }
 
 /** Written with the quotes that were there. */
