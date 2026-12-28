@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from "react"
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react"
 
 import { findPicture, type Model, type Place } from "@/lib/api"
 import { carry, judge, pullOf } from "@/lib/drag"
@@ -19,7 +19,7 @@ export type PageView = {
   /** Where the pointer is on the page. */
   point(e: Pointer): Point
   /** Where a part of the page is on the canvas. */
-  place(r: Rect): CSSProperties
+  place(r: Rect): { left: number; top: number; width: number; height: number }
   nodeOn(at: Point): TreeNode | null
   /** Returns whether anything has moved. */
   scrollAt(at: Point, dx: number, dy: number): boolean | undefined
@@ -48,6 +48,8 @@ const inMiddle = (r: Rect, { x, y }: Point) => {
   const at = (from: number, to: number, p: number) => Math.min(p - from, to - p) > Math.min(EDGE, (to - from) / 5)
   return at(r.left, r.right, x) && at(r.top, r.bottom, y)
 }
+/** The word stands in the picture where it has the room, and otherwise under it. */
+const ROOM = { width: 88, height: 40 }
 /** Whoever brings a file from outside comes over the edge of the page, and only stays there to see what is further. */
 const STAY = 350
 
@@ -134,11 +136,13 @@ export function PictureAim({ view, model, entered, pictures, files, busy, onTry,
       onPut(pictures.take(e.nativeEvent), landing.goal)
     },
   }
+  const mark = to && place(to.line)
+  const tight = mark && (mark.width < ROOM.width || mark.height < ROOM.height)
   return (
     <div ref={box} data-aim="" className={cn("absolute inset-0", busy ? "pointer-events-none" : "cursor-copy")} {...(busy ? {} : files ? press : drag)}>
       {to && (
-        <div className={cn("pointer-events-none absolute grid min-h-1 min-w-1 place-items-center", isLine(to) ? "rounded-full bg-mark" : "rounded-md border-2 border-mark bg-mark/20", busy && "animate-pulse")} style={place(to.line)}>
-          {to.goal.over && <span className="rounded-md bg-mark px-2 py-1 text-xs whitespace-nowrap text-mark-foreground">{busy ? "Заменяю" : "Заменить"}</span>}
+        <div className={cn("pointer-events-none absolute min-h-1 min-w-1", isLine(to) ? "rounded-full bg-mark" : "rounded-md border-2 border-mark bg-mark/20", busy && "animate-pulse")} style={mark!}>
+          {to.goal.over && <span className={cn("absolute left-1/2 -translate-x-1/2 rounded-md bg-mark px-2 py-1 text-xs whitespace-nowrap text-mark-foreground", tight ? "top-full mt-1" : "top-1/2 -translate-y-1/2")}>{busy ? "Заменяю" : "Заменить"}</span>}
         </div>
       )}
     </div>

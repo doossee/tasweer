@@ -210,7 +210,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setNow(next)
   }, [])
   /** Selects what an answer has brought, unless the person has gone on to another block meanwhile. */
-  const follow = (turn: number, id: string | null) => turn === turns.current && setNow({ id, copy: 0, more: [] })
+  const follow = (turn: number, id: string | null, copy = 0) => turn === turns.current && setNow({ id, copy, more: [] })
   const setSelected = useCallback((id: string | null, copy = 0) => setPicked({ id, copy, more: [] }), [])
   /** Adds an element to what is selected, or takes it away from there. */
   const addSelected = useCallback((id: string) => setPicked((p) => {
@@ -1038,11 +1038,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Pictures have been let go over the page, or put down there by a press. */
   const putPictures = async (files: File[], goal: Goal, tree: Tree) => {
     const node = goal.over && reachable(model, nodeOf(goal.over.dom, tree), entered)
-    if (node) setSelected(node.id, tree.byId.get(node.id)!.indexOf(node))
+    const turn = turns.current
     const was = new Set(model.edits.map((e) => e.uid))
     setCarried(null)
     const made = await photos.put(files, goal)
     if (!made) return void (given && setCarried({ files }))
+    if (node) follow(turn, node.id, tree.byId.get(node.id)!.indexOf(node))
     if (given || told >= TOLD) return
     setTold(told + 1)
     // It may have been meant for Claude.
@@ -1354,8 +1355,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       <div className={cn("flex min-h-0 flex-1 gap-2 px-2 pb-2", !panels && "pt-2")}>
         {chat.place === "left" && talk}
         <div className="flex min-w-0 flex-1 flex-col gap-2">
-          {/* Notes over the site stand above what the chat's line has there. */}
-          <div className="relative min-h-0 flex-1" style={{ "--lift": `${lift}px` } as CSSProperties}>
+          {/* Notes over the site stand above what the chat's line has there, and give way to the sign of a picture that is held. */}
+          <div className={cn("relative min-h-0 flex-1", pictures.held && "**:data-[slot=canvas-note]:invisible")} style={{ "--lift": `${lift}px` } as CSSProperties}>
             <div ref={canvas} data-canvas="" className={cn("flex h-full justify-center gap-4", staged && "invisible")}>
               {size.width > 0 &&
                 devices.map((device) => (
