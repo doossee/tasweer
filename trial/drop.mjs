@@ -84,6 +84,20 @@ try {
   const own = (part) => until(part, () => app.windows().find((p) => p.url().includes(`part=${part}`)), 30_000)
   const window = await own('window'), list = await own('list')
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }) }, demo)
+  const early = path.join(os.homedir(), 'Desktop', 'early.png')
+  if (mac) {
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.setMinimumSize(500, 400); w.setBounds({ x: 0, y: 40, width: 760, height: 560 }) })
+    run('screencapture', '-x', early)
+    await wait(2500)
+    run('osascript', '-e', `tell application "Finder" to set desktop position of item "early.png" of desktop to {900, 420}`)
+    await wait(800)
+    await step('Finder на окно без проекта', async () => {
+      run(path.join(import.meta.dirname, 'dragfile'), 900, 420, 480, 300)
+      await until('слова', async () => (await window.locator('main').innerText()).includes('Картинки смотрит Claude'), 4000)
+      picture('00-first-window')
+    })
+    fs.rmSync(early, { force: true })
+  }
   await window.getByRole('button', { name: 'Открыть проект' }).last().click()
   const editor = await until('проект', () => app.windows().find((p) => new URL(p.url()).pathname.endsWith('/__tasweer/')), 60_000)
   const site = editor.frameLocator('iframe[data-device]').first()
