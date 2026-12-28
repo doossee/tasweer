@@ -334,7 +334,11 @@ export function setPhrase(file, code, { index, inner, path: way, value }) {
         const pad = indent + '  '.repeat(n)
         return `${name(k)}: ${inside === null ? literal(value) : `{\n${pad}  ${inside}\n${pad}}`}`
       }, null)
-      if (last) return `${code.slice(0, last.end)},\n${indent}${body}${code.slice(last.end)}`
+      if (last) {
+        // A note at the end of its line is about it, and stays there.
+        const [, comma = '', note = ''] = code.slice(last.end).match(/^(,?)([^\S\n]*(?:\/\/.*|\/\*.*?\*\/))?/)
+        return `${code.slice(0, last.end)},${note}\n${indent}${body}${comma}${code.slice(last.end + comma.length + note.length)}`
+      }
       return `${code.slice(0, at.start)}{\n${indent}${body}\n${base}}${code.slice(at.end)}`
     }
   }

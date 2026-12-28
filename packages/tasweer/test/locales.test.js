@@ -52,6 +52,15 @@ test('a phrase put together by the code is left to the code', () => {
   assert.match(write(all, own, every, 'ru', 'Весь список'), /all: 'Весь список'/)
 })
 
+test('a new phrase leaves the notes beside the others where they are', () => {
+  for (const comma of ['', ',']) {
+    const own = { 'src/i18n/ru.ts': `export default {\n  last: 'Конец'${comma} // the end\n}\n`, 'src/i18n/en.ts': "export default { last: 'End', more: 'More' }\n" }
+    const all = phrasesOf(own)
+    const [more] = findPhrases(all, ['more'], ['More'])
+    assert.equal(write(all, own, more, 'ru', 'Ещё'), `export default {\n  last: 'Конец', // the end\n  more: 'Ещё'${comma}\n}\n`)
+  }
+})
+
 test('phrases laid over others win, and are changed where they stand', () => {
   const all = phrasesOf(files)
   const [title] = findPhrases(all, ['home.title'], ['Главная'])
