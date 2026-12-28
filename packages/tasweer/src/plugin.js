@@ -6,6 +6,7 @@ import { createTwoFilesPatch } from 'diff'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
+import { plainDisputes } from './disputes.js'
 import { preview } from './draft.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
@@ -463,8 +464,53 @@ export default function tasweer(given = {}, chosen = false) {
       await queue
       tell('message')
     }
-    /** The sent sets are known to the update: their files on the disk are not a second version of the same thing. */
-    const update = (follow) => repo.update(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), follow)
+    /** What an update would make of the folder and of the drafts, with the answers of the person. Nothing changes yet. */
+    const foresee = async (branch, choices = {}) => {
+      const pick = (key) => choices[key]
+      const { prefix } = await repo.place()
+      const inside = (file) => (file.startsWith(prefix) ? file.slice(prefix.length) : null)
+      // The sent sets are known to the update: their files on the disk are not a second version of the same thing.
+      const sets = sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : []))
+      const plan = await repo.plan(sets, branch, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
+      if (!plan) return null
+      const files = new Map()
+      for (const file of new Set(project.edits.map((e) => e.file))) if (plan.files.includes(prefix + file)) files.set(file, (await plan.after(prefix + file))?.toString() ?? null)
+      const { sent } = sessions.current ?? {}
+      const isBack = Boolean(sent && !sent.taken) && (sent.merged || sent.task || (await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent))) && (await repo.holds(plan.tree, sent))
+      const drafts = project.forecast(files, { pick, isBack: (e) => isBack && sent.marks[e.uid] === (e.v ?? 0), nameOf: (file) => prefix + file })
+      // One place is one question, however many versions of the person's own there are: they see the last one.
+      const disputes = [...plan.disputes]
+      for (const d of drafts.disputes.map((d) => ({ ...d, file: prefix + d.file }))) {
+        const same = disputes.findIndex((o) => o.file === d.file && o.key === d.key)
+        same < 0 ? disputes.push(d) : disputes.splice(same, 1, d)
+      }
+      return { plan, drafts, disputes, inside }
+    }
+    /** Brings the branch up to date, unless there is something to ask about: then nothing changes until all of it is answered. */
+    const update = async (branch, choices) => {
+      const found = await foresee(branch, choices)
+      if (!found) return { clash: [], dependencies: false }
+      const { plan, drafts, disputes, inside } = found
+      if (plan.clash.length || disputes.some((d) => !d.side && d.kind !== 'added')) return { clash: plan.clash, dependencies: false, disputes: plan.clash.length ? [] : await plainDisputes(disputes, (file) => shownIn(inside(file)), (d) => repo.authorOf(d.file, plan.head, plan.tip)) }
+      const { edits, sources } = project
+      await repo.carryOut(plan)
+      // The page may have read the new files already and moved the edits as far as it goes without answers.
+      Object.assign(project, { edits, sources })
+      await project.track(() => Object.assign(project, { edits: drafts.edits, sources: { ...sources, ...drafts.sources } }))
+      follow(edits)
+      return { clash: [], dependencies: plan.dependencies }
+    }
+    /** What the page has made of a file: its blocks, or its phrases. */
+    const shownIn = (file) => {
+      if (file === null) return { live: null, words: null }
+      const mod = project.isModule(file) && project.exists(file) ? project.readOrNull(file) : null
+      const all = mod ? null : project.phrases()
+      const words = (way) => {
+        for (const { key, layers } of all.phrases) for (const [locale, places] of Object.entries(layers)) if (places.some((at) => at.file === file && at.path.join('\n') === way.slice(-at.path.length).join('\n'))) return { key, locale }
+        return null
+      }
+      return { live: mod && project.live(mod), words: all?.files.has(file) ? words : null }
+    }
     /** Edits that came back with the code of the branch are not edits any more. */
     async function accept() {
       for (const session of sessions.list) {
@@ -540,16 +586,16 @@ export default function tasweer(given = {}, chosen = false) {
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
       try {
-        const { clash, dependencies } = await run()
+        const { clash, dependencies, disputes = [] } = await run()
         news.dependencies ||= dependencies
-        if (!clash.length) {
+        if (!clash.length && !disputes.length) {
           await reopen()
           await accept()
         }
         await stand(true)
         const next = await state()
         sessions.save()
-        return { ...next, clash }
+        return { ...next, clash, disputes }
       } catch (error) {
         throw new EditError(`${what} ${(error.stderr || error.message).trim()}`)
       }
@@ -866,7 +912,8 @@ export default function tasweer(given = {}, chosen = false) {
         await look()
         return { branches: await repo.branches() }
       },
-      'git-update': () => move('Обновить не получилось.', update),
+      /** `choices`: whose version stays in each of the disputes. */
+      'git-update': ({ choices }) => move('Обновить не получилось.', () => update(undefined, choices)),
       'git-switch': ({ branch }) => move('Сменить ветку не получилось.', () => repo.switch(branch)),
       /** Everything that has to be done before the edits may go to a review. Nothing leaves this computer yet. */
       async 'send-start'({ auto = false }) {

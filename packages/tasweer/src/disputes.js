@@ -1,0 +1,95 @@
+// Tells the editor what a dispute is about: which block of the page it is, and what each side has made of it.
+import { placed } from './carry.js'
+import { indentAt } from './layout.js'
+import { holdersOf, unitsOf } from './outline.js'
+import { pairs } from './pairs.js'
+
+const SIDES = ['base', 'mine', 'theirs']
+/** Nobody reads more than that to choose. */
+const LONG = 6000
+
+const listOf = (units) => (units ? [units].flat() : [])
+const codeOf = (text, units) =>
+  listOf(units)
+    .map(({ start, end }) => {
+      const indent = indentAt(text, start)
+      return text.slice(start, end).split('\n').map((line, i) => (i && line.startsWith(indent) ? line.slice(indent.length) : line)).join('\n')
+    })
+    .join('\n')
+    .slice(0, LONG)
+
+/** What a value says when it is written out, and nothing when the code makes it. */
+function plainValue(node) {
+  if (node === null) return true
+  if (node.type === 'JSXExpressionContainer') return plainValue(node.expression)
+  if (['StringLiteral', 'NumericLiteral', 'BooleanLiteral'].includes(node.type)) return node.value
+  return undefined
+}
+
+/** A block by its tag and its first words, for when it is not on the page. */
+const blockOf = (unit) => {
+  const inside = [...unitsOf(unit)]
+  const element = inside.find((u) => u.kind === 'element')
+  return element ? { tag: element.tag, text: inside.find((u) => u.kind === 'text')?.own ?? '' } : null
+}
+
+const nameOf = ({ kind, key }) => (['attribute', 'property'].includes(kind) ? key : null)
+/** Names on the way to a property from the top of its file. */
+const wayTo = (unit) => [unit, ...holdersOf(unit)].map(nameOf).filter((name) => name !== null).reverse()
+
+/** One version of the thing: `said` in words or as a value, `blocks` that it is made of, or only its code. */
+function version(d, side) {
+  const text = d.texts[side]
+  if (d.kind === 'lines') return { code: d[side].replace(/\n$/, '') }
+  const units = listOf(d[side])
+  if (!units.length) return null
+  const [unit] = units
+  const said = unit.kind === 'text' ? unit.own : ['attribute', 'property'].includes(unit.kind) ? plainValue(unit.node.value) : undefined
+  const blocks = units.map(blockOf).filter(Boolean)
+  return { ...(said !== undefined && { said }), ...(['gone', 'added', 'tag', 'code'].includes(d.kind) && blocks.length && { blocks }), code: codeOf(text, d[side]) }
+}
+
+/**
+ * @param {(import('./settle.js').Dispute & { file: string, texts: Record<'base' | 'mine' | 'theirs', string | null> })[]} disputes
+ * @param {(file: string) => { live: object | null, words: ((way: string[]) => { key: string, locale: string } | null) | null }} at what the page has made of a file: its module with the drafts, and its phrases when it holds translations
+ * @param {(file: string, line: number | null) => Promise<{ name: string, at: string } | null>} authorOf
+ */
+export function plainDisputes(disputes, at, authorOf) {
+  const seen = new Map()
+  const pageOf = (file) => {
+    if (!seen.has(file)) {
+      const { live, words } = at(file)
+      seen.set(file, { words, met: new Map(), ...(live ? placed(live) : { tree: null }) })
+    }
+    return seen.get(file)
+  }
+  /** The block on the page, or the closest one that it is in. */
+  const idOf = (d) => {
+    const { tree, ids, met } = pageOf(d.file)
+    const [unit] = [d.mine, d.base, d.theirs].flatMap(listOf)
+    if (!tree || !unit?.rows) return null
+    const root = [...holdersOf(unit)].at(-1) ?? unit
+    if (!met.has(root)) met.set(root, pairs(root, tree).to)
+    for (const u of [unit, ...holdersOf(unit)]) {
+      const id = u.kind === 'element' && ids.get(met.get(root).get(u)?.start)
+      if (id) return id
+    }
+    return null
+  }
+  return Promise.all(disputes.map(async (d) => {
+    const [unit] = [d.mine, d.theirs, d.base].flatMap(listOf)
+    const way = unit?.rows ? wayTo(unit) : []
+    const phrase = way.length ? pageOf(d.file).words?.(way) : null
+    const line = d.line ?? (unit?.rows && d.texts.mine !== null && listOf(d.mine).length ? d.texts.mine.slice(0, listOf(d.mine)[0].start).split('\n').length : null)
+    return {
+      key: d.key, kind: d.kind, file: d.file, side: d.side, line,
+      ...(d.by && { by: d.by }),
+      id: idOf(d),
+      ...(way.length > 0 && { name: way.at(-1) }),
+      ...(phrase && { phrase }),
+      ...(d.changes && { changes: d.changes }),
+      ...Object.fromEntries(SIDES.map((side) => [side, d.kind === 'file' ? null : version(d, side)])),
+      who: await authorOf(d),
+    }
+  }))
+}

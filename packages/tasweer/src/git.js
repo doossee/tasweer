@@ -1,13 +1,32 @@
 import { execFile } from 'node:child_process'
+import { isUtf8 } from 'node:buffer'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { outline } from './outline.js'
+import { fileKey, settle } from './settle.js'
+
+/** Written by tools and not by people. The next install makes it right. */
+const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+
+const isSame = (a, b) => (a === null || b === null ? a === b : a.equals(b))
+/** Words of a file, or null when it is a picture or the like. A pointer of Git LFS only stands for one. */
+const wordsOf = (bytes) => (bytes === null || bytes.includes(0) || !isUtf8(bytes) || bytes.subarray(0, 40).toString().startsWith('version https://git-lfs') ? null : bytes.toString())
+/** A file that was code on both sides has to stay code. */
+const isSound = (file, text, ...sides) => outline(file, text) !== null || sides.some((side) => outline(file, side) === null)
+
+/**
+ * A thing that both sides have changed, each in its own way. `layer` tells where the person's version is: in commits, or in files that are in no commit yet.
+ * A `file` that cannot be taken apart is a dispute as a whole: `by` has removed it, or else there are two versions of it.
+ * @typedef {import('./settle.js').Dispute & { file: string, layer: 'commits' | 'files', texts: { base: string | null, mine: string | null, theirs: string | null } }} Dispute
+ */
 
 export function git(root) {
-  const call = (args, { input, env, cwd = root, raw, timeout, signal } = {}) =>
+  const call = (args, { input, env, cwd = root, raw, bytes, timeout, signal } = {}) =>
     new Promise((resolve, reject) => {
-      const child = execFile('git', args, { cwd, timeout, signal, env: { ...process.env, ...env }, maxBuffer: 1 << 26 }, (error, stdout, stderr) =>
-        error ? reject(Object.assign(error, { stdout, stderr })) : resolve(raw ? stdout : stdout.trim()))
+      const child = execFile('git', args, { cwd, timeout, signal, env: { ...process.env, ...env }, maxBuffer: 1 << 26, encoding: bytes ? 'buffer' : 'utf8' }, (error, stdout, stderr) =>
+        error ? reject(Object.assign(error, { stdout, stderr })) : resolve(raw || bytes ? stdout : stdout.trim()))
       if (input !== undefined) child.stdin.end(input)
     })
   const ref = (name) => call(['rev-parse', '--verify', '--quiet', name]).catch(() => null)
@@ -51,7 +70,15 @@ export function git(root) {
     const found = fs.lstatSync(at, { throwIfNoEntry: false })
     return found?.isFile() ? fs.readFileSync(at) : null
   }
+  const put = (files) => files.forEach((content, file) => {
+    const at = path.join(top, file)
+    if (content === null) return fs.rmSync(at, { force: true })
+    fs.mkdirSync(path.dirname(at), { recursive: true })
+    fs.writeFileSync(at, content)
+  })
   const readAt = (tree, file) => whole(['cat-file', '--filters', `${tree}:${file}`], { raw: true }).catch(() => null)
+  /** The same without a chance to spoil a picture. */
+  const bytesAt = (tree, file) => whole(['cat-file', '--filters', `${tree}:${file}`], { bytes: true }).catch(() => null)
   /** Changes made to a text by two sides together, or null when they are in the same lines. */
   const merge = async (mine, base, theirs) => {
     if (mine === theirs || base === theirs) return mine
@@ -67,22 +94,42 @@ export function git(root) {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   }
-  /**
-   * The developer's version of a file and the new one together.
-   * @param {string[]} back commits with files as they were on the disk when they were sent, and have come back now
-   */
-  const combine = async (file, tree, back) => {
-    const bytes = read(file)
-    const mine = bytes?.toString('utf8')
-    const theirs = await readAt(tree, file)
-    if (mine === undefined || theirs === null || mine.includes('\0') || !Buffer.from(mine).equals(bytes)) return null
-    if (mine === theirs) return mine
-    let base = await readAt('HEAD', file)
-    for (const commit of back) {
-      const [sent, was] = await Promise.all([commit, `${commit}^`].map((at) => readAt(at, file)))
-      if (sent !== null && sent !== was) base = sent
+  /** One file out of three versions of it, and whatever only the person can decide. Until they do, it is the one of the others. */
+  const combine = async (file, { base, mine, theirs }, { pick, shape }) => {
+    if (isSame(mine, theirs) || isSame(base, theirs)) return { content: mine, disputes: [] }
+    if (isSame(base, mine) || LOCK.test(file)) return { content: theirs, disputes: [] }
+    const texts = { base: wordsOf(base), mine: wordsOf(mine), theirs: wordsOf(theirs) }
+    if (Object.values(texts).includes(null)) {
+      const by = mine === null ? 'mine' : theirs === null ? 'theirs' : undefined
+      const key = fileKey(file, by, theirs ?? base)
+      const side = pick(key) ?? null
+      return { content: side === 'mine' ? mine : theirs, disputes: [{ key, kind: 'file', side, ...(by && { by }), base: null, mine: null, theirs: null, file, texts }] }
     }
-    return base === null ? null : merge(mine, base, theirs)
+    const plain = await merge(texts.mine, texts.base, texts.theirs)
+    if (plain !== null && isSound(file, plain, texts.mine, texts.theirs)) return { content: Buffer.from(plain), disputes: [] }
+    const { text, disputes } = settle(file, texts, pick)
+    return { content: Buffer.from(await shape(file, texts.theirs, text)), disputes: disputes.map((d) => ({ ...d, file, texts })) }
+  }
+  /** Commits of the person's own and new ones as one tree. Files that git cannot join by itself come in all their versions. */
+  const joinCommits = async (tip) => {
+    const out = await whole(['merge-tree', '--write-tree', '--no-messages', '-z', 'HEAD', tip], { raw: true }).catch((error) => {
+      if (error.code !== 1) throw new Error('Нужен git 2.38 или новее, чтобы соединить ваши коммиты с новыми.')
+      return error.stdout
+    })
+    const [tree, ...lines] = out.split('\0')
+    const files = new Map()
+    for (const line of lines.filter(Boolean)) {
+      const [, mode, oid, stage, file] = line.match(/^(\d+) (\S+) ([123])\t([\s\S]+)$/)
+      files.set(file, { ...files.get(file), [['base', 'mine', 'theirs'][stage - 1]]: { mode, oid } })
+    }
+    return { tree, files }
+  }
+  /** Files that both sides have changed and that git has joined line by line. */
+  const touchedByBoth = async (tip) => {
+    const start = await call(['merge-base', 'HEAD', tip]).catch(() => null)
+    if (!start) return []
+    const [ours, others] = await Promise.all(['HEAD', tip].map((to) => list(['diff', '--name-only', '--no-renames', '--diff-filter=M', '-z', start, to])))
+    return ours.filter((f) => others.includes(f)).map((file) => ({ file, start }))
   }
   /** Keeps files as they are now in a commit that no branch shows, in case something goes wrong later. */
   const backup = async (files) => {
@@ -98,25 +145,31 @@ export function git(root) {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   }
-  /** The tree of a commit with files of the project changed in it. Neither the folder nor the developer's index is touched. */
-  const treeWith = async (commit, files) => {
-    const prefix = await call(['rev-parse', '--show-prefix'])
+  /**
+   * The tree of a commit with files of the project changed in it, or removed where there is no content. Neither the folder nor the developer's index is touched.
+   * @param {{ file: string, content: string | Buffer | null }[]} files by their path from the project, or from the top with an empty `prefix`
+   */
+  const treeWith = async (commit, files, prefix = null) => {
+    prefix ??= await call(['rev-parse', '--show-prefix'])
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-'))
     const env = { GIT_INDEX_FILE: path.join(dir, 'index') }
     try {
-      await call(['read-tree', commit], { env })
+      await whole(['read-tree', commit], { env })
       for (const { file, content } of files) {
+        const at = prefix + file
+        if (content === null) {
+          await whole(['update-index', '--force-remove', '--', at], { env })
+          continue
+        }
         const blob = await call(['hash-object', '-w', '--stdin'], { input: content })
-        const mode = (await call(['ls-files', '-s', '--', file], { env })).split(' ')[0] || '100644'
-        await call(['update-index', '--add', '--cacheinfo', `${mode},${blob},${prefix}${file}`], { env })
+        const mode = (await whole(['ls-files', '-s', '--', at], { env })).split(' ')[0] || '100644'
+        await whole(['update-index', '--add', '--cacheinfo', `${mode},${blob},${at}`], { env })
       }
-      return await call(['write-tree'], { env })
+      return await whole(['write-tree'], { env })
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   }
-  const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
-
   return {
     call,
     ref,
@@ -173,45 +226,87 @@ export function git(root) {
       return true
     },
     /**
-     * Brings the branch up to date. The developer's uncommitted changes stay, except those that were
-     * sent and are in the new code already. Where the same lines were changed on both sides, nothing
-     * is done at all.
+     * What an update would make of the folder. Nothing in it changes yet.
      * @param {{ base: string, commit: string, tip: string, disk: string | null }[]} sent
      * @param {string} [follow] a branch of a server, when it is not the one that the developer's follows
-     * @returns {Promise<{ clash: string[], dependencies: boolean }>} files that stand in the way
+     * @param {(key: string) => 'mine' | 'theirs' | 'both' | undefined} [pick] what the person has said about a dispute
+     * @param {(file: string, before: string, after: string) => Promise<string> | string} [shape] makes a file that was put together look like the others of the project
+     * @returns {Promise<null | { clash: string[], disputes: Dispute[], dependencies: boolean, tree: string, files: string[], after(file: string): Promise<Buffer | null> }>}
+     *   `clash` are files that no choice helps with, `files` those that will be different, and `after` tells what one of them will be. Null when there is nothing new
      */
-    async update(sent = [], follow) {
+    async plan(sent = [], follow, { pick = () => undefined, shape = (file, before, after) => after } = {}) {
       await idle()
       const { branch, upstream, ahead, behind } = await this.status(follow)
-      if (!behind) return { clash: [], dependencies: false }
-      const tip = await ref(`refs/remotes/${upstream}`)
+      if (!behind) return null
+      const [head, tip] = await Promise.all([ref('HEAD'), ref(`refs/remotes/${upstream}`)])
+      const [clash, disputes] = [[], []]
+      const isFile = ({ mode } = { mode: '100' }) => mode.startsWith('100')
       let tree = tip
       if (ahead) {
-        try {
-          tree = (await whole(['merge-tree', '--write-tree', '--name-only', '--no-messages', 'HEAD', tip])).split('\n')[0]
-        } catch (error) {
-          if (error.code !== 1) throw new Error('Нужен git 2.38 или новее, чтобы соединить ваши коммиты с новыми.')
-          return { clash: [...new Set(error.stdout.trim().split('\n').slice(1).filter(Boolean))], dependencies: false }
+        const joined = await joinCommits(tip)
+        tree = joined.tree
+        const changed = new Map()
+        const settled = async (file, versions, was) => {
+          const { content, disputes: found } = await combine(file, versions, { pick, shape })
+          disputes.push(...found.map((d) => ({ ...d, layer: 'commits' })))
+          if (!was || !isSame(content, was)) changed.set(file, content)
         }
+        const blob = (version) => (version ? whole(['cat-file', 'blob', version.oid], { bytes: true }) : null)
+        for (const [file, { base, mine, theirs }] of joined.files) {
+          if (![base, mine, theirs].every(isFile) || [base, mine, theirs].filter(Boolean).length < 2) clash.push(file)
+          else await settled(file, { base: await blob(base), mine: await blob(mine), theirs: await blob(theirs) })
+        }
+        // Line by line two good files may make a bad one: the same import twice, or half of a tag.
+        for (const { file, start } of await touchedByBoth(tip)) {
+          if (joined.files.has(file) || !/\.([cm]?[jt]sx?|json)$/i.test(file)) continue
+          const [base, mine, theirs, now] = await Promise.all([start, 'HEAD', tip, tree].map((at) => whole(['cat-file', 'blob', `${at}:${file}`], { bytes: true }).catch(() => null)))
+          if ([base, mine, theirs, now].map(wordsOf).includes(null) || isSound(file, String(now), String(mine), String(theirs))) continue
+          await settled(file, { base, mine, theirs }, now)
+        }
+        if (changed.size) tree = await treeWith(tree, [...changed].map(([file, content]) => ({ file, content })), '')
       }
-      const incoming = await list(['diff', '--name-only', '--no-renames', '-z', 'HEAD', tree])
+      const files = await list(['diff', '--name-only', '--no-renames', '-z', 'HEAD', tree])
       const mine = await own()
-      const both = incoming.filter((f) => mine.has(f))
+      const both = files.filter((f) => mine.has(f) && !clash.includes(f))
+      // Sent files that have come back are not a second version of the same thing.
       const back = []
       if (both.length) for (const one of sent) if (one.disk && (await this.holds(tree, one))) back.push(one.disk)
       const merged = new Map()
-      for (const file of both) merged.set(file, await combine(file, tree, back))
-      const clash = both.filter((f) => merged.get(f) === null)
-      if (clash.length) return { clash, dependencies: false }
+      for (const file of both) {
+        const there = await whole(['ls-tree', tree, '--', file])
+        const here = fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })
+        if ((there && !there.startsWith('100')) || (here && !here.isFile())) {
+          clash.push(file)
+          continue
+        }
+        let base = await bytesAt('HEAD', file)
+        for (const commit of back) {
+          const [now, was] = await Promise.all([commit, `${commit}^`].map((at) => bytesAt(at, file)))
+          if (now !== null && !isSame(now, was)) base = now
+        }
+        const { content, disputes: found } = await combine(file, { base, mine: read(file), theirs: await bytesAt(tree, file) }, { pick, shape })
+        merged.set(file, content)
+        // The same place in a commit and in the file over it is one question, about what the person sees now.
+        for (const d of found) {
+          const same = disputes.findIndex((o) => o.file === file && o.key === d.key)
+          disputes.splice(same < 0 ? disputes.length : same, same < 0 ? 0 : 1, { ...d, layer: 'files' })
+        }
+      }
+      const after = async (file) => (merged.has(file) ? merged.get(file) : files.includes(file) ? bytesAt(tree, file) : read(file))
+      return { clash, disputes, dependencies: files.some((f) => DEPENDENCIES.test(f)), files, tree, after, branch, upstream, ahead, head, tip, merged }
+    },
+    /**
+     * Brings the branch up to date the way it was planned. The developer's uncommitted changes stay, except those that were
+     * sent and are in the new code already.
+     * @returns what `back` needs to know to undo it
+     */
+    async carryOut({ tree, branch, upstream, ahead, head, tip, merged }) {
+      const both = [...merged.keys()]
       const before = new Map(both.map((f) => [f, read(f)]))
-      const put = (files) => files.forEach((text, file) => {
-        fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true })
-        fs.writeFileSync(path.join(top, file), text)
-      })
       let next = tip
       if (ahead) {
         const signed = (await call(['config', '--type=bool', '--default=false', 'commit.gpgSign'])) === 'true'
-        next = await call(['commit-tree', tree, '-p', 'HEAD', '-p', tip, ...(signed ? ['-S'] : []), '-m', `Merge remote-tracking branch '${upstream}' into ${branch}`])
+        next = await call(['commit-tree', tree, '-p', head, '-p', tip, ...(signed ? ['-S'] : []), '-m', `Merge remote-tracking branch '${upstream}' into ${branch}`])
       }
       if (both.length) await backup(both)
       try {
@@ -222,10 +317,43 @@ export function git(root) {
         await whole(['-c', 'merge.autoStash=false', 'merge', '--quiet', '--ff-only', next])
       } catch (error) {
         put(before)
-        if (both.length) await whole(['reset', '--quiet', 'HEAD', '--', ...both]).catch(() => {})
+        if (both.length) await whole(['reset', '--quiet', head, '--', ...both]).catch(() => {})
         throw error
       }
-      return { clash: [], dependencies: incoming.some((f) => DEPENDENCIES.test(f)) }
+      return { head, next, before, after: merged }
+    },
+    /** Who has changed a file between two commits, when it was one person. The person who works here is nobody else. */
+    async authorOf(file, from, to) {
+      const [lines, me] = await Promise.all([whole(['log', '--no-merges', '--format=%aI%x09%ae%x09%an', `${from}..${to}`, '--', file]), call(['config', 'user.email']).catch(() => '')])
+      const found = lines.split('\n').filter(Boolean).map((line) => line.split('\t'))
+      if (!found.length || found.some(([, email]) => email !== found[0][1])) return null
+      const [at, email, name] = found[0]
+      return { name: email === me ? null : name, at }
+    },
+    /** Takes an update back: the folder becomes what it was, as long as nobody has gone on from there. */
+    async back({ head, next, before, after }) {
+      await idle()
+      const both = [...before.keys()]
+      if ((await ref('HEAD')) !== next || both.some((f) => !isSame(read(f), after.get(f)))) throw new Error('С тех пор в папке уже что-то изменилось.')
+      try {
+        put(before)
+        if (both.length) await whole(['reset', '--quiet', head, '--', ...both])
+        await whole(['read-tree', '-m', '-u', next, head])
+        await call(['update-ref', '-m', 'tasweer: back to before the update', 'HEAD', head, next])
+      } catch (error) {
+        put(after)
+        if (both.length) await whole(['reset', '--quiet', next, '--', ...both]).catch(() => {})
+        throw error
+      }
+    },
+    /** An update that asks nobody. Where both sides have changed the same thing, nothing is done at all. */
+    async update(sent = [], follow) {
+      const plan = await this.plan(sent, follow)
+      if (!plan) return { clash: [], dependencies: false }
+      const clash = [...new Set([...plan.clash, ...plan.disputes.filter((d) => d.kind !== 'added').map((d) => d.file)])]
+      if (clash.length) return { clash, dependencies: false }
+      await this.carryOut(plan)
+      return { clash: [], dependencies: plan.dependencies }
     },
     /** Branches to work with, the freshest first. Those Tasweer makes for its commits are left out. */
     async branches() {
