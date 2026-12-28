@@ -191,6 +191,7 @@ export function DeviceFrame(props: Props) {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
       refresh()
     }
+    const measure = () => setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
     let queued = false
     let texts = false
     /** The page is not read again before this moment, however often it changes. */
@@ -207,7 +208,7 @@ export function DeviceFrame(props: Props) {
           const tree = read.current && sameTree(read.current, next) ? read.current : next
           read.current = tree
           setTree(tree)
-          setOverflow(d.documentElement.scrollWidth > d.documentElement.clientWidth + 1)
+          measure()
           setPaper(paperOf(d))
           latest.current.onReady(latest.current.device.id, d, tree, texts)
           health(tree)
@@ -243,7 +244,10 @@ export function DeviceFrame(props: Props) {
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)
     // Panels come and go beside the site, and it takes another width.
-    d.defaultView.addEventListener('resize', follow)
+    d.defaultView.addEventListener('resize', () => {
+      measure()
+      follow()
+    })
     // A page that focuses a field of its own would take the editor's shortcuts away. A window of the site that holds the keyboard would take it back at once, without end, so it comes a moment later.
     const keepKeys = () => void setTimeout(() => {
       const field = d.activeElement as HTMLElement | null
