@@ -144,6 +144,23 @@ test('после ответа коллег правки уходят в ту ж�
   next.stop()
 })
 
+test('из запроса уходит только то, от чего отказались', async () => {
+  const { mine, edit, start, of } = team()
+  const session = { id: 's1', name: 'Шапка' }
+  const next = async (files, host) => (session.sent = await (await start(files, { session, ...host })).send())
+  const there = (file) => of('tasweer/shapka', `app/src/${file}`)
+  await next([await edit('src/b.tsx', text({ 3: 'правка\n' })), await edit('src/карточка.tsx', text({ 3: 'ждёт\n' }))])
+  // One edit is in a commit of the folder by now, the other has lost its place in the code of today.
+  mine.put('app/src/b.tsx', text({ 3: 'правка\n' }))
+  mine.git('commit', '-qam', 'by hand')
+  await next([{ file: 'src/c.tsx', mine: 'новый\n', base: null, head: null }], { waiting: ['src/карточка.tsx'] })
+  assert.deepEqual([there('b.tsx'), there('карточка.tsx'), there('c.tsx')], [text({ 3: 'правка\n' }), text({ 3: 'ждёт\n' }), 'новый\n'])
+  // The folder has got the rest too, so nothing of it is among the edits any more.
+  session.sent.taken = true
+  await next([await edit('src/b.tsx', text({ 3: 'правка\n', 9: 'ещё\n' }))])
+  assert.deepEqual([there('b.tsx'), there('c.tsx')], [text({ 3: 'правка\n', 9: 'ещё\n' }), 'новый\n'])
+})
+
 test('записанное в файлы, отправленное и принятое не спорит с обновлением', async () => {
   const { colleague, mine, repo, edit, start } = team()
   const [written, fresh] = [text({ 3: 'записано\n' }), 'новый\n']

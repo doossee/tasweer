@@ -98,8 +98,8 @@ const LOOKING = { tools: ['Read', 'Glob', 'Grep'], flags: [['--no-session-persis
 /**
  * @typedef {{ id: string, label: string, command?: string, folder?: string, status: 'waiting' | 'running' | 'ok' | 'failed' | 'off', seconds?: number, note?: string, old?: boolean }} Step
  *   `old`: it fails without the edits too, so they are not to blame
- * @typedef {{ branch: string, server: string, target: string, base: string, commit: string, tip: string, disk: string | null, title: string, url: string | null, made: boolean, at: string, merged?: boolean }} Sent
- *   `base` and `commit` hold the edits between them, `tip` is what was pushed: others may work in the branch too. `disk`: the files as they were in the folder, when they had something that is in no commit. `made`: the request to merge is open
+ * @typedef {{ branch: string, server: string, target: string, task: boolean, base: string, commit: string, tip: string, disk: string | null, title: string, url: string | null, made: boolean, at: string, merged?: boolean, taken?: boolean }} Sent
+ *   `base` and `commit` hold the edits between them, `tip` is what was pushed: others may work in the branch too. `task`: it is the branch that the person works in. `disk`: the files as they were in the folder, when they had something that is in no commit. `made`: the request to merge is open. `taken`: the folder has got the edits with the code
  */
 export class Delivery {
   /**
@@ -110,10 +110,11 @@ export class Delivery {
    *   off: string[],
    *   requests: string[],
    *   files: { file: string, mine: string, base: string | null, head: string | null }[],
+   *   waiting?: string[],
    *   changed(): void,
    *   heard(step: string, line: string): void,
    *   ready(): void,
-   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit. `requests`: what the person asked Claude for
+   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for
    */
   constructor(host) {
     this.host = host
@@ -232,8 +233,8 @@ export class Delivery {
       Object.assign(this, { task: true, from: head, join: upstream && (await repo.ref(`refs/remotes/${upstream}`)), open: open?.branch === branch ? open : null })
       this.words.branch = branch
     } else if (open) {
-      // Sent already and not taken yet: new edits join the same request.
-      Object.assign(this, { open, target: open.target, from: await there(open.branch) })
+      // Sent already and not taken yet: new edits join the same request. Those that the folder has got stay in it as they are.
+      Object.assign(this, { open, joined: !open.taken, target: open.target, from: await there(open.branch) })
       this.words.branch = open.branch
     } else {
       this.target = branch && (await there(branch)) ? branch : lasting[0]
@@ -266,7 +267,7 @@ export class Delivery {
   /** Puts the edits over the newest code, and only them: other changes in the same files stay in the folder. */
   async lay(files) {
     const { repo } = this.host
-    const open = this.open && !this.task ? this.open : null
+    const open = this.joined ? this.open : null
     for (const { file, ...texts } of files) {
       const full = path.join(this.dir, this.prefix, file)
       const now = readText(full)
@@ -281,7 +282,7 @@ export class Delivery {
       if (next === null) this.clash.push(file)
       else if (next !== now) put(full, next)
     }
-    if (open) await this.takeBack(open, files.map((f) => f.file))
+    if (open) await this.takeBack(open, [...files.map((f) => f.file), ...(this.host.waiting ?? [])])
     if (this.clash.length) throw new Error('В этих файлах код на сервере уже другой, и правки к нему не подходят. Обновите ветку: правки, которым не нашлось места, будут отмечены в списке.')
   }
 
@@ -303,10 +304,13 @@ export class Delivery {
   }
 
   /** Files that were sent and have no edits any more go back to what they were. */
-  async takeBack({ base, commit }, files) {
+  async takeBack(open, files) {
     const { repo } = this.host
+    const { base, commit } = open
     const sent = names(await repo.call(['diff', '--name-only', '--no-renames', '-z', '--relative', base, commit], { raw: true }))
     for (const file of sent.filter((f) => !files.includes(f))) {
+      // In a commit of the person's own by now: it is not an edit any more, but it is not given up either.
+      if (await repo.holds('HEAD', open, [this.prefix + file])) continue
       const full = path.join(this.dir, this.prefix, file)
       const [was, then, now] = [await repo.at(base, file), await repo.at(commit, file), readText(full)]
       if (now === null || then === null) continue
@@ -615,8 +619,7 @@ export class Delivery {
       const answer = await this.push(branch, title)
       const made = answer.match(/https?:\/\/\S+\/-\/merge_requests\/\d+/)?.[0]
       const offered = this.place?.kind === 'github' ? this.compared(branch, title) : answer.match(/https?:\/\/\S+/)?.[0]
-      const { open, tip } = this
-      const joined = open && !this.task
+      const { open, joined, tip } = this
       const commit = joined ? await repo.commitOver(open.base, this.wanted, title) : tip
       // What was sent from files on the disk will meet them there when it comes back.
       const unsaved = this.host.files.filter((f) => typeof f.disk === 'string' && f.disk !== f.head).map((f) => ({ file: f.file, content: f.disk }))
@@ -626,7 +629,7 @@ export class Delivery {
       this.status = 'sent'
       this.drop()
       return {
-        branch, server: this.server, target: this.target, base: joined ? open.base : this.base, commit, tip, disk, title: open?.title ?? title,
+        branch, server: this.server, target: this.target, task: Boolean(this.task), base: joined ? open.base : this.base, commit, tip, disk, title: open?.title ?? title,
         url: made ?? open?.url ?? offered ?? null, made: Boolean(made ?? open?.made), at: new Date().toISOString(),
       }
     } catch (error) {

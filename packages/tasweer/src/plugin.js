@@ -355,6 +355,7 @@ export default function tasweer(given = {}, chosen = false) {
       const session = sessions.current
       if (!session) throw new EditError('Отправлять пока нечего.')
       const files = await outgoing()
+      const { edits } = await project.model()
       deliveries.get(session.id)?.stop()
       const delivery = new Delivery({
         repo,
@@ -363,11 +364,12 @@ export default function tasweer(given = {}, chosen = false) {
         off: sessions.off,
         requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
         files,
+        waiting: edits.filter((e) => e.stale).map((e) => e.file),
         changed: () => tell('message'),
         heard: (step, line) => heardStep(session.id, step, line),
         ready: () => delivery.auto && delivery.passed && dispatch(session, delivery),
       })
-      Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries(project.edits.map((e) => [e.uid, e.v ?? 0])) })
+      Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries(edits.filter((e) => !e.stale).map((e) => [e.uid, e.v ?? 0])) })
       deliveries.set(session.id, delivery)
       delivery.start().catch((error) => config.logger.error(`[tasweer] ${error.stack}`))
     }
@@ -408,7 +410,8 @@ export default function tasweer(given = {}, chosen = false) {
         const { sent } = session
         if (!sent || sent.taken) continue
         sent.merged ||= await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent)
-        if (!(await repo.holds('HEAD', sent))) continue
+        // On the branch that was sent the folder has them too, but only for as long as the person looks at it.
+        if (!(sent.merged || sent.task) || !(await repo.holds('HEAD', sent))) continue
         sent.taken = true
         const own = session === sessions.current ? project : session
         const left = own.edits.filter((e) => sent.marks[e.uid] !== (e.v ?? 0))

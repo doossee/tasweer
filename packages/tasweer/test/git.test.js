@@ -114,6 +114,15 @@ test('если git отказал посреди обновления, файл�
   assert.equal(mine.get('app/b.tsx'), 'в индексе')
 })
 
+test('отправленное без правок не считается принятым, пока его коммита нет в ветке', async () => {
+  const { mine, repo } = pair()
+  mine.put('app/b.tsx', 'своё')
+  mine.git('commit', '-qam', 'mine')
+  const tip = mine.git('rev-parse', 'HEAD')
+  const sent = { base: tip, commit: tip, tip }
+  assert.deepEqual([await repo.holds('refs/remotes/origin/develop', sent), await repo.holds('HEAD', sent)], [false, true])
+})
+
 test('ветку можно сменить, незаконченное едет с собой, а спорное останавливает', async () => {
   const { colleague, mine, push, repo } = pair()
   colleague.git('checkout', '-qb', 'feature/login')

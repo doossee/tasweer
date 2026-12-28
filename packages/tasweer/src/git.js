@@ -131,11 +131,12 @@ export function git(root) {
      * Whether something sent is in another commit already: as it is, or put together with the changes
      * of others into a new one.
      * @param {{ base: string, commit: string, tip: string }} sent
+     * @param {string[]} [only] of the files that were sent, by their path from the top
      */
-    async holds(there, { base, commit, tip }) {
+    async holds(there, { base, commit, tip }, only) {
       if (await call(['merge-base', '--is-ancestor', tip, there]).then(() => true, () => false)) return true
-      const files = await list(['diff', '--name-only', '--no-renames', '-z', base, commit]).catch(() => null)
-      if (!files) return false
+      const files = only ?? (await list(['diff', '--name-only', '--no-renames', '-z', base, commit]).catch(() => []))
+      if (!files.length) return false
       for (const file of files) {
         const [was, wanted, is] = await Promise.all([base, commit, there].map((at) => readAt(at, file)))
         if (wanted === is) continue

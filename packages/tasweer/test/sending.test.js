@@ -54,3 +54,37 @@ test('правки проверяются, Claude исправляет найд�
     await site.close()
   }
 })
+
+test('правки остаются в наборе, пока их нет в ветке, для которой они', async () => {
+  const site = await open(CLAUDE, { files: { ...files, 'src/Other.tsx': 'export const Other = () => <section><b>Один</b><i>Два</i></section>\n' }, shared: true })
+  const other = path.join(site.root, 'src/Other.tsx')
+  const word = async (tag, value) => {
+    const { elements } = await site.call('model')
+    return site.call('edit', { edit: { type: 'text', id: Object.values(elements).find((e) => e.tag === tag).id, index: 0, value } })
+  }
+  const send = async () => {
+    await site.call('send-start', { auto: true })
+    return site.until((m) => !m.delivery)
+  }
+  const values = (m) => m.edits.map((e) => e.value)
+  try {
+    await word('h1', 'Приходы')
+    assert.deepEqual(values(await send()), ['Приходы'])
+    // The person looks at the branch that was sent and comes back.
+    await site.call('git-switch', { branch: 'fix/title' })
+    assert.deepEqual(values(await site.call('git-switch', { branch: 'main' })), ['Приходы'])
+    await word('b', 'Важная')
+    fs.writeFileSync(other, fs.readFileSync(other, 'utf8').replace('<b>Один</b>', '<u>Не то</u>'))
+    await word('i', 'Три')
+    let model = await send()
+    assert.deepEqual(model.edits.map((e) => [e.value, e.stale]), [['Приходы', false], ['Важная', true], ['Три', false]])
+    assert.match(site.git('show', 'refs/remotes/origin/fix/title:src/Page.tsx'), /Приходы/)
+    // Accepted. The edit that was not sent waits on.
+    site.git('checkout', '-q', '--', 'src/Other.tsx')
+    site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')
+    model = await site.call('git-update', {})
+    assert.deepEqual([model.clash, values(model), model.sessions[0].status], [[], ['Важная'], 'draft'])
+  } finally {
+    await site.close()
+  }
+})
