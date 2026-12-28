@@ -9,17 +9,17 @@ import { Panel, PanelNote, PanelSection, PanelTitle } from "@/components/ui/pane
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { EditInput, ElementInfo, Model } from "@/lib/api"
-import { inOneBox } from "@/lib/blocks"
+import type { EditInput, Model, Place } from "@/lib/api"
+import { inOneBox, type Block } from "@/lib/blocks"
 import type { CommandId } from "@/lib/keys"
 import { ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import { useStyle } from "@/lib/style"
 import { isComponent, nameOf, wordsOf } from "@/lib/words"
 
 /** What can be done with everything that is selected. */
-export type Doing = { wrap(direction: "row" | "column"): void; duplicate(): void; remove(): void }
+export type Doing = { move(place: Place): void; wrap(direction: "row" | "column"): void; duplicate(): void; remove(): void }
 
-type Common = { model: Model; /** Without those that lie in others. */ blocks: ElementInfo[]; count: number; doing: Doing }
+type Common = { model: Model; /** Without those that lie in others. */ blocks: Block[]; count: number; doing: Doing }
 
 /** Stands by the element that was selected first. */
 export function SelectionBar({ blocks, count, doing, full, onFull }: Omit<Common, "model"> & { full: boolean; onFull(): void }) {

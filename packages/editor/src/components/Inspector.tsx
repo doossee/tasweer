@@ -6,6 +6,7 @@ import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
+import type { Doing } from "@/components/Selection"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,13 +15,14 @@ import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
+import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
 import { isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { canMove, neighbours } from "@/lib/tree"
-import { isComponent, labelOf, nameOf, places, plural } from "@/lib/words"
+import { isComponent, nameOf, places, plural } from "@/lib/words"
 
 export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
@@ -93,6 +95,8 @@ function NewVariant({ component, from, el, actions }: { component: ComponentInfo
 type ElementProps = {
   model: Model
   id: string
+  /** The same with all that goes with it. */
+  block: Block
   match: Match | null
   /** Itself on the page, and the width of that screen. */
   dom: Element | undefined
@@ -102,20 +106,20 @@ type ElementProps = {
   files: string[]
   page: string[]
   actions: Actions
+  doing: Doing
   send: Send
 }
 
-export function ElementInspector({ model, id, match, dom, width, shown, files, page, actions, send }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, width, shown, files, page, actions, doing, send }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
-  const name = labelOf(model, id)
-  const row = neighbours(model, el)
-  const earlier = row.findLast((e) => e.unit < el.unit)
-  const later = row.find((e) => e.unit > el.unit)
+  const row = neighbours(model, block)
+  const earlier = row.findLast((e) => e.unit < block.unit)
+  const later = row.find((e) => e.unit > block.unit)
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
@@ -223,29 +227,29 @@ export function ElementInspector({ model, id, match, dom, width, shown, files, p
         </PanelSection>
       )}
 
-      {canMove(el) && (
+      {canMove(block) && (
         <PanelSection>
           <PanelTitle>Блок</PanelTitle>
           <div className="grid grid-cols-2 gap-2">
-            <Button variant="secondary" disabled={!earlier} onClick={() => stage({ type: "move", id, name, place: { before: earlier!.id } })}>
+            <Button variant="secondary" disabled={!earlier} onClick={() => doing.move({ before: earlier!.id })}>
               <ArrowUp />
               Раньше
             </Button>
-            <Button variant="secondary" disabled={!later} onClick={() => stage({ type: "move", id, name, place: { after: later!.id } })}>
+            <Button variant="secondary" disabled={!later} onClick={() => doing.move({ after: later!.id })}>
               <ArrowDown />
               Позже
             </Button>
-            <Button variant="secondary" title="Обернуть в ряд" onClick={() => stage({ type: "wrap", id, name, direction: "row" })}>
+            <Button variant="secondary" title="Обернуть в ряд" onClick={() => doing.wrap("row")}>
               <Columns2 />В ряд
             </Button>
-            <Button variant="secondary" title="Обернуть в колонку" onClick={() => stage({ type: "wrap", id, name, direction: "column" })}>
+            <Button variant="secondary" title="Обернуть в колонку" onClick={() => doing.wrap("column")}>
               <Rows2 />В колонку
             </Button>
-            <Button variant="secondary" title={keyName("duplicate")} onClick={() => stage({ type: "duplicate", id, name })}>
+            <Button variant="secondary" title={keyName("duplicate")} onClick={doing.duplicate}>
               <Copy />
               Копия
             </Button>
-            <Button variant="destructive" title="Delete" onClick={() => stage({ type: "remove", id, name })}>
+            <Button variant="destructive" title="Delete" onClick={doing.remove}>
               <Trash2 />
               Удалить
             </Button>

@@ -79,11 +79,8 @@ export type ElementInfo = {
   /** Blocks with the same list stand side by side; `unit` is the place in it. */
   list: string | null
   unit: number
-  /** False when an expression such as a loop or a condition puts it on the page. */
-  direct: boolean
-  /** Blocks can only change places where the same data is in reach. */
-  scope: string | null
-  listScope: string | null
+  /** It can go to another place, together with the condition it is shown on. One of a loop cannot. */
+  moves: boolean
   loop: boolean
   props: Record<string, string | number | boolean>
   /** Props whose value is computed in code. */
@@ -261,6 +258,8 @@ export type Model = {
   theme: Theme
   /** What the last edit put on the page. */
   select?: string | null
+  /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */
+  left?: string | null
   edits: Edit[]
   showOriginal: boolean
   canUndo: boolean

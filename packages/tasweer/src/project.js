@@ -16,7 +16,7 @@ import { freeNames, topNames } from './names.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { reach } from './reach.js'
-import { checkGuards, EditError, unmarked } from './render.js'
+import { checkGuards, EditError, spotOf, unmarked } from './render.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
@@ -297,7 +297,7 @@ export class Project {
     this.importedAs = new Map()
     for (const mod of lives.values()) {
       for (const el of mod.elements.values()) {
-        const { node, mark, listNode, unitNode, className, ...info } = el
+        const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
         info.component = await this.componentKey(el.tag, mod, lives)
         info.owner = el.owner ? `${mod.file}#${el.owner}` : null
         info.className = className && plainSlot(className)
@@ -469,22 +469,26 @@ export class Project {
     return { files: [...gone.files, ...born.files], select: born.select }
   }
 
-  /** The source of a block for a place somewhere else, with everything it needs there. `live` is its module, now or as it was when the block was copied. */
-  async packed(live, id, place, mods) {
+  /**
+   * The source of a block for a place somewhere else, with everything it needs there. `live` is its module, now or as it was when the block was copied.
+   * With `bare` the condition it is shown on stays behind.
+   */
+  async packed(live, id, place, mods, bare = false) {
     const element = live.elements.get(id)
     if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    const node = (!bare && element.whole) || element.node
     const target = fileOf(addressOf(place))
     const home = mods.get(target)
     if (!home) throw new EditError('Файл не найден в проекте.')
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
-    const hooks = reach(live, element.node, there, goal, Boolean(place.into))
+    const hooks = reach(live, node, there, goal, Boolean(place.into))
     const twin = target === live.file ? live.elements.get(goal.id) : null
-    checkGuards(live, element.node, twin && (place.into ? twin.node : twin.listNode))
+    checkGuards(live, node, twin && spotOf(twin, place))
     const needs = []
     const top = topNames(live.ast)
-    const names = freeNames(element.node).filter((name) => top.has(name) || name === 'React')
+    const names = freeNames(node).filter((name) => top.has(name) || name === 'React')
     for (const name of new Set([...names, ...hooks.flatMap((h) => h.uses)])) {
       const i = live.imports.find((x) => x.local === name)
       const key = /^[A-Z]/.test(name) ? await this.componentKey(name, live, mods) : null
@@ -499,7 +503,7 @@ export class Project {
         needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file) })
       }
     }
-    return { code: unmarked(cut(live, element.node, startOf(live, element.listNode, element.node))), needs, ...(hooks.length && { hooks }) }
+    return { code: unmarked(cut(live, node, startOf(live, element.listNode, node))), needs, ...(hooks.length && { hooks }) }
   }
 
   /** Remember blocks as they are now. They can be put elsewhere even when they are gone from here by then. */
@@ -514,20 +518,27 @@ export class Project {
     this.clip = { id: clip, blocks }
   }
 
-  /** Put the copied blocks into a place, in the order they had. */
+  /** Put the copied blocks into a place, in the order they had. `left` is a condition that could not be taken along: nobody knows there what it asks about. */
   async paste(place, clip, name) {
     if (!this.clip || this.clip.id !== clip) throw new EditError('Скопированного блока уже нет. Скопируйте его ещё раз.')
     const files = []
     let select = null
+    let left
     for (const { id, live } of this.clip.blocks) {
       const { mods } = this.scan()
-      const ready = await this.packed(live, id, place, mods)
+      const asks = live.elements.get(id)?.whole?.expression
+      const ready = await this.packed(live, id, place, mods).catch((error) => {
+        const { start, end } = asks?.test ?? asks?.left ?? {}
+        if (!asks || !(error instanceof EditError)) throw error
+        left = live.code.slice(start, end)
+        return this.packed(live, id, place, mods, true)
+      })
       const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file })
       files.push(...born.files)
       select = born.select ?? select
       if (born.select && !place.into) place = { after: born.select }
     }
-    return { files: [...new Set(files)], select }
+    return { files: [...new Set(files)], select, left }
   }
 
   /** The system's button as a trigger for dialogs and menus. */

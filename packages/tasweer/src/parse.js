@@ -58,6 +58,11 @@ function givesText(node) {
       const made = ['map', 'flatMap'].includes(node.callee.property?.name) && node.arguments[0]?.body
       return !made || made.type === 'BlockStatement' || givesText(made)
     }
+    // Whatever a component was given: blocks as a rule.
+    case 'Identifier':
+      return node.name !== 'children'
+    case 'MemberExpression':
+      return node.property.name !== 'children'
   }
   return true
 }
@@ -133,8 +138,15 @@ function phraseKeys(node, out = []) {
   return out
 }
 
+/** What a condition may show: the ways of `a ? b : c`, and the end of `a && b`. */
+export const ways = (e) => (e.type === 'LogicalExpression' ? [...(e.operator === '&&' ? [] : [e.left]), e.right] : e.type === 'ConditionalExpression' ? [e.consequent, e.alternate] : [])
+const leadsTo = (e, node) => e === node || ways(e).some((way) => leadsTo(way, node))
+/** What stands among the neighbours for a block. `{user && <Card />}` goes anywhere together with its condition, and one of a loop goes nowhere. */
+const wholeOf = ({ unitNode: unit, slot }, node) =>
+  unit === node || (slot && unit.expression === node) ? node : unit?.type === 'JSXExpressionContainer' && leadsTo(unit.expression, node) ? unit : null
+
 /** Context of an element that has no siblings to change places with. */
-const ALONE = { parent: null, list: null, listScope: null, unit: -1, unitNode: null }
+const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
 /** @param {boolean} [draft] every known element carries a mark, so one without it is new */
 export function parseModule(file, code, draft = false) {
@@ -218,19 +230,20 @@ export function parseModule(file, code, draft = false) {
       if (typeof props[name] === 'string' && (name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage'))) phrases.push(props[name])
     }
     const units = unitsOf(node)
+    const whole = wholeOf(ctx, node)
+    const slot = whole && ctx.slot
+    const row = ctx.list ?? slot?.attr
     const element = {
       id, tag, file,
       line: node.loc.start.line,
       owner: ctx.owner,
       parent: ctx.parent?.id ?? null,
-      // Blocks that can change places share a `list`; `unit` is the place in it.
-      list: ctx.list && `${file}:${ctx.list.start}`,
+      // Blocks that can change places share a `list`; `unit` is the place in it. What an attribute shows, `actions={<Button />}`, is a list of one.
+      list: row ? `${file}:${row.start}` : null,
       unit: ctx.unit,
       direct: ctx.unitNode === node,
+      moves: Boolean(row && whole),
       loop: ctx.loop,
-      // Same scope: whatever one block can name, the other can too.
-      scope: ctx.scope,
-      listScope: ctx.listScope,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
       texts: node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
@@ -240,6 +253,7 @@ export function parseModule(file, code, draft = false) {
       node, mark,
       listNode: ctx.list,
       unitNode: ctx.unitNode,
+      whole, slot,
     }
     mod.elements.set(id, element)
     if (ctx.owner) {
@@ -247,13 +261,13 @@ export function parseModule(file, code, draft = false) {
       component.root ??= id
     }
     // Attributes hold their own trees (icons, route elements): no shared parent with children.
-    visit(open, { ...ctx, ...ALONE })
+    for (const attr of open.attributes) visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element }, unit: 0, unitNode: attr.value }) })
     visitChildren(node, { ...ctx, parent: element })
   }
 
   const visitChildren = (node, ctx) => {
     const units = unitsOf(node)
-    for (const child of node.children) visit(child, { ...ctx, list: node, listScope: ctx.scope, unit: units.indexOf(child), unitNode: child })
+    for (const child of node.children) visit(child, { ...ctx, list: node, slot: null, unit: units.indexOf(child), unitNode: child })
   }
 
   const visit = (node, ctx) => {
@@ -271,7 +285,6 @@ export function parseModule(file, code, draft = false) {
       if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, ctx)
     }
     if (node.type === 'CallExpression' && ['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
-    if (/Function/.test(node.type)) next = { ...next, scope: `${file}:${node.start}` }
     for (const child of children(node)) visit(child, next)
   }
 
@@ -281,7 +294,7 @@ export function parseModule(file, code, draft = false) {
     return { ...ctx, owner: name, ...ALONE, loop: false }
   }
 
-  visit(ast.program, { owner: null, ...ALONE, loop: false, scope: null })
+  visit(ast.program, { owner: null, ...ALONE, loop: false })
 
   const types = typeTable(ast)
   for (const component of mod.components.values()) {

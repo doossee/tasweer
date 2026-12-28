@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 
-const keyOf = (name: string) => `tasweer-${name}`
+/** Tasweer opened in Tasweer has the address of the one that edits it. It runs from its sources, and what is opened in one must not open in the other. */
+export const keyOf = (name: string) => `tasweer-${import.meta.env.DEV ? "inner-" : ""}${name}`
 
 /** What is kept but makes no sense any more is forgotten. */
 export function readKept<T>(name: string, initial: T): T {

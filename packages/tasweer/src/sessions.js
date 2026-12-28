@@ -65,6 +65,7 @@ export class Sessions {
     const words = text?.replace(/\s+/g, ' ').trim()
     if (!this.current?.auto || !words) return
     this.rename(this.current.id, words.length > LONG ? `${words.slice(0, LONG).replace(/\s+\S*$/, '')}…` : words)
+    this.current.auto = true
   }
 
   /** The branch follows the name until something has been committed to it. */

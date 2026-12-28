@@ -5,13 +5,17 @@ import type { EditInput, ElementInfo, Model, Place } from "@/lib/api"
 import { reachable, type Tree } from "@/lib/tree"
 import { isComponent, labelAll, labelOf } from "@/lib/words"
 
+/** A block as it stands in the code, with all that goes with it: a hint or a condition around a button. `picked` is what the person has selected of it. */
+export type Block = ElementInfo & { picked: string }
+
 /** In the order of the code, and without those that lie in others of them: what is done to a box is done to all in it. */
-export function outermost(model: Model, ids: string[]): ElementInfo[] {
-  if (ids.length < 2) return ids.map((id) => model.elements[id])
-  const all = new Set(ids)
-  const inside = ({ parent }: ElementInfo): boolean => Boolean(parent && (all.has(parent) || inside(model.elements[parent])))
+export function outermost(model: Model, ids: string[], whole: (id: string) => string): Block[] {
+  const blocks = new Map(ids.map((picked) => [whole(picked), picked]))
+  const inside = ({ parent }: ElementInfo): boolean => Boolean(parent && (blocks.has(parent) || inside(model.elements[parent])))
+  const found = [...blocks].map(([id, picked]) => ({ ...model.elements[id], picked })).filter((el) => !inside(el))
+  if (found.length < 2) return found
   const order = new Map(Object.keys(model.elements).map((id, i) => [id, i]))
-  return ids.map((id) => model.elements[id]).filter((el) => !inside(el)).sort((a, b) => order.get(a.id)! - order.get(b.id)!)
+  return found.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
 }
 
 /** Whether they stand in one box, so that they can be wrapped together. */
@@ -19,23 +23,24 @@ export const inOneBox = (blocks: ElementInfo[]) => blocks.every((el) => el.list 
 /** Nothing else stands between them. */
 const inOneRow = (blocks: ElementInfo[]) => inOneBox(blocks) && blocks.every((el, i) => !i || el.unit === blocks[i - 1].unit + 1)
 
-const ids = (blocks: ElementInfo[]) => blocks.map((el) => el.id)
-const ends = (blocks: ElementInfo[]) => ({ id: blocks[0].id, ...(blocks.length > 1 && { last: blocks.at(-1)!.id }) })
+/** Called by what was selected. */
+const nameAll = (model: Model, blocks: Block[]) => labelAll(model, blocks.map((el) => el.picked))
+const ends = (blocks: Block[]) => ({ id: blocks[0].id, ...(blocks.length > 1 && { last: blocks.at(-1)!.id }) })
 
 /** The first goes to the place, and the others after it, one by one. */
-export const moveAll = (model: Model, blocks: ElementInfo[], place: Place): EditInput[] =>
-  blocks.map((el, i) => ({ type: "move", id: el.id, name: labelOf(model, el.id), place: i ? { after: blocks[i - 1].id } : place }))
+export const moveAll = (model: Model, blocks: Block[], place: Place): EditInput[] =>
+  blocks.map((el, i) => ({ type: "move", id: el.id, name: labelOf(model, el.picked), place: i ? { after: blocks[i - 1].id } : place }))
 
-export const removeAll = (model: Model, blocks: ElementInfo[]): EditInput[] => blocks.map((el) => ({ type: "remove", id: el.id, name: labelOf(model, el.id) }))
+export const removeAll = (model: Model, blocks: Block[]): EditInput[] => blocks.map((el) => ({ type: "remove", id: el.id, name: labelOf(model, el.picked) }))
 
 /** A row of neighbours is copied as a whole, and others each beside itself. */
-export const copyAll = (model: Model, blocks: ElementInfo[]): EditInput[] =>
-  inOneRow(blocks) ? [{ type: "duplicate", ...ends(blocks), name: labelAll(model, ids(blocks)) }] : blocks.map((el) => ({ type: "duplicate", id: el.id, name: labelOf(model, el.id) }))
+export const copyAll = (model: Model, blocks: Block[]): EditInput[] =>
+  inOneRow(blocks) ? [{ type: "duplicate", ...ends(blocks), name: nameAll(model, blocks) }] : blocks.map((el) => ({ type: "duplicate", id: el.id, name: labelOf(model, el.picked) }))
 
 /** Those that stand apart come together first. */
-export const wrapAll = (model: Model, blocks: ElementInfo[], direction: "row" | "column"): EditInput[] => [
+export const wrapAll = (model: Model, blocks: Block[], direction: "row" | "column"): EditInput[] => [
   ...(inOneRow(blocks) ? [] : moveAll(model, blocks, { after: blocks[0].id }).slice(1)),
-  { type: "wrap", ...ends(blocks), direction, name: labelAll(model, ids(blocks)) },
+  { type: "wrap", ...ends(blocks), direction, name: nameAll(model, blocks) },
 ]
 
 const looksOf = (el: ElementInfo) => tokens(el.className?.classes ?? "").sort().join(" ")

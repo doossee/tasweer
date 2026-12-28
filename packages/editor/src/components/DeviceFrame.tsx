@@ -11,7 +11,7 @@ import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model } from "@/lib/api"
 import { usePointed } from "@/lib/pointed"
-import { canMove, chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { canMove, chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { partsOf, typeOver, type Part } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -125,7 +125,7 @@ export function DeviceFrame(props: Props) {
   const [paper, setPaper] = useState("transparent")
   const [, redraw] = useState(0)
   /** `kept`: one of several that are selected. */
-  const drag = useRef<{ node: TreeNode; kept: boolean; x: number; y: number; active: boolean } | null>(null)
+  const drag = useRef<{ node: TreeNode; /** With all that goes with it. */ whole: TreeNode; kept: boolean; x: number; y: number; active: boolean } | null>(null)
 
   /** Whether anything is drawn over the page that has to follow it. */
   const outlined = useRef(false)
@@ -332,7 +332,7 @@ export function DeviceFrame(props: Props) {
     const kept = Boolean(node && more.length && isPicked(node.id))
     if (!kept) pick(node)
     if (node) {
-      drag.current = { node, kept, ...point(e), active: false }
+      drag.current = { node, whole: node, kept, ...point(e), active: false }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
@@ -342,15 +342,17 @@ export function DeviceFrame(props: Props) {
     const { x, y } = point(e)
     if (!d.active) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5) return
-      const el = model.elements[d.node.id]
+      const whole = wholeOf(model, tree!, d.node.id, entered)
+      const el = model.elements[whole]
       if (!canMove(el)) {
         drag.current = null
         props.onLocked(whyFixed(el))
         return
       }
+      d.whole = chainOf(d.node).find((n) => n.id === whole)!
       d.active = true
     }
-    setDrop(findDrop(model, tree!, entered, d.node, nodeAt(e), x, y))
+    setDrop(findDrop(model, tree!, entered, d.whole, nodeAt(e), x, y))
   }
   const onPointerUp = () => {
     const d = drag.current
@@ -411,13 +413,10 @@ export function DeviceFrame(props: Props) {
     })
   }
 
-  /** Words that the markup itself holds. */
+  /** Words that the markup itself holds, that of a closed component too: like its phrases, they change right where they are read. */
   const editText = (text: Text, hit: TreeNode | null) => {
     const value = (text.nodeValue ?? '').trim()
-    const owner = chainOf(hit).find((n) => {
-      const el = model.elements[n.id]
-      return el && isOpen(model, el.owner, entered) && el.texts.some((t) => t.value === value)
-    })
+    const owner = chainOf(hit).find((n) => model.elements[n.id]?.texts.some((t) => t.value === value))
     if (!owner) return false
     const index = model.elements[owner.id].texts.find((t) => t.value === value)!.index
     type(text, [value], (next) => latest.current.onStage({ type: 'text', id: owner.id, index, value: next }))

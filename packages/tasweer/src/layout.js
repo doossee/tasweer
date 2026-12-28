@@ -88,6 +88,17 @@ export function beside(s, mod, list, node, side, text) {
   else s.appendRight(lineEnd(code, node.end), gap + block)
 }
 
+/** Put `text` next to all that an attribute shows: `actions={<Button />}`. The two need something to hold them together. */
+export function pair(s, mod, { whole, slot: { attr } }, side, text) {
+  const { code } = mod
+  const indent = indentAt(code, attr.start)
+  const inner = indent + step(code)
+  const block = inner + step(code)
+  const both = [cut(mod, whole), text]
+  if (side === 'before') both.reverse()
+  s.overwrite(attr.value.start, attr.value.end, `{\n${inner}<>\n${both.map((part) => `${block}${indented(part, block)}\n`).join('')}${inner}</>\n${indent}}`)
+}
+
 /** Put `text` inside an element, as its first or last block. */
 export function inside(s, mod, node, side, text) {
   const { code } = mod

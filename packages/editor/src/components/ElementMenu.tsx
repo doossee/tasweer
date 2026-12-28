@@ -3,8 +3,8 @@ import { Fragment } from "react"
 import type { Actions } from "@/components/Inspector"
 import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
-import { openInEditor, type ElementInfo, type Model } from "@/lib/api"
-import { inOneBox } from "@/lib/blocks"
+import { openInEditor, type Model } from "@/lib/api"
+import { inOneBox, type Block } from "@/lib/blocks"
 import { nameKeys } from "@/lib/keys"
 import type { TreeNode } from "@/lib/tree"
 import { isComponent, labelOf } from "@/lib/words"
@@ -12,7 +12,7 @@ import { isComponent, labelOf } from "@/lib/words"
 type Props = {
   model: Model
   /** What is selected, without what lies in others of them. Nothing when the page itself was pressed. */
-  blocks: ElementInfo[]
+  blocks: Block[]
   /** The blocks around it, nearest first. */
   outside: TreeNode[]
   /** Everything on the page that is made the same way, itself included. */
@@ -28,7 +28,7 @@ type Props = {
 
 /** Everything that can be done with what is under the pointer, with the keys that do the same. */
 export function ElementMenu({ model, blocks, outside, alike, clip, look, actions, doing, onSelect, onSelectAll }: Props) {
-  const [el] = blocks
+  const el = blocks.length ? model.elements[blocks[0].picked] : null
   const one = blocks.length === 1
   const paste = (
     <MenuItem key="paste" keys={nameKeys("Mod+KeyV")} disabled={!clip} onSelect={doing.paste}>
@@ -92,7 +92,7 @@ export function ElementMenu({ model, blocks, outside, alike, clip, look, actions
           Выбрать все такие же: {alike.length}
         </MenuItem>
       ),
-      (one ? el.list : inOneBox(blocks)) && (
+      inOneBox(blocks) && (
         <MenuSub key="wrap">
           <MenuSubTrigger>Обернуть</MenuSubTrigger>
           <MenuSubContent>

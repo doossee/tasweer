@@ -42,7 +42,7 @@ import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { around, canHold, chainOf, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { around, canHold, chainOf, canMove, isOpen, isShell, neighbours, shownBy, step, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { turnsOf } from "@/lib/properties"
@@ -252,7 +252,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const staged = component?.system ? component : null
   const current = selected && model.elements[selected] ? selected : null
   const picks = useMemo(() => (current ? [current, ...more.filter((id) => model.elements[id])] : []), [current, more, model])
-  const blocks = useMemo(() => outermost(model, picks), [picks, model])
+  const asWhole = (id: string) => wholeOf(model, frame?.tree, id, entered)
+  const blocks = useMemo(() => outermost(model, picks, asWhole), [picks, model, frame?.tree, entered])
   const busyTasks = requestsOf(model.tasks).filter((t) => (t.group ? model.tasks.some((o) => o.group === t.group && isWorking(o)) : isWorking(t)))
   /** What the button of a hidden chat counts: work that goes on and answers nobody has read. */
   const calling = busyTasks.length + model.tasks.filter((t) => isOver(t) && !read.includes(newsOf(t))).length
@@ -382,17 +383,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },
   }
-  const here = () => {
+  /** Where something is done. A start page without a name of its own says nothing. */
+  const here = (what = "") => {
     const at = `/${path.slice(SITE.length)}`
-    return staged?.name ?? pageName(at) ?? at
+    return [staged?.name ?? pageName(at) ?? (at === "/" && what ? "" : at), what].filter(Boolean).join(": ")
   }
   /** What a set of edits is called when this is the first thing done in it. */
   const titleOf = (edit: EditInput | EditInput[]) => {
     const [first] = [edit].flat()
-    if (first.type === "text" || first.type === "locale" || first.type === "literal") return `${here()}: «${first.value}»`
-    if ("name" in first && first.type !== "prop" && first.type !== "variant") return `${here()}: ${first.name}`
+    if (first.type === "text" || first.type === "locale" || first.type === "literal") return here(`«${first.value}»`)
+    if ("name" in first && first.type !== "prop" && first.type !== "variant") return here(first.name)
     const id = "id" in first ? first.id : "target" in first ? first.target : ""
-    return model.elements[id] ? `${here()}: ${labelOf(model, id)}` : here()
+    return here(model.elements[id] && labelOf(model, id))
   }
   /** What cannot be done by hand can be asked of Claude. */
   const entrust = (id: string, text: string): ToastAct => ({
@@ -409,12 +411,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   /** A piece picked before its place: the next block that is pressed says where. */
   const [carried, setCarried] = useState<Piece | Clip | null>(null)
-  const placeBy = (el: ElementInfo): Place | null => (canHold(el) ? { into: el.id } : el.list ? { after: el.id } : null)
+  const placeBy = (el: ElementInfo): Place | null => {
+    const node = frame?.tree.byId.get(el.id)?.[0]
+    if (canHold(el) && !(node && isShell(model, node))) return { into: el.id }
+    const beside = model.elements[asWhole(el.id)]
+    return beside.list ? { after: beside.id } : null
+  }
   const putInto = async (place: Place, piece: Piece | Clip) => {
     if (!("key" in piece)) return void actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
-    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: `${here()}: ${piece.name}` }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
+    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name) }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) setSelected(next.select)
+    if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
   }
   const select = (id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }) => {
     if (id && carried) {
@@ -480,7 +488,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const free = tool === "select" && !staged && !model.showOriginal
   const paste = (from: Clip) => {
     if (!target || !frame?.tree.byId.has(target.id)) return setCarried(from)
-    const to = isBeside(from, target) ? { after: target.id } : place
+    const to = isBeside(from, model, blocks[0]) ? { after: blocks[0].id } : place
     if (to) putInto(to, from)
     else say("Рядом с этим блоком вставить нельзя, выберите другой")
   }
@@ -593,7 +601,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const back = e.code === "ArrowUp" || e.code === "ArrowLeft"
     if (!back && e.code !== "ArrowDown" && e.code !== "ArrowRight") return false
     if (!blocks.every(canMove) || !inOneBox(blocks)) return true
-    const row = neighbours(model, target)
+    const row = neighbours(model, blocks[0])
     const other = back ? row.findLast((o) => o.unit < blocks[0].unit) : row.find((o) => o.unit > blocks.at(-1)!.unit)
     if (other && !busy) doing.move(back ? { before: other.id } : { after: other.id })
     return true
@@ -839,7 +847,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }, [])
   const openLayer = useCallback((id: string) => latestSelect.current(id, { open: true }), [])
   /** One of several that are selected takes the others with it. */
-  const moveBlock = (id: string, place: Place) => (picks.length > 1 && picks.includes(id) ? doing.move(place) : actions.stage({ type: "move", id, place, name: labelOf(model, id) }))
+  const moveBlock = (id: string, place: Place) => (picks.length > 1 && picks.includes(id) ? doing.move(place) : actions.stage(moveAll(model, outermost(model, [id], asWhole), place)))
   const locked = (message: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })
   const latestMove = useRef({ moveBlock, locked })
   latestMove.current = { moveBlock, locked }
@@ -979,7 +987,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             ) : picks.length > 1 ? (
               <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} match={matches[current] ?? null} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} actions={actions} send={send} />
+              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} actions={actions} doing={doing} send={send} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}

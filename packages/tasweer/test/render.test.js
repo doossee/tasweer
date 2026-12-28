@@ -614,6 +614,92 @@ test('блок не уезжает из условия, от которого з
   assert.ok(move('b', { after: id('h1') }))
 })
 
+test('блок с условием переносится, копируется и уходит вместе с ним', () => {
+  const mod = parseModule('a.tsx', `export function A({ user, rows }) {
+  const admin = useAdmin()
+  return (
+    <main>
+      <h1>Hi</h1>
+      {admin && <Button>Export</Button>}
+      {user ? (
+        <Card />
+      ) : (
+        <Empty />
+      )}
+      {rows.length ? <Table /> : null}
+      {rows.map((r) => <i key={r}>{r}</i>)}
+      {render(<b />)}
+      <p>End</p>
+    </main>
+  )
+}`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const edit = (type, tag, more) => render(mod, [{ type, id: id(tag), name: 'x', ...more }])
+  assert.deepEqual([...mod.elements.values()].filter((e) => e.list).map((e) => [e.tag, e.moves]), [['h1', true], ['Button', true], ['Card', true], ['Empty', true], ['Table', true], ['i', false], ['b', false], ['p', true]])
+  assert.match(edit('move', 'Button', { place: { after: id('p') } }).code, /<h1>Hi<\/h1>\n {6}\{user \? [^]*<p>End<\/p>\n {6}\{admin && <Button>Export<\/Button>\}\n {4}<\/main>/)
+  assert.match(edit('move', 'Empty', { place: { before: id('h1') } }).code, /<main>\n {6}\{user \? \(\n {8}<Card \/>\n {6}\) : \(\n {8}<Empty \/>\n {6}\)\}\n {6}<h1>/)
+  assert.match(edit('duplicate', 'Button').code, /(\{admin && <Button>Export<\/Button>\}\n {6}){2}\{user/)
+  assert.match(edit('remove', 'Button').code, /<\/h1>\n {6}\{user/)
+  assert.match(edit('remove', 'Table').code, /\)\}\n {6}\{rows\.map/)
+  // The other way of the condition stays.
+  assert.match(edit('remove', 'Card').code, /\{user \? null : \(\n {8}<Empty \/>/)
+  assert.match(edit('remove', 'Empty').code, /<Card \/>\n {6}\) : null\}/)
+  assert.throws(() => edit('remove', 'i'), /повторяется/)
+  assert.throws(() => edit('move', 'b', { place: { before: id('h1') } }), /собирается в коде/)
+})
+
+test('рядом с единственной кнопкой в свойстве встаёт вторая, и её можно унести или убрать', () => {
+  const mod = parseModule('a.tsx', `export function A({ can, rows }) {
+  return (
+    <Shell
+      title="Hi"
+      actions={<Button>New</Button>}
+      extra={can && <Link>More</Link>}
+      icon={can ? <Sun /> : <Moon />}
+      cell={(x) => <i>{x}</i>}
+    >
+      <p>End</p>
+      <Row side={<b>1</b>}>{rows.map((r) => <Item key={r} tail={<u>{r}</u>} />)}</Row>
+    </Shell>
+  )
+}`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const edit = (type, tag, more) => render(mod, [{ type, id: id(tag), name: 'x', ...more }]).code
+  const moves = (tag) => mod.elements.get(id(tag)).moves
+  assert.deepEqual(['Button', 'Link', 'Sun', 'Moon', 'i', 'b', 'u', 'Shell'].map(moves), [true, true, true, true, false, true, true, false])
+  const text = '<Button>\n  Old\n</Button>'
+  assert.match(edit('insert', 'p', { place: { after: id('Button') }, code: text, needs: [] }), /title="Hi"\n {6}actions=\{\n {8}<>\n {10}<Button>New<\/Button>\n {10}<Button>\n {12}Old\n {10}<\/Button>\n {8}<\/>\n {6}\}\n {6}extra/)
+  assert.match(edit('move', 'p', { place: { before: id('Link') } }), /extra=\{\n {8}<>\n {10}<p>End<\/p>\n {10}\{can && <Link>More<\/Link>\}\n {8}<\/>\n {6}\}\n[^]*>\n {6}<Row/)
+  assert.match(edit('duplicate', 'b'), /<Row side=\{\n {8}<>\n {10}<b>1<\/b>\n {10}<b>1<\/b>\n {8}<\/>\n {6}\}>/)
+  assert.match(edit('move', 'Button', { place: { after: id('p') } }), /title="Hi"\n {6}extra[^]*<p>End<\/p>\n {6}<Button>New<\/Button>\n/)
+  assert.match(edit('move', 'Link', { place: { into: id('Shell') } }), /<\/Row>\n {6}\{can && <Link>More<\/Link>\}\n {4}<\/Shell>/)
+  assert.doesNotMatch(edit('remove', 'Link'), /extra/)
+  assert.match(edit('remove', 'Sun'), /icon=\{can \? null : <Moon \/>\}/)
+  assert.match(edit('wrap', 'Button', { classes: 'flex' }), /actions=\{<div className="flex"><Button>New<\/Button><\/div>\}/)
+  assert.equal(edit('move', 'Button', { place: { after: id('Button') } }), mod.code)
+  assert.throws(() => edit('move', 'u', { place: { after: id('p') } }), /r/)
+})
+
+test('условие остаётся на месте, когда на другой странице о нём не знают', async () => {
+  const { p } = project({
+    'src/Home.tsx': 'import { Button } from "./ui"\n\nexport function Home({ admin }) {\n  return (\n    <main>\n      <h1>Hi</h1>\n      {admin && <Button>Go</Button>}\n    </main>\n  )\n}\n',
+    'src/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <p>x</p>\n    </aside>\n  )\n}\n',
+    'src/Bar.tsx': 'export function Bar({ admin }) {\n  return (\n    <nav>\n      <b>x</b>\n    </nav>\n  )\n}\n',
+    'src/ui.tsx': 'export const Button = (props) => <button {...props} />\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const out = async (file) => (await p.output()).find((o) => o.file === file)?.after
+  p.copy([id('Button')], 'one')
+  assert.equal((await p.track(() => p.paste({ after: id('p') }, 'one', 'copy'))).left, 'admin')
+  assert.match(await out('src/Side.tsx'), /<p>x<\/p>\n {6}<Button>Go<\/Button>/)
+  // At home the condition is known, and it comes along.
+  assert.equal((await p.track(() => p.paste({ before: id('h1') }, 'one', 'copy'))).left, undefined)
+  assert.match(await out('src/Home.tsx'), /<main>\n {6}\{admin && <Button>Go<\/Button>\}\n {6}<h1>/)
+  // A move never opens to everyone what only some may see.
+  await assert.rejects(stage(p, { type: 'move', id: id('Button'), place: { after: id('p') } }), /admin/)
+})
+
 test('в другую ветку условия блок тоже не переносится', () => {
   const mod = parseModule('a.tsx', `export function A({ user }) {
   return <main>{user ? <section><p>{user.name}</p></section> : <aside><b>Hi</b></aside>}</main>

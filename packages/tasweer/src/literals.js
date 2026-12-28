@@ -12,6 +12,7 @@ const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
 /**
  * Every string of the code that a visitor may read, in order.
  * `name` is the property or attribute it belongs to, `attribute` is set for one written right in a tag, and `markup` for plain words between tags.
+ * `aside` are the hints and labels of a plain tag, which never become words on the page.
  */
 export function stringsIn(file, code) {
   let ast
@@ -21,12 +22,21 @@ export function stringsIn(file, code) {
     return [] // The page shows what is wrong with the file.
   }
   const found = []
-  const add = (node, value, more) => found.push({ value, start: node.start, end: node.end, line: node.loc.start.line, ...more })
+  let aside = false
+  const add = (node, value, more) => found.push({ value, start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
   const visit = (node, name, attribute) => {
     if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
     if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, markup: true })
-    if (node.type === 'JSXAttribute') {
-      if (node.value && !TECHNICAL.has(nameOf(node.name))) visit(node.value, nameOf(node.name), node.value.type === 'StringLiteral')
+    if (node.type === 'JSXOpeningElement') {
+      const plain = node.name.type === 'JSXIdentifier' && /^[a-z]/.test(node.name.name)
+      for (const attr of node.attributes) {
+        const key = nameOf(attr.name)
+        if (TECHNICAL.has(key)) continue
+        aside = plain || Boolean(key?.startsWith('aria-'))
+        const value = attr.value ?? attr.argument
+        if (value) visit(value, key, value.type === 'StringLiteral')
+        aside = false
+      }
       return
     }
     if (node.type === 'ObjectProperty') {
@@ -46,10 +56,10 @@ export function stringsIn(file, code) {
 /** The longest word is the rarest. Most files do not have it at all, and parsing them all would take a second. */
 export const rarest = (text) => text.match(/[\p{L}\p{N}]+/gu)?.sort((a, b) => b.length - a.length)[0]
 
-/** Every string of the code that says exactly this, in order. */
+/** Every string of the code that can put exactly these words on the page, in order. The markup has its own way of changing them. */
 export function findLiterals(file, code, text) {
   const word = rarest(text)
-  return word && code.includes(word) ? stringsIn(file, code).filter((s) => !s.markup && plainText(s.value) === text) : []
+  return word && code.includes(word) ? stringsIn(file, code).filter((s) => !s.markup && !s.aside && plainText(s.value) === text) : []
 }
 
 /** Written with the quotes that were there. */

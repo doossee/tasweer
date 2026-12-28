@@ -2,6 +2,7 @@
 import { useCallback, useState } from "react"
 
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
+import { keyOf } from "@/lib/kept"
 
 export type Area = "list" | "site" | "panel" | "chat"
 
@@ -26,7 +27,7 @@ const TIGHT = 1760
 
 /** The list steps aside while panels need the room, unless it was asked back. */
 function usePageList(): List {
-  const [wanted, setWanted] = useState(() => localStorage.getItem("tasweer-sidebar") !== "off")
+  const [wanted, setWanted] = useState(() => localStorage.getItem(keyOf("sidebar")) !== "off")
   const [bare, setBare] = useState(false)
   const [aside, setAside] = useState(false)
   const [active, setActive] = useState(false)
@@ -35,7 +36,7 @@ function usePageList(): List {
     setAside(false)
     setWanted(on)
     setActive(on)
-    localStorage.setItem("tasweer-sidebar", on ? "on" : "off")
+    localStorage.setItem(keyOf("sidebar"), on ? "on" : "off")
   }
   const room = useCallback((taken: boolean) => setAside(taken && window.innerWidth < TIGHT), [])
   return {

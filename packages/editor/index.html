@@ -6,7 +6,7 @@
     <link rel="icon" href="data:," />
     <title>Tasweer</title>
     <script>
-      if ((new URLSearchParams(location.search).get('theme') ?? localStorage.getItem('tasweer-theme')) === 'light') document.documentElement.classList.add('light')
+      if ((new URLSearchParams(location.search).get('theme') ?? localStorage.getItem('%DEV%' === 'true' ? 'tasweer-inner-theme' : 'tasweer-theme')) === 'light') document.documentElement.classList.add('light')
     </script>
   </head>
   <body>

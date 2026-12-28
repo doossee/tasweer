@@ -1,6 +1,6 @@
 // The page as a list of its blocks, and where a line of that list may be put.
 import type { Model, Place } from "@/lib/api"
-import { canHold, chainOf, isOpenNode, type Tree, type TreeNode } from "@/lib/tree"
+import { canHold, chainOf, isOpenNode, isShell, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent } from "@/lib/words"
 
 /** A block that repeats has one line for all its copies: they are the same code. */
@@ -42,19 +42,19 @@ export function openTo(model: Model, tree: Tree, entered: string | null, closed:
 export type LayerDrop = { key: string; at: "before" | "after" | "into"; place: Place }
 
 /** Where a dragged block would go: `part` is how far down the line the pointer is, from 0 to 1. */
-export function dropAt(model: Model, rows: LayerRow[], index: number, part: number, dragged: string, isClosed: boolean): LayerDrop | null {
+export function dropAt(model: Model, tree: Tree, entered: string | null, rows: LayerRow[], index: number, part: number, dragged: string, isClosed: boolean): LayerDrop | null {
   const { nodes, key, parent } = rows[index]
-  const { id } = nodes[0]
+  const { id: held } = nodes[0]
   // Not into itself, nor into what is inside it.
   if (nodes.some((node) => chainOf(node).some((n) => n.id === dragged))) return null
-  const el = model.elements[id]
+  const el = model.elements[wholeOf(model, tree, held, entered)]
   const own = model.elements[dragged]
-  const holds = canHold(el)
-  if (holds && (!el.list || (part > 0.25 && part < 0.75))) return { key, at: "into", place: { into: id } }
+  const holds = canHold(model.elements[held]) && !isShell(model, nodes[0])
+  if (holds && (!el.list || (part > 0.25 && part < 0.75))) return { key, at: "into", place: { into: held } }
   if (!el.list) return null
   // Under an open box the line is above its first block.
-  if (part >= 0.5 && holds && parent && !isClosed) return { key, at: "after", place: { into: id, first: true } }
+  if (part >= 0.5 && holds && parent && !isClosed) return { key, at: "after", place: { into: held, first: true } }
   const at = part < 0.5 ? "before" : "after"
   if (el.list === own.list && (el.unit === own.unit || el.unit === own.unit + (at === "before" ? 1 : -1))) return null
-  return { key, at, place: at === "before" ? { before: id } : { after: id } }
+  return { key, at, place: at === "before" ? { before: el.id } : { after: el.id } }
 }

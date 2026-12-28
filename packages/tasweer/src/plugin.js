@@ -548,27 +548,33 @@ export default function tasweer(given = {}, chosen = false) {
         project: { name: path.basename(config.root), root: config.root, url: address },
       }
     }
-    /** Drafts live in the session: note the time and save after every change. */
+    /** Nothing is in the open set, or all of it has been taken back. */
+    const untouched = () => {
+      const { tasks, applied, saved, sent } = sessions.current
+      return !project.edits.length && !tasks.length && !applied && !saved && !sent
+    }
     /** Any new step shows the page with its edits again. Returns the files that were shown without them. */
     const reveal = () => {
       const files = project.showOriginal ? project.edits.map((e) => e.file) : []
       project.showOriginal = false
       return files
     }
+    /** Drafts live in the session: note the time and save after every change. */
     const change = async (run, title) => {
       if (!sessions.current) sessions.create()
-      let select = null
+      const first = untouched()
+      let told = { select: null, left: null }
       const files = await project.track(async () => {
         const result = await run()
-        select = result.select ?? null
+        if (result.files) told = { select: result.select ?? null, left: result.left ?? null }
         return result.files ?? result
       })
       await refresh([...new Set([...files, ...reveal()])])
-      sessions.entitle(title)
+      if (first) sessions.entitle(title)
       const next = await state()
       sessions.current.updated = new Date().toISOString()
       sessions.save()
-      return { ...next, select }
+      return { ...next, ...told }
     }
     /** All of it or nothing. */
     const together = (run, title) =>
@@ -695,7 +701,7 @@ export default function tasweer(given = {}, chosen = false) {
         const place = locate(id)
         if (!place) throw new EditError('Элемент не найден.')
         if (!sessions.current) sessions.create()
-        sessions.entitle(title)
+        if (untouched()) sessions.entitle(title)
         // Other elements that were selected with it: by now they may stand on other lines.
         const also = (where?.also ?? []).flatMap((o) => {
           const at = locate(o.id)

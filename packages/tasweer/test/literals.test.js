@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLiterals, writeLiteral } from '../src/literals.js'
+import { findLiterals, stringsIn, writeLiteral } from '../src/literals.js'
 
 const code = `import { Orders } from 'Orders'
 type T = 'Orders'
@@ -12,6 +12,12 @@ test('находит только те строки, которые видит �
   assert.deepEqual(findLiterals('a.tsx', code, 'Orders').map((l) => [l.line, l.name]), [[3, 'title'], [3, 'note'], [4, 'title']])
   assert.deepEqual(findLiterals('a.tsx', code, 'Nothing'), [])
   assert.deepEqual(findLiterals('a.ts', 'const a = <T>(x: T) => x\nconst b = "Orders"', 'Orders').length, 1)
+})
+
+test('подсказки обычного тега не становятся словами на странице', () => {
+  const row = `export const Row = () => <li><Button aria-label="Новый" title="Новый" {...{ note: "Новый" }}>{note}</Button><i title={on ? 'Новый' : ''} /><Ui.Img alt="Новый" /></li>`
+  assert.deepEqual(findLiterals('a.tsx', row, 'Новый').map((l) => l.name), ['title', 'note', 'alt'])
+  assert.equal(stringsIn('a.tsx', row).filter((s) => s.value === 'Новый').length, 5)
 })
 
 test('пишет новые слова в тех же кавычках', () => {

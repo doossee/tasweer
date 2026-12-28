@@ -6,7 +6,7 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Model, Place } from "@/lib/api"
 import { dropAt, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
 import { point } from "@/lib/pointed"
-import { canMove, firstWords, rectOf, whyFixed, type Tree, type TreeNode } from "@/lib/tree"
+import { canMove, firstWords, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf } from "@/lib/words"
 
@@ -60,16 +60,16 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
   }, [found])
   useEffect(() => () => point(null), [])
 
-  const drag = useRef<{ id: string; x: number; y: number; active: boolean } | null>(null)
+  const drag = useRef<{ id: string; whole: string; x: number; y: number; active: boolean } | null>(null)
   const [drop, setDrop] = useState<LayerDrop | null>(null)
   const onPointerMove = (e: PointerEvent) => {
     const d = drag.current
     if (!d) return
     if (!d.active) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < PULL) return
-      if (!canMove(model.elements[d.id])) {
+      if (!canMove(model.elements[d.whole])) {
         drag.current = null
-        return onLocked(whyFixed(model.elements[d.id]))
+        return onLocked(whyFixed(model.elements[d.whole]))
       }
       d.active = true
       point(null)
@@ -82,7 +82,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
     const line = document.elementFromPoint(left + 30, Math.min(bottom - 1, Math.max(top, e.clientY)))?.closest("li")
     const index = line ? [...list.current!.children].indexOf(line) : -1
     const at = line?.getBoundingClientRect()
-    setDrop(at && rows[index] ? dropAt(model, rows, index, (e.clientY - at.top) / at.height, d.id, closed.has(rows[index].key)) : null)
+    setDrop(at && rows[index] ? dropAt(model, tree!, entered, rows, index, (e.clientY - at.top) / at.height, d.whole, closed.has(rows[index].key)) : null)
   }
   const onPointerUp = () => {
     const d = drag.current
@@ -127,7 +127,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
           onContextMenu={() => picked || pick()}
           onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}
           onPointerDown={(e) => {
-            if (e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) drag.current = { id: node.id, x: e.clientX, y: e.clientY, active: false }
+            if (e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) drag.current = { id: node.id, whole: wholeOf(model, tree, node.id, entered), x: e.clientX, y: e.clientY, active: false }
           }}
           onPointerEnter={() => drag.current?.active || point(node.id)}
           onPointerLeave={() => point(null)}

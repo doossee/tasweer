@@ -80,7 +80,7 @@ export function Search({ start, middle, look, lookFurther, onClose }: Props) {
           data-slot="dialog-content"
           data-search=""
           aria-describedby={undefined}
-          className="fixed top-1.5 z-40 flex max-h-[min(34rem,calc(100%-3rem))] w-xl max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-lg outline-none"
+          className="fixed top-1.5 z-50 flex max-h-[min(34rem,calc(100%-3rem))] w-xl max-w-[calc(100%-1rem)] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-lg outline-none"
           style={{ left: middle }}
           onCloseAutoFocus={(e) => e.preventDefault()}
           onKeyDown={(e) => {

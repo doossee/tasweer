@@ -155,9 +155,13 @@ test('набор без имени называется первым, что в 
   sessions.create()
   sessions.entitle('Сделай кнопку «Экспорт» крупнее и поставь её первой, а потом выровняй заголовок')
   assert.equal(sessions.current.name, 'Сделай кнопку «Экспорт» крупнее и поставь её первой, а…')
-  sessions.entitle('Другое')
-  assert.match(sessions.current.name, /^Сделай/)
+  // The first thing was taken back, and another is done instead of it.
+  sessions.entitle('Главная: «Скачать»')
+  assert.equal(sessions.current.name, 'Главная: «Скачать»')
   // A name that a person has given stays.
+  sessions.rename(sessions.current.id, 'Кнопки')
+  sessions.entitle('Главная: «Выгрузить»')
+  assert.equal(sessions.current.name, 'Кнопки')
   sessions.create('Шапка')
   sessions.entitle('Главная: «Выгрузить»')
   assert.equal(sessions.current.name, 'Шапка')

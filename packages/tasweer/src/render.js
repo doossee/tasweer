@@ -2,10 +2,10 @@
 import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
 import { addImports } from './imports.js'
-import { around, beside, cut, inside, remove, startOf } from './layout.js'
+import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { freeNames } from './names.js'
-import { children, MARK, VOID } from './parse.js'
+import { children, MARK, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
 
 export { EditError }
@@ -56,23 +56,24 @@ function rename(s, element, name) {
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
 
-/** What stands in the markup for this element: itself, or the expression that produces it. */
-function block(mod, id) {
-  const { node, unitNode, listNode } = need(mod.elements, id)
-  return { list: listNode, node: unitNode ?? node }
-}
+/** The part of the code that holds a place: a box, or what the place is next to stands in. */
+export const spotOf = (goal, place) => (place.into ? goal.node : (goal.listNode ?? goal.slot?.attr))
 
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod.elements, id)
-  if (!element.listNode) throw new EditError('Это корень компонента, отдельно от него этот элемент не живёт.')
-  if (!element.direct) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок показывается по условию в коде.')
+  if (!element.list) throw new EditError('Это корень компонента, отдельно от него этот элемент не живёт.')
+  if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
 
+const NOTHING = /^(Null|Boolean)Literal$/
+/** Whether a condition still has something to show when this block is gone. */
+const shows = (e, node) => e !== node && !NOTHING.test(e.type) && e.name !== 'undefined' && (!ways(e).length || ways(e).some((way) => shows(way, node)))
+
 /** Neighbours from the first to the last, with all that stands between them, as one piece of markup. */
 function run(mod, first, last) {
-  if (first === last) return first.node
+  if (first === last) return first.whole
   const list = first.listNode
   if (!list || list !== last.listNode || first.unitNode.start > last.unitNode.start) throw new EditError('Вместе это можно сделать только с соседними блоками.')
   const [from, to] = [first, last].map(({ unitNode }) => list.children.indexOf(unitNode))
@@ -95,15 +96,24 @@ export function checkGuards(mod, node, target) {
   visit(mod.ast.program)
 }
 
+const putBeside = (s, mod, element, side, text) =>
+  element.listNode ? beside(s, mod, element.listNode, element.unitNode, side, text) : pair(s, mod, element, side, text)
+
 function put(s, mod, place, text) {
   if (place.into) {
     const { node, tag } = need(mod.elements, place.into)
     if (VOID.has(tag)) throw new EditError('Внутрь этого элемента ничего не положить.')
     return inside(s, mod, node, place.first ? 'first' : 'last', text)
   }
-  const { list, node } = block(mod, place.before ?? place.after)
-  if (!list) throw new EditError('Рядом с корнем компонента нет места для других блоков.')
-  beside(s, mod, list, node, place.before ? 'before' : 'after', text)
+  const goal = need(mod.elements, place.before ?? place.after)
+  if (!goal.list) throw new EditError('Рядом с корнем компонента нет места для других блоков.')
+  putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
+}
+
+/** Leaves its place in the code. An attribute that showed nothing else goes with it. */
+function takeOut(s, mod, { whole, listNode, slot }) {
+  if (listNode) remove(s, mod, listNode, whole)
+  else setAttr(s, mod, slot.holder, tagName(slot.attr.name), null)
 }
 
 const change = {
@@ -141,24 +151,30 @@ const change = {
     const element = movable(mod, edit.id)
     const goal = need(mod.elements, edit.place.into ?? edit.place.before ?? edit.place.after)
     const target = edit.place.into ? goal.node : goal.unitNode
-    if (target && target.start >= element.node.start && target.end <= element.node.end) {
-      if (target === element.node && !edit.place.into) return
+    const { whole, listNode } = element
+    if (goal === element && !edit.place.into) return
+    if (target && target.start >= whole.start && target.end <= whole.end) {
+      if (target === whole && !edit.place.into) return
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
-    addHooks(s, mod, goal.owner, reach(mod, element.node, mod, goal, Boolean(edit.place.into)))
-    checkGuards(mod, element.node, edit.place.into ? goal.node : goal.listNode)
-    const text = cut(mod, element.node, startOf(mod, element.listNode, element.node))
-    remove(s, mod, element.listNode, element.node)
+    addHooks(s, mod, goal.owner, reach(mod, whole, mod, goal, Boolean(edit.place.into)))
+    checkGuards(mod, whole, spotOf(goal, edit.place))
+    const text = cut(mod, whole, startOf(mod, listNode, whole))
+    takeOut(s, mod, element)
     put(s, mod, edit.place, text)
   },
   remove(s, mod, edit) {
     const element = movable(mod, edit.id)
-    remove(s, mod, element.listNode, element.node)
+    const { node, whole } = element
+    // One that goes to another file takes all of the condition along.
+    if (edit.to || whole === node || !shows(whole.expression, node)) return takeOut(s, mod, element)
+    const { parenthesized, parenStart } = node.extra ?? {}
+    s.overwrite(parenthesized ? parenStart : node.start, parenthesized ? mod.code.indexOf(')', node.end) + 1 : node.end, 'null')
   },
   duplicate(s, mod, edit) {
     const first = movable(mod, edit.id)
     const last = edit.last ? movable(mod, edit.last) : first
-    beside(s, mod, last.listNode, last.node, 'after', unmarked(cut(mod, run(mod, first, last))))
+    putBeside(s, mod, last, 'after', unmarked(cut(mod, run(mod, first, last))))
   },
   wrap(s, mod, edit) {
     const element = need(mod.elements, edit.id)
