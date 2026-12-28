@@ -35,7 +35,7 @@ import { addressOf, findRefusal, SITE, STAGE, type CommitTarget, type EditInput,
 import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
-import { commandOf, COMMANDS, isTyping, nameKeys, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
+import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
@@ -76,8 +76,9 @@ const HOLD = 350
 const HINT = 12_000
 /** By this time an edit has reached the page. */
 const LANDED = 600
-/** So long words are waited for on a page that has just been opened. */
+/** So long words are waited for on a page that has just been opened, and so long after that they are still wanted. */
 const PATIENCE = 5000
+const WANTED = 90_000
 const GAP = 16
 /** So close to all the room there is, the site takes all of it. */
 const EDGE = 8
@@ -204,8 +205,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [talking, setTalking] = useState(0)
   /** The search is open: what stands in its field at first, and where its middle is. */
   const [searching, setSearching] = useState<{ start: string; middle: number } | null>(null)
-  /** Words that are looked for on a page that is being opened. */
-  const [sought, setSought] = useState<{ path: string; text: string } | null>(null)
+  /** Words that are not seen yet: the page is being opened, or a window of it. */
+  const [sought, setSought] = useState<{ path: string; text: string; here: boolean } | null>(null)
   /** What was typed in the search and is for Claude. */
   const [asked, setAsked] = useState<string | null>(null)
   /** The talk with Claude that goes on. */
@@ -441,6 +442,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const latestSelect = useRef(select)
   useEffect(() => void (latestSelect.current = select))
+  const sayHidden = (what: string) => say(`${what} сейчас нет на экране. Откройте окно с ним${tool === "view" ? "" : `: ${PRESS} по кнопке`}.`)
   /** Pointing at something in a list means working on it, not using the site. */
   const work = () => setTool((t) => (t === "view" ? "select" : t))
   /** Hand-written markup may sit inside a reused component: enter it first. */
@@ -461,8 +463,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const pickSaid = ({ node }: Said) => reveal(node.id, frame!.tree.byId.get(node.id)!.indexOf(node))
   const seek = (page: string, text: string) => {
     const to = SITE + page.slice(1)
-    if (to !== path.replace(/[?#].*$/, "")) goTo(to)
-    setSought({ path: to, text })
+    const here = to === path.replace(/[?#].*$/, "")
+    if (!here) goTo(to)
+    setSought({ path: to, text, here })
   }
   useEffect(() => {
     if (!sought || !frame || frame.doc.defaultView?.location.pathname !== sought.path) return
@@ -471,14 +474,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setSought(null)
     pickSaid(said)
   }, [sought, frame])
+  // Once their window is open, they are found by themselves.
   useEffect(() => {
     if (!sought) return
-    const timer = setTimeout(() => {
-      setSought(null)
-      say("Страница открыта, но этих слов на ней сейчас не видно. Они появятся, когда вы откроете нужное окно, вкладку или запись в просмотре.")
-    }, PATIENCE)
-    return () => clearTimeout(timer)
+    const timers = [setTimeout(() => sayHidden("Этого текста"), sought.here ? LANDED : PATIENCE), setTimeout(() => setSought(null), WANTED)]
+    return () => timers.forEach(clearTimeout)
   }, [sought])
+  useEffect(() => void (current && setSought(null)), [current])
 
   /** New blocks go into a selected box, or right after any other selected block. */
   const target = current ? model.elements[current] : null
@@ -857,6 +859,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     work()
     setEntered((key) => (key && systems.current.has(key) ? null : key))
     add ? addSelected(id) : setSelected(id, copy)
+    latestMove.current.tellHidden(id)
   }, [])
   const openLayer = useCallback((id: string) => latestSelect.current(id, { open: true }), [])
   /** One of several that are selected takes the others with it. */
@@ -865,8 +868,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const moveBlock = (id: string, place: Place) => (together(id) ? doing.move(place) : actions.stage(movesOf(id, place)))
   const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
   const locked = (message: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })
-  const latestMove = useRef({ moveBlock, tryMove, locked })
-  latestMove.current = { moveBlock, tryMove, locked }
+  const tellHidden = (id: string) => frame!.tree.byId.get(id)?.every(({ doms }) => !doms.length) && sayHidden("Этого блока")
+  const latestMove = useRef({ moveBlock, tryMove, locked, tellHidden })
+  latestMove.current = { moveBlock, tryMove, locked, tellHidden }
   const moveLayer = useCallback((id: string, place: Place) => void latestMove.current.moveBlock(id, place), [])
   const tryLayer = useCallback((id: string, place: Place) => latestMove.current.tryMove(id, place), [])
   const sayLocked = useCallback((message: string) => latestMove.current.locked(message), [])

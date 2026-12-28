@@ -147,7 +147,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
           title={unseen ? "Сейчас этого нет на экране" : undefined}
           onClick={(e) => pick(e.shiftKey || e.metaKey)}
           onContextMenu={() => picked || pick()}
-          onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}
+          onDoubleClick={() => component && !unseen && model.components[el.component!].kind !== "single" && onOpen(node.id)}
           onPointerDown={(e) => {
             if (e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) drag.current = { id: node.id, whole: wholeOf(model, tree, node.id, entered), x: e.clientX, y: e.clientY, active: false, fits: judge((place) => onTry(node.id, place)), to: null, waiting: false }
           }}

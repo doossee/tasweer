@@ -4,13 +4,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
-import { contentIn, Floating, STEP } from "@/components/QuickBar"
+import { contentIn, controlsIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
+import { PRESS } from "@/lib/keys"
 import { usePointed } from "@/lib/pointed"
+import { isPressable, pressAt } from "@/lib/press"
 import { chainOf, findDrops, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -211,13 +213,13 @@ export function DeviceFrame(props: Props) {
     d.addEventListener('transitionend', follow)
     // Panels come and go beside the site, and it takes another width.
     d.defaultView.addEventListener('resize', follow)
-    // A page that focuses a field of its own would take the editor's shortcuts away.
-    const keepKeys = () => {
+    // A page that focuses a field of its own would take the editor's shortcuts away. A window of the site that holds the keyboard would take it back at once, without end, so it comes a moment later.
+    const keepKeys = () => void setTimeout(() => {
       const field = d.activeElement as HTMLElement | null
       if (latest.current.interactive || !field || field === d.body || field.isContentEditable) return
       field.blur()
       window.focus()
-    }
+    })
     d.addEventListener('focusin', keepKeys)
     // The site goes first: a key that it uses is not a shortcut.
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
@@ -325,12 +327,20 @@ export function DeviceFrame(props: Props) {
   const isPicked = (id: string) => id === selected || more.includes(id)
   const pick = (node: TreeNode | null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0 })
 
+  /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
+  const press = ({ x, y }: { x: number; y: number }) => {
+    setHover(null)
+    props.onSelect(null)
+    pressAt(doc()!, x, y)
+  }
+
   const onPointerDown = (e: React.PointerEvent) => {
     // On a Mac a press with ⌃ is the right button.
     if (e.button !== 0 || e.ctrlKey) return
     setChoice(null)
     // Words that are selected in the chat would be what ⌘C is about.
     getSelection()?.removeAllRanges()
+    if (e.altKey) return press(point(e))
     const node = reachable(model, nodeAt(e), entered)
     if (e.shiftKey) return void (node && props.onSelect(node.id, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
@@ -393,8 +403,9 @@ export function DeviceFrame(props: Props) {
     letGo()
   }
 
-  /** The words that the menu was opened on, if they can be changed. */
+  /** The words that the menu was opened on, if they can be changed, and the place, if something can be pressed there. */
   const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
+  const [button, setButton] = useState<{ x: number; y: number } | null>(null)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
@@ -404,13 +415,14 @@ export function DeviceFrame(props: Props) {
     const said = wordsAt(doc()!, x, y)
     const found = said && over(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit } : null)
+    setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const hit = nodeAt(e)
     const picked = reachable(model, hit, entered)
-    if (!picked || e.shiftKey) return
+    if (!picked || e.shiftKey || e.altKey) return
     const { x, y } = point(e)
     const said = wordsAt(doc()!, x, y)
     if (said && editText(said, hit)) return
@@ -558,6 +570,7 @@ export function DeviceFrame(props: Props) {
 
   const anchor = props.bar && !editing && !drop && !choice ? rectOf(chosen) : null
   const near = anchor && onCanvas(anchor)
+  const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
 
   return (
     <figure className="flex min-w-0 flex-col gap-2">
@@ -620,13 +633,16 @@ export function DeviceFrame(props: Props) {
               </MenuTrigger>
               <MenuContent>
                 {words && (
-                  <>
-                    <MenuItem keys="двойной щелчок" onSelect={() => editText(words.said, words.hit) || editWords(words.said, words.hit, null)}>
-                      Изменить текст
-                    </MenuItem>
-                    <MenuLine />
-                  </>
+                  <MenuItem keys="двойной щелчок" onSelect={() => editText(words.said, words.hit) || editWords(words.said, words.hit, null)}>
+                    Изменить текст
+                  </MenuItem>
                 )}
+                {button && (
+                  <MenuItem keys={PRESS} onSelect={() => press(button)}>
+                    Нажать на сайте
+                  </MenuItem>
+                )}
+                {(words || button) && <MenuLine />}
                 {props.menu}
               </MenuContent>
             </Menu>
@@ -653,10 +669,14 @@ export function DeviceFrame(props: Props) {
           <Floating
             key={selected}
             rect={near}
+            around={dialog && onCanvas(dialog.getBoundingClientRect())}
             height={height}
             hides={(b) => {
               const page = doc()
-              return page ? contentIn(page, { left: (b.left - zoom.x) / shown, top: (b.top - zoom.y) / shown, right: (b.right - zoom.x) / shown, bottom: (b.bottom - zoom.y) / shown }, STEP / shown) : 0
+              if (!page) return 0
+              const box = { left: (b.left - zoom.x) / shown, top: (b.top - zoom.y) / shown, right: (b.right - zoom.x) / shown, bottom: (b.bottom - zoom.y) / shown }
+              // Its own buttons, and those of the window around it, are what the person looks at.
+              return contentIn(page, box, STEP / shown) + 1000 * controlsIn(dialog ? [dialog] : chosen[0].doms, box)
             }}
           >
             {props.bar}

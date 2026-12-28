@@ -42,10 +42,17 @@ export function contentIn(doc: Document, { left, top, right, bottom }: Rect, ste
   return found
 }
 
+/** How many things to press lie in a box. */
+export const controlsIn = (blocks: Element[], { left, top, right, bottom }: Rect) =>
+  blocks.flatMap((block) => [...block.querySelectorAll("a, button, input, select, textarea, [role=button], [role=tab]")]).filter((dom) => {
+    const r = dom.getBoundingClientRect()
+    return r.width > 0 && r.left < right && r.right > left && r.top < bottom && r.bottom > top
+  }).length
+
 const SETTLE = 400
 
 /** Stands by the selected element on the side where it hides the least of the page, and stays inside the canvas when the element does not. */
-export function Floating({ rect, height, hides, children }: { rect: Rect; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
+export function Floating({ rect, around, height, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   /** The side is chosen once: a bar that jumps while the element changes is hard to use. */
   const side = useRef({ name: "", since: 0 })
@@ -68,6 +75,7 @@ export function Floating({ rect, height, hides, children }: { rect: Rect; height
       { name: "before", left: rect.left - w - SPACE, top: middle },
       { name: "above-end", left: within(rect.right - w), top: above },
       { name: "below-end", left: within(rect.right - w), top: below },
+      ...(around ? [{ name: "over", left: within(rect.left), top: around.top - h - SPACE }, { name: "under", left: within(rect.left), top: around.bottom + SPACE }] : []),
     ].filter((s) => s.top >= 0 && s.top + h <= height && s.left >= least && s.left <= Math.max(least, most))
     let at = sides.find((s) => s.name === side.current.name)
     if (!at || Date.now() - side.current.since < SETTLE) {
