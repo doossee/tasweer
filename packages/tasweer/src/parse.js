@@ -138,6 +138,8 @@ function keyNodes(node, out = []) {
   for (const child of children(node)) keyNodes(child, out)
   return out
 }
+/** What stands behind its types and brackets. */
+export const bare = (node) => (/^TS(As|Satisfies|NonNull)Expression$|^ParenthesizedExpression$/.test(node?.type) ? bare(node.expression) : node)
 const phraseKeys = (node) => keyNodes(node).flatMap(keyOf)
 const namesPhrase = (name, tag) => name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage')
 
@@ -214,6 +216,11 @@ export function parseModule(file, code, draft = false) {
   const values = new Map()
   const asked = (value) => phraseKeys(value.type === 'JSXExpressionContainer' && value.expression.type === 'Identifier' ? values.get(value.expression.name) : value)
 
+  const givesClass = (value) => {
+    const object = bare(value.type === 'Identifier' ? values.get(value.name) : value)
+    return object?.type === 'ObjectExpression' && object.properties.some((p) => (p.key?.name ?? p.key?.value) === 'className')
+  }
+
   const visitElement = (node, ctx) => {
     const open = node.openingElement
     const tag = tagName(open.name)
@@ -225,6 +232,8 @@ export function parseModule(file, code, draft = false) {
     let className = null
     let hasClassName = false
     for (const attr of open.attributes) {
+      // Classes may come with other things, `<Icon {...ICON} />`, and win over those that are written before them.
+      if (attr.type === 'JSXSpreadAttribute' && givesClass(attr.argument)) [className, hasClassName] = [null, true]
       if (attr.type !== 'JSXAttribute' || attr === mark) continue
       const name = tagName(attr.name)
       if (name === 'className') {

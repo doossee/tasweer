@@ -1,11 +1,10 @@
 // What the code of a translation file does with the phrases in it: which words it lays over which others.
 import { parse } from '@babel/parser'
-import { children } from './parse.js'
+import { bare, children } from './parse.js'
 
 const CODES = new Set('ab af ak am ar as az be bg bn bs ca cs cy da de el en eo es et eu fa fi fr ga gl gu he hi hr hu hy id is it ja ka kk km kn ko ky lo lt lv mk ml mn mr ms my nb ne nl nn no pa pl ps pt ro ru sd si sk sl so sq sr sv sw ta te tg th tk tl tr tt ug uk ur uz vi zh zu'.split(' '))
 export const isLocale = (s) => /^[a-z]{2}([-_]\w{2,4})?$/i.test(s) && CODES.has(s.slice(0, 2).toLowerCase())
 
-const bare = (n) => (['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'ParenthesizedExpression'].includes(n?.type) ? bare(n.expression) : n)
 export const unwrap = (n) => {
   const node = bare(n)
   return node?.type === 'CallExpression' ? unwrap(node.arguments[0]) : node

@@ -70,16 +70,42 @@ export function excerpt(text: string, typed: string, most = 80) {
   return `${from ? "…" : ""}${text.slice(from, from + most)}${from + most < text.length ? "…" : ""}`
 }
 
-/** What links of the site call its pages. A menu comes before the rest of a page, so its names win. */
-const names = new Map<string, string>()
+/** What the site calls its pages: by the links of its menus, then by the heading of a page that has been open, then by any link. */
+const names = { menu: new Map<string, string>(), own: new Map<string, string>(), link: new Map<string, string>() }
+const MENU = "nav, aside, header, [role=navigation], [role=menu]"
+/** A plus before a name or an arrow after it is not a part of it. */
+const named = (text: string | null) => {
+  const name = line(text ?? "").replace(/^[^\p{L}\p{N}«"(]+|[\s→›»←‹…]+$/gu, "")
+  return /\p{L}/u.test(name) && name.length <= 40 ? name : null
+}
+/** What each element inside says. One phrase of the code may be several texts in a row. */
+const phrasesOf = (node: Node): string[] =>
+  [...node.childNodes].reduce<string[]>((texts, child) => {
+    if (child.nodeType !== 3) return [...texts, ...phrasesOf(child)]
+    return child.previousSibling?.nodeType === 3 ? [...texts.slice(0, -1), texts.at(-1) + child.nodeValue!] : [...texts, child.nodeValue!]
+  }, [])
+const solid = (text: string) => text.replace(/\s/g, "").length
+/** The first line of a heading, its parts a space apart. What stands beside it, such as a badge, is on another line here. */
+function headOf(heading: HTMLElement) {
+  const most = solid(heading.innerText.trim().split("\n")[0])
+  let head = ""
+  for (const text of phrasesOf(heading)) if (solid(head) < most) head += ` ${text}`
+  return head
+}
+const onSite = ({ pathname }: { pathname: string }) => `/${pathname.slice(SITE.length)}`
 export function learnPages(doc: Document) {
   for (const a of doc.querySelectorAll<HTMLAnchorElement>("a[href]")) {
     if (a.origin !== location.origin || !a.pathname.startsWith(SITE) || a.pathname.startsWith(`${SITE}__tasweer`) || a.hasAttribute("download")) continue
-    const path = `/${a.pathname.slice(SITE.length)}`
-    const name = line(a.textContent)
-    if (/\p{L}/u.test(name) && name.length <= 40 && !names.has(path)) names.set(path, name)
+    const [seen, name] = [names[a.closest(MENU) ? "menu" : "link"], named(a.textContent) ?? named(a.ariaLabel) ?? named(a.title)]
+    if (name && !seen.has(onSite(a))) seen.set(onSite(a), name)
   }
+  const heading = doc.querySelector("h1")
+  const own = heading && named(headOf(heading))
+  // Its words may still have been on their way when the page was looked at first.
+  if (own && doc.location.pathname.startsWith(SITE)) names.own.set(onSite(doc.location), own)
 }
+/** Addresses that have been seen on the site, the ones of its menus first. */
+const seen = () => [...new Set(Object.values(names).flatMap((found) => [...found.keys()]))]
 
 const isOpenPart = (part: string) => /^[:$]/.test(part)
 const partsOf = (path: string) => path.replace(/[?#].*$/, "").split("/").filter(Boolean)
@@ -91,7 +117,7 @@ function isAt(route: string, path: string) {
 /** Where a page of the router can be opened. One of many like it needs an address that has been seen. */
 function addressOfPage(route: string): string | null {
   if (!partsOf(route).some(isOpenPart)) return route
-  return [...names.keys()].find((path) => isAt(route, path)) ?? null
+  return seen().find((path) => isAt(route, path)) ?? null
 }
 /** The page that leads to one of many: "/tenants" for "/tenants/:id". */
 const wayTo = (route: string) => {
@@ -101,12 +127,19 @@ const wayTo = (route: string) => {
 export const isAmong = (routes: string[], path: string) => routes.some((route) => isAt(route, path))
 /** Which of these to open: the page that is open already, one whose address is known, or the page that leads to them. */
 export const pageOf = (routes: string[], current: string) => (isAmong(routes, current) ? current : (routes.flatMap((route) => addressOfPage(route) ?? [])[0] ?? wayTo(routes[0])))
-export const pageName = (path: string) => names.get(path.replace(/[?#].*$/, ""))
+export const pageName = (path: string) => {
+  const at = path.replace(/[?#].*$/, "")
+  return names.menu.get(at) ?? names.own.get(at) ?? names.link.get(at)
+}
+/** A part of an address that only a machine reads. */
+const isKey = (part: string) => /^([\da-f]{8}-[\da-f-]{27}|(?=.*\d)[\da-z]{16,}|\d{5,})$/i.test(part)
+/** What a page is called where there is little room, also when nobody has given it a name. */
+export const placeName = (path: string) => pageName(path) ?? path.replace(/[?#].*$/, "").split("/").map((part) => (isKey(part) ? "…" : part)).join("/")
 
 /** Pages that can be opened: first as they stand in the menus of the site, then the others that the router knows. */
 export function pagesOf(routes: string[], current: string): string[] {
-  const seen = [...names.keys()].filter((path) => !routes.length || isAmong(routes, path))
-  return [...new Set([...seen, ...routes.flatMap((route) => addressOfPage(route) ?? []), ...(routes.length ? [] : [current])])]
+  const open = seen().filter((path) => !routes.length || isAmong(routes, path))
+  return [...new Set([...open, ...routes.flatMap((route) => addressOfPage(route) ?? []), ...(routes.length ? [] : [current])])]
 }
 
 const SLOT = /\{\{?[^}]+\}\}?/

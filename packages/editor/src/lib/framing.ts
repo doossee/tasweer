@@ -5,12 +5,12 @@ import type { Say } from "@/App"
 import { keptUrl, SITE, type EditInput, type Model, type Slot, type Whole } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import { trimmed, type Region } from "@/lib/lighter"
-import { fileName, isImage, lookOf, sourceOf, spotOf, type Goal, type Spot } from "@/lib/photos"
+import { fileName, isImage, sourceOf, spotOf, type Goal, type Spot } from "@/lib/photos"
 import { keep } from "@/lib/pictures"
 import { preview } from "@/lib/preview"
 import { conditionFor, limitOf, spotAt } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
-import { isOpen, type Rect, type Tree } from "@/lib/tree"
+import { isOpen, lookOf, type Rect, type Tree } from "@/lib/tree"
 
 export type Size = { width: number; height: number }
 /** Shares of what is cut off, in per cent: those on the left and at the top. */

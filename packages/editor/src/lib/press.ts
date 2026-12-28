@@ -1,3 +1,5 @@
+import { lookOf } from "@/lib/tree"
+
 /** Presses what stands at a point of the site, as the mouse would. The site does not learn that ⌥ was held: a link would be saved to the disk instead of being opened. */
 export async function pressAt(doc: Document, x: number, y: number) {
   const dom = doc.elementFromPoint(x, y)
@@ -12,5 +14,5 @@ export async function pressAt(doc: Document, x: number, y: number) {
 
 /** Whether something is there to be pressed. */
 export function isPressable(dom: Element | null) {
-  return Boolean(dom && (dom.closest("a, button, input, select, summary, label, [tabindex]") || dom.ownerDocument.defaultView!.getComputedStyle(dom).cursor === "pointer"))
+  return Boolean(dom && (dom.closest("a, button, input, select, summary, label, [tabindex]") || lookOf(dom).cursor === "pointer"))
 }

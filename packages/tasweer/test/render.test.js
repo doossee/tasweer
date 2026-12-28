@@ -1272,6 +1272,22 @@ test('в другую ветку условия блок тоже не пере�
   assert.throws(() => play(mod, { type: 'move', uid: '1', id: id('p'), place: { after: id('b') }, name: 'x' }), /user/)
 })
 
+test('классы, которые приходят вместе с другими свойствами, видны как заданные в коде', () => {
+  const mod = parseModule('t.tsx', `const ICON = { size: 16, className: "shrink-0" } as const
+const PLAIN = { size: 16 }
+export const A = (props) => (
+  <p>
+    <Mail {...ICON} />
+    <Mail {...PLAIN} />
+    <Mail {...props} />
+    <Mail {...ICON} className="size-6" />
+    <Mail className="size-6" {...ICON} />
+  </p>
+)`)
+  const icons = [...mod.elements.values()].filter((e) => e.tag === 'Mail')
+  assert.deepEqual(icons.map((e) => [e.hasClassName, e.className?.classes ?? null]), [[true, null], [false, null], [false, null], [true, 'size-6'], [true, null]])
+})
+
 test('компонент знает, показывает ли он вложенное', () => {
   const mod = parseModule('a.tsx', `
 export function Card(props) { return <div {...props} /> }

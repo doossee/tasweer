@@ -24,7 +24,7 @@ import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { getSpeech, recognise, speech } from './speech.js'
 import { isPicture } from './sources.js'
 import { stageModule } from './stage.js'
-import { draftCss } from './styles.js'
+import { withDrafts } from './styles.js'
 import { FAILED, states } from './states.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { translate } from './translate.js'
@@ -154,7 +154,7 @@ export default function tasweer(given = {}, chosen = false) {
           // Lets Tailwind generate classes that exist only in drafts so far.
           return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n`, map: null }
         }
-        if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: `${code}\n${await draftCss(config.root, project.draftClasses())}`, map: null }
+        if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: await withDrafts(code, path.normalize(file), { root: config.root, classFile, classes: () => project.draftClasses() }), map: null }
         if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
         let mod
         try {

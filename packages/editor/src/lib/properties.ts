@@ -63,6 +63,9 @@ const full = (prefix: string): Step[] => [
   { util: `${prefix}-fit`, name: "по содержимому", css: "fit-content" },
 ]
 const screen = (prefix: string): Step => ({ util: `${prefix}-screen`, name: "весь экран", css: "100vh" })
+/** Parts of the room that the block around gives. */
+const SHARES = [["1/4", "25%"], ["1/3", "33%"], ["1/2", "50%"], ["2/3", "67%"], ["3/4", "75%"]]
+const shares = (prefix: string): Step[] => SHARES.map(([part, name]) => ({ util: `${prefix}-${part}`, name, css: `calc(100% * ${part})` }))
 const PADDING = 128
 const FAR = 256
 
@@ -128,7 +131,7 @@ export const PROPERTIES: Record<string, Property> = {
   ...sides("p", "Отступ внутри", "padding"),
   ...sides("m", "Отступ снаружи", "margin"),
 
-  w: { label: "Ширина", group: "size", icon: MoveHorizontal, css: ["width"], steps: spacing("w", Infinity, [auto("w"), ...full("w")]), sized: true },
+  w: { label: "Ширина", group: "size", icon: MoveHorizontal, css: ["width"], steps: spacing("w", Infinity, [auto("w"), ...full("w"), ...shares("w")]), sized: true },
   h: { label: "Высота", group: "size", css: ["height"], steps: spacing("h", Infinity, [auto("h"), ...full("h"), screen("h")]), sized: true },
   size: { label: "Ширина и высота", group: "size", css: ["width", "height"], steps: spacing("size", FAR), sized: true },
   maxW: { label: "Не шире", group: "size", icon: FoldHorizontal, css: ["maxWidth"], steps: (t) => [{ util: "max-w-none", name: "без предела", css: "none" }, { util: "max-w-full", name: "100%", css: "100%" }, ...sizes(t.maxW).filter(([code]) => !(code in t.spacing)).map(([code, px]) => ({ util: `max-w-${code}`, name: round(px), code, px, css: `${px}px` }))], sized: true },
@@ -221,9 +224,11 @@ export function stepFor(property: string, typed: string, theme: Theme): Step | n
   const step = steps.find((s) => s.px === px)
   const named = steps.find((s) => s.util.endsWith(`-${s.code}`))
   if (!named || (step && !sign)) return step ?? null
-  // Tailwind 4 makes a step out of every quarter of its unit.
-  const unit = theme.any && property !== "fontSize" && property !== "radius" ? Number(theme.spacing["1"]) : 0
-  const code = step?.code ?? (unit && Number.isInteger((px / unit) * 4) ? px / unit : `[${px}px]`)
+  // The list does not go as far as the design system does, and Tailwind 4 makes a step out of every quarter of its unit.
+  const spaced = property !== "fontSize" && property !== "radius"
+  const unit = theme.any && spaced ? Number(theme.spacing["1"]) : 0
+  const known = spaced ? sizes(theme.spacing).find(([, size]) => size === px) : undefined
+  const code = step?.code ?? known?.[0] ?? (unit && Number.isInteger((px / unit) * 4) ? px / unit : `[${px}px]`)
   return stepBy(property, sign + named.util.slice(0, -named.code!.length) + code, theme)
 }
 /** The closest step to a size that the design system does not have. None where every step is far from it. */
