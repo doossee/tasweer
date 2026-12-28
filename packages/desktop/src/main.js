@@ -1,6 +1,6 @@
 // The Tasweer window: the list of projects, and over it the editor of the open one.
 // Each project keeps its own dev server and its own view, so switching loses nothing.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, systemPreferences, WebContentsView } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, systemPreferences, webContents as pages, WebContentsView } from 'electron'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -56,8 +56,8 @@ let choice = null
 let notice = null
 /** The list has given its room to the panels of the editor. */
 let aside = false
-/** Nothing but the site is on screen. */
-let bare = false
+/** The Mac's own buttons are in sight. */
+let buttons = true
 /** The keyboard was last used in the list, not in the editor. */
 let inList = false
 /** Shortcuts the person has changed, the same in all projects. */
@@ -86,8 +86,11 @@ const updater = MAC && app.isPackaged
     })
   : null
 
+/** The editor on screen shows nothing but the site. */
+const bare = () => Boolean(views.get(settings.active)?.bare)
+
 // With no project on screen the list is all there is to press.
-const sidebarShown = () => (settings.sidebar && !aside && !bare) || !settings.active || Boolean(choice)
+const sidebarShown = () => (settings.sidebar && !aside && !bare()) || !settings.active || Boolean(choice)
 
 /** The Mac's own buttons stand in the corner of the window, but not in full screen. */
 const lights = () => MAC && !window.isFullScreen()
@@ -121,6 +124,7 @@ function layout() {
     view.setVisible(root === settings.active && !choice)
     tellFrame(view)
   }
+  if (MAC && buttons === bare()) window.setWindowButtonVisibility((buttons = !buttons))
 }
 
 /** What the editor's top line has to know: it is the title bar of the window. */
@@ -152,12 +156,10 @@ const words = {
     aside = false
   },
   'bare/on'() {
-    bare = true
-    if (MAC) window.setWindowButtonVisibility(false)
+    views.get(settings.active).bare = true
   },
   'bare/off'() {
-    bare = false
-    if (MAC) window.setWindowButtonVisibility(true)
+    views.get(settings.active).bare = false
   },
 }
 
@@ -385,10 +387,25 @@ const calls = {
   },
 }
 
+/** Is the keyboard in a text, on the page or on the site in it? One that has been given already does not count, as in packages/editor/src/screens/EditorScreen.tsx. */
+const TYPING = `(() => {
+  let at = document.activeElement
+  while (at?.contentDocument) at = at.contentDocument.activeElement
+  return Boolean(at?.isContentEditable || at?.matches('input:not([data-given]), textarea:not([data-given])'))
+})()`
+
 /** What the menu needs of the open project. */
 const menuActions = {
   ...calls,
+  /** «Отменить» and «Повторить» are about the text that is being typed, and with no such text about the edits. */
+  async back(id) {
+    const page = pages.getFocusedWebContents()
+    if (await page?.executeJavaScript(TYPING).catch(() => false)) page[id]()
+    else calls.key({ id })
+  },
   sidebar() {
+    // The editor has to bring back its own panels too.
+    if (bare()) return calls.key({ id: 'list' })
     if (!sidebarShown()) views.get(settings.active)?.webContents.executeJavaScript("window.dispatchEvent(new Event('tasweer-list'))").catch(() => {})
     calls.sidebar()
   },

@@ -27,10 +27,11 @@ export function buildMenu(actions) {
         ],
       },
       {
-        // The editor takes ⌘Z, ⌘D and the rest first; these serve text fields.
+        // The editor takes ⌘Z, ⌘D and the rest first; their keys here serve text fields.
         label: 'Правка',
         submenu: [
-          { role: 'undo', label: 'Отменить' }, { role: 'redo', label: 'Повторить' }, line,
+          { label: 'Отменить', accelerator: 'CmdOrCtrl+Z', click: () => actions.back('undo') },
+          { label: 'Повторить', accelerator: 'Shift+CmdOrCtrl+Z', click: () => actions.back('redo') }, line,
           { role: 'cut', label: 'Вырезать' }, { role: 'copy', label: 'Копировать' }, { role: 'paste', label: 'Вставить' }, { role: 'selectAll', label: 'Выбрать все' },
         ],
       },

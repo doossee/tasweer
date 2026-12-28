@@ -685,7 +685,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "keys":
         return toggleTab(id)
       case "insert":
-        return staged || tool === "view" ? false : setInserting(true)
+        if (staged || tool === "view") return false
+        setPanels(true)
+        return setInserting(true)
       case "duplicate":
         return target ? doing.duplicate() : false
       case "remove":
