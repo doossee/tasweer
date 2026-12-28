@@ -27,8 +27,8 @@ export type PageView = {
   scrollAt(at: Point, dx: number, dy: number): boolean | undefined
 }
 
-/** Where the pictures go if they are let go now. */
-type Landing = { line: Rect; goal: Goal }
+/** Where the pictures go if they are let go now. The code may not name the one under them: then only Claude can find out where it comes from. */
+type Landing = { line: Rect; goal: Goal; asks?: Spot }
 
 type Props = {
   view: PageView
@@ -39,6 +39,8 @@ type Props = {
   busy: boolean
   onTry(place: Place): Promise<string | null>
   onPut(files: File[], goal: Goal): void
+  /** Claude is to put them in the place of this one. */
+  onAsk(files: File[], over: Spot): void
   onCancel(): void
 }
 
@@ -54,7 +56,7 @@ const ROOM = { width: 88, height: 40 }
 const STAY = 350
 
 /** Pictures look for their place on the page: between its blocks, or in the place of another one. */
-export function PictureAim({ view, pictures, files, busy, onTry, onPut, onCancel }: Props) {
+export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, onCancel }: Props) {
   const { doc, tree, shown, point, place, dropsAt, scrollAt } = view
   const [to, setTo] = useState<Landing | null>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -78,8 +80,10 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onCancel
     const dom = several ? null : pictureAt(doc, at.x, at.y)
     const line = dom && seenOf(dom)
     const over = line && inMiddle(line, at) ? spotOf(dom, tree) : null
-    const can = over ? canGo(over) : false
-    if (over && can !== false) return { landing: { line: line!, goal: { over } }, sure: can === true }
+    if (over) {
+      const can = canGo(over)
+      return { landing: { line: line!, goal: { over }, ...(can === false && { asks: over }) }, sure: can !== undefined }
+    }
     const found = dropsAt(at)
     const drop = fits.current(found)
     const likely = drop === undefined ? found[0] : drop
@@ -114,18 +118,20 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onCancel
   cancel.current = onCancel
   useEffect(() => carry(() => roll.current(), () => cancel.current()), [])
 
+  const letGo = (all: File[], { goal, asks }: Landing) => (asks ? onAsk(all, asks) : onPut(all, goal))
   const press = {
     onPointerMove: (e: PointerEvent) => void aim(e),
     onPointerLeave: leave,
     onPointerDown(e: PointerEvent) {
       e.stopPropagation()
       const landing = !isRight(e) && aim(e)
-      if (landing) onPut(files!, landing.goal)
+      if (landing) letGo(files!, landing)
     },
   }
   const drag = {
     onDragOver(e: DragEvent) {
-      pictures.hold(e.nativeEvent, aim(e) ? "site" : "claude")
+      const landing = aim(e)
+      pictures.hold(e.nativeEvent, landing && !landing.asks ? "site" : "claude")
     },
     onDragLeave: leave,
     onDrop(e: DragEvent) {
@@ -133,7 +139,7 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onCancel
       // Where there is no place on the page, the picture is for Claude, as everywhere else.
       if (!landing) return
       setTo(landing)
-      onPut(pictures.take(e.nativeEvent), landing.goal)
+      letGo(pictures.take(e.nativeEvent), landing)
     },
   }
   const mark = to && place(to.line)
@@ -141,8 +147,12 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onCancel
   return (
     <div ref={box} data-aim="" className={cn("absolute inset-0", busy ? "pointer-events-none" : "cursor-copy")} {...(busy ? {} : files ? press : drag)}>
       {to && (
-        <div className={cn("pointer-events-none absolute min-h-1 min-w-1", isLine(to) ? "rounded-full bg-mark" : "rounded-md border-2 border-mark bg-mark/20", busy && "animate-pulse")} style={mark!}>
-          {to.goal.over && <span className={cn("absolute left-1/2 -translate-x-1/2 rounded-md bg-mark px-2 py-1 text-xs whitespace-nowrap text-mark-foreground", tight ? "top-full mt-1" : "top-1/2 -translate-y-1/2")}>{busy ? "Заменяю" : "Заменить"}</span>}
+        <div className={cn("pointer-events-none absolute min-h-1 min-w-1", isLine(to) ? "rounded-full bg-mark" : to.asks ? "rounded-md border-2 border-mark-component bg-mark-component/20" : "rounded-md border-2 border-mark bg-mark/20", busy && "animate-pulse")} style={mark!}>
+          {to.goal.over && (
+            <span className={cn("absolute left-1/2 -translate-x-1/2 rounded-md px-2 py-1 text-xs whitespace-nowrap text-mark-foreground", to.asks ? "bg-mark-component" : "bg-mark", tight ? "top-full mt-1" : "top-1/2 -translate-y-1/2")}>
+              {to.asks ? "Заменит Claude" : busy ? "Заменяю" : "Заменить"}
+            </span>
+          )}
         </div>
       )}
     </div>

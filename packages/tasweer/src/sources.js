@@ -23,6 +23,9 @@ export function swapped(text, from, to) {
   return found ? next : null
 }
 
+/** Whether a piece of code names a file, in an address or in an import. `big-logo.svg` is not `logo.svg`. */
+export const names = (code, file) => new RegExp(`(?<![\\w.-])${file.split('/').at(-1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(code)
+
 /** Addresses in the words of a style: `linear-gradient(…), url("/a.png")`. Other words are an address themselves. */
 export const addressesIn = (text) => {
   const found = [...text.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/g)].map((m) => m[2])
