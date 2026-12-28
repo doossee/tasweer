@@ -83,9 +83,9 @@ export function spotOf(dom: Element, tree: Tree): Spot | null {
   }
 }
 
-/** The part of a picture that is seen: what frames it may cut it. */
-export function seenOf(dom: Element): Rect {
-  let { left, top, right, bottom } = dom.getBoundingClientRect()
+/** The part of a picture, or of another place in it, that is seen: what frames it may cut it. */
+export function seenOf(dom: Element, all: Rect = dom.getBoundingClientRect()): Rect {
+  let { left, top, right, bottom } = all
   for (let box = dom.parentElement; box && box !== dom.ownerDocument.body; box = box.parentElement) {
     if (lookOf(box).overflow === "visible") continue
     const r = box.getBoundingClientRect()

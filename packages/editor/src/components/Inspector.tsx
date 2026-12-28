@@ -8,6 +8,7 @@ import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
+import { ThingRows } from "@/components/ThingRows"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -24,6 +25,7 @@ import { inCode, propName, valueName } from "@/lib/names"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours, type TreeNode } from "@/lib/tree"
+import type { ThingDoing, Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
@@ -135,6 +137,9 @@ type ElementProps = {
   part: Part | null
   /** The picture that it is, or only frames. */
   picture: Element | null
+  /** The list of the code that it shows, or that it is in. */
+  things: Things | null
+  onThing: ThingDoing
   actions: Actions
   doing: Doing
   send: Send
@@ -143,7 +148,7 @@ type ElementProps = {
   onLighten(src: string, file: File): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, actions, doing, send, onSelect, onSwap, onLighten }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, things, onThing, actions, doing, send, onSelect, onSwap, onLighten }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -181,6 +186,13 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               {part.name}
             </button>
           </p>
+        </PanelSection>
+      )}
+
+      {things && (
+        <PanelSection data-section="things">
+          <PanelTitle>{things.kind.all}</PanelTitle>
+          <ThingRows things={things} doing={onThing} className="-mx-2 max-h-56" />
         </PanelSection>
       )}
 
