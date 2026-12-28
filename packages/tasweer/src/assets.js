@@ -17,7 +17,7 @@ export const KEPT = /^[0-9a-f]{40}\.(png|jpg|gif|webp|avif|svg)$/
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml' }
 export const typeOf = (file) => TYPES[path.extname(file).slice(1).toLowerCase()]
 
-const digest = (bytes) => createHash('sha1').update(bytes).digest('hex')
+export const digest = (bytes) => createHash('sha1').update(bytes).digest('hex')
 /** Whether these are the bytes of a kept picture. */
 export const isSame = (bytes, kept) => digest(bytes) === kept.slice(0, 40)
 
@@ -110,9 +110,9 @@ export class Assets {
     return { kept: this.put(bytes, kind), bytes: bytes.length, heavy: isHeavy(bytes) }
   }
 
-  /** The same for a picture that is known to be one. */
+  /** Lays bytes down as they are. Returns the name they are kept under. */
   put(bytes, kind) {
-    const kept = `${digest(bytes)}.${kind}`
+    const kept = `${digest(bytes)}.${kind.toLowerCase().replace('jpeg', 'jpg')}`
     if (!this.has(kept)) {
       fs.mkdirSync(this.dir, { recursive: true })
       // The folder ignores itself, so nothing of it ends up in the developer's commits.

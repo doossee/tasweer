@@ -4,7 +4,7 @@ import { Feather, ImageUp, Move } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { weighPicture, type Model } from "@/lib/api"
-import { faceOf, isDrawing } from "@/lib/drawings"
+import { isDrawing, likenessOf } from "@/lib/drawings"
 import { useCut } from "@/lib/framing"
 import { lighter } from "@/lib/lighter"
 import { fileName, sourceOf, widthOn } from "@/lib/photos"
@@ -19,7 +19,7 @@ const UNKNOWN: Weight = { bytes: null, light: null }
 /** The page takes one of several files for its screen, so the one that is seen says little of the others. */
 const isOneOfMany = (dom: Element) => dom.hasAttribute("srcset") || dom.parentElement?.localName === "picture"
 
-const lookAt = (dom: Element) => (isDrawing(dom) ? faceOf(dom) : sourceOf(dom))
+const lookAt = (dom: Element) => (isDrawing(dom) ? likenessOf(dom) : sourceOf(dom))
 /** The file behind a picture of the page, also after the site has put another one there. A drawing of the code is a picture without one. */
 function useSource(dom: Element) {
   const [src, setSrc] = useState(() => lookAt(dom))

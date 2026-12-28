@@ -75,7 +75,7 @@ export function standingOf(svg: Element): Standing {
 const MANY = 300
 const LOOKS = ["fill", "stroke", "stroke-width", "opacity"]
 /** The drawing as a picture of its own, in the colours that it has on the page. */
-export function faceOf(svg: Element): string {
+export function likenessOf(svg: Element): string {
   const copy = untried(svg)
   const { width, height } = svg.getBoundingClientRect()
   const [parts, copies] = [svg, copy].map((one) => [one, ...one.querySelectorAll("*")])

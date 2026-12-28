@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Assets, isSame } from './assets.js'
+import { Assets, digest, isSame } from './assets.js'
+import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
@@ -19,9 +20,11 @@ import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } 
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales, sayer } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
-import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
-import { classesOf, EditError, sourceOf, unmarked } from './render.js'
+import { freeNames, topNames } from './names.js'
+import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
+import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
+import { fileKey, keyIn, settle } from './settle.js'
 import { isPicture, names } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
@@ -40,7 +43,6 @@ function* walk(dir) {
   }
 }
 
-const fileOf = (id) => id.split('#')[0].replace(/:[^:]+:\d+$/, '')
 const addressOf = (place) => place.into ?? place.before ?? place.after
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** Undo steps kept with a session. */
@@ -73,6 +75,44 @@ const FOUND = 12
 /** The pages of a site map that are made of these files, the closest to them first. */
 const closest = (pages, files) => pages.map(([at, reach]) => [at, Math.min(...files.map((file) => reach.get(file) ?? Infinity))]).filter(([, far]) => far < Infinity).sort((a, b) => a[1] - b[1]).map(([at]) => at)
 
+const patchOf = (file, before, after) => createTwoFilesPatch(file, file, before, after, '', '', { context: 3 })
+/** Edits that have become others, or nothing at all. Those that go over what stands on the same code already come last. */
+const instead = (edits, next, isOver = false) => {
+  const last = isOver ? edits.filter((e) => next.has(e)) : []
+  const now = (e) => (next.has(e) ? (next.get(e) ?? []) : e)
+  return [...edits.filter((e) => !last.includes(e)).flatMap(now), ...last.flatMap(now)]
+}
+/** Of a block on its way to another file there is no half: when the person lets one go, the other goes too. What Claude has done in several files is no such pair. */
+const whole = (edits, refused) => {
+  const pairs = new Set([...refused].map((e) => e.pair).filter((pair) => pair && !pair.includes('/')))
+  return edits.filter((e) => !pairs.has(e.pair))
+}
+/** Pictures are there for the code that shows them, and go when it does. Those with a name of their own stay, and so does one that takes the place of another: it is told of by itself then. */
+const tidied = (edits) => {
+  const pairs = new Set(edits.filter((e) => e.type !== 'asset' || e.name).map((e) => e.pair))
+  return edits.flatMap((e) => {
+    if (e.type !== 'asset' || pairs.has(e.pair)) return e
+    if (!e.over || e !== edits.findLast((o) => o.type === 'asset' && o.file === e.file)) return []
+    const { quiet, ...one } = e
+    return quiet ? { ...one, picture: { file: e.file } } : e
+  })
+}
+const isReadable = (file, code, read = parseModule) => {
+  try {
+    return Boolean(read(file, code))
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return false
+  }
+}
+/** Questions about a file, by names that no other file has for its own. */
+const askIn = (name, pick, run) => {
+  const done = run((key) => pick(keyIn(name, key)))
+  return { ...done, disputes: done.disputes.map((d) => ({ ...d, key: keyIn(name, d.key) })) }
+}
+/** What the person has chosen and no edit of theirs reaches. */
+const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: patchOf(file, rest.from, rest.to) }] : [])
+
 export class Project {
   /**
    * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options, base?: string, publicDir?: string }} options
@@ -98,6 +138,8 @@ export class Project {
     this.past = []
     this.future = []
     this.showOriginal = false
+    /** What the page shows in place of its files while the person chooses between two versions. */
+    this.trial = new Map()
     this.cache = new Map()
     this.resolved = new Map()
     this.palette = {}
@@ -131,10 +173,21 @@ export class Project {
     return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel), 'utf8') : ''
   }
 
-  /** A file as it is, letter for letter. For a picture of the drafts the one that is going to be there. */
+  /** A file on the disk as it is, letter for letter. Null when there is none. */
+  raw(rel) {
+    return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel)) : null
+  }
+
+  /** The same with the drafts: a picture of theirs is the one that is going to be there. */
   bytes(rel) {
     const drafted = this.drawing(rel)
-    return drafted ? this.assets.read(drafted) : fs.readFileSync(path.join(this.root, rel))
+    return drafted ? this.assets.read(drafted) : this.raw(rel)
+  }
+
+  /** Whether somebody else has put another picture under the name of this one. The person may have said that theirs takes its place: `over` is what they have seen there. */
+  isTaken(rel, { kept, over }) {
+    const there = this.raw(rel)
+    return there !== null && !isSame(there, kept) && digest(there) !== over
   }
 
   read(rel) {
@@ -155,10 +208,13 @@ export class Project {
     return this.edits.findLast((e) => e.type === 'asset' && e.file === file) ?? null
   }
 
-  /** The picture that the drafts show under this name, by the name it is kept under: one that waits for them, or a drawing with other code in it. */
+  /** The picture that the drafts show under this name, by the name it is kept under: one that waits for them, or a drawing with other code in it. While the person chooses between two, it is the chosen one. */
   drawing(file) {
+    const tried = !this.showOriginal && this.trial.get(file)?.kept
+    if (tried) return tried
     const asset = this.asset(file)
-    if (asset) return asset.kept
+    // There may be another one of this name on the disk: the page had it before, or somebody else has put it there.
+    if (asset) return this.exists(file) && (this.showOriginal || this.isTaken(file, asset)) ? null : asset.kept
     if (this.showOriginal || !/\.svg$/i.test(file) || !this.edits.some((e) => e.file === file)) return null
     return this.assets.put(Buffer.from(this.text(file)), 'svg')
   }
@@ -207,6 +263,80 @@ export class Project {
     return edits.length ? fold(mod, edits).draft : mod
   }
 
+  /** The drafts, and what the person is trying on over them. */
+  tried(mod) {
+    const live = this.live(mod)
+    const by = this.trial.get(mod.file)
+    if (!by) return live
+    if (mod.tried?.live !== live || mod.tried.by !== by) {
+      mod.tried = { live, by, next: live }
+      try {
+        mod.tried.next = play(live, { type: 'patch', uid: 'trial', ...by })
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+      }
+    }
+    return mod.tried.next
+  }
+
+  /** What the page runs. */
+  shown(mod) {
+    return this.showOriginal ? mod : this.tried(mod)
+  }
+
+  /** The same for a file that is not a component. */
+  shownText(rel) {
+    return (!this.showOriginal && this.trial.get(rel)?.text) || this.text(rel)
+  }
+
+  /**
+   * Shows on the page what a choice would make of it, in the places it is about and nowhere else. The drafts stay as they are.
+   * @param {Map<string, { from: string | null, to: string | null }>} versions what a file would be with what is on the page now, and with what is chosen
+   * @returns {Promise<{ files: string[], unseen: string[] }>} files that look different from now on, and those where the choice cannot be seen yet
+   */
+  async tryOn(versions) {
+    const before = this.trial
+    const plain = this.as(this.state())
+    const trial = new Map()
+    const unseen = []
+    for (const [file, { from, to }] of versions) {
+      if (from === to) continue
+      if (isPicture(file)) {
+        // A picture is one thing: it is the chosen one, or nothing that can be shown.
+        if (!to) unseen.push(file)
+        else if (!plain.bytes(file)?.equals(Buffer.from(to))) trial.set(file, { kept: this.assets.put(Buffer.from(to), path.extname(file).slice(1)) })
+        continue
+      }
+      const mod = this.isModule(file) && this.exists(file) ? this.readOrNull(file) : null
+      const page = mod ? output(mod, this.live(mod)) : this.isModule(file) ? null : this.text(file)
+      const text = [page, from, to].includes(null) ? null : settle(file, { base: from, mine: page, theirs: to }, () => 'theirs').text
+      if (text === page) continue
+      if (text === null || (mod && !(await this.stands(file, page, text)))) unseen.push(file)
+      else trial.set(file, mod ? { patch: patchOf(file, unmarked(this.live(mod).code), text) } : { text })
+    }
+    this.trial = trial
+    const look = (all, file) => JSON.stringify(all.get(file))
+    return { files: [...new Set([...before.keys(), ...trial.keys()])].filter((file) => look(before, file) !== look(trial, file)), unseen }
+  }
+
+  /** Whether code from another version would run here: all that it asks for has to be in the folder already. */
+  async stands(file, before, after) {
+    if (!isReadable(file, after)) return false
+    const mods = new Map()
+    const [was, is] = [before, after].map((code) => {
+      const ast = parseSource(code, file)
+      const own = topNames(ast)
+      return { loose: freeNames(ast.program).filter((name) => !own.has(name)), imports: importsOf(ast) }
+    })
+    if (is.loose.some((name) => !was.loose.includes(name))) return false
+    for (const { source, imported } of is.imports) {
+      if (was.imports.some((i) => i.source === source && i.imported === imported)) continue
+      const id = await this.resolve(source, path.join(this.root, file)).catch(() => null)
+      if (!id || (!id.includes('/node_modules/') && imported !== '*' && !(await this.exported(this.rel(id.split('?')[0]), imported, mods, true)))) return false
+    }
+    return true
+  }
+
   /** Edits that the code has no place for any more. What was made together with them waits too: half of a move would lose the block. */
   stale(mods = { get: (file) => this.readOrNull(file) }) {
     const stale = new Set()
@@ -217,9 +347,8 @@ export class Project {
       for (const file of new Set(this.edits.map((e) => e.file))) {
         const edits = this.edits.filter((e) => e.file === file && !halves.has(e))
         const picture = this.asset(file)
-        // Somebody else has put another picture under this name.
         if (picture) {
-          if (this.exists(file) && !isSame(fs.readFileSync(path.join(this.root, file)), picture.kept)) for (const e of edits) stale.add(e)
+          if (this.isTaken(file, picture)) for (const e of edits) stale.add(e)
           continue
         }
         const mod = this.isModule(file) && mods.get(file)
@@ -230,6 +359,23 @@ export class Project {
       for (const e of this.pairedWith([...stale])) if (!stale.has(e)) for (const set of [stale, halves]) set.add(e)
     } while (stale.size > found)
     return stale
+  }
+
+  /** Edits of a file that the person can decide about: the code has something else in their places by now. */
+  waitingIn(file) {
+    const picture = this.asset(file)
+    if (picture) return { mod: null, waiting: this.isTaken(file, picture) ? this.edits.filter((e) => e.file === file) : [] }
+    const isThere = this.exists(file)
+    const mod = isThere && this.isModule(file) ? this.readOrNull(file) : null
+    const isKnown = this.isModule(file) && (!isThere || mod)
+    // Those over a file that was only in the drafts stand on nothing: `sources` has an empty one for it.
+    return { mod, waiting: isKnown ? this.edits.filter((e) => e.file === file && e.rev !== mod?.rev && (e.created ? isThere : this.sources[e.rev] !== undefined)) : [] }
+  }
+
+  /** Edits that the code has in it already, on a branch that they were sent to for one. */
+  present(mods) {
+    const older = this.edits.filter((e) => mods.has(e.file) && e.rev !== mods.get(e.file).rev && this.sources[e.rev])
+    return new Set(older.filter((e) => this.carried(mods.get(e.file), e.rev).moot.has(e)))
   }
 
   /** Edits that were made together with these. */
@@ -305,11 +451,22 @@ export class Project {
   }
 
   readOrNull(rel) {
+    return this.parseOrNull(rel, this.disk(rel))
+  }
+
+  parseOrNull(rel, code) {
     try {
-      return this.read(rel)
+      return this.parse(rel, code)
     } catch {
       return null
     }
+  }
+
+  /** What a file has on the disk, by the name that it is going to have. Null when there is none. */
+  diskFor(file, moved) {
+    const now = moved?.was.get(file) ?? file
+    if (!this.exists(now)) return null
+    return moved ? codeAt(this.disk(now), now, file, moved) : this.disk(now)
   }
 
   /** Where the thing behind an import is made. Null when it is not in the project. */
@@ -354,6 +511,8 @@ export class Project {
     this.past = session?.past ?? []
     this.future = session?.future ?? []
     this.showOriginal = false
+    files.push(...this.trial.keys())
+    this.trial = new Map()
     return [...new Set([...files, ...this.edits.map((e) => e.file)])]
   }
 
@@ -362,9 +521,43 @@ export class Project {
     return { edits: this.edits, sources: this.sources, past: this.past, future: this.future }
   }
 
+  /** Files that the edits change and that are not there: somebody has taken them away, or has called them otherwise. */
+  lost() {
+    const born = this.created()
+    return [...new Set(this.edits.filter((e) => e.type !== 'asset').map((e) => e.file))].filter((file) => !born.includes(file) && !isCalledSo(this.root, file))
+  }
+
+  /**
+   * What the edits need to know to go along with files that are called otherwise. Null when none of it is about them.
+   * @param {Map<string, string>} names files by their old names
+   * @returns {Promise<import('./renames.js').Moved | null>}
+   */
+  async moved(names) {
+    // An edit of a component needs one, and a file that the edits make themselves is another one.
+    const known = new Map([...names].filter(([old, file]) => this.isModule(old) === this.isModule(file) && !this.edits.some((e) => e.file === file && e.created)))
+    if (!known.size) return null
+    const all = [this, ...this.past, ...this.future].flatMap(({ edits }) => edits)
+    const takes = (e) => [e, ...(e.needs ?? [])].flatMap(({ importPath, resolved = [] }) => [importPath, ...resolved]).filter(Boolean)
+    return moves(known, await this.aliases(known, all.map((e) => [e.file, [...takes(e), ...takenBy(e.patch ?? ''), ...takenBy(this.sources[e.rev] ?? '')]])))
+  }
+
+  /**
+   * Addresses that begin with a name for a folder, `@/ui/card`, and lead to files that are called otherwise, by what they are going to be.
+   * @param {Map<string, string>} names files by their old names
+   * @param {[string, string[]][]} takes files of the code and what they take from others
+   */
+  async aliases(names, takes) {
+    const found = new Map()
+    for (const [file, sources] of takes) for (const source of sources) {
+      const next = !source.startsWith('.') && !found.has(source) && otherwise(source, names)
+      if (next && ((await this.resolveFile(source, file)) === next.old || (await this.resolveFile(next.source, file)) === next.file)) found.set(source, next.source)
+    }
+    return found
+  }
+
   /** The same project with the drafts of a session that is not open. */
   as({ edits, sources, past, future }) {
-    return Object.assign(Object.create(Project.prototype), this, { edits, sources: { ...sources }, past, future, showOriginal: false })
+    return Object.assign(Object.create(Project.prototype), this, { edits, sources: { ...sources }, past, future, showOriginal: false, trial: new Map() })
   }
 
   /** Follow files that changed on disk: move drafts along with the code they belong to. */
@@ -372,20 +565,165 @@ export class Project {
     for (const mod of mods.values()) {
       const revs = new Set(this.edits.filter((e) => e.file === mod.file && e.rev !== mod.rev && this.sources[e.rev]).map((e) => e.rev))
       for (const rev of revs) {
-        const old = this.edits.filter((e) => e.file === mod.file && e.rev === rev)
-        const next = rebase(old, parseModule(mod.file, this.sources[rev]), mod)
-        if (next.some(Boolean)) this.sources[mod.rev] = mod.code
-        this.edits = this.edits.map((e) => next[old.indexOf(e)] ?? e)
+        const { next, moot } = this.carried(mod, rev)
+        // What the code has already stays the way it was made: in another branch it may be needed again.
+        const moved = new Map([...next].filter(([e, to]) => to && !moot.has(e)))
+        if (!moved.size) continue
+        this.edits = instead(this.edits, moved, this.editsFor(mod).length > 0)
+        this.sources[mod.rev] = mod.code
       }
     }
     const used = new Set([this.edits, ...this.past.map((p) => p.edits), ...this.future.map((p) => p.edits)].flat().map((e) => e.rev))
     this.sources = Object.fromEntries(Object.entries(this.sources).filter(([rev]) => used.has(rev)))
   }
 
+  /**
+   * What becomes of the edits when files get other contents, null for one that goes away. Nothing changes yet.
+   * @param {Map<string, string | Buffer | null>} files pictures as they are, and the others as texts
+   * @param {{ pick(key: string): string | undefined, isBack?(edit: object): boolean, nameOf?(file: string): string, moved?: import('./renames.js').Moved | null, isLook?: boolean, read?: typeof parseModule }} how what the person has said about a dispute,
+   *   which edits come with the new contents and will be dropped, what the file is called in the repository, and which files have other names there: `files` go by these.
+   *   `isLook` asks only for the disputes and the texts, and `read` may keep the versions of a file between two looks
+   * @returns {{ disputes: object[], edits: object[], sources: Record<string, string>, texts: Map<string, string | Buffer | null>, refused: Set<object> }}
+   *   `texts` are the files with the edits, and `refused` the edits that the person has let go
+   */
+  forecast(files, { pick, isBack = () => false, nameOf = (file) => file, moved = null, isLook = false, read = parseModule }) {
+    const disputes = []
+    const texts = new Map()
+    const refused = new Set()
+    const state = moved ? editsAt(this.state(), moved, hash) : this
+    const sources = moved ? { ...state.sources } : {}
+    const first = new Map(state.edits.map((e, i) => [e, this.edits[i]]))
+    let { edits } = state
+    for (const [file, there] of files) {
+      const isModule = this.isModule(file)
+      const isAsset = edits.some((e) => e.type === 'asset' && e.file === file)
+      // The edits change a drawing by its code.
+      const after = Buffer.isBuffer(there) && !isAsset ? there.toString() : there
+      const before = this.diskFor(file, moved)
+      const mod = isModule && before !== null ? this.parseOrNull(file, before) : null
+      const all = edits.filter((e) => e.file === file && (!isModule || e.rev === (mod?.rev ?? hash(''))))
+      const [own, under] = [all.filter((e) => !isBack(e)), all.filter(isBack)]
+      if (!own.length || after === before) continue
+      // Somebody has left it half-written. The edits wait until it can be read again.
+      if (isModule && after !== null && !isReadable(file, after, read)) {
+        texts.set(file, after)
+        continue
+      }
+      const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : this.taken(file, { own, under, before, after }, pick, nameOf(file), { isLook, read })
+      disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
+      texts.set(file, done.text)
+      if (isLook) continue
+      for (const e of done.refused) refused.add(first.get(e))
+      const rev = isModule && after !== null ? hash(after) : ''
+      if (rev) sources[rev] = after
+      // What the code has already is not an edit any more.
+      edits = [...instead(edits, new Map([...done.next].map(([e, to]) => [e, done.moot.has(e) ? null : to]))), ...jointOf(file, rev, done)]
+    }
+    return { disputes, edits: isLook ? null : tidied(whole(edits, refused)), sources, texts, refused }
+  }
+
+  /**
+   * Edits wait when the code has other things in their places. What there is to decide then, and what becomes of them. Nothing changes yet.
+   * @param {{ pick?(key: string): string | undefined, nameOf?(file: string): string, isLook?: boolean, read?: typeof parseModule }} [how] as for `forecast`, and so is the answer
+   */
+  decide({ pick = () => undefined, nameOf = (file) => file, isLook = false, read = parseModule } = {}) {
+    const next = this.as(this.state())
+    const disputes = []
+    const texts = new Map()
+    const refused = new Set()
+    for (const file of new Set(this.edits.map((e) => e.file))) {
+      const { mod, waiting } = next.waitingIn(file)
+      const revs = [...new Set(waiting.map((e) => e.rev))]
+      for (const rev of revs) {
+        // Those that stand on another version go over these.
+        const how = { isLook: isLook && rev === revs.at(-1), read }
+        const own = waiting.filter((e) => e.rev === rev)
+        const [{ created }] = own
+        const onto = mod ? next.editsFor(mod) : []
+        const done = this.asset(file) ? this.hung(own, this.raw(file), pick, nameOf(file)) : mod && !created ? askIn(nameOf(file), pick, (ask) => next.carried(mod, rev, ask, how)) : this.taken(file, { own, under: [], before: created ? null : next.sources[rev], after: mod?.code ?? null }, pick, nameOf(file), how)
+        disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
+        texts.set(file, done.text)
+        if (how.isLook) continue
+        for (const e of done.refused) refused.add(e)
+        // What the code has got in some other way stays the way it was made: in another branch it may be needed again.
+        const moved = new Map([...done.next].filter(([e]) => done.refused.has(e) || !done.moot.has(e)).map(([e, to]) => [e, done.refused.has(e) ? null : to]))
+        next.edits = [...instead(next.edits, moved, onto.length > 0), ...jointOf(file, mod?.rev ?? hash(''), done)]
+        if (mod) next.sources[mod.rev] = mod.code
+      }
+    }
+    return { disputes, edits: isLook ? null : whole(next.edits, refused), sources: next.sources, texts, refused }
+  }
+
+  /** The same for a picture that somebody else has brought another one for. */
+  hung(own, there, pick, name) {
+    const { kept } = own.at(-1)
+    const mine = this.assets.has(kept) ? this.assets.read(kept) : null
+    const texts = { base: null, mine: null, theirs: null }
+    const nothing = { next: new Map(), moot: new Set(), refused: new Set(), disputes: [], texts }
+    if (there === null || isSame(there, kept)) return { ...nothing, text: mine }
+    const key = fileKey(name, undefined, there)
+    const side = pick(key) ?? null
+    return {
+      ...nothing,
+      next: new Map(side ? own.map((e) => [e, side === 'mine' ? { ...e, over: digest(there) } : null]) : []),
+      refused: new Set(side === 'theirs' ? own : []),
+      disputes: [{ key, kind: 'file', side, base: null, mine: null, theirs: null, bytes: { mine, theirs: there } }],
+      text: side === 'mine' ? mine : there,
+    }
+  }
+
+  /** The same for one file. */
+  taken(file, { own, under, before, after }, pick, name, { isLook = false, read = parseModule } = {}) {
+    const isModule = this.isModule(file)
+    const isDrawing = isPicture(file)
+    // The file is there on one side only, or both have made it, or it is a drawing: half of one and half of another make none.
+    if ((before === null && !under.length) || after === null || isDrawing) {
+      const was = isModule && read(file, before ?? '')
+      const textWith = (edits) => (isModule ? output(was, fold(was, edits).draft) : foldText(file, before ?? '', edits).code)
+      const texts = { base: before, mine: textWith([...under, ...own]), theirs: after }
+      const nothing = { next: new Map(), moot: new Set(), refused: new Set(), texts, disputes: [] }
+      if (texts.mine === after) return { ...nothing, next: new Map(own.map((e) => [e, null])), text: after }
+      const both = isDrawing && before !== null && after !== null ? foldText(file, after, own) : null
+      if (both?.failed.size === 0) return { ...nothing, text: both.code }
+      const key = fileKey(name, after === null ? 'theirs' : undefined, after ?? before)
+      const side = pick(key) ?? null
+      const bytes = isDrawing && { bytes: { mine: Buffer.from(texts.mine), theirs: after === null ? null : Buffer.from(after) } }
+      const done = { ...nothing, text: side === 'mine' ? texts.mine : after, disputes: [{ key, kind: 'file', side, ...(after === null && { by: 'theirs' }), base: null, mine: null, theirs: null, ...bytes }] }
+      if (isLook || !side) return done
+      if (side !== 'mine') return { ...done, next: new Map(own.map((e) => [e, null])), refused: new Set(own) }
+      // Each of them stays what it was for the person, and goes over the version of the others.
+      let code = after ?? ''
+      own.forEach((e, i) => {
+        const to = textWith([...under, ...own.slice(0, i + 1)])
+        const { created, ...edit } = rewritten(e, file, code, to)
+        done.next.set(e, to === code ? null : { ...edit, rev: isModule ? hash(after ?? '') : '', ...(after === null && !i && { created: true }) })
+        code = to
+      })
+      return done
+    }
+    return askIn(name, pick, (ask) => carry(own, { file, before: before ?? '', after, under }, { isModule, rev: isModule ? hash(after) : '', parse: (code) => read(file, code), pick: ask, isLook }))
+  }
+
+  /** What becomes of the edits that stand on an older version of a file. Those that the new code disputes wait there. */
+  carried(mod, rev, pick = null, { isLook = false, read = parseModule } = {}) {
+    const old = this.edits.filter((e) => e.file === mod.file && e.rev === rev)
+    const onto = this.editsFor(mod)
+    const key = JSON.stringify([rev, old, onto])
+    if (pick || mod.carried?.key !== key) {
+      const parse = (code) => (code === mod.code ? mod : read(mod.file, code))
+      const done = carry(old, { file: mod.file, before: this.sources[rev], after: mod.code, onto }, { isModule: true, rev: mod.rev, parse, pick: pick ?? (() => undefined), isLook })
+      if (pick) return done
+      mod.carried = { key, old, done }
+    }
+    // The same edits may be other objects by now.
+    const { old: known, done } = mod.carried
+    return { ...done, next: new Map(old.flatMap((e, i) => (done.next.has(known[i]) ? [[e, done.next.get(known[i])]] : []))), moot: new Set(old.filter((e, i) => done.moot.has(known[i]))) }
+  }
+
   async model() {
     const { mods, broken } = this.scan()
     this.follow(mods)
-    const lives = new Map([...mods].map(([file, mod]) => [file, this.live(mod)]))
+    const lives = new Map([...mods].map(([file, mod]) => [file, this.tried(mod)]))
     const elements = {}
     const components = {}
 
@@ -435,6 +773,9 @@ export class Project {
     const theme = this.theme()
     const colors = this.colors()
     const stale = this.stale(mods)
+    const present = this.present(mods)
+    const waiting = [...new Set([...stale].map((e) => e.file))].flatMap((file) => this.waitingIn(file).waiting)
+    const waits = new Set([...waiting, ...this.pairedWith(waiting)].filter((e) => stale.has(e) && !present.has(e)))
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
@@ -463,7 +804,7 @@ export class Project {
       edits: this.edits.map((e) => {
         const rest = behind.find((p) => p.own.some((o) => o.uid === e.uid))
         const left = rest && [...new Set(rest.left.map(({ locale }) => (rest.own.some((o) => o.locale === locale) ? 'другие числа' : locale)))]
-        return { ...e, stale: stale.has(e), ...(left && { left }) }
+        return { ...e, stale: stale.has(e), ...(present.has(e) && { present: true }), ...(waits.has(e) && { waits: true }), ...(left && { left }) }
       }),
     }
   }
@@ -509,7 +850,7 @@ export class Project {
     const out = new Set()
     const { mods } = this.scan()
     for (const mod of mods.values()) {
-      const live = this.live(mod)
+      const live = this.tried(mod)
       const cvas = [...live.cvas.values()].flatMap((cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)])
       const needed = new Set(cvas.flatMap((slot) => tokens(slot?.classes ?? '')))
       if (live !== mod) {
@@ -612,8 +953,7 @@ export class Project {
 
   /** Pictures that no edit needs any more go. */
   tidy() {
-    const pairs = new Set(this.edits.filter((e) => e.type !== 'asset' || e.name).map((e) => e.pair))
-    this.edits = this.edits.filter((e) => e.type !== 'asset' || pairs.has(e.pair))
+    this.edits = tidied(this.edits)
   }
 
   /** Whether another picture can take the place of one on the page, and where the code names it. */
@@ -667,14 +1007,14 @@ export class Project {
    */
   async packed(live, id, place, mods, bare = false) {
     const element = live.elements.get(id)
-    if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    if (!element) throw missing(id)
     const node = (!bare && element.whole) || element.node
     const target = fileOf(addressOf(place))
     const home = mods.get(target)
     if (!home) throw new EditError('Файл не найден в проекте.')
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
-    if (!goal) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    if (!goal) throw missing(addressOf(place))
     const { uses, hooks } = reach(live, node, there, place)
     await this.checkHooks(hooks, live.file, mods)
     const needs = []
@@ -703,7 +1043,7 @@ export class Project {
     const blocks = ids.map((id) => {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
-      if (!live?.elements.has(id)) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+      if (!live?.elements.has(id)) throw missing(id)
       return { id, live }
     })
     this.clip = { id: clip, blocks }
@@ -740,8 +1080,16 @@ export class Project {
     return component ? { name } : null
   }
 
-  phrases() {
-    return readLocales(this.root, (rel) => this.text(rel))
+  phrases(read = (rel) => this.text(rel)) {
+    return readLocales(this.root, read)
+  }
+
+  /** Tells what a string of the code says to a person: words, or a phrase by its key. Null for what is there only for the code. */
+  speaker() {
+    const all = this.phrases()
+    // The editor speaks Russian, and so does the person.
+    const says = sayer(all, all.locales.find((locale) => /^ru\b/i.test(locale)) ?? all.locales[0] ?? null, [])
+    return (text) => says(text)?.words ?? (isSaid(text) ? plainText(text) : null)
   }
 
   /**
@@ -1461,7 +1809,7 @@ export class Project {
     const step = this[from].at(-1)
     if (!step) return { drafts: [], files: [] }
     /** Of a picture the history knows only where it is kept. */
-    const isNow = (file, was) => (was?.kept ? this.exists(file) && isSame(fs.readFileSync(path.join(this.root, file)), was.kept) : (this.exists(file) ? this.disk(file) : null) === was)
+    const isNow = (file, was) => (was?.kept ? this.exists(file) && isSame(this.raw(file), was.kept) : (this.exists(file) ? this.disk(file) : null) === was)
     for (const [file, { before, after }] of Object.entries(step.files ?? {})) {
       if (!isNow(file, back ? after : before)) {
         throw new EditError('После «Применить» этот код изменили ещё раз, поэтому вернуть его нельзя.')
@@ -1577,8 +1925,9 @@ export class Project {
       if (!edits.length) continue
       const picture = this.asset(file)
       if (picture) {
+        const before = this.raw(file)
         // The block that showed it may have been removed since then.
-        if (!this.exists(file) && this.isNamed(file)) out.push({ file, before: null, after: this.assets.read(picture.kept), kept: picture.kept })
+        if (before ? !isSame(before, picture.kept) : this.isNamed(file)) out.push({ file, before, after: this.assets.read(picture.kept), kept: picture.kept })
         continue
       }
       const before = this.exists(file) ? this.disk(file) : null
@@ -1620,7 +1969,9 @@ export class Project {
     const written = await this.output()
     if (!written.length) return []
     this.putAll(written)
-    this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after, kept }) => [file, { before, after: kept ? { kept } : after }])) })
+    /** A picture that has given way to another one has to be kept too, or it could not come back. */
+    const was = (file, before) => (Buffer.isBuffer(before) ? { kept: this.assets.put(before, path.extname(file).slice(1)) } : before)
+    this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after, kept }) => [file, { before: was(file, before), after: kept ? { kept } : after }])) })
     this.edits = this.edits.filter((e) => stale.has(e))
     return written.map((o) => o.file)
   }
@@ -1638,11 +1989,6 @@ const lineOnDisk = (el) => Number(el.id.match(/:(\d+):\d+$/)?.[1] ?? el.line)
 
 const importsOf = (ast) =>
   ast.program.body.filter((n) => n.type === 'ImportDeclaration').flatMap((n) => n.specifiers.map((s) => ({ local: s.local.name, imported: s.imported?.name ?? (s.type === 'ImportDefaultSpecifier' ? 'default' : '*'), source: n.source.value })))
-
-function relativeImport(from, to) {
-  const rel = posix(path.relative(path.dirname(from), to)).replace(/\.[jt]sx$/, '')
-  return rel.startsWith('.') ? rel : `./${rel}`
-}
 
 /** Thousands of elements share a few hundred sets of classes, and they are looked through after each edit. */
 const seen = new Map()

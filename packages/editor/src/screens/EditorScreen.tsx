@@ -46,7 +46,7 @@ import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
-import { hasWordsInRow, iconIn, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
+import { faceOf, hasWordsInRow, iconIn, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -249,8 +249,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [read, setRead] = useState(() => model.tasks.map(newsOf))
   // What lies in another set of edits is not news.
   useEffect(() => setRead((r) => [...new Set([...r, ...model.tasks.map(newsOf)])]), [model.session])
-  /** What the page has stumbled over since it has edits. */
+  /** What the page has stumbled over. While nothing has been done since an update, it is the update that has broken it, maybe only because it needs packages that are not here yet. */
   const [broken, setBroken] = useState<string | null>(null)
+  const lacks = model.git.back && model.git.dependencies && inDesktop
+  /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
+  const flawed = model.broken.find(({ file }) => broken?.includes(file))
   /** The answer over the chat's line hides so much of the site from below. */
   const [lift, setLift] = useState(0)
   const [checking, setChecking] = useState(false)
@@ -410,6 +413,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const [, most = Infinity] = limitOf(devices.find((d) => d.id === barOn)!.width, model.theme) || []
     return devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => ids.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
   }
+  const isHere = (id: string) => !frame || frame.tree.byId.has(id)
   const actions: Actions = {
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
@@ -1063,8 +1067,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const nextState = () => pickState(ORDER[(ORDER.indexOf(pageState) + 1) % ORDER.length])
 
   const barOn = devices.find((d) => d.id === active)?.id ?? devices[0].id
+  /** The person looks through things that both sides have changed. A bar and handles at each of them would only be in the way. */
+  const choosingNow = Boolean(model.choice) && seen("changes")
+  // What was selected to be looked at is let go of with the choice.
+  const isChoosing = Boolean(model.choice)
+  useEffect(() => (isChoosing ? leave : undefined), [isChoosing])
   /** What is pulled by the mouse is written there. A part of the block that is selected by itself is not the block. */
-  const slot = target && picks.length === 1 && !thing?.inner ? slotOf(model, target) : null
+  const slot = target && picks.length === 1 && !thing?.inner && !choosingNow ? slotOf(model, target) : null
 
   /** A component on its stage is changed in the properties. Leaving it brings back what stood there. */
   const wasOpen = useRef(dock)
@@ -1296,6 +1305,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             busy={busy || checking}
             page={where().page}
             onShow={showEdit}
+            // One that has just been chosen gets to the page a little later.
+            onBlock={(id, here) => void (!here ? actions.show(id) : (isHere(id) || id.includes(":+trial:")) && reveal(id))}
+            isHere={isHere}
+            resolveColor={actions.resolveColor}
+            drawIcon={async (icon) => (frame ? faceOf(model, frame.doc, icon) : null)}
             onDrop={(uid, changes) => send("unstage", { uid, changes })}
             onClear={() => send("clear")}
             onApply={() => tryApply()}
@@ -1419,7 +1433,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   </Button>
                 </Tooltip>
               )}
-              <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} />
+              <SessionMenu model={model} send={send} say={say} onSwitch={leave} onBare={() => setPanels(false)} onChanges={() => showTab("changes")} />
               {!low && modeTools}
             </div>
             <div className="flex min-w-52 flex-1 justify-center">
@@ -1475,21 +1489,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   <PanelRight />
                 </Button>
               </Tooltip>
-              {(model.edits.length > 0 || model.written.length > 0 || delivery) && (
+              {(model.edits.length > 0 || model.written.length > 0 || delivery || model.choice) && (
                 <Tooltip label="Изменения" command="changes">
-                  <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
-                    {underway && <LoaderCircle className="animate-spin text-component" />}
-                    {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : "Записано"}
+                  <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", model.choice ? "text-component" : delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
+                    {underway && !model.choice && <LoaderCircle className="animate-spin text-component" />}
+                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : "Записано"}
                   </Button>
                 </Tooltip>
               )}
-              {session?.status === "applied" && model.written.length > 0 && model.git.server && !delivery && (
+              {session?.status === "applied" && model.written.length > 0 && model.git.server && !delivery && !model.choice && (
                 <Button size="sm" className="ml-1" disabled={busy || checking} onClick={() => tryApply("send")}>
                   Отправить на проверку
                 </Button>
               )}
               {model.edits.length > 0 && (
-                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking} sent={session?.status === "sent"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
+                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking || Boolean(model.choice)} sent={session?.status === "sent"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
               )}
             </div>
           </div>
@@ -1529,7 +1543,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     caption={devices.length > 1}
                     scale={scale}
                     bar={
-                      current && !staged && !model.showOriginal && device.id === barOn &&
+                      current && !staged && !model.showOriginal && device.id === barOn && !choosingNow &&
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
@@ -1547,7 +1561,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     ))}
                     onSelect={(id, options) => {
                       setActive(device.id)
-                      if (id) setDock(attend)
+                      if (id && !model.choice) setDock(attend)
                       select(id, options)
                     }}
                     onStage={(edit) => {
@@ -1615,16 +1629,22 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               </CanvasNote>
             )}
-            {broken && model.edits.length > 0 && !model.showOriginal && !staged && !checking && (
-              <CanvasNote data-broken="" className="top-4 bottom-auto">
+            {broken && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
+              // The word about the update is still up there, so the note leaves it its place.
+              <CanvasNote data-broken="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
-                <span className="max-w-96 min-w-0 truncate" title={broken}>
-                  После правки страница сломалась: {broken}
+                <span className="max-w-120 min-w-0 truncate" title={broken}>
+                  После {model.git.back ? "обновления" : "правки"} страница сломалась: {flawed ? `ошибка в ${flawed.file.split("/").at(-1)}` : broken}
                 </span>
-                <Button size="sm" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
+                {lacks && (
+                  <Button size="sm" onClick={() => tell("install")}>
+                    Установить зависимости
+                  </Button>
+                )}
+                <Button size="sm" variant={lacks ? "secondary" : "default"} disabled={busy || !(model.git.back || model.canUndo)} onClick={() => send(model.git.back ? "git-back" : "undo")}>
                   Вернуть как было
                 </Button>
-                {maker && !isWorking(maker) && (
+                {maker && !isWorking(maker) && !model.git.back && (
                   <Button size="sm" variant="secondary" disabled={busy} onClick={repair}>
                     Исправить с Claude
                   </Button>
