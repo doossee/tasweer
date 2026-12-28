@@ -39,7 +39,7 @@ import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, ty
 import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
-import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
+import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { around, chainOf, homeIn, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
@@ -1268,6 +1268,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     ))}
                     onSelect={(id, options) => {
                       setActive(device.id)
+                      if (id) setDock(attend)
                       select(id, options)
                     }}
                     onStage={(edit) => (edit.type === "move" ? moveBlock(edit.id, edit.place) : actions.stage(edit))}

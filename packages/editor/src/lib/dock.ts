@@ -27,6 +27,9 @@ export function show(dock: Dock, tab: Tab): Dock {
   return { ...dock, open: true, active: tab, back: isMain(tab) || !dock.open ? null : isMain(dock.active) ? dock.active : dock.back }
 }
 
+/** Something was pressed on the site: a panel that is open for a while gives its place to the properties. */
+export const attend = (dock: Dock): Dock => (dock.open && !isMain(dock.active) ? { ...show(dock, "props"), wide: false } : dock)
+
 /** A closed panel opens next time on what is always in it. */
 export const hide = (dock: Dock): Dock => ({ ...dock, open: false, wide: false, active: isMain(dock.active) ? dock.active : "props", back: null })
 
