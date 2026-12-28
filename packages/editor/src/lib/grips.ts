@@ -4,7 +4,7 @@ import { painted } from "@/lib/corners"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, given, PROPERTIES, stepFor, stepsOf, type Step } from "@/lib/properties"
 import { ALL, sideChanges, type Box, type Side } from "@/lib/sides"
-import type { Rect } from "@/lib/tree"
+import { lookOf, type Rect } from "@/lib/tree"
 
 export type Point = { x: number; y: number }
 type Way = "x" | "y"
@@ -68,7 +68,6 @@ const MANY = 60
 const number = (value: string) => Number.parseFloat(value) || 0
 const px = (n: number) => `${n}px`
 const name = (n: number) => String(Math.round(n))
-const lookOf = (dom: Element) => dom.ownerDocument.defaultView!.getComputedStyle(dom)
 const rectOf = (dom: Element): Rect => {
   const { left, top, right, bottom } = dom.getBoundingClientRect()
   return { left, top, right, bottom }

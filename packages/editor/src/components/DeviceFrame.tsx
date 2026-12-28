@@ -21,7 +21,7 @@ import { propName } from "@/lib/names"
 import { holderOf, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
-import { chainOf, findDrops, homeOf, isOpen, line, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -146,7 +146,7 @@ type Source = { title: string; note: string; file: string; write(): void }
 const QUIET = "tasweer-quiet"
 
 /** The background of a page, which is white when it has none. */
-const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => d.defaultView!.getComputedStyle(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
+const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
 
 const outlineVariants = cva("pointer-events-none absolute", {
   variants: {
@@ -792,7 +792,7 @@ export function DeviceFrame(props: Props) {
     return { left, top, width: right - left, height: bottom - top }
   }
   /** A square frame would hide how round the block is. */
-  const round = ({ doms }: TreeNode) => (doms.length === 1 ? doc()!.defaultView!.getComputedStyle(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
+  const round = ({ doms }: TreeNode) => (doms.length === 1 ? lookOf(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   /** All copies of an element, of which one may be meant. */
   const outline = (id: string, kind: OutlineKind, label?: string, one?: TreeNode) =>

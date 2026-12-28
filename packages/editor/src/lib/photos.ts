@@ -11,7 +11,8 @@ import { weightOf } from "@/lib/words"
 /** A picture on the page. */
 export type Spot = Shown & { dom: Element }
 
-const lookOf = (dom: Element) => dom.ownerDocument.defaultView!.getComputedStyle(dom)
+/** A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
+const lookOf = (dom: Element) => (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom)
 /** The picture behind what a box holds. */
 const behind = (dom: Element) => lookOf(dom).backgroundImage.match(/url\("((?:[^"\\]|\\.)*)"\)/)?.[1].replace(/\\(.)/g, "$1") ?? null
 const isImage = (dom: Element) => dom.localName === "img"

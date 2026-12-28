@@ -79,9 +79,9 @@ const named = (text: string | null) => {
   return /\p{L}/u.test(name) && name.length <= 40 ? name : null
 }
 /** What each element inside says. One phrase of the code may be several texts in a row. */
-const textsOf = (node: Node): string[] =>
+const phrasesOf = (node: Node): string[] =>
   [...node.childNodes].reduce<string[]>((texts, child) => {
-    if (child.nodeType !== 3) return [...texts, ...textsOf(child)]
+    if (child.nodeType !== 3) return [...texts, ...phrasesOf(child)]
     return child.previousSibling?.nodeType === 3 ? [...texts.slice(0, -1), texts.at(-1) + child.nodeValue!] : [...texts, child.nodeValue!]
   }, [])
 const solid = (text: string) => text.replace(/\s/g, "").length
@@ -89,7 +89,7 @@ const solid = (text: string) => text.replace(/\s/g, "").length
 function headOf(heading: HTMLElement) {
   const most = solid(heading.innerText.trim().split("\n")[0])
   let head = ""
-  for (const text of textsOf(heading)) if (solid(head) < most) head += ` ${text}`
+  for (const text of phrasesOf(heading)) if (solid(head) < most) head += ` ${text}`
   return head
 }
 const onSite = ({ pathname }: { pathname: string }) => `/${pathname.slice(SITE.length)}`

@@ -66,6 +66,9 @@ export const chainOf = (node: TreeNode | null) => {
   return chain
 }
 
+/** How an element looks. A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
+export const lookOf = (dom: Element) => (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom)
+
 /** A veil over the whole window, or a box as large as it that only holds another one. */
 const isVeil = (dom: Element, r: DOMRect) => {
   const view = dom.ownerDocument.defaultView!
@@ -440,9 +443,8 @@ export function homeIn(model: Model, tree: Tree, box: TreeNode, entered: string 
 /** Which way the row goes that a single block stands in: only its box can tell. */
 function goesSideways(dom: Element | undefined) {
   if (!dom?.parentElement) return false
-  const look = (el: Element) => el.ownerDocument.defaultView!.getComputedStyle(el)
-  const box = look(dom.parentElement)
-  return box.display.includes('flex') ? box.flexDirection.startsWith('row') : look(dom).display.startsWith('inline')
+  const box = lookOf(dom.parentElement)
+  return box.display.includes('flex') ? box.flexDirection.startsWith('row') : lookOf(dom).display.startsWith('inline')
 }
 
 /** Where a carried block would land, the likeliest place first: the box under the pointer and the closest gap in it. A new block has no `node` yet. */

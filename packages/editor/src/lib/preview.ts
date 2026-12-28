@@ -1,4 +1,6 @@
-/** Shows a look on the page before it is chosen: straight on the elements, and nothing goes into the code. */
+// Shows a look on the page before it is chosen: straight on the elements, and nothing goes into the code.
+import { lookOf } from "@/lib/tree"
+
 export type Look = Record<string, string>
 
 type Shown = { elements: HTMLElement[]; names: [string, string][]; was: string[][] }
@@ -28,7 +30,7 @@ const isSame = (one: string, other: string) => one === other || Math.abs(Number.
 function isThere(at: Shown) {
   const dom = at.elements.find((one) => one.isConnected)
   if (!dom) return true
-  const style = dom.ownerDocument.defaultView!.getComputedStyle(dom)
+  const style = lookOf(dom)
   const names = at.names.map(([name]) => name).filter((name) => name !== "transition")
   const read = () => names.map((name) => style[name as "color"])
   const wanted = read()

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-globalThis.location = { origin: 'http://localhost:5173', href: 'http://localhost:5173/__tasweer/', search: '' }
+globalThis.location = { origin: 'http://localhost:5173' }
+const { SITE } = await import('../src/lib/api.ts')
 const { learnPages, pageName, pagesOf, placeName } = await import('../src/lib/search.ts')
 
 /** An element with one phrase, which is as many texts as there are parts in it. */
@@ -13,10 +14,10 @@ const said = (phrase) => {
 }
 /** A page with links, as much of it as is looked at. The parts of a heading follow each other, and a line is a new one after "\n". */
 const page = (at, parts, links) => ({
-  location: { pathname: at },
+  location: { pathname: SITE + at.slice(1) },
   querySelector: () => (parts ? { nodeType: 1, innerText: parts.join('').replaceAll('|', ''), childNodes: parts.map(said) } : null),
   querySelectorAll: () => links.map(([pathname, textContent, menu = false, { ariaLabel = null, title = '' } = {}]) => ({
-    origin: location.origin, pathname, textContent, ariaLabel, title, hasAttribute: () => false, closest: () => (menu ? {} : null),
+    origin: location.origin, pathname: SITE + pathname.slice(1), textContent, ariaLabel, title, hasAttribute: () => false, closest: () => (menu ? {} : null),
   })),
 })
 

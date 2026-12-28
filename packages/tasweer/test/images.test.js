@@ -148,6 +148,17 @@ test('у карточек из списка картинка меняется в
   })
 })
 
+test('с прежней картинкой в данных правка пропадает, и страница получает её обратно', async (t) => {
+  const site = await gallery(t, CARDS)
+  const ids = [site.by('img'), site.by('Card')]
+  const shown = async () => (await (await fetch(`${site.url}/src/data/coffee.ts`)).text()).match(/assets\/[\w-]+\.\w+/)[0]
+  assert.equal(await shown(), 'assets/efiopia.jpg')
+  await site.replace('/src/assets/efiopia.jpg', ids, 'зёрна.png', png(1), { nth: [[0, 3]] })
+  assert.equal(await shown(), 'assets/zerna.png')
+  assert.deepEqual((await site.replace('/src/assets/zerna.png', ids, 'любое.jpg', jpg(1), { nth: [[0, 3]] })).edits, [])
+  assert.equal(await shown(), 'assets/efiopia.jpg')
+})
+
 test('когда не понять, какая из одинаковых картинок выбрана, это решает человек', async (t) => {
   const site = await gallery(t, CARDS)
   const ids = [site.by('img')]
