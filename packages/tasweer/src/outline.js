@@ -246,7 +246,7 @@ export const outline = recent((file, code) => {
   } catch {
     return null // Somebody is in the middle of changing it, or it is in another language.
   }
-}, (file) => file.match(/\.\w+$/)?.[0].toLowerCase() ?? '')
+}, { sortOf: (file) => file.match(/\.\w+$/)?.[0].toLowerCase() ?? '' })
 
 /** Every unit of an outline, those that hold others first. */
 export function* unitsOf(unit) {

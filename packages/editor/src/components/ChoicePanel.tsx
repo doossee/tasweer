@@ -79,6 +79,7 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor,
     const next = await send("decide")
     setDeciding(false)
     if (!next) return
+    if (next.clash?.length) return say(`Эти файлы придётся соединить в редакторе кода: ${next.clash.join(", ")}`)
     if (next.choice) return say("Пока вы выбирали, появилось ещё что-то новое. Посмотрите, что осталось")
     say(isUpdate ? `Ветка ${next.git.branch} обновлена` : "Готово, правки на своих местах", false, isUpdate && next.git.back ? { label: "Вернуть как было", run: () => void send("git-back") } : undefined)
   }

@@ -17,6 +17,7 @@ import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
 import { hash, Project } from './project.js'
 import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
+import { recent } from './recent.js'
 import { needsReload } from './reload.js'
 import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
@@ -577,15 +578,7 @@ export default function tasweer(given = {}, chosen = false) {
     /** Names of files by their paths from the project. Those that have come into it, or have left it, are not among them. */
     const namesIn = (inside, names) => new Map([...names].map(([old, file]) => [inside(old), inside(file)]).filter((pair) => !pair.includes(null)))
     /** Reads versions of files. While the person chooses it is always the same ones, and what has been made of them is kept with them. */
-    const reader = () => {
-      if (choice) return choice.look.read
-      const known = new Map()
-      return (file, code) => {
-        const key = `${file}\n${code}`
-        if (!known.has(key)) known.set(key, parseModule(file, code))
-        return known.get(key)
-      }
-    }
+    const reader = () => choice?.look.read ?? recent(parseModule, { room: 1_500_000, pause: null })
     /**
      * What an update would make of the folder and of the edits. Nothing changes yet.
      * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing, and only the last one has to tell what becomes of the edits

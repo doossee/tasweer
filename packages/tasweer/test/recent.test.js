@@ -4,7 +4,7 @@ import { recent } from '../src/recent.js'
 
 test('последние версии файла читают один раз, а старые забывают, когда места мало', () => {
   const read = []
-  const make = recent((name, code) => (read.push(code), { code }), (name) => name.split('.')[1], 45)
+  const make = recent((name, code) => (read.push(code), { code }), { sortOf: (name) => name.split('.')[1], room: 45 })
   const first = make('a.tsx', 'a'.repeat(10))
   assert.equal(make('b.tsx', 'a'.repeat(10)), first)
   assert.notEqual(make('a.ts', 'a'.repeat(10)), first)
