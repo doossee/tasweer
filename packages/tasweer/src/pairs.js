@@ -8,6 +8,13 @@ const isInline = ({ kind }) => kind === 'text' || kind === 'value'
 const isKin = (x, y) => x.kind === y.kind || (isInline(x) && isInline(y)) || [x, y].every((u) => ['element', 'item'].includes(u.kind))
 /** A function is not what it returns, however much of it that is. */
 const sortOf = ({ node }) => (node.declaration ?? node).type
+/** What the code does at some moment, such as `track('open')` or `if (isNew) return null`. Such a line has no name. */
+const stepOf = (u) => (u.kind === 'line' && u.key === null && !/Declaration$/.test(sortOf(u)) ? sortOf(u) : null)
+/** Whom it calls. */
+const callOf = (u) => {
+  const call = stepOf(u) === 'ExpressionStatement' && (u.node.expression.argument ?? u.node.expression)
+  return call?.callee?.name ?? call?.callee?.property?.name ?? null
+}
 
 const bags = new WeakMap()
 /** What a unit is made of, piece by piece. */
@@ -31,6 +38,8 @@ export function likeness(x, y) {
   return x.kind === 'element' && x.own !== y.own ? share * 0.7 : share
 }
 const ALIKE = 0.45
+/** The same for what does not stand between the same neighbours any more. */
+const SURE = 0.6
 /** How much two blocks are the same in themselves, whatever is in them: that tells a block from the one around it. */
 function face(x, y) {
   if (x.own !== y.own) return 0
@@ -108,31 +117,37 @@ export function pairs(a, b) {
   }
 
   // What holds them is the same too, when it holds enough. A block that has got another tag has to wait: it may have been taken out of the one that is left.
-  const holders = [...unitsOf(a)].reverse().filter((x) => TRAVELS.has(x.kind) && x.rows.length)
+  const holders = [...unitsOf(a)].filter((x) => TRAVELS.has(x.kind) && x.rows.length)
   for (const isStrict of [true, false]) {
-    for (const x of holders) {
-      if (to.has(x)) continue
-      const votes = new Map()
-      const count = (unit) => {
-        for (const row of unit.rows) {
-          if (row.kind === 'classes') continue
-          for (const u of row.units) {
-            const y = to.get(u)
-            if (!y) count(u)
-            else for (const holder of holdersOf(y)) votes.set(holder, (votes.get(holder) ?? 0) + u.size)
+    for (;;) {
+      // Each has to be the best one for the other: a block that has lost its wrapper looks much like the wrapper.
+      const best = new Map()
+      for (const x of holders) {
+        if (to.has(x)) continue
+        const votes = new Map()
+        const count = (unit) => {
+          for (const row of unit.rows) {
+            if (row.kind === 'classes') continue
+            for (const u of row.units) {
+              const y = to.get(u)
+              if (!y) count(u)
+              else for (const holder of holdersOf(y)) votes.set(holder, (votes.get(holder) ?? 0) + u.size)
+            }
           }
         }
+        count(x)
+        let near = null
+        for (const [y, common] of votes) {
+          const isLike = y.own === x.own && y.key === x.key
+          if (from.has(y) || y.kind !== x.kind || sortOf(y) !== sortOf(x) || (isStrict && !isLike)) continue
+          const share = ((2 * common) / (x.size + y.size)) * (isLike ? 1 : 0.6)
+          const worth = share + face(x, y) / 4
+          if (share > 0.4 && worth > (near?.worth ?? 0)) near = { x, y, worth }
+        }
+        if (near && near.worth > (best.get(near.y)?.worth ?? 0)) best.set(near.y, near)
       }
-      count(x)
-      let best = null
-      for (const [y, common] of votes) {
-        const isLike = y.own === x.own && y.key === x.key
-        if (from.has(y) || y.kind !== x.kind || sortOf(y) !== sortOf(x) || (isStrict && !isLike)) continue
-        const share = ((2 * common) / (x.size + y.size)) * (isLike ? 1 : 0.6)
-        const worth = share + face(x, y) / 4
-        if (share > 0.4 && worth > (best?.worth ?? 0)) best = { y, worth }
-      }
-      if (best) link(x, best.y)
+      if (!best.size) break
+      for (const { x, y } of best.values()) link(x, y)
     }
   }
 
@@ -171,7 +186,7 @@ export function pairs(a, b) {
         const x = nearest(y, gap[0], (o) => isFree(o, y))
         if (x) link(x, y)
       }
-      const looks = [(u) => u.kind === 'text', (u) => (u.kind === 'element' ? u.own : null), (u) => u.kind === 'item' || u.kind === 'case', isInline]
+      const looks = [(u) => u.kind === 'text', (u) => (u.kind === 'element' ? u.own : null), (u) => u.kind === 'item' || u.kind === 'case', isInline, callOf, stepOf]
       for (const look of looks) {
         const [p, q] = [gap[0].filter((x) => !to.has(x) && look(x)), gap[1].filter((y) => !from.has(y) && look(y))]
         for (const x of p) if (p.filter((o) => look(o) === look(x)).length === 1 && q.filter((y) => look(y) === look(x)).length === 1) link(x, q.find((y) => look(y) === look(x)))
@@ -188,6 +203,9 @@ export function pairs(a, b) {
       else gap[1].push(ys[j++])
     }
     close()
+    // The rest may have changed places, and something about themselves too.
+    const left = xs.flatMap((x) => (to.has(x) ? [] : ys.map((y) => ({ x, y, sure: worth(x, y) })))).filter(({ sure }) => sure >= SURE)
+    for (const { x, y } of left.sort((p, q) => q.sure - p.sure)) if (isFree(x, y)) link(x, y)
   }
   const settle = (x) => {
     const y = to.get(x)

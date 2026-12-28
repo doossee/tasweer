@@ -569,17 +569,21 @@ export default function tasweer(given = {}, chosen = false) {
     /** Every question gets an answer: the one the person has given, or the usual one. The page shows what comes of them, and nothing else changes. */
     const weigh = async (about, choices = {}, known = null) => {
       const { now, begin } = MATTERS[about]
-      const answers = { ...choices }
+      const answers = {}
+      const asked = new Map()
       const look = known ?? (await begin())
       let found = null
-      // One answer may bring up another question.
+      // One answer may bring up another question. A question is told as it stands without an answer: with one, the edits over that place have nothing left to argue with.
       for (let i = 0; look && i < 5; i++) {
         found = await look((key) => answers[key])
         const open = found.disputes.filter((d) => !d.side)
         if (!open.length) break
-        for (const d of open) answers[d.key] = usual(d)
+        for (const d of open) {
+          asked.set(d.key, d)
+          answers[d.key] = choices[d.key] ?? usual(d)
+        }
       }
-      const disputes = found?.disputes ?? []
+      const disputes = (found?.disputes ?? []).map((d) => ({ ...asked.get(d.key), side: d.side }))
       const files = [...new Set(disputes.flatMap((d) => (d.texts.theirs === null && d.texts.mine === null && !isPicture(d.file) ? [] : (found.inside(d.file) ?? []))))]
       const before = files.length ? await look(() => now) : null
       const versions = new Map()
@@ -587,7 +591,9 @@ export default function tasweer(given = {}, chosen = false) {
       const { files: changed, unseen } = await project.tryOn(versions)
       await refresh(changed)
       renew(changed)
-      choice = disputes.length ? { about, look, answers, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), (file) => unseen.includes(found.inside(file))) } : null
+      /** Other parts of the repository are read from the disk only. */
+      const isUnseen = ({ file, side }) => (found.inside(file) === null ? side !== now : unseen.includes(found.inside(file)))
+      choice = disputes.length ? { about, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), isUnseen) } : null
     }
     /** The choice is made or put off: nothing is tried on any more. Returns the files that the page showed so. */
     const lookAway = () => {

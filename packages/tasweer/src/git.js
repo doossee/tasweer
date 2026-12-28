@@ -40,6 +40,13 @@ export function git(root) {
     const [changed, fresh] = await Promise.all([list(['diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', 'HEAD']), list(['ls-files', '--others', '--exclude-standard', '-z'])])
     return new Set([...changed, ...fresh])
   }
+  /** What would be different in `to`, and all that is the developer's own. Files that git has been told to ignore are no less so, but it writes over them without a word. */
+  const newsIn = async (to) => {
+    const [lines, mine] = await Promise.all([list(['diff', '--name-status', '--no-renames', '-z', 'HEAD', to]), own()])
+    const changed = lines.filter((_, i) => i % 2)
+    changed.forEach((file, i) => lines[i * 2] === 'A' && fs.existsSync(path.join(top, file)) && mine.add(file))
+    return { changed, mine }
+  }
   const upstreamOf = async (branch) => {
     if (!branch) return null
     const set = await call(['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`])
@@ -140,7 +147,7 @@ export function git(root) {
     const env = { ...who, GIT_INDEX_FILE: path.join(dir, 'index') }
     try {
       await whole(['read-tree', 'HEAD'], { env })
-      await whole(['add', '--', ...files], { env })
+      await whole(['add', '--force', '--', ...files], { env })
       const commit = await whole(['commit-tree', await whole(['write-tree'], { env }), '-p', 'HEAD', '-m', 'Файлы до обновления'], { env })
       await call(['update-ref', `refs/tasweer/before-update/${Date.now()}`, commit])
     } finally {
@@ -171,6 +178,16 @@ export function git(root) {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  }
+  /**
+   * What git has to take for the commit that the folder is on, to go from there to another one. It removes no file that somebody has changed,
+   * and would rather not go at all. Of those that stay although the other commit has none it must not know.
+   */
+  const without = async (commit, to, files) => {
+    if (!files.length) return commit
+    const [here, there] = await Promise.all([commit, to].map(async (at) => new Set(await list(['ls-tree', '-z', '--name-only', at, '--', ...files]))))
+    const kept = files.filter((f) => here.has(f) && !there.has(f) && read(f) !== null)
+    return kept.length ? treeWith(commit, kept.map((file) => ({ file, content: null })), '') : commit
   }
   return {
     call,
@@ -249,8 +266,11 @@ export function git(root) {
         tree = joined.tree
         const blob = (version) => (version ? whole(['cat-file', 'blob', version.oid], { bytes: true }) : null)
         for (const [file, { base, mine, theirs }] of joined.files) {
-          if (![base, mine, theirs].every(isFile) || [base, mine, theirs].filter(Boolean).length < 2) clash.push(file)
-          else commits.set(file, { base: await blob(base), mine: await blob(mine), theirs: await blob(theirs) })
+          const versions = { base: await blob(base), mine: await blob(mine), theirs: await blob(theirs) }
+          // Two files that have become one are versions of their own already, with the marks of git in them.
+          const isTorn = [versions.mine, versions.theirs].some((bytes) => /^<{7,} [^]*^>{7,} /m.test(wordsOf(bytes) ?? ''))
+          if (isTorn || ![base, mine, theirs].every(isFile) || [base, mine, theirs].filter(Boolean).length < 2) clash.push(file)
+          else commits.set(file, versions)
         }
         // Line by line two good files may make a bad one: the same import twice, or half of a tag.
         for (const { file, start } of await touchedByBoth(tip)) {
@@ -259,7 +279,7 @@ export function git(root) {
           if (![base, mine, theirs, now].map(wordsOf).includes(null) && !isSound(file, String(now), String(mine), String(theirs))) commits.set(file, { base, mine, theirs, now })
         }
       }
-      const [changed, mine] = await Promise.all([list(['diff', '--name-only', '--no-renames', '-z', head, tree]), own()])
+      const { changed, mine } = await newsIn(tree)
       const files = [...new Set([...changed, ...commits.keys()])]
       const both = files.filter((f) => mine.has(f) && !clash.includes(f))
       // Sent files that have come back are not a second version of the same thing.
@@ -341,7 +361,13 @@ export function git(root) {
         put(merged)
         // git leaves files alone that are staged as they will be.
         if (both.length) await whole(['reset', '--quiet', next, '--', ...both])
-        await whole(['-c', 'merge.autoStash=false', 'merge', '--quiet', '--ff-only', next])
+        const from = await without(head, next, both)
+        if (from === head) await whole(['-c', 'merge.autoStash=false', 'merge', '--quiet', '--ff-only', next])
+        else {
+          await whole(['read-tree', '-m', '-u', from, next])
+          await call(['update-ref', '-m', `merge ${upstream}: Fast-forward`, 'HEAD', next, head])
+          await whole(['hook', 'run', '--ignore-missing', 'post-merge', '--', '0']).catch(() => {})
+        }
       } catch (error) {
         put(before)
         if (both.length) await whole(['reset', '--quiet', head, '--', ...both]).catch(() => {})
@@ -371,7 +397,7 @@ export function git(root) {
       try {
         put(before)
         if (both.length) await whole(['reset', '--quiet', head, '--', ...both])
-        await whole(['read-tree', '-m', '-u', next, head])
+        await whole(['read-tree', '-m', '-u', await without(next, head, both), head])
         await call(['update-ref', '-m', 'tasweer: back to before the update', 'HEAD', head, next])
       } catch (error) {
         put(after)
@@ -410,12 +436,11 @@ export function git(root) {
       const branch = (await this.branches()).find((b) => b.name === name)
       if (!branch) throw new Error('Такой ветки нет.')
       const target = branch.remote ? `refs/remotes/${branch.remote}/${name}` : `refs/heads/${name}`
-      const differ = await list(['diff', '--name-only', '--no-renames', '-z', 'HEAD', target])
-      const mine = await own()
-      const clash = differ.filter((f) => mine.has(f))
+      const { changed, mine } = await newsIn(target)
+      const clash = changed.filter((f) => mine.has(f))
       if (clash.length) return { clash, dependencies: false }
       await whole(['switch', '--quiet', ...(branch.remote ? ['--create', name, '--track', `${branch.remote}/${name}`] : ['--no-guess', name])])
-      return { clash: [], dependencies: differ.some((f) => DEPENDENCIES.test(f)) }
+      return { clash: [], dependencies: changed.some((f) => DEPENDENCIES.test(f)) }
     },
     /** Files that had uncommitted changes of the developer's own. */
     async dirty(files) {

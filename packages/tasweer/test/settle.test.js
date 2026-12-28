@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { outline, unitsOf } from '../src/outline.js'
+import { keyIn, settle } from '../src/settle.js'
+
+/** Joins two versions. `told` are the questions: what each is about, and what each version has there. */
+function joined(base, mine, theirs, pick = () => undefined, file = 'a.tsx') {
+  const texts = { base, mine, theirs }
+  const { text, disputes } = settle(file, texts, pick)
+  const codeOf = (d, side) => (typeof d[side] === 'string' ? d[side] : [d[side] ?? []].flat().map((u) => texts[side].slice(u.start, u.end)).join('\n'))
+  return { text, disputes, told: disputes.map((d) => [d.kind, codeOf(d, 'mine'), codeOf(d, 'theirs')]) }
+}
+/** Versions of a text with other pieces in it. */
+const versions = (base, mine, theirs) => [base, ...[mine, theirs].map((pieces) => pieces.reduce((text, [from, to]) => (assert.ok(text.includes(from), from), text.replace(from, () => to)), base))]
+const always = (side) => () => side
+
+const PAGE = `import { Card } from './Card'
+
+export function Page({ isNew }) {
+  const { t } = useWords()
+  useEffect(() => track('open'), [])
+  if (!t) return null
+  return (
+    <main className="p-4">
+      <h1 className="text-xl font-semibold">Платежи</h1>
+      <p>Сегодня</p>
+      <Card title="Заказы" tone="calm" />
+      <section>
+        <h2>Скидки</h2>
+        <ul>
+          <li>Первая</li>
+          <li>Вторая</li>
+        </ul>
+      </section>
+      <footer>
+        {isNew && <b>Новое</b>}
+        <button onClick={() => track('close')}>Закрыть</button>
+      </footer>
+    </main>
+  )
+}
+`
+
+test('сделанное в разных местах соединяется само', () => {
+  const { text, told } = joined(
+    ...versions(
+      PAGE,
+      [['Платежи', 'Выплаты'], ['<p>Сегодня</p>', '<p>Сегодня</p>\n      <p>Моё новое</p>'], ['tone="calm"', 'tone="calm" size="lg"'], ["import { Card } from './Card'", "import { Card } from './Card'\nimport { Chip } from './Chip'"], ['<li>Вторая</li>', '<li>Вторая <Chip /></li>']],
+      // They have put the title into a block, and moved the list into the footer.
+      [['<h1 className="text-xl font-semibold">Платежи</h1>', '<header>\n        <h1 className="text-2xl font-semibold">Платежи</h1>\n      </header>'], ['title="Заказы"', 'title="Покупки"'], ['        <ul>\n          <li>Первая</li>\n          <li>Вторая</li>\n        </ul>\n', ''], ['      <footer>\n', '      <footer>\n        <ul>\n          <li>Первая</li>\n          <li>Вторая</li>\n        </ul>\n'], ["import { Card } from './Card'", "import { Card } from './Card'\nimport { Row } from './Row'"], ['<b>Новое</b>', '<Row />']],
+    ),
+  )
+  assert.deepEqual(told, [])
+  assert.equal(
+    text,
+    `import { Card } from './Card'
+import { Chip } from './Chip'
+import { Row } from './Row'
+
+export function Page({ isNew }) {
+  const { t } = useWords()
+  useEffect(() => track('open'), [])
+  if (!t) return null
+  return (
+    <main className="p-4">
+      <header>
+        <h1 className="text-2xl font-semibold">Выплаты</h1>
+      </header>
+      <p>Сегодня</p>
+      <p>Моё новое</p>
+      <Card title="Покупки" tone="calm" size="lg" />
+      <section>
+        <h2>Скидки</h2>
+      </section>
+      <footer>
+        <ul>
+          <li>Первая</li>
+          <li>Вторая <Chip /></li>
+        </ul>
+        {isNew && <Row />}
+        <button onClick={() => track('close')}>Закрыть</button>
+      </footer>
+    </main>
+  )
+}
+`,
+  )
+})
+
+test('о том, что поменяли оба, спрашивают, и ответ решает', () => {
+  for (const [mine, theirs, kind] of [
+    [['Платежи', 'Выплаты'], ['Платежи', 'Приходы'], 'text'],
+    [['tone="calm"', 'tone="loud"'], ['tone="calm"', 'tone="bright"'], 'value'],
+    [['text-xl', 'text-3xl'], ['text-xl', 'text-2xl'], 'class'],
+    [['<h1 className="text-xl font-semibold">Платежи</h1>', '<h2 className="text-xl font-semibold">Платежи</h2>'], ['<h1 className="text-xl font-semibold">Платежи</h1>', '<h3 className="text-xl font-semibold">Платежи</h3>'], 'tag'],
+    [['if (!t) return null', 'if (!t) return <i />'], ['if (!t) return null', 'if (!t) throw t'], 'code'],
+    [["track('open')", "track('mine')"], ["track('open')", "track('theirs')"], 'code'],
+    [["track('close')", "track('mine')"], ["track('close')", "track('theirs')"], 'value'],
+  ]) {
+    const three = versions(PAGE, [mine], [theirs])
+    const open = joined(...three)
+    assert.deepEqual([open.disputes.map((d) => [d.kind, d.side]), open.text], [[[kind, null]], three[2]], kind)
+    const [{ key }] = open.disputes
+    for (const [side, whole] of [['mine', three[1]], ['theirs', three[2]]]) {
+      const done = joined(...three, (asked) => (asked === key ? side : undefined))
+      assert.deepEqual([done.text, done.disputes.map((d) => [d.key, d.side])], [whole, [[key, side]]], `${kind}: ${side}`)
+    }
+  }
+})
+
+test('что поменяли одинаково, о том не спрашивают', () => {
+  const [, both] = versions(PAGE, [['Платежи', 'Выплаты'], ['text-xl', 'text-2xl'], ["track('open')", "track('page')"], ['<li>Первая</li>', '<li>Первая</li>\n          <li>Новая</li>']], [])
+  // Other blanks and quotes say the same.
+  const theirs = both.replace("track('page')", 'track("page")').replace('<Card title="Заказы" tone="calm" />', '<Card\n        title="Заказы"\n        tone="calm"\n      />')
+  assert.deepEqual(joined(PAGE, both, theirs), { text: theirs, disputes: [], told: [] })
+})
+
+test('стили спорят только об одном и том же', () => {
+  const style = (cls) => `export const Row = () => <p${cls === null ? '' : ` className="${cls}"`}>Да</p>\n`
+  const row = (...classes) => joined(...classes.map(style))
+  const clsOf = ({ text }) => text.match(/className="([^"]*)"/)?.[1]
+  const free = row('p-4 text-sm', 'p-4 text-sm font-bold', 'p-4 text-sm mt-2')
+  assert.deepEqual([clsOf(free), free.told], ['p-4 text-sm mt-2 font-bold', []])
+  assert.equal(clsOf(row('p-4', 'p-6', 'p-4 px-2')), 'p-6 px-2')
+  // Whoever has set all sides has an opinion about each of them.
+  const box = ['p-4', 'p-6', 'p-8 px-2'].map(style)
+  assert.deepEqual(joined(...box).disputes.map((d) => [d.kind, d.changes]), [['class', { base: { '/p': 'p-4', '/px': null }, mine: { '/p': 'p-6', '/px': null }, theirs: { '/p': 'p-8', '/px': 'px-2' } }]])
+  assert.deepEqual([clsOf(joined(...box)), clsOf(joined(...box, always('mine')))], ['p-8 px-2', 'p-6'])
+  // One of two properties is argued about, and the other one stays with whoever has set it.
+  const two = ['text-sm', 'text-xl font-bold', 'text-lg flex'].map(style)
+  assert.deepEqual([clsOf(joined(...two, always('theirs'))), clsOf(joined(...two, always('mine')))], ['text-lg flex font-bold', 'text-xl flex font-bold'])
+  // Neither of them has found any styles there.
+  const first = row(null, 'text-xl', 'p-4')
+  assert.deepEqual([clsOf(first), first.told], ['p-4 text-xl', []])
+  assert.deepEqual(row(null, 'text-xl', 'text-lg p-4').disputes.map((d) => d.changes), [{ base: { '/fontSize': null }, mine: { '/fontSize': 'text-xl' }, theirs: { '/fontSize': 'text-lg' } }])
+})
+
+test('убранное одним и изменённое другим не пропадает молча', () => {
+  const section = PAGE.match(/ {6}<section>[^]*<\/section>\n/)[0]
+  for (const [mine, theirs, by] of [[[section, ''], ['Вторая', 'Последняя'], 'mine'], [['Вторая', 'Последняя'], [section, ''], 'theirs']]) {
+    const three = versions(PAGE, [mine], [theirs])
+    const open = joined(...three)
+    assert.deepEqual(open.disputes.map((d) => [d.kind, d.by, d.base.tag]), [['gone', by, 'section']])
+    assert.equal(joined(...three, always('mine')).text, three[1])
+    assert.equal(joined(...three, always('theirs')).text, three[2])
+  }
+  // Nobody has touched it, so it goes, and what nobody uses goes with it.
+  const [, mine, theirs] = versions(PAGE, [['      <Card title="Заказы" tone="calm" />\n', ''], ["import { Card } from './Card'\n\n", '']], [['Сегодня', 'Вчера']])
+  const { text, told } = joined(PAGE, mine, theirs)
+  assert.deepEqual([told, /Card/.test(text), /Вчера/.test(text)], [[], false, true])
+})
+
+test('новое в одном месте остаётся от обоих, если не выбрать другое', () => {
+  const three = versions(PAGE, [['<p>Сегодня</p>', '<p>Сегодня</p>\n      <p>Моё</p>']], [['<p>Сегодня</p>', '<p>Сегодня</p>\n      <p>Чужое</p>\n      <hr />']])
+  const said = (pick) => joined(...three, pick).text.match(/Сегодня[^]*?<Card/)[0].match(/Моё|Чужое|hr/g)
+  assert.deepEqual(joined(...three).told, [['added', '<p>Моё</p>', '<p>Чужое</p>\n<hr />']])
+  assert.deepEqual([undefined, 'both', 'mine', 'theirs'].map((side) => said(always(side)).sort()), [['hr', 'Моё', 'Чужое'], ['hr', 'Моё', 'Чужое'], ['Моё'], ['hr', 'Чужое']])
+  // The same new thing is there once.
+  const [, both] = versions(PAGE, [['<p>Сегодня</p>', '<p>Сегодня</p>\n      <p>Моё</p>']], [])
+  const more = both.replace('<p>Моё</p>', '<p>Моё</p>\n      <hr />')
+  assert.deepEqual([joined(PAGE, both, more).text, joined(PAGE, both, more).told], [more, []])
+})
+
+test('одно имя с двух сторон: соединяется, что можно, об остальном спрашивают', () => {
+  const add = (code) => `export const a = 1\n${code}`
+  const both = (mine, theirs, pick) => joined(add(''), add(mine), add(theirs), pick)
+  const twin = both('export const Foo = () => <p>Моё</p>\n', 'export const Foo = () => <p>Чужое</p>\n')
+  assert.deepEqual(twin.told, [['code', 'export const Foo = () => <p>Моё</p>', 'export const Foo = () => <p>Чужое</p>']])
+  assert.deepEqual(both('export const list = [1]\n', 'export const list = [2]\n').told.length, 1)
+  const words = both("export const words = { one: 'Моё', two: 'Два' }\n", "export const words = { one: 'Чужое', three: 'Три' }\n", always('mine'))
+  assert.deepEqual([words.told, words.text], [[['value', "one: 'Моё'", "one: 'Чужое'"]], add("export const words = { one: 'Моё', two: 'Два', three: 'Три' }\n")])
+})
+
+test('строка кода после соединения стоит один раз', () => {
+  const body = (code) => `export function go() { ${code} }\n`
+  const run = (...codes) => joined(...codes.map(body))
+  assert.deepEqual(run('open(1)', 'open(2)', 'open(3)').told, [['code', 'open(2)', 'open(3)']])
+  assert.deepEqual(run('if (a) b()', 'if (c) b()', 'if (d) b()').told.length, 1)
+  // New lines of both stay, and two of them can stand in one.
+  const { text, told } = run('open(1)', 'open(1); mine()', 'open(1); theirs()')
+  assert.deepEqual([text, told], [body('open(1); mine(); theirs()'), []])
+})
+
+test('обёртка остаётся вокруг своего блока, куда бы ни ушёл сосед', () => {
+  const footer = [['        {isNew && <b>Новое</b>}\n', '']]
+  const [, mine, theirs] = versions(PAGE, [['{isNew && <b>Новое</b>}', '<div className="flex">\n          {isNew && <b>Новое</b>}\n        </div>']], [["        <button onClick={() => track('close')}>Закрыть</button>\n", ''], ['      <p>Сегодня</p>\n', "      <button onClick={() => track('close')}>Закрыть</button>\n      <p>Сегодня</p>\n"]])
+  const { text, told } = joined(PAGE, mine, theirs)
+  assert.deepEqual([told, text], [[], theirs.replace(footer[0][0], '        <div className="flex">\n          {isNew && <b>Новое</b>}\n        </div>\n')])
+})
+
+test('вопрос становится шире, когда вместе с непринятой версией пропало бы ещё что-то', () => {
+  // They have moved the list into the footer and rebuilt that one. The person has changed a word of the list and rebuilt the footer too.
+  const list = '        <ul>\n          <li>Первая</li>\n          <li>Вторая</li>\n        </ul>\n'
+  const inner = "        {isNew && <b>Новое</b>}\n        <button onClick={() => track('close')}>Закрыть</button>\n"
+  const three = versions(PAGE, [['Вторая', 'Моя'], [inner, `        <div>\n${inner}        </div>\n`]], [[list, ''], [inner, `${list}        <nav>\n${inner}        </nav>\n`]])
+  const all = { mine: joined(...three, always('mine')), theirs: joined(...three, always('theirs')), none: joined(...three) }
+  for (const [name, { text, told }] of Object.entries(all)) {
+    assert.equal(text.match(/Первая/g)?.length, 1, name)
+    assert.ok(text.includes('Моя') || told.some(([, mine]) => mine.includes('Моя')), name)
+  }
+})
+
+test('в словаре и в стилях спорят о своём ключе и о своей строке', () => {
+  const json = (...values) => `{\n${values.map((v, i) => `  "${'abc'[i]}": "${v}"`).join(',\n')}\n}\n`
+  const words = joined(json('Один', 'Два'), json('Моё', 'Два', 'Три'), json('Чужое', 'Второе'), always('mine'), 'ru.json')
+  assert.deepEqual([words.text, words.told], [json('Моё', 'Второе', 'Три'), [['value', '"a": "Моё"', '"a": "Чужое"']]])
+  const css = (...values) => `@theme {\n  --primary: ${values[0]};\n  --muted: ${values[1]};\n\n  --radius: ${values[2]};\n}\n`
+  const sheet = [css('red', 'gray', '1px'), css('blue', 'gray', '2px'), css('green', 'gray', '1px')]
+  const { disputes, told, text } = joined(...sheet, undefined, 'index.css')
+  assert.deepEqual([told, disputes[0].line, text], [[['lines', '  --primary: blue;\n', '  --primary: green;\n']], 2, css('green', 'gray', '2px')])
+  assert.equal(joined(...sheet, always('mine'), 'index.css').text, css('blue', 'gray', '2px'))
+})
+
+test('что не складывается в код, решают файлом целиком', () => {
+  // The person uses a name that the others have changed into another one.
+  const three = versions(PAGE, [['<p>Сегодня</p>', '<p>{t(\'today\')}</p>']], [['const { t } = useWords()', 'const { words } = useWords()'], ['if (!t) return null', 'if (!words) return null']])
+  const { disputes, text } = joined(...three)
+  assert.deepEqual([disputes.map((d) => [d.kind, d.side]), text], [[['file', null]], three[2]])
+  assert.deepEqual(joined(...three, always('mine')).text, three[1])
+  // Somebody is in the middle of typing: then lines are compared.
+  const [base, mine, theirs] = versions(PAGE, [['Платежи', 'Выплаты']], [['<p>Сегодня</p>', '<p>Сегодня<']])
+  const loose = joined(base, mine, theirs)
+  assert.deepEqual([loose.told, loose.text], [[], theirs.replace('Платежи', 'Выплаты')])
+})
+
+test('вопрос узнают, каким бы ни было остальное, а в другом файле он другой', () => {
+  const keyOf = (mine, theirs) => joined(...versions(PAGE, mine, theirs)).disputes.map((d) => d.key)
+  const [key] = keyOf([['Платежи', 'Выплаты']], [['Платежи', 'Приходы']])
+  // The person has written other words since, and has changed something else.
+  assert.deepEqual(keyOf([['Платежи', 'Переводы'], ['Сегодня', 'Вчера']], [['Платежи', 'Приходы'], ['Скидки', 'Акции']]), [key])
+  // Other words of the others are another question.
+  assert.notDeepEqual(keyOf([['Платежи', 'Выплаты']], [['Платежи', 'Поступления']]), [key])
+  assert.notEqual(keyIn('a.tsx', key), keyIn('b.tsx', key))
+})
+
+/** The same numbers on every run. */
+function dice(seed) {
+  let a = seed
+  return (n) => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) % n
+  }
+}
+/** One change somewhere in the code. Everything new has a word of its own. */
+function changed(code, roll, word) {
+  const all = [...unitsOf(outline('a.tsx', code))]
+  const one = (list) => list[roll(list.length)]
+  const blocks = all.filter((u) => u.kind === 'element' && u.row?.kind === 'children')
+  const [block, other, text] = [one(blocks), one(blocks), one(all.filter((u) => u.kind === 'text'))]
+  const cut = (u, put = '') => code.slice(0, u.start) + put + code.slice(u.end)
+  const own = code.slice(block.start, block.end)
+  switch (roll(8)) {
+    case 0: case 1:
+      return cut(text, word)
+    case 2:
+      return code.slice(0, block.rows[0].start) + ` data-${word}="1"` + code.slice(block.rows[0].start)
+    case 3:
+      return code.slice(0, block.start) + `<i>${word}</i>` + code.slice(block.start)
+    case 4:
+      return cut(block)
+    case 5:
+      return cut(block, `<div id="${word}">${own}</div>`)
+    case 6:
+      return cut(block, code.slice(block.rows[1].start, block.rows[1].end))
+    case 7:
+      if (other.end > block.start && block.end > other.start) return code
+      return other.start < block.start ? code.slice(0, other.start) + own + code.slice(other.start, block.start) + code.slice(block.end) : code.slice(0, block.start) + code.slice(block.end, other.start) + own + code.slice(other.start)
+  }
+}
+
+test('в случайных правках ничего не пропадает и не появляется дважды', () => {
+  let asked = 0
+  for (let seed = 1; seed <= 150; seed++) {
+    const roll = dice(seed)
+    const side = (name) => {
+      let code = PAGE
+      for (let i = 0; i < 4; i++) {
+        const next = changed(code, roll, `${name}${i}`)
+        if (outline('a.tsx', next)) code = next
+      }
+      return code
+    }
+    const texts = { mine: side('mine'), theirs: side('theirs') }
+    const wordsOf = (text) => text.match(/(?:mine|theirs)\d/g) ?? []
+    for (const pick of [undefined, 'mine', 'theirs']) {
+      const { text, told, disputes } = joined(PAGE, texts.mine, texts.theirs, always(pick))
+      const about = `${seed}, ${pick}`
+      assert.ok(outline('a.tsx', text), about)
+      if (disputes.some((d) => d.kind === 'file')) continue
+      asked += told.length
+      const known = new Set([...wordsOf(text), ...told.flatMap(([, mine, theirs]) => wordsOf(mine + theirs))])
+      const left = [...wordsOf(texts.mine), ...wordsOf(texts.theirs)].filter((word) => !known.has(word))
+      assert.deepEqual([left, wordsOf(text).filter((word, i, list) => list.indexOf(word) !== i)], [[], []], about)
+    }
+  }
+  assert.ok(asked > 50)
+})

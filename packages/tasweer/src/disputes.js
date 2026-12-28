@@ -60,7 +60,7 @@ function version(d, side) {
  * @param {(import('./settle.js').Dispute & { file: string, texts: Record<'base' | 'mine' | 'theirs', string | null> })[]} disputes
  * @param {(file: string) => { live: object | null, words: ((way: string[]) => { key: string, locale: string } | null) | null }} at what the page has made of a file: its module with the drafts, and its phrases when it holds translations
  * @param {Map<string, { name: string | null, at: string }>} authors who has made the other version of a file
- * @param {(file: string) => boolean} isUnseen whether the page cannot show what is chosen
+ * @param {(dispute: { file: string, side: string | null }) => boolean} isUnseen whether the page cannot show what is chosen
  */
 export function plainDisputes(disputes, at, authors, isUnseen) {
   // In the order they stand in their files.
@@ -94,7 +94,7 @@ export function plainDisputes(disputes, at, authors, isUnseen) {
     return {
       key: d.key, kind: d.kind, file: d.file, side: d.side, line,
       ...(d.by && { by: d.by }),
-      ...(isUnseen(d.file) && { unseen: true }),
+      ...(isUnseen(d) && { unseen: true }),
       id: null,
       ...placeOn(d),
       ...(way.length > 0 && { way }),

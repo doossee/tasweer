@@ -34,7 +34,7 @@ async function shared(t, files, options) {
     },
     /** Asks for the new version of the branch. */
     async update() {
-      await site.call('git-look', {})
+      site.git('fetch', '-q')
       return site.call('git-update', {})
     },
     choose: (choices) => site.call('choose', { choices }),
@@ -183,4 +183,244 @@ test('одно и то же место в двух файлах спрашива
   assert.deepEqual(model.choice.disputes.map((d) => d.side), ['theirs', 'mine'])
   await site.decide()
   assert.deepEqual(Object.keys(await site.diff()), [two.file])
+})
+
+const WORDS = { 'src/Page.tsx': PAGE, 'src/Card.tsx': CARD, 'locales/ru.json': '{\n  "title": "Скидки"\n}\n', 'locales/uz.json': '{\n  "title": "Chegirmalar"\n}\n' }
+const OTHERS = {
+  'src/Page.tsx': [['Платежи', 'Приходы'], ['text-xl', 'text-2xl'], ['tone="calm"', 'tone="bright"'], ['До конца недели', 'До конца месяца'], ['Сегодня', 'Вчера']],
+  'locales/ru.json': [['Скидки', 'Предложения']],
+}
+/** Five drafts, and a colleague argues with each of them. */
+async function argue(t, options) {
+  const site = await shared(t, WORDS, options)
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })
+  await site.edit({ type: 'class', target: site.by('h1'), changes: { '/fontSize': 'text-3xl', '/weight': 'font-bold' } })
+  await site.edit({ type: 'prop', id: site.by('Card'), name: 'tone', value: 'loud' })
+  await site.edit({ type: 'remove', id: site.by('section'), name: 'Секция «Скидки»' })
+  await site.edit({ type: 'locale', space: 'locales', path: ['title'], locale: 'ru', value: 'Акции' })
+  return site
+}
+
+test('спорные места решаются одним обновлением, а до выбора не меняется ничего', async (t) => {
+  const site = await argue(t)
+  site.maria.push(OTHERS)
+  const before = site.state()
+  let model = await site.update()
+  const [title, size, tone, section, phrase] = ['Приходы', 'text-2xl', 'bright', 'section', 'Предложения'].map((word) => model.choice.disputes.find((d) => JSON.stringify([d.theirs, d.changes]).includes(word)))
+  assert.deepEqual([title, size, tone, section, phrase].map((d) => d.kind), ['text', 'class', 'value', 'gone', 'value'])
+  assert.ok(model.choice.disputes.length === 5 && model.choice.disputes.every((d) => d.side === 'mine' && d.who.name === 'Мария Петрова'))
+  assert.deepEqual([title.base.said, title.mine.said, title.theirs.said, title.id], ['Платежи', 'Выплаты', 'Приходы', site.by('h1')])
+  assert.deepEqual([size.changes.mine, size.changes.theirs], [{ '/fontSize': 'text-3xl' }, { '/fontSize': 'text-2xl' }])
+  assert.deepEqual([phrase.phrase, phrase.mine.said, phrase.theirs.said], [{ key: 'title', locale: 'ru' }, 'Акции', 'Предложения'])
+  assert.deepEqual([site.state(), model.git.behind, model.edits.length], [before, 1, 5])
+  assert.match(await site.page('src/Page.tsx'), /Выплаты/)
+
+  // The page shows what is chosen, and the folder and the edits are as they were.
+  model = await site.choose({ [title.key]: 'theirs', [section.key]: 'theirs', [phrase.key]: 'theirs' })
+  const shown = await site.page('src/Page.tsx')
+  assert.deepEqual([/Приходы/.test(shown), /Выплаты/.test(shown), /До конца месяца/.test(shown), /text-3xl/.test(shown), /loud/.test(shown)], [true, false, true, true, true])
+  // A block that comes back can be shown and called by its name.
+  assert.match(model.choice.disputes.find((d) => d.key === section.key).id, /:\+trial:/)
+  assert.deepEqual([site.state(), model.edits.length], [before, 5])
+  assert.doesNotMatch(shown, /Вчера/)
+
+  model = await site.decide()
+  assert.deepEqual([model.choice, model.git.behind, model.git.back], [null, 0, true])
+  assert.deepEqual(model.edits.map((e) => [e.type, e.stale]), [['class', false], ['prop', false]])
+  assert.match(site.read('src/Page.tsx'), /text-2xl[^]*Приходы[^]*Вчера[^]*bright[^]*До конца месяца/)
+  const diff = await site.diff()
+  assert.deepEqual(Object.keys(diff), ['src/Page.tsx'])
+  assert.match(diff['src/Page.tsx'], /\+ {6}<h1 className="text-3xl font-bold">Приходы<\/h1>/)
+  assert.match(diff['src/Page.tsx'], /\+ {6}<Card title="Заказы" tone="loud" \/>/)
+})
+
+test('«везде ваше» оставляет все правки, а «везде от коллег» убирает только спорные', async (t) => {
+  for (const side of ['mine', 'theirs']) {
+    const site = await argue(t)
+    site.maria.push(OTHERS)
+    await site.choose(sideOf(await site.update(), side))
+    const model = await site.decide()
+    const page = site.read('src/Page.tsx')
+    assert.match(page, /text-2xl[^]*Приходы[^]*Вчера[^]*bright[^]*До конца месяца/, 'the files are those of the branch')
+    const code = Object.values(await site.diff()).join('\n')
+    if (side === 'mine') {
+      assert.equal(model.edits.length, 5)
+      assert.match(code, /\+.*text-3xl font-bold">Выплаты/)
+      assert.match(code, /\+.*tone="loud"/)
+      assert.match(code, /-.*До конца месяца/)
+      assert.match(code, /\+ {2}"title": "Акции"/)
+    } else {
+      // What nobody has argued with stays.
+      assert.deepEqual([model.edits.map((e) => [e.type, e.changes]), code.match(/^[-+].*/gm)], [[['class', { '/weight': 'font-bold' }]], ['-      <h1 className="text-2xl font-semibold">Приходы</h1>', '+      <h1 className="text-2xl font-bold">Приходы</h1>']])
+    }
+  }
+})
+
+test('после обновления можно вернуть всё как было, пока ничего не поменяли', async (t) => {
+  const site = await argue(t)
+  site.put('src/Card.tsx', CARD.replace('p-4', 'p-6'))
+  site.maria.push({ ...OTHERS, 'src/Card.tsx': [['p-4', 'p-8']] })
+  const files = () => ['src/Page.tsx', 'src/Card.tsx', 'locales/ru.json'].map(site.read)
+  const before = [site.state(), files(), await site.diff()]
+  const was = (await site.call('model')).edits
+  await site.choose(sideOf(await site.update(), 'theirs'))
+  let model = await site.decide()
+  assert.deepEqual([model.git.behind, model.git.back, /p-8/.test(site.read('src/Card.tsx'))], [0, true, true])
+  model = await site.call('git-back', {})
+  assert.deepEqual([model.git.behind, model.git.back, model.edits], [1, false, was])
+  assert.deepEqual([site.state(), files(), await site.diff()], before)
+
+  // Something has been done since the update, and taking it back would lose that.
+  await site.update()
+  await site.decide()
+  await site.edit({ type: 'text', id: Object.values((await site.call('model')).elements).find((e) => e.tag === 'p' && e.file === 'src/Page.tsx').id, index: 0, value: 'Завтра' })
+  await assert.rejects(site.call('git-back', {}), /уже что-то поменяли/)
+  model = await site.call('undo', {})
+  assert.equal(model.git.back, true)
+  await site.call('git-back', {})
+  assert.deepEqual([site.state(), files(), await site.diff()], before)
+})
+
+test('пока человек выбирает, он может править дальше, а с сервера может прийти новое', async (t) => {
+  const site = await argue(t)
+  site.maria.push(OTHERS)
+  let model = await site.update()
+  const find = (word) => model.choice.disputes.find((d) => JSON.stringify([d.theirs, d.changes]).includes(word))
+  const [title, tone] = [find('Приходы').key, find('bright').key]
+  model = await site.choose({ [title]: 'theirs', [tone]: 'theirs' })
+  // Whoever writes their own words wants to see them.
+  model = await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Переводы' })
+  const [now, other] = [title, tone].map((key) => model.choice.disputes.find((d) => d.key === key))
+  assert.deepEqual([now.side, now.mine.said, other.side], ['mine', 'Переводы', 'theirs'])
+  assert.match(await site.page('src/Page.tsx'), /Переводы/)
+  // An edit in another place takes no part in it.
+  model = await site.edit({ type: 'text', id: site.by('h3'), index: 0, value: 'Мои дела' }).catch(() => model)
+  assert.equal(model.choice.disputes.find((d) => d.key === tone).side, 'theirs')
+
+  // What has been said is remembered, and only the new is asked about.
+  site.maria.push({ 'src/Page.tsx': [['text-2xl font-semibold', 'text-2xl font-medium']] })
+  model = await site.update()
+  const weight = model.choice.disputes.find((d) => '/weight' in (d.changes?.theirs ?? {}))
+  assert.deepEqual([model.git.behind, find('Приходы').side, find('bright').side, weight.side, weight.changes.theirs], [2, 'mine', 'theirs', 'mine', { '/weight': 'font-medium' }])
+  // Something else to decide about has come while the person was looking.
+  site.maria.push({ 'src/Page.tsx': [['Вчера', 'Позавчера']] })
+  site.git('fetch', '-q')
+  model = await site.decide()
+  assert.deepEqual([model.choice, model.git.behind, model.edits.find((e) => e.type === 'text').value], [null, 0, 'Переводы'])
+  assert.match(site.read('src/Page.tsx'), /Позавчера/)
+})
+
+test('отложенный выбор ничего не меняет, и другой набор правок его закрывает', async (t) => {
+  const site = await argue(t)
+  site.maria.push(OTHERS)
+  const before = site.state()
+  await site.choose(sideOf(await site.update(), 'theirs'))
+  assert.match(await site.page('src/Page.tsx'), /Приходы/)
+  let model = await site.call('choose', {})
+  assert.deepEqual([model.choice, model.edits.length, model.git.behind, site.state()], [null, 5, 1, before])
+  assert.match(await site.page('src/Page.tsx'), /Выплаты/)
+
+  await site.choose(sideOf(await site.update(), 'theirs'))
+  model = await site.call('session-new', {})
+  assert.deepEqual([model.choice, model.edits], [null, []])
+  assert.match(await site.page('src/Page.tsx'), /Платежи/)
+  assert.deepEqual([(await site.decide()).git.behind, site.state()], [1, before])
+  // With nothing to argue about the branch is brought up to date at once.
+  model = await site.update()
+  assert.deepEqual([model.choice, model.git.behind], [null, 0])
+  // The edits of the first set have met the new code without anybody to ask. A phrase is written over by its key.
+  model = await site.call('session-open', { id: model.sessions.find((s) => s.id !== model.session).id })
+  assert.deepEqual(model.edits.filter((e) => !e.waits).map((e) => e.type), ['locale'])
+  await site.call('choose', { about: 'edits' })
+  model = await site.decide()
+  assert.deepEqual([model.edits.length, model.edits.filter((e) => e.stale)], [5, []])
+  assert.match(Object.values(await site.diff()).join('\n'), /\+.*text-3xl font-bold">Выплаты/)
+})
+
+test('правки, которым помешал чужой код, ждут, и человек решает по каждой', async (t) => {
+  const site = await argue(t)
+  // The same words as the person's own, another tone, and nothing else in the way.
+  site.maria.push({ 'src/Page.tsx': [['Платежи', 'Выплаты'], ['tone="calm"', 'tone="bright"']] })
+  site.git('pull', '-q')
+  let model = await site.until((m) => m.edits.some((e) => e.waits))
+  assert.deepEqual(model.edits.map((e) => [e.type, e.stale, Boolean(e.present), Boolean(e.waits)]).sort(), [['class', false, false, false], ['locale', false, false, false], ['prop', true, false, true], ['remove', false, false, false], ['text', true, true, false]])
+  const waiting = async () => (await site.call('model')).edits.filter((e) => e.stale).length
+  model = await site.call('choose', { about: 'edits' })
+  const [{ key, mine, theirs, who }] = model.choice.disputes
+  assert.deepEqual([model.choice.disputes.length, mine.said, theirs.said, who], [1, 'loud', 'bright', null])
+  assert.match(await site.page('src/Page.tsx'), /loud/)
+  await site.choose({ [key]: 'theirs' })
+  assert.match(await site.page('src/Page.tsx'), /bright/)
+  model = await site.decide()
+  assert.deepEqual([model.choice, model.edits.map((e) => e.type).sort()], [null, ['class', 'locale', 'remove', 'text']])
+  // It is a step like any other.
+  await site.call('undo', {})
+  assert.equal(await waiting(), 2)
+  await site.call('choose', { about: 'edits' })
+  await site.decide()
+  assert.match((await site.diff())['src/Page.tsx'], /-.*tone="bright"[^]*\+.*tone="loud"/)
+  assert.equal(await waiting(), 1)
+})
+
+test('в файлах, в коммитах и в правках одно место спрашивают один раз', async (t) => {
+  const site = await shared(t, WORDS)
+  // Three versions of the same words, and the person sees the last of them.
+  site.put('src/Page.tsx', PAGE.replace('Платежи', 'Из коммита'))
+  site.put('src/Card.tsx', CARD.replace('p-4', 'p-6'))
+  site.git('commit', '-qam', 'wip')
+  site.put('src/Page.tsx', PAGE.replace('Платежи', 'Из файла').replace('Сегодня', 'Сейчас'))
+  await site.until((m) => Object.values(m.elements).some((e) => e.texts.some((one) => one.value === 'Из файла')))
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Из правки' })
+  site.maria.push({ 'src/Page.tsx': [['Платежи', 'Приходы']], 'src/Card.tsx': [['p-4', 'p-8']] })
+
+  let model = await site.update()
+  assert.deepEqual(model.choice.disputes.map((d) => [d.file, d.kind, d.changes?.mine ?? d.mine.said]), [['src/Card.tsx', 'class', { '/p': 'p-6' }], ['src/Page.tsx', 'text', 'Из правки']])
+  model = await site.decide()
+  // The edit is still an edit, the file keeps its own words under it, and the commits are joined.
+  assert.deepEqual([model.git.behind, model.git.ahead, model.edits.map((e) => [e.type, e.value, e.stale])], [0, 2, [['text', 'Из правки', false]]])
+  assert.match(site.read('src/Page.tsx'), /Из файла[^]*Сейчас/)
+  assert.match(site.git('show', 'HEAD:src/Page.tsx'), /Из коммита[^]*Сегодня/)
+  assert.match(site.git('show', 'HEAD:src/Card.tsx'), /p-6/)
+  assert.deepEqual([site.git('log', '-1', '--format=%P').split(' ').length, site.git('status', '--porcelain')], [2, 'M src/Page.tsx'])
+  assert.equal((await site.call('git-back', {})).git.behind, 1)
+  assert.deepEqual([site.git('log', '-1', '--format=%s'), /Из файла/.test(site.read('src/Page.tsx'))], ['wip', true])
+
+  await site.choose(sideOf(await site.update(), 'theirs'))
+  model = await site.decide()
+  assert.deepEqual([model.edits, /Приходы[^]*Сейчас/.test(site.read('src/Page.tsx')), /p-8/.test(site.read('src/Card.tsx'))], [[], true, true])
+})
+
+test('новое в одном месте остаётся и у вас, и у коллег', async (t) => {
+  const site = await shared(t, WORDS)
+  let model = await site.edit({ type: 'insert', place: { after: site.by('h1') }, block: 'text' })
+  await site.edit({ type: 'text', id: model.select, index: 0, value: 'Моё новое' })
+  site.maria.push({ 'src/Page.tsx': [['      <p className="text-sm">Сегодня</p>', '      <p className="text-sm">Новое Марии</p>\n      <p className="text-sm">Сегодня</p>']] })
+  model = await site.update()
+  // Nothing is lost whatever the person says, so there is nothing that has to be asked.
+  const page = async () => [site.read('src/Page.tsx'), Object.values(await site.diff()).join('\n')]
+  if (model.choice) {
+    assert.deepEqual(model.choice.disputes.map((d) => [d.kind, d.side]), [['added', 'both']])
+    model = await site.decide()
+  }
+  assert.equal(model.git.behind, 0)
+  const [code, diff] = await page()
+  assert.match(code, /Новое Марии/)
+  assert.match(diff, /^\+.*Моё новое/m)
+  assert.doesNotMatch(diff, /^-/m)
+})
+
+test('проект в папке репозитория: соседние папки обновляются сами', async (t) => {
+  const site = await shared(t, { 'app/src/Page.tsx': PAGE, 'app/src/Card.tsx': CARD, 'app/package.json': '{"type":"module"}', 'api/index.js': 'one\n' }, { inside: 'app' })
+  await site.edit({ type: 'text', id: site.by('h1'), index: 0, value: 'Выплаты' })
+  site.put('../api/index.js', 'mine\n')
+  site.maria.push({ 'app/src/Page.tsx': [['Платежи', 'Приходы']], 'api/index.js': 'theirs\n', 'api/new.js': 'new\n' })
+  let model = await site.update()
+  const seen = () => model.choice.disputes.map((d) => [d.file, d.id, d.unseen])
+  assert.deepEqual(seen(), [['api/index.js', null, undefined], ['app/src/Page.tsx', site.by('h1'), undefined]])
+  const [api, title] = model.choice.disputes.map((d) => d.key)
+  model = await site.choose({ [api]: 'theirs', [title]: 'theirs' })
+  assert.deepEqual(seen(), [['api/index.js', null, true], ['app/src/Page.tsx', site.by('h1'), undefined]])
+  await site.choose({ [api]: 'mine' })
+  model = await site.decide()
+  assert.deepEqual([model.edits, model.git.behind, site.read('../api/index.js'), site.read('../api/new.js')], [[], 0, 'mine\n', 'new\n'])
 })
