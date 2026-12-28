@@ -181,6 +181,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     return "usual"
   })
   const [greeted, setGreeted] = useKept("greeted", false)
+  /** Something has been selected at least once. Until then the button of that mode says its name, and a double click offers it. */
+  const [used, setUsed] = useKept("used", greeted)
+  const offered = useRef(false)
   /** The hint gives way to the site after a while, and comes back next time until something is selected. */
   const [hinting, setHinting] = useState(true)
   useEffect(() => {
@@ -868,7 +871,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
 
   useEffect(() => {
-    if (current) setGreeted(true)
+    if (!current) return
+    setGreeted(true)
+    setUsed(true)
   }, [current])
 
   /** Components that are opened on a stage of their own, not on the page. */
@@ -1116,7 +1121,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         </SegmentedItem>
         <SegmentedItem value="select" aria-label="Правка" title={`Правка${hint("edit")}`}>
           <MousePointer2 />
-          {tool === "select" && <span className="@max-[1024px]:hidden">Правка</span>}
+          {(tool === "select" || !used) && <span className={cn(used && "@max-[1024px]:hidden")}>Правка</span>}
         </SegmentedItem>
       </Segmented>
       {!staged && tool !== "view" && (
@@ -1294,6 +1299,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       setSelected(id)
                       showTab("props")
                       say(message)
+                    }}
+                    onWish={(write) => {
+                      if (used || offered.current) return
+                      offered.current = true
+                      setHinting(false)
+                      const edit = () => {
+                        write()
+                        pickTool("select")
+                      }
+                      say("Текст меняется в режиме правки", false, { label: "Править", run: edit })
                     }}
                     onKey={onSiteKey}
                     onTouch={() => enter("site")}

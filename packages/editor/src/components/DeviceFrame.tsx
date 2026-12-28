@@ -67,6 +67,8 @@ type Props = {
   onLocked(message: string, open?: (() => void) | null): void
   /** What was asked for can be done in the properties of this element. */
   onFields(id: string, message: string): void
+  /** Words were double-clicked while the site is in use. After `write` they are written as soon as the site is edited. */
+  onWish(write: () => void): void
   /** Keys pressed while the site itself has the keyboard. */
   onKey(e: KeyboardEvent): void
   /** The site has been pressed while it is in use. */
@@ -163,6 +165,8 @@ export function DeviceFrame(props: Props) {
   const outlined = useRef(false)
   const read = useRef<Tree | null>(null)
   const typing = useRef(false)
+  /** Words to write once the site is not in use any more. */
+  const wished = useRef<Words | null>(null)
 
   /** The last error of the page. One that React has caught breaks a part of the page, any other only counts when nothing is left of it. */
   const fault = useRef<{ message: string; at: number; caught: boolean } | null>(null)
@@ -250,6 +254,10 @@ export function DeviceFrame(props: Props) {
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
+    d.addEventListener('dblclick', ({ clientX: x, clientY: y }) => {
+      const said = latest.current.interactive && wordsAt(d, x, y)
+      if (said && said.nodeType === 3 && over(said, x, y)) latest.current.onWish(() => (wished.current = said))
+    })
     for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
     d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
     // React tells of the errors that a boundary has caught only here.
@@ -309,6 +317,12 @@ export function DeviceFrame(props: Props) {
     ;(doc()?.activeElement as HTMLElement | null)?.blur()
     if (document.activeElement === iframe.current) iframe.current!.blur()
     window.focus()
+    const [place] = wished.current ? rangeOf(wished.current).getClientRects() : []
+    wished.current = null
+    if (!place) return
+    const at = { x: place.left + place.width / 2, y: place.top + place.height / 2 }
+    pick(reachable(model, nodeOn(at), entered))
+    dive(at)
   }, [interactive])
 
   /** The copy of the selected element that is worked on, or nothing while it is not on the page. */
@@ -342,8 +356,8 @@ export function DeviceFrame(props: Props) {
     const box = overlay.current!.getBoundingClientRect()
     return { x: (e.clientX - box.left - zoom.x) / shown, y: (e.clientY - box.top - zoom.y) / shown }
   }
-  const nodeAt = (e: Pointer): TreeNode | null => {
-    const { x, y } = point(e)
+  const nodeAt = (e: Pointer) => nodeOn(point(e))
+  const nodeOn = ({ x, y }: { x: number; y: number }): TreeNode | null => {
     let dom: Element | null = doc()?.elementFromPoint(x, y) ?? null
     while (dom && !tree?.byDom.has(dom)) dom = dom.parentElement
     return dom ? tree!.byDom.get(dom)! : null
@@ -469,10 +483,13 @@ export function DeviceFrame(props: Props) {
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    const hit = nodeAt(e)
+    if (!e.shiftKey && !e.altKey) dive(point(e))
+  }
+  /** What a double click is for: to write the words at a point, or to open the component there. */
+  const dive = ({ x, y }: { x: number; y: number }) => {
+    const hit = nodeOn({ x, y })
     const picked = reachable(model, hit, entered)
-    if (!picked || e.shiftKey || e.altKey) return
-    const { x, y } = point(e)
+    if (!picked) return
     const said = wordsAt(doc()!, x, y)
     if (said && editText(said, hit)) return
     const component = model.elements[picked.id].component
