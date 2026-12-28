@@ -1,0 +1,588 @@
+// Pictures of the site: finds where the code says which one is shown, and puts another one there, or a new one
+// beside it, the way the project does it: in the same folder, by an import or by an address.
+import { randomBytes } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import MagicString from 'magic-string'
+import { isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
+import { tokens } from './classes.js'
+import { EditError } from './errors.js'
+import { addImports, dropImports } from './imports.js'
+import { sameEnds } from './layout.js'
+import { parseModule, parseSource, tagName } from './parse.js'
+import { sourceOf } from './render.js'
+import { constantsOf } from './sitemap.js'
+import { wordsOf } from './slug.js'
+import { addressesIn, isBase, isPicture, placesIn, placesOf, swapped } from './sources.js'
+
+/** Attributes that name a picture and do not show it, or do something else altogether. */
+const ASIDE = /^(on[A-Z]\w*|key|id|ref|href|to|alt|title|aria-.*)$/
+/** A part of an address that the code alone does not tell. */
+const UNKNOWN = '\0'
+/** Folders where pictures are kept as a rule, the most telling first. */
+const FOLDERS = { import: ['assets/images', 'assets/img', 'assets/pictures', 'assets', 'images', 'img'], address: ['images', 'img', 'assets/images', 'assets/img', 'pictures', 'assets'] }
+/** Folders of small drawings: a photo has no place there. */
+const DRAWINGS = /(^|\/)(icons?|svgs?|logos?|flags|sprites?)$/i
+const FROM_DATA = 'Эта картинка приходит из данных, а не из кода сайта.'
+
+const newId = () => randomBytes(4).toString('hex')
+const isVector = (file) => /\.svg$/i.test(file)
+const isFar = (address) => /^([a-z][a-z\d+.-]*:|\/\/)/i.test(address)
+const normal = (address) => {
+  try {
+    return new URL(address, 'https://localhost').href
+  } catch {
+    return address
+  }
+}
+const decoded = (text) => {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+/** An SVG as it is inside of an address: Vite puts small ones there, with other quotes and without blanks. */
+const drawn = (text) => decoded(text).replace(/[\s"']+/g, '')
+const drawnIn = (address) => {
+  const [, coded, data] = address.match(/^data:image\/svg\+xml[^,]*?(;base64)?,(.*)$/is) ?? []
+  return data === undefined ? null : drawn(coded ? Buffer.from(data, 'base64').toString() : data)
+}
+const camel = (stem) => wordsOf(stem).map((word, i) => (i ? word[0].toUpperCase() + word.slice(1) : word)).join('')
+const dirOf = (file) => path.posix.dirname(file)
+/** How far two folders are from each other. */
+const apart = (a, b) => {
+  const [one, two] = [a, b].map((dir) => dir.split('/'))
+  let same = 0
+  while (same < one.length && one[same] === two[same]) same++
+  return one.length + two.length - 2 * same
+}
+
+export class Images {
+  /** @param {import('./project.js').Project} project */
+  constructor(project) {
+    this.project = project
+    this.known = new Map()
+  }
+
+  /** The code of the project with its drafts, by file. */
+  get codes() {
+    return (this.all ??= new Map(this.project.codes(this.project.phrases())))
+  }
+
+  /** A file as it is going to be written, read as code. Null when it cannot be. JSON is code too, once it is in brackets. */
+  plain(file) {
+    if (this.known.has(file)) return this.known.get(file)
+    let mod = null
+    try {
+      if (/\.json$/.test(file)) mod = { file, code: `(${this.project.text(file) ?? this.project.disk(file)})`, imports: [], exports: new Map(), passed: new Map(), stars: [] }
+      else mod = parseModule(file, this.codes.get(file) ?? this.project.current(file))
+      mod.ast ??= parseSource(mod.code)
+    } catch {} // The page shows what is wrong with the file.
+    this.known.set(file, mod)
+    return mod
+  }
+
+  /** The picture of the project behind an address of the page. */
+  fileAt(address) {
+    if (isFar(address)) return null
+    const { base, shared } = this.project
+    const route = decoded(address.split(/[?#]/)[0])
+    if (route.startsWith('/@fs/')) return this.isHere(this.project.rel(route.slice(4)))
+    const at = path.posix.join('/', base !== '/' && route.startsWith(base) ? route.slice(base.length) : route)
+    return (shared && this.isHere(shared + at)) || this.isHere(at.slice(1))
+  }
+
+  isHere(file) {
+    return isPicture(file) && this.project.holds(file) ? file : null
+  }
+
+  /** The file behind an import. A picture of the public folder may be imported too, by its address on the site. */
+  async importOf(source, from) {
+    const file = await this.project.resolveFile(source, from)
+    return file && this.project.holds(file) ? file : this.fileAt(source)
+  }
+
+  /** What a name of a module stands for: a picture, or the code that it was given. Index files pass names on. */
+  async defined(mod, name, depth = 0) {
+    if (!mod || depth > 6) return null
+    const i = mod.imports.find((x) => x.local === name)
+    if (i) return this.handed(await this.importOf(i.source, mod.file), i.imported, depth + 1)
+    const value = constantsOf(mod.ast).get(name)
+    return value ? { mod, value } : null
+  }
+
+  /** The same for a name that a file gives to others. */
+  async handed(file, name, depth = 0) {
+    if (!file || depth > 6) return null
+    if (isPicture(file)) return { file }
+    const mod = this.plain(file)
+    if (!mod) return null
+    if (mod.exports.has(name)) return this.defined(mod, mod.exports.get(name), depth + 1)
+    const passed = mod.passed.get(name)
+    if (passed) return this.handed(await this.importOf(passed.source, file), passed.imported, depth + 1)
+    for (const star of mod.stars) {
+      const found = await this.handed(await this.importOf(star, file), name, depth + 1)
+      if (found) return found
+    }
+    return null
+  }
+
+  /** What a string of the code comes to. */
+  async textOf(mod, node, depth = 0) {
+    if (isBase(node)) return this.project.base
+    const each = async (nodes) => (await Promise.all(nodes.map((one) => this.textOf(mod, one, depth + 1)))).join('')
+    switch (node?.type) {
+      case 'StringLiteral':
+        return node.value
+      case 'TemplateElement':
+        return node.value.cooked
+      case 'TemplateLiteral':
+        return each(node.quasis.flatMap((quasi, i) => (i < node.expressions.length ? [quasi, node.expressions[i]] : [quasi])))
+      case 'BinaryExpression':
+        return each([node.left, node.right])
+      case 'TSAsExpression': case 'TSSatisfiesExpression': case 'ParenthesizedExpression':
+        return this.textOf(mod, node.expression, depth)
+      case 'Identifier': {
+        const found = depth < 6 && (await this.defined(mod, node.name))
+        if (found?.value) return this.textOf(found.mod, found.value, depth + 1)
+      }
+    }
+    return UNKNOWN
+  }
+
+  /** What a place of the code shows: files of the project, addresses, and ends of those that are not known in full. */
+  async targets(mod, { node, near }) {
+    if (node.type === 'Identifier') {
+      const found = await this.defined(mod, node.name)
+      return found?.file ? [{ file: found.file }] : []
+    }
+    const text = await this.textOf(mod, node)
+    return addressesIn(text).flatMap((address) => {
+      const at = address.lastIndexOf(UNKNOWN)
+      if (at >= 0) return isPicture(address.slice(at + 1).split(/[?#]/)[0]) ? [{ end: address.slice(at + 1) }] : []
+      const file = near && !address.startsWith('/') ? this.isHere(path.posix.join(dirOf(mod.file), decoded(address))) : this.fileAt(address)
+      return [file ? { file } : { address }]
+    })
+  }
+
+  /** What the page shows, by the address that it has there. */
+  shown(src) {
+    const file = this.fileAt(src)
+    return { address: src, file, drawn: drawnIn(src) }
+  }
+
+  isShown(target, shown) {
+    if (shown.file || (target.file && !shown.drawn)) return target.file ? target.file === shown.file : Boolean(target.end) && shown.file.endsWith(decoded(target.end))
+    if (shown.drawn) return Boolean(target.file) && isVector(target.file) && drawn(this.project.bytes(target.file).toString()) === shown.drawn
+    if (target.end) return new URL(normal(shown.address)).pathname.endsWith(target.end.split(/[?#]/)[0])
+    return target.address !== '' && normal(target.address) === normal(shown.address)
+  }
+
+  async shows(mod, place, shown) {
+    return (await this.targets(mod, place)).find((target) => this.isShown(target, shown))
+  }
+
+  /**
+   * Where the code says which picture this is.
+   * @param {{ ids?: string[], src: string, nth?: [number, number] }} asked `ids` are the elements that the picture comes through, the nearest first, `src` its address on the page, and `nth` tells which one of its copies it is
+   * @returns {Promise<object[]>} one place, or several that only the person can tell apart
+   */
+  async find({ ids = [], src, nth }) {
+    const shown = this.shown(src)
+    const files = []
+    for (const id of ids) {
+      const { file, live, element } = this.project.find(id)
+      if (!element) continue
+      files.push(file)
+      for (const attr of element.node.openingElement.attributes) {
+        if (attr.type !== 'JSXAttribute' || ASIDE.test(tagName(attr.name))) continue
+        for (const [at, place] of placesOf(attr.value).entries()) {
+          const target = await this.shows(live, place, shown)
+          if (target) return [{ ...place, target, mod: live, id, element, attr, name: tagName(attr.name), at, line: element.line }]
+        }
+      }
+    }
+    const [first, ...others] = await this.nearest(files, shown)
+    if (!others.length) return first ? [first] : []
+    // Copies of one element follow the list that they are made from.
+    const own = nth && [first, ...others].filter((place) => place.lists?.some((list) => list.size === nth[1] && list.at === nth[0]))
+    return own?.length === 1 ? own : [first, ...others]
+  }
+
+  /** Places outside of tags: in data, in constants, in styles. Those in the files around come first, then in what they import, and then anywhere. */
+  async nearest(files, shown) {
+    const name = shown.file ? path.posix.basename(shown.file) : decoded(new URL(normal(shown.address)).pathname).split('/').at(-1)
+    if (!name || shown.drawn) return []
+    const has = (code) => code.includes(name) || code.includes(encodeURI(name))
+    const passed = await this.passedOn(shown, has)
+    const wanted = [...this.codes].filter(([, code]) => has(code) || passed.some((one) => code.includes(one))).map(([file]) => file)
+    const data = this.project.filesLike(/\.json$/).filter((file) => has(this.project.text(file) ?? ''))
+    const used = await Promise.all(files.flatMap((file) => (this.plain(file)?.imports ?? []).map((i) => this.importOf(i.source, file))))
+    const groups = [files, used, [...wanted, ...data]].map((group) => [...new Set(group)].filter((file) => wanted.includes(file) || data.includes(file)))
+    let tags = []
+    for (const group of groups) {
+      const found = (await Promise.all(group.map((file) => this.said(file, shown)))).flat()
+      const free = found.filter((place) => !place.tag)
+      if (free.length) return free
+      if (!tags.length) tags = found
+    }
+    const styles = this.project.filesLike(/\.(css|scss|sass|less)$/).flatMap((file) => this.styled(file, shown))
+    return styles.length ? styles : tags
+  }
+
+  /** Names under which index files give a picture to others. */
+  async passedOn(shown, has) {
+    const found = new Set()
+    for (const [file, code] of this.codes) {
+      if (!has(code) || !/\bexport\b/.test(code)) continue
+      const mod = this.plain(file)
+      for (const name of [...(mod?.exports.keys() ?? []), ...(mod?.passed.keys() ?? [])]) if (name !== 'default' && (await this.handed(file, name))?.file === shown.file && shown.file) found.add(name)
+    }
+    return [...found]
+  }
+
+  /** Places of one file of the code that show the picture. */
+  async said(file, shown) {
+    const mod = this.plain(file)
+    if (!mod) return []
+    const found = []
+    for (const place of placesIn(mod.ast)) {
+      if (place.node.type === 'Identifier' && !mod.imports.some((i) => i.local === place.node.name)) continue
+      // A part of a sum that has been found as a whole.
+      if (found.some(({ node }) => node.start <= place.node.start && node.end >= place.node.end)) continue
+      const target = await this.shows(mod, place, shown)
+      if (target) found.push({ ...place, target, mod, file, line: place.node.loc.start.line })
+    }
+    return found
+  }
+
+  /** Places of a stylesheet that show the picture. */
+  styled(file, shown) {
+    const code = this.project.text(file) ?? ''
+    if (!shown.file || !code.includes('url(')) return []
+    return [...code.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/g)].flatMap((m) => {
+      const [address] = m[2].split(/[?#]/)
+      const at = address.startsWith('/') ? this.fileAt(address) : isFar(address) ? null : this.isHere(path.posix.join(dirOf(file), decoded(address)))
+      return at === shown.file ? [{ file, css: code, start: m.index, end: m.index + m[0].length, target: { file: at }, line: code.slice(0, m.index).split('\n').length, name: 'url' }] : []
+    })
+  }
+
+  /** Every picture that the code names, and how it does that. */
+  async examples() {
+    if (this.seen) return this.seen
+    const found = []
+    for (const [file, code] of this.codes) {
+      for (const { 0: whole, 1: text, index } of code.matchAll(/["'`]((?:[^"'`\n\\]|\\.)*?\.(?:png|jpe?g|gif|webp|avif|svg))(?:\?[^"'`\n]*)?["'`]/gi)) {
+        const before = code.slice(Math.max(0, index - 30), index)
+        const isImport = /(\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*$/.test(before)
+        const isNear = /\bnew URL\(\s*$/.test(before)
+        const based = text.replace(/^.*\$\{import\.meta\.env\.BASE_URL\}/, '/')
+        const at = isImport ? await this.importOf(text, file) : isNear ? this.isHere(path.posix.join(dirOf(file), text)) : this.fileAt(addressesIn(based)[0] ?? based)
+        if (at) found.push({ from: file, file: at, source: whole.slice(1, -1), form: isImport || isNear || !this.isShared(at) ? 'import' : 'address' })
+      }
+    }
+    return (this.seen = found)
+  }
+
+  isShared(file) {
+    const { shared } = this.project
+    return Boolean(shared) && file.startsWith(`${shared}/`)
+  }
+
+  /** Whether TypeScript of this project knows what an import of a picture gives. */
+  get isTyped() {
+    if (!this.project.exists('tsconfig.json')) return true
+    const told = [...this.project.filesLike(/\.d\.ts$/), ...fs.readdirSync(this.project.root).filter((f) => /^tsconfig.*\.json$|\.d\.ts$/.test(f))]
+    return told.some((file) => /vite\/client|declare module\s+["']\*\.(png|jpe?g|webp|svg)/.test(this.project.disk(file)))
+  }
+
+  /**
+   * The folder for a new picture: where the project keeps such ones, or where most projects do.
+   * @param {string} from the file that is going to show it
+   * @param {'address' | null} only a place that can name a picture by its address alone
+   */
+  async folder(from, vector, only = null) {
+    const { project } = this
+    const src = project.rel(project.src)
+    const examples = (await this.examples()).filter((e) => !e.file.startsWith('..') && (!only || e.form === only))
+    const rated = new Map()
+    for (const e of examples) {
+      const alike = isVector(e.file) === vector
+      // The very top of the public folder is for the icon of the site and the like.
+      const weight = (e.from === from ? 60 : 12 / (1 + apart(dirOf(e.from), dirOf(from)))) * (alike ? 1 : 0.1) * (dirOf(e.file) === project.shared ? 0.3 : 1)
+      const key = `${e.form} ${dirOf(e.file)}`
+      const group = rated.get(key) ?? { form: e.form, folder: dirOf(e.file), weight: 0, alike: false }
+      rated.set(key, Object.assign(group, { weight: group.weight + weight, alike: group.alike || alike }))
+    }
+    const [best] = [...rated.values()].sort((a, b) => b.weight - a.weight)
+    if (best?.alike) return best.folder
+    const of = { import: src, address: project.shared }
+    const isThere = (folder) => fs.statSync(path.join(project.root, folder), { throwIfNoEntry: false })?.isDirectory()
+    const usual = (form) => (of[form] ? FOLDERS[form].map((name) => `${of[form]}/${name}`).find(isThere) : null)
+    if (best && !DRAWINGS.test(best.folder) && best.folder !== project.shared) return usual(best.form) ?? best.folder
+    const forms = only ? [only] : best ? [best.form] : ['import', 'address']
+    for (const form of forms) if (usual(form)) return usual(form)
+    const byAddress = only || best?.form === 'address' || (!best && !this.isTyped && project.base === '/')
+    return byAddress && project.shared ? `${project.shared}/images` : `${src}/assets`
+  }
+
+  /** The picture may be in the project already: then nothing new is put there. */
+  already(kept) {
+    const bytes = this.project.assets.read(kept)
+    const roots = [this.project.src, this.project.shared && path.join(this.project.root, this.project.shared)].filter(Boolean)
+    for (const root of roots) {
+      for (const file of this.project.filesLike(/./, root)) {
+        const full = path.join(this.project.root, file)
+        if (isPicture(file) && fs.statSync(full).size === bytes.length && isSame(fs.readFileSync(full), kept)) return file
+      }
+    }
+    return null
+  }
+
+  /** Where the new picture is going to be, and whether it has to be brought there. `but` are edits that the new ones take the place of. */
+  async place({ kept, name }, { from, was, owner, folder, only, but = [] }) {
+    if (!KEPT.test(kept ?? '')) throw new EditError('Файла картинки нет. Выберите её ещё раз.')
+    const there = this.already(kept)
+    if (there && !(only === 'address' && !this.isShared(there))) return { file: there, fresh: false }
+    const drafts = this.project.edits.filter((e) => e.type === 'asset' && !but.includes(e))
+    const same = drafts.find((e) => e.kept === kept && !(only === 'address' && !this.isShared(e.file)))
+    if (same) return { file: same.file, fresh: true }
+    const kind = path.extname(kept).slice(1)
+    const home = folder ?? (await this.folder(from, kind === 'svg', only))
+    const full = path.join(this.project.root, home)
+    const beside = [...(fs.existsSync(full) ? fs.readdirSync(full) : []), ...drafts.filter((e) => dirOf(e.file) === home).map((e) => path.posix.basename(e.file))].filter(isPicture)
+    return { file: `${home}/${nameFor({ given: name, was, owner, kind, beside })}`, fresh: true }
+  }
+
+  /** The address of a picture of the public folder, as the code writes it. */
+  addressOf(file) {
+    return encodeURI(file.slice(this.project.shared.length))
+  }
+
+  /** How a file imports a picture: beside the others, by the name that the project gives to its folders, or from the file itself. */
+  async sourceOf(file, from, like) {
+    const name = path.posix.basename(file)
+    // An index file may have given the old one, and does not know the new one.
+    const next = like && dirOf(like.file) === dirOf(file) ? swapped(like.source, path.posix.basename(like.file), name) : null
+    if (next) return next
+    const beside = (await this.examples()).filter((e) => e.form === 'import' && dirOf(e.file) === dirOf(file) && !e.source.startsWith('.'))
+    const known = beside.find((e) => e.from === from) ?? beside[0]
+    if (known) return `${dirOf(known.source)}/${name}`
+    const relative = path.posix.relative(dirOf(from), file)
+    const near = relative.startsWith('.') ? relative : `./${relative}`
+    const own = (this.plain(from)?.imports ?? []).map((i) => i.source)
+    if (!near.startsWith('../') && own.some((source) => source.startsWith('.'))) return near
+    for (const [at, sources] of [[from, own], ...[...this.codes.keys()].map((one) => [one, null])]) {
+      for (const source of sources ?? this.plain(at)?.imports.map((i) => i.source) ?? []) {
+        if (/^\.|^\//.test(source)) continue
+        const to = await this.project.resolveFile(source, at)
+        const short = await this.shortened(source, to, file)
+        if (short) return short
+      }
+      if (sources === null && this.checked++ > 40) break
+    }
+    return near
+  }
+
+  /** `@/ui/button` for src/ui/button.tsx says that `@/` stands for src/. */
+  shortened(source, to, file) {
+    if (!to) return null
+    const [names, folders] = [source.split('/'), to.replace(/(\/index)?\.\w+$/, '').split('/')]
+    while (names.length > 1 && names.at(-1) === folders.at(-1)) names.pop(), folders.pop()
+    const start = `${folders.join('/')}/`
+    return names.length < source.split('/').length && file.startsWith(start) ? `${names.join('/')}/${file.slice(start.length)}` : null
+  }
+
+  /** The name of an import, in the way of the one it takes the place of: `heroImg` for hero.jpg makes `teaImg` of tea.jpg. */
+  localOf(file, mod, like) {
+    const plain = camel(stemOf(file)).replace(/^(?=\d)/, 'picture')
+    const was = like && camel(stemOf(like.file))
+    const tail = was && like.local.toLowerCase().startsWith(was.toLowerCase()) ? like.local.slice(was.length) : ''
+    const own = /^([A-Z]\w*)?$/.test(tail) ? tail : ''
+    const cased = like && /^[A-Z]/.test(like.local) ? plain[0].toUpperCase() + plain.slice(1) : plain
+    const isFree = (name) => {
+      try {
+        parseSource(`let ${name}`)
+      } catch {
+        return false // A word of the language, such as `new`.
+      }
+      return !new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(mod.code)
+    }
+    const names = [cased + own, `${cased}Img`, `${cased}Image`]
+    for (let n = 2; ; n++) {
+      const free = names.find(isFree)
+      if (free) return free
+      names.push(`${cased}${n}`)
+    }
+  }
+
+  /** Makes a picture known to a file by a name. */
+  async importFor(file, mod, like) {
+    for (const i of mod.imports) if (i.imported === 'default' && (await this.importOf(i.source, mod.file)) === file) return { component: i.local, imported: 'default', importPath: i.source }
+    return { component: this.localOf(file, mod, like), imported: 'default', importPath: await this.sourceOf(file, mod.file, like) }
+  }
+
+  /** Another picture for a place of the code, written the way it is written there. */
+  async written({ mod, node, near, target, attr }, file) {
+    const text = mod.code.slice(node.start, node.end)
+    const isName = node.type === 'Identifier'
+    // Beside the old one only the name of the file is another.
+    const next = !isName && target.file && dirOf(target.file) === dirOf(file) ? swapped(text, path.posix.basename(target.file), path.posix.basename(file)) : null
+    if (next) return { code: next, needs: [] }
+    const quote = node.type === 'StringLiteral' ? text[0] : /from\s+'/.test(mod.code) ? "'" : '"'
+    const styled = !isName && /\burl\(/.test(text)
+    if (this.isShared(file)) {
+      const address = this.addressOf(file)
+      const based = this.project.base === '/' ? null : `\${import.meta.env.BASE_URL}${address.slice(1)}`
+      if (styled && attr?.value === node) return { code: text.replace(/url\([^)]*\)/, `url(${address})`), needs: [] }
+      if (based) return { code: `\`${styled ? `url(${based})` : based}\``, needs: [] }
+      return { code: quote + (styled ? text.slice(1, -1).replace(/url\([^)]*\)/, `url(${address})`) : address) + quote, needs: [] }
+    }
+    if (near) {
+      const relative = path.posix.relative(dirOf(mod.file), file)
+      return { code: `${quote}${relative.startsWith('.') ? relative : `./${relative}`}${quote}`, needs: [] }
+    }
+    const old = isName && mod.imports.find((i) => i.local === node.name)
+    const need = await this.importFor(file, mod, old && target.file && { ...old, file: target.file })
+    return { code: styled ? `\`url(\${${need.component}})\`` : need.component, needs: [need] }
+  }
+
+  /**
+   * Puts another picture in the place of one.
+   * @param {{ ids?: string[], src: string, nth?: [number, number], index?: number, kept: string, name?: string, width?: number, height?: number }} asked `index` is the choice of the person when there are several places
+   */
+  async replace({ ids, src, nth, index, kept, name, width, height, page }) {
+    const { project } = this
+    const [place, places] = await this.chosen({ ids, src, nth, index })
+    const isTag = Boolean(place.id)
+    // The same place may have got another picture already: the new one goes on with that edit.
+    const last = isTag
+      ? project.edits.find((e) => e.type === 'picture' && e.id === place.id && e.name === place.name && e.at === place.at)
+      : project.edits.findLast((e) => e.file === place.file)
+    const again = last?.picture?.file && last.picture.file === place.target.file ? last : null
+    if (again && !isTag) {
+      const before = project.edits
+      project.drop(again)
+      try {
+        return await new Images(project).replace({ ids, src: again.picture.src, nth, index: again.picture.index, kept, name, width, height, page })
+      } catch (error) {
+        project.edits = before
+        throw error
+      }
+    }
+    const old = place.target.file
+    const inside = old && !old.startsWith('..') && !old.includes('node_modules/')
+    const only = place.name === 'className' ? 'address' : null
+    const [from, owner] = [place.mod?.file ?? place.file, place.element?.owner ?? null]
+    const was = again ? again.picture.was : (old ?? null)
+    const { file, fresh } = await this.place({ kept, name }, { from, owner, was, only, folder: inside && !(only && !this.isShared(old)) ? dirOf(old) : null, but: again ? project.pairedWith([again]) : [] })
+    if (file === old && !fresh) return { files: [], select: null }
+    const pair = newId()
+    const picture = { file, was, src: again?.picture.src ?? src, name: path.posix.basename(file), ...(places > 1 && { index }) }
+    const files = isTag ? await this.inTag(place, file, { pair, picture, width, height }) : await this.inCode(place, file, { pair, picture, id: ids?.[0], page })
+    if (fresh && project.edits.some((e) => e.pair === pair)) project.bring({ file, kept, pair })
+    // A better version of the same file: the code names it already.
+    else if (fresh) project.edits = project.edits.map((e) => (e.type === 'asset' && e.file === file ? { ...e, kept, v: (e.v ?? 0) + 1 } : e))
+    project.tidy()
+    return { files: [...files, file, ...(again ? [again.picture.file] : [])], select: null }
+  }
+
+  /** The place that is meant, and how many there are. */
+  async chosen({ ids, src, nth, index }) {
+    const places = await this.find({ ids, src, nth })
+    if (!places.length) throw new EditError(FROM_DATA)
+    if (places.length > 1 && !places[index]) throw new EditError('Эта картинка записана в коде в нескольких местах. Выберите, где её заменить.')
+    return [places[places.length > 1 ? index : 0], places.length]
+  }
+
+  async inTag(place, file, { pair, picture, width, height }) {
+    const { code, needs } = await this.written(place, file)
+    const { files } = await this.project.stage({ type: 'picture', id: place.id, name: place.name, at: place.at, was: sourceOf(place.mod, place.node), code, needs, pair, picture, ...(width && height && { size: [width, height] }) })
+    return files
+  }
+
+  async inCode(place, file, { pair, picture, id }) {
+    let after
+    if (place.css !== undefined) {
+      const { css, start, end } = place
+      const address = this.isShared(file) ? this.addressOf(file) : path.posix.relative(dirOf(place.file), file).replace(/^(?!\.)/, './')
+      const old = css.slice(start, end)
+      const quote = old.match(/^url\(\s*(["'])/)?.[1] ?? ''
+      after = css.slice(0, start) + (swapped(old, path.posix.basename(place.target.file), path.posix.basename(file)) ?? `url(${quote}${address}${quote})`) + css.slice(end)
+      return this.put(place.file, css, after, { pair, picture, id })
+    }
+    const { mod, node, short } = place
+    const { code, needs } = await this.written(place, file)
+    const s = new MagicString(mod.code)
+    const local = needs.length ? addImports(s, mod, needs).get(needs[0].component) : null
+    const text = local && local !== needs[0].component ? code.replace(needs[0].component, local) : code
+    s.overwrite(node.start, node.end, short ? `${node.name}: ${text}` : node.type === 'StringLiteral' && place.attr?.value === node && needs.length ? `{${text}}` : text)
+    if (/\.json$/.test(mod.file)) return this.put(mod.file, mod.code.slice(1, -1), s.toString().slice(1, -1), { pair, picture, id })
+    const next = parseModule(mod.file, s.toString())
+    const clean = new MagicString(next.code)
+    dropImports(clean, next, mod)
+    return this.put(mod.file, mod.code, sameEnds(clean.toString(), mod.code), { pair, picture, id })
+  }
+
+  put(file, before, after, { pair, picture, id }) {
+    const { files } = this.project.stagePatches([{ file, before, after }], pair, picture.name)
+    Object.assign(this.project.edits.at(-1), { picture, ...(id && { id }) })
+    return files
+  }
+
+  /** What most pictures of the site have in their tags. */
+  habits() {
+    const all = [...this.project.scan().mods.values()].flatMap((mod) => [...mod.elements.values()].filter((el) => el.tag === 'img'))
+    const most = (has) => all.length > 1 && all.filter(has).length > all.length / 2
+    const has = (name) => (el) => name in el.props || el.dynamic.includes(name)
+    return { lazy: most((el) => el.props.loading === 'lazy'), async: most((el) => el.props.decoding === 'async'), sized: most((el) => has('width')(el) && has('height')(el)) }
+  }
+
+  /**
+   * Puts new pictures on the page. Without any it only tells whether there is a place for one.
+   * @param {{ place: object, pictures: { kept: string, name?: string, width?: number, height?: number }[], look?: { stretch?: boolean, fluid?: boolean } }} asked
+   *   `look` is what the page would do to a picture there: `stretch` it to the size of its neighbours, and whether it is `fluid`, so that it never gets wider than its place
+   */
+  async add({ pictures, look = {}, ...input }) {
+    const { project } = this
+    const { file: from, live, element } = project.find(input.place.into ?? input.place.before ?? input.place.after)
+    if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
+    if (!pictures.length) return project.stage({ ...input, code: '<img src="" alt="" />', needs: [] })
+    const pair = newId()
+    const habits = this.habits()
+    const [lines, needs, shown, brought] = [[], [], [], []]
+    for (const { kept, name, width, height } of pictures) {
+      const { file, fresh } = await this.place({ kept, name }, { from, owner: element.owner })
+      shown.push(file)
+      const size = isVector(file) ? sizeOfSvg(project.assets.read(kept).toString()) : null
+      const [w, h] = size && !size.own ? [size.width, size.height] : habits.sized ? [width, height] : []
+      let src
+      if (this.isShared(file)) src = project.base === '/' ? `"${this.addressOf(file)}"` : `{\`\${import.meta.env.BASE_URL}${this.addressOf(file).slice(1)}\`}`
+      else {
+        const need = needs.find((n) => n.file === file) ?? { ...(await this.importFor(file, { ...live, code: `${live.code}\n${needs.map((n) => n.component).join('\n')}` })), file }
+        if (!needs.includes(need)) needs.push(need)
+        src = `{${need.component}}`
+      }
+      const classes = [look.stretch && 'self-start', look.fluid === false && 'h-auto max-w-full'].filter(Boolean).join(' ')
+      const style = [look.stretch && "alignSelf: 'flex-start'", look.fluid === false && "maxWidth: '100%', height: 'auto'"].filter(Boolean).join(', ')
+      const shape = !classes ? null : project.cssFile() ? `className="${classes}"` : `style={{ ${style} }}`
+      lines.push(['<img', `src=${src}`, 'alt=""', w && h && `width={${w}} height={${h}}`, habits.lazy && 'loading="lazy"', habits.async && 'decoding="async"', shape, '/>'].filter(Boolean).join(' '))
+      if (!fresh || brought.includes(file)) continue
+      brought.push(file)
+      // The next one of them must not take the same name.
+      project.bring({ file, kept, pair })
+    }
+    const done = await project.stage({ ...input, code: lines.join('\n'), needs: needs.map(({ file: _, ...need }) => need), pair, picture: { files: shown } })
+    return { ...done, files: [...done.files, ...brought] }
+  }
+}
+
+/** Whether another picture can take the place of one, and where. Nothing changes. */
+export async function placesFor(project, { ids, src, nth }) {
+  const places = await new Images(project).find({ ids, src, nth })
+  return { why: places.length ? null : FROM_DATA, places: places.map(({ mod, file = mod?.file, line, name, about = null }) => ({ file, line, name, about })) }
+}
+
+export const isAdding = (edit) => edit.type === 'insert' && Array.isArray(edit.pictures)
+export const hasUtility = (classes, test) => tokens(classes ?? '').some((cls) => test.test(cls))

@@ -9,6 +9,7 @@ import path from 'node:path'
 import { checksOf, isCommand, managerOf, run, tail } from './checks.js'
 import { ask, dataOf } from './claude.js'
 import { slug } from './slug.js'
+import { isPicture } from './sources.js'
 
 /** Branches that live on and that nobody works in directly. Any other one is somebody's task. */
 const LASTING = /^(develop|development|dev|main|master|trunk|next|stage|staging|prod|production|release)$|^release\//
@@ -121,13 +122,13 @@ export class Delivery {
    *   checks?: (string | object)[],
    *   off: string[],
    *   requests: string[],
-   *   files: { file: string, mine: string, base: string | null, head: string | null, disk?: string | null, mixed?: boolean }[],
+   *   files: { file: string, mine: string | Buffer, base: string | null, head: string | null, disk?: string | Buffer | null, mixed?: boolean }[],
    *   waiting?: string[],
    *   typed?: { branch?: string, title?: string, body?: string },
    *   changed(): void,
    *   heard(step: string, line: string): void,
    *   ready(): void,
-   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `typed`: words from the try before this one
+   * }} host `files` are the edits: `mine` is what they come to, for a picture its bytes, `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `typed`: words from the try before this one
    */
   constructor(host) {
     this.host = host
@@ -347,6 +348,10 @@ export class Delivery {
     const open = this.joined ? this.open : null
     for (const { file, ...texts } of files) {
       const full = path.join(this.dir, this.prefix, file)
+      if (Buffer.isBuffer(texts.mine)) {
+        await this.layPicture(file, full, texts.mine, open)
+        continue
+      }
       const now = readText(full)
       let next
       if (open) {
@@ -361,6 +366,22 @@ export class Delivery {
     }
     if (open) await this.takeBack(open, [...files.map((f) => f.file), ...(this.host.waiting ?? [])])
     if (this.clash.length) throw new Error('В этих файлах код на сервере уже другой, и правки к нему не подходят. Обновите ветку: правки, которым не нашлось места, будут отмечены в списке.')
+  }
+
+  /** A picture goes as it is: there is nothing in it to put together. One that came from here before may be another by now. */
+  async layPicture(file, full, bytes, open) {
+    if (open) this.wanted.push({ file, content: bytes })
+    if (!fs.existsSync(full)) return put(full, bytes)
+    if (fs.readFileSync(full).equals(bytes)) return
+    if (open && (await this.isAsSent(open, file, full))) put(full, bytes)
+    else this.clash.push(file)
+  }
+
+  /** Whether nobody has touched a file since it was sent. */
+  async isAsSent(open, file, full) {
+    const { repo } = this.host
+    const sent = await repo.ref(`${open.commit}:${this.prefix}${file}`)
+    return Boolean(sent) && sent === (await repo.call(['hash-object', '--no-filters', '--', full]))
   }
 
   /** The edits over some version of a file. Where they touch changes of the person's own, those come along. */
@@ -389,6 +410,11 @@ export class Delivery {
       // In a commit of the person's own by now: it is not an edit any more, but it is not given up either.
       if (await repo.holds('HEAD', open, [this.prefix + file])) continue
       const full = path.join(this.dir, this.prefix, file)
+      if (isPicture(file)) {
+        // Only a new one could have been sent.
+        if (fs.existsSync(full) && !(await repo.ref(`${base}:${this.prefix}${file}`)) && (await this.isAsSent(open, file, full))) fs.rmSync(full)
+        continue
+      }
       const [was, then, now] = [await repo.at(base, file), await repo.at(commit, file), readText(full)]
       if (now === null || then === null) continue
       if (was === null) now === then ? fs.rmSync(full) : this.clash.push(file)
