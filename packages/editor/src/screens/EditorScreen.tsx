@@ -188,7 +188,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     return () => clearTimeout(timer)
   }, [tool])
   /** An element that repeats is on the page several times: `copy` tells which of them was picked. `more` are those that were added to it. */
-  const [{ id: selected, copy, more }, setPicked] = useState<{ id: string | null; copy: number; more: string[] }>({ id: null, copy: 0, more: [] })
+  const [{ id: selected, copy, more }, setNow] = useState<{ id: string | null; copy: number; more: string[] }>({ id: null, copy: 0, more: [] })
+  /** Counts what the person has selected. */
+  const turns = useRef(0)
+  const setPicked: typeof setNow = useCallback((next) => {
+    turns.current++
+    setNow(next)
+  }, [])
+  /** Selects what an answer has brought, unless the person has gone on to another block meanwhile. */
+  const follow = (turn: number, id: string | null) => turn === turns.current && setNow({ id, copy: 0, more: [] })
   const setSelected = useCallback((id: string | null, copy = 0) => setPicked({ id, copy, more: [] }), [])
   /** Adds an element to what is selected, or takes it away from there. */
   const addSelected = useCallback((id: string) => setPicked((p) => {
@@ -352,6 +360,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
+      const turn = turns.current
       keepPreview(everywhere())
       const next = await send("edit", { edit, title: titleOf(edit) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
@@ -359,8 +368,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return false
       }
       // What appeared becomes selected; after a removal, the box it was in.
-      if (next.select) setSelected(next.select)
-      else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
+      if (next.select) follow(turn, next.select)
+      else if (selected && !next.elements[selected]) follow(turn, holder && next.elements[holder] ? holder : null)
       const only = Array.isArray(edit) ? null : edit
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key === "/radius" && value && value !== "rounded-none")) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
@@ -422,8 +431,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const putInto = async (place: Place, piece: Piece | Clip) => {
     if (!("key" in piece)) return void actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
+    const turn = turns.current
     const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name) }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
-    if (next?.select) setSelected(next.select)
+    if (next?.select) follow(turn, next.select)
     if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
   }
   const select = (id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }) => {
