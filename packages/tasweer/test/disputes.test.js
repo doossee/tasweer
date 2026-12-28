@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import tailwindcss from '@tailwindcss/vite'
 import { colleague, open } from './site.js'
 
 Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
@@ -423,4 +425,44 @@ test('проект в папке репозитория: соседние пап
   await site.choose({ [api]: 'mine' })
   model = await site.decide()
   assert.deepEqual([model.edits, model.git.behind, site.read('../api/index.js'), site.read('../api/new.js')], [[], 0, 'mine\n', 'new\n'])
+})
+
+test('цвет всего сайта страница показывает сразу, пока его выбирают', async (t) => {
+  const sheet = '@import "tailwindcss";\n\n@theme {\n  --color-brand: #aa0000;\n}\n'
+  const site = await shared(t, { 'src/Page.tsx': PAGE.replace('text-sm', 'text-brand'), 'src/Card.tsx': CARD, 'src/index.css': sheet }, { plugins: [tailwindcss()] })
+  fs.mkdirSync(path.join(site.root, 'node_modules'), { recursive: true })
+  fs.symlinkSync(path.dirname(fileURLToPath(import.meta.resolve('tailwindcss/package.json'))), path.join(site.root, 'node_modules/tailwindcss'), 'dir')
+  const color = async () => (await site.page('src/index.css')).match(/--color-brand: (#\w+)/)?.[1]
+  assert.equal(await color(), '#aa0000')
+  site.put('src/index.css', sheet.replace('#aa0000', '#00bb00'))
+  site.maria.push({ 'src/index.css': [['#aa0000', '#0000cc']] })
+  let model = await site.update()
+  const [{ key, kind, line, unseen, mine, theirs }, ...rest] = model.choice.disputes
+  assert.deepEqual([rest, kind, line, unseen, mine.code, theirs.code], [[], 'lines', 4, undefined, '--color-brand: #00bb00;', '--color-brand: #0000cc;'])
+  model = await site.choose({ [key]: 'theirs' })
+  assert.deepEqual([model.choice.disputes[0].unseen, await color(), site.read('src/index.css').includes('#00bb00')], [undefined, '#0000cc', true])
+  await site.choose({ [key]: 'mine' })
+  assert.equal(await color(), '#00bb00')
+  await site.choose({ [key]: 'theirs' })
+  await site.decide()
+  assert.deepEqual([await color(), site.read('src/index.css'), site.git('status', '--porcelain')], ['#0000cc', sheet.replace('#aa0000', '#0000cc'), ''])
+})
+
+test('файл, который коллеги убрали: правки в нём остаются вместе с ним или уходят с ним', async (t) => {
+  for (const side of ['mine', 'theirs']) {
+    const site = await shared(t, { 'src/Page.tsx': PAGE.replace("import { Card } from './Card'\n\n", '').replace('      <Card title="Заказы" tone="calm" />\n', ''), 'src/Card.tsx': CARD })
+    await site.edit({ type: 'text', id: site.by('p', 'src/Card.tsx'), index: 0, value: 'До пятницы' })
+    site.maria.push({ 'src/Card.tsx': null, 'src/Page.tsx': [['Платежи', 'Приходы']] })
+    let model = await site.update()
+    const [{ key, kind, by }, ...rest] = model.choice.disputes
+    assert.deepEqual([rest, kind, by], [[], 'file', 'theirs'])
+    await site.choose({ [key]: side })
+    model = await site.decide()
+    assert.deepEqual([model.choice, model.git.behind, fs.existsSync(path.join(site.root, 'src/Card.tsx')), model.edits.length], [null, 0, false, side === 'mine' ? 1 : 0])
+    if (side === 'theirs') continue
+    // The file is new now, and it holds all that the person has seen in it.
+    assert.match((await site.diff())['src/Card.tsx'], /^\+.*До пятницы/m)
+    await site.call('apply', {})
+    assert.match(site.read('src/Card.tsx'), /className="rounded-lg p-4" data-tone=\{tone\}>\s+<h3>\{title\}<\/h3>\s+<p>До пятницы<\/p>/)
+  }
 })
