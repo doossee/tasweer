@@ -16,11 +16,11 @@ export function splitClass(cls) {
 const SIDES = ['t', 'r', 'b', 'l']
 /** @type {[string, RegExp][]} The first rule that fits says what a class is about. */
 const RULES = [
-  ['bg', /^bg-(?!(gradient|linear|radial|conic|cover|contain|center|top|bottom|left|right|repeat|no-repeat|fixed|local|scroll|clip|origin|none|blend)\b)(?!\[url)/],
+  ['bg', /^bg-(?!(gradient|linear|radial|conic|cover|contain|center|top|bottom|left|right|repeat|no-repeat|fixed|local|scroll|clip|origin|none|blend|opacity)\b)(?!\[url)/],
   ['fontSize', /^text-(xs|sm|base|lg|\d*xl|\[[\d.]+(px|rem|em)\])(\/.+)?$/],
   ['align', /^text-(left|center|right|justify|start|end)$/],
   ['long', /^(truncate|line-clamp-(\d+|none)|whitespace-(normal|nowrap)|text-(wrap|nowrap|balance|pretty))$/],
-  ['color', /^text-(?!(ellipsis|clip|shadow)\b)/],
+  ['color', /^text-(?!(ellipsis|clip|shadow|opacity)\b)/],
   ['weight', /^font-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)$/],
   ['font', /^font-[a-z][\w-]*$/],
   ['leading', /^leading-/],
@@ -34,7 +34,7 @@ const RULES = [
   ['borderWidth', /^border(-\d+)?$/],
   ['borderStyle', /^border-(solid|dashed|dotted|none)$/],
   ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-\\d+)?$`)]),
-  ['borderColor', /^border-(?!([trblxyse]|solid|dashed|dotted|double|none|collapse|separate|spacing)(-|$))(?!\[[\d.]+(px|rem|em)\])/],
+  ['borderColor', /^border-(?!([trblxyse]|solid|dashed|dotted|double|none|collapse|separate|spacing|opacity)(-|$))(?!\[[\d.]+(px|rem|em)\])/],
   ...['p', 'm'].flatMap((box) => ['x', 'y', ...SIDES].map((side) => [box + side, new RegExp(`^${box === 'm' ? '-?' : ''}${box}${side}-`)])),
   ['p', /^p-/],
   ['m', /^-?m-/],
