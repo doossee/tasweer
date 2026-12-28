@@ -29,13 +29,15 @@ export function PictureField({ dom, onSwap }: { dom: Element; onSwap(): void }) 
   const name = src.startsWith("data:") ? "" : decodeURIComponent(src.split(/[?#]/)[0].split("/").at(-1)!)
   return (
     <div data-picture="" className="flex items-center gap-3">
-      <img
-        src={src}
-        alt=""
-        className="size-16 shrink-0 rounded-lg border bg-muted object-contain"
-        // An SVG may have no size of its own.
-        onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) => setSize(w && h ? `${w} × ${h}` : "")}
-      />
+      <span className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted">
+        <img
+          src={src}
+          alt=""
+          className="see-through max-h-full max-w-full"
+          // An SVG may have no size of its own.
+          onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) => setSize(w && h ? `${w} × ${h}` : "")}
+        />
+      </span>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
         <PanelNote className="w-full truncate" title={name}>
           {[name, size].filter(Boolean).join(" · ")}

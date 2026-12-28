@@ -3,13 +3,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
-import { typeOf } from './assets.js'
+import { isSame, typeOf } from './assets.js'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { preview } from './draft.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
+import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
@@ -27,7 +28,7 @@ import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { translate } from './translate.js'
-import { answered, DIRECTIONS, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
+import { answered, DIRECTIONS, didChange, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -37,6 +38,13 @@ const ALONE = { 'content-security-policy': "default-src 'none'; style-src 'unsaf
 const STAGE = 'virtual:tasweer-stage'
 /** The stage that stands inside the app itself. */
 const INSIDE = '-inside'
+
+const posix = (full) => full.split(path.sep).join('/')
+/**
+ * Whether an import wants more of a picture than its address: `?raw`, or `?react` where a plugin makes components of drawings.
+ * Whoever answers that reads the file from the disk, so for a picture of the drafts it has to be the one that is kept.
+ */
+const asksMore = (id) => /\?(?!import\b|t=|v=)/.test(id) && isPicture(id.split('?')[0])
 
 /** Vite 6 and newer keep the browser's modules in an environment; before that they belonged to the server. */
 const clientOf = (server) =>
@@ -110,20 +118,13 @@ export default function tasweer(given = {}, chosen = false) {
     async resolveId(source, importer) {
       if (spare || !project) return
       if (source === STAGE || source === STAGE + INSIDE || source === PAGE) return `\0${source}`
-      // Files that so far exist only in drafts.
-      const created = project.created()
-      if (!created.length) return
-      const [plain] = source.split('?')
-      // Vite's own aliases have already turned "@/x" into a full path.
-      const full = importer && plain.startsWith('.') ? path.resolve(path.dirname(importer.split('?')[0]), plain) : path.normalize(plain)
-      const at = full.startsWith(config.root) ? project.rel(full) : null
-      const wanted = at ?? plain.replace(/^([@~#]?\/|[@~#])/, '')
-      const file = created.find((f) => {
-        const stem = f.replace(/\.\w+$/, '')
-        const same = (p) => p === wanted || (!at && p.endsWith(`/${wanted}`))
-        return same(f) || same(stem) || (stem.endsWith('/index') && same(stem.slice(0, -6)))
-      })
-      if (file) return path.join(config.root, file).split(path.sep).join('/')
+      const [plain, question] = source.split(/\?(.*)/)
+      const created = createdAt(plain, importer)
+      if (!importer || !asksMore(source)) return created && posix(path.join(config.root, created))
+      const file = created ?? project.rel((await this.resolve(source, importer, { skipSelf: true }))?.id.split('?')[0] ?? config.root)
+      askers.set(file, (askers.get(file) ?? new Set()).add(importer.split('?')[0]))
+      const kept = project.drawing(file)
+      return kept && posix(`${project.assets.file(kept)}?${question}`)
     },
 
     async load(id) {
@@ -131,8 +132,7 @@ export default function tasweer(given = {}, chosen = false) {
       if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
       if (spare || !project || id.startsWith('\0')) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
-      const picture = !project.exists(rel) && project.asset(rel)
-      if (picture) return `export default ${JSON.stringify(draftedAt(rel))}`
+      if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
       if (/[?&](raw|url|worker)\b/.test(id)) return
       if (!project.edits.some((e) => e.file === rel)) return
       if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
@@ -140,7 +140,7 @@ export default function tasweer(given = {}, chosen = false) {
       // Vite looks for the pictures of a stylesheet on the disk.
       return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
         const file = path.posix.join(path.posix.dirname(rel), decodeURIComponent(address))
-        return !project.exists(file) && project.asset(file) ? `url(${quote}${draftedAt(file)}${quote})` : all
+        return project.drawing(file) ? `url(${quote}${draftedAt(file)}${quote})` : all
       }) : text
     },
 
@@ -194,8 +194,25 @@ export default function tasweer(given = {}, chosen = false) {
     },
   }
 
+  /** The file that an import means, when it so far exists only in drafts. */
+  const createdAt = (plain, importer) => {
+    const created = project.created()
+    if (!created.length) return null
+    // Vite's own aliases have already turned "@/x" into a full path.
+    const full = importer && plain.startsWith('.') ? path.resolve(path.dirname(importer.split('?')[0]), plain) : path.normalize(plain)
+    const at = full.startsWith(config.root) ? project.rel(full) : null
+    const wanted = at ?? plain.replace(/^([@~#]?\/|[@~#])/, '')
+    return created.find((f) => {
+      const stem = f.replace(/\.\w+$/, '')
+      const same = (p) => p === wanted || (!at && p.endsWith(`/${wanted}`))
+      return same(f) || same(stem) || (stem.endsWith('/index') && same(stem.slice(0, -6)))
+    }) ?? null
+  }
+  /** Modules that ask more of a picture than its address, by the picture. */
+  const askers = new Map()
+
   /** The address of a picture that so far exists only in drafts. It tells which one it is: another may come under the same name. */
-  const draftedAt = (file) => `${config.base}${encodeURI(file)}?v=${project.asset(file).kept.slice(0, 8)}`
+  const draftedAt = (file) => `${config.base}${encodeURI(file)}?v=${project.drawing(file).slice(0, 8)}`
 
   /** The server the page takes its data from, if one is chosen. */
   const dataSource = () => options.data?.find((d) => d.url === sessions.data.url)
@@ -221,7 +238,12 @@ export default function tasweer(given = {}, chosen = false) {
     /** Pictures of the site that some set of edits still needs, or would after a step back. */
     const needed = () => {
       const steps = sessions.list.flatMap((s) => [s, ...s.past, ...s.future])
-      return new Set(steps.flatMap(({ edits, files = {} }) => [...edits, ...Object.values(files).flatMap(({ before, after }) => [before, after])]).map((one) => one?.kept).filter(Boolean))
+      const talks = sessions.list.flatMap((s) => s.tasks).flatMap((t) => t.turns)
+      const all = [
+        ...steps.flatMap(({ edits, files = {} }) => [...edits, ...Object.values(files).flatMap(({ before, after }) => [before, after])]),
+        ...talks.flatMap(({ originals = {}, assets = [] }) => [...Object.values(originals), ...assets]),
+      ]
+      return new Set(all.map((one) => one?.kept).filter(Boolean))
     }
     const sweep = () => {
       pictures.sweep(sessions.list.flatMap((s) => s.tasks))
@@ -241,7 +263,7 @@ export default function tasweer(given = {}, chosen = false) {
     const placeOf = (task, i) => {
       // An answer that an older version has put on the page is known only by its edits.
       if (projectOf(task).edits.some((e) => e.pair === pairOf(task, i))) return 'page'
-      if (!task.turns[i]?.patches.length) return null
+      if (!task.turns[i] || !didChange(task.turns[i])) return null
       return task.turns[i].applied ? 'files' : 'off'
     }
     const taskOf = (id) => {
@@ -270,11 +292,32 @@ export default function tasweer(given = {}, chosen = false) {
       const pairs = variantsOf(task.group).flatMap(pairsOf)
       return pairs.length ? from.as({ ...from.state(), edits: from.edits.filter((e) => !pairs.includes(e.pair)) }) : from
     }
+    /** Files behind the pictures of a talk, and where they are going to be if Claude puts them on the site. */
+    const places = new WeakMap()
+    const filesFor = async (task) => {
+      const from = baseOf(task)
+      const images = new Images(from)
+      const about = { from: task.file ?? '', owner: task.element && from.find(task.element).element?.owner }
+      const given = []
+      places.set(task, given)
+      for (const [shown, { kept, name, width, height }] of task.turns.flatMap((t) => Object.entries(t.originals ?? {}))) {
+        if (!project.assets.has(kept)) continue
+        const { file, fresh } = await images.place({ kept, name }, about)
+        given.push({ shown, name, kept, file, fresh, address: images.isShared(file) ? images.addressOf(file) : null, width, height })
+      }
+      return given
+    }
+    project.promised = () => sessions.list.flatMap((s) => s.tasks).flatMap((t) => [...((working(t) && places.get(t)) || []).filter((g) => g.fresh), ...t.turns.flatMap((turn) => turn.assets ?? [])])
+    // One after another: two talks must not be told the same name.
+    let placing = Promise.resolve()
     const tasks = new Tasks({
       root: config.root,
       picture: (name) => pictures.file(name),
+      assets: project.assets,
       uiDir: () => project.uiDir,
       drafted: (task) => baseOf(task).drafted(),
+      waiting: (task) => baseOf(task).edits.filter((e) => e.type === 'asset'),
+      given: (task) => (placing = placing.catch(() => {}).then(() => filesFor(task))),
       locate: (task) => task.element && locate(task.element, baseOf(task)),
       place: placeOf,
       others: (task) =>
@@ -306,8 +349,21 @@ export default function tasweer(given = {}, chosen = false) {
       often('talk', task.id, { step: task.step, ...(words !== null && { words }) }, () => working(task))
     }
     const heardStep = (session, step, line) => often('talk', `${session}/${step}`, { step: line }, () => deliveries.has(session))
-    /** Edits of a message go to the drafts, where they show on the page and wait for "apply" as always. */
-    const putOn = (task, i, where = project) => where.stagePatches(task.turns[i].patches, pairOf(task, i), task.group ? `${task.turns[0].text} Вариант ${task.variant}` : task.turns[i].text)
+    /** Edits of a message go to the drafts, where they show on the page and wait for "apply" as always. Pictures come with the code that names them. */
+    const putOn = (task, i, where = project) => {
+      const { text, patches, assets = [] } = task.turns[i]
+      const [pair, name] = [pairOf(task, i), task.group ? `${task.turns[0].text} Вариант ${task.variant}` : text]
+      if (assets.some(({ file, kept }) => where.exists(file) && !isSame(fs.readFileSync(path.join(config.root, file)), kept))) throw new EditError('Под этим именем в проекте уже лежит другая картинка. Поручите это ещё раз.')
+      const done = where.stagePatches(patches, pair, name)
+      for (const { file, kept } of assets) where.bring({ file, kept, pair, name: patches.length ? null : name })
+      return { ...done, files: [...done.files, ...assets.map((a) => a.file)] }
+    }
+    /** Pictures of a message: what Claude looks at, and the files behind them, for the case that they are meant for the site itself. */
+    const attach = (list = []) => {
+      const names = pictures.keep(list.map(({ data }) => data))
+      const known = names.flatMap((shown, i) => (project.assets.has(list[i].kept ?? '') ? [[shown, list[i]]] : []))
+      return { pictures: names, originals: Object.fromEntries(known.map(([shown, { kept, name, width, height }]) => [shown, { kept, name, width, height }])) }
+    }
     /** Groups in which the person has already looked for themselves. */
     const compared = new Set()
     const wear = (task) => {
@@ -353,7 +409,7 @@ export default function tasweer(given = {}, chosen = false) {
       } catch (error) {
         if (!(error instanceof EditError)) throw error
         // The message stays without an answer, so it can be asked again.
-        Object.assign(task.turns[i], { answer: '', patches: [] })
+        Object.assign(task.turns[i], { answer: '', patches: [], assets: [] })
         Object.assign(task, { status: 'failed', claude: null, problem: 'Пока Claude работал, это место в коде изменилось, и правка к нему уже не подходит. Повторите, и он сделает то же на новом коде.' })
       }
     }
@@ -595,20 +651,27 @@ export default function tasweer(given = {}, chosen = false) {
     // Requests change shared drafts, so they run one after another.
     let queue = Promise.resolve()
 
-    /** Pictures of the drafts that the page has got by an address of the public folder. */
+    /** Pictures that the page has got by an address that does not tell one version from another: the name of a drafted one, or null for that of the project. */
     const given = new Map()
+    /** Under a name that it knows the page would go on with the old one. */
+    const isOld = (file) => {
+      if (!given.has(file)) return false
+      const [had, now] = [given.get(file), project.drawing(file)]
+      if (now || !project.exists(file)) return Boolean(now) && now !== had
+      return had !== null && !isSame(project.bytes(file), had)
+    }
     const refresh = async (files, alive = true) => {
       const env = clientOf(server)
       const said = alive ? phrases.tell(files) : new Set()
-      const targets = files.map((f) => path.join(config.root, f))
+      const targets = [...files.map((f) => path.join(config.root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? [])])]
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
       let whole = false
       for (const file of targets) {
         const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
         for (const mod of mods ?? []) {
-          // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
-          if (!mod.id) continue
+          // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above. Those who ask more of a picture are told themselves.
+          if (!mod.id || asksMore(mod.id)) continue
           // The page has the new phrases already, and gets the file with them the next time it is loaded.
           if (said.has(project.rel(file))) {
             env.moduleGraph.invalidateModule(mod)
@@ -624,11 +687,9 @@ export default function tasweer(given = {}, chosen = false) {
           else env.moduleGraph.invalidateModule(mod)
         }
         const rel = project.rel(file)
-        // The page asks for a new picture itself. Under a name that it knows it would go on with the old one.
-        if (isPicture(rel)) {
-          const kept = project.asset(rel)?.kept
-          if (kept && given.has(rel) && given.get(rel) !== kept) whole = true
-        } else if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(rel)) whole = true
+        // An imported one has got its new address above.
+        if (isPicture(rel)) whole ||= isOld(rel) && ![...(mods ?? [])].some((mod) => mod.id)
+        else if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(rel)) whole = true
       }
       if (whole) server.ws.send({ type: 'full-reload' })
     }
@@ -657,7 +718,7 @@ export default function tasweer(given = {}, chosen = false) {
     /** Nothing has been changed in the open set, or all of it has been taken back. A question that Claude has answered changes nothing. */
     const unchanged = (but = null) => {
       const { tasks, applied, saved, sent } = sessions.current
-      const isQuestion = ({ answer, patches }) => answer && !patches.length
+      const isQuestion = (turn) => turn.answer && !didChange(turn)
       return !project.edits.length && !applied && !saved && !sent && tasks.every((t) => t.turns.every((turn) => turn === but || isQuestion(turn)))
     }
     /** Any new step shows the page with its edits again. Returns the files that were shown without them. */
@@ -828,7 +889,7 @@ export default function tasweer(given = {}, chosen = false) {
           const at = locate(o.id)
           return at ? [{ label: String(o.label), file: at.file, line: at.line }] : []
         })
-        const asked = { element: id, ...place, label: String(label ?? 'Элемент'), text: text.trim(), pictures: pictures.keep(shown), where: { ...where, also }, model: MODELS.includes(model) ? model : null }
+        const asked = { element: id, ...place, label: String(label ?? 'Элемент'), text: text.trim(), ...attach(shown), where: { ...where, also }, model: MODELS.includes(model) ? model : null }
         const group = variants ? randomUUID() : null
         const made = variants ? DIRECTIONS.map((_, i) => tasks.create({ ...asked, group, variant: i + 1 })) : [tasks.create(asked)]
         sessions.current.tasks.unshift(...made)
@@ -839,10 +900,10 @@ export default function tasweer(given = {}, chosen = false) {
       /** The next message of the same talk. Without words the last one is asked again. */
       'task-more'({ id, text, pictures: shown, model }) {
         const task = taskOf(id)
-        const kept = pictures.keep(shown)
-        if (kept.length && !text?.trim()) text = 'Посмотри на картинку.'
+        const attached = attach(shown)
+        if (shown?.length && !text?.trim()) text = 'Посмотри на картинку.'
         if (model !== undefined) task.model = MODELS.includes(model) ? model : null
-        if (text?.trim()) tasks.say(task, text.trim(), kept)
+        if (text?.trim()) tasks.say(task, text.trim(), attached)
         else if (task.status === 'failed') tasks.start(task)
         sessions.save()
         return state()
@@ -861,7 +922,10 @@ export default function tasweer(given = {}, chosen = false) {
           return putOn(task, turn)
         }, undefined, taskOf(id).where?.page),
       /** The code behind an answer is asked for only when somebody wants to read it. */
-      'task-code': ({ id, turn }) => ({ files: (taskOf(id).turns[turn]?.patches ?? []).map(({ file, patch }) => ({ file, patch: plainPatch(patch) })) }),
+      'task-code'({ id, turn }) {
+        const { patches = [], assets = [] } = taskOf(id).turns[turn] ?? {}
+        return { files: [...patches.map(({ file, patch }) => ({ file, patch: plainPatch(patch) })), ...assets.filter(({ kept }) => project.assets.has(kept)).map(({ file, kept }) => ({ file, picture: { kept, bytes: project.assets.read(kept).length } }))] }
+      },
       /** Puts one variant on the page in place of another, or takes them all off. */
       'variant-try': ({ group, id = null }) =>
         change(() => {
@@ -1065,11 +1129,14 @@ export default function tasweer(given = {}, chosen = false) {
         }
         const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
         // A picture of the drafts, by its address on the site or by its place in the code. One that has just been written Vite may not know yet.
-        const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && (project.asset(file) || (written.has(file) && project.exists(file))))
+        const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && project.holds(file))
         if (shown) {
-          if (shown === shared) given.set(shown, project.asset(shown)?.kept)
-          res.writeHead(200, { 'content-type': typeOf(shown), 'cache-control': 'no-store', ...ALONE })
-          return res.end(project.bytes(shown))
+          const drafted = project.drawing(shown)
+          if (!url.searchParams.has('v')) given.set(shown, drafted)
+          if (drafted || written.has(shown)) {
+            res.writeHead(200, { 'content-type': typeOf(shown), 'cache-control': 'no-store', ...ALONE })
+            return res.end(project.bytes(shown))
+          }
         }
         if (shared && mayHold(shared)) phrases.take(shared, project.text(shared))
         if (shared && !project.isModule(shared) && project.edits.some((e) => e.file === shared)) {

@@ -20,7 +20,7 @@ import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { classesOf, EditError, sourceOf, unmarked } from './render.js'
-import { isPicture } from './sources.js'
+import { isPicture, names } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
@@ -83,6 +83,8 @@ export class Project {
     this.shared = publicDir.startsWith(root + path.sep) ? this.rel(publicDir) : null
     /** Pictures that wait for the edits to be written. */
     this.assets = new Assets(root)
+    /** Names that Claude has been told for the pictures of a talk: `{ file, kept }`. Nobody else may take them. */
+    this.promised = () => []
     this.src = path.join(root, options.src ?? 'src')
     this.resolve = resolve
     this.options = options
@@ -129,8 +131,8 @@ export class Project {
 
   /** A file as it is, letter for letter. For a picture of the drafts the one that is going to be there. */
   bytes(rel) {
-    const drafted = this.asset(rel)
-    return drafted ? this.assets.read(drafted.kept) : fs.readFileSync(path.join(this.root, rel))
+    const drafted = this.drawing(rel)
+    return drafted ? this.assets.read(drafted) : fs.readFileSync(path.join(this.root, rel))
   }
 
   read(rel) {
@@ -146,14 +148,22 @@ export class Project {
     return [...new Set(this.edits.filter((e) => e.created).map((e) => e.file))].filter((file) => !this.exists(file))
   }
 
-  /** The edit that brings a picture to this place, if there is one. */
+  /** The edit that brings a picture to this place, if there is one. The last one: a drawing may have been changed after it had come. */
   asset(file) {
-    return this.edits.find((e) => e.type === 'asset' && e.file === file) ?? null
+    return this.edits.findLast((e) => e.type === 'asset' && e.file === file) ?? null
+  }
+
+  /** The picture that the drafts show under this name, by the name it is kept under: one that waits for them, or a drawing with other code in it. */
+  drawing(file) {
+    const asset = this.asset(file)
+    if (asset) return asset.kept
+    if (this.showOriginal || !/\.svg$/i.test(file) || !this.edits.some((e) => e.file === file)) return null
+    return this.assets.put(Buffer.from(this.text(file)), 'svg')
   }
 
   /** Whether there is such a file, on the disk or in the drafts. */
   holds(file) {
-    return this.exists(file) || Boolean(this.asset(file))
+    return this.exists(file) || Boolean(this.drawing(file))
   }
 
   /** Files of the code, or of another folder, with such names. Those of the drafts too. */
@@ -569,9 +579,12 @@ export class Project {
     this.edits = this.edits.filter((e) => !files.has(e.file) || kept.includes(e))
   }
 
-  /** A picture comes to the project with the code that shows it: both stand or fall together. It is not told of on its own, and one that is shown twice comes with each of the two. */
-  bring({ file, kept, pair }) {
-    this.edits = [...this.edits, { type: 'asset', uid: newId(), pair, file, rev: '', kept, created: true, quiet: true }]
+  /**
+   * A picture comes to the project with the code that shows it: both stand or fall together. It is not told of on its own, unless it
+   * has a `name`, and one that is shown twice comes with each of the two.
+   */
+  bring({ file, kept, pair, name }) {
+    this.edits = [...this.edits, { type: 'asset', uid: newId(), pair, file, rev: '', kept, created: true, ...(name ? { name } : { quiet: true }) }]
   }
 
   /** Takes an edit out together with its pair. */
@@ -582,7 +595,7 @@ export class Project {
 
   /** Pictures that no edit needs any more go. */
   tidy() {
-    const pairs = new Set(this.edits.filter((e) => e.type !== 'asset').map((e) => e.pair))
+    const pairs = new Set(this.edits.filter((e) => e.type !== 'asset' || e.name).map((e) => e.pair))
     this.edits = this.edits.filter((e) => e.type !== 'asset' || pairs.has(e.pair))
   }
 
@@ -1536,8 +1549,7 @@ export class Project {
 
   /** Whether the code of the drafts still has a picture of theirs in it. */
   isNamed(file) {
-    const name = path.posix.basename(file)
-    return this.drafted().some(({ code }) => code.includes(name))
+    return this.drafted().some(({ code }) => names(code, file))
   }
 
   /** The project's own Prettier, when the file already followed it. */

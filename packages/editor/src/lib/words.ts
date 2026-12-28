@@ -184,12 +184,13 @@ function describe(model: Model, e: Edit): string {
     case "phrase":
       return `${name(e.id)}: своя фраза`
     case "picture":
-    case "asset":
       return `Другая картинка: ${shown}`
     case "patch":
       if (shown) return `Другая картинка: ${shown}`
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       return `Claude: ${quote(e.name)}`
+    case "asset":
+      return `Claude: ${quote(e.name ?? "")}`
     case "variant":
       return `Новый вариант ${e.name}`
   }

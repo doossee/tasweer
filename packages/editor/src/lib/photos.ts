@@ -2,8 +2,8 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, keepPicture, keptUrl, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown } from "@/lib/api"
-import { bytesOf, urlOf } from "@/lib/pictures"
+import { addressOf, findPicture, type EditInput, type Model, type Photo, type PhotoPlace, type Place, type Shown } from "@/lib/api"
+import { keep } from "@/lib/pictures"
 import { chainOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 
 /** A picture on the page. */
@@ -119,25 +119,6 @@ export const pickFiles = (several = false) =>
     asked.click()
   })
 
-const known = new WeakMap<File, Promise<Photo>>()
-/** The server keeps the file, and the page tells its size. */
-function keep(file: File): Promise<Photo> {
-  const kept = known.get(file) ?? bring(file)
-  known.set(file, kept)
-  kept.catch(() => known.delete(file))
-  return kept
-}
-async function bring(file: File): Promise<Photo> {
-  const { kept, bytes } = await keepPicture(bytesOf(await urlOf(file)))
-  const image = new Image()
-  image.src = keptUrl(kept)
-  await new Promise((resolve, reject) => {
-    image.onload = resolve
-    image.onerror = () => reject(new Error("Эту картинку не получилось открыть. Сохраните её ещё раз как PNG или JPEG."))
-  })
-  return { kept, bytes, name: file.name, width: image.naturalWidth, height: image.naturalHeight }
-}
-
 /** Where pictures go: between the blocks, or in the place of another one. `index` is known when the code has been asked about that one. */
 export type Goal = { place: Place; over?: undefined } | { over: Spot; index?: number }
 /** The code names a picture in several places, and only the person knows which one is meant. Nothing is an answer too. */
@@ -149,8 +130,8 @@ type Options = {
   stage(edit: EditInput): Promise<Model | null>
   /** Pictures that do not know their place yet. */
   onCarry(files: File[]): void
-  /** This picture cannot be changed by hand. */
-  onStuck(why: string): void
+  /** This picture cannot be changed by hand. `files` are those that were to take its place, if they have been chosen already. */
+  onStuck(why: string, over: Spot, files: File[]): void
 }
 
 /** Puts pictures of the person on the site. */
@@ -161,16 +142,16 @@ export function usePhotos({ tree, say, stage, onCarry, onStuck }: Options) {
   const fail = (error: Error) => void say(error.message, true)
 
   /** Which of the places in the code is meant. Null when there is none, or when the person has thought better of it. */
-  const locate = async (over: Spot, instead?: (() => void) | null): Promise<number | null> => {
+  const locate = async (over: Spot, files: File[], instead?: (() => void) | null): Promise<number | null> => {
     const { why, places } = await findPicture(over)
-    if (why) return (instead ?? (() => onStuck(why)))(), null
+    if (why) return (instead ?? (() => onStuck(why, over, files)))(), null
     if (places.length === 1) return 0
     return new Promise<number | null>((answer) => setQuestion({ over, places, answer })).finally(() => setQuestion(null))
   }
-  const editOf = async (goal: Goal, photos: Photo[]): Promise<EditInput | null> => {
+  const editOf = async (goal: Goal, photos: Photo[], files: File[]): Promise<EditInput | null> => {
     if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos) }
     const { dom: _, ...shown } = goal.over
-    const index = goal.index ?? (await locate(goal.over))
+    const index = goal.index ?? (await locate(goal.over, files))
     return index === null ? null : { type: "picture", ...shown, ...photos[0], index }
   }
   /** Without a place they wait for one. Returns what came of it. */
@@ -179,7 +160,7 @@ export function usePhotos({ tree, say, stage, onCarry, onStuck }: Options) {
     try {
       const photos = await Promise.all(files.map(keep))
       if (!goal) return onCarry(files), null
-      const edit = await editOf(goal, photos)
+      const edit = await editOf(goal, photos, files)
       return edit && (await stage(edit))
     } catch (error) {
       return fail(error as Error), null
@@ -198,7 +179,7 @@ export function usePhotos({ tree, say, stage, onCarry, onStuck }: Options) {
     },
     /** Asks for another one in the place of this, once it is clear that it can be used. When it cannot, there may be something else to do. */
     async swap(over: Spot, instead?: (() => void) | null) {
-      const index = await locate(over, instead).catch((error) => (fail(error), null))
+      const index = await locate(over, [], instead).catch((error) => (fail(error), null))
       const [file] = index === null ? [] : await pickFiles()
       if (file) await put([file], { over, index: index! })
     },
