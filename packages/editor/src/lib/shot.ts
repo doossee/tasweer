@@ -1,6 +1,7 @@
 // A picture of the page as it is on screen, for Claude. Only the app's window can take one: it gets
 // the place on screen in an address that never opens, and answers with an event.
 import { CAPTURING } from "@/lib/desktop"
+import { fileOf } from "@/lib/pictures"
 
 let count = 0
 
@@ -34,9 +35,7 @@ export async function shootPage(canvas: HTMLElement, width: number): Promise<Fil
     const x = Math.max(at.left, room.left)
     const y = Math.max(at.top, room.top)
     const data = await ask(new DOMRect(x, y, Math.min(at.right, room.right) - x, Math.min(at.bottom, room.bottom) - y))
-    if (!data) return null
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-    return new File([bytes], "Снимок страницы.jpg", { type: "image/jpeg" })
+    return data ? fileOf({ name: "Снимок страницы.jpg", type: "image/jpeg", data }) : null
   } finally {
     document.documentElement.toggleAttribute("data-shooting", false)
   }

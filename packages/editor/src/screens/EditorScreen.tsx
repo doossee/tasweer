@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { ApplyButton } from "@/components/ApplyButton"
@@ -28,7 +28,7 @@ import { ZoomButton } from "@/components/ZoomButton"
 import { WidthsDialog } from "@/components/WidthsDialog"
 import { Button } from "@/components/ui/button"
 import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
-import { CanvasNote, PanelNote } from "@/components/ui/panel"
+import { CanvasNote, Panel, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
@@ -1438,6 +1438,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               />
             )}
             {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
+            {pictures.dragged && (
+              // Only a sign: what is let go goes to the page under it, which may have a place of its own for files.
+              <div data-dropping="" className="pointer-events-none absolute inset-0 z-30 grid place-items-center rounded-xl bg-background/70 ring-2 ring-ring ring-inset">
+                <Panel className="flex-row items-center gap-2 px-4 py-3 shadow-lg">
+                  <ImagePlus className="size-4 text-component" />
+                  Отпустите, и Claude увидит картинку
+                </Panel>
+              </div>
+            )}
             {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (
               <CanvasNote>
                 <span>{tool === "view" ? keys.edit ? `Это просмотр: сайт работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : "Это просмотр: сайт работает как обычно. Правка включается рядом со строкой чата." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>

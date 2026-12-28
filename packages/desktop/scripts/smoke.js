@@ -33,6 +33,16 @@ async function until(what, check, time = 60_000) {
 }
 const servers = () => execSync('ps ax -o command').toString().split('\n').filter((l) => /^\S*(node|Tasweer|electron)\S* .*bin\/tasweer\.js/.test(l))
 
+/** Lets a picture go over a page of the window. */
+const drop = (page, place) =>
+  page.locator(place).evaluate(async (at) => {
+    const canvas = new OffscreenCanvas(300, 200)
+    canvas.getContext('2d').fillRect(20, 20, 200, 100)
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File([await canvas.convertToBlob()], 'Снимок.png', { type: 'image/png' }))
+    at.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+  })
+
 const app = await _electron.launch({ ...launch, env, timeout: 60_000 })
 let failed = null
 await app.firstWindow()
@@ -44,6 +54,8 @@ try {
   await until('окно открылось', () => window.getByRole('heading', { name: 'Что меняем?' }).isVisible())
   // Only to look at: a page that has just been covered may have no picture.
   await window.screenshot({ path: path.join(shots, 'window.png') }).catch(() => {})
+  await drop(window, 'main')
+  await until('картинка без проекта объяснена', () => window.getByText('Откройте проект и перетащите картинку').isVisible())
   await app.evaluate(({ dialog }, folder) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
   }, demo)
@@ -103,6 +115,8 @@ try {
   // The talk with Claude, with the keyboard in its field.
   await editor.locator('body').press('c')
   await until('чат открывается готовым к письму', () => editor.locator('[data-chat] textarea').evaluate((e) => e === document.activeElement))
+  await drop(list, '[data-sidebar]')
+  await until('картинка над списком попадает в чат', () => editor.getByLabel('Картинки для Claude').locator('img').isVisible())
   await editor.screenshot({ path: path.join(shots, 'chat.png') })
   if (process.platform === 'darwin') {
     // Full screen has no window buttons, so nothing keeps the place for them. A machine without a display may refuse it.

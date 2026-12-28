@@ -1,6 +1,8 @@
 // Pictures for Claude: dropped, pasted or picked from a folder.
 import { useEffect, useRef, useState } from "react"
 
+import { GIVEN } from "@/lib/desktop"
+
 export type Picture = { id: number; name: string; /** A data: address. */ url: string }
 
 /** Same as in packages/tasweer/src/pictures.js. */
@@ -17,6 +19,9 @@ const urlOf = (blob: Blob) =>
     reader.readAsDataURL(blob)
   })
 
+/** From what the app's window has read or taken itself. */
+export const fileOf = ({ name, type, data }: { name: string; type: string; /** In base64. */ data: string }) => new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type })
+
 async function read(file: File): Promise<string> {
   const image = await createImageBitmap(file)
   const by = Math.min(1, SIDE / Math.max(image.width, image.height))
@@ -30,7 +35,7 @@ let count = 0
 
 export type Pictures = {
   list: Picture[]
-  /** Something is held over the window and can be let go. */
+  /** A picture is held over the window and can be let go. */
   dragged: boolean
   add(files: Iterable<File>): void
   remove(id: number): void
@@ -74,15 +79,15 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
       return void add([...data.files])
     }
     data.dropEffect = "copy"
-    setDragged(true)
+    setDragged([...data.items].some((i) => i.type.startsWith("image/")))
     // While something is held over the window this comes again and again, even when it does not move.
     timer.current = window.setTimeout(() => setDragged(false), 600)
   }
   const latest = useRef(onEvent)
-  latest.current = onEvent
+  latest.current = (e) => (e.type === GIVEN ? void add((e as CustomEvent<Parameters<typeof fileOf>[0][]>).detail.map(fileOf)) : onEvent(e))
   useEffect(() => {
     const listener = (e: Event) => latest.current(e)
-    const names = ["paste", "dragover", "drop"]
+    const names = ["paste", "dragover", "drop", GIVEN]
     for (const name of names) window.addEventListener(name, listener)
     return () => names.forEach((name) => window.removeEventListener(name, listener))
   }, [])
