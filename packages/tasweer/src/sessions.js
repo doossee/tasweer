@@ -90,7 +90,7 @@ export class Sessions {
     return this.list.map((session) => {
       const { id, name, branch, updated, edits, saved, sent, tasks } = session
       return {
-        id, name, branch, updated, edits: edits.length, commit: saved?.commit ?? null, status: statusOf(session),
+        id, name, branch, updated, edits: edits.filter((e) => !e.quiet).length, commit: saved?.commit ?? null, status: statusOf(session),
         tasks: tasks.filter((t) => t.status !== 'done').length, working: tasks.some((t) => ['running', 'waiting'].includes(t.status)),
         sent: sent ? { branch: sent.branch, target: sent.target, title: sent.title, url: sent.url, made: sent.made, at: sent.at, merged: Boolean(sent.merged) } : null,
       }

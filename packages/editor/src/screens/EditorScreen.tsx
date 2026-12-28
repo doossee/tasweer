@@ -56,7 +56,7 @@ import { cn } from "@/lib/utils"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { knowPage, labelAll, labelOf, places, plural, usagesOf } from "@/lib/words"
+import { knowPage, labelAll, labelOf, madeIn, places, plural, usagesOf } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -360,6 +360,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (next.select) setSelected(next.select)
       else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
       const only = Array.isArray(edit) ? null : edit
+      if (only?.type === "locale" && next.shared) {
+        const { uses, was } = next.shared
+        say(`Изменено в ${places(uses)}`, false, was === null ? undefined : { label: "Только здесь", run: () => void actions.stage({ ...only, alone: was }) })
+      }
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key.endsWith("/radius") && value && !value.endsWith("rounded-none"))) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
     },
@@ -1186,7 +1190,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <Tooltip label="Изменения" command="changes">
                   <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
                     {underway && <LoaderCircle className="animate-spin text-component" />}
-                    {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(model.edits.length, "правка", "правки", "правок") : "Записано"}
+                    {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : "Записано"}
                   </Button>
                 </Tooltip>
               )}

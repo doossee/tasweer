@@ -12,7 +12,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type CommitTarget, type Diff, type Model } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { describe, plural } from "@/lib/words"
+import { describe, madeIn, plural } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -45,6 +45,7 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
     getDiff().then(setDiff, () => setDiff({ files: [], dirty: [] }))
   }, [model.edits, model.written])
   const live = model.edits.some((e) => !e.stale)
+  const edits = madeIn(model)
   const text = message ?? session?.name ?? ""
   const sent = session?.sent
 
@@ -58,19 +59,19 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
         <div className="grid gap-3 p-2 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <div className="min-w-0">
             <div className="flex items-center gap-1 pb-1 pl-2">
-              <PanelNote className="flex-1">{plural(model.edits.length, "правка", "правки", "правок")}</PanelNote>
+              <PanelNote className="flex-1">{plural(edits.length, "правка", "правки", "правок")}</PanelNote>
               <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать, как было до правок"} command="original">
                 <Button variant="ghost" size="icon-sm" aria-label="Показать без правок" aria-pressed={model.showOriginal} disabled={!model.edits.length} onClick={onOriginal}>
                   <SplitSquareHorizontal />
                 </Button>
               </Tooltip>
-              {model.edits.length > 1 && (
+              {edits.length > 1 && (
                 <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onClear}>
                   Убрать все
                 </Button>
               )}
             </div>
-            {model.edits.map((e) => (
+            {edits.map((e) => (
               <div key={e.uid} data-edit="" className="group flex items-start gap-1 rounded-lg py-1.5 pr-1 pl-2 hover:bg-accent">
                 <div className="min-w-0 flex-1">
                   <p className="wrap-break-word">{describe(model, e)}</p>

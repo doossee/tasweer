@@ -464,7 +464,7 @@ export function DeviceFrame(props: Props) {
       found.push({
         title: p.key,
         note: p.at[to].file.split('/').at(-1)!,
-        write: () => type(said, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next })),
+        write: () => type(said, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next, ids: near.map((el) => el.id) })),
       })
     }
     for (const at of literals)

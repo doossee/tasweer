@@ -132,8 +132,8 @@ export type ComponentInfo = {
 /** Something the insert menu offers: a component alone or a family that works together. */
 export type Insertable = { key: string; name: string; system: boolean; uses: number }
 
-/** A text from the translation files, by language. `at` is its place in the files of each one. */
-export type Phrase = { key: string; values: Record<string, string>; at: Record<string, { space: string; path: string[]; file: string }> }
+/** A text from the translation files, by language. `at` is its place in the files of each one, and `uses` the number of places where other words will show. */
+export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, { space: string; path: string[]; file: string }> }
 
 export type FilePatch = { file: string; patch: string }
 
@@ -197,7 +197,8 @@ export type EditInput =
   | { type: 'move'; id: string; place: Place; name: string }
   | { type: 'remove'; id: string; name: string; to?: string }
   | { type: 'duplicate'; id: string; /** The end of a row of neighbours. */ last?: string; name: string }
-  | { type: 'locale'; space: string; path: string[]; locale: string; value: string }
+  /** `ids` are the elements that the words come through, the nearest first. `alone`: only that one gets them, and all others get these back. */
+  | { type: 'locale'; space: string; path: string[]; locale: string; value: string; ids?: string[]; alone?: string }
   | { type: 'literal'; file: string; index: number; was: string; value: string }
   | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
@@ -210,8 +211,10 @@ export type EditInput =
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
+  | { type: 'phrase'; id: string; was: string; value: string }
 
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string }
+/** `quiet`: it only comes along with another of its pair. */
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -262,6 +265,8 @@ export type Model = {
   select?: string | null
   /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */
   left?: string | null
+  /** The last edit has changed a phrase in several places. `was` is what it said, or null when one place cannot be told from the others. */
+  shared?: { uses: number; was: string | null } | null
   edits: Edit[]
   showOriginal: boolean
   canUndo: boolean
@@ -327,7 +332,7 @@ export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
 /** `keys` are what the code around the words asks for, `files` is where that code is, and `page` holds words from all over the page: they tell which language it speaks. */
-export const findPhrases = (query: { keys: string[]; texts: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
+export const findPhrases = (query: { keys: string[]; texts: string[]; files: string[]; page: string[]; ids: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */

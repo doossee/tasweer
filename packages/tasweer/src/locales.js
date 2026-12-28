@@ -257,18 +257,22 @@ function fits(value, text) {
 }
 
 const PLURAL = /_(zero|one|two|few|many|other)$/
+/** A key, or its last name, without the form that depends on a number. */
+export const plainKey = (key) => key.replace(PLURAL, '')
 /** Whether the code means this phrase by a key. `title` may stand for `home.title`, but then only the words on the page can tell. */
 const means = (p, key) => {
   const own = [p.key, p.path.join('.')]
   // `status.*` is what is known of a key that the code puts together.
   if (key.includes('*')) return own.some((k) => new RegExp(`^${key.split('*').map(escape).join('.+')}$`).test(k))
-  return own.some((k) => k === key || k.replace(PLURAL, '') === key)
+  return own.some((k) => k === key || plainKey(k) === key)
 }
 /** The same for a key that is written with more or fewer names before it. Then the words on the page have to agree. */
 const nearly = (p, key) => {
-  const [full, own] = [p.key, p.path.join('.')].map((k) => k.replace(PLURAL, ''))
+  const [full, own] = [p.key, p.path.join('.')].map(plainKey)
   return full.endsWith(`.${key}`) || ((full === own || p.path.length > 1) && key.endsWith(`.${own}`))
 }
+/** Whether a key may stand for this phrase, as the code writes it. */
+export const isAsked = (p, raw) => [means, nearly].some((fits) => fits(p, keyIn([raw.replace(':', '.')])))
 
 /**
  * Phrases an element shows: by the keys in its code, or else by what is on screen.
@@ -288,7 +292,7 @@ export function findPhrases({ phrases: all }, keys, texts) {
     // What is on screen tells which of the layers the page has taken.
     const places = Object.entries(p.layers).map(([locale, list]) => [locale, list.findLast(({ value }) => texts.some((t) => fits(value, t))) ?? list.at(-1)])
     return {
-      key: p.key, named: named.length > 0, shown: shows(p),
+      key: p.key, path: p.path, named: named.length > 0, shown: shows(p),
       values: Object.fromEntries(places.map(([locale, { value }]) => [locale, value])),
       at: Object.fromEntries(places.map(([locale, { space, path, file }]) => [locale, { space, path, file }])),
     }
@@ -303,8 +307,8 @@ export function languageOf({ locales, phrases: all }, texts) {
   return locales.reduce((best, l) => (count[l] > (count[best] ?? 0) ? l : best), null)
 }
 
-/** New contents of a translation file with one phrase changed or added. Null when there is no place for it. */
-export function setPhrase(file, code, { index, inner, path: way, value }) {
+/** New contents of a translation file with one phrase changed or added: after the one that is named by `after`, or at the end. Null when there is no place for it. */
+export function setPhrase(file, code, { index, inner, path: way, value, after }) {
   const object = objectsIn(file, code)[index]?.node
   if (!object) return null
   const json = file.endsWith('.json')
@@ -319,7 +323,7 @@ export function setPhrase(file, code, { index, inner, path: way, value }) {
     if (node?.type === 'ObjectExpression') at = node
     else if (node) return null
     else {
-      const last = at.properties.at(-1)
+      const last = at.properties.findLast((p) => after && i === full.length - 1 && keyOf(p) === after) ?? at.properties.at(-1)
       const lineStart = (n) => code.lastIndexOf('\n', n - 1) + 1
       const base = code.slice(lineStart(at.start)).match(/^[ \t]*/)[0]
       const indent = last ? code.slice(lineStart(last.start)).match(/^[ \t]*/)[0] : `${base}  `

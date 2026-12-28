@@ -71,6 +71,9 @@ const changesOf = (changes: Changes) => {
   return Object.entries(changes).filter(([key, value]) => value || !box(key) || !set.has(box(key)))
 }
 
+/** The edits as the person has made them, without what the server has added to them. */
+export const madeIn = (model: Model) => model.edits.filter((e) => !e.quiet)
+
 export function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
   switch (e.type) {
@@ -98,6 +101,8 @@ export function describe(model: Model, e: Edit): string {
       return `Текст: ${quote(e.value)}`
     case "locale":
       return `Перевод ${e.locale}: ${quote(e.value)}`
+    case "phrase":
+      return `${name(e.id)}: своя фраза`
     case "patch":
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       return `Claude: ${quote(e.name)}`

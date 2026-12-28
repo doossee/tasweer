@@ -6,6 +6,7 @@ import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findPhrases, type EditInput, type ElementInfo, type Phrase } from "@/lib/api"
 import { useKept } from "@/lib/kept"
+import { places } from "@/lib/words"
 
 type Props = {
   el: ElementInfo
@@ -24,7 +25,7 @@ type Props = {
 export function PhraseFields({ el, shown, files, page, version, onStage }: Props) {
   const [found, setFound] = useState<{ locale: string | null; phrases: Phrase[] } | null>(null)
   const [all, setAll] = useKept("languages", false)
-  const query = JSON.stringify({ keys: el.phrases, texts: shown, files, page })
+  const query = JSON.stringify({ keys: el.phrases, texts: shown, files, page, ids: [el.id] })
   useEffect(() => {
     let alive = true
     findPhrases(JSON.parse(query)).then((r) => alive && setFound(r), () => {})
@@ -45,14 +46,12 @@ export function PhraseFields({ el, shown, files, page, version, onStage }: Props
     <PanelSection data-section="phrases">
       <PanelTitle>Тексты</PanelTitle>
       {phrases.map((p) => (
-        <div key={p.key + Object.values(p.at)[0].space} className="flex flex-col gap-1.5">
-          <PanelNote className="truncate font-mono" title={p.key}>
-            {p.key}
-          </PanelNote>
+        <div key={p.key + Object.values(p.at)[0].space} title={p.key} className="flex flex-col gap-1.5">
           {[locale, ...others].map(
             (l) =>
-              l && l in p.values && (l === locale || all || !locale || !(locale in p.values)) && <TextField key={l} label={l} value={p.values[l]} onCommit={(value) => onStage({ type: "locale", ...p.at[l], locale: l, value })} />
+              l && l in p.values && (l === locale || all || !locale || !(locale in p.values)) && <TextField key={l} label={l} value={p.values[l]} onCommit={(value) => onStage({ type: "locale", ...p.at[l], locale: l, value, ids: [el.id] })} />
           )}
+          {p.uses > 1 && <PanelNote>Стоит в {places(p.uses)} и изменится во всех.</PanelNote>}
         </div>
       ))}
       {locale && others.length > 0 && (
@@ -61,7 +60,7 @@ export function PhraseFields({ el, shown, files, page, version, onStage }: Props
           {all ? "Только этот язык" : `Другие языки: ${others.join(", ")}`}
         </RowButton>
       )}
-      <PanelNote>Фраза изменится везде, где она стоит.{phrases.some((p) => Object.values(p.values).some((v) => /\{/.test(v))) && " Части в фигурных скобках подставляет код."}</PanelNote>
+      {phrases.some((p) => Object.values(p.values).some((v) => /\{/.test(v))) && <PanelNote>Части в фигурных скобках подставляет код.</PanelNote>}
     </PanelSection>
   )
 }

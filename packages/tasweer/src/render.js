@@ -5,7 +5,7 @@ import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { freeNames } from './names.js'
-import { children, MARK, tagName, VOID, ways } from './parse.js'
+import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
 
 export { EditError }
@@ -124,6 +124,12 @@ const change = {
     const lead = raw.length - raw.trimStart().length
     const tail = raw.length - raw.trimEnd().length
     s.overwrite(child.start + lead, child.end - tail, jsxText(edit.value))
+  },
+  /** The element asks for another phrase. */
+  phrase(s, mod, edit) {
+    const keys = ownKeys(need(mod.elements, edit.id)).filter((n) => n.value === edit.was)
+    if (!keys.length) throw new EditError('Этот текст в коде уже другой.')
+    for (const { start, end } of keys) s.overwrite(start + 1, end - 1, edit.value)
   },
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)

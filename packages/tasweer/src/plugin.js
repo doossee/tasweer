@@ -595,10 +595,10 @@ export default function tasweer(given = {}, chosen = false) {
     const change = async (run, title) => {
       if (!sessions.current) sessions.create()
       const first = untouched()
-      let told = { select: null, left: null }
+      let told = { select: null, left: null, shared: null }
       const files = await project.track(async () => {
         const result = await run()
-        if (result.files) told = { select: result.select ?? null, left: result.left ?? null }
+        if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null }
         return result.files ?? result
       })
       await refresh([...new Set([...files, ...reveal()])])
