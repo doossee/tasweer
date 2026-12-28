@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import type { IconLook } from "@/lib/api"
+import { OUT, stepFrom } from "@/lib/grid"
 import { findIcons, iconsAbout } from "@/lib/icon-words"
 import { nameLike, setOn, spaced, type IconChoice, type IconSet } from "@/lib/icons"
 import { cn } from "@/lib/utils"
@@ -105,13 +106,14 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
     if (choice) onPick(choice)
   }
   const onKeyDown = (e: KeyboardEvent) => {
-    const step = { ArrowDown: COLUMNS, ArrowUp: -COLUMNS, ArrowRight: 1, ArrowLeft: -1 }[e.key]
+    const from = at ?? OUT
+    const to = stepFrom(from, e.key, cells.length, COLUMNS)
     // The first press of a side arrow belongs to the words that are typed.
-    if (!step || (at === null && Math.abs(step) === 1)) return
+    if (to === null || (at === null && /Left|Right/.test(e.key))) return
     e.preventDefault()
-    let next = at === null ? 0 : at + step
-    while (cells[next] === null) next += Math.sign(step)
-    if (at === null ? !cells.length : next < 0 || next >= cells.length) return
+    let next = to
+    while (cells[next] === null) next += Math.sign(to - from)
+    if (next === OUT) return point(null)
     point(next)
     const { top } = placeOf(next)
     const { scrollTop, clientHeight } = box.current!

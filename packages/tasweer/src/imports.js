@@ -73,6 +73,10 @@ function addFirst(s, { code, ast: { program } }, lines) {
   else s.appendRight(code.startsWith('\uFEFF') ? 1 : 0, `${lines}\n\n`)
 }
 
+/** The quotes that a file is written with: those of its imports, or of its first string when it has none. */
+export const quoteOf = (code) => (code.match(/\bfrom\s+(["'])/) ?? code.match(/(["'])/))?.[1] ?? '"'
+const endOf = (code) => ((/\bfrom\s+["']/.test(code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(code) ? ';' : '')
+
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
 function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const { code, importNodes: nodes } = mod
@@ -89,10 +93,9 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
     }
     return
   }
-  const quote = /from\s+'/.test(code) ? "'" : '"'
-  const semi = /from\s+["'][^"']+["'];/.test(code) ? ';' : ''
+  const quote = quoteOf(code)
   const names = [base, named.length && `{ ${named.map((n) => n.spec).join(', ')} }`].filter(Boolean).join(', ')
-  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${semi}`
+  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${endOf(code)}`
   if (!nodes.length) return line
   const kin = (n) => (n.source.value.startsWith('.') === importPath.startsWith('.') ? common(n.source.value, importPath) + 1 : 0)
   const best = Math.max(...nodes.map(kin))

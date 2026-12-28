@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type Ref } from "react"
 import { Columns2, Component, Heading, ImagePlus, Plus, Rows2, Smile, Type, type LucideIcon } from "lucide-react"
 
 import { IconPicker } from "@/components/IconPicker"
@@ -33,15 +33,17 @@ type Props = {
   open: boolean
   onOpenChange(open: boolean): void
   onInsert(piece: Piece): void
-  /** A picture from the computer. */
+  /** A picture, of the project or from the computer. */
   onPicture(): void
+  /** The button itself. */
+  ref?: Ref<HTMLButtonElement>
 }
 
 /** A list that is longer than this is looked through by typing. */
 const LONG = 6
 
 /** New blocks for the page: components of the system first, then plain text and containers. */
-export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture }: Props) {
+export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture, ref }: Props) {
   const [typed, setTyped] = useState("")
   /** An icon is being chosen. */
   const [icons, setIcons] = useState(false)
@@ -61,7 +63,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="Вставить" title="Вставить (I)">
+        <Button ref={ref} variant="ghost" size="icon" aria-label="Вставить" title="Вставить (I)">
           <Plus />
         </Button>
       </PopoverTrigger>

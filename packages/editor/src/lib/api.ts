@@ -200,8 +200,10 @@ export type Changes = Record<string, string | null>
 export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
 export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
-/** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back. */
-export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean }
+/** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back, and `file` is where the project has it already. */
+export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string }
+/** A picture that the project has. `now`: the page shows it in the place that another one is looked for. */
+export type OwnPicture = { file: string; version: string; bytes: number; now?: true }
 /** The picture that another one was cut from, so that its frame shows this part of it: shares of what is cut off, in per cent, on the left and at the top. */
 export type Whole = Pick<Photo, 'kept' | 'name' | 'width' | 'height'> & { at: { x: number; y: number } }
 /** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
@@ -428,6 +430,10 @@ export const pictureUrl = (name: string) => `${API}picture/${name}`
 export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy'>>('picture-keep', { data })
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
+/** The pictures that the project has, the likeliest first. `src` is the address of the one that is to be replaced. */
+export const listPictures = (src?: string) => call<{ pictures: OwnPicture[] }>('picture-list', { src })
+/** Where the page finds one of them. */
+export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
 export const findPicture = ({ src, ids, sheet, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, sheet, nth, words })
 

@@ -5,7 +5,7 @@ import type { Say } from "@/App"
 import { keptUrl, SITE, type EditInput, type Model, type Slot, type Whole } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import { trimmed, type Region } from "@/lib/lighter"
-import { fileName, isImage, sourceOf, spotOf, type Goal, type Spot } from "@/lib/photos"
+import { arrived, fileName, isImage, isSeen, sourceOf, spotOf, type Goal, type Spot } from "@/lib/photos"
 import { keep } from "@/lib/pictures"
 import { preview } from "@/lib/preview"
 import { conditionFor, limitOf, spotAt } from "@/lib/properties"
@@ -84,9 +84,6 @@ export function sizeOf(dom: Element): Size | null {
   const { naturalWidth: width, naturalHeight: height } = dom as HTMLImageElement
   return width && height ? { width, height } : null
 }
-
-/** An element of a page that has been loaded anew still stands in the old one, which nobody sees any more. */
-const isSeen = (dom: Element) => dom.isConnected && Boolean(dom.ownerDocument.defaultView)
 
 /** What the frame of a picture on the page shows of it, now or if it lay another way. Null when it shows all of it. */
 export function cutOn(dom: Element, at?: At | null, size = sizeOf(dom)): Cut | null {
@@ -185,15 +182,6 @@ function yields(dom: Element, layered: boolean): boolean {
   dom.classList.remove(PROBE)
   style.remove()
   return yes
-}
-
-const PATIENCE = 3000
-/** The page has another picture there, and has loaded it. */
-async function arrived(dom: Element, was: string | null) {
-  for (const until = Date.now() + PATIENCE; isSeen(dom) && Date.now() < until; await new Promise(requestAnimationFrame)) {
-    const src = sourceOf(dom)
-    if (src && src !== was && (!isImage(dom) || (dom as HTMLImageElement).complete)) return
-  }
 }
 
 type Options = {
