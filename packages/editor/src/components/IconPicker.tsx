@@ -30,6 +30,8 @@ type Props = {
 const COLUMNS = 7
 const CELL = 42
 const CAPTION = 24
+/** Rows for icons about the same. */
+const NEAR = 2
 /** So many rows are ready above and below those that are seen. */
 const SPARE = 4
 
@@ -72,13 +74,14 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
   const { drawn, ask } = useDrawings(set ?? null, look)
 
   const all = set?.all ?? []
-  const near = useMemo(() => (typed.trim() ? [] : iconsAbout(all, about, COLUMNS)), [all, about, typed])
+  const near = useMemo(() => (typed.trim() ? [] : iconsAbout(all, about, now?.[0], NEAR * COLUMNS)), [all, about, typed])
   const rest = useMemo(() => (typed.trim() ? findIcons(all, typed) : all), [all, typed]).filter(([name]) => drawn.get(name) !== null)
-  // The nearest ones have a line of their own, however many there are.
-  const cells: (string[] | null)[] = [...near, ...Array<null>(near.length && COLUMNS - near.length).fill(null), ...rest]
+  // The nearest ones have lines of their own, however many there are.
+  const lines = Math.ceil(near.length / COLUMNS)
+  const cells: (string[] | null)[] = [...near, ...Array<null>(lines * COLUMNS - near.length).fill(null), ...rest]
   const placeOf = (i: number) => {
     const row = Math.floor(i / COLUMNS)
-    return { left: (i % COLUMNS) * CELL, top: row * CELL + (near.length ? (row ? 2 : 1) * CAPTION : 0) }
+    return { left: (i % COLUMNS) * CELL, top: row * CELL + (lines ? (row < lines ? 1 : 2) * CAPTION : 0) }
   }
   const height = cells.length ? placeOf(cells.length - 1).top + CELL : 0
   const first = Math.max(0, Math.floor(top / CELL) - SPARE) * COLUMNS
@@ -140,7 +143,7 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
         {set === null && <PanelNote className="px-1.5 py-1">Набор иконок на этой странице не открывается.</PanelNote>}
         {set && !cells.length && <PanelNote className="px-1.5 py-1">Такой иконки в наборе нет. Попробуйте другое слово, можно по-английски.</PanelNote>}
         <div className="relative" style={{ height }}>
-          {near.length > 0 && [["По смыслу", 0], ["Весь набор", CELL + CAPTION]].map(([name, top]) => (
+          {lines > 0 && [["По смыслу", 0], ["Весь набор", lines * CELL + CAPTION]].map(([name, top]) => (
             <span key={name} className="absolute left-1.5 text-xs leading-6 text-muted-foreground" style={{ top }}>
               {name}
             </span>
@@ -154,7 +157,7 @@ export function IconPicker({ doc, sources, now, lookIn, about = "", onTry, onPic
               aria-label={names[0]}
               aria-selected={isNow(names)}
               data-at={at === first + i || undefined}
-              className={cn("absolute grid place-items-center rounded-lg text-subtle outline-none data-at:bg-accent data-at:text-foreground [&_svg]:size-5", isNow(names) && "bg-secondary text-foreground ring-1 ring-ring")}
+              className={cn("absolute grid place-items-center rounded-lg text-subtle outline-none data-at:bg-accent data-at:text-foreground [&_svg]:size-5", isNow(names) && "bg-secondary text-foreground ring-1 ring-ring ring-inset")}
               style={{ ...placeOf(first + i), width: CELL - 2, height: CELL - 2 }}
               onPointerMove={() => at !== first + i && point(first + i)}
               onClick={() => pick(names)}

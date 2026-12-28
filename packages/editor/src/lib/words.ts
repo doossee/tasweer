@@ -1,4 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
+import { isLarge } from "@/lib/icons"
 import { propName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -17,6 +18,7 @@ const TAGS: Record<string, string> = {
   main: "Содержимое", section: "Секция", header: "Шапка", footer: "Подвал", nav: "Навигация", aside: "Боковая панель",
   form: "Форма", ul: "Список", ol: "Список", li: "Пункт списка", img: "Картинка", svg: "Иконка", button: "Кнопка", input: "Поле", a: "Ссылка", Link: "Ссылка", NavLink: "Ссылка",
   h1: "Заголовок 1", h2: "Заголовок 2", h3: "Заголовок 3", p: "Абзац", span: "Текст", label: "Подпись",
+  g: "Группа", path: "Контур", line: "Линия", polyline: "Линия", polygon: "Фигура", rect: "Прямоугольник", circle: "Круг", ellipse: "Овал",
 }
 
 /** What a person would call this element, instead of its tag. */
@@ -30,7 +32,9 @@ export function nameOf(model: Model, el: ElementInfo): string {
     return "Блок"
   }
   // `item.icon`: which one it is, only the data knows, and that it is one at all, the page.
-  return TAGS[el.tag] ?? (/icon$/i.test(el.tag) || page?.byId.get(el.id)?.[0]?.doms[0]?.localName === "svg" ? TAGS.svg : el.tag)
+  const dom = page?.byId.get(el.id)?.[0]?.doms[0]
+  if (el.tag === "svg") return dom && isLarge(dom) ? "Рисунок" : TAGS.svg
+  return TAGS[el.tag] ?? (/icon$/i.test(el.tag) || dom?.localName === "svg" ? TAGS.svg : el.tag)
 }
 
 /** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */

@@ -15,7 +15,7 @@ import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icon
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { changeText, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
+import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales, sayer } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
@@ -855,7 +855,7 @@ export class Project {
       return top === 0 || !ids.length ? labels.filter((l) => l.depth === top) : ids.map((id) => byId(id, file)).filter(Boolean)
     }
     /** Only its name stands in the list, and what it is the code tells in another place. */
-    const isNamed = ({ said, ids }) => !said.some((one) => !one.depth && nameOf(one) && !(ids.includes(one.text) && says(one.text)))
+    const isNamed = ({ said, ids, made }) => made || !said.some((one) => !one.depth && nameOf(one) && !(ids.includes(one.text) && says(one.text)))
     const literals = new Map()
     /** The edit that puts other words in the place of a name. */
     const wordsOf = ({ words, phrase, file, start }) => {
@@ -873,15 +873,16 @@ export class Project {
           const word = words.slice(0, 4).find((text) => names.some((own) => own.some((name) => fits(name.words, text))))
           return names.map((own) => word !== undefined && own.some((name) => fits(name.words, word)))
         })
-        const { of, ordered } = pairUp(names.length, items.length, (t, i) => called[i][t])
-        const found = of.filter((t) => t >= 0).length
+        const { of: same, ordered } = pairUp(names.length, items.length, (t, i) => called[i][t])
+        const found = same.filter((t) => t >= 0).length
+        const of = ordered ? fillGaps(same, names.length, (t) => !names[t].length && !list.things[t].parts) : same
         const index = at === null ? 0 : (of[at] ?? -1)
         const known = names.filter((n) => n.length).length
         // Several lists may be put together into one, and then each has a part of what stands there.
-        const isPart = ordered && of.findLastIndex((t) => t >= 0) - of.findIndex((t) => t >= 0) < found
+        const isPart = ordered && same.findLastIndex((t) => t >= 0) - same.findIndex((t) => t >= 0) < found
         const isLike = items.length === 1 ? found === 1 && isChoice(list) : found >= (ordered ? 2 : 3) && (isPart || found >= items.length * 0.75)
         if (index < 0 || !isLike || known < Math.max(2, names.length / 2)) return []
-        return [{ ...list, names, group, of, ordered, index, found, left: items.length - found, spare: names.length - found }]
+        return [{ ...list, names, group, of, ordered, index, found, left: of.filter((t) => t < 0).length, spare: names.length - found }]
       }),
     )
     return matches.map((found, group) => {
@@ -894,7 +895,8 @@ export class Project {
         const own = list.names[i]
         const name = own.find(({ words }) => items[list.of.indexOf(i)]?.some((text) => fits(words, text))) ?? own[0]
         const words = name && wordsOf(name)
-        return { name: name?.words ?? thing.ids[0] ?? '', was: thingOf(list.code, thing.node), line: thing.node.loc.start.line, ...(isNamed(thing) && { named: true }), ...(words && { words }) }
+        const parts = thing.parts?.flatMap((part) => namesOf(part, list.file)[0]?.words ?? []).join(', ')
+        return { name: name?.words ?? (parts || thing.ids[0]) ?? thingOf(list.code, thing.node).match(/[\p{L}_$][\w$]*/u)?.[0] ?? '', was: thingOf(list.code, thing.node), line: thing.node.loc.start.line, ...(isNamed(thing) && { named: true }), ...(words && { words }) }
       })
       return { whole: !list.left && items.length > 1, list: { group, file: list.file, path: list.path, index: list.index, ordered: list.ordered, items: list.of, things } }
     })

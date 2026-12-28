@@ -44,7 +44,7 @@ import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
-import { swapsFor, told as toldTo, tryIcon, useIcon } from "@/lib/icons"
+import { hasWordsInRow, swapsFor, told as toldTo, tryIcon, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -415,7 +415,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
         say("Правка записана, но на сайте она не видна: этот вид задаёт код", false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента на сайте были видны классы: ${wanted}`) : undefined)
       })
-      const [first, ...others] = [edit].flat().flatMap((e) => toldTo(model, e))
+      const [first, ...others] = [edit].flat().flatMap((e) => toldTo(model, e, icon))
       const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
@@ -601,7 +601,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const target = current ? model.elements[current] : null
   /** On another page it would go where nobody sees it. */
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
-  const insert = (piece: Piece) => void (place ? putInto(place, piece) : setCarried(piece))
+  const insert = (piece: Piece) => {
+    const to = "icon" in piece && target && hasWordsInRow(target, chosen?.doms[0]) ? { into: target.id, first: true } : place
+    void (to ? putInto(to, piece) : setCarried(piece))
+  }
 
   /** Everything that is selected, or can be: the keys, the menu and the bar all come here. */
   const free = tool === "select" && !staged && !model.showOriginal

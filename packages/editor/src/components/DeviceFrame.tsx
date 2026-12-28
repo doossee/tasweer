@@ -432,15 +432,23 @@ export function DeviceFrame(props: Props) {
   const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc()?.elementFromPoint(x, y) ?? null)
   const nodeOf = (dom: Node | null) => blockOf(tree ?? undefined, dom)
 
-  /** The part of the selected element that is meant. */
-  const seen = props.thing?.inner ? itemOf(props.thing) : null
+  /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
+  const seen = props.thing?.inner && chosen.length ? itemOf(props.thing) : null
   const part = seen?.ownerDocument === doc() ? rectOfThing(seen!) : null
 
-  const aimedAt = (hit: TreeNode | null) => meant(model, tree!, hit, entered, chosen[0])
+  /** The lines of a small drawing are not picked one by one: it is the icon that is meant. */
+  const wholeIcon = (hit: TreeNode | null) => {
+    const svg = hit?.doms[0]?.parentElement?.closest("svg")
+    return (svg && iconIn([svg]) && nodeOf(svg)) || hit
+  }
+  const aimedAt = (hit: TreeNode | null) => meant(model, tree!, wholeIcon(hit), entered, chosen[0])
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
     const hit = nodeAt(e)
-    return isDeep(e) ? hit : aimedAt(hit)
+    if (!isDeep(e)) return aimedAt(hit)
+    // Only in an icon that is picked already a press goes on to its lines.
+    const icon = wholeIcon(hit)
+    return icon && !chosen.includes(icon) ? icon : hit
   }
 
   /** Where the pointer is over the site, and where in the window it was pressed last. */

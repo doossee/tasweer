@@ -22,9 +22,13 @@ test('an icon with several names is found by any of them', () => {
   assert.deepEqual(findIcons([['Home', 'HomeIcon', 'LucideHome'], ['House']], 'lucide home'), [['Home', 'HomeIcon', 'LucideHome']])
 })
 
-test('icons about the words that stand beside', () => {
-  assert.deepEqual(names(iconsAbout(ALL, 'Платежи', 3)), ['Card', 'Wallet', 'CardAdd'], 'of everything that it may be called one')
-  assert.deepEqual(names(iconsAbout(ALL, 'Ключи и доступ', 2)), ['Key', 'Lock'])
-  assert.deepEqual(iconsAbout(ALL, 'Integro #17', 5), [])
-  assert.deepEqual(iconsAbout(ALL, '', 5), [])
+test('icons about the words that stand beside, and about the same as the one that is there', () => {
+  const about = (text, now, most) => names(iconsAbout(ALL, text, now, most))
+  assert.deepEqual(about('Платежи', undefined, 3), ['Card', 'Wallet', 'CardAdd'], 'of everything that it may be called one')
+  assert.deepEqual(about('Ключи и доступ', undefined, 2), ['Key', 'Lock'])
+  assert.deepEqual(about('Кар', undefined, 5), [], 'a word that stands there is whole')
+  assert.deepEqual(about('', 'Lock', 5), ['Lock', 'Key'])
+  assert.deepEqual(about('', 'ArrowLeft2', 2), ['ArrowLeft', 'ArrowLeft2'])
+  assert.deepEqual(about('Integro #17', undefined, 5), [])
+  assert.deepEqual(about('', undefined, 5), [])
 })

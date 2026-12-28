@@ -4,7 +4,7 @@ import { splitClass, tokens } from "tasweer/classes"
 
 import { findIcon, SITE, type Changes, type EditInput, type ElementInfo, type IconLook, type IconPlace, type Model } from "@/lib/api"
 import { given, stepBy } from "@/lib/properties"
-import { blockOf, chainOf, HOST_TAGS, isOpen, isOpenNode, line, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, chainOf, HOST_TAGS, isOpen, isOpenNode, line, lookOf, type Tree, type TreeNode } from "@/lib/tree"
 
 /** A set as the page has it. An icon may go by several names, and the plainest is the first. */
 export type IconSet = {
@@ -102,6 +102,8 @@ function aboutOf(svg: Element): string {
 
 /** No icon is larger than that, and no line that has one is higher. */
 const [LARGE, HIGH] = [96, 72]
+const sizeOf = (dom: Element) => { const { width, height } = dom.getBoundingClientRect(); return Math.max(width, height) }
+export const isLarge = (dom: Element) => sizeOf(dom) > LARGE
 /** The icon that something on the page is, or the only one in it while it is a single line: a button, or a row of a menu. */
 export function iconIn(doms: Element[]): Element | null {
   const outer = (dom: Element): Element => { const svg = dom.parentElement?.closest("svg"); return svg ? outer(svg) : dom }
@@ -109,8 +111,9 @@ export function iconIn(doms: Element[]): Element | null {
   const [svg] = all
   if (all.size !== 1) return null
   const whole = doms.some((dom) => svg.contains(dom))
-  const { width, height } = (whole ? svg : doms[0]).getBoundingClientRect()
-  return width && height && (whole ? Math.max(width, height) <= LARGE : height <= HIGH) ? svg : null
+  if (whole) return sizeOf(svg) && !isLarge(svg) ? svg : null
+  const { width, height } = doms[0].getBoundingClientRect()
+  return width && height && height <= HIGH ? svg : null
 }
 
 /** What is asked about an icon: the block that is selected, which it is or which it is in. */
@@ -192,6 +195,13 @@ export const nameLike = (names: string[], old: string | undefined) => names.find
 /** `ArrowCircleLeft2` in words. */
 export const spaced = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2")
 
+/** Whether an icon has a place before the words of a block: in a button, a link or a tab that lays out what it holds in a row. */
+export function hasWordsInRow(el: ElementInfo, dom: Element | undefined): boolean {
+  if (!dom || !(el.texts.length || el.dynamicText) || !line(dom.textContent)) return false
+  const { display, flexDirection } = lookOf(dom)
+  return display.endsWith("flex") && flexDirection === "row"
+}
+
 /** Ways in which some sets draw each of their icons. */
 const LOOKS: [set: RegExp, setting: string, usual: string, values: Record<string, string>][] = [
   [/iconsax/, "variant", "Linear", { Linear: "Линии", Outline: "Контур", Broken: "С разрывами", Bold: "Заливка", Bulk: "Два слоя", TwoTone: "Два тона" }],
@@ -200,6 +210,12 @@ const LOOKS: [set: RegExp, setting: string, usual: string, values: Record<string
 export function looksOf(source: string | null | undefined) {
   const [, setting, usual, values] = LOOKS.find(([set]) => source && set.test(source)) ?? []
   return setting ? { setting, usual: usual!, values: values! } : null
+}
+
+/** Settings of an icon that have places of their own in the panel: how it is drawn, and its size and colour among the rest of its look if that can be changed. */
+export function settledIn(icon: Icon | null | undefined, el: ElementInfo, hasLook: boolean): string[] {
+  if (!icon?.source || icon.by !== el.id) return []
+  return [looksOf(icon.source)?.setting ?? [], hasLook ? "size" : [], hasLook && el.props.color === "currentColor" ? "color" : []].flat()
 }
 
 /** The size of an icon in classes: it is as wide as it is high. */
@@ -211,9 +227,10 @@ export function squareOf(classes: string, condition: string, util: string | null
 }
 
 /** An icon that is told its size and its colour by settings gets new ones there: a class beside `size={18}` would say something else than the setting. */
-export function told(model: Model, edit: EditInput): EditInput[] {
+export function told(model: Model, edit: EditInput, icon?: Icon | null): EditInput[] {
   const el: ElementInfo | undefined = edit.type === "class" ? model.elements[edit.target] : undefined
-  if (edit.type !== "class" || !el?.icon) return [edit]
+  // The code may choose the icon in another place, and then only the page knows that this is one.
+  if (edit.type !== "class" || !el || !(el.icon || (icon?.source && icon.by === el.id))) return [edit]
   const { "/size": size, "/w": w, "/h": h, ...rest } = edit.changes
   const step = stepBy("size", (size ?? w ?? h)?.replace(/^[wh]-/, "size-") ?? "", model.theme)
   const sized = "size" in el.props && step?.px !== undefined

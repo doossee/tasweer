@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
+import { settledIn } from "@/lib/icons"
 import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
@@ -167,14 +168,15 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
-  const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name))
+  const slot = slotOf(model, el)
+  const settled = settledIn(icon?.icon, el, Boolean(slot))
+  const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
   /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
   const words = props.filter((p) => p.kind === "text")
   const spoken = !instance || el.texts.length > 0 || words.some((p) => p.name in el.props)
   const content = !instance ? props : spoken ? words : []
   const settings = props.filter((p) => !content.includes(p))
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
-  const slot = slotOf(model, el)
   const style = useStyle(dom, model)
   const fixed = instance && fixedLook(model, instance)
   const deaf = isDeaf(model, el)

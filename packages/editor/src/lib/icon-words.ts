@@ -64,7 +64,8 @@ const WORDS = `
 парол: password lock key
 замок замк блокир: lock
 разблок открыт: unlock open
-щит безопас защит охран: shield security
+щит безопас защит защищ охран шифр зашифр: shield security lock key
+диск накопит: disk drive driver storage save
 права роль роли: shield key lock
 глаз просмотр показ видн: eye view
 скры: eye slash hide off
@@ -184,18 +185,16 @@ const WORDS = `
 пазл: puzzle component
 `
 
-const STEMS = WORDS.trim().split("\n").flatMap((row) => {
-  const [stems, parts] = row.split(": ").map((side) => side.split(" "))
-  return stems.map((stem): [stem: string, parts: string[]] => [stem, parts])
-})
+const ROWS = WORDS.trim().split("\n").map((row) => row.split(": ").map((side) => side.split(" ")))
+const STEMS = ROWS.flatMap(([stems, parts]) => stems.map((stem): [stem: string, parts: string[]] => [stem, parts]))
 
 const plain = (text: string) => text.toLowerCase().replaceAll("ё", "е")
 const wordsIn = (text: string) => plain(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 
 const isRussian = (word: string) => /[а-я]/.test(word)
-/** What a word may be called among icons: "пла" may go on as "платежи", and "платежи" begins with "плат". */
-function partsFor(word: string): string[] {
-  const [begun, fits] = [STEMS.filter(([stem]) => word.length > 2 && stem.startsWith(word)), STEMS.filter(([stem]) => word.startsWith(stem) && word.length - stem.length < 8)]
+/** What a word may be called among icons: "платежи" begins with "плат", and "пла" may go on as "платежи" while it is typed. */
+function partsFor(word: string, typing = false): string[] {
+  const [begun, fits] = [STEMS.filter(([stem]) => typing && word.length > 2 && stem.startsWith(word)), STEMS.filter(([stem]) => word.startsWith(stem) && word.length - stem.length < 8)]
   const most = Math.max(...fits.map(([stem]) => stem.length))
   return [...new Set((begun.length ? begun : fits.filter(([stem]) => stem.length === most)).flatMap(([, parts]) => parts))]
 }
@@ -215,7 +214,7 @@ const calledAs = (part: string, one: string) => (part === one || part === `${one
 
 /** How well the names of an icon fit one word. What the word is called first counts more. */
 function fit(names: string[], word: string): number {
-  const [wanted, how] = isRussian(word) ? [partsFor(word), calledAs] : [[word], typedAs]
+  const [wanted, how] = isRussian(word) ? [partsFor(word, true), calledAs] : [[word], typedAs]
   return Math.max(0, ...names.flatMap((name) => partsOf(name).flatMap((part) => wanted.map((one, i) => how(part, one) * 20 - i))))
 }
 
@@ -232,9 +231,16 @@ export function findIcons(all: string[][], typed: string): string[][] {
   return found.length ? found : rated(all, wordsIn(retyped(typed)))
 }
 
-/** Icons about the same as these words: of everything that they may be called one, then a second one, and so on. */
-export function iconsAbout(all: string[][], text: string, most: number): string[][] {
-  const each = wordsIn(text).filter((word) => word.length > 2).flatMap((word) => (isRussian(word) ? partsFor(word) : [word])).map((part) =>
+/** A shape around an icon says nothing about it. */
+const SHAPES = /^(circle|square|rounded|icon|\d+|.{1,2})$/
+/** What else an icon that is called so may be about: next to a lock there are keys and shields. */
+const kinOf = (part: string) => [part, ...ROWS.flatMap(([, parts]) => (parts.includes(part) ? parts : []))]
+
+/** Icons about the same as these words, and as the icon that is there: of everything that they may be called one, then a second one, and so on. */
+export function iconsAbout(all: string[][], text: string, now: string | undefined, most: number): string[][] {
+  const said = wordsIn(text).filter((word) => word.length > 2).flatMap((word) => (isRussian(word) ? partsFor(word) : [word]))
+  const kin = now ? partsOf(now).filter((part) => !SHAPES.test(part)).flatMap(kinOf) : []
+  const each = [...new Set([...said, ...kin])].map((part) =>
     all.filter((names) => names.some((name) => partsOf(name).some((one) => calledAs(one, part) === 3))).sort((a, b) => inParts(a) - inParts(b))
   )
   const rows = Array.from({ length: Math.max(0, ...each.map((list) => list.length)) }, (_, i) => each.flatMap((list) => list[i] ? [list[i]] : []))
