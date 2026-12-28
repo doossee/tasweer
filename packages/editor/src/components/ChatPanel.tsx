@@ -87,7 +87,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
   }, [asked])
   const voice = model.speech && { speech: model.speech, words: [...new Set(model.insertable.map((c) => c.name))], call: talking, say }
   const box = useRef<HTMLDivElement>(null)
-  const above = useRef<HTMLDivElement>(null)
+  const stack = useRef<HTMLDivElement>(null)
   const task = model.tasks.find((t) => t.id === opened)
   const requests = requestsOf(model.tasks)
   /** Over the line under the site stands only the last answer, until more is asked for. */
@@ -106,9 +106,11 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
     if (news) onRead(news)
   }, [news])
   useEffect(() => {
-    if (place !== "line" || !above.current) return onLift(0)
-    const observer = new ResizeObserver(([entry]) => onLift(entry.contentRect.height))
-    observer.observe(above.current)
+    const at = stack.current
+    if (place !== "line" || !at) return onLift(0)
+    // What is higher than the strip stands over the site: an answer, or a field with a picture and several lines.
+    const observer = new ResizeObserver(() => onLift(Math.max(0, at.offsetHeight - at.parentElement!.offsetHeight)))
+    observer.observe(at)
     return () => {
       observer.disconnect()
       onLift(0)
@@ -242,8 +244,8 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
     return (
       // A strip of its own under the site, so nothing of the site is ever behind the field. What there is to read stands over it only while it is being read.
       <div data-chat="line" className="relative z-20 h-12 shrink-0">
-        <div className="absolute bottom-0 left-1/2 flex w-full max-w-2xl -translate-x-1/2 flex-col">
-          <div ref={above} data-above="">
+        <div ref={stack} className="absolute bottom-0 left-1/2 flex w-full max-w-2xl -translate-x-1/2 flex-col">
+          <div data-above="">
             {(sheet === "list" && requests.length > 0) || task ? (
               <div className="pb-2">
                 {sheet === "list" ? (
@@ -262,29 +264,35 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
               </div>
             ) : null}
           </div>
-          <Panel docked data-on={on || undefined} className="flex-row items-end rounded-xl bg-input p-0.5">
-            {requests.length > 0 ? (
-              <Tooltip label={sheet ? "Свернуть" : unread.length ? "Claude ответил" : "Задачи"}>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="mb-1.5 gap-1 px-1.5"
-                  aria-label={sheet ? "Свернуть задачи" : "Показать задачи"}
-                  onClick={() => {
-                    if (sheet) return fold()
-                    if (unread.length !== 1) return setSheet("list")
-                    onOpen(unread[0])
-                  }}
-                >
-                  {busyNow ? <LoaderCircle className="animate-spin text-component" /> : <MessageSquare />}
-                  <span className={cn("text-xs tabular-nums", unread.length > 0 && "text-custom")}>{unread.length ? "Ответ" : others.length || requests.length}</span>
-                </Button>
-              </Tooltip>
-            ) : (
-              <span className="mb-1.5 flex">{menu}</span>
-            )}
-            {field("min-w-0 flex-1 border-0 bg-transparent")}
-          </Panel>
+          <div className="relative">
+            {/* An edge for as long as the field is higher than its strip: over a site of its own colour it would be lost. */}
+            <div aria-hidden className="pointer-events-none absolute inset-0 [container-type:size]">
+              <div className="size-full rounded-xl [@container_(height>3rem)]:shadow-lg [@container_(height>3rem)]:ring-1 [@container_(height>3rem)]:ring-border" />
+            </div>
+            <Panel docked data-on={on || undefined} className="flex-row items-end rounded-xl bg-input p-0.5">
+              {requests.length > 0 ? (
+                <Tooltip label={sheet ? "Свернуть" : unread.length ? "Claude ответил" : "Задачи"}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mb-1.5 gap-1 px-1.5"
+                    aria-label={sheet ? "Свернуть задачи" : "Показать задачи"}
+                    onClick={() => {
+                      if (sheet) return fold()
+                      if (unread.length !== 1) return setSheet("list")
+                      onOpen(unread[0])
+                    }}
+                  >
+                    {busyNow ? <LoaderCircle className="animate-spin text-component" /> : <MessageSquare />}
+                    <span className={cn("text-xs tabular-nums", unread.length > 0 && "text-custom")}>{unread.length ? "Ответ" : others.length || requests.length}</span>
+                  </Button>
+                </Tooltip>
+              ) : (
+                <span className="mb-1.5 flex">{menu}</span>
+              )}
+              {field("min-w-0 flex-1 border-0 bg-transparent")}
+            </Panel>
+          </div>
         </div>
       </div>
     )
