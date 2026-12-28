@@ -12,6 +12,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model } from "@/lib/api"
 import { usePointed } from "@/lib/pointed"
 import { chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { carry, pullOf } from "@/lib/drag"
 import { partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -64,6 +65,8 @@ type Props = {
   /** The site is the active area of the window. */
   on: boolean
 }
+
+type Pointer = { clientX: number; clientY: number }
 
 /** One of the places in the code that hold the same words. */
 type Source = { title: string; note: string; write(): void }
@@ -125,7 +128,7 @@ export function DeviceFrame(props: Props) {
   const [paper, setPaper] = useState("transparent")
   const [, redraw] = useState(0)
   /** `kept`: one of several that are selected. */
-  const drag = useRef<{ node: TreeNode; /** With all that goes with it. */ whole: TreeNode; kept: boolean; x: number; y: number; active: boolean } | null>(null)
+  const drag = useRef<{ node: TreeNode; /** With all that goes with it. */ whole: TreeNode; kept: boolean; x: number; y: number; active: boolean; /** The pointer. */ at: Pointer; free?(): void } | null>(null)
 
   /** Whether anything is drawn over the page that has to follow it. */
   const outlined = useRef(false)
@@ -306,11 +309,11 @@ export function DeviceFrame(props: Props) {
   )
   useEffect(() => () => dropFrame(device.id), [device.id])
 
-  const point = (e: React.MouseEvent) => {
+  const point = (e: Pointer) => {
     const box = overlay.current!.getBoundingClientRect()
     return { x: (e.clientX - box.left - zoom.x) / shown, y: (e.clientY - box.top - zoom.y) / shown }
   }
-  const nodeAt = (e: React.MouseEvent): TreeNode | null => {
+  const nodeAt = (e: Pointer): TreeNode | null => {
     const { x, y } = point(e)
     let dom: Element | null = doc()?.elementFromPoint(x, y) ?? null
     while (dom && !tree?.byDom.has(dom)) dom = dom.parentElement
@@ -332,7 +335,7 @@ export function DeviceFrame(props: Props) {
     const kept = Boolean(node && more.length && isPicked(node.id))
     if (!kept) pick(node)
     if (node) {
-      drag.current = { node, whole: node, kept, ...point(e), active: false }
+      drag.current = { node, whole: node, kept, ...point(e), active: false, at: e.nativeEvent }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
@@ -351,19 +354,35 @@ export function DeviceFrame(props: Props) {
       }
       d.whole = chainOf(d.node).find((n) => n.id === whole)!
       d.active = true
+      d.free = carry(() => roll.current(), letGo)
     }
-    setDrop(findDrop(model, tree!, entered, d.whole, nodeAt(e), x, y))
+    d.at = e.nativeEvent
+    aim(d.whole, d.at)
+  }
+  const aim = (whole: TreeNode, at: Pointer) => {
+    const { x, y } = point(at)
+    setDrop(findDrop(model, tree!, entered, whole, nodeAt(at), x, y))
+  }
+  /** A block goes also to a place that is out of sight: at the ends of the site the page moves by itself. */
+  const roll = useRef(() => {})
+  roll.current = () => {
+    const { whole, at } = drag.current!
+    const { top, bottom } = overlay.current!.getBoundingClientRect()
+    const by = pullOf(at.clientY, top, bottom)
+    if (by && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) aim(whole, at)
+  }
+  useEffect(() => () => drag.current?.free?.(), [])
+  /** Ends the dragging. What has been carried is where it was. */
+  const letGo = () => {
+    drag.current?.free?.()
+    drag.current = null
+    setDrop(null)
   }
   const onPointerUp = () => {
     const d = drag.current
-    drag.current = null
     if (d?.active && drop?.place) props.onStage({ type: 'move', id: d.node.id, place: drop.place, name: labelOf(model, d.node.id) })
     if (d?.kept && !d.active) pick(d.node)
-    setDrop(null)
-  }
-  const onPointerCancel = () => {
-    drag.current = null
-    setDrop(null)
+    letGo()
   }
 
   /** The words that the menu was opened on, if they can be changed. */
@@ -507,7 +526,10 @@ export function DeviceFrame(props: Props) {
       if (/(auto|scroll)/.test(s.overflowY) && dom.scrollHeight > dom.clientHeight) break
       dom = dom.parentElement
     }
-    ;(dom ?? win).scrollBy(dx, dy)
+    const box = dom ?? doc()!.scrollingElement!
+    const was = box.scrollTop + box.scrollLeft
+    box.scrollBy({ left: dx, top: dy, behavior: 'instant' })
+    return box.scrollTop + box.scrollLeft !== was
   }
 
   const onCanvas = (r: Rect): Rect => ({ left: r.left * shown + zoom.x, top: r.top * shown + zoom.y, right: r.right * shown + zoom.x, bottom: r.bottom * shown + zoom.y })
@@ -566,7 +588,7 @@ export function DeviceFrame(props: Props) {
                   onPointerDown={onPointerDown}
                   onPointerMove={onPointerMove}
                   onPointerUp={onPointerUp}
-                  onPointerCancel={onPointerCancel}
+                  onPointerCancel={letGo}
                   onPointerLeave={() => setHover(null)}
                   onDoubleClick={onDoubleClick}
                   onContextMenu={onContextMenu}

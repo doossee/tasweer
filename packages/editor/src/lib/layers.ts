@@ -1,6 +1,6 @@
 // The page as a list of its blocks, and where a line of that list may be put.
 import type { Model, Place } from "@/lib/api"
-import { canHold, chainOf, isOpenNode, isShell, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, isBox, isOpenNode, isPassage, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent } from "@/lib/words"
 
 /** A block that repeats has one line for all its copies: they are the same code. */
@@ -10,8 +10,7 @@ export function layerRows(model: Model, tree: Tree | undefined, entered: string 
   const rows: LayerRow[] = []
   const shown = (node: TreeNode) => {
     const el = model.elements[node.id]
-    // Routers and providers from packages only wrap what is inside.
-    if (el && !el.component && /^[A-Z]/.test(el.tag) && !el.hasClassName && node.children.length) return false
+    if (el && isPassage(model, node)) return false
     return Boolean(el && isOpenNode(model, node, entered) && !(el.component && !isComponent(model, el)) && !(el.parent && model.elements[el.parent].props.asChild))
   }
   const lifted = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((node) => (shown(node) ? [node] : lifted(node.children)))
@@ -49,7 +48,7 @@ export function dropAt(model: Model, tree: Tree, entered: string | null, rows: L
   if (nodes.some((node) => chainOf(node).some((n) => n.id === dragged))) return null
   const el = model.elements[wholeOf(model, tree, held, entered)]
   const own = model.elements[dragged]
-  const holds = canHold(model.elements[held]) && !isShell(model, nodes[0])
+  const holds = isBox(model, nodes[0])
   if (holds && (!el.list || (part > 0.25 && part < 0.75))) return { key, at: "into", place: { into: held } }
   if (!el.list) return null
   // Under an open box the line is above its first block.

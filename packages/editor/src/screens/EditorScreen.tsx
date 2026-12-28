@@ -42,7 +42,7 @@ import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { around, canHold, chainOf, isOpen, isShell, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { around, chainOf, homeIn, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { turnsOf } from "@/lib/properties"
@@ -413,7 +413,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [carried, setCarried] = useState<Piece | Clip | null>(null)
   const placeBy = (el: ElementInfo): Place | null => {
     const node = frame?.tree.byId.get(el.id)?.[0]
-    if (canHold(el) && !(node && isShell(model, node))) return { into: el.id }
+    if (node && isBox(model, node)) return { into: homeIn(model, frame!.tree, node, entered).id }
     const beside = model.elements[asWhole(el.id)]
     return beside.list ? { after: beside.id } : null
   }

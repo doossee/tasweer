@@ -4,15 +4,15 @@ import { Box, ChevronDown, ChevronRight, Component, Layers as LayersIcon, Type }
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model, Place } from "@/lib/api"
+import { carry, pullOf } from "@/lib/drag"
 import { dropAt, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
 import { point } from "@/lib/pointed"
 import { firstWords, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf } from "@/lib/words"
 
-/** Pixels before a press becomes dragging, and those at the ends of the list where it goes on by itself. */
+/** Pixels before a press becomes dragging. */
 const PULL = 5
-const EDGE = 24
 
 type Props = {
   model: Model
@@ -60,7 +60,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
   }, [found])
   useEffect(() => () => point(null), [])
 
-  const drag = useRef<{ id: string; whole: string; x: number; y: number; active: boolean } | null>(null)
+  const drag = useRef<{ id: string; whole: string; x: number; y: number; active: boolean; free?(): void } | null>(null)
   const [drop, setDrop] = useState<LayerDrop | null>(null)
   const onPointerMove = (e: PointerEvent) => {
     const d = drag.current
@@ -73,27 +73,40 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
         return onLocked(why)
       }
       d.active = true
+      d.free = carry(() => roll.current(), letGo)
       point(null)
       list.current!.setPointerCapture(e.pointerId)
     }
-    const box = list.current!.parentElement!
-    const { top, bottom, left } = box.getBoundingClientRect()
-    if (e.clientY < top + EDGE) box.scrollBy(0, -EDGE / 2)
-    if (e.clientY > bottom - EDGE) box.scrollBy(0, EDGE / 2)
-    const line = document.elementFromPoint(left + 30, Math.min(bottom - 1, Math.max(top, e.clientY)))?.closest("li")
+    d.y = e.clientY
+    aim(d.whole, d.y)
+  }
+  const aim = (whole: string, y: number) => {
+    const { top, bottom, left } = list.current!.parentElement!.getBoundingClientRect()
+    const line = document.elementFromPoint(left + 30, Math.min(bottom - 1, Math.max(top, y)))?.closest("li")
     const index = line ? [...list.current!.children].indexOf(line) : -1
     const at = line?.getBoundingClientRect()
-    setDrop(at && rows[index] ? dropAt(model, tree!, entered, rows, index, (e.clientY - at.top) / at.height, d.whole, closed.has(rows[index].key)) : null)
+    setDrop(at && rows[index] ? dropAt(model, tree!, entered, rows, index, (y - at.top) / at.height, whole, closed.has(rows[index].key)) : null)
+  }
+  /** At its ends the list goes on by itself. */
+  const roll = useRef(() => {})
+  roll.current = () => {
+    const { whole, y } = drag.current!
+    const box = list.current!.parentElement!
+    const { top, bottom } = box.getBoundingClientRect()
+    const was = box.scrollTop
+    box.scrollBy(0, pullOf(y, top, bottom))
+    if (box.scrollTop !== was) aim(whole, y)
+  }
+  useEffect(() => () => drag.current?.free?.(), [])
+  const letGo = () => {
+    drag.current?.free?.()
+    drag.current = null
+    setDrop(null)
   }
   const onPointerUp = () => {
     const d = drag.current
-    drag.current = null
     if (d?.active && drop) onMove(d.id, drop.place)
-    setDrop(null)
-  }
-  const onPointerCancel = () => {
-    drag.current = null
-    setDrop(null)
+    letGo()
   }
 
   const line = ({ nodes, key, depth, parent }: LayerRow) => {
@@ -102,7 +115,8 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
     const component = isComponent(model, el)
     const Icon = component ? Component : el.texts.length || (el.dynamicText && !parent) ? Type : parent ? LayersIcon : Box
     const text = el.texts[0]?.value
-    const hint = component && text ? text : text || parent ? "" : firstWords(node)
+    // Its words tell a component from the others of the same name.
+    const hint = component ? (text ?? firstWords(node)) : text || parent ? "" : firstWords(node)
     const picked = node === selected || more.includes(node.id)
     // Of several copies the one in sight, so that the site does not jump.
     const pick = (add?: boolean) => onSelect(node.id, tree!.byId.get(node.id)!.indexOf(node === selected ? node : (nodes.find(inSight) ?? node)), add)
@@ -149,7 +163,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
 
   if (!rows.length) return <PanelNote className="p-3">Загружаю слои</PanelNote>
   return (
-    <ul ref={list} className={cn("select-none", drag.current?.active && "cursor-grabbing")} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}>
+    <ul ref={list} className={cn("select-none", drag.current?.active && "cursor-grabbing")} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={letGo}>
       {rows.map(line)}
     </ul>
   )
