@@ -649,6 +649,8 @@ export default function tasweer(given = {}, chosen = false) {
         return {}
       },
       paste: ({ place, clip, name, title }) => together(() => project.paste(place, clip, name), title),
+      /** Whether something that is being carried can go to a place. */
+      fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
       clear: () =>
         change(() => {
           const files = [...new Set(project.edits.map((e) => e.file))]

@@ -404,6 +404,21 @@ test('several blocks move to another file in their order', async () => {
   assert.equal(p.past.length, 1)
 })
 
+test('a place is tried without a trace', async () => {
+  const { root, p } = project({ ...files, 'src/parts/Side.tsx': 'export function Side({ name }) {\n  return (\n    <aside>\n      <p>{name}</p>\n    </aside>\n  )\n}\n' })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const tried = (tag, place) => p.refusal(() => p.stageAll([{ type: 'move', id: id(tag), name: tag, place }]))
+  assert.equal(await tried('h1', { after: id('p') }), null)
+  assert.match(await tried('p', { after: id('h1') }), /нет: name/)
+  assert.deepEqual([p.edits, p.past], [[], []])
+  await stage(p, { type: 'text', id: id('h1'), index: 0, value: 'Hi' })
+  // The file changes meanwhile: the edit still finds its way there.
+  fs.writeFileSync(path.join(root, 'src/Home.tsx'), HOME.replace('<main>', '<main>\n      <hr />'))
+  await tried('Button', { before: id('h1') })
+  assert.equal((await p.model()).edits[0].stale, false)
+})
+
 test('copied blocks go anywhere with all they need, even when they are gone from their place', async () => {
   const { p } = project({
     ...files,

@@ -9,10 +9,10 @@ import { Badge } from "@/components/ui/badge"
 import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { findWords, type EditInput, type Model } from "@/lib/api"
+import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { usePointed } from "@/lib/pointed"
-import { chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
-import { carry, pullOf } from "@/lib/drag"
+import { chainOf, findDrops, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { carry, judge, pullOf } from "@/lib/drag"
 import { partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -48,6 +48,8 @@ type Props = {
   /** `add`: together with what is selected already, or without it. */
   onSelect(id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }): void
   onStage(edit: EditInput): void
+  /** Why a block cannot go to a place, or null. */
+  onTry(id: string, place: Place): Promise<string | null>
   onNavigate(path: string): void
   /** What the page has stumbled over, or null while it is all right. */
   onHealth(problem: string | null): void
@@ -128,7 +130,7 @@ export function DeviceFrame(props: Props) {
   const [paper, setPaper] = useState("transparent")
   const [, redraw] = useState(0)
   /** `kept`: one of several that are selected. */
-  const drag = useRef<{ node: TreeNode; /** With all that goes with it. */ whole: TreeNode; kept: boolean; x: number; y: number; active: boolean; /** The pointer. */ at: Pointer; free?(): void } | null>(null)
+  const drag = useRef<{ node: TreeNode; /** With all that goes with it. */ whole: TreeNode; kept: boolean; x: number; y: number; active: boolean; /** The pointer. */ at: Pointer; fits: ReturnType<typeof judge>; /** Where it goes if it is let go now. */ to: Drop | null; waiting: boolean; free?(): void } | null>(null)
 
   /** Whether anything is drawn over the page that has to follow it. */
   const outlined = useRef(false)
@@ -335,7 +337,7 @@ export function DeviceFrame(props: Props) {
     const kept = Boolean(node && more.length && isPicked(node.id))
     if (!kept) pick(node)
     if (node) {
-      drag.current = { node, whole: node, kept, ...point(e), active: false, at: e.nativeEvent }
+      drag.current = { node, whole: node, kept, ...point(e), active: false, at: e.nativeEvent, fits: judge((place) => latest.current.onTry(node.id, place)), to: null, waiting: false }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
@@ -357,19 +359,25 @@ export function DeviceFrame(props: Props) {
       d.free = carry(() => roll.current(), letGo)
     }
     d.at = e.nativeEvent
-    aim(d.whole, d.at)
+    aim()
   }
-  const aim = (whole: TreeNode, at: Pointer) => {
-    const { x, y } = point(at)
-    setDrop(findDrop(model, tree!, entered, whole, nodeAt(at), x, y))
+  const aim = () => {
+    const d = drag.current!
+    const { x, y } = point(d.at)
+    const found = findDrops(model, tree!, entered, d.whole, nodeAt(d.at), x, y)
+    const next = d.fits(found)
+    d.waiting = next === undefined
+    // One that takes nothing is not shown, but whoever lets go there hears why.
+    d.to = next ?? found[0] ?? null
+    if (next !== undefined) setDrop(next)
   }
   /** A block goes also to a place that is out of sight: at the ends of the site the page moves by itself. */
   const roll = useRef(() => {})
   roll.current = () => {
-    const { whole, at } = drag.current!
+    const { at, waiting } = drag.current!
     const { top, bottom } = overlay.current!.getBoundingClientRect()
     const by = pullOf(at.clientY, top, bottom)
-    if (by && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) aim(whole, at)
+    if ((by && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) || waiting) aim()
   }
   useEffect(() => () => drag.current?.free?.(), [])
   /** Ends the dragging. What has been carried is where it was. */
@@ -380,7 +388,7 @@ export function DeviceFrame(props: Props) {
   }
   const onPointerUp = () => {
     const d = drag.current
-    if (d?.active && drop?.place) props.onStage({ type: 'move', id: d.node.id, place: drop.place, name: labelOf(model, d.node.id) })
+    if (d?.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
     if (d?.kept && !d.active) pick(d.node)
     letGo()
   }

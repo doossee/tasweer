@@ -31,7 +31,7 @@ import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
+import { addressOf, findRefusal, SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
@@ -860,11 +860,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }, [])
   const openLayer = useCallback((id: string) => latestSelect.current(id, { open: true }), [])
   /** One of several that are selected takes the others with it. */
-  const moveBlock = (id: string, place: Place) => (picks.length > 1 && picks.includes(id) ? doing.move(place) : actions.stage(moveAll(model, outermost(model, [id], asWhole), place)))
+  const together = (id: string) => picks.length > 1 && picks.includes(id)
+  const movesOf = (id: string, place: Place) => moveAll(model, together(id) ? blocks : outermost(model, [id], asWhole), place)
+  const moveBlock = (id: string, place: Place) => (together(id) ? doing.move(place) : actions.stage(movesOf(id, place)))
+  const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
   const locked = (message: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })
-  const latestMove = useRef({ moveBlock, locked })
-  latestMove.current = { moveBlock, locked }
+  const latestMove = useRef({ moveBlock, tryMove, locked })
+  latestMove.current = { moveBlock, tryMove, locked }
   const moveLayer = useCallback((id: string, place: Place) => void latestMove.current.moveBlock(id, place), [])
+  const tryLayer = useCallback((id: string, place: Place) => latestMove.current.tryMove(id, place), [])
   const sayLocked = useCallback((message: string) => latestMove.current.locked(message), [])
   systems.current = useMemo(() => new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.key)), [model.components])
 
@@ -986,7 +990,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           <Menu>
             <MenuTrigger asChild>
               <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-                <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={chosen ?? null} more={more} onSelect={pickLayer} onOpen={openLayer} onMove={moveLayer} onLocked={sayLocked} />
+                <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={chosen ?? null} more={more} onSelect={pickLayer} onOpen={openLayer} onMove={moveLayer} onTry={tryLayer} onLocked={sayLocked} />
               </div>
             </MenuTrigger>
             <MenuContent>{menu}</MenuContent>
@@ -1244,6 +1248,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       select(id, options)
                     }}
                     onStage={(edit) => (edit.type === "move" ? moveBlock(edit.id, edit.place) : actions.stage(edit))}
+                    onTry={tryMove}
                     onNavigate={goTo}
                     onReady={onReady}
                     onHealth={device === devices[0] ? setBroken : ignore}

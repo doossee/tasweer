@@ -4,7 +4,7 @@ import { Box, ChevronDown, ChevronRight, Component, Layers as LayersIcon, Type }
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model, Place } from "@/lib/api"
-import { carry, pullOf } from "@/lib/drag"
+import { carry, judge, pullOf } from "@/lib/drag"
 import { dropAt, layerRows, openTo, type LayerDrop, type LayerRow } from "@/lib/layers"
 import { point } from "@/lib/pointed"
 import { firstWords, rectOf, whyFixed, wholeOf, type Tree, type TreeNode } from "@/lib/tree"
@@ -25,6 +25,8 @@ type Props = {
   onSelect(id: string, copy: number, add?: boolean): void
   onOpen(id: string): void
   onMove(id: string, place: Place): void
+  /** Why a block cannot go to a place, or null. */
+  onTry(id: string, place: Place): Promise<string | null>
   onLocked(message: string): void
 }
 
@@ -34,7 +36,7 @@ const inSight = (node: TreeNode) => {
 }
 
 /** Long lists: nothing here is worked out again unless the page or its blocks have changed. */
-export const Layers = memo(function Layers({ model, tree, entered, selected, more, onSelect, onOpen, onMove, onLocked }: Props) {
+export const Layers = memo(function Layers({ model, tree, entered, selected, more, onSelect, onOpen, onMove, onTry, onLocked }: Props) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
   const rows = useMemo(() => layerRows(model, tree, entered, closed), [model, tree, entered, closed])
   const list = useRef<HTMLUListElement>(null)
@@ -60,7 +62,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
   }, [found])
   useEffect(() => () => point(null), [])
 
-  const drag = useRef<{ id: string; whole: string; x: number; y: number; active: boolean; free?(): void } | null>(null)
+  const drag = useRef<{ id: string; whole: string; x: number; y: number; active: boolean; fits: ReturnType<typeof judge>; /** Where it goes if it is let go now. */ to: LayerDrop | null; waiting: boolean; free?(): void } | null>(null)
   const [drop, setDrop] = useState<LayerDrop | null>(null)
   const onPointerMove = (e: PointerEvent) => {
     const d = drag.current
@@ -78,24 +80,29 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
       list.current!.setPointerCapture(e.pointerId)
     }
     d.y = e.clientY
-    aim(d.whole, d.y)
+    aim()
   }
-  const aim = (whole: string, y: number) => {
+  const aim = () => {
+    const d = drag.current!
     const { top, bottom, left } = list.current!.parentElement!.getBoundingClientRect()
-    const line = document.elementFromPoint(left + 30, Math.min(bottom - 1, Math.max(top, y)))?.closest("li")
+    const line = document.elementFromPoint(left + 30, Math.min(bottom - 1, Math.max(top, d.y)))?.closest("li")
     const index = line ? [...list.current!.children].indexOf(line) : -1
     const at = line?.getBoundingClientRect()
-    setDrop(at && rows[index] ? dropAt(model, tree!, entered, rows, index, (y - at.top) / at.height, whole, closed.has(rows[index].key)) : null)
+    const to = at && rows[index] ? dropAt(model, tree!, entered, rows, index, (d.y - at.top) / at.height, d.whole, closed.has(rows[index].key)) : null
+    const next = d.fits(to ? [to] : [])
+    d.waiting = next === undefined
+    d.to = to
+    if (next !== undefined) setDrop(next)
   }
   /** At its ends the list goes on by itself. */
   const roll = useRef(() => {})
   roll.current = () => {
-    const { whole, y } = drag.current!
+    const { y, waiting } = drag.current!
     const box = list.current!.parentElement!
     const { top, bottom } = box.getBoundingClientRect()
     const was = box.scrollTop
     box.scrollBy(0, pullOf(y, top, bottom))
-    if (box.scrollTop !== was) aim(whole, y)
+    if (box.scrollTop !== was || waiting) aim()
   }
   useEffect(() => () => drag.current?.free?.(), [])
   const letGo = () => {
@@ -105,7 +112,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
   }
   const onPointerUp = () => {
     const d = drag.current
-    if (d?.active && drop) onMove(d.id, drop.place)
+    if (d?.active && d.to) onMove(d.id, d.to.place)
     letGo()
   }
 
@@ -142,7 +149,7 @@ export const Layers = memo(function Layers({ model, tree, entered, selected, mor
           onContextMenu={() => picked || pick()}
           onDoubleClick={() => component && model.components[el.component!].kind !== "single" && onOpen(node.id)}
           onPointerDown={(e) => {
-            if (e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) drag.current = { id: node.id, whole: wholeOf(model, tree, node.id, entered), x: e.clientX, y: e.clientY, active: false }
+            if (e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) drag.current = { id: node.id, whole: wholeOf(model, tree, node.id, entered), x: e.clientX, y: e.clientY, active: false, fits: judge((place) => onTry(node.id, place)), to: null, waiting: false }
           }}
           onPointerEnter={() => drag.current?.active || point(node.id)}
           onPointerLeave={() => point(null)}

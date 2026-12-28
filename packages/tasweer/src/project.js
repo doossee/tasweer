@@ -867,6 +867,20 @@ export class Project {
     return result
   }
 
+  /** Why a change to the drafts would be refused, or null. Nothing stays of it. */
+  async refusal(change) {
+    const { edits, sources } = this
+    try {
+      await change()
+      return null
+    } catch (error) {
+      if (error instanceof EditError) return error.message
+      throw error
+    } finally {
+      Object.assign(this, { edits, sources })
+    }
+  }
+
   remember(step) {
     this.past = [...this.past, step].slice(-HISTORY)
     this.future = []

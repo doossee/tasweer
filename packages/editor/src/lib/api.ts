@@ -322,6 +322,8 @@ async function call<T>(name: string, body?: object): Promise<T> {
 
 /** Keeps blocks on the server as they are now, to be pasted under this name. */
 export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', { ids, clip })
+/** Why the drafts would not take this, or null when they would. */
+export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')

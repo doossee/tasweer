@@ -1,3 +1,24 @@
+import type { Place } from "@/lib/api"
+
+/** Finds the first of some places that takes what is carried, or null. Each is asked about once, and until it has answered there is nothing to say: undefined. */
+export function judge(ask: (place: Place) => Promise<string | null>) {
+  const answers = new Map<string, boolean | undefined>()
+  return <D extends { place: Place | null; own?: boolean }>(drops: D[]): D | null | undefined => {
+    for (const drop of drops) {
+      if (!drop.place || drop.own) return drop
+      const key = JSON.stringify(drop.place)
+      if (!answers.has(key)) {
+        answers.set(key, undefined)
+        // When nobody can tell, the drop itself will.
+        ask(drop.place).then((why) => answers.set(key, !why), () => answers.set(key, true))
+      }
+      const fits = answers.get(key)
+      if (fits !== false) return fits && drop
+    }
+    return null
+  }
+}
+
 /** While something is carried, `each` runs on every frame, and Esc puts it back and does nothing else. Returns how to end it. */
 export function carry(each: () => void, putBack: () => void) {
   const onKey = (e: KeyboardEvent) => {
