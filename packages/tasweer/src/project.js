@@ -1274,7 +1274,6 @@ export class Project {
   }
 }
 
-
 const plainSlot = ({ target, classes }) => ({ target, classes })
 
 function plainCva({ id, base, groups, defaults }) {

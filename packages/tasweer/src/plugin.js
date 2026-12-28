@@ -977,7 +977,12 @@ export default function tasweer(given = {}, chosen = false) {
       return files
     }
 
-    server.watcher.on('all', (event, file) => file.startsWith(project.src) && tell('message'))
+    server.watcher.on('all', (event, file) => {
+      if (!file.startsWith(project.src)) return
+      // With a file that has come or gone an import may lead elsewhere.
+      if (event !== 'change') project.resolved.clear()
+      tell('message')
+    })
 
     // The editor may be rebuilt while it is open, for one when it edits itself.
     if (fs.existsSync(path.join(EDITOR, 'index.html'))) {

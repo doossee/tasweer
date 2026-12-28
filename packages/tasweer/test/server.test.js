@@ -122,6 +122,22 @@ test('Claude правит копию с черновиками, а файлы п
   assert.deepEqual(plainTask(task).turns[0].files.find((f) => f.file === 'src/Page.tsx'), { file: 'src/Page.tsx', added: 1, removed: 1 })
 })
 
+test('компонент, который переехал в другой файл, узнаётся и там', async () => {
+  const site = await open('', { files: {
+    'src/Page.tsx': 'import { Card } from "./Card"\nexport function Page() {\n  return <main><Card /></main>\n}\n',
+    'src/Card.tsx': 'export function Card() {\n  return <p>Платежи</p>\n}\n',
+  } })
+  const cardOf = (m) => Object.values(m.elements).find((e) => e.tag === 'Card').component
+  try {
+    assert.equal(cardOf(await site.call('model')), 'src/Card.tsx#Card')
+    fs.mkdirSync(path.join(site.root, 'src/Card'))
+    fs.renameSync(path.join(site.root, 'src/Card.tsx'), path.join(site.root, 'src/Card/index.tsx'))
+    await site.until((m) => cardOf(m) === 'src/Card/index.tsx#Card')
+  } finally {
+    await site.close()
+  }
+})
+
 test('копия проекта для Claude не остаётся, когда Tasweer закрывают', () => {
   const [root, tmp] = ['site', 'tmp'].map((name) => fs.mkdtempSync(path.join(os.tmpdir(), `tasweer-${name}-`)))
   fs.writeFileSync(path.join(root, 'page.js'), 'код')
