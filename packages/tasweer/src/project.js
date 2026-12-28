@@ -826,10 +826,12 @@ export class Project {
     const isIt = (l) => l.space === space && l.path.join('.') === way.join('.')
     const phrase = all.phrases.find((p) => Object.values(p.layers).some((list) => list.some(isIt)))
     const { uses, id = ids.at(-1), keys, own } = phrase ? this.sharing(phrase, this.codes(all), ids) : {}
-    if (keys && (own || alone !== undefined)) return this.separate(phrase, all, { ...input, id, keys, alone })
-    const was = phrase?.layers[locale]?.findLast(isIt)?.value ?? ''
+    const at = phrase?.layers[locale]?.findLast(isIt)
+    const isApart = keys && !at?.lone
+    if (isApart && (own || alone !== undefined)) return this.separate(phrase, all, { ...input, id, keys, alone })
+    const was = at?.value ?? ''
     const done = this.putPhrase({ ...input, ...(id && { id }) })
-    return uses > 1 && was !== value ? { ...done, shared: { uses, was: keys ? was : null } } : done
+    return uses > 1 && was !== value ? { ...done, shared: { uses, was: isApart ? was : null } } : done
   }
 
   /** One element gets a phrase of its own: a new key next to the old one, with the words of the old one in all other languages. */

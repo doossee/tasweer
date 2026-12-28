@@ -73,6 +73,79 @@ test('phrases laid over others win, and are changed where they stand', () => {
   assert.equal(findPhrases(all, ['menu.exit'], ['Выход'])[0].at.ru.file, 'src/i18n/base/ru/menu.ts')
 })
 
+test('the code may lay words over others in many ways', () => {
+  const own = {
+    ...files,
+    'src/i18n/later/more.ts': `import { resources } from "../base";
+const ru = (resources as any).ru.translation;
+const en = (resources as any).en.translation;
+ru.house = { title: "Дом", rooms: { hall: "Зал" } };
+en.house = { title: "House", rooms: { hall: "Hall" } };
+ru.home.cards.paid = "Оплачено";
+en.home.cards.paid = "Paid";
+ru.garden ||= {};
+const words = {
+  ru: { page: { rose: "Роза" }, tree: "Дерево", note: "Заметка", errors: { late: "Поздно" } },
+  en: { page: { rose: "Rose" }, tree: "Tree", note: "Note", errors: { late: "Too late" } },
+};
+// "tr" is not Turkish here.
+for (const [tr, w] of [[ru, words.ru], [en, words.en]] as const) {
+  tr.garden.page = w.page;
+  Object.assign(tr.garden, { oak: w.tree });
+}
+for (const [lang, tr] of [["ru", ru], ["en", en]] as const) {
+  if (lang !== "en") tr.garden.note = words[lang].note;
+  tr.garden.errors = { ...(tr.garden.errors ?? {}), ...words[lang].errors };
+}
+const lists = { ru: { all: "Все" }, en: { all: "All" } };
+Object.entries(lists).forEach(([lang, list]) => i18n.addResourceBundle(lang, "lists", list));
+for (const lang in lists) Object.assign((resources as any)[lang].translation.short, lists[lang]);
+`,
+  }
+  const all = phrasesOf(own)
+  assert.deepEqual(all.locales.sort(), ['en', 'ru'])
+  const say = (key) => findPhrases(all, [key], [])[0]
+  const values = (key) => { const { ru, en } = say(key).values; return [ru, en] }
+  assert.deepEqual(values('house.rooms.hall'), ['Зал', 'Hall'])
+  assert.deepEqual(values('home.cards.paid'), ['Оплачено', 'Paid'])
+  assert.deepEqual(values('garden.page.rose'), ['Роза', 'Rose'])
+  assert.deepEqual(values('garden.oak'), ['Дерево', 'Tree'])
+  assert.deepEqual(values('garden.note'), ['Заметка', undefined])
+  assert.deepEqual(values('garden.errors.late'), ['Поздно', 'Too late'])
+  assert.deepEqual([values('lists:all'), values('short.all')], [['Все', 'All'], ['Все', 'All']])
+  assert.match(write(all, own, say('house.title'), 'ru', 'Жильё'), /ru\.house = \{ title: "Жильё", rooms/)
+  assert.match(write(all, own, say('home.cards.paid'), 'en', 'Done'), /en\.home\.cards\.paid = "Done";\nru\.garden/)
+  assert.match(write(all, own, say('garden.oak'), 'en', 'Oak'), /page: \{ rose: "Rose" \}, tree: "Oak", note/)
+  // The code hands them over by name, so a new one beside them would not be seen.
+  const isLone = (key) => all.phrases.find((p) => p.key === key).layers.ru.at(-1).lone ?? false
+  assert.deepEqual(['garden.oak', 'home.cards.paid', 'garden.page.rose'].map(isLone), [true, true, false])
+  assert.equal(write(all, own, { at: { ru: { ...say('home.cards.paid').at.ru, path: ['owed'] } } }, 'ru', 'Долг'), null)
+})
+
+test('an edit made before keeps its place when more is found in the file', () => {
+  // By the number of its object, as it was saved with the edit.
+  const code = `const ru = resources.ru
+const own = { ru: { a: "А" }, en: { a: "A" } }
+ru.early = { b: "Б" }
+Object.assign(ru.late, { c: "В" })
+Object.assign(ru.late, { d: "Г" })
+`
+  const set = (index, inner, path) => setPhrase('src/i18n/more.js', code, { index, inner, path, value: 'новое' })?.split('\n').findIndex((line) => line.includes('новое'))
+  assert.deepEqual([set(0, ['ru'], ['a']), set(1, [], ['c']), set(2, [], ['d'])], [1, 3, 4])
+})
+
+test('phrases inside of the settings of a library, and in a module of the old kind', () => {
+  const own = {
+    'src/i18n.js': 'import i18n from "i18next"\ni18n.use(plugin).init({ lng: "en", resources: { en: { translation: { hi: "Hi" } } } })\n',
+    'locales/ru.js': 'module.exports = { bye: "Пока", languages: { ru: "Русский", en: "Английский" } }\n',
+  }
+  const all = phrasesOf(own)
+  assert.deepEqual(findPhrases(all, ['hi'], [])[0].values, { en: 'Hi' })
+  assert.match(write(all, own, findPhrases(all, ['hi'], [])[0], 'en', 'Hello'), /translation: \{ hi: "Hello" \}/)
+  assert.deepEqual(findPhrases(all, ['bye'], [])[0].values, { ru: 'Пока' })
+  assert.deepEqual(findPhrases(all, ['languages.en'], [])[0].values, { ru: 'Английский' })
+})
+
 test('words on the page tell what a key alone does not', () => {
   const all = phrasesOf(files)
   const keys = (asked, texts) => findPhrases(all, asked, texts).map((p) => p.key)
