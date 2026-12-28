@@ -217,7 +217,8 @@ export function DeviceFrame(props: Props) {
       field.blur()
       window.focus()
     }
-    d.addEventListener('focusin', keepKeys)
+    // A window of the site that holds the focus looks after it on the same event, and would take it back without an end.
+    d.addEventListener('focusin', () => setTimeout(keepKeys))
     // The site goes first: a key that it uses is not a shortcut.
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
