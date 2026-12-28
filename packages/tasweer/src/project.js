@@ -5,23 +5,24 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
+import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { entryOf, findGate } from './gate.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findPhrases, languageOf, readLocales } from './locales.js'
-import { parseModule, parseSource, readExports } from './parse.js'
+import { findPhrases, isAsked, languageOf, plainKey, readLocales } from './locales.js'
+import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
-import { EditError, sourceOf, unmarked } from './render.js'
+import { classesOf, EditError, sourceOf, unmarked } from './render.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
+const newId = () => randomBytes(4).toString('hex')
 const posix = (p) => p.split(path.sep).join('/')
 
 function* walk(dir) {
@@ -56,6 +57,9 @@ const asks = (code, { key }) => key.split('.').some((_, i, names) => {
   const name = names.slice(i).join('.')
   return (i === 0 || i < names.length - 1) && ['"', "'", '`'].some((q) => code.includes(q + name + q))
 })
+const isFull = (key) => /[.:]/.test(key)
+/** How many times the code names a phrase by this key. One name alone may be anything, so it counts only in a call. */
+const timesAsked = (code, key) => ['"', "'", '`'].reduce((n, quote) => n + code.split((isFull(key) ? '' : '(') + quote + key + quote).length - 1, 0)
 /** A string that reads like words for a person, and not like a key, an address or a list of classes. */
 const isSaid = (text) => /[^\x00-\x7F]/.test(text) || (/^\p{Lu}|\p{L} \p{L}/u.test(text.trim()) && !tokens(text).some((token) => /-|:|\[/.test(token) && propertyOf(token)))
 /** So many places are enough to choose from. */
@@ -367,6 +371,7 @@ export class Project {
     const theme = this.theme()
     const colors = this.colors()
     const stale = this.stale(mods)
+    const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
     const insertable = [...lives.values()].flatMap((mod) =>
@@ -390,7 +395,10 @@ export class Project {
       showOriginal: this.showOriginal,
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
-      edits: this.edits.map((e) => ({ ...e, stale: stale.has(e) })),
+      edits: this.edits.map((e) => {
+        const left = behind.find((p) => p.own.some((o) => o.uid === e.uid))?.left.map((l) => l.locale)
+        return { ...e, stale: stale.has(e), ...(left && { left }) }
+      }),
     }
   }
 
@@ -469,7 +477,7 @@ export class Project {
     this.follow(new Map([[mod.file, mod]]))
     if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods)
     const live = this.live(mod)
-    const edit = { ...input, uid: randomBytes(4).toString('hex'), file: mod.file, rev: mod.rev }
+    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input.target) }) }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
     if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place).hooks, mod.file, mods)
@@ -482,7 +490,7 @@ export class Project {
     else if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
-      if (edit.type === 'class') joined.changes = { ...old.changes, ...edit.changes }
+      if (edit.type === 'class') Object.assign(joined, { changes: { ...old.changes, ...edit.changes }, was: old.was })
       if (edit.type === 'text') joined.was = old.was
       const without = mine.filter((e) => e !== old)
       const merged = mine.with(at, joined)
@@ -519,6 +527,7 @@ export class Project {
   async stageAll(edits) {
     const files = new Set()
     let select = null
+    let shared = null
     /** A block that has gone to another file has another address there, and the next ones may stand after it. */
     const born = new Map()
     for (const edit of edits) {
@@ -527,15 +536,16 @@ export class Project {
       if (edit.type === 'move' && done.select) born.set(edit.id, done.select)
       for (const file of done.files) files.add(file)
       select = done.select ?? select
+      shared = done.shared ?? shared
     }
-    return { files: [...files], select }
+    return { files: [...files], select, shared }
   }
 
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
   async carry(input, mod, mods) {
     const live = this.live(mod)
     const ready = await this.packed(live, input.id, input.place, mods)
-    const pair = randomBytes(4).toString('hex')
+    const pair = newId()
     // What is changed in it here later has not gone there, so it has to stay then.
     const was = sourceOf(live, live.elements.get(input.id).whole)
     const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
@@ -572,7 +582,7 @@ export class Project {
         needs.push({ component: name, imported: i.imported, importPath, resolved, typeOnly })
       } else {
         const exported = [...live.exports].find(([, local]) => local === name)
-        if (!exported) throw new EditError(`Блок использует ${name}, а это имя не экспортируется из ${live.file}.`)
+        if (!exported) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
         needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file), typeOnly })
       }
     }
@@ -606,7 +616,7 @@ export class Project {
         left = live.code.slice(start, end)
         return this.packed(live, id, place, mods, true)
       })
-      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file })
+      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id })
       files.push(...born.files)
       select = born.select ?? select
       if (born.select && !place.into) place = { after: born.select }
@@ -627,10 +637,10 @@ export class Project {
   }
 
   /**
-   * Phrases behind an element, in every language.
-   * @param {{ keys?: string[], texts?: string[], files?: string[], page?: string[] }} asked `files` with the code around the element, and `page` with other words that are on screen: they tell which language it is
+   * Phrases behind an element, in every language. `uses` tells in how many places new words will show.
+   * @param {{ keys?: string[], texts?: string[], files?: string[], page?: string[], ids?: string[] }} asked `files` with the code around the element, and `page` with other words that are on screen: they tell which language it is
    */
-  async findPhrases({ keys = [], texts = [], files = [], page = [] }) {
+  async findPhrases({ keys = [], texts = [], files = [], page = [], ids = [] }) {
     const all = this.phrases()
     let phrases = findPhrases(all, keys, texts)
     if (!phrases.some((p) => p.named)) {
@@ -638,7 +648,14 @@ export class Project {
       const kept = new Set(found.flatMap((f) => f.phrases).map((p) => JSON.stringify(p.at)))
       phrases = phrases.filter((p) => kept.has(JSON.stringify(p.at)))
     }
-    return { locale: languageOf(all, page), phrases }
+    const codes = phrases.length ? this.codes(all) : []
+    return {
+      locale: languageOf(all, page),
+      phrases: phrases.map((p) => {
+        const { uses, own } = this.sharing(p, codes, ids)
+        return { ...p, uses: own ? 1 : uses }
+      }),
+    }
   }
 
   /**
@@ -758,14 +775,138 @@ export class Project {
     }
   }
 
-  stagePhrase({ space, path: way, locale, value }) {
+  /** The module of an element with its drafts, and the element itself. */
+  find(id) {
+    const file = fileOf(id)
+    const mod = this.isModule(file) && this.readOrNull(file)
+    const live = mod && this.live(mod)
+    return { file, live, element: live?.elements.get(id) }
+  }
+
+  /**
+   * Who else says a phrase: in how many places the code asks for it, and which of the elements that the words come through
+   * writes its key out, so that it can be given a phrase of its own. `own` is set for a block that was copied in this set
+   * of edits, and for its copy: whoever changes the words of one does not mean the other.
+   */
+  sharing(phrase, codes, ids) {
+    const places = ids.map((id) => {
+      const at = this.find(id)
+      return { ...at, id, keys: [...new Set(at.element ? ownKeys(at.element).map((n) => n.value) : [])].filter((raw) => isAsked(phrase, raw)) }
+    })
+    const at = places.find(({ keys }) => keys.length)
+    const key = plainKey(phrase.key)
+    let uses = 0
+    for (const [file, code] of codes) {
+      // Without the names before it a key means something else in other files.
+      const written = new Set([key, key.replace('.', ':'), ...(at?.keys.filter((raw) => isFull(raw) || file === at.file) ?? [])])
+      for (const raw of written) uses += timesAsked(code, raw)
+    }
+    return { uses, id: at?.id, keys: at?.keys, own: uses > 1 && Boolean(at) && this.isCopied(at) }
+  }
+
+  isCopied({ live, element }) {
+    const copies = this.edits.filter((e) => e.type === 'duplicate' || (e.type === 'insert' && e.from && !e.pair))
+    const covers = (e, el) => {
+      if (el.id === e.id || el.id === e.of || el.id.startsWith(bornId(e.file, e.uid, ''))) return true
+      const [first, last] = [e.id, e.last].map((id) => live.elements.get(id))
+      return Boolean(first && last && el.list === first.list && el.unit >= first.unit && el.unit <= last.unit)
+    }
+    for (let el = element; el; el = live.elements.get(el.parent) ?? el.slot?.holder) if (copies.some((e) => covers(e, el))) return true
+    return false
+  }
+
+  /**
+   * Other words for a phrase. `ids` are the elements that the words come through, the nearest first. With `alone` only this
+   * one gets them, and those are the words that all the others get back.
+   * @returns {Promise<{ files: string[], select: null, shared?: { uses: number, was: string | null } }>} `shared` when more than one place has changed; `was` is null when they cannot be told apart
+   */
+  async stagePhrase({ ids = [], alone, ...input }) {
+    const { space, path: way, locale, value } = input
+    const all = this.phrases()
+    const isIt = (l) => l.space === space && l.path.join('.') === way.join('.')
+    const phrase = all.phrases.find((p) => Object.values(p.layers).some((list) => list.some(isIt)))
+    const { uses, id = ids.at(-1), keys, own } = phrase ? this.sharing(phrase, this.codes(all), ids) : {}
+    if (keys && (own || alone !== undefined)) return this.separate(phrase, all, { ...input, id, keys, alone })
+    const was = phrase?.layers[locale]?.findLast(isIt)?.value ?? ''
+    const done = this.putPhrase({ ...input, ...(id && { id }) })
+    return uses > 1 && was !== value ? { ...done, shared: { uses, was: keys ? was : null } } : done
+  }
+
+  /** One element gets a phrase of its own: a new key next to the old one, with the words of the old one in all other languages. */
+  async separate(phrase, all, { space, path: way, locale, value, id, keys, alone, aside }) {
+    const files = []
+    if (alone) files.push(...this.putPhrase({ space, path: way, locale, value: alone }).files)
+    else if (alone !== undefined) this.edits = this.edits.filter((e) => !(e.type === 'locale' && e.space === space && e.locale === locale && e.path.join('.') === way.join('.')))
+    const parent = way.slice(0, -1).join('.')
+    const last = plainKey(way.at(-1))
+    // The forms of a phrase for one, few and many go together.
+    const near = all.phrases.filter((p) => Object.values(p.layers).some((list) => list.some((l) => l.space === space && l.path.slice(0, -1).join('.') === parent)))
+    const names = new Set(near.map((p) => plainKey(p.path.at(-1))))
+    const base = /\d$/.test(last) ? `${last}Copy` : last
+    let n = 2
+    while (names.has(base + n)) n++
+    const renamed = (key) => key.slice(0, key.lastIndexOf(last)) + base + n + key.slice(key.lastIndexOf(last) + last.length)
+    const pair = newId()
+    for (const was of keys) files.push(...(await this.stage({ type: 'phrase', id, was, value: renamed(was), pair, quiet: true })).files)
+    for (const form of near.filter((p) => plainKey(p.path.at(-1)) === last)) {
+      for (const [language, list] of Object.entries(form.layers)) {
+        const { space, path: at, value: said } = list.at(-1)
+        const mine = form === phrase && language === locale
+        if (mine || said) files.push(...this.putPhrase({ space, path: [...at.slice(0, -1), renamed(at.at(-1))], locale: language, value: mine ? value : said, after: at.at(-1), pair, ...(mine ? { id, aside } : { quiet: true }) }).files)
+      }
+    }
+    return { files, select: null }
+  }
+
+  /**
+   * Phrases of these edits that say something new in one language and the old in others: `own` are the edits of the
+   * person, `from` is what they say, and `left` holds the languages with the old words. A translation made from other words is old too.
+   */
+  behind() {
+    const nameOf = (locale, { space, path }) => [locale, space, ...path].join('\n')
+    const edits = new Map(this.edits.flatMap((e) => (e.type === 'locale' ? [[nameOf(e.locale, e), e]] : [])))
+    if (!edits.size) return []
+    const { phrases } = this.phrases()
+    return phrases.flatMap(({ key, path, layers }) => {
+      const languages = Object.entries(layers).map(([locale, list]) => ({ locale, list, edit: list.map((at) => edits.get(nameOf(locale, at))).findLast(Boolean) }))
+      const own = languages.flatMap(({ edit }) => (edit && !edit.quiet && !edit.aside && edit.from === undefined ? edit : []))
+      if (!own.length) return []
+      const from = own.map((e) => e.value).join('\n')
+      const left = languages.flatMap(({ locale, list, edit }) => {
+        const at = list.findLast((l) => l.space === own[0].space) ?? list.at(-1)
+        const done = edit ? !edit.quiet && (edit.from ?? from) === from : own.some((e) => e.fits?.from === from && e.fits.languages.includes(locale))
+        return at.value && !done ? { locale, ...at } : []
+      })
+      if (!left.length) return []
+      const known = [...own, ...left].map((l) => l.locale)
+      const beside = (p) => p.path.length === path.length && p.path.slice(0, -1).join() === path.slice(0, -1).join() && p.key !== key && known.every((l) => p.layers[l]?.at(-1).value && !edits.has(nameOf(l, p.layers[l].at(-1))))
+      return { key, own, from, left, near: phrases.filter(beside).slice(0, 8).map((p) => Object.fromEntries(known.map((l) => [l, p.layers[l].at(-1).value]))) }
+    })
+  }
+
+  /** Puts translations in, `said` for each of the phrases that were `asked` for. Those that have changed since then wait for the next time. */
+  stageTranslations(asked, said) {
+    const files = []
+    for (const { own, from, left } of this.behind()) {
+      const words = said[asked.findIndex((p) => p.from === from && p.own[0].uid === own[0].uid)] ?? {}
+      const same = left.filter(({ locale, value }) => words[locale] === value).map((l) => l.locale)
+      if (same.length) this.edits = this.edits.map((e) => (e.uid === own[0].uid ? { ...e, fits: { from, languages: same.concat(e.fits?.from === from ? e.fits.languages : []) } } : e))
+      for (const { locale, space, path, value } of left) {
+        const { id, page } = own[0]
+        if (words[locale] && words[locale] !== value) files.push(...this.putPhrase({ space, path, locale, value: words[locale], from, id, page }).files)
+      }
+    }
+    return files
+  }
+
+  putPhrase({ space, path: way, locale, value, ...more }) {
     const at = this.phrases().at(space, locale)
     if (!at) throw new EditError('Файл перевода не найден.')
     const { file, index, inner } = at
     this.writable(file)
     const same = (e) => e.type === 'locale' && e.file === file && e.index === index && e.locale === locale && e.path.join('.') === way.join('.')
-    const old = this.edits.find(same)
-    const edit = { type: 'locale', uid: old?.uid ?? randomBytes(4).toString('hex'), ...(old && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
+    const { quiet, from: _from, aside: _aside, ...old } = this.edits.find(same) ?? {}
+    const edit = { ...old, ...(quiet && { was: old.value }), ...more, type: 'locale', uid: old.uid ?? newId(), ...(old.uid && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
     const rest = this.edits.filter((e) => !same(e))
     const code = this.disk(file)
     const before = foldText(file, code, rest.filter((e) => e.file === file))
@@ -783,7 +924,7 @@ export class Project {
   stagePatches(changes, pair, name) {
     for (const { file } of changes) this.writable(file)
     const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
-      type: 'patch', uid: randomBytes(4).toString('hex'), pair, name, file,
+      type: 'patch', uid: newId(), pair, name, file,
       rev: this.isModule(file) ? this.read(file).rev : '',
       ...(created && { created: true }),
       patch: patch ?? createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
@@ -794,7 +935,7 @@ export class Project {
         const mod = this.read(edit.file)
         this.sources[mod.rev] = mod.code
         play(fold(mod, this.editsFor(mod)).draft, edit)
-      } else if (foldText(edit.file, this.disk(edit.file), next.filter((e) => e.file === edit.file)).failed.has(edit)) throw new EditError(`${edit.file} с тех пор изменился. Запустите задачу ещё раз.`)
+      } else if (foldText(edit.file, this.disk(edit.file), next.filter((e) => e.file === edit.file)).failed.has(edit)) throw new EditError('Код с тех пор изменился. Поручите это ещё раз.')
     }
     this.edits = next
     return { files: edits.map((e) => e.file), select: null }
@@ -813,7 +954,7 @@ export class Project {
   }
 
   /** Other words in a string of the code. Changing the same string again goes on with the same edit. */
-  stageLiteral({ file, index, was, value }) {
+  stageLiteral({ file, index, was, value, id }) {
     const next = plainText(String(value ?? ''))
     if (!next) throw new EditError('Текст не может быть пустым.')
     const same = this.edits.findLast((e) => e.file === file)
@@ -829,7 +970,7 @@ export class Project {
       if (!place) throw new EditError('Этот текст в коде уже другой. Обновите страницу редактора.')
       const after = writeLiteral(code, place, next)
       const done = this.stagePatches([{ file, before: code, after }], null, next)
-      this.edits.at(-1).literal = { index: start.index, was: start.was, value: next, at: findLiterals(file, after, next).findIndex((s) => s.end > place.start) }
+      Object.assign(this.edits.at(-1), { literal: { index: start.index, was: start.was, value: next, at: findLiterals(file, after, next).findIndex((s) => s.end > place.start) }, ...(id && { id }) })
       return done
     } catch (error) {
       this.edits = before
@@ -856,7 +997,7 @@ export class Project {
       : edit.type === 'class' ? e.target === edit.target
       : false)
     const at = edits.findLastIndex(same)
-    const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'class', 'variant'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
+    const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
     if (at > rebuilt) return at
     // Dragging the same block again just changes where it lands.
     return edit.type === 'move' && edits.at(-1)?.type === 'move' && edits.at(-1).id === edit.id ? edits.length - 1 : -1
@@ -868,12 +1009,12 @@ export class Project {
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
       const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []
-      if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`${name} не принимает классы снаружи. Откройте его или оберните в ряд.`)
+      if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`Вид ${name} меняется только внутри него. Откройте его или оберните в ряд.`)
     }
     const holder = edit.place?.into && live.elements.get(edit.place.into)
     if (holder) {
       const [file, name] = (await this.componentKey(holder.tag, live, mods))?.split('#') ?? []
-      if (mods.get(file)?.components.get(name)?.takesChildren === false) throw new EditError(`Внутрь ${name} ничего не положить: этот компонент не показывает вложенное.`)
+      if (mods.get(file)?.components.get(name)?.takesChildren === false) throw new EditError(`Внутрь ${name} ничего не положить: он показывает только своё.`)
     }
     if (edit.type === 'variant') {
       const cva = [...live.cvas.values()].find((c) => c.id === edit.cva)
@@ -892,7 +1033,7 @@ export class Project {
       if (!element || !component) throw new EditError('Элемент или компонент не найден.')
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
       edit.wrap = name === 'Button' && !['button', 'div', 'span'].includes(element.tag)
-      if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не умеет оборачивать ссылку (нет asChild), поэтому замена невозможна.`)
+      if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не бывает ссылкой, поэтому заменить её на него нельзя.`)
     }
     if (edit.type === 'insert') {
       // A block carried over from another file comes ready.
@@ -981,7 +1122,7 @@ export class Project {
     if (!step) return { drafts: [], files: [] }
     for (const [file, { before, after }] of Object.entries(step.files ?? {})) {
       if (now(file) !== (back ? after : before)) {
-        throw new EditError(`Файл ${file} изменился после «Применить», поэтому вернуть его нельзя.`)
+        throw new EditError('После «Применить» этот код изменили ещё раз, поэтому вернуть его нельзя.')
       }
     }
     this.putAll(Object.entries(step.files ?? {}).map(([file, { before, after }]) => (back ? { file, before: after, after: before } : { file, before, after })))
@@ -1023,10 +1164,29 @@ export class Project {
     })
   }
 
-  /** Drop an edit, with all that was made together with it, or with what cannot stand without it. */
-  unstage(uid) {
+  /**
+   * Drop an edit, with all that was made together with it, or with what cannot stand without it.
+   * Of an edit of classes a part can go: `changes` put these properties back.
+   */
+  unstage(uid, changes) {
+    const edit = this.edits.find((e) => e.uid === uid)
+    if (edit && changes) {
+      const next = { ...edit, v: (edit.v ?? 0) + 1, changes: { ...edit.changes, ...changes } }
+      if (changeClasses(edit.was, next.changes) !== tokens(edit.was).join(' ')) {
+        this.edits = this.edits.map((e) => (e === edit ? next : e))
+        return [edit.file]
+      }
+    }
+    // Words that a phrase of its own got after the others: it keeps the ones it began with.
+    if (edit?.type === 'locale' && edit.was !== undefined) {
+      const { was, from: _, ...rest } = edit
+      this.edits = this.edits.map((e) => (e === edit ? { ...rest, v: (edit.v ?? 0) + 1, value: was, quiet: true } : e))
+      return [edit.file]
+    }
+    // Translations go together with the words that they were made from.
+    const follows = (e) => e.type === 'locale' && e.from !== undefined && edit?.type === 'locale' && edit.from === undefined && e.space === edit.space && e.path.join() === edit.path.join()
     const files = []
-    const next = [uid]
+    const next = [uid, ...this.edits.filter(follows).map((e) => e.uid)]
     while (next.length) {
       const before = this.edits
       files.push(...this.unstageOne(next.pop()))
@@ -1045,17 +1205,21 @@ export class Project {
     const { mods } = this.scan()
     const mod = mods.get(edit.file)
     const failedBefore = mod ? fold(mod, this.editsFor(mod)).failed : new Set()
+    const files = [edit.file]
     this.edits = this.edits.filter((e) => e !== edit)
     if (mod) {
       // Edits inside something that is no longer on the page go with it.
       const { failed } = fold(mod, this.editsFor(mod))
-      this.edits = this.edits.filter((e) => !failed.has(e) || failedBefore.has(e))
+      const lost = this.edits.filter((e) => failed.has(e) && !failedBefore.has(e))
+      const gone = (e) => lost.includes(e) || lost.some((o) => o.type === 'phrase' && o.pair === e.pair)
+      files.push(...this.edits.filter(gone).map((e) => e.file))
+      this.edits = this.edits.filter((e) => !gone(e))
     }
-    if (edit.type !== 'variant') return [edit.file]
+    if (edit.type !== 'variant') return files
     // Instances that already use a dropped variant would break, so they go back as well.
     const gone = this.edits.filter((e) => (e.type === 'prop' && e.name === edit.group && e.value === edit.name) || (e.type === 'replace' && e.props[edit.group] === edit.name))
     this.edits = this.edits.filter((e) => !gone.includes(e))
-    return [edit.file, ...gone.map((e) => e.file)]
+    return [...files, ...gone.map((e) => e.file)]
   }
 
   /** New contents of every file with live edits. */

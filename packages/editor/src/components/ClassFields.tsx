@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { Fragment, useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { classKey, isToken, propertyOf, splitClass, tokens } from "tasweer/classes"
 
@@ -6,12 +6,13 @@ import { ColorField } from "@/components/ColorField"
 import { Field } from "@/components/Field"
 import { StepField, StepList } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
+import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, PROPERTIES, splitKey, stepBy, stepFor, stepsOf, type Step } from "@/lib/properties"
+import { addable, conditionLabel, nearestTo, PROPERTIES, splitKey, stepBy, stepFor, stepsOf, stepsWith, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 const HERE = "на этом экране"
@@ -29,6 +30,8 @@ type ControlProps = {
   now?: string
   /** It has just been asked for, so its list is open at once. */
   fresh?: boolean
+  /** It is set for wider screens too, so it cannot be taken away for this one alone. */
+  kept?: boolean
   /** When it applies, for controls without a label of their own. */
   note?: string
   theme: Theme
@@ -40,7 +43,7 @@ type ControlProps = {
 }
 
 /** Picks one step of the design system for one property. */
-export function ClassControl({ property, util, shown, faint, now, fresh, note, theme, colors, resolveColor, look = "field", onPreview, onChange }: ControlProps) {
+export function ClassControl({ property, util, shown, faint, now, fresh, kept, note, theme, colors, resolveColor, look = "field", onPreview, onChange }: ControlProps) {
   const def = PROPERTIES[property]
   const [open, setOpen] = useState(false)
   const title = def.label + (note ? ` ${note}` : "")
@@ -48,7 +51,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, note, t
   const show = onPreview && ((step: Step | null) => paint(step?.css))
   if (def.color)
     return (
-      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
     )
   if (def.icons)
     return (
@@ -80,8 +83,9 @@ export function ClassControl({ property, util, shown, faint, now, fresh, note, t
         </PopoverTrigger>
         <StepList
           align="start"
-          steps={step && !steps.some((s) => s.util === step.util) ? [step, ...steps] : steps}
+          steps={stepsWith(steps, step)}
           now={step}
+          kept={kept}
           onPreview={show}
           onPick={(chosen) => {
             setOpen(false)
@@ -90,7 +94,21 @@ export function ClassControl({ property, util, shown, faint, now, fresh, note, t
         />
       </Popover>
     )
-  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} find={def.sized ? (typed) => stepFor(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
+  return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
+}
+
+/** Said under a size that the design system does not have. A press takes the closest one of those it has. */
+export function OffScale({ property, util, theme, side, onPick }: { property: string; util: string; theme: Theme; /** Which of several fields it is about. */ side?: string; onPick(util: string): void }) {
+  const near = nearestTo(property, stepBy(property, util, theme), theme)
+  if (!near) return null
+  return (
+    <PanelNote data-off="">
+      {side ? `${side[0].toUpperCase()}${side.slice(1)}: не из дизайн-системы, ` : "Не из дизайн-системы, "}
+      <button type="button" className="rounded-sm underline decoration-border underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onPick(near.util)}>
+        ближе всего {near.name}
+      </button>
+    </PanelNote>
+  )
 }
 
 /** For which screens and states of the element its classes are looked at. */
@@ -150,9 +168,12 @@ export function ClassFields({ slot, theme, colors, resolveColor, always = [], on
         }
         const stray = def.color && util && !isToken(util.replace(/^[a-z]+-/, ""), colors)
         return (
-          <Field key={key} label={def.label} note={stray ? <span className="text-custom">не из токенов</span> : conditionLabel(condition, theme)}>
-            <ClassControl property={property} util={util} fresh={key === adding} theme={theme} colors={colors} resolveColor={resolveColor} onChange={set} />
-          </Field>
+          <Fragment key={key}>
+            <Field label={def.label} note={stray ? <span className="text-custom">не из дизайн-системы</span> : conditionLabel(condition, theme)}>
+              <ClassControl property={property} util={util} fresh={key === adding} theme={theme} colors={colors} resolveColor={resolveColor} onChange={set} />
+            </Field>
+            <OffScale property={property} util={util} theme={theme} onPick={set} />
+          </Fragment>
         )
       })}
       {missing.length > 0 && (

@@ -12,6 +12,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { addressIn, pageOf } from "@/lib/frame"
 import { PRESS } from "@/lib/keys"
+import { propName } from "@/lib/names"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { chainOf, findDrops, isOpen, line, reachable, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -102,7 +103,7 @@ type Held = {
 }
 
 /** One of the places in the code that hold the same words. */
-type Source = { title: string; note: string; write(): void }
+type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
 
@@ -575,16 +576,18 @@ export function DeviceFrame(props: Props) {
       // A phrase that this language does not have yet was borrowed from another one.
       const to = locale && p.at[locale] && (own.includes(locale) || !p.values[locale]) ? locale : own[0]
       found.push({
-        title: p.key,
-        note: p.at[to].file.split('/').at(-1)!,
-        write: () => type(said, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next })),
+        title: 'Фраза из переводов',
+        note: p.key,
+        file: p.at[to].file,
+        write: () => type(said, partsOf(p.values[own.includes(to) ? to : own[0]], value)!, (next) => stage({ type: 'locale', ...p.at[to], locale: to, value: next, ids: near.map((el) => el.id) })),
       })
     }
     for (const at of literals)
       found.push({
-        title: at.file.split('/').at(-1)!,
-        note: `строка ${at.line}${at.name ? `, ${at.name}` : ''}`,
-        write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next })),
+        title: at.name ? propName(at.name) : 'Текст в коде',
+        note: `строка ${at.line}`,
+        file: at.file,
+        write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),
       })
     if (found.length === 1) return found[0].write()
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })
@@ -650,11 +653,13 @@ export function DeviceFrame(props: Props) {
     const { left, top, right, bottom } = onCanvas(r)
     return { left, top, width: right - left, height: bottom - top }
   }
+  /** A square frame would hide how round the block is. */
+  const round = ({ doms }: TreeNode) => (doms.length === 1 ? doc()!.defaultView!.getComputedStyle(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   const outline = (id: string, kind: OutlineKind, label?: string) =>
     tree?.byId.get(id)?.map((n, i) => {
         const r = rectOf([n])
-        return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={place(r)} label={i === 0 ? label : undefined} inside={onCanvas(r).top < 20} />
+        return r && <Outline key={`${kind}${id}${i}`} kind={kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={i === 0 ? label : undefined} inside={onCanvas(r).top < 20} />
       })
 
   useLayoutEffect(() => {
@@ -747,7 +752,7 @@ export function DeviceFrame(props: Props) {
               <PanelNote className="px-2 py-1.5">Этот текст есть в коде в нескольких местах. Какое изменить?</PanelNote>
               <div className="max-h-60 overflow-y-auto">
                 {choice.found.map((at) => (
-                  <RowButton key={at.title + at.note} size="lg" onClick={at.write}>
+                  <RowButton key={at.file + at.note} size="lg" title={at.file} onClick={at.write}>
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate text-foreground">{at.title}</span>
                       <span className="truncate text-xs text-muted-foreground">{at.note}</span>

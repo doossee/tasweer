@@ -1,7 +1,7 @@
 // What an element is, as far as its look goes, and what is changed most often in one like it.
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { ElementInfo, Model, Slot } from "@/lib/api"
+import type { ComponentInfo, ElementInfo, Model, Slot } from "@/lib/api"
 
 /** What a place decides for a component that stands in it. */
 export const PLACING = ["display", "m", "w", "maxW", "minW", "h", "stretch", "grow", "shrink", "span", "self", "position", "top", "right", "bottom", "left", "z", "items", "justify"]
@@ -12,6 +12,20 @@ export const ownLook = (classes: string) => (tokens(classes) as string[]).flatMa
 export const isDeaf = (model: Model, el: ElementInfo) => !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
 /** Where the classes of an element are, or can be. Nothing when code puts them together. */
 export const slotOf = (model: Model, el: ElementInfo): Slot | null => el.className ?? (el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" })
+
+/** The block that a component starts with. */
+export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)
+
+/** The file of the component has no classes to change its look by. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
+export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
+  const { name, system, slot, cva } = component
+  if (!system || slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean))) return null
+  const root = rootOf(model, component)
+  // Variants without classes go on to a component from outside of the project. `Comp` of shadcn is a tag in a variable, and parts of Radix have no look.
+  return cva?.typed && root && !root.component && /^(?!Comp|Slot)[A-Z]\w*$/.test(root.tag)
+    ? { why: `Цвет, скругление и форму ${name} задаёт тема библиотеки, одна на весь сайт.`, ask: `Измени в теме библиотеки вид ${name}: ` }
+    : { why: `Вид ${name} собирается в коде, здесь его не изменить.`, ask: `Измени вид ${name}: ` }
+}
 
 /** Words straight in the element, not in the blocks that it holds. */
 const speaks = (dom: Element) => [...dom.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.nodeValue!.trim())

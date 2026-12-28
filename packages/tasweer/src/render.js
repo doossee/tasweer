@@ -5,7 +5,7 @@ import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { renamed } from './names.js'
-import { MARK, tagName, VOID, ways } from './parse.js'
+import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
 
 export { EditError }
@@ -57,11 +57,13 @@ function rename(s, element, name) {
 }
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
+/** The classes that an edit of classes changes. */
+export const classesOf = (mod, target) => (target.includes('#') ? [...mod.cvas.values()].flatMap(slots).find((x) => x.target === target) : mod.elements.get(target)?.className)?.classes ?? ''
 
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod.elements, id)
-  if (!element.list) throw new EditError('Это корень компонента, отдельно от него этот элемент не живёт.')
+  if (!element.list) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
@@ -89,7 +91,7 @@ function put(s, mod, place, text) {
     return inside(s, mod, node, place.first ? 'first' : 'last', text)
   }
   const goal = need(mod.elements, place.before ?? place.after)
-  if (!goal.list) throw new EditError('Рядом с корнем компонента нет места для других блоков.')
+  if (!goal.list) throw new EditError('Рядом с основой страницы или компонента ничего не поставить. Выберите место внутри неё.')
   putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
 }
 
@@ -115,6 +117,12 @@ const change = {
     const [lead, tail] = [/^(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
     s.overwrite(child.start + lead, child.end - tail, jsxText(edit.value))
   },
+  /** The element asks for another phrase. */
+  phrase(s, mod, edit) {
+    const keys = ownKeys(need(mod.elements, edit.id)).filter((n) => n.value === edit.was)
+    if (!keys.length) throw new EditError('Этот текст в коде уже другой.')
+    for (const { start, end } of keys) s.overwrite(start + 1, end - 1, edit.value)
+  },
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
   },
@@ -133,7 +141,7 @@ const change = {
     }
     const element = need(mod.elements, edit.target)
     if (element.className) return rewrite(element.className, changeClasses(element.className.classes, edit.changes))
-    if (element.hasClassName) throw new EditError('Классы этого элемента собираются в коде, их нельзя править здесь.')
+    if (element.hasClassName) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
     const classes = changeClasses('', edit.changes)
     if (classes) setAttr(s, mod, element, 'className', classes)
   },

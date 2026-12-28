@@ -1,17 +1,17 @@
-import { useState, type ReactNode } from "react"
+import { Fragment, useState, type ReactNode } from "react"
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Maximize2, Minimize2, Plus, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import { ClassControl, WhenSelect } from "@/components/ClassFields"
+import { ClassControl, OffScale, WhenSelect } from "@/components/ClassFields"
 import { Field } from "@/components/Field"
 import { StepField } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
-import { PanelTitle } from "@/components/ui/panel"
+import { PanelNote, PanelTitle } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { acting, conditionLabel, given, GROUPS, PROPERTIES, shownNow, stepBy, stepFor, stepsOf, type Acting, type Group } from "@/lib/properties"
+import { acting, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, shownNow, stepBy, stepFor, stepsOf, worksOn, type Acting, type Group } from "@/lib/properties"
 
 const SPACE = ["p", "m"] as const
 type Box = (typeof SPACE)[number]
@@ -24,6 +24,10 @@ const EDGES = [
   ["l", "слева", ArrowLeftToLine],
   ["r", "справа", ArrowRightToLine],
 ] as const
+const PAIRS: { codes: Side[]; label: string; Icon: LucideIcon }[] = [
+  { codes: ["l", "r"], label: "по бокам", Icon: UnfoldHorizontal },
+  { codes: ["t", "b"], label: "по высоте", Icon: UnfoldVertical },
+]
 const CSS = { t: "Top", b: "Bottom", l: "Left", r: "Right" }
 /** Sides of a box have one field together instead of a line for each class. */
 const isBox = (property: string): property is Box => property === "p" || property === "m"
@@ -80,12 +84,14 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   const first = (...properties: string[]) => find(slots[0].classes, ...properties)
   const some = (...properties: string[]) => slots.some((slot) => find(slot.classes, ...properties))
   const mixed = (...properties: string[]) => slots.some((slot) => (find(slot.classes, ...properties)?.util ?? "") !== (first(...properties)?.util ?? ""))
-  /** What is chosen goes where the class that works now stands, and that may be another place in each of them. */
+  /** Where a change goes may be another place in each of them. */
   const give = (make: (classes: string) => Changes) => onChange(slots.map(({ target, classes }) => ({ target, changes: make(classes) })))
+  const placeOf: PlaceOf = (classes, ...properties) => when ?? conditionFor(classes, properties, width, theme)
   const put = (property: string, classes: string, util: string | null): Changes => {
-    const condition = find(classes, property)?.condition ?? when ?? ""
+    const condition = placeOf(classes, property)
     return { [`${condition}/${property}`]: util && (condition ? `${condition}:${util}` : util) }
   }
+  const limit = when === null && limitOf(width, theme)
 
   /** Conditions that change something here. */
   const others = new Map<string, number>()
@@ -105,21 +111,25 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     }
     const faint = !at && !differ && style && def.icons ? ICONS[property]?.(style) : undefined
     return (
-      <Field key={property} label={def.label} note={note}>
-        <ClassControl
-          property={property}
-          util={at?.util ?? ""}
-          fresh={adding.includes(property)}
-          faint={faint}
-          shown={differ ? MIXED : when === null ? shownNow(property, style, theme) : undefined}
-          theme={theme}
-          colors={colors}
-          resolveColor={resolveColor}
-          now={def.color && style && !differ ? style[def.css![0] as "color"] : undefined}
-          onPreview={(look) => onPreview(look)}
-          onChange={set}
-        />
-      </Field>
+      <Fragment key={property}>
+        <Field label={def.label} note={note}>
+          <ClassControl
+            property={property}
+            util={at?.util ?? ""}
+            fresh={adding.includes(property)}
+            kept={slots.some(({ classes }) => (find(classes, property)?.condition ?? placeOf(classes, property)) !== placeOf(classes, property))}
+            faint={faint}
+            shown={differ ? MIXED : when === null ? shownNow(property, style, theme) : undefined}
+            theme={theme}
+            colors={colors}
+            resolveColor={resolveColor}
+            now={def.color && style && !differ ? style[def.css![0] as "color"] : undefined}
+            onPreview={(look) => onPreview(look)}
+            onChange={set}
+          />
+        </Field>
+        <OffScale property={property} util={at?.util ?? ""} theme={theme} onPick={set} />
+      </Fragment>
     )
   }
 
@@ -159,12 +169,12 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             </Button>
           )}
       </header>
-      {visible.map((p) => (isBox(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} when={when} find={find} onPreview={onPreview} give={give} /> : row(p)))}
+      {visible.map((p) => (isBox(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} fresh={adding.includes(p)} find={find} placeOf={placeOf} onPreview={onPreview} give={give} /> : row(p)))}
     </section>
   )
 
   /** What cannot be seen on this screen as it is, but is there. */
-  const hidden = [...others].filter(([c]) => !(typeof theme.screens[c] === "number" && theme.screens[c] <= width))
+  const hidden = [...others].filter(([c]) => !worksOn(c, width, theme))
   return (
     <>
       <div className="flex items-center justify-between gap-2">
@@ -184,6 +194,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
           ))}
         </p>
       )}
+      {limit && <PanelNote className="-mt-1">Правки коснутся только экранов до {limit[1]} px.</PanelNote>}
       <div className="flex flex-col gap-1.5">{parts.filter(shows).map(group)}</div>
       {rest.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
@@ -204,13 +215,17 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
 }
 
 type Find = (classes: string, ...properties: string[]) => Acting | null
+/** The condition that a change is written for. */
+type PlaceOf = (classes: string, ...properties: string[]) => string
 type SpaceProps = {
   box: Box
   slots: Slot[]
   theme: Theme
   style: CSSStyleDeclaration | null
-  when: string | null
+  /** It has just been asked for. */
+  fresh: boolean
   find: Find
+  placeOf: PlaceOf
   onPreview(look: Look | null): void
   give(make: (classes: string) => Changes): void
 }
@@ -236,7 +251,7 @@ const amount = (util: string) => util.replace(/^(-?)[pm][xytrbl]?-/, "$1")
 const chain = (box: Box, code: Side) => [box, box + (code === "l" || code === "r" ? "x" : "y"), box + code]
 
 /** Room inside or outside of a block: by pairs of sides, or each side by itself. */
-function SpaceFields({ box, slots, theme, style, when, find, onPreview, give }: SpaceProps) {
+function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview, give }: SpaceProps) {
   const css = box === "p" ? "padding" : "margin"
   const sidesOf = (classes: string) => Object.fromEntries(ALL.map((code) => [code, find(classes, ...chain(box, code))])) as Record<Side, Acting | null>
   const stepOf = (at: Acting | null) => at && stepBy(at.property, at.util, theme)
@@ -248,31 +263,17 @@ function SpaceFields({ box, slots, theme, style, when, find, onPreview, give }: 
   const [open, setOpen] = useState(false)
   const apart = open || uneven
 
-  const field = (codes: readonly Side[], label: string, Icon: LucideIcon) => {
-    const property = codes.length > 1 ? box + (codes[0] === "l" ? "x" : "y") : box + codes[0]
-    return (
-      <StepField
-        key={property}
-        label={`${NAMES[box]} ${label}`}
-        icon={Icon}
-        step={step(codes[0])}
-        steps={stepsOf(property, theme)}
-        shown={mixed(codes[0]) ? MIXED : now(codes[0])}
-        find={(typed) => stepFor(property, typed, theme)}
-        onPreview={(chosen) => onPreview(chosen?.css ? Object.fromEntries(codes.map((code) => [`${css}${CSS[code]}`, chosen.css!])) : null)}
-        onChange={(util) =>
-          give((classes) => {
-            const at = sidesOf(classes)
-            // The other sides keep what the place gives them.
-            const condition = when ?? codes.map((code) => at[code]?.condition).find(Boolean) ?? ""
-            const sides = Object.fromEntries(ALL.map((code) => [code, given(classes, chain(box, code), condition)?.util ?? null]).map(([code, own]) => [code, own && amount(own)])) as Record<Side, string | null>
-            for (const code of codes) sides[code] = util && amount(util)
-            return sideChanges(box, classes, condition, sides)
-          })
-        }
-      />
-    )
-  }
+  const pairs = apart ? EDGES.map(([code, label, Icon]) => ({ codes: [code] as Side[], label, Icon })) : PAIRS
+  const propertyFor = (codes: Side[]) => box + (codes.length > 1 ? (codes[0] === "l" ? "x" : "y") : codes[0])
+  const placed = (classes: string, codes: Side[]) => placeOf(classes, ...new Set(codes.flatMap((code) => chain(box, code))))
+  const set = (codes: Side[], util: string | null) =>
+    give((classes) => {
+      // The other sides keep what the place gives them.
+      const condition = placed(classes, codes)
+      const sides = Object.fromEntries(ALL.map((code) => [code, given(classes, chain(box, code), condition)?.util ?? null]).map(([code, own]) => [code, own && amount(own)])) as Record<Side, string | null>
+      for (const code of codes) sides[code] = util && amount(util)
+      return sideChanges(box, classes, condition, sides)
+    })
 
   return (
     <div data-field={NAMES[box]} className="grid grid-cols-5 items-start gap-2">
@@ -283,7 +284,26 @@ function SpaceFields({ box, slots, theme, style, when, find, onPreview, give }: 
         </Button>
       </span>
       <div className="col-span-3 grid min-w-0 grid-cols-2 gap-1.5">
-        {apart ? EDGES.map(([code, label, Icon]) => field([code], label, Icon)) : [field(["l", "r"], "по бокам", UnfoldHorizontal), field(["t", "b"], "по высоте", UnfoldVertical)]}
+        {pairs.map(({ codes, label, Icon }, i) => (
+          <StepField
+            key={propertyFor(codes)}
+            label={`${NAMES[box]} ${label}`}
+            icon={Icon}
+            focus={fresh && i === 0}
+            step={step(codes[0])}
+            steps={stepsOf(propertyFor(codes), theme)}
+            shown={mixed(codes[0]) ? MIXED : now(codes[0])}
+            kept={slots.some(({ classes }) => codes.some((code) => (find(classes, ...chain(box, code))?.condition ?? placed(classes, codes)) !== placed(classes, codes)))}
+            find={(typed) => stepFor(propertyFor(codes), typed, theme)}
+            onPreview={(chosen) => onPreview(chosen?.css ? Object.fromEntries(codes.map((code) => [`${css}${CSS[code]}`, chosen.css!])) : null)}
+            onChange={(util) => set(codes, util)}
+          />
+        ))}
+      </div>
+      <div className="col-span-5 empty:hidden">
+        {(ALL.every((code) => step(code)?.util === step("t")?.util) ? [{ codes: [...ALL], label: "" }] : pairs).map(({ codes, label }) => (
+          <OffScale key={label} property={propertyFor(codes)} util={step(codes[0])?.util ?? ""} side={label} theme={theme} onPick={(util) => set(codes, util)} />
+        ))}
       </div>
     </div>
   )

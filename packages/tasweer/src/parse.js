@@ -113,29 +113,38 @@ export function readExports(ast) {
   return { exports, passed, stars }
 }
 
-/** What is known of a phrase's key: all of it, the two a condition picks from, or `status.*` where a part comes from data. */
-function keysOf(node) {
-  if (node?.type === 'StringLiteral') return [node.value]
-  if (node?.type === 'TemplateLiteral') {
-    const key = node.quasis.map((q) => q.value.cooked).join('*')
-    return /\w{3}/.test(key) ? [key] : []
-  }
-  if (node?.type === 'ConditionalExpression') return [...keysOf(node.consequent), ...keysOf(node.alternate)]
-  if (node?.type === 'LogicalExpression') return [...keysOf(node.left), ...keysOf(node.right)]
-  return node?.type === 'TSAsExpression' ? keysOf(node.expression) : []
+/** Where a phrase's key is written: in one place, or in the two that a condition picks from. */
+function keysIn(node) {
+  if (node?.type === 'ConditionalExpression') return [...keysIn(node.consequent), ...keysIn(node.alternate)]
+  if (node?.type === 'LogicalExpression') return [...keysIn(node.left), ...keysIn(node.right)]
+  if (node?.type === 'TSAsExpression') return keysIn(node.expression)
+  return ['StringLiteral', 'TemplateLiteral'].includes(node?.type) ? [node] : []
+}
+/** What is known of a key: all of it, or `status.*` where a part comes from data. */
+function keyOf({ value, quasis }) {
+  const key = value ?? quasis.map((q) => q.value.cooked).join('*')
+  return quasis && !/\w{3}/.test(key) ? [] : [key]
 }
 
-/** Keys of the phrases an expression takes from translation files: t("home.title"), formatMessage({ id: "…" }). */
-function phraseKeys(node, out = []) {
+/** The keys of the phrases an expression takes from translation files: t("home.title"), formatMessage({ id: "…" }). */
+function keyNodes(node, out = []) {
   if (!node || node.type === 'JSXElement' || node.type === 'JSXFragment') return out
   if (node.type === 'CallExpression') {
     const name = node.callee.name ?? node.callee.property?.name
     const [first] = node.arguments
-    if (/^(t|tr|\$t|translate)$/.test(name)) out.push(...keysOf(first))
-    if (name === 'formatMessage' && first?.type === 'ObjectExpression') out.push(...keysOf(first.properties.find((p) => p.key?.name === 'id')?.value))
+    if (/^(t|tr|\$t|translate)$/.test(name)) out.push(...keysIn(first))
+    if (name === 'formatMessage' && first?.type === 'ObjectExpression') out.push(...keysIn(first.properties.find((p) => p.key?.name === 'id')?.value))
   }
-  for (const child of children(node)) phraseKeys(child, out)
+  for (const child of children(node)) keyNodes(child, out)
   return out
+}
+const phraseKeys = (node) => keyNodes(node).flatMap(keyOf)
+const namesPhrase = (name, tag) => name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage')
+
+/** The keys that are written out in an element itself, so it can be given others. */
+export function ownKeys({ node, tag }) {
+  const attributes = node.openingElement.attributes.filter((a) => a.value)
+  return attributes.flatMap((a) => (namesPhrase(a.name.name, tag) ? [a.value] : keyNodes(a.value))).concat(node.children.flatMap((child) => keyNodes(child))).filter((n) => n.type === 'StringLiteral')
 }
 
 /** What a condition may show: the ways of `a ? b : c`, and the end of `a && b`. */
@@ -232,7 +241,7 @@ export function parseModule(file, code, draft = false) {
         // What a handler says is said later and somewhere else.
         phrases.push(...(/^on[A-Z]/.test(name) ? phraseKeys(value) : asked(value)))
       }
-      if (typeof props[name] === 'string' && (name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage'))) phrases.push(props[name])
+      if (typeof props[name] === 'string' && namesPhrase(name, tag)) phrases.push(props[name])
     }
     const units = unitsOf(node)
     const whole = wholeOf(ctx, node)

@@ -3,7 +3,7 @@ import { ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, Corne
 
 import type { Say, Send, ToastAct } from "@/App"
 import { ApplyButton } from "@/components/ApplyButton"
-import { ChangesPanel } from "@/components/ChangesPanel"
+import { ChangesPanel, retell } from "@/components/ChangesPanel"
 import { ComponentStage, type Look } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
 import { DeviceFrame, type Device } from "@/components/DeviceFrame"
@@ -31,13 +31,14 @@ import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, findRefusal, SITE, STAGE, type CommitTarget, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
+import { addressOf, findRefusal, SITE, STAGE, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { addressIn } from "@/lib/frame"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
+import { fixedLook, rootOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
@@ -46,7 +47,7 @@ import { bestMatch, samples, type Match } from "@/lib/match"
 import { around, chainOf, homeIn, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
-import { turnsOf } from "@/lib/properties"
+import { limitOf, turnsOf } from "@/lib/properties"
 import { learnPages, likeness, pageName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
@@ -57,7 +58,7 @@ import { cn } from "@/lib/utils"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { knowPage, labelAll, labelOf, places, plural, retell, usagesOf } from "@/lib/words"
+import { knowPage, labelAll, labelOf, madeIn, places, plural, seenAt, usagesOf } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -217,8 +218,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [talking, setTalking] = useState(0)
   /** The search is open: what stands in its field at first, and where its middle is. */
   const [searching, setSearching] = useState<{ start: string; middle: number } | null>(null)
-  /** Words that are not seen yet: the page is being opened, or a window of it. */
-  const [sought, setSought] = useState<{ path: string; text: string; here: boolean } | null>(null)
+  /** Words that are not seen yet, or a block: the page is being opened, or a window of it. */
+  const [sought, setSought] = useState<{ path: string; text: string; here: boolean } | { path: string; id: string } | null>(null)
   /** What was typed in the search and is for Claude. */
   const [asked, setAsked] = useState<string | null>(null)
   /** The talk with Claude that goes on. */
@@ -319,6 +320,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     } else return
     if (inDesktop) tell("ready")
   }, [delivery?.key, delivery?.status, sent?.at, model.session])
+  const { translation } = model
+  const translating = useRef(translation.busy)
+  useEffect(() => {
+    if (translating.current && !translation.busy) say(translation.problem || "Остальные языки переведены", Boolean(translation.problem))
+    translating.current = translation.busy
+  }, [translation.busy])
   // The chat is about what is selected: another element is another talk.
   const about = model.tasks.find((t) => t.id === opened)?.element
   useEffect(() => {
@@ -368,15 +375,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     toggleTab("check")
   }
 
-  /** The selected elements on every screen, with all their copies. */
-  const everywhere = () => Object.values(frames).flatMap((f) => picks.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
+  /** The selected elements with all their copies, on every screen or on those that are narrower than this. */
+  const everywhere = (most = Infinity) => devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => picks.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
   const actions: Actions = {
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
       keepPreview(everywhere())
-      const next = await send("edit", { edit, title: titleOf(edit) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
+      const next = await send("edit", { edit, title: titleOf(edit), page: `/${path.slice(SITE.length)}` }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
         return false
@@ -388,10 +395,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       else if (selected && !next.elements[selected]) follow(turn, holder && next.elements[holder] ? holder : null)
       const only = Array.isArray(edit) ? null : edit
       if (only?.type === "insert" && next.select && next.elements[next.select].texts.length) setWriting(next.select)
-      if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key === "/radius" && value && value !== "rounded-none")) setTimeout(() => cornersSeen.current(only.target), LANDED)
+      if (only?.type === "locale" && next.shared) {
+        const { uses, was } = next.shared
+        say(`Изменено в ${places(uses)}`, false, was === null ? undefined : { label: "Только здесь", run: () => void actions.stage({ ...only, alone: was }) })
+      }
+      if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key.endsWith("/radius") && value && !value.endsWith("rounded-none"))) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
     },
-    preview: (look) => preview(everywhere(), look),
+    preview: (look) => preview(everywhere(limitOf(devices.find((d) => d.id === barOn)!.width, model.theme)?.[1]), look),
     open(key, cell = {}, part) {
       // One that is edited on the site starts with a part of it that can be seen, best of all in the copy that was selected.
       const own = model.components[key].system || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
@@ -407,6 +418,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const props = Object.fromEntries(Object.entries(match?.props ?? {}).map(([k, v]) => [k, v === target.cva?.defaults[k] && !target.cva?.required?.includes(k) ? null : v]))
       actions.stage({ type: "replace", id, componentKey: target.key, props })
     },
+    ask: (text) => askClaude(text),
     resolveColor(token) {
       const doc = Object.values(frames)[0]?.doc
       const style = doc?.defaultView?.getComputedStyle(doc.documentElement)
@@ -456,9 +468,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!("key" in piece)) return actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
     const turn = turns.current
-    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name) }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
+    const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name), page: where().page }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) follow(turn, nthOf(next, next.select, piece.nth))
-    if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
+    if (next?.left) say("Блок вставлен без условия, при котором он показывался: здесь его не проверить, поэтому блок виден всегда")
     return Boolean(next)
   }
   const putDown = async (place: Place | null) => {
@@ -503,6 +515,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   useEffect(() => {
     if (!sought || !frame || frame.doc.defaultView?.location.pathname !== sought.path) return
+    if ("id" in sought) {
+      if (!frame.tree.byId.has(sought.id)) return
+      setSought(null)
+      return reveal(sought.id)
+    }
     const [said] = saidOn(model, frame, likeness(sought.text), 1)
     if (!said) return
     setSought(null)
@@ -511,10 +528,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   // Once their window is open, they are found by themselves.
   useEffect(() => {
     if (!sought) return
-    const timers = [setTimeout(() => sayHidden("Этого текста"), sought.here ? LANDED : PATIENCE), setTimeout(() => setSought(null), WANTED)]
+    const timers = [setTimeout(() => sayHidden("id" in sought ? "Этого блока" : "Этого текста"), "here" in sought && sought.here ? LANDED : PATIENCE), setTimeout(() => setSought(null), WANTED)]
     return () => timers.forEach(clearTimeout)
   }, [sought])
   useEffect(() => void (current && setSought(null)), [current])
+
+  /** The block of an edit, on the page where it was made. */
+  const showEdit = (e: Edit) => {
+    const { id, key, look } = seenAt(model, e)
+    if (key) return actions.open(key, look)
+    if (id && frame?.tree.byId.has(id)) return reveal(id)
+    const to = e.page ? SITE + e.page.slice(1) : path
+    if (to !== path) goTo(to)
+    if (id) setSought({ path: to.replace(/[?#].*$/, ""), id })
+  }
 
   /** New blocks go into a selected box, or right after any other selected block. */
   const target = current ? model.elements[current] : null
@@ -958,7 +985,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     ...(current && copies.length > 1 && !more.length && { nth: [copies.indexOf(chosen) + 1, copies.length] as [number, number] }),
     ...(picks.length > 1 && { also: picks.slice(1).map((id) => ({ id, label: labelOf(model, id) })) }),
   })
-  const subject = current ? { id: current, name: labelAll(model, picks), usages: picks.length > 1 ? 0 : usagesOf(model, current), where: where() } : page ? { id: page, name: "Вся страница", usages: 0, where: where() } : null
+  const core = staged && rootOf(model, staged)
+  const subject = staged && core ? { id: core.id, name: staged.name, usages: staged.usages.length, where: where() } : current ? { id: current, name: labelAll(model, picks), usages: picks.length > 1 ? 0 : usagesOf(model, current), where: where() } : page ? { id: page, name: "Вся страница", usages: 0, where: where() } : null
+  const reachOf = (c: ComponentInfo) => (c.usages.length ? `${fixedLook(model, c) ? "стоит" : "правки изменят его"} в ${places(c.usages.length)}` : "пока нигде не стоит")
   const askClaude = (text?: string) => {
     enter("chat")
     setPanels(true)
@@ -1062,7 +1091,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           <ChangesPanel
             model={model}
             busy={busy || checking}
-            onDrop={(uid) => send("unstage", { uid })}
+            page={where().page}
+            onShow={showEdit}
+            onDrop={(uid, changes) => send("unstage", { uid, changes })}
             onClear={() => send("clear")}
             onApply={() => tryApply()}
             onCommit={commit}
@@ -1188,9 +1219,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     <ArrowLeft />
                     На сайт
                   </Button>
-                  <span className="min-w-0 truncate" title={`Правки изменят ${component.name} в ${places(component.usages.length)}`}>
+                  <span className="min-w-0 truncate" title={`${component.name} · ${reachOf(component)}`}>
                     {component.name}
-                    <span className="text-muted-foreground"> · правки изменят его в {places(component.usages.length)}</span>
+                    <span className="text-muted-foreground"> · {reachOf(component)}</span>
                   </span>
                   {!low && !staged && screenTools}
                 </div>
@@ -1238,7 +1269,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <Tooltip label="Изменения" command="changes">
                   <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
                     {underway && <LoaderCircle className="animate-spin text-component" />}
-                    {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(model.edits.length, "правка", "правки", "правок") : "Записано"}
+                    {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : "Записано"}
                   </Button>
                 </Tooltip>
               )}

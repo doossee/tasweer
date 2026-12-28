@@ -2,6 +2,7 @@ import { useRef } from "react"
 
 import { STAGE, type ComponentInfo } from "@/lib/api"
 import type { Cell } from "@/lib/match"
+import { propName, valueName } from "@/lib/names"
 import { useStage, type Section } from "@/lib/stage"
 
 export type Look = Record<string, string>
@@ -9,8 +10,8 @@ export type Look = Record<string, string>
 /** Everything the component can look like: each state, variant and size. */
 function sections(c: ComponentInfo, look: Look): Section[] {
   const groups = Object.entries(c.cva?.groups ?? {})
-  const cell = (title: string, props: Record<string, unknown>, label: string): Cell => ({
-    id: `${title}|${label}`,
+  const cell = (group: string, props: Record<string, unknown>, value: string, label = value): Cell => ({
+    id: `${group}|${value}`,
     component: c.key,
     label,
     props: c.empty ? { placeholder: "Подсказка", ...props } : props,
@@ -26,7 +27,7 @@ function sections(c: ComponentInfo, look: Look): Section[] {
   const states = [cell("Состояния", look, "обычное")]
   if (hover) states.push(cell("Состояния", { ...look, className: hover }, "наведение"))
   if (/disabled:/.test((c.cva?.base ?? c.slot)?.classes ?? "")) states.push(cell("Состояния", { ...look, disabled: true }, "недоступно"))
-  return [{ title: "Состояния", cells: states }, ...groups.map(([group, values]) => ({ title: group, cells: Object.keys(values).map((v) => cell(group, { ...look, [group]: v }, v)) }))]
+  return [{ title: "Состояния", cells: states }, ...groups.map(([group, values]) => ({ title: propName(group), cells: Object.keys(values).map((v) => cell(group, { ...look, [group]: v }, v, valueName(v))) }))]
 }
 
 export function ComponentStage({ component, look, onPick }: { component: ComponentInfo; look: Look; onPick(look: Look): void }) {

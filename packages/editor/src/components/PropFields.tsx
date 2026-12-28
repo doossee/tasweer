@@ -4,6 +4,7 @@ import { Field, TextField } from "@/components/Field"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import type { ElementInfo, Prop } from "@/lib/api"
+import { inCode, propName, valueName } from "@/lib/names"
 
 /** More switches than this, and those that nobody has touched wait in the list. */
 const MANY = 6
@@ -30,23 +31,25 @@ export function PropFields({ el, props, onChange }: Props) {
     <>
       {props.filter(isShown).map((p) => {
         const given = el.props[p.name]
+        const label = propName(p.name)
+        const title = inCode(label, p.name, p.note)
         if (p.kind === "flag") {
           const usual = p.fallback === true
           return (
-            <Field key={p.name} label={p.name} title={p.note}>
-              <Switch aria-label={p.name} checked={given === undefined ? usual : given !== false && given !== "false"} onCheckedChange={(on) => set(p, p.optional && on === usual ? null : on)} />
+            <Field key={p.name} label={label} title={title}>
+              <Switch aria-label={label} checked={given === undefined ? usual : given !== false && given !== "false"} onCheckedChange={(on) => set(p, p.optional && on === usual ? null : on)} />
             </Field>
           )
         }
         if (p.kind === "choice")
           return (
-            <Field key={p.name} label={p.name} title={p.note}>
+            <Field key={p.name} label={label} title={title}>
               <Select value={String(given ?? p.fallback ?? "")} onValueChange={(v) => set(p, p.values!.find((o) => String(o) === v)!)}>
-                <SelectTrigger aria-label={p.name}>Выберите</SelectTrigger>
+                <SelectTrigger aria-label={label}>Выберите</SelectTrigger>
                 <SelectContent>
                   {p.values!.map((v) => (
-                    <SelectItem key={v} value={String(v)}>
-                      {v}
+                    <SelectItem key={v} value={String(v)} title={inCode(valueName(v), v)}>
+                      {valueName(v)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -57,8 +60,8 @@ export function PropFields({ el, props, onChange }: Props) {
         return (
           <TextField
             key={p.name}
-            label={p.name}
-            title={p.note}
+            label={label}
+            title={title}
             value={String(given ?? "")}
             focus={p.name === adding}
             onLeave={() => setAdding(null)}
@@ -76,8 +79,8 @@ export function PropFields({ el, props, onChange }: Props) {
           </SelectTrigger>
           <SelectContent>
             {missing.map((p) => (
-              <SelectItem key={p.name} value={p.name} title={p.note}>
-                {p.name}
+              <SelectItem key={p.name} value={p.name} title={inCode(propName(p.name), p.name, p.note)}>
+                {propName(p.name)}
               </SelectItem>
             ))}
           </SelectContent>

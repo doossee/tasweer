@@ -37,7 +37,7 @@ export const takeLook = (model: Model, el: ElementInfo): Taken => ({
 /** The edits that make an element look like the one the look was taken from, or the reason why it cannot be done. */
 export function giveLook(model: Model, taken: Taken, el: ElementInfo): EditInput[] | string {
   const component = isComponent(model, el) ? el.component : null
-  if (component !== taken.component) return component ? `Вид ${nameOf(model, el)} задан в самом компоненте, снаружи он его не принимает` : `Вид ${taken.name} задан в самом компоненте. Его можно дать другому ${taken.name}`
+  if (component !== taken.component) return component ? `Вид ${nameOf(model, el)} задан внутри него, чужой вид ему не дать` : `Вид ${taken.name} можно дать только другому ${taken.name}`
   const closed = el.className ? false : el.hasClassName || Boolean(el.component && !model.components[el.component].takesClass)
   if (closed && !component) return `Вид «${nameOf(model, el)}» собирается в коде, здесь его не изменить`
   const cva = component ? model.components[component].cva : null

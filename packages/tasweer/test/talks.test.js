@@ -142,7 +142,7 @@ test('первый готовый вариант показывается сам
 test('ответ приходит в свой набор правок, даже если открыт другой', async () => {
   const site = await open(`await wait(300); swap('text-xl', 'text-4xl'); say('Готово')`)
   try {
-    const first = await site.call('task-new', { id: site.id('h1'), text: 'Крупнее', label: 'Заголовок' })
+    const first = await site.call('task-new', { id: site.id('h1'), text: 'Крупнее', label: 'Заголовок', where: { page: '/pay', width: 1280, within: [] } })
     await site.call('session-new', { name: 'Другое' })
     // A press made in one set does nothing to another.
     await assert.rejects(site.call('apply', { session: first.session }), /открыт уже другой набор/)
@@ -152,6 +152,9 @@ test('ответ приходит в свой набор правок, даже 
     model = await site.call('session-open', { id: first.session })
     assert.deepEqual([places(model), model.edits.length, model.canUndo], [['page'], 1, true])
     assert.match(model.elements[site.id('h1')].className.classes, /text-4xl/)
+    const words = (value, page) => site.call('edit', { edit: { type: 'text', id: site.id('p'), index: 0, value }, page })
+    await words('Вчера', '/')
+    assert.deepEqual((await words('Завтра', '/other')).edits.map((e) => e.page), ['/pay', '/'], 'каждая правка помнит страницу, на которой её начали')
   } finally {
     await site.close()
   }

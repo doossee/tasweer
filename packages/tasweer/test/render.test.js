@@ -348,8 +348,13 @@ test('drafts merge, vanish when they cancel out, and leave one by one', async ()
   assert.equal(model.elements[id('Button')].component, 'src/components/ui/button/button.tsx#Button')
   await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-2xl' } })
   await stage(p, { type: 'class', target: id('h1'), changes: { '/weight': 'font-bold' } })
-  assert.equal(p.edits.length, 1)
-  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-xl', '/weight': null } })
+  assert.deepEqual(p.edits.map((e) => [e.changes, e.was]), [[{ '/fontSize': 'text-2xl', '/weight': 'font-bold' }, 'text-xl']])
+  p.unstage(p.edits[0].uid, { '/weight': null })
+  assert.deepEqual(p.edits.map((e) => e.changes), [{ '/fontSize': 'text-2xl', '/weight': null }])
+  p.unstage(p.edits[0].uid, { '/fontSize': 'text-xl' })
+  assert.equal(p.edits.length, 0)
+  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-2xl' } })
+  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-xl' } })
   assert.equal(p.edits.length, 0)
   const copy = await stage(p, { type: 'duplicate', id: id('h1') })
   await stage(p, { type: 'text', id: copy, index: 0, value: 'Two' })
@@ -563,6 +568,75 @@ test('правка не выходит за папку проекта и не п
   const [{ layers, path: way }] = p.phrases().phrases
   await assert.rejects(stage(p, { type: 'locale', space: layers.ru[0].space, path: way, locale: 'ru' }), /нет места/)
   assert.deepEqual(p.edits, [])
+})
+
+const SPOKEN = {
+  ...files,
+  'src/locales/ru.json': '{\n  "cards": {\n    "inside": "Сейчас внутри",\n    "rows_one": "{{count}} строка",\n    "rows_few": "{{count}} строки",\n    "sum": "Сумма"\n  }\n}\n',
+  'src/locales/en.json': '{\n  "cards": {\n    "inside": "Inside now",\n    "rows_one": "{{count}} row",\n    "sum": "Sum"\n  }\n}\n',
+  'src/T.tsx': `export function T() {
+  return (
+    <main>
+      <h2 title={t("cards.sum")}>{t("cards.inside")}</h2>
+      <p>{t("cards.rows", { count: 3 })}</p>
+    </main>
+  )
+}
+`,
+  'src/U.tsx': 'export const U = () => <b>{t("cards.inside")}</b>\n',
+}
+
+test('скопированный блок получает свою фразу, а исходный остаётся со старой', async () => {
+  const { p } = project(SPOKEN)
+  const say = (id, value, more = {}) => p.track(() => p.stageAll([{ type: 'locale', space: 'src/locales', path: ['cards', 'inside'], locale: 'ru', value, ids: [id], ...more }]))
+  const out = async () => Object.fromEntries((await p.output()).map((o) => [o.file, o.after]))
+  const { elements } = await p.model()
+  const h2 = Object.values(elements).find((e) => e.tag === 'h2').id
+  const copy = await stage(p, { type: 'duplicate', id: h2, name: 'h2' })
+  const asked = { keys: ['cards.inside'], texts: ['Сейчас внутри'] }
+  assert.equal((await p.findPhrases({ ...asked, ids: [copy] })).phrases[0].uses, 1)
+  await say(copy, 'Свободно мест')
+  const files = await out()
+  assert.match(files['src/T.tsx'], /<h2 title=\{t\("cards.sum"\)\}>\{t\("cards.inside"\)\}<\/h2>\s*<h2 title=\{t\("cards.sum"\)\}>\{t\("cards.inside2"\)\}<\/h2>/)
+  assert.match(files['src/locales/ru.json'], /"inside": "Сейчас внутри",\n {4}"inside2": "Свободно мест",\n {4}"rows_one"/)
+  assert.deepEqual(JSON.parse(files['src/locales/en.json']).cards.inside2, 'Inside now')
+  assert.equal(p.edits.filter((e) => !e.quiet).length, 2)
+  // Other words for the same phrase go on with it, and all of it leaves together.
+  await p.track(() => p.stageAll([{ type: 'locale', space: 'src/locales', path: ['cards', 'inside2'], locale: 'en', value: 'Free places', ids: [copy] }]))
+  assert.equal(JSON.parse((await out())['src/locales/en.json']).cards.inside2, 'Free places')
+  p.unstage(p.edits.find((e) => e.value === 'Свободно мест').uid)
+  assert.deepEqual(p.edits.map((e) => e.type), ['duplicate'])
+  // What was copied is not to change the copy either, and one step takes all of that back.
+  const steps = p.past.length
+  await say(h2, 'Внутри')
+  assert.match((await out())['src/T.tsx'], /"cards.inside2"[\s\S]*"cards.inside"/)
+  assert.equal(p.past.length, steps + 1)
+  p.travel('past', 'future')
+  assert.deepEqual(p.edits.map((e) => e.type), ['duplicate'])
+  // Without the copy its words are of no use.
+  await say(copy, 'Свободно мест')
+  p.unstage(p.edits[0].uid)
+  assert.equal(p.edits.length, 0)
+})
+
+test('общая фраза меняется везде, а по просьбе только здесь', async () => {
+  const { p } = project(SPOKEN)
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const say = (path, tag, value, more) => p.stageAll([{ type: 'locale', space: 'src/locales', path: ['cards', path], locale: 'ru', value, ids: [id(tag)], ...more }])
+  const words = async (lang = 'ru') => JSON.parse((await p.output()).find((o) => o.file === `src/locales/${lang}.json`)?.after ?? 'null')?.cards
+  assert.equal((await p.findPhrases({ keys: ['cards.inside'], texts: ['Сейчас внутри'], ids: [id('b')] })).phrases[0].uses, 2)
+  const { shared } = await say('inside', 'b', 'Внутри')
+  assert.deepEqual(shared, { uses: 2, was: 'Сейчас внутри' })
+  assert.equal((await words()).inside, 'Внутри')
+  await say('inside', 'b', 'Внутри', { alone: shared.was })
+  assert.deepEqual([(await words()).inside, (await words()).inside2, (await words('en')).inside2], ['Сейчас внутри', 'Внутри', 'Inside now'])
+  assert.match((await p.output()).find((o) => o.file === 'src/U.tsx').after, /t\("cards.inside2"\)/)
+  // A phrase that stands in one place needs no words about it, and one with forms takes all of them along.
+  assert.equal((await say('sum', 'h2', 'Итого')).shared, null)
+  await say('rows_few', 'p', '{{count}} ряда', { alone: '{{count}} строки' })
+  assert.deepEqual(Object.entries(await words()).filter(([key]) => key.startsWith('rows2')), [['rows2_one', '{{count}} строка'], ['rows2_few', '{{count}} ряда']])
+  assert.match((await p.output()).find((o) => o.file === 'src/T.tsx').after, /t\("cards.rows2", \{ count: 3 \}\)/)
 })
 
 test('applied drafts can be taken back until the file changes', async () => {

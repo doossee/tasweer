@@ -1,7 +1,8 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { propertyOf, splitClass, tokens } from "tasweer/classes"
+import { changeClasses, propertyOf, splitClass, tokens } from "tasweer/classes"
 
-import type { Theme } from "@/lib/api"
+import type { Changes, Theme } from "@/lib/api"
+import { colorWords } from "@/lib/names"
 
 /** One thing that can be chosen for a property. */
 export type Step = {
@@ -53,6 +54,8 @@ const PADDING = 128
 const FAR = 256
 
 const WEIGHTS: Record<string, string> = { thin: "Самый тонкий", extralight: "Очень тонкий", light: "Тонкий", normal: "Обычный", medium: "Средний", semibold: "Полужирный", bold: "Жирный", extrabold: "Очень жирный", black: "Самый жирный" }
+const FONTS: Record<string, string> = { sans: "Без засечек", serif: "С засечками", mono: "Как в коде" }
+const SHADOWS: Record<string, string> = { xs: "Едва заметная", sm: "Маленькая", md: "Средняя", lg: "Большая", xl: "Очень большая", "2xl": "Огромная" }
 const SIDES = { t: ["сверху", "Top"], r: ["справа", "Right"], b: ["снизу", "Bottom"], l: ["слева", "Left"] } as const
 
 const ROOM: Record<string, LucideIcon> = { "": SquareDashed, x: UnfoldHorizontal, y: UnfoldVertical }
@@ -77,7 +80,7 @@ const offsets = Object.fromEntries(
   })
 )
 
-/** Every property offers steps of the design system only: what is typed goes to the nearest one. */
+/** Every property offers steps of the design system only. A size that is not among them can be typed. */
 export const PROPERTIES: Record<string, Property> = {
   fontSize: { label: "Размер", group: "text", icon: ALargeSmall, css: ["fontSize"], sized: true, steps: (t) => sizes(t.text).map(([code, px]) => ({ util: `text-${code}`, name: round(px), code, px, css: `${px}px` })) },
   weight: { label: "Жирность", group: "text", css: ["fontWeight"], steps: (t) => sizes(t.weight).map(([code, n]) => ({ util: `font-${code}`, name: WEIGHTS[code] ?? code, code: String(n), css: String(n) })) },
@@ -85,7 +88,7 @@ export const PROPERTIES: Record<string, Property> = {
   align: { label: "Выравнивание", group: "text", css: ["textAlign"], icons: { "text-left": [AlignLeft, "Слева"], "text-center": [AlignCenter, "По центру"], "text-right": [AlignRight, "Справа"] } },
   leading: { label: "Высота строки", group: "text", css: ["lineHeight"], steps: leading },
   tracking: { label: "Между буквами", group: "text", css: ["letterSpacing"], steps: (t) => Object.entries(t.tracking).map(([code, value]) => ({ util: `tracking-${code}`, name: String(value).replace(/^(-?[\d.]+)em$/, (_, n) => `${round(n * 100)}%`), code, css: String(value) })) },
-  font: { label: "Вид шрифта", group: "text", steps: (t) => Object.keys(t.font).map((code) => ({ util: `font-${code}`, name: code })) },
+  font: { label: "Вид шрифта", group: "text", steps: (t) => Object.keys(t.font).map((code) => ({ util: `font-${code}`, name: FONTS[code] ?? code, code })) },
   italic: { label: "Наклон", group: "text", css: ["fontStyle"], steps: words({ italic: "Курсив", "not-italic": "Прямой" }, { italic: "italic", "not-italic": "normal" }) },
   line: { label: "Черта", group: "text", css: ["textDecorationLine"], steps: words({ underline: "Подчёркнут", "line-through": "Зачёркнут", "no-underline": "Без черты" }, { underline: "underline", "line-through": "line-through", "no-underline": "none" }) },
   letters: { label: "Буквы", group: "text", css: ["textTransform"], steps: words({ uppercase: "ЗАГЛАВНЫЕ", lowercase: "строчные", capitalize: "С Заглавной", "normal-case": "Как написано" }, { uppercase: "uppercase", lowercase: "lowercase", capitalize: "capitalize", "normal-case": "none" }) },
@@ -137,7 +140,7 @@ export const PROPERTIES: Record<string, Property> = {
   borderColor: { label: "Цвет рамки", group: "look", color: "border", css: ["borderColor"] },
   borderStyle: { label: "Вид рамки", group: "look", css: ["borderStyle"], steps: words({ "border-solid": "Сплошная", "border-dashed": "Штрихи", "border-dotted": "Точки" }, { "border-solid": "solid", "border-dashed": "dashed", "border-dotted": "dotted" }) },
   ...edges,
-  shadow: { label: "Тень", group: "look", steps: (t) => [{ util: "shadow-none", name: "нет" }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: code }))] },
+  shadow: { label: "Тень", group: "look", steps: (t) => [{ util: "shadow-none", name: "нет" }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: SHADOWS[code] ?? code, code }))] },
   opacity: { label: "Непрозрачность", group: "look", css: ["opacity"], steps: () => ["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "5", "0"].map((n) => ({ util: `opacity-${n}`, name: `${n}%`, css: String(Number(n) / 100) })) },
   overflow: { label: "Что выходит за край", group: "look", css: ["overflow"], steps: words({ "overflow-visible": "Видно", "overflow-hidden": "Обрезать", "overflow-auto": "Прокручивать" }, { "overflow-visible": "visible", "overflow-hidden": "hidden", "overflow-auto": "auto" }) },
   fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
@@ -156,37 +159,58 @@ function leading(theme: Theme): Step[] {
   return [...share, ...fixed.map(([code, px]) => ({ util: `leading-${code}`, name: `${round(px)} px`, code, css: `${px}px` }))]
 }
 
-const known = new WeakMap<Theme, Map<string, Step[]>>()
-export function stepsOf(property: string, theme: Theme): Step[] {
+const known = new WeakMap<Theme, Map<string, { all: Step[]; list: Step[] }>>()
+function read(property: string, theme: Theme) {
   let kept = known.get(theme)
   if (!kept) known.set(theme, (kept = new Map()))
   let steps = kept.get(property)
-  if (!steps) kept.set(property, (steps = PROPERTIES[property].steps?.(theme) ?? []))
+  if (!steps) {
+    const all = PROPERTIES[property].steps?.(theme) ?? []
+    kept.set(property, (steps = { all, list: all.filter((s, i) => all.findIndex((o) => isSame(o, s)) === i) }))
+  }
   return steps
 }
+/** What there is to choose from. Two names of one size would be two equal lines. */
+export const stepsOf = (property: string, theme: Theme) => read(property, theme).list
+export const isSame = (a: Step | null, b: Step | null) => a?.util === b?.util || (a?.px !== undefined && a.px === b?.px)
+/** What is chosen now has its place in the list, even when the design system does not know it. */
+export const stepsWith = (steps: Step[], now: Step | null) => (!now || steps.some((s) => isSame(s, now)) ? steps : steps.toSpliced(steps.findLastIndex((s) => s.px !== undefined && s.px < (now.px ?? -1)) + 1, 0, now))
 
 /** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
 export function stepBy(property: string, util: string, theme: Theme): Step | null {
   if (!util) return null
-  const step = stepsOf(property, theme).find((s) => s.util === util)
+  const step = read(property, theme).all.find((s) => s.util === util)
   if (step) return step
   const [, sign, tail] = util.match(/^(-?)[a-z]+(?:-[a-z]+)*?-(\[.+\]|\d.*)$/) ?? []
   const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
   const named = tail && theme.spacing[tail]
   const px = size ? Number(size) * (unit === "rem" ? 16 : 1) : typeof named === "number" ? named : theme.any && tail && /^[\d.]+$/.test(tail) ? Number(tail) * Number(theme.spacing["1"]) : null
   if (px === null || !PROPERTIES[property].sized) return { util, name: util }
-  return { util, name: sign + round(px), code: tail, px: sign ? -px : px, css: `${sign}${px}px` }
+  return { util, name: sign + round(px), code: size ? undefined : tail, px: sign ? -px : px, css: `${sign}${px}px` }
 }
 
-/** The step of a size that was typed, or was asked for by its name. */
+/** The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. */
 export function stepFor(property: string, typed: string, theme: Theme): Step | null {
   const steps = stepsOf(property, theme)
   const text = typed.trim().toLowerCase()
   const size = Number(text.replace(",", ".").replace(/\s*(px|пикс\S*)$/, ""))
-  if (text && Number.isFinite(size)) return nearest(steps, size)
-  return steps.find((s) => [s.name.toLowerCase(), s.code, s.util].includes(text)) ?? null
+  if (!text || !Number.isFinite(size)) return steps.find((s) => [s.name.toLowerCase(), s.code, s.util].includes(text)) ?? null
+  const sign = size < 0 && /^(m[xytrbl]?|top|right|bottom|left)$/.test(property) ? "-" : ""
+  const px = sign ? -size : Math.max(0, size)
+  const step = steps.find((s) => s.px === px)
+  const named = steps.find((s) => s.util.endsWith(`-${s.code}`))
+  if (!named || (step && !sign)) return step ?? null
+  // Tailwind 4 makes a step out of every quarter of its unit.
+  const unit = theme.any && property !== "fontSize" && property !== "radius" ? Number(theme.spacing["1"]) : 0
+  const code = step?.code ?? (unit && Number.isInteger((px / unit) * 4) ? px / unit : `[${px}px]`)
+  return stepBy(property, sign + named.util.slice(0, -named.code!.length) + code, theme)
 }
-export const nearest = (steps: Step[], px: number) => steps.filter((s) => s.px !== undefined).reduce<Step | null>((best, s) => (!best || Math.abs(s.px! - px) < Math.abs(best.px! - px) ? s : best), null)
+/** The closest step to a size that the design system does not have. */
+export function nearestTo(property: string, step: Step | null, theme: Theme): Step | null {
+  if (!step?.util.includes("[") || step.px === undefined) return null
+  const near = stepsOf(property, theme).reduce<Step | null>((best, s) => (s.px === undefined || (best && Math.abs(best.px! - Math.abs(step.px!)) <= Math.abs(s.px - Math.abs(step.px!))) ? best : s), null)
+  return near?.px && step.px < 0 ? stepBy(property, `-${near.util}`, theme) : near
+}
 
 const CONDITIONS: Record<string, string> = {
   hover: "при наведении", "[a&]:hover": "ссылка при наведении", active: "при нажатии", focus: "в фокусе", "focus-visible": "в фокусе с клавиатуры",
@@ -203,12 +227,27 @@ export const splitKey = (key: string) => {
   const cut = key.lastIndexOf("/")
   return { condition: key.slice(0, cut), property: key.slice(cut + 1) }
 }
+/** The widths a condition is about, `sm:max-lg` is from 640 to 1024, or null for one that is about something else. */
+function widthsOf(condition: string, theme: Theme): { from: number; to: number } | null {
+  let from = 0
+  let to = Infinity
+  for (const part of condition ? condition.split(":") : []) {
+    const at = theme.screens[part.replace(/^max-/, "")]
+    if (typeof at !== "number") return null
+    if (part.startsWith("max-")) to = Math.min(to, at)
+    else from = Math.max(from, at)
+  }
+  return { from, to }
+}
+export function worksOn(condition: string, width: number, theme: Theme) {
+  const at = widthsOf(condition, theme)
+  return at !== null && at.from <= width && width < at.to
+}
 /** Nothing for a class that always works, and null for a condition that has no name here. */
 export function conditionLabel(condition: string, theme: Theme): string | null {
   if (!condition) return ""
-  const from = theme.screens[condition.replace(/^max-/, "")]
-  if (typeof from === "number") return condition.startsWith("max-") ? `до ${from} px` : `от ${from} px`
-  return CONDITIONS[condition] ?? null
+  const at = widthsOf(condition, theme)
+  return at ? [at.from && `от ${at.from}`, at.to < Infinity && `до ${at.to}`].filter(Boolean).join(" ") + " px" : (CONDITIONS[condition] ?? null)
 }
 
 /** An edit of classes in words: "Скругление: 12". */
@@ -217,7 +256,7 @@ export function describeChange(key: string, value: string | null, theme: Theme) 
   const when = conditionLabel(condition, theme) ?? condition
   const { util } = splitClass(value ?? "")
   const def = PROPERTIES[property]
-  const name = !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? util.replace(/^[a-z]+-/, "") : def ? stepBy(property, util, theme)!.name : value
+  const name = !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? colorWords(util.replace(/^[a-z]+-/, "")).toLowerCase() : def ? stepBy(property, util, theme)!.name : value
   return `${def?.label ?? property}${when && ` ${when}`}: ${name}`
 }
 
@@ -235,16 +274,33 @@ export type Acting = { condition: string; property: string; util: string }
 
 /** The class that decides how a property looks on a screen of this width. Of several properties the later ones win over the former. */
 export function acting(classes: string, properties: string[], width: number, theme: Theme): Acting | null {
-  let found: (Acting & { from: number; rank: number }) | null = null
+  let found: (Acting & { at: number[] }) | null = null
   for (const cls of tokens(classes) as string[]) {
     const { mod, util } = splitClass(cls)
-    const from = mod ? theme.screens[mod] : 0
     const property = propertyOf(util) as string | null
     const rank = properties.indexOf(property ?? "")
-    if (rank < 0 || typeof from !== "number" || from > width) continue
-    if (!found || from > found.from || (from === found.from && rank >= found.rank)) found = { condition: mod, property: property!, util, from, rank }
+    if (rank < 0 || !worksOn(mod, width, theme)) continue
+    // The way Tailwind orders its rules: from wider screens on, then up to narrower ones, then the property.
+    const { from, to } = widthsOf(mod, theme)!
+    const at = [from, -to, rank]
+    const i = at.findIndex((n, i) => n !== found?.at[i])
+    if (!found || i < 0 || at[i] > found.at[i]) found = { condition: mod, property: property!, util, at }
   }
   return found && { condition: found.condition, property: found.property, util: found.util }
+}
+
+/** The look on a computer is the base, and what is changed on a narrower screen stays on such screens: up to this width, where the look may change next. */
+const COMPUTER = 1024
+export const limitOf = (width: number, theme: Theme) => (theme.max && width < COMPUTER && sizes(theme.screens).find(([, from]) => from > width)) || null
+
+/** The condition that a change made on a screen of this width is written for. */
+export function conditionFor(classes: string, properties: string[], width: number, theme: Theme): string {
+  const now = acting(classes, properties, width, theme)
+  const [name, to] = limitOf(width, theme) ?? []
+  const next = to ? acting(classes, properties, to, theme) : null
+  // Wider screens have a class of their own already.
+  if (!name || next?.condition !== now?.condition || next?.util !== now?.util) return now?.condition ?? ""
+  return [...(now?.condition.split(":") ?? []).filter((part) => part && !part.startsWith("max-")), `max-${name}`].join(":")
 }
 
 /** The class that is there for one condition only. */
@@ -257,4 +313,52 @@ export function given(classes: string, properties: string[], condition: string):
     if (mod === condition && rank >= 0 && (!found || rank >= found.rank)) found = { condition, property: property!, util, rank }
   }
   return found && { condition, property: found.property, util: found.util }
+}
+
+const WHOLE: Record<string, string[]> = { gap: ["gapX", "gapY"], size: ["w", "h"], borderWidth: ["borderT", "borderR", "borderB", "borderL"] }
+/** Properties that set the same thing, the farthest first: for the left side `p`, `px` and `pl`. */
+export function chainTo(property: string): string[] {
+  const [, box, side] = property.match(/^([pm])([xytrbl])$/) ?? []
+  const whole = Object.keys(WHOLE).find((name) => WHOLE[name].includes(property))
+  return [...(box ? (/[xy]/.test(side) ? [box] : [box, box + (/[lr]/.test(side) ? "x" : "y")]) : whole ? [whole] : []), property]
+}
+/** The smallest things that a property sets: `px` sets `pl` and `pr`. */
+const endsOf = (property: string) => {
+  const [, box, side = ""] = property.match(/^([pm])([xy])?$/) ?? []
+  return box ? [...(side === "x" ? "lr" : side === "y" ? "tb" : "trbl")].map((one) => box + one) : (WHOLE[property] ?? [property])
+}
+
+/** What an edit of classes has really changed, property by property, and what puts each of them back. */
+export function changedBy(was: string, changes: Changes, theme: Theme): { key: string; value: string | null; back: Changes }[] {
+  const now = changeClasses(was, changes)
+  const look = (classes: string, end: string, condition: string) => {
+    const at = given(classes, chainTo(end), condition)
+    const step = at && stepBy(at.property, at.util, theme)
+    return step && (step.px ?? step.css ?? step.util)
+  }
+  return Object.entries(changes).flatMap(([key, value]) => {
+    const { condition, property } = splitKey(key)
+    const differs = (classes: string, end: string) => look(classes, end, condition) !== look(was, end, condition)
+    const ends = endsOf(property)
+    // What has given way to other sides of the same edit is told by them.
+    if (!ends.some((end) => differs(now, end) && (value || !given(now, chainTo(end), condition)))) return []
+    const under = (at: string) => {
+      const other = splitKey(at)
+      return other.condition === condition ? other.property : ""
+    }
+    const own = (name: string) => {
+      const util = given(was, [name], condition)?.util
+      return util ? (condition ? `${condition}:${util}` : util) : null
+    }
+    const back: Changes = Object.fromEntries(Object.keys(changes).filter((at) => under(at) && endsOf(under(at)).every((end) => ends.includes(end))).map((at) => [at, own(under(at))]))
+    // One class for all sides was there, and other sides keep what they have now.
+    const wide = given(was, chainTo(property).slice(0, -1), condition)
+    const step = wide && !given(now, [wide.property], condition) && stepBy(wide.property, wide.util, theme)
+    const same = step && (stepsOf(property, theme).find((s) => s.name === step.name) ?? stepFor(property, step.name, theme))
+    if (same && !back[key]) back[key] = condition ? `${condition}:${same.util}` : same.util
+    const next = changeClasses(now, back)
+    const kin = Object.keys(changes).filter((at) => under(at) && chainTo(endsOf(under(at))[0])[0] === chainTo(ends[0])[0])
+    if (!kin.some((at) => endsOf(under(at)).some((end) => differs(next, end)))) for (const at of kin) back[at] = own(under(at))
+    return [{ key, value, back }]
+  })
 }

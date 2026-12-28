@@ -12,9 +12,10 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
-import { quickOf } from "@/lib/kinds"
+import { fixedLook, quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
-import { acting, conditionLabel, shownNow } from "@/lib/properties"
+import { inCode, propName, valueName } from "@/lib/names"
+import { acting, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
 import { useStyle } from "@/lib/style"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -182,13 +183,13 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
               value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
               onValueChange={(v) => actions.stage({ type: "prop", id, name: group, value: v === fallback && !instance.cva!.required?.includes(group) ? null : v })}
             >
-              <SelectTrigger look="bare" aria-label={group} title={group}>
-                {group}
+              <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
+                {propName(group)}
               </SelectTrigger>
               <SelectContent>
                 {Object.keys(values).map((v) => (
-                  <SelectItem key={v} value={v}>
-                    {v}
+                  <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                    {valueName(v)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -196,7 +197,7 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
           )
         })}
       {instance && (
-        <Tooltip label="Цвет, скругление и форма меняются в компоненте, сразу у всех копий">
+        <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
           <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
             <Component />
             Вид
@@ -208,7 +209,7 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
         slot &&
         (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
           const at = acting(slot.classes, [property], width, model.theme)
-          const condition = at?.condition ?? ""
+          const condition = conditionFor(slot.classes, [property], width, model.theme)
           return (
             <ClassControl
               key={property}
@@ -216,6 +217,7 @@ export function QuickBar({ model, id, dom, copies, width, match, full, actions, 
               note={conditionLabel(condition, model.theme) ?? ""}
               util={at?.util ?? ""}
               shown={shownNow(property, style, model.theme)}
+              kept={Boolean(at && at.condition !== condition)}
               theme={model.theme}
               colors={model.colors}
               resolveColor={actions.resolveColor}

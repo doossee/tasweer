@@ -1,5 +1,6 @@
-import type { Changes, Edit, ElementInfo, Model, Session, Told } from "@/lib/api"
-import { describeChange } from "@/lib/properties"
+import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
+import { propName, valueName } from "@/lib/names"
+import { changedBy, describeChange } from "@/lib/properties"
 import { chainOf, firstWords, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
@@ -67,6 +68,12 @@ export const REPEATS = "Повторяется на странице. В код�
 /** In how many places a change of this element shows. */
 export const usagesOf = (model: Model, id: string) => model.components[model.elements[id].owner ?? ""]?.usages.length ?? 0
 
+/** The value of a setting: a word of the design system or what was typed. */
+const toldOf = (value: string | number | boolean | null) => {
+  if (value === null) return "по умолчанию"
+  if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
+  return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
+}
 const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
@@ -76,24 +83,66 @@ const changesOf = (changes: Changes) => {
   return Object.entries(changes).filter(([key, value]) => value || !box(key) || !set.has(box(key)))
 }
 
-export function describe(model: Model, e: Edit): string {
+/** The edits as the person sees them: one phrase in several languages is one, and what the server has added to another is none. */
+export function madeIn(model: Model): Edit[][] {
+  const made = new Map<string, Edit[]>()
+  for (const e of model.edits) {
+    if (e.quiet) continue
+    const key = e.type === "locale" ? [e.space, ...e.path].join() : e.uid
+    // What was translated from other words stands after them.
+    made.set(key, e.from === undefined ? [e, ...(made.get(key) ?? [])] : [...(made.get(key) ?? []), e])
+  }
+  return [...made.values()]
+}
+
+/** Languages that some of these edits have not reached. */
+export const leftIn = (edits: Edit[]) => [...new Set(edits.flatMap((e) => e.left ?? []))]
+
+/** Where an edit can be seen: its block, or the component whose look it changes. */
+export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look?: Record<string, string> } {
+  const target = e.type === "class" ? e.target : ""
+  if (e.type === "variant" || target.includes("#"))
+    return Object.values(model.components).flatMap(({ key, cva }) => {
+      if (!cva) return []
+      if (e.type === "variant") return cva.id === e.cva ? { key, look: { [e.group]: e.name } } : []
+      const at = Object.entries(cva.groups).flatMap(([group, values]) => Object.keys(values).flatMap((name) => (values[name]?.target === target ? { key, look: { [group]: name } } : [])))
+      return cva.base?.target === target ? { key } : at
+    })[0] ?? {}
+  // A block that the edit has made, or the one that it was made on.
+  const ids = [`${e.file}:+${e.uid}:0`, target, "id" in e ? e.id : null, model.tasks.find((t) => t.id === e.pair?.split("/")[0])?.element]
+  return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
+}
+
+/** What an edit has done, thing by thing. `back` takes only this one back, and `mark` is the language of words. */
+export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; mark?: string }[] {
+  if (e.type === "locale") return [{ text: describe(model, e), mark: e.locale }]
+  if (e.type !== "class" || e.was === undefined) return [{ text: describe(model, e) }]
+  const all = changedBy(e.was, e.changes, model.theme)
+  return all.length ? all.map(({ key, value, back }) => ({ text: describeChange(key, value, model.theme), back })) : [{ text: describe(model, e) }]
+}
+
+function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
+  const far = (way: string, file: string) => {
+    const home = Object.values(model.components).find((c) => c.file === file && c.exported)
+    return home ? ` ${way} ${home.name}` : ""
+  }
   switch (e.type) {
     case "text":
       return `Текст: ${quote(e.value)}`
     case "prop":
-      return e.value === null ? `${name(e.id)}: ${e.name} по умолчанию` : `${name(e.id)}: ${e.name} = ${e.value}`
+      return `${propName(e.name)}: ${toldOf(e.value)}`
     case "move":
       return `Перенос: ${e.name}`
     case "remove":
-      if (e.to) return `Перенос в ${e.to.split("/").at(-1)}: ${e.name}`
+      if (e.to) return `Перенос${far("в", e.to)}: ${e.name}`
       return `Удаление: ${e.name}`
     case "duplicate":
       return `Копия: ${e.name}`
     case "wrap":
       return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
     case "insert":
-      if (e.from) return `${e.pair ? "Перенос" : "Копия"} из ${e.from.split("/").at(-1)}: ${e.name}`
+      if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
@@ -102,7 +151,9 @@ export function describe(model: Model, e: Edit): string {
     case "literal":
       return `Текст: ${quote(e.value)}`
     case "locale":
-      return `Перевод ${e.locale}: ${quote(e.value)}`
+      return `Текст: ${quote(e.value)}`
+    case "phrase":
+      return `${name(e.id)}: своя фраза`
     case "patch":
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       return `Claude: ${quote(e.name)}`
@@ -110,15 +161,6 @@ export function describe(model: Model, e: Edit): string {
       return `Новый вариант ${e.name}`
   }
 }
-
-/** The edits in words, for the time when they are in the files and their blocks are called otherwise. */
-export const retell = (model: Model): Record<string, Told> =>
-  Object.fromEntries(
-    model.edits.map((e) => {
-      const id = e.type === "class" ? e.target : "id" in e ? e.id : ""
-      return [e.uid, { text: describe(model, e), about: model.elements[id] ? labelOf(model, id) : e.file }]
-    })
-  )
 
 export const STATUS: Record<Session["status"], { label: string; tone: "default" | "component" | "custom" | "success" }> = {
   draft: { label: "В работе", tone: "custom" },

@@ -13,6 +13,7 @@ import type { EditInput, Model, Place } from "@/lib/api"
 import { inOneBox, type Block } from "@/lib/blocks"
 import type { CommandId } from "@/lib/keys"
 import { ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
+import { inCode, propName, valueName } from "@/lib/names"
 import { useStyle } from "@/lib/style"
 import { isComponent, nameOf, wordsOf } from "@/lib/words"
 
@@ -87,13 +88,13 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
           {Object.entries(cva.groups).map(([group, values]) => {
             const now = new Set(all.map((el) => (el.dynamic.includes(group) ? "" : String(el.props[group] ?? cva.defaults[group]))))
             return (
-              <Field key={group} label={group}>
+              <Field key={group} label={propName(group)} title={inCode(propName(group), group)}>
                 <Select value={now.size === 1 ? [...now][0] : ""} onValueChange={(v) => pickVariant(group, v)}>
-                  <SelectTrigger aria-label={group}>разные</SelectTrigger>
+                  <SelectTrigger aria-label={propName(group)}>разные</SelectTrigger>
                   <SelectContent>
                     {Object.keys(values).map((v) => (
-                      <SelectItem key={v} value={v}>
-                        {v}
+                      <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                        {valueName(v)}
                       </SelectItem>
                     ))}
                   </SelectContent>

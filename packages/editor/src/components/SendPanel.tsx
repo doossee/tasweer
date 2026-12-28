@@ -3,6 +3,7 @@ import { ArrowLeft, Check, Circle, CircleMinus, ExternalLink, LoaderCircle, Play
 
 import type { Say, Send } from "@/App"
 import { ClashNote, useBranch } from "@/components/BranchHead"
+import { RestNote } from "@/components/RestNote"
 import { Answer } from "@/components/Talk"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -82,10 +83,10 @@ const Note = ({ children, act }: { children: ReactNode; act?: ReactNode }) => (
   </div>
 )
 
-type Props = { delivery: Delivery; busy: boolean; send: Send; /** Back to the list of edits: everything goes on by itself. */ onBack(): void; onFix(): void }
+type Props = { model: Model; delivery: Delivery; busy: boolean; send: Send; /** Back to the list of edits: everything goes on by itself. */ onBack(): void; onFix(): void }
 
 /** The way of the edits to a review: what is checked, the words of the request, and the button that sends them. */
-export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
+export function SendPanel({ model, delivery, busy, send, onBack, onFix }: Props) {
   const { status, steps, findings, target, passed, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
   /** What the server does not have yet. */
   const [typed, setTyped] = useState<Partial<Words>>({})
@@ -167,6 +168,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
           </Note>
         )}
         {mixed.length > 0 && <Note>В файлах с правками есть и ваши незаконченные изменения, они тоже уйдут: {mixed.join(", ")}</Note>}
+        {!over && <RestNote model={model} send={send} className="px-3.5" />}
         {extra > 0 && <Note>Вместе с правками уйдут и ваши коммиты, которых ещё нет на сервере: {extra}</Note>}
         {!over && (delivery.title || fresh) && (
           <div className="flex flex-col gap-2.5 px-3.5">

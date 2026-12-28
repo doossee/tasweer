@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
@@ -17,8 +17,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
-import { isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
+import { inCode, propName, valueName } from "@/lib/names"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours, type TreeNode } from "@/lib/tree"
@@ -34,14 +35,14 @@ export type Actions = {
   preview(look: Look | null): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
+  /** Opens the chat about what is selected, with these words to go on from. */
+  ask(text: string): void
 }
 
-function SourceLink({ file, line }: { file: string; line: number }) {
+function SourceLink({ file, line, children = "Открыть код" }: { file: string; line: number; children?: ReactNode }) {
   return (
-    <RowButton size="text" title="Открыть в редакторе кода" className="gap-1.5 text-muted-foreground" onClick={() => openInEditor(file, line)}>
-      <span className="truncate font-mono text-xs">
-        {file.replace(/^src\//, "")}:{line}
-      </span>
+    <RowButton size="text" title={`Открыть код: ${file}:${line}`} className="gap-1.5 text-xs text-muted-foreground" onClick={() => openInEditor(file, line)}>
+      <span className="truncate">{children}</span>
       <ExternalLink className="size-3" />
     </RowButton>
   )
@@ -66,6 +67,18 @@ function InspectorHeader({ title, words, copies = 1, kind, file, line }: { title
   )
 }
 
+/** What cannot be done by hand is said right away, together with who can do it. */
+function FixedLook({ why, ask, actions }: { why: string; ask: string; actions: Actions }) {
+  return (
+    <>
+      <PanelNote>{why}</PanelNote>
+      <Button variant="secondary" onClick={() => actions.ask(ask)}>
+        Поручить Claude
+      </Button>
+    </>
+  )
+}
+
 function NewVariant({ component, from, el, actions }: { component: ComponentInfo; from?: string; el?: ElementInfo; actions: Actions }) {
   const [name, setName] = useState("")
   const cva = component.cva
@@ -83,7 +96,7 @@ function NewVariant({ component, from, el, actions }: { component: ComponentInfo
   return (
     <PanelSection>
       <PanelTitle>Новый вариант</PanelTitle>
-      <PanelNote>Копия «{source}», которую можно изменить внутри компонента.</PanelNote>
+      <PanelNote>Копия варианта «{valueName(source)}», которую можно изменить внутри компонента.</PanelNote>
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -141,6 +154,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
   const slot = slotOf(model, el)
   const style = useStyle(dom, model)
+  const fixed = instance && fixedLook(model, instance)
 
   return (
     <>
@@ -152,7 +166,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             <>
               <p>
                 На {Math.round(match.score * 100)}% похож на {target.name}
-                {Object.keys(match.props).length > 0 && ` (${Object.values(match.props).join(", ")})`}
+                {Object.keys(match.props).length > 0 && ` (${Object.values(match.props).map(valueName).join(", ")})`}
               </p>
               {match.differs.length > 0 && <PanelNote>После замены изменится: {match.differs.join(", ")}.</PanelNote>}
             </>
@@ -172,17 +186,17 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       {instance && (
         <PanelSection>
           {groups.map(([group, values]) => (
-            <Field key={group} label={group}>
+            <Field key={group} label={propName(group)} title={inCode(propName(group), group)}>
               <Select
                 disabled={el.dynamic.includes(group)}
                 value={el.dynamic.includes(group) ? "" : look[group]}
                 onValueChange={(v) => stage({ type: "prop", id, name: group, value: v === instance.cva!.defaults[group] && !required(group) ? null : v })}
               >
-                <SelectTrigger aria-label={group}>Задаётся в коде</SelectTrigger>
+                <SelectTrigger aria-label={propName(group)}>Задаётся в коде</SelectTrigger>
                 <SelectContent>
                   {Object.keys(values).map((v) => (
-                    <SelectItem key={v} value={v}>
-                      {v}
+                    <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                      {valueName(v)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -190,11 +204,17 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             </Field>
           ))}
           <PropFields el={el} props={settings} onChange={setProp} />
-          <Button variant="component" onClick={() => actions.open(instance.key, look)}>
-            <Component />
-            Открыть компонент
-          </Button>
-          <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+          {fixed ? (
+            <FixedLook {...fixed} actions={actions} />
+          ) : (
+            <>
+              <Button variant="component" onClick={() => actions.open(instance.key, look)}>
+                <Component />
+                Открыть компонент
+              </Button>
+              <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+            </>
+          )}
         </PanelSection>
       )}
 
@@ -209,7 +229,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       )}
 
       {(el.phrases.length > 0 || el.dynamicText || el.dynamic.length > 0) && (
-        <PhraseFields el={el} shown={shown} files={files} page={page} version={model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()} onStage={stage} />
+        <PhraseFields model={model} el={el} shown={shown} files={files} page={page} send={send} onStage={stage} />
       )}
 
       {!custom && slot && (
@@ -232,7 +252,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       )}
       {!custom && !slot && (
         <PanelSection>
-          <PanelNote>{isDeaf(model, el) ? `${nameOf(model, el)} не принимает размещение снаружи. Измените его внутри компонента или оберните в ряд.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
+          <PanelNote>{isDeaf(model, el) ? `${nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
         </PanelSection>
       )}
 
@@ -277,23 +297,30 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   const files = new Set(usages.map((u) => u.file)).size
   const using = (group: string, value: string) => usages.filter((u) => (u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
+  const fixed = fixedLook(model, component)
   const fields = (slot: Slot) => (
     <ClassFields key={slot.target} slot={slot} theme={model.theme} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
   )
   return (
     <>
       <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
-      <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-        <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
-      </PanelSection>
+      {fixed ? (
+        <PanelSection>
+          <FixedLook {...fixed} actions={actions} />
+        </PanelSection>
+      ) : (
+        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
+          <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
+        </PanelSection>
+      )}
       {Object.entries(cva?.groups ?? {}).map(([group, values]) => {
         const value = values[look[group]] ? look[group] : cva!.defaults[group]
         const slot = values[value]
         return (
           slot && (
             <PanelSection key={group} data-section={group}>
-              <PanelTitle>
-                {group}: {value}
+              <PanelTitle title={`${group}: ${value}`}>
+                {propName(group)}: {valueName(value).toLowerCase()}
               </PanelTitle>
               <PanelNote>Стоит в {places(using(group, value))}</PanelNote>
               {fields(slot)}
@@ -301,9 +328,9 @@ export function ComponentInspector({ model, component, look, actions }: { model:
           )
         )
       })}
-      {cva?.typed && (
+      {cva?.typed && !fixed && (
         <PanelSection>
-          <PanelNote>Вид вариантов задан темой библиотеки, а не классами в этом файле. Здесь его можно только посмотреть.</PanelNote>
+          <PanelNote>Чем варианты отличаются, задано в коде. Здесь меняется то, что у них общее.</PanelNote>
         </PanelSection>
       )}
       {base && (
@@ -317,7 +344,9 @@ export function ComponentInspector({ model, component, look, actions }: { model:
         <PanelSection>
           <PanelTitle>Где используется</PanelTitle>
           {usages.map((u) => (
-            <SourceLink key={u.id} file={u.file} line={u.line} />
+            <SourceLink key={u.id} file={u.file} line={u.line}>
+              {[model.components[u.owner ?? ""]?.name, wordsOf(model, u.id)].filter(Boolean).join(": ")}
+            </SourceLink>
           ))}
         </PanelSection>
       )}
