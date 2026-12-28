@@ -13,7 +13,7 @@ import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { PRESS } from "@/lib/keys"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
-import { chainOf, findDrops, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, findDrops, isOpen, line, reachable, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
@@ -50,8 +50,14 @@ type Props = {
   /** `add`: together with what is selected already, or without it. */
   onSelect(id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }): void
   onStage(edit: EditInput): void
-  /** Why a block cannot go to a place, or null. */
-  onTry(id: string, place: Place): Promise<string | null>
+  /** Something new that looks for its place: it goes with the pointer until a press puts it down, or nothing does. */
+  carried: object | null
+  onPut(place: Place | null): void
+  /** Why a block, or what is carried, cannot go to a place, or null. */
+  onTry(id: string | null, place: Place): Promise<string | null>
+  /** A new element: its words are written as soon as it is on the page. */
+  writing: string | null
+  onWriting(): void
   onNavigate(path: string): void
   /** What the page has stumbled over, or null while it is all right. */
   onHealth(problem: string | null): void
@@ -71,6 +77,25 @@ type Props = {
 }
 
 type Pointer = { clientX: number; clientY: number }
+
+/** What is on its way to another place. Something new is no block of the page yet. */
+type Held = {
+  node: TreeNode | null
+  /** With all that goes with it. */
+  whole: TreeNode | null
+  /** One of several that are selected. */
+  kept: boolean
+  x: number
+  y: number
+  active: boolean
+  /** The pointer, while it is over the site. */
+  at: Pointer | null
+  fits: ReturnType<typeof judge>
+  /** Where it goes if it is let go now. */
+  to: Drop | null
+  waiting: boolean
+  free?(): void
+}
 
 /** One of the places in the code that hold the same words. */
 type Source = { title: string; note: string; write(): void }
@@ -131,8 +156,7 @@ export function DeviceFrame(props: Props) {
   /** The colour of the page goes under it too: any other would shine through at the round corners. */
   const [paper, setPaper] = useState("transparent")
   const [, redraw] = useState(0)
-  /** `kept`: one of several that are selected. */
-  const drag = useRef<{ node: TreeNode; /** With all that goes with it. */ whole: TreeNode; kept: boolean; x: number; y: number; active: boolean; /** The pointer. */ at: Pointer; fits: ReturnType<typeof judge>; /** Where it goes if it is let go now. */ to: Drop | null; waiting: boolean; free?(): void } | null>(null)
+  const drag = useRef<Held | null>(null)
 
   /** Whether anything is drawn over the page that has to follow it. */
   const outlined = useRef(false)
@@ -341,15 +365,36 @@ export function DeviceFrame(props: Props) {
     // Words that are selected in the chat would be what ⌘C is about.
     getSelection()?.removeAllRanges()
     if (e.altKey) return press(point(e))
+    if (props.carried) {
+      drag.current!.at = e.nativeEvent
+      aim()
+      const { to } = drag.current!
+      return void (to?.place && props.onPut(to.place))
+    }
     const node = reachable(model, nodeAt(e), entered)
     if (e.shiftKey) return void (node && props.onSelect(node.id, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
     if (!kept) pick(node)
     if (node) {
-      drag.current = { node, whole: node, kept, ...point(e), active: false, at: e.nativeEvent, fits: judge((place) => latest.current.onTry(node.id, place)), to: null, waiting: false }
+      drag.current = hold(node, kept, point(e))
       overlay.current!.setPointerCapture(e.pointerId)
     }
+  }
+  const hold = (node: TreeNode | null, kept = false, at = { x: 0, y: 0 }): Held => ({ node, whole: node, kept, ...at, active: !node, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, waiting: false })
+  // What has no place yet goes with the pointer, and no button is held down.
+  useEffect(() => {
+    if (!props.carried) return
+    setHover(null)
+    drag.current = hold(null)
+    drag.current.free = carry(() => roll.current(), () => latest.current.onPut(null))
+    return letGo
+  }, [props.carried])
+  const onPointerLeave = () => {
+    setHover(null)
+    if (!props.carried) return
+    drag.current!.at = null
+    setDrop(null)
   }
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
@@ -357,7 +402,7 @@ export function DeviceFrame(props: Props) {
     const { x, y } = point(e)
     if (!d.active) {
       if (Math.hypot(x - d.x, y - d.y) * shown < 5) return
-      const whole = wholeOf(model, tree!, d.node.id, entered)
+      const whole = wholeOf(model, tree!, d.node!.id, entered)
       const why = whyFixed([model.elements[whole]])
       if (why) {
         drag.current = null
@@ -373,8 +418,8 @@ export function DeviceFrame(props: Props) {
   }
   const aim = () => {
     const d = drag.current!
-    const { x, y } = point(d.at)
-    const found = findDrops(model, tree!, entered, d.whole, nodeAt(d.at), x, y)
+    const { x, y } = point(d.at!)
+    const found = findDrops(model, tree!, entered, d.whole, nodeAt(d.at!), x, y)
     const next = d.fits(found)
     d.waiting = next === undefined
     // One that takes nothing is not shown, but whoever lets go there hears why.
@@ -384,9 +429,11 @@ export function DeviceFrame(props: Props) {
   /** A block goes also to a place that is out of sight: at the ends of the site the page moves by itself. */
   const roll = useRef(() => {})
   roll.current = () => {
-    const { at, waiting } = drag.current!
+    const { node, at, waiting } = drag.current!
+    if (!at) return
     const { top, bottom } = overlay.current!.getBoundingClientRect()
-    const by = pullOf(at.clientY, top, bottom)
+    // Something new comes from the edge of the site.
+    const by = node && pullOf(at.clientY, top, bottom)
     if ((by && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) || waiting) aim()
   }
   useEffect(() => () => drag.current?.free?.(), [])
@@ -398,8 +445,9 @@ export function DeviceFrame(props: Props) {
   }
   const onPointerUp = () => {
     const d = drag.current
-    if (d?.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
-    if (d?.kept && !d.active) pick(d.node)
+    if (!d?.node) return
+    if (d.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
+    if (d.kept && !d.active) pick(d.node)
     letGo()
   }
 
@@ -462,6 +510,16 @@ export function DeviceFrame(props: Props) {
     return false
   }
 
+  // A new block is called something only until the person has given it words.
+  useEffect(() => {
+    const node = props.writing && tree?.byId.get(props.writing)?.find(({ doms }) => doms.length)
+    if (!node) return
+    props.onWriting()
+    const [first] = model.elements[node.id].texts
+    const said = first && [...textsOf(node)].find((text) => saidBy(text) === line(first.value))
+    if (said) editText(said, node)
+  }, [props.writing, tree])
+
   /** The browser finds the nearest text, even when it is far from the pointer. */
   const over = (said: Words, x: number, y: number) => [...rangeOf(said).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
 
@@ -520,6 +578,7 @@ export function DeviceFrame(props: Props) {
     requestAnimationFrame(() => {
       scrollAt({ x: (own.x - zoom.x) / shown, y: (own.y - zoom.y) / shown }, sum.x, sum.y)
       wheel.current = { x: 0, y: 0, waiting: false }
+      if (drag.current?.active && drag.current.at) aim()
     })
   }
   /** While the site is in use it gets the wheel itself, after what the closer look has taken. */
@@ -605,12 +664,12 @@ export function DeviceFrame(props: Props) {
                 <div
                   ref={overlay}
                   data-overlay={device.width}
-                  className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", drop && "cursor-grabbing")}
+                  className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", props.carried ? "cursor-copy" : drop && "cursor-grabbing")}
                   onPointerDown={onPointerDown}
                   onPointerMove={onPointerMove}
                   onPointerUp={onPointerUp}
-                  onPointerCancel={letGo}
-                  onPointerLeave={() => setHover(null)}
+                  onPointerCancel={() => drag.current?.node && letGo()}
+                  onPointerLeave={onPointerLeave}
                   onDoubleClick={onDoubleClick}
                   onContextMenu={onContextMenu}
                 >

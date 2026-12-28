@@ -363,6 +363,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (next.select) setSelected(next.select)
       else if (selected && !next.elements[selected]) setSelected(holder && next.elements[holder] ? holder : null)
       const only = Array.isArray(edit) ? null : edit
+      if (only?.type === "insert" && next.select && next.elements[next.select].texts.length) setWriting(next.select)
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key === "/radius" && value && value !== "rounded-none")) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return true
     },
@@ -412,8 +413,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const at = model.elements[addressOf(place)]
     return `${"into" in place ? "внутрь блока" : "before" in place ? "перед блоком" : "после блока"} ${labelOf(model, at.id)} (${at.file}, строка ${at.line})`
   }
-  /** A piece picked before its place: the next block that is pressed says where. */
+  /** A piece picked before its place: a press on the site says where. */
   const [carried, setCarried] = useState<Piece | Clip | null>(null)
+  /** It has just been put on the page, and its words are written first. */
+  const [writing, setWriting] = useState<string | null>(null)
+  useEffect(() => void (writing && current !== writing && setWriting(null)), [current])
   const placeBy = (el: ElementInfo): Place | null => {
     const node = frame?.tree.byId.get(el.id)?.[0]
     if (node && isBox(model, node)) return { into: homeIn(model, frame!.tree, node, entered).id }
@@ -421,20 +425,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     return beside.list ? { after: beside.id } : null
   }
   const putInto = async (place: Place, piece: Piece | Clip) => {
-    if (!("key" in piece)) return void actions.stage({ type: "insert", place, ...piece } as EditInput)
+    if (!("key" in piece)) return actions.stage({ type: "insert", place, ...piece } as EditInput)
     const from = model.elements[piece.ids[0]]
     const next = await send("paste", { place, clip: piece.key, name: piece.name, title: here(piece.name) }, from && entrust(addressOf(place), `Поставь ${placeInWords(place)} такой же блок, как ${labelOf(model, from.id)} (${from.file}, строка ${from.line}), вместе с данными, которые ему нужны.`))
     if (next?.select) setSelected(next.select)
     if (next?.left) say(`Вставлено без условия «${next.left}»: здесь его нет, поэтому блок виден всегда`)
+    return Boolean(next)
   }
+  const putDown = async (place: Place | null) => {
+    const piece = carried!
+    setCarried(null)
+    // Refused there, it looks for another place.
+    if (place && !(await putInto(place, piece))) setCarried(piece)
+  }
+  const tryPiece = (place: Place) => findRefusal("key" in carried! ? { place, clip: carried.key } : { edit: [{ type: "insert", place, ...carried } as EditInput] })
   const select = (id: string | null, options?: { open?: boolean; copy?: number; add?: boolean }) => {
-    if (id && carried) {
-      const place = placeBy(model.elements[id])
-      if (!place) return say("Рядом с этим блоком вставить нельзя, выберите другой")
-      setCarried(null)
-      setSelected(id)
-      return void putInto(place, carried)
-    }
     if (id && options?.add) return addSelected(id)
     if (!id || !options?.open) return setSelected(id, options?.copy)
     const el = model.elements[id]
@@ -494,7 +499,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!target || !frame?.tree.byId.has(target.id)) return setCarried(from)
     const to = isBeside(from, model, blocks[0]) ? { after: blocks[0].id } : place
     if (to) putInto(to, from)
-    else say("Рядом с этим блоком вставить нельзя, выберите другой")
+    else setCarried(from)
   }
   const [look, setTaken] = useState<Taken | null>(null)
   /** A block that cannot be taken from its place says why. */
@@ -776,8 +781,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (onWalk(e)) return e.preventDefault()
       if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
       if (press !== "Escape") return
-      if (carried) setCarried(null)
-      else if (model.showOriginal) compare(false)
+      if (model.showOriginal) compare(false)
       else if (selected) setSelected(null)
       else if (entered) setEntered(null)
       else setOpened(null)
@@ -1252,7 +1256,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       select(id, options)
                     }}
                     onStage={(edit) => (edit.type === "move" ? moveBlock(edit.id, edit.place) : actions.stage(edit))}
-                    onTry={tryMove}
+                    carried={carried}
+                    onPut={putDown}
+                    onTry={(id, place) => (id ? tryMove(id, place) : tryPiece(place))}
+                    writing={device.id === barOn ? writing : null}
+                    onWriting={() => setWriting(null)}
                     onNavigate={goTo}
                     onReady={onReady}
                     onHealth={device === devices[0] ? setBroken : ignore}
@@ -1305,7 +1313,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             )}
             {carried && !staged && (
               <CanvasNote data-carried="">
-                <span>Нажмите на блок, рядом с которым вставить «{"key" in carried ? carried.name : "componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»</span>
+                <span>Куда вставить «{"key" in carried ? carried.name : "componentKey" in carried ? model.components[carried.componentKey]?.name : PIECES[carried.block]}»? Нажмите там, где появится синяя линия.</span>
                 <Button size="sm" variant="secondary" onClick={() => setCarried(null)}>
                   Отмена
                 </Button>

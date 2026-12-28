@@ -257,14 +257,14 @@ export function isBox(model: Model, node: TreeNode): boolean {
 }
 
 /** The first words a block shows, to tell it from others with the same name. */
-export function firstWords({ doms }: TreeNode): string {
+export function* textsOf({ doms }: TreeNode) {
   for (const dom of doms) {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
-    while (walker.nextNode()) {
-      const text = walker.currentNode.nodeValue?.trim()
-      if (text) return text.slice(0, 60)
-    }
+    while (walker.nextNode()) yield walker.currentNode as Text
   }
+}
+export function firstWords(node: TreeNode): string {
+  for (const { nodeValue } of textsOf(node)) if (nodeValue?.trim()) return nodeValue.trim().slice(0, 60)
   return ''
 }
 
