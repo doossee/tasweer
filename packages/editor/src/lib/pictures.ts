@@ -1,9 +1,11 @@
 // Pictures that come from outside: dropped, pasted or picked from a folder. Those for Claude are kept here, and what becomes of the others lib/photos.ts knows.
 import { useEffect, useRef, useState } from "react"
 
+import { keepPicture, keptUrl, type Photo } from "@/lib/api"
 import { GIVEN } from "@/lib/desktop"
 
-export type Picture = { id: number; name: string; /** A data: address. */ url: string }
+/** `url` is what Claude looks at, a data: address, and `photo` the file itself: the person may ask to put it on the site. */
+export type Picture = { id: number; name: string; url: string; photo: Photo | null }
 
 /** Same as in packages/tasweer/src/pictures.js. */
 const MOST = 6
@@ -22,11 +24,43 @@ export const urlOf = (blob: Blob) =>
 /** From what the app's window has read or taken itself. */
 export const fileOf = ({ name, type, data }: { name: string; type: string; /** In base64. */ data: string }) => new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type })
 
-async function read(file: File): Promise<string> {
-  const image = await createImageBitmap(file)
-  const by = Math.min(1, SIDE / Math.max(image.width, image.height))
+const imageAt = (url: string) =>
+  new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error("Эту картинку не получилось открыть. Сохраните её ещё раз как PNG или JPEG."))
+    image.src = url
+  })
+
+const known = new WeakMap<File, Promise<Photo>>()
+/** The server keeps the file, and the page tells its size. */
+export function keep(file: File): Promise<Photo> {
+  const kept = known.get(file) ?? bring(file)
+  known.set(file, kept)
+  kept.catch(() => known.delete(file))
+  return kept
+}
+async function bring(file: File): Promise<Photo> {
+  const { kept, bytes } = await keepPicture(bytesOf(await urlOf(file)))
+  const { naturalWidth, naturalHeight } = await imageAt(keptUrl(kept))
+  return { kept, bytes, name: file.name, width: naturalWidth, height: naturalHeight }
+}
+
+/** A drawing may be as small as an icon, and Claude has to see what is in it. */
+const DRAWING = 1000
+
+/** What Claude looks at. A drawing the browser opens only as a picture of a page, and one from a phone only after the server has turned it into another kind. */
+async function read(file: File, photo: Promise<Photo | null>): Promise<string> {
+  const image = await createImageBitmap(file).catch(async (error) => {
+    const kept = await photo
+    if (!kept) throw error
+    return imageAt(keptUrl(kept.kept))
+  })
+  const [width, height] = image instanceof ImageBitmap ? [image.width, image.height] : [image.naturalWidth, image.naturalHeight]
+  const isDrawing = file.type === "image/svg+xml"
+  const by = isDrawing ? DRAWING / Math.max(width, height) : Math.min(1, SIDE / Math.max(width, height))
   if (by === 1 && file.size <= SMALL && /^image\/(png|jpeg|gif|webp)$/.test(file.type)) return urlOf(file)
-  const canvas = new OffscreenCanvas(Math.round(image.width * by), Math.round(image.height * by))
+  const canvas = new OffscreenCanvas(Math.round(width * by), Math.round(height * by))
   canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height)
   return urlOf(await canvas.convertToBlob({ type: "image/webp", quality: 0.92 }))
 }
@@ -42,7 +76,8 @@ export type Pictures = {
   held: Use | null
   /** There is more than one of them. */
   several: boolean
-  add(files: Iterable<File>): void
+  /** Shots of the page itself are only to be looked at. */
+  add(files: Iterable<File>, shots?: boolean): void
   remove(id: number): void
   /** They are held over a part of the window that has its own use for them. */
   hold(e: DragEvent, use: Use): void
@@ -59,11 +94,15 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
   const [several, setSeveral] = useState(false)
   const timer = useRef(0)
 
-  const add = async (files: Iterable<File>) => {
+  const add = async (files: Iterable<File>, shots = false) => {
     const all = [...files]
     const images = all.filter((f) => f.type.startsWith("image/"))
     if (!images.length) return void (all.length && say("Claude смотрит только картинки: PNG, JPEG, GIF и WebP", true))
-    const opened = await Promise.all(images.map((f) => read(f).then((url) => ({ id: ++count, name: f.name, url }), () => null)))
+    const opened = await Promise.all(images.map(async (f) => {
+      const photo = shots ? Promise.resolve(null) : keep(f).catch(() => null)
+      const url = await read(f, photo).catch(() => null)
+      return url ? { id: ++count, name: f.name, url, photo: await photo } : null
+    }))
     const found = opened.filter((p) => p !== null)
     if (found.length < images.length) say("Эту картинку не получилось открыть", true)
     if (!found.length) return
@@ -114,3 +153,5 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
 
 /** What is sent: the bytes without the words before them. */
 export const bytesOf = (url: string) => url.slice(url.indexOf(",") + 1)
+/** A picture as it goes with a message. */
+export const sentOf = ({ url, photo }: Picture) => ({ data: bytesOf(url), ...photo })

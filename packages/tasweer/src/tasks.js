@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { ask, Lost, SHOWN } from './claude.js'
+import { isPicture, names } from './sources.js'
 
 /** Three, so that variants of one element are made side by side. */
 const PARALLEL = 3
@@ -20,6 +21,8 @@ export const DIRECTIONS = [
 export const MODELS = ['opus', 'sonnet', 'haiku']
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', '.git', '.tasweer'])
 const LIMIT = 1 << 20
+/** So much of the project's own pictures Claude can look at. More would take long to copy. */
+const PICTURES = 100 << 20
 /** What Claude Code reads by itself wherever it works. */
 const NOTES = ['CLAUDE.md', '.claude/CLAUDE.md']
 /** Hooks and permissions of the project are made for the project itself, not for a copy without its packages. */
@@ -27,15 +30,22 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
 
 /**
  * A message and what came of it. Messages written while Claude is busy are answered together, in the last of them.
- * @typedef {{ text: string, details?: string, pictures: string[], answer: string, patches: Patch[], applied?: boolean }} Turn
- *   `details` go to Claude and are not shown: the person has seen them elsewhere
+ * @typedef {{ text: string, details?: string, pictures: string[], originals?: Record<string, Original>, answer: string, patches: Patch[], assets?: { file: string, kept: string }[], applied?: boolean }} Turn
+ *   `details` go to Claude and are not shown: the person has seen them elsewhere. `originals` are the files behind the pictures, for
+ *   those that may go on the site itself, and `assets` the ones that the answer has put there
  * @typedef {{ file: string, created?: boolean, patch: string }} Patch
+ * @typedef {{ kept: string, name: string, width?: number, height?: number }} Original
+ * @typedef {{ shown: string, kept: string, file: string, address: string | null, fresh: boolean, width?: number, height?: number }} Given
+ *   where a picture of the talk is going to be in the project. `shown` is what Claude looks at, `address` how a page names the file, unless
+ *   it is imported, and it is not `fresh` when the project has it already
  */
 
-const turn = (text, pictures = []) => ({ text, pictures, answer: '', patches: [] })
+const turn = (text, { pictures = [], originals = {} } = {}) => ({ text, pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
 /** The messages after the last answer. */
 const unanswered = ({ turns }) => turns.slice(turns.findLastIndex((t) => t.answer) + 1)
 export const answered = ({ turns }) => turns.findLastIndex((t) => t.answer)
+/** Whether a message has changed anything. */
+export const didChange = ({ patches, assets = [] }) => patches.length + assets.length > 0
 /** Edits that came from a message carry this mark, so they can be told apart and taken back together. */
 export const pairOf = (task, i) => (i ? `${task.id}/${i}` : task.id)
 const patchOf = ({ file, before, after }) => ({ file, ...(before === null && { created: true }), patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }) })
@@ -43,7 +53,7 @@ const patchOf = ({ file, before, after }) => ({ file, ...(before === null && { c
 /** Tasks of versions before 1.16 had one answer for all the messages, and the changes as whole files. */
 export function adopt({ text, more = [], pictures = [], answer = '', changes = [], ...task }) {
   if (!task.turns) {
-    const turns = [text, ...more].map((said, i) => turn(said, pictures[i] ?? []))
+    const turns = [text, ...more].map((said, i) => turn(said, { pictures: pictures[i] }))
     const failed = task.status === 'failed'
     Object.assign(turns.at(-1), { answer: failed ? '' : answer, patches: changes.map(patchOf) })
     task = { ...task, turns, problem: failed ? answer : '', ...(task.status === 'review' && !task.group && { status: 'done' }) }
@@ -129,23 +139,32 @@ async function copyProject(id, root, drafted) {
   const { prefix, rules } = await rulesAbove(root)
   for (const [file, text] of rules) put(file, text)
   const before = new Map()
+  let room = PICTURES
   for (const file of await listFiles(root)) {
-    const text = readText(path.join(root, file))
+    const from = path.join(root, file)
+    const text = readText(from)
     if (text !== null) before.set(file, text)
+    else if (isPicture(file)) {
+      const stat = fs.lstatSync(from, { throwIfNoEntry: false })
+      if (!stat?.isFile() || (room -= stat.size) < 0) continue
+      const to = path.join(dir, prefix, file)
+      fs.mkdirSync(path.dirname(to), { recursive: true })
+      // On a Mac such a copy takes neither time nor room.
+      fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE)
+    }
   }
   for (const { file, code } of drafted) if (code !== null) before.set(file, code)
   for (const [file, text] of before) put(prefix + file, text)
   return { dir, cwd: path.join(dir, prefix), before }
 }
 
-/** What Claude left different, as whole files. */
-function changesIn(dir, before) {
+/** What Claude left different, as whole files. `but` are pictures that the project does not have yet: a drawing among them is no new code. */
+function changesIn(dir, before, but) {
   const changes = []
   for (const file of walk(dir)) {
-    const content = fs.readFileSync(path.join(dir, file))
-    if (content.length > LIMIT || !isText(content)) continue
-    const after = content.toString()
-    if (after !== before.get(file)) changes.push({ file, before: before.get(file) ?? null, after })
+    if (but.has(file)) continue
+    const after = readText(path.join(dir, file))
+    if (after !== null && after !== before.get(file)) changes.push({ file, before: before.get(file) ?? null, after })
   }
   return changes
 }
@@ -155,10 +174,10 @@ const short = (text) => (text.length > 200 ? `${text.slice(0, 200)}…` : text).
 
 /**
  * What Claude is told.
- * @param {{ uiDir: string, resumed?: boolean, place?: (turn: number) => string | null, others?: { label: string, text: string, answer: string }[] }} about
+ * @param {{ uiDir: string, resumed?: boolean, place?: (turn: number) => string | null, others?: { label: string, text: string, answer: string }[], given?: Given[] }} about
  *   `resumed` – Claude remembers the talk itself. `place` – where the changes of an earlier message are now. `others` – what was asked about other elements.
  */
-export function prompt(task, { uiDir, resumed = false, place = () => null, others = [] }) {
+export function prompt(task, { uiDir, resumed = false, place = () => null, others = [], given = [] }) {
   const asked = unanswered(task)
   const earlier = task.turns.slice(0, task.turns.length - asked.length)
   const said = ({ text, details, pictures }) => text + (details ? `\n\n${details}` : '') + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
@@ -184,7 +203,8 @@ export function prompt(task, { uiDir, resumed = false, place = () => null, other
       '- Если элемент стоит в нескольких местах, а просьба только про это место, меняй место, где он используется, а не общий компонент.',
       '- Если тексты лежат в файлах перевода, меняй и добавляй их там, на всех языках проекта.',
       '- Вид должен работать и на телефоне, и на компьютере: без отступов и размеров в пикселях.',
-      asked.some((t) => t.pictures.length) && '- Сначала открой приложенные картинки инструментом Read. Они показывают, что имеется в виду: снимок этого сайта или образец. Рамка вокруг выбранного элемента – от редактора. Самих файлов на сайте не будет, не ссылайся на них в коде.',
+      asked.some((t) => t.pictures.length) && `- Сначала открой приложенные картинки инструментом Read. Обычно они показывают, что имеется в виду: снимок этого сайта или образец. Рамка вокруг выбранного элемента – от редактора. На папку ${SHOWN} в коде не ссылайся: на сайте её не будет.`,
+      given.length > 0 && `- Бывает, что человек просит поставить на сайт саму приложенную картинку: «поставь это фото», «вот логотип». Тогда бери её файл, он уже лежит в проекте, и подключай его так, как в проекте подключают другие картинки. Если картинка только образец, на её файл не ссылайся.\n${given.map(({ shown, file, address, width, height }) => `  ${SHOWN}/${shown}: ${file}${address ? `, в коде её адрес ${address}` : ''}${width && height ? `, ${width} × ${height}` : ''}`).join('\n')}`,
       '- Не добавляй зависимости и не меняй настройки сборки.',
       '- Если просьбу нельзя выполнить, ничего не меняй и коротко объясни почему.',
       '- В конце напиши одним-двумя предложениями простыми словами, что изменилось. На языке комментария. О том, что сборка, тесты и браузер не запускались, не пиши: их проверят отдельно.',
@@ -200,13 +220,16 @@ export class Tasks {
    *   uiDir: () => string,
    *   drafted: (task: object) => { file: string, code: string }[],
    *   picture?: (name: string) => string,
+   *   assets?: { read: (kept: string) => Buffer, put: (bytes: Buffer, kind: string) => string },
+   *   waiting?: (task: object) => { file: string, kept: string }[],
+   *   given?: (task: object) => Promise<Given[]>,
    *   locate?: (task: object) => object | null,
    *   place?: (task: object, turn: number) => 'page' | 'files' | 'off' | null,
    *   others?: (task: object) => { label: string, text: string, answer: string }[],
    *   heard?: (task: object, words: string | null) => void,
    *   finished?: (task: object) => Promise<void>,
    *   changed: () => void,
-   * }} host `locate` finds the element in the code of today, `heard` follows Claude word by word, `finished` puts the result where it belongs
+   * }} host `waiting` are the pictures of the drafts, and `given` those of the talk that may go on the site. `locate` finds the element in the code of today, `heard` follows Claude word by word, `finished` puts the result where it belongs
    */
   constructor(host) {
     this.host = host
@@ -214,8 +237,8 @@ export class Tasks {
     this.waiting = []
   }
 
-  create({ text, details, pictures, ...about }) {
-    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [{ ...turn(text, pictures), ...(details && { details }) }], ...about }
+  create({ text, details, pictures, originals, ...about }) {
+    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [{ ...turn(text, { pictures, originals }), ...(details && { details }) }], ...about }
   }
 
   start(task) {
@@ -225,8 +248,8 @@ export class Tasks {
   }
 
   /** One more message. While Claude is at work it waits for the answer to the ones before it. */
-  say(task, text, pictures) {
-    task.turns.push(turn(text, pictures))
+  say(task, text, shown) {
+    task.turns.push(turn(text, shown))
     if (!['running', 'waiting'].includes(task.status)) this.start(task)
   }
 
@@ -270,12 +293,17 @@ export class Tasks {
     }
     try {
       // A variant is not one of the drafts until it is chosen, so its next version starts from itself.
-      const own = task.group ? (task.turns[answered(task)]?.patches ?? []) : []
+      const { patches: own = [], assets: brought = [] } = (task.group && task.turns[answered(task)]) || {}
       for (const { file, patch } of own) {
         const next = applyPatch(before.get(file) ?? '', patch, { fuzzFactor: 1 })
         if (next !== false) put(file, next)
       }
       for (const name of task.turns.flatMap((t) => t.pictures)) put(`${SHOWN}/${name}`, fs.readFileSync(this.host.picture(name)))
+      const given = (await this.host.given?.(task)) ?? []
+      /** Pictures that the project does not have yet. Claude finds them where they are going to be. */
+      const waiting = new Map([...given.filter((g) => g.fresh), ...(this.host.waiting?.(task) ?? []), ...brought].map(({ file, kept }) => [file, kept]))
+      for (const { file, kept } of given) if (!waiting.has(file) && !fs.existsSync(path.join(cwd, file))) put(file, this.host.assets.read(kept))
+      for (const [file, kept] of waiting) put(file, this.host.assets.read(kept))
       const on = {
         tools: ['Read', 'Edit', 'Write', 'Glob', 'Grep'],
         flags: [['--permission-mode', 'acceptEdits']],
@@ -287,7 +315,7 @@ export class Tasks {
       this.hear(task, signal, { step: 'Думает' })
       // From here on a new message belongs to the next run.
       const asked = unanswered(task)
-      const about = { uiDir: this.host.uiDir(), place: (i) => this.host.place?.(task, i) ?? null, others: this.host.others?.(task) }
+      const about = { uiDir: this.host.uiDir(), place: (i) => this.host.place?.(task, i) ?? null, others: this.host.others?.(task), given }
       const [whole, next] = [prompt(task, about), prompt(task, { ...about, resumed: true })]
       const again = () => ask(whole, cwd, signal, on)
       const { text: answer } = await (task.claude
@@ -297,14 +325,25 @@ export class Tasks {
           })
         : again())
       if (signal.aborted) return
-      const patches = changesIn(cwd, before).map(patchOf)
+      const patches = changesIn(cwd, before, waiting).map(patchOf)
+      const assets = this.taken(patches, waiting, cwd)
       // The new version of a variant holds the changes of the ones before it.
-      if (task.group) for (const t of task.turns) t.patches = []
-      Object.assign(asked.at(-1), { answer: answer || 'Готово.', patches })
-      task.status = patches.length ? 'review' : 'answered'
+      if (task.group) for (const t of task.turns) Object.assign(t, { patches: [], assets: [] })
+      Object.assign(asked.at(-1), { answer: answer || 'Готово.', patches, ...(assets.length && { assets }) })
+      task.status = didChange(asked.at(-1)) ? 'review' : 'answered'
     } finally {
       drop(dir)
     }
+  }
+
+  /** Which of the pictures come to the project with the answer: those that the new code names, and drawings that Claude has changed. */
+  taken(patches, waiting, cwd) {
+    const added = patches.flatMap(({ patch }) => patch.split('\n').filter((l) => l[0] === '+')).join('\n')
+    return [...waiting].flatMap(([file, kept]) => {
+      const now = fs.readFileSync(path.join(cwd, file))
+      if (!now.equals(this.host.assets.read(kept))) return [{ file, kept: this.host.assets.put(now, path.extname(file).slice(1)) }]
+      return names(added, file) ? [{ file, kept }] : []
+    })
   }
 
   hear(task, signal, news, words = null) {
@@ -324,5 +363,9 @@ export const plainTask = ({ turns, claude, code, ...task }, place = () => null) 
   // Between the answer and the page there is a moment that nobody has to see.
   status: task.status === 'review' && !task.group ? 'running' : task.status,
   text: turns[0].text,
-  turns: turns.map(({ patches, applied, details, ...t }, i) => ({ ...t, files: patches.map(({ file, patch }) => ({ file, added: count(patch, '+'), removed: count(patch, '-') })), place: place(i) })),
+  turns: turns.map(({ patches, assets = [], applied, details, originals, ...t }, i) => ({
+    ...t,
+    files: [...patches.map(({ file, patch }) => ({ file, added: count(patch, '+'), removed: count(patch, '-') })), ...assets.map(({ file }) => ({ file, added: 0, removed: 0 }))],
+    place: place(i),
+  })),
 })

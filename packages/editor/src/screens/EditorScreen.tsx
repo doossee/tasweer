@@ -47,7 +47,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { aroundAll, chainOf, homeIn, homeOf, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
-import { holderOf, pictureIn, spotOf, usePhotos, type Goal } from "@/lib/photos"
+import { holderOf, pictureIn, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
@@ -1038,8 +1038,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     say,
     stage: actions.stage,
     onCarry: (files) => setCarried({ files }),
-    onStuck: (why) => say(why, false, { label: "Поручить Claude", run: () => askClaude("Замени эту картинку: ") }),
+    onStuck: (why, over, files) => say(why, false, { label: "Поручить Claude", run: () => askToSwap(files, over) }),
   })
+  /** Where a picture of the data comes from, Claude has to find out. It gets the files that are to take its place, if they have been chosen. */
+  const askToSwap = (files: File[], over: Spot, tree = frame!.tree) => {
+    const node = holderOf(latestModel.current, tree, over.dom, entered)
+    setCarried(null)
+    if (node) setSelected(node.id, tree.byId.get(node.id)!.indexOf(node))
+    pictures.add(files)
+    askClaude(files.length ? "Поставь эту картинку вместо старой" : "Замени эту картинку: ")
+  }
   /** The page may show another file by now than when it was selected. */
   const swapPicture = () => {
     const over = spotOf(picture!, frame!.tree)
@@ -1069,7 +1077,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const shoot = async () => {
     const shot = await shootPage(canvas.current!, where().width)
-    shot ? pictures.add([shot]) : say("Снимок не получился", true)
+    shot ? pictures.add([shot], true) : say("Снимок не получился", true)
   }
   const openTask = (id: string) => {
     askClaude()
@@ -1439,7 +1447,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onHanded={pictures.onEvent}
                     aim={
                       free && (given || pictures.held || photos.busy)
-                        ? (view) => <PictureAim view={view} pictures={pictures} files={given} busy={photos.busy} onTry={tryPicture} onPut={(files, goal) => putPictures(files, goal, view.tree)} onCancel={() => setCarried(null)} />
+                        ? (view) => <PictureAim view={view} pictures={pictures} files={given} busy={photos.busy} onTry={tryPicture} onPut={(files, goal) => putPictures(files, goal, view.tree)} onAsk={(files, over) => askToSwap(files, over, view.tree)} onCancel={() => setCarried(null)} />
                         : undefined
                     }
                     onSwap={photos.swap}

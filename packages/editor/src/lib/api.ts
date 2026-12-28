@@ -229,7 +229,7 @@ export type EditInput =
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
-  | { type: 'asset'; kept: string }
+  | { type: 'asset'; kept: string; name?: string }
   | { type: 'phrase'; id: string; was: string; value: string }
 
 /** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
@@ -375,7 +375,7 @@ export const getSpeech = () => call<{ speech: Speech }>('speech-get', {})
 export const speechToText = (audio: string, words: string[]) => call<{ text: string }>('speech-text', { audio, words })
 export const post = (name: string, body: object = {}) => call<Model>(name, body)
 /** The code behind one of Claude's answers. */
-export const getCode = (id: string, turn: number) => call<{ files: FilePatch[] }>('task-code', { id, turn })
+export const getCode = (id: string, turn: number) => call<{ files: (FilePatch | FilePicture)[] }>('task-code', { id, turn })
 /** What a check has printed. */
 export const getLog = (id: string) => call<{ log: string }>('send-log', { id })
 /** What Claude does and says at the moment, or a check prints, many times a second. */

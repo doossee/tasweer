@@ -365,8 +365,9 @@ export class Images {
     if (!KEPT.test(kept ?? '')) throw new EditError('Файла картинки нет. Выберите её ещё раз.')
     const there = this.already(kept)
     if (there && !(only === 'address' && !this.isShared(there))) return { file: there, fresh: false }
-    const drafts = this.project.edits.filter((e) => e.type === 'asset' && !but.includes(e))
-    const same = drafts.find((e) => e.kept === kept && !(only === 'address' && !this.isShared(e.file)))
+    const drafts = [...this.project.edits.filter((e) => e.type === 'asset' && !but.includes(e)), ...this.project.promised()]
+    // A drawing that has been changed since then is not the same picture any more.
+    const same = drafts.find((e) => e.kept === kept && drafts.every((o) => o.file !== e.file || o.kept === kept) && !(only === 'address' && !this.isShared(e.file)))
     if (same) return { file: same.file, fresh: true }
     const kind = path.extname(kept).slice(1)
     const home = folder ?? (await this.folder(from, kind === 'svg', only))

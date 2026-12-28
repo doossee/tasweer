@@ -95,6 +95,11 @@ export class Assets {
       if (!bytes) throw new EditError(`Браузеры не показывают картинки ${alien}. Сохраните её как JPEG или PNG.`)
     }
     if (!kind) throw new EditError('На сайт можно поставить картинку PNG, JPEG, WebP, AVIF, GIF или SVG.')
+    return { kept: this.put(bytes, kind), bytes: bytes.length }
+  }
+
+  /** The same for a picture that is known to be one. */
+  put(bytes, kind) {
     const kept = `${digest(bytes)}.${kind}`
     if (!this.has(kept)) {
       fs.mkdirSync(this.dir, { recursive: true })
@@ -102,7 +107,7 @@ export class Assets {
       fs.writeFileSync(path.join(this.dir, '../.gitignore'), '*\n')
       fs.writeFileSync(this.file(kept), bytes)
     }
-    return { kept, bytes: bytes.length }
+    return kept
   }
 
   /** Removes the pictures that no edits need any more. */
