@@ -39,6 +39,16 @@ function kindOf(bytes) {
   return []
 }
 
+/** From here on a picture holds the page back. */
+const HEAVY = 1 << 20
+/** Whether a picture is worth a lighter file. Drawings are code, and one that moves would stop. */
+export function isHeavy(bytes) {
+  if (bytes.length < HEAVY) return false
+  const [kind] = kindOf(bytes)
+  const moves = bytes.subarray(0, 1 << 16).includes({ png: 'acTL', webp: 'ANIM' }[kind] ?? '\0')
+  return kind === 'jpg' || (['png', 'webp'].includes(kind) && !moves)
+}
+
 /** macOS opens more kinds of pictures than browsers do, and has a command that turns one into another. */
 async function converted(bytes, to) {
   if (process.platform !== 'darwin') return null
@@ -95,7 +105,7 @@ export class Assets {
       if (!bytes) throw new EditError(`Браузеры не показывают картинки ${alien}. Сохраните её как JPEG или PNG.`)
     }
     if (!kind) throw new EditError('На сайт можно поставить картинку PNG, JPEG, WebP, AVIF, GIF или SVG.')
-    return { kept: this.put(bytes, kind), bytes: bytes.length }
+    return { kept: this.put(bytes, kind), bytes: bytes.length, heavy: isHeavy(bytes) }
   }
 
   /** Lays bytes down as they are. Returns the name they are kept under. */

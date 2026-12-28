@@ -11,10 +11,12 @@ import { ElementMenu } from "@/components/ElementMenu"
 import { HeldSign } from "@/components/HeldSign"
 import { KeysPanel } from "@/components/KeysPanel"
 import { InsertMenu, PIECES, type Piece } from "@/components/InsertMenu"
+import { Handles } from "@/components/Handles"
 import { ComponentInspector, ElementInspector, type Actions } from "@/components/Inspector"
 import { Layers } from "@/components/Layers"
 import { ComponentList, Findings } from "@/components/LeftPanel"
 import { PictureAim } from "@/components/PictureAim"
+import { PictureFraming } from "@/components/PictureFraming"
 import { QuickBar } from "@/components/QuickBar"
 import { SelectionBar, SelectionInspector } from "@/components/Selection"
 import { gistOf } from "@/components/SendPanel"
@@ -38,9 +40,11 @@ import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, 
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { addressIn } from "@/lib/frame"
+import { useFraming } from "@/lib/framing"
+import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
-import { fixedLook, rootOf } from "@/lib/kinds"
+import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
@@ -51,7 +55,7 @@ import { holderOf, pictureIn, spotOf, usePhotos, type Goal, type Spot } from "@/
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
-import { isAmong, learnPages, likeness, pageName, pageOf, saidOn, type Item, type Said } from "@/lib/search"
+import { isAmong, learnPages, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
@@ -62,7 +66,7 @@ import { cn } from "@/lib/utils"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { knowPage, labelAll, labelOf, madeIn, partOf, places, plural, seenAt } from "@/lib/words"
+import { isComponent, knowPage, labelAll, labelOf, madeIn, partOf, places, plural, seenAt } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -395,15 +399,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     toggleTab("check")
   }
 
-  /** The selected elements with all their copies, on every screen or on those that are narrower than this. */
-  const everywhere = (most = Infinity) => devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => picks.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
+  /** Elements with all their copies, on the screens that a change made on this one is for. */
+  const everywhere = (ids: string[]) => {
+    const [, most = Infinity] = limitOf(devices.find((d) => d.id === barOn)!.width, model.theme) || []
+    return devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => ids.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
+  }
   const isHere = (id: string) => !frame || frame.tree.byId.has(id)
   const actions: Actions = {
     async stage(edit) {
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      keepPreview(everywhere())
+      keepPreview(everywhere(picks), () => {
+        const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
+        say("Правка записана, но на сайте она не видна: этот вид задаёт код", false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента на сайте были видны классы: ${wanted}`) : undefined)
+      })
       const next = await send("edit", { edit, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
@@ -423,7 +433,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key.endsWith("/radius") && value && !value.endsWith("rounded-none"))) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return next
     },
-    preview: (look) => preview(everywhere(limitOf(devices.find((d) => d.id === barOn)!.width, model.theme)?.[1]), look),
+    preview: (look, within = (dom) => [dom]) => preview(everywhere(picks).flatMap(within), look),
     open(key, cell = {}, part) {
       // One that is edited on the site starts with a part of it that can be seen, best of all in the copy that was selected.
       const own = model.components[key].system || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
@@ -458,7 +468,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Where something is done. A start page without a name of its own says nothing. */
   const here = (what = "") => {
     const at = onSite(path)
-    return [staged?.name ?? pageName(at) ?? (at === "/" && what ? "" : at), what].filter(Boolean).join(": ")
+    return [staged?.name ?? (at === "/" && what ? pageName(at) : placeName(at)), what].filter(Boolean).join(": ")
   }
   /** What a set of edits is called when this is the first thing done in it. */
   const titleOf = (edit: EditInput | EditInput[]) => {
@@ -741,7 +751,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       return true
     }
     if (way) {
-      const next = chosen && (step(model, frame.tree, chosen, home, way) ?? (way === "out" ? outside[0] : null))
+      const next = chosen && (way === "out" ? outside[0] : step(model, frame.tree, chosen, home, way))
       if (next) pick(next)
       return true
     }
@@ -903,50 +913,44 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (problems || (e.target as HTMLElement).closest("[role=listbox], [role=menu], [data-slot=popover-content], [data-slot=dialog-content]")) return
-      const press = pressOf(e)
-      const command = commandOf(e, keys)
-      // Text that is being typed has its own copy, undo and the rest. Only the areas of the window can still be changed, and the keys looked up.
-      const field = (e.target as HTMLElement).closest("input, textarea")
-      if (field) {
-        // What has been given to the site is taken back there.
-        const back = (command?.id === "undo" || command?.id === "redo") && field.matches("[data-given]")
-        if (command && (back || command.group === "Области" || command.id === "keys") && !isTyping(e, press)) onCommand(e, command)
-        return
-      }
-      if (command) return onCommand(e, command)
-      if (press === "Mod+KeyA") {
-        // All the words of the editor itself are of no use to anyone.
-        e.preventDefault()
-        return selectRow()
-      }
-      if (onWalk(e)) return e.preventDefault()
-      if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
-      if (press !== "Escape") return
-      if (model.showOriginal) compare(false)
-      else if (thing?.inner) onThing.leave()
-      else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
-      else if (entered) goBack()
-      else setOpened(null)
+  const onKey = (e: KeyboardEvent) => {
+    if (problems || (e.target as HTMLElement).closest("[role=listbox], [role=menu], [data-slot=popover-content], [data-slot=dialog-content]")) return
+    const press = pressOf(e)
+    const command = commandOf(e, keys)
+    // Text that is being typed has its own copy, undo and the rest. Only the areas of the window can still be changed, and the keys looked up.
+    const field = (e.target as HTMLElement).closest("input, textarea")
+    if (field) {
+      // What has been given to the site is taken back there.
+      const back = (command?.id === "undo" || command?.id === "redo") && field.matches("[data-given]")
+      if (command && (back || command.group === "Области" || command.id === "keys") && !isTyping(e, press)) onCommand(e, command)
+      return
     }
-    // What has been used last is the active area. The top line and menus belong to none.
-    const onTouch = (e: Event) => {
-      const at = e.target as HTMLElement
-      if (!at.closest) return
-      if (at.closest("[data-dock]")) enter("panel")
-      else if (at.closest("[data-chat]")) enter("chat")
-      else if (at.closest("[data-canvas]")) enter("site")
-      else if (at.closest("[data-sidebar]") && !list.active) list.enter()
+    if (command) return onCommand(e, command)
+    if (press === "Mod+KeyA") {
+      // All the words of the editor itself are of no use to anyone.
+      e.preventDefault()
+      return selectRow()
     }
-    const onWindow = (e: Event) => run((e as CustomEvent<{ id: CommandId }>).detail.id)
-    const events = [["keydown", onKey], ["keyup", onCompareKey], ["pointerdown", onTouch], ["focusin", onTouch], ["tasweer-key", onWindow]] as [string, EventListener][]
-    for (const [name, listener] of events) window.addEventListener(name, listener)
-    return () => {
-      for (const [name, listener] of events) window.removeEventListener(name, listener)
-    }
-  })
+    if (onWalk(e)) return e.preventDefault()
+    if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
+    if (press !== "Escape") return
+    if (model.showOriginal) compare(false)
+    else if (thing?.inner) onThing.leave()
+    else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
+    else if (entered) goBack()
+    else setOpened(null)
+  }
+  // What has been used last is the active area. The top line and menus belong to none.
+  const onTouch = (e: Event) => {
+    const at = e.target as HTMLElement
+    if (!at.closest) return
+    if (at.closest("[data-dock]")) enter("panel")
+    else if (at.closest("[data-chat]")) enter("chat")
+    else if (at.closest("[data-canvas]")) enter("site")
+    else if (at.closest("[data-sidebar]") && !list.active) list.enter()
+  }
+  const onWindow = (e: Event) => run((e as CustomEvent<{ id: CommandId }>).detail.id)
+  useWindow({ keydown: onKey, keyup: onCompareKey, pointerdown: onTouch, focusin: onTouch, "tasweer-key": onWindow })
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
@@ -1047,8 +1051,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const nextState = () => pickState(ORDER[(ORDER.indexOf(pageState) + 1) % ORDER.length])
 
   const barOn = devices.find((d) => d.id === active)?.id ?? devices[0].id
-  /** The person looks through things that both sides have changed. A bar under each of them would only be in the way. */
+  /** The person looks through things that both sides have changed. A bar and handles at each of them would only be in the way. */
   const choosingNow = Boolean(model.choice) && seen("changes")
+  /** What is pulled by the mouse is written there. A part of the block that is selected by itself is not the block. */
+  const slot = target && picks.length === 1 && !thing?.inner && !choosingNow ? slotOf(model, target) : null
 
   /** A component on its stage is changed in the properties. Leaving it brings back what stood there. */
   const wasOpen = useRef(dock)
@@ -1091,6 +1097,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     tree: frame?.tree,
     say,
     stage: actions.stage,
+    onLighten: (pictures) => send("picture-lighten", { pictures, title: here("картинка"), page: onSite(path) }),
     onCarry: (files) => setCarried({ files }),
     onStuck: (why, over, files) => say(why, false, { label: "Поручить Claude", run: () => askToSwap(files, over) }),
   })
@@ -1109,6 +1116,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const over = spotOf(picture!, frame!.tree)
     if (over) photos.swap(over)
   }
+  const framing = useFraming({
+    model, entered, current, say,
+    tree: frames[barOn]?.tree,
+    width: devices.find((d) => d.id === barOn)!.width,
+    stage: actions.stage,
+    photos,
+    everywhere: (id) => everywhere([id]),
+    ask: (text) => askClaude(text),
+  })
+  /** The selected picture on the screen that is worked with, to be moved in its frame. */
+  const movePicture = () => {
+    const node = frames[barOn]?.tree.byId.get(current!)?.[copy]
+    void framing.start((node && pictureIn(node)) ?? picture!)
+  }
   const [told, setTold] = useKept("pictures-told", 0)
   const latestModel = useRef(model)
   latestModel.current = model
@@ -1118,10 +1139,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const turn = turns.current
     const was = new Set(model.edits.map((e) => e.uid))
     setCarried(null)
-    const made = await photos.put(files, goal)
-    if (!made) return void (given && setCarried({ files }))
+    const put = await photos.put(files, goal)
+    if (!put) return void (given && setCarried({ files }))
+    const made = put.model
     if (node) follow(turn, node.id, tree.byId.get(node.id)!.indexOf(node))
-    if (given || told >= TOLD) return
+    if (given || put.heavy || told >= TOLD) return
     setTold(told + 1)
     // It may have been meant for Claude.
     const run = async () => {
@@ -1218,7 +1240,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             ) : picks.length > 1 ? (
               <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
             ) : current ? (
-              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} />
+              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
             ) : (
               <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
             )}
@@ -1466,8 +1488,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} onSwap={picture ? swapPicture : undefined} onFull={() => toggleTab("props")} />
+                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                       ))
+                    }
+                    handles={
+                      slot && !staged && !model.showOriginal && device.id === barOn
+                        ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={isComponent(model, target!) ? [...PLACING, ...ownLook(slot.classes)] : null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
+                        : undefined
                     }
                     menu={menu}
                     edges={edges.map((side) => (
@@ -1511,11 +1538,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onTouch={() => enter("site")}
                     onHanded={pictures.onEvent}
                     aim={
-                      free && (given || pictures.held || photos.busy)
-                        ? (view) => <PictureAim view={view} pictures={pictures} files={given} busy={photos.busy} onTry={tryPicture} onPut={(files, goal) => putPictures(files, goal, view.tree)} onAsk={(files, over) => askToSwap(files, over, view.tree)} onCancel={() => setCarried(null)} />
-                        : undefined
+                      free && framing.now && !pictures.held && framing.now.dom.ownerDocument === frames[device.id]?.doc ? (
+                        (view) => <PictureFraming view={view} framing={framing.now!} onPreview={framing.show} onPut={framing.put} onEnd={framing.end} />
+                      ) : free && (given || pictures.held || photos.busy) ? (
+                        (view) => <PictureAim view={view} pictures={pictures} files={given} busy={photos.busy} onTry={tryPicture} onPut={(files, goal) => putPictures(files, goal, view.tree)} onAsk={(files, over) => askToSwap(files, over, view.tree)} onCancel={() => setCarried(null)} />
+                      ) : undefined
                     }
                     onSwap={photos.swap}
+                    onMovePicture={(dom) => void framing.start(dom)}
                     question={device.id === barOn ? photos.question : null}
                     on={panels && area === "site"}
                   />

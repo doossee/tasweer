@@ -16,6 +16,7 @@ export function splitClass(cls) {
 const SIDES = ['t', 'r', 'b', 'l']
 /** @type {[string, RegExp][]} The first rule that fits says what a class is about. */
 const RULES = [
+  ['bgAt', /^bg-((left|right|top|bottom)(-(left|right|top|bottom))?|center|position-.+|\[(position:|center|left|right|top|bottom|-?[\d.]+%).+\])$/],
   ['bg', /^bg-(?!(gradient|linear|radial|conic|cover|contain|center|top|bottom|left|right|repeat|no-repeat|fixed|local|scroll|clip|origin|none|blend|opacity)\b)(?!\[url)/],
   ['fontSize', /^text-(xs|sm|base|lg|\d*xl|\[[\d.]+(px|rem|em)\])(\/.+)?$/],
   ['align', /^text-(left|center|right|justify|start|end)$/],
@@ -52,6 +53,7 @@ const RULES = [
   ['w', /^w-/],
   ['aspect', /^aspect-/],
   ['fit', /^object-(cover|contain|fill|none|scale-down)$/],
+  ['fitAt', /^object-/],
   ['overflow', /^overflow-(hidden|clip|visible|auto|scroll)$/],
   ['display', /^(block|inline-block|inline|flex|inline-flex|grid|inline-grid|hidden)$/],
   ['direction', /^flex-(row|col)(-reverse)?$/],

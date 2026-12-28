@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { Choice, Notice, ProjectStatus, Welcome } from "@/desktop/Stage"
 import { useSlide } from "@/lib/slide"
 import { desktop, type DesktopProject, type DesktopState } from "@/lib/desktop"
+import { useWindow } from "@/lib/heard"
 import { commandOf, isTyping, KeysContext, keysWith, pressOf } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
@@ -83,20 +84,17 @@ export function DesktopApp() {
     if (state) document.documentElement.classList.toggle("light", state.light)
   }, [state?.light])
   const keys = useMemo(() => keysWith(state?.keys ?? {}), [state?.keys])
-  useEffect(() => {
-    // The list is a page of its own: what it cannot do itself goes to the editor beside it.
-    const onKey = (e: KeyboardEvent) => {
-      const command = commandOf(e, keys)
-      if (!command || !("anywhere" in command) || e.repeat || isTyping(e, pressOf(e))) return
-      e.preventDefault()
-      if (command.id === "list") desktop.call("sidebar")
-      // The list itself has nothing to grow for, so the room goes to the site.
-      else if (command.id === "grow") desktop.call("key", { id: "bare" })
-      else if (command.id !== "go-list") desktop.call("key", { id: command.id })
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [keys])
+  // The list is a page of its own: what it cannot do itself goes to the editor beside it.
+  const onKey = (e: KeyboardEvent) => {
+    const command = commandOf(e, keys)
+    if (!command || !("anywhere" in command) || e.repeat || isTyping(e, pressOf(e))) return
+    e.preventDefault()
+    if (command.id === "list") desktop.call("sidebar")
+    // The list itself has nothing to grow for, so the room goes to the site.
+    else if (command.id === "grow") desktop.call("key", { id: "bare" })
+    else if (command.id !== "go-list") desktop.call("key", { id: command.id })
+  }
+  useWindow({ keydown: onKey })
   const [listDrawn, listBox] = useSlide<HTMLDivElement>(state && state.sidebar, "left")
   if (!state) return null
 

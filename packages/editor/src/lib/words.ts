@@ -194,9 +194,9 @@ function describe(model: Model, e: Edit): string {
     case "phrase":
       return `${name(e.id)}: своя фраза`
     case "picture":
-      return `Другая картинка: ${shown}`
+      return `${e.picture?.moved ? "Картинка сдвинута" : "Другая картинка"}: ${shown}`
     case "patch":
-      if (shown) return `Другая картинка: ${shown}`
+      if (shown) return `${e.picture!.light ? "Картинка легче" : e.picture!.moved ? "Картинка сдвинута" : "Другая картинка"}: ${shown}`
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       if (e.joint) return "Соединено с правками коллег"
       return `Claude: ${quote(e.name)}`

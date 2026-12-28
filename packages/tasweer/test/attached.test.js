@@ -80,6 +80,37 @@ test('картинка из чата встаёт на сайт вместе с 
   assert.deepEqual(model.tasks[0].turns[1].files.map((f) => f.file), ['src/Page.tsx'])
 })
 
+test('картинка уходит со страницы и возвращается без её перезагрузки', async (t) => {
+  const sent = []
+  const listen = ({ ws }) => {
+    const send = ws.send.bind(ws)
+    ws.send = (...args) => (sent.push(args[0]?.type ?? args[0]), send(...args))
+  }
+  const site = await chat(t, `put(given[0]); say('Готово')`, {
+    plugins: [{ name: 'listen', configureServer: listen }],
+    files: {
+      'src/Page.tsx': `${page('')}import.meta.hot?.accept()\n`,
+      'node_modules/react/package.json': '{"name":"react","type":"module"}',
+      'node_modules/react/jsx-dev-runtime.js': 'export const jsxDEV = () => null',
+    },
+  })
+  /** The page asks for its code again, and for the picture if that is there. */
+  const load = async () => {
+    const [, file] = (await (await fetch(`${site.url}/src/Page.tsx`)).text()).match(/from "\/([^"]+\.jpg)/) ?? []
+    return file && addressOf(site, file)
+  }
+  assert.equal(await load(), undefined)
+  await site.ask('Поставь это фото', [['Веранда.jpg', jpg(2)]])
+  const { tasks: [task] } = await site.until(idle)
+  const address = await load()
+  assert.match(address, /^\/src\/assets\/veranda\.jpg\?v=/)
+  await site.call('task-hide', { id: task.id, turn: 0 })
+  assert.equal(await load(), undefined)
+  await site.call('task-show', { id: task.id, turn: 0 })
+  assert.equal(await load(), address)
+  assert.deepEqual([sent.includes('update'), sent.includes('full-reload')], [true, false])
+})
+
 test('образец остаётся образцом, а картинку без файла Claude только видит', async (t) => {
   const site = await chat(t, `say(given.length + ' ' + fs.readdirSync('.tasweer').length)`, { files: { 'src/Page.tsx': page('') } })
   await site.ask('Сделай похоже', [['Образец.jpg', jpg(1)]])
@@ -144,6 +175,11 @@ test('рисунок SVG, который Claude сделал или измени
   for (const file of ['src/logo.svg', 'src/wave.svg']) assert.equal(await fill(await addressOf(site, file)), 'blue', file)
   assert.deepEqual(await site.at('/mark.svg').then(({ type, bytes }) => [type, String(bytes)]), ['image/svg+xml', svg('blue')])
   assert.equal(await fill('/src/wave.svg?import&react'), 'blue')
+  // One of the person can come in beside a drawing that is not on the disk yet.
+  const [photo] = await site.attach([['Гора.jpg', jpg(1)]])
+  await site.call('edit', { edit: { type: 'insert', place: { after: site.id('h1') }, pictures: [photo] } })
+  assert.equal((await site.pictures()).length, 1)
+  await site.call('undo', {})
   // Without the edits the page has what is on the disk.
   await site.call('original', { on: true })
   assert.deepEqual([await fill('/mark.svg'), await fill('/src/logo.svg')], ['red', 'red'])

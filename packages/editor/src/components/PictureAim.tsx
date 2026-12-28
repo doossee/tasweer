@@ -15,8 +15,9 @@ type Pointer = { clientX: number; clientY: number }
 export type PageView = {
   doc: Document
   tree: Tree
-  /** Pixels of the canvas in one pixel of the page. */
+  /** Pixels of the canvas in one pixel of the page, and how high the page is there. */
   shown: number
+  height: number
   /** Where the pointer is on the page. */
   point(e: Pointer): Point
   /** Where a part of the page is on the canvas. */

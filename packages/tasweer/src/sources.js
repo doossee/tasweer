@@ -23,8 +23,13 @@ export function swapped(text, from, to) {
   return found ? next : null
 }
 
-/** Whether a piece of code names a file, in an address or in an import. `big-logo.svg` is not `logo.svg`. */
-export const names = (code, file) => new RegExp(`(?<![\\w.-])${file.split('/').at(-1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(code)
+const last = (file) => file.split('/').at(-1)
+/** The name of a file in an address or in an import. `big-logo.svg` is not `logo.svg`. */
+const named = (file) => new RegExp(`(?<![\\w.-])${last(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'g')
+/** Whether a piece of code names a file. */
+export const names = (code, file) => named(file).test(code)
+/** The same words about a file that goes by another name now. A file of another folder may be called the same: `isIt` tells by the path as it is written there. */
+export const renamed = (text, from, to, isIt) => text.replace(named(from), (name, at) => (isIt(text.slice(0, at).match(/[^\s"'`(){}<>=,;]*$/)[0] + name) ? last(to) : name))
 
 /** Addresses in the words of a style: `linear-gradient(…), url("/a.png")`. Other words are an address themselves. */
 export const addressesIn = (text) => {

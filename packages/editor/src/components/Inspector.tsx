@@ -22,6 +22,7 @@ import { useKeyName } from "@/lib/keys"
 import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours, type TreeNode } from "@/lib/tree"
@@ -35,8 +36,8 @@ export type Actions = {
   /** `part`: what is meant inside of it. */
   open(key: string, look?: Record<string, string>, part?: TreeNode | null): void
   resolveColor(token: string): string
-  /** Shows a look on the page while it is being chosen. */
-  preview(look: Look | null): void
+  /** Shows a look on the page while it is being chosen. `within`: not on the element itself, but on what it holds. */
+  preview(look: Look | null, within?: Within): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
   /** Shows a block on the site, on another page when it is not on this one. */
@@ -145,9 +146,11 @@ type ElementProps = {
   send: Send
   onSelect(node: TreeNode): void
   onSwap(): void
+  onMove(): void
+  onLighten(src: string, file: File): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, things, onThing, actions, doing, send, onSelect, onSwap }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onLighten }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -256,7 +259,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       {(el.texts.length > 0 || content.length > 0 || picture) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
-          {picture && <PictureField dom={picture} onSwap={onSwap} />}
+          {picture && <PictureField model={model} dom={picture} onSwap={onSwap} onMove={onMove} onLighten={onLighten} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}

@@ -786,7 +786,7 @@ export class Project {
     const file = this.cssFile()
     const css = file ? readCss(file) : ''
     if (this.steps?.css !== css) {
-      const value = themeOf(this.root, css)
+      const value = { ...themeOf(this.root, css), on: Boolean(file) }
       knowSizes(Object.keys(value.text))
       // With other names of sizes a class may mean something else.
       seen.clear()

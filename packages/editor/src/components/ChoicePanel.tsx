@@ -10,7 +10,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { getPages, versionUrl, type Choice, type Dispute, type Model, type Side } from "@/lib/api"
 import { allTheirs, colorIn, compared, headOf, optionsOf, saidIn, storyOf, titleOf } from "@/lib/disputes"
 import { point } from "@/lib/pointed"
-import { pageName } from "@/lib/search"
+import { pageName, placeName } from "@/lib/search"
 import { cn } from "@/lib/utils"
 
 /** From so many places on it is worth a press to answer for all of them. */
@@ -70,8 +70,8 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor,
   }, [unknown])
   const awayOf = (d: Dispute) => {
     const at = pages[homeOf(d) ?? ""]
-    const name = at && at !== page && pageName(at)
-    return name ? `«${name}»` : at && at !== page ? at : undefined
+    if (!at || at === page) return undefined
+    return pageName(at) ? `«${pageName(at)}»` : placeName(at)
   }
 
   const decide = async () => {
