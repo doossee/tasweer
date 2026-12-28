@@ -7,6 +7,7 @@ import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { preview } from './draft.js'
+import { entryOf } from './gate.js'
 import { git } from './git.js'
 import { readKeys, saveKeys } from './keys.js'
 import { adoptProject } from './legacy.js'
@@ -27,6 +28,8 @@ import { answered, DIRECTIONS, MODELS, pairOf, plainPatch, plainTask, Tasks } fr
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 const STAGE = 'virtual:tasweer-stage'
+/** The stage that stands inside the app itself. */
+const INSIDE = '-inside'
 
 /** Vite 6 and newer keep the browser's modules in an environment; before that they belonged to the server. */
 const clientOf = (server) =>
@@ -88,7 +91,7 @@ export default function tasweer(given = {}, chosen = false) {
 
     async resolveId(source, importer) {
       if (spare || !project) return
-      if (source === STAGE) return `\0${STAGE}`
+      if (source === STAGE || source === STAGE + INSIDE) return `\0${source}`
       // Files that so far exist only in drafts.
       const created = project.created()
       if (!created.length) return
@@ -106,7 +109,7 @@ export default function tasweer(given = {}, chosen = false) {
     },
 
     async load(id) {
-      if (id === `\0${STAGE}` && !spare) return stageModule(await project.model(), config.base, `/${project.rel(project.cssFile() ?? '')}`, options.wrap)
+      if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
       if (spare || !project || id.startsWith('\0') || /[?&](raw|url|worker)\b/.test(id)) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (project.edits.some((e) => e.file === rel)) return project.isModule(rel) ? (project.exists(rel) ? undefined : '') : project.text(rel)
@@ -131,13 +134,15 @@ export default function tasweer(given = {}, chosen = false) {
         } catch {
           return // A syntax error: Vite reports it better than we would.
         }
-        return preview(project.showOriginal ? mod : project.live(mod))
+        const gate = await project.gate()
+        return preview(project.showOriginal ? mod : project.live(mod), gate?.file === mod.file ? gate : null)
       },
     },
 
     transformIndexHtml(html, { path: url }) {
-      if (spare || url.startsWith('/__tasweer')) return
+      if (spare || (url.startsWith('/__tasweer') && url !== '/__tasweer/stage')) return
       const source = sessions?.data.url && dataSource()
+      if (url === '/__tasweer/stage') return source ? [{ tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : []
       return [
         { tag: 'script', injectTo: 'body', children: launcher(config.base) },
         ...(source ? [{ tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : []),
@@ -888,7 +893,13 @@ export default function tasweer(given = {}, chosen = false) {
           return send(200, PICTURE_TYPES[path.extname(file)], fs.readFileSync(file))
         }
         if (name === 'stage') {
-          const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage"></div><script type="module" src="/@id/__x00__${STAGE}"></script></body></html>`
+          const own = project.disk('index.html')
+          const entry = url.searchParams.has('plain') || !(await project.gate()) ? null : entryOf(own)
+          const script = (inside) => `<script type="module" src="/@id/__x00__${STAGE}${inside}"></script>`
+          // The page of the project as it is, with the component there before the app starts.
+          const html = entry
+            ? own.replace(entry.tag, () => `${script(INSIDE)}${entry.tag.replace(/(\bsrc\s*=\s*["'])[^"']+/i, (_, src) => `${src}/${entry.file}`)}`)
+            : `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage"></div>${script('')}</body></html>`
           return send(200, 'text/html; charset=utf-8', await server.transformIndexHtml('/__tasweer/stage', html))
         }
         if (name === 'events') {

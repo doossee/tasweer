@@ -2,7 +2,6 @@
 import type { ComponentInfo } from './api'
 
 export type Cell = { id: string; component: string; props: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
-export type StageWindow = Window & { tasweerStage?: { ready?: boolean; render(spec: { sections: { title: string; cells: Cell[] }[] }): void } }
 export type Match = { props: Record<string, string>; score: number; differs: string[] }
 
 type Look = { bg: number[]; backdrop: number[]; color: number[]; border: number[] | null; radius: number; height: number; padding: number; font: number; weight: number }

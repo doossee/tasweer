@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react"
+import { useRef } from "react"
 
 import { STAGE, type ComponentInfo } from "@/lib/api"
-import type { Cell, StageWindow } from "@/lib/match"
+import type { Cell } from "@/lib/match"
+import { useStage, type Section } from "@/lib/stage"
 
 export type Look = Record<string, string>
 
 /** Everything the component can look like: each state, variant and size. */
-function sections(c: ComponentInfo, look: Look): { title: string; cells: Cell[] }[] {
+function sections(c: ComponentInfo, look: Look): Section[] {
   const groups = Object.entries(c.cva?.groups ?? {})
   const cell = (title: string, props: Record<string, unknown>, label: string): Cell => ({
     id: `${title}|${label}`,
@@ -30,20 +31,7 @@ function sections(c: ComponentInfo, look: Look): { title: string; cells: Cell[] 
 
 export function ComponentStage({ component, look, onPick }: { component: ComponentInfo; look: Look; onPick(look: Look): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
-  const [ready, setReady] = useState(false)
-  const spec = JSON.stringify(sections(component, look))
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (!(iframe.current?.contentWindow as StageWindow | null)?.tasweerStage?.ready) return
-      clearInterval(timer)
-      setReady(true)
-    }, 50)
-    return () => clearInterval(timer)
-  }, [])
-  useEffect(() => {
-    if (ready) (iframe.current!.contentWindow as StageWindow).tasweerStage!.render({ sections: JSON.parse(spec) })
-  }, [ready, spec])
+  const ready = useStage(iframe, sections(component, look))
 
   const pick = (e: React.MouseEvent) => {
     const box = iframe.current!.getBoundingClientRect()
@@ -54,7 +42,8 @@ export function ComponentStage({ component, look, onPick }: { component: Compone
   return (
     <div className="absolute inset-0 overflow-hidden rounded-2xl border bg-card">
       <iframe ref={iframe} src={STAGE} data-stage="" title={`Компонент ${component.name}`} className="size-full border-0" />
-      <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} />
+      <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} onWheel={(e) => iframe.current?.contentDocument?.querySelector("[data-scroll]")?.scrollBy(e.deltaX, e.deltaY)} />
+      {!ready && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Готовлю компонент…</p>}
     </div>
   )
 }

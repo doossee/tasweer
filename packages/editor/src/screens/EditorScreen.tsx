@@ -33,12 +33,13 @@ import { useKept } from "@/lib/kept"
 import type { Area, List } from "@/lib/list"
 import { CHAT, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
-import { bestMatch, samples, type Match, type StageWindow } from "@/lib/match"
+import { bestMatch, samples, type Match } from "@/lib/match"
 import { around, canHold, chainOf, canMove, isOpen, neighbours, shownBy, step, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { shootPage } from "@/lib/shot"
 import { useSlide } from "@/lib/slide"
+import { useStage } from "@/lib/stage"
 import { keepState, ORDER, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
@@ -206,7 +207,6 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** A device that left the screen leaves an empty document behind. */
   const frames = useMemo(() => Object.fromEntries(Object.entries(allFrames).filter(([name]) => devices.some((d) => d.name === name))), [allFrames, devices])
   const [matches, setMatches] = useState<Record<string, Match>>({})
-  const [labReady, setLabReady] = useState(false)
   const canvas = useRef<HTMLDivElement>(null)
   const lab = useRef<HTMLIFrameElement>(null)
 
@@ -583,17 +583,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const labCells = lookalikes.flatMap((key) => samples(model.components[key]))
   const labKey = labCells.map((c) => c.id).join()
   // It is one more copy of the project, so it loads only when there is something to compare.
-  const comparing = labCells.length > 0 && (labReady || checkOn || model.custom.some((c) => c.id === current))
-  useEffect(() => {
-    if (!comparing || labReady) return
-    const timer = setInterval(() => {
-      if ((lab.current?.contentWindow as StageWindow | null)?.tasweerStage?.ready) setLabReady(true)
-    }, 100)
-    return () => clearInterval(timer)
-  }, [comparing, labReady])
-  useEffect(() => {
-    if (labReady && lab.current && labCells.length) (lab.current.contentWindow as StageWindow).tasweerStage!.render({ sections: [{ title: "", cells: labCells }] })
-  }, [labReady, labKey])
+  const [compared, setCompared] = useState(false)
+  const comparing = labCells.length > 0 && (compared || checkOn || model.custom.some((c) => c.id === current))
+  useEffect(() => void (comparing && setCompared(true)), [comparing])
+  const labReady = useStage(lab, [{ title: "", cells: labCells }], comparing)
   useEffect(() => {
     const frame = Object.values(frames)[0]
     if (!labReady || !frame || !lab.current) return

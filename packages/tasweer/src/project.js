@@ -8,6 +8,7 @@ import { classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
+import { entryOf, findGate } from './gate.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, plainText, writeLiteral } from './literals.js'
 import { findPhrases, languageOf, readLocales } from './locales.js'
@@ -178,6 +179,33 @@ export class Project {
       if (key) return key
     }
     return null
+  }
+
+  /** Where a component may take the place of the app's pages. Null when that cannot be told, or the project says itself what goes around components. */
+  async gate() {
+    if (this.options.wrap) return null
+    const entry = entryOf(this.disk('index.html'))?.file
+    if (!entry) return null
+    const seen = new Map()
+    const mods = {
+      get: (file) => {
+        if (!seen.has(file)) seen.set(file, this.isModule(file) && this.exists(file) ? this.readOrNull(file) : null)
+        return seen.get(file) ?? undefined
+      },
+    }
+    // The same files give the same place.
+    if (this.gated && [...this.gated.revs].every(([file, rev]) => mods.get(file)?.rev === rev) && this.gated.entry === entry) return this.gated.gate
+    const gate = await findGate(entry, mods, (tag, mod) => this.componentKey(tag, mod, mods)).catch(() => null)
+    this.gated = { entry, gate, revs: new Map([...seen].map(([file, mod]) => [file, mod?.rev])) }
+    return gate
+  }
+
+  readOrNull(rel) {
+    try {
+      return this.read(rel)
+    } catch {
+      return null
+    }
   }
 
   /** @param {boolean} [any] also names that are not functions, such as `const Dialog = Primitive.Root` */

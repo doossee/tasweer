@@ -3,6 +3,7 @@
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
+import { openGate } from './gate.js'
 import { dropImports } from './imports.js'
 import { setPhrase } from './locales.js'
 import { parseModule } from './parse.js'
@@ -132,9 +133,10 @@ export function output(mod, draft) {
   return s.toString()
 }
 
-/** What the browser runs: the module with ids on everything that can carry one. */
-export function preview(mod) {
+/** What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone. */
+export function preview(mod, gate = null) {
   const s = new MagicString(mod.code)
+  openGate(s, mod, gate)
   for (const el of mod.elements.values()) {
     if (!el.mark && el.marked) mark(s, el, el.id)
     if (el.mark && !el.marked) s.remove(el.mark.start - 1, el.mark.end)

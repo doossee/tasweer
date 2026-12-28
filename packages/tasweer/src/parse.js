@@ -23,7 +23,7 @@ export function* children(node) {
   }
 }
 
-const tagName = (node) =>
+export const tagName = (node) =>
   node.type === 'JSXIdentifier' ? node.name
   : node.type === 'JSXMemberExpression' ? `${tagName(node.object)}.${node.property.name}`
   : `${node.namespace.name}:${node.name.name}`
