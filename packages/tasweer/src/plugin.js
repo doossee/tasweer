@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
-import { typeOf } from './assets.js'
+import { digest, typeOf } from './assets.js'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
@@ -57,6 +57,8 @@ export default function tasweer(given = {}, chosen = false) {
   let phrases
   let config
   let classFile
+  /** Tailwind reads a style sheet anew only when a file that it is made of has become newer on the disk, and drafts are not there. This one is a part of it, and is touched instead. */
+  let touchFile
   let options
   /** Set when the project loads the plugin itself and was also opened with the command, or is open elsewhere. */
   let spare = false
@@ -79,6 +81,7 @@ export default function tasweer(given = {}, chosen = false) {
         }
         spare = plugins.find((p) => p.name === 'tasweer') !== plugin
         classFile = path.join(resolved.cacheDir, 'tasweer-classes.txt')
+        touchFile = path.join(resolved.cacheDir, 'tasweer-touch.css')
       },
     },
 
@@ -134,7 +137,7 @@ export default function tasweer(given = {}, chosen = false) {
       const rel = project.rel(path.normalize(id.split('?')[0]))
       const picture = !project.exists(rel) && project.asset(rel)
       if (picture) return `export default ${JSON.stringify(draftedAt(rel))}`
-      if (/[?&](raw|url|worker)\b/.test(id)) return
+      if (isPicture(rel) || /[?&](raw|url|worker)\b/.test(id)) return
       if (!project.trial.has(rel) && !project.edits.some((e) => e.file === rel)) return
       if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
       const text = project.shownText(rel)
@@ -153,7 +156,8 @@ export default function tasweer(given = {}, chosen = false) {
         if (query && !/^(t|v)=/.test(query)) return
         if (file.endsWith('.css') && /@import\s+["']tailwindcss/.test(code)) {
           // Lets Tailwind generate classes that exist only in drafts so far.
-          return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n`, map: null }
+          const touched = path.relative(path.dirname(file), touchFile).split(path.sep).join('/')
+          return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n@import ${JSON.stringify(touched)};\n`, map: null }
         }
         if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: `${code}\n${await draftCss(config.root, project.draftClasses())}`, map: null }
         if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
@@ -175,6 +179,7 @@ export default function tasweer(given = {}, chosen = false) {
       handler({ file, modules }) {
         if (spare || !project) return
         const rel = project.rel(path.normalize(file))
+        if (isPicture(rel)) renew([rel])
         // Without an id it is only a file that Tailwind reads classes from.
         if (phrases.tell([rel]).has(rel)) return modules.filter((m) => !m.id)
       },
@@ -195,6 +200,9 @@ export default function tasweer(given = {}, chosen = false) {
     },
   }
 
+  /** Shows the page anew when files that the site gives out as they are have become others: Vite says nothing about them. */
+  let renew = () => {}
+
   /** The address of a picture that so far exists only in drafts. It tells which one it is: another may come under the same name. */
   const draftedAt = (file) => `${config.base}${encodeURI(file)}?v=${project.asset(file).kept.slice(0, 8)}`
 
@@ -203,6 +211,7 @@ export default function tasweer(given = {}, chosen = false) {
 
   const writeClasses = () => {
     fs.mkdirSync(path.dirname(classFile), { recursive: true })
+    if (!fs.existsSync(touchFile)) fs.writeFileSync(touchFile, '')
     const next = project.draftClasses().join('\n')
     if (fs.existsSync(classFile) && fs.readFileSync(classFile, 'utf8') === next) return false
     fs.writeFileSync(classFile, next)
@@ -221,7 +230,7 @@ export default function tasweer(given = {}, chosen = false) {
     const pictures = new Pictures(config.root)
     /** Pictures of the site that some set of edits still needs, or would after a step back. */
     const needed = () => {
-      const steps = sessions.list.flatMap((s) => [s, ...s.past, ...s.future])
+      const steps = [...sessions.list, ...(undoable?.sets ?? [])].flatMap((s) => [s, ...s.past, ...s.future])
       return new Set(steps.flatMap(({ edits, files = {} }) => [...edits, ...Object.values(files).flatMap(({ before, after }) => [before, after])]).map((one) => one?.kept).filter(Boolean))
     }
     const sweep = () => {
@@ -424,15 +433,15 @@ export default function tasweer(given = {}, chosen = false) {
       for (const file of written) {
         if (!project.exists(file)) continue
         if (isPicture(file)) {
-          const mine = project.bytes(file)
-          files.set(file, { file, mine, base: null, head: null, disk: mine, mixed: false })
+          const [mine, head] = [project.raw(file), await repo.bytes('HEAD', file)]
+          files.set(file, { file, mine, base: head, head, disk: mine, mixed: false })
           continue
         }
         const head = await at(file)
         files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
       }
       for (const { file, before, after, kept } of await project.output()) {
-        const head = kept ? null : await at(file)
+        const head = await (kept ? repo.bytes('HEAD', file) : at(file))
         const base = written.has(file) ? head : before
         if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
       }
@@ -496,6 +505,8 @@ export default function tasweer(given = {}, chosen = false) {
       await queue
       tell('message')
     }
+    /** A picture is what is in it, and any other file is its text. */
+    const wordsFor = (file, bytes) => (isPicture(file) ? bytes : (bytes?.toString() ?? null))
     /** What the person keeps when they say nothing: their own, and of two new things both. */
     const usual = ({ kind }) => (kind === 'added' ? 'both' : 'mine')
     const isOpen = (d) => !d.side && d.kind !== 'added'
@@ -513,15 +524,27 @@ export default function tasweer(given = {}, chosen = false) {
       if (!ground) return null
       const { sent } = sessions.current ?? {}
       const isBack = Boolean(sent && !sent.taken) && (sent.merged || sent.task || (await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent))) && (await repo.holds(ground.tree, sent))
+      const isTheSame = (e) => isBack && sent.marks[e.uid] === (e.v ?? 0)
+      const nameOf = (file) => prefix + file
+      /** Files as they were sent. */
+      const sentAs = new Map()
+      const asSent = async (file) => {
+        if (!sentAs.has(file)) sentAs.set(file, wordsFor(file, await repo.bytes(sent.commit, file)))
+        return sentAs.get(file)
+      }
       return async (pick) => {
         const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
-        const after = async (file) => (await plan.after(prefix + file))?.toString() ?? null
+        const after = async (file) => wordsFor(file, await plan.after(prefix + file))
         const files = new Map()
         for (const file of new Set(project.edits.map((e) => e.file))) if (plan.files.includes(prefix + file)) files.set(file, await after(file))
-        const drafts = project.forecast(files, { pick, isBack: (e) => isBack && sent.marks[e.uid] === (e.v ?? 0), nameOf: (file) => prefix + file })
+        // What the person has sent is no version of somebody else: whatever they have made of it since then stays.
+        const before = new Map()
+        if (isBack) for (const file of files.keys()) if ((await asSent(file)) !== null) before.set(file, await asSent(file))
+        const own = new Set(project.forecast(before, { pick: () => undefined, isBack: isTheSame, nameOf }).disputes.map((d) => d.key))
+        const drafts = project.forecast(files, { pick: (key) => (own.has(key) ? 'mine' : pick(key)), isBack: isTheSame, nameOf })
         // One place is one question, however many versions of their own the person has there. They see the last one.
         const disputes = [...plan.disputes]
-        for (const d of drafts.disputes.map((d) => ({ ...d, file: prefix + d.file }))) {
+        for (const d of drafts.disputes.filter((d) => !own.has(d.key)).map((d) => ({ ...d, file: prefix + d.file }))) {
           const same = disputes.findIndex((o) => o.file === d.file && o.key === d.key)
           same < 0 ? disputes.push(d) : disputes.splice(same, 1, d)
         }
@@ -557,12 +580,13 @@ export default function tasweer(given = {}, chosen = false) {
         for (const d of open) answers[d.key] = usual(d)
       }
       const disputes = found?.disputes ?? []
-      const files = [...new Set(disputes.flatMap((d) => (d.texts.theirs === null && d.texts.mine === null ? [] : (found.inside(d.file) ?? []))))]
+      const files = [...new Set(disputes.flatMap((d) => (d.texts.theirs === null && d.texts.mine === null && !isPicture(d.file) ? [] : (found.inside(d.file) ?? []))))]
       const before = files.length ? await look(() => now) : null
       const versions = new Map()
       for (const file of files) versions.set(file, { from: await before.textOf(file), to: await found.textOf(file) })
       const { files: changed, unseen } = await project.tryOn(versions)
       await refresh(changed)
+      renew(changed)
       choice = disputes.length ? { about, look, answers, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), (file) => unseen.includes(found.inside(file))) } : null
     }
     /** The choice is made or put off: nothing is tried on any more. Returns the files that the page showed so. */
@@ -575,7 +599,7 @@ export default function tasweer(given = {}, chosen = false) {
     const reweigh = (choices) => choice && weigh(choice.about, { ...choice.answers, ...choices }, choice.look)
     /** What the person edits meanwhile is their version from now on, and the one that they want to see. */
     const edited = async () => {
-      const mine = () => new Map(choice?.disputes.map((d) => [d.key, JSON.stringify(d.changes?.mine ?? d.mine)]))
+      const mine = () => new Map(choice?.disputes.map((d) => [d.key, JSON.stringify([d.changes?.mine ?? d.mine, choice.bytes.get(d.key)?.mine && digest(choice.bytes.get(d.key).mine)])]))
       const before = mine()
       await reweigh()
       const other = [...mine()].filter(([key, now]) => before.has(key) && before.get(key) !== now && choice.answers[key] === 'theirs')
@@ -732,13 +756,14 @@ export default function tasweer(given = {}, chosen = false) {
     // Requests change shared drafts, so they run one after another.
     let queue = Promise.resolve()
 
-    /** Pictures of the drafts that the page has got by an address of the public folder. */
+    /** Pictures that the page has got from us by an address of the public folder, by what was in them. */
     const given = new Map()
     const refresh = async (files, alive = true) => {
       const env = clientOf(server)
       const said = alive ? phrases.tell(files) : new Set()
       const targets = files.map((f) => path.join(config.root, f))
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
+      if (files.some((file) => /\.(css|scss|sass|less)$/.test(file))) fs.writeFileSync(touchFile, '')
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
       let whole = false
       for (const file of targets) {
@@ -763,11 +788,20 @@ export default function tasweer(given = {}, chosen = false) {
         const rel = project.rel(file)
         // The page asks for a new picture itself. Under a name that it knows it would go on with the old one.
         if (isPicture(rel)) {
-          const kept = project.asset(rel)?.kept
-          if (kept && given.has(rel) && given.get(rel) !== kept) whole = true
+          const bytes = project.shownBytes(rel)
+          if (bytes && given.has(rel) && given.get(rel) !== digest(bytes)) whole = true
         } else if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(rel)) whole = true
       }
       if (whole) server.ws.send({ type: 'full-reload' })
+    }
+    renew = (files) => {
+      const isOther = (file) => {
+        const bytes = project.shownBytes(file)
+        return bytes === null || given.get(file) !== digest(bytes)
+      }
+      // Phrases find their own way to the page.
+      const isGiven = (file) => config.publicDir && path.join(config.root, file).startsWith(config.publicDir + path.sep) && !mayHold(file)
+      if (files.some((file) => isGiven(file) && isOther(file))) server.ws.send({ type: 'full-reload' })
     }
     // What the page cannot change by itself it gets in the usual way.
     server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
@@ -1254,11 +1288,12 @@ export default function tasweer(given = {}, chosen = false) {
         }
         const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
         // A picture of the drafts, by its address on the site or by its place in the code. One that has just been written Vite may not know yet.
-        const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && (project.asset(file) || (written.has(file) && project.exists(file))))
+        const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && (project.trial.has(file) || project.asset(file) || (written.has(file) && project.exists(file))))
         if (shown) {
-          if (shown === shared) given.set(shown, project.asset(shown)?.kept)
+          const bytes = project.shownBytes(shown)
+          if (shown === shared) given.set(shown, digest(bytes))
           res.writeHead(200, { 'content-type': typeOf(shown), 'cache-control': 'no-store', ...ALONE })
-          return res.end(project.bytes(shown))
+          return res.end(bytes)
         }
         if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
         if (shared && !project.isModule(shared) && (project.trial.has(shared) || project.edits.some((e) => e.file === shared))) {

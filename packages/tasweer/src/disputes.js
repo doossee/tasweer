@@ -10,6 +10,12 @@ const SIDES = ['base', 'mine', 'theirs']
 const LONG = 6000
 
 const listOf = (units) => (units ? [units].flat() : [])
+/** Lines without the margin that all of them have. */
+const bare = (text) => {
+  const lines = text.replace(/\n$/, '').split('\n')
+  const margin = Math.min(...lines.filter((line) => line.trim()).map((line) => line.match(/^\s*/)[0].length))
+  return lines.map((line) => line.slice(margin)).join('\n').slice(0, LONG)
+}
 const codeOf = (text, units) =>
   listOf(units)
     .map(({ start, end }) => {
@@ -41,7 +47,7 @@ const wayTo = (unit) => [unit, ...holdersOf(unit)].map(nameOf).filter((name) => 
 /** One version of the thing: `said` in words or as a value, `blocks` that it is made of, or only its code. */
 function version(d, side) {
   const text = d.texts[side]
-  if (d.kind === 'lines') return { code: d[side].replace(/\n$/, '') }
+  if (d.kind === 'lines') return { code: bare(d[side]) }
   const units = listOf(d[side])
   if (!units.length) return null
   const [unit] = units

@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, Code, LoaderCircle } from "lucide-react"
 import { RadioGroup } from "radix-ui"
 
 import type { Say, Send } from "@/App"
+import { Swatch } from "@/components/ColorField"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { getPages, versionUrl, type Choice, type Dispute, type Model, type Side } from "@/lib/api"
-import { allTheirs, compared, headOf, optionsOf, saidIn, storyOf, titleOf } from "@/lib/disputes"
+import { allTheirs, colorIn, compared, headOf, optionsOf, saidIn, storyOf, titleOf } from "@/lib/disputes"
 import { point } from "@/lib/pointed"
 import { pageName } from "@/lib/search"
 import { cn } from "@/lib/utils"
@@ -23,12 +24,13 @@ type Props = {
   isHere(id: string): boolean
   /** Shows a block on the site. With `here` only when its page is open. */
   onShow(id: string, here?: boolean): void
+  resolveColor(name: string): string
   send: Send
   say: Say
 }
 
 /** What both sides have changed, each in its own way. The site shows what is chosen, and nothing else changes until all of it is. */
-export function ChoicePanel({ model, choice, page, isHere, onShow, send, say }: Props) {
+export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor, send, say }: Props) {
   const { about, disputes } = choice
   const isUpdate = about === "update"
   /** Pressed, but the server has not said yet what comes of it. */
@@ -60,7 +62,8 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, send, say }: 
   for (const d of disputes) if (!titles.current.has(d.key) || (d.id && isHere(d.id))) titles.current.set(d.key, titleOf(model, d))
   /** Where the blocks of a file are seen. */
   const [pages, setPages] = useState<Record<string, string>>({})
-  const homeOf = (d: Dispute) => [d.id, d.near].flatMap((id) => (id && !isHere(id) && model.elements[id]?.file) || [])[0]
+  const files = useMemo(() => new Set(Object.values(model.elements).map(({ file }) => file)), [model.elements])
+  const homeOf = (d: Dispute) => (d.kind === "file" ? (files.has(d.file) ? d.file : undefined) : [d.id, d.near].flatMap((id) => (id && !isHere(id) && model.elements[id]?.file) || [])[0])
   const unknown = [...new Set(disputes.flatMap((d) => homeOf(d) ?? []))].filter((file) => !(file in pages)).join("\n")
   useEffect(() => {
     for (const file of unknown.split("\n").filter(Boolean)) getPages(file).then(({ pages: [found = ""] }) => setPages((known) => ({ ...known, [file]: found })), () => {})
@@ -101,7 +104,7 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, send, say }: 
         )}
         <div className="grid items-start gap-2 px-2 @2xl:grid-cols-2">
           {sorted.map((d) => (
-            <Card key={d.key} model={model} choice={choice} dispute={d} title={titles.current.get(d.key)!} away={awayOf(d)} side={sideOf(d)} onChoose={(side) => choose({ [d.key]: side })} onShow={onShow} />
+            <Card key={d.key} model={model} choice={choice} dispute={d} title={titles.current.get(d.key)!} away={awayOf(d)} side={sideOf(d)} onChoose={(side) => choose({ [d.key]: side })} onShow={onShow} resolveColor={resolveColor} />
           ))}
         </div>
       </div>
@@ -123,10 +126,10 @@ const Snippet = ({ children }: { children: string }) => <code className="block m
 /** A text in which only the words that are new stand out. */
 const Words = ({ children, was }: { children: string; was: string }) => compared(children, was).map(({ text, same }, i) => <span key={i} className={cn(same && "text-muted-foreground")}>{text}</span>)
 
-type CardProps = { model: Model; choice: Choice; dispute: Dispute; title: ReturnType<typeof titleOf>; /** The page it is on, when that is not the open one. */ away?: string; side: Side; onChoose(side: Side): void; onShow(id: string): void }
+type CardProps = { model: Model; choice: Choice; dispute: Dispute; title: ReturnType<typeof titleOf>; /** The page it is on, when that is not the open one. */ away?: string; side: Side; onChoose(side: Side): void; onShow(id: string): void; resolveColor(name: string): string }
 
 /** One thing in two versions. */
-function Card({ model, choice, dispute: d, title, away, side, onChoose, onShow }: CardProps) {
+function Card({ model, choice, dispute: d, title, away, side, onChoose, onShow, resolveColor }: CardProps) {
   const [coded, setCoded] = useState(false)
   const shown = d.id && model.elements[d.id] ? d.id : null
   // The block that is pointed at may change under the pointer.
@@ -140,6 +143,7 @@ function Card({ model, choice, dispute: d, title, away, side, onChoose, onShow }
   /** Without words of its own a version is told by its code. */
   const isPlain = options.every((o) => o.text !== null)
   const pictured = d.picture && !d.by
+  const isLater = d.unseen || (d.kind === "file" && !d.picture && side === (choice.about === "update" ? "theirs" : "mine"))
   const when = d.who && `${d.who.name ?? "Вы"}, ${new Date(d.who.at).toLocaleString("ru", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}`
   return (
     <section
@@ -178,21 +182,23 @@ function Card({ model, choice, dispute: d, title, away, side, onChoose, onShow }
       <RadioGroup.Root aria-label={title.text} value={side} onValueChange={(next) => onChoose(next as Side)} className={cn("gap-1", pictured ? "grid grid-cols-2" : "flex flex-col")}>
         {options.map((o) => {
           const code = codeOf(o.side)
+          const color = o.side === "both" ? null : colorIn(d, o.side)
+          const paint = color?.name ? resolveColor(color.name) : color?.value && CSS.supports("color", color.value) ? color.value : null
           return (
-            <Option key={o.side} value={o.side} whose={o.whose} title={(o.side === "theirs" && when) || undefined} picture={pictured && o.side !== "both" ? versionUrl(d.key, o.side) : undefined}>
-              {o.text === null ? <Snippet>{code ?? "Ничего"}</Snippet> : <span className="line-clamp-6">{was === null ? o.text : <Words was={was}>{o.text}</Words>}</span>}
+            <Option key={o.side} value={o.side} whose={o.whose} title={(o.side === "theirs" && when) || undefined} picture={pictured && o.side !== "both" ? versionUrl(d.key, o.side) : undefined} color={paint || undefined}>
+              {o.text === null ? <Snippet>{code || "Ничего"}</Snippet> : <span className="line-clamp-6">{was === null ? o.text : <Words was={was}>{o.text}</Words>}</span>}
               {coded && o.text !== null && code && <span className="mt-1 block text-muted-foreground"><Snippet>{code}</Snippet></span>}
             </Option>
           )
         })}
       </RadioGroup.Root>
-      {(d.unseen || (d.kind === "file" && side === "theirs")) && <PanelNote className="px-2 pt-1.5 pb-0.5">На сайте это появится после обновления.</PanelNote>}
+      {isLater && <PanelNote className="px-2 pt-1.5 pb-0.5">{choice.about === "update" ? "На сайте это появится после обновления." : "На сайте это появится, когда вы нажмёте «Готово»."}</PanelNote>}
     </section>
   )
 }
 
 /** One of the versions. A press puts it on the site at once. */
-function Option({ value, whose, title, picture, children }: { value: Side; whose: string; title?: string; picture?: string; children: ReactNode }) {
+function Option({ value, whose, title, picture, color, children }: { value: Side; whose: string; title?: string; picture?: string; color?: string; children: ReactNode }) {
   return (
     <RadioGroup.Item
       value={value}
@@ -202,6 +208,7 @@ function Option({ value, whose, title, picture, children }: { value: Side; whose
         picture ? "flex-col justify-between" : "items-start"
       )}
     >
+      {color && <span className="flex h-5 items-center"><Swatch color={color} /></span>}
       {picture ? <img src={picture} alt="" className="max-h-28 w-full rounded-md object-contain" /> : <span className="min-w-0 flex-1 wrap-anywhere">{children}</span>}
       <span className={cn("flex h-5 shrink-0 items-center gap-1 text-xs text-muted-foreground", picture ? "w-full justify-between" : "max-w-32")}>
         <span className="truncate">{whose}</span>

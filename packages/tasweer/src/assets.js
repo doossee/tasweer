@@ -16,7 +16,7 @@ export const KEPT = /^[0-9a-f]{40}\.(png|jpg|gif|webp|avif|svg)$/
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml' }
 export const typeOf = (file) => TYPES[path.extname(file).slice(1).toLowerCase()]
 
-const digest = (bytes) => createHash('sha1').update(bytes).digest('hex')
+export const digest = (bytes) => createHash('sha1').update(bytes).digest('hex')
 /** Whether these are the bytes of a kept picture. */
 export const isSame = (bytes, kept) => digest(bytes) === kept.slice(0, 40)
 
@@ -95,14 +95,19 @@ export class Assets {
       if (!bytes) throw new EditError(`Браузеры не показывают картинки ${alien}. Сохраните её как JPEG или PNG.`)
     }
     if (!kind) throw new EditError('На сайт можно поставить картинку PNG, JPEG, WebP, AVIF, GIF или SVG.')
-    const kept = `${digest(bytes)}.${kind}`
+    return { kept: this.put(bytes, kind), bytes: bytes.length }
+  }
+
+  /** Lays bytes down as they are. Returns the name they are kept under. */
+  put(bytes, kind) {
+    const kept = `${digest(bytes)}.${kind.toLowerCase().replace('jpeg', 'jpg')}`
     if (!this.has(kept)) {
       fs.mkdirSync(this.dir, { recursive: true })
       // The folder ignores itself, so nothing of it ends up in the developer's commits.
       fs.writeFileSync(path.join(this.dir, '../.gitignore'), '*\n')
       fs.writeFileSync(this.file(kept), bytes)
     }
-    return { kept, bytes: bytes.length }
+    return kept
   }
 
   /** Removes the pictures that no edits need any more. */

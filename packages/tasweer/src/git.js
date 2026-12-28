@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { outline } from './outline.js'
-import { fileKey, settle } from './settle.js'
+import { fileKey, keyIn, settle } from './settle.js'
 
 /** Written by tools and not by people. The next install makes it right. */
 const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
@@ -109,8 +109,8 @@ export function git(root) {
       const side = pick(key) ?? null
       return { content: side === 'mine' ? mine : theirs, disputes: [{ key, kind: 'file', side, ...(by && { by }), base: null, mine: null, theirs: null, file, texts: { base: null, mine: null, theirs: null }, bytes: { mine, theirs } }] }
     }
-    const { text, disputes } = settle(file, texts, pick)
-    return { content: Buffer.from(await shape(file, texts.theirs, text)), disputes: disputes.map((d) => ({ ...d, file, texts })) }
+    const { text, disputes } = settle(file, texts, (key) => pick(keyIn(file, key)))
+    return { content: Buffer.from(await shape(file, texts.theirs, text)), disputes: disputes.map((d) => ({ ...d, key: keyIn(file, d.key), file, texts })) }
   }
   /** Commits of the person's own and new ones as one tree. Files that git cannot join by itself come in all their versions. */
   const joinCommits = async (tip) => {
@@ -188,6 +188,8 @@ export function git(root) {
     },
     /** A file of the project as it is in a commit, by its path from the project. */
     at: async (commit, file) => readAt(commit, `${await call(['rev-parse', '--show-prefix'])}${file}`),
+    /** The same for a picture. */
+    bytes: async (commit, file) => bytesAt(commit, `${await call(['rev-parse', '--show-prefix'])}${file}`),
     /**
      * Whether something sent is in another commit already: as it is, or put together with the changes
      * of others into a new one.

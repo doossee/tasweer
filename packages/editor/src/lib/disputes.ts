@@ -1,7 +1,7 @@
 // What two sides have made of one thing, in the words of a person who looks at the site and not at its code.
 import type { Choice, Dispute, Model, Side } from "@/lib/api"
-import { propName, valueName } from "@/lib/names"
-import { classLabel, describeChange, propertyLabel } from "@/lib/properties"
+import { colorWords, propName, valueName } from "@/lib/names"
+import { classLabel, colorOf, describeChange, propertyLabel } from "@/lib/properties"
 import { blockOf, quote, TAGS } from "@/lib/words"
 
 type One = "base" | "mine" | "theirs"
@@ -16,6 +16,23 @@ const nameIn = ({ tag, text }: { tag: string; text: string }) => tagName(tag) + 
 const setIn = ({ changes }: Dispute, side: One) => Object.entries(changes![side]).filter(([, value]) => value)
 const propertiesOf = (d: Dispute) => [...new Set((["base", "mine", "theirs"] as const).flatMap((side) => setIn(d, side).map(([key]) => key)))]
 
+/** A name that a style sheet gives to a value: `--primary: #123;`. */
+const tokenIn = (d: Dispute, side: One) => (d.kind === "lines" && d[side]?.code?.match(/^--([\w-]+):\s*([^;]+);?$/)) || null
+const tokenOf = (d: Dispute) => {
+  const [mine, theirs] = [tokenIn(d, "mine"), tokenIn(d, "theirs")]
+  return mine && mine[1] === theirs?.[1] ? mine[1].replace(/^color-/, "") : null
+}
+
+/** The colour that a version is about: one of the site by its name, or the value itself. */
+export function colorIn(d: Dispute, side: One): { name?: string; value?: string } | null {
+  if (d.kind === "class") {
+    const [set, ...rest] = setIn(d, side)
+    const name = set && !rest.length && colorOf(...(set as [string, string]))
+    return name ? { name } : null
+  }
+  return tokenOf(d) ? { value: tokenIn(d, side)?.[2] } : null
+}
+
 /** One version in words. Nothing when only its code can tell. */
 export function saidIn(model: Model, d: Dispute, side: One): string | null {
   if (d.kind === "class") {
@@ -23,6 +40,7 @@ export function saidIn(model: Model, d: Dispute, side: One): string | null {
     if (!set.length) return side === "base" || !setIn(d, "base").length ? "Не задано" : "Убрано"
     return propertiesOf(d).length === 1 ? upper(classLabel(...set[0], model.theme)) : set.map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
   }
+  if (tokenOf(d)) return tokenIn(d, side)?.[2] ?? "Не задано"
   const version = d[side]
   if (!version) return d.kind === "text" ? "Без текста" : "Не задано"
   const { said, blocks } = version
@@ -31,6 +49,9 @@ export function saidIn(model: Model, d: Dispute, side: One): string | null {
   if (typeof said === "boolean") return said ? "Да" : "Нет"
   return said === undefined ? null : d.kind === "value" && !d.phrase ? valueName(said) : String(said)
 }
+
+/** `to` leads somewhere only when it is an address: hours are open to something too. */
+const isWay = (d: Dispute) => [d.mine, d.theirs].some((version) => /^([/#.?]|\w+:)/.test(String(version?.said ?? "")) && !/^\d+:/.test(String(version?.said)))
 
 /** What the choice is about. `mark` is the language of words. */
 export function titleOf(model: Model, d: Dispute): { text: string; mark?: string } {
@@ -43,6 +64,7 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
     case "file":
       return { text: `${d.picture ? "Картинка" : "Файл"} ${fileOf(d)}` }
     case "lines":
+      if (tokenOf(d)) return { text: `${/^(#|(rgb|hsl|hwb|lab|lch|oklab|oklch|color)a?\()/.test(saidIn(model, d, "mine")!) ? `Цвет ${quote(colorWords(tokenOf(d)!))}` : quote(tokenOf(d)!)} на всём сайте` }
       return { text: d.line ? `${fileOf(d)}, строка ${d.line}` : fileOf(d) }
     case "added":
       return { text: "Новое в одном месте" }
@@ -61,7 +83,7 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
       return { text: of(rest.length ? "Вид" : propertyLabel(first, model.theme)) }
     }
     case "value":
-      return { text: name ? of(propName(name)) : code }
+      return { text: name ? of(name === "to" && !isWay(d) ? "Значение" : propName(name)) : code }
     case "code":
       return { text: id ? of("Код") : code }
   }
@@ -83,6 +105,7 @@ export function storyOf(choice: Choice, d: Dispute): string | null {
   const at = there(choice, d)
   if (d.kind === "added") return `Здесь новое и у вас, и ${at}.`
   if (!d.by) return null
+  if (d.picture) return d.by === "mine" ? `Вы убрали эту картинку, а ${at} она изменилась.` : `Вы меняли эту картинку, а ${at} её уже нет.`
   const what = d.kind === "file" ? "этот файл" : (d.base ?? d.mine ?? d.theirs)?.blocks ? "этот блок" : null
   if (d.by === "mine") return what ? `Вы убрали ${what}, а ${at} он изменился.` : `Вы это убрали, а ${at} оно изменилось.`
   return what ? `Вы меняли ${what}, а ${at} его уже нет.` : `Вы это меняли, а ${at} этого уже нет.`

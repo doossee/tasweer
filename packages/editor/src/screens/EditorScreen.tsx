@@ -1171,6 +1171,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             // One that has just been chosen gets to the page a little later.
             onBlock={(id, here) => void (!here ? actions.show(id) : (isHere(id) || id.includes(":+trial:")) && reveal(id))}
             isHere={isHere}
+            resolveColor={actions.resolveColor}
             onDrop={(uid, changes) => send("unstage", { uid, changes })}
             onClear={() => send("clear")}
             onApply={() => tryApply()}

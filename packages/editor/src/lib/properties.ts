@@ -1,5 +1,5 @@
 import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceBetween, AlignLeft, AlignRight, AlignStartHorizontal, ArrowDown, ArrowRight, BetweenHorizontalStart, Columns3, FoldHorizontal, MoveHorizontal, SquareDashed, SquareRoundCorner, StretchHorizontal, UnfoldHorizontal, UnfoldVertical, type LucideIcon } from "lucide-react"
-import { changeClasses, propertyOf, splitClass, tokens } from "tasweer/classes"
+import { changeClasses, colorName, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, Theme } from "@/lib/api"
 import { colorWords } from "@/lib/names"
@@ -267,6 +267,8 @@ export function classLabel(key: string, value: string | null, theme: Theme) {
   const def = PROPERTIES[property]
   return !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? colorWords(util.replace(/^[a-z]+-/, "")).toLowerCase() : def ? stepBy(property, util, theme)!.name : value
 }
+/** The colour of the site that a class sets, by its name. */
+export const colorOf = (key: string, value: string) => (PROPERTIES[splitKey(key).property]?.color ? colorName(splitClass(value).util.replace(/^[a-z]+-/, "")) : null)
 /** An edit of classes in words: "Скругление: 12". */
 export const describeChange = (key: string, value: string | null, theme: Theme) => `${propertyLabel(key, theme)}: ${classLabel(key, value, theme)}`
 

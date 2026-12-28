@@ -555,6 +555,9 @@ export function settle(file, texts, pick = () => undefined) {
 /** A file about which only one thing can be said: which of the versions stays. */
 export const fileKey = (file, by, content) => createHash('sha1').update(`${file}|${by}|`).update(content).digest('base64url').slice(0, 12)
 
+/** The same change in two files is two questions. */
+export const keyIn = (file, key) => createHash('sha1').update(`${file}|${key}`).digest('base64url').slice(0, 12)
+
 /** Styles, notes and whatever else is not read as code: line by line. */
 function settleLines({ base, mine, theirs }, pick) {
   const disputes = []

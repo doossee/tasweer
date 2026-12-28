@@ -28,6 +28,8 @@ type Props = {
   /** The same for a block by itself. With `here` only when it is on the page that is open. */
   onBlock(id: string, here?: boolean): void
   isHere(id: string): boolean
+  /** A colour of the site by its name. */
+  resolveColor(name: string): string
   /** Takes edits back, or only a part of one. */
   onDrop(uid: string | string[], changes?: Changes): void
   onClear(): void
@@ -88,17 +90,17 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
           </div>
         ))}
         <div className="flex items-center gap-1">
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{[about, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")}</p>
+          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{[edit.present ? "Уже в коде" : edit.waits && "Ждёт решения", about, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")}</p>
           {drop("Убрать правку", <Trash2 />, edits.map((e) => e.uid))}
         </div>
-        {edit.present ? <PanelNote>Уже есть в коде</PanelNote> : edit.waits ? <PanelNote>Ждёт вашего решения</PanelNote> : edit.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
+        {edit.stale && !edit.present && !edit.waits && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
       </div>
     </div>
   )
 }
 
 /** All that differs from the files on disk: the edits, the code they make, and the ways to keep it. */
-export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
+export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resolveColor, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
   const session = model.sessions.find((s) => s.id === model.session)
   const { delivery } = model
   /** While the edits are checked one may look at the list again. */
@@ -120,7 +122,7 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, onDro
     if (next && !next.choice) say("Выбирать не из чего: этих мест в коде больше нет. Такие правки можно только убрать", true)
   }
 
-  if (model.choice) return <ChoicePanel key={model.choice.about} model={model} choice={model.choice} page={page} isHere={isHere} onShow={onBlock} send={send} say={say} />
+  if (model.choice) return <ChoicePanel key={model.choice.about} model={model} choice={model.choice} page={page} isHere={isHere} onShow={onBlock} resolveColor={resolveColor} send={send} say={say} />
   if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} say={say} onBack={() => setAside(delivery.key)} onFix={onFix} />
   const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
   if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>

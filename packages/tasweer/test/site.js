@@ -93,3 +93,34 @@ import('node:fs').then(async ({ default: fs }) => {
     },
   }
 }
+
+/** Somebody else who works on the same project, and sends what they do straight to its branch. */
+export function colleague(site, name = 'Мария Петрова') {
+  const root = temp('colleague')
+  execFileSync('git', ['clone', '-q', site.git('remote', 'get-url', 'origin'), root])
+  const env = { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: 'maria@localhost' }
+  const git = (...args) => execFileSync('git', args, { cwd: root, env, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  return {
+    root, git,
+    /** `changes` are new contents of files, null for one that goes, or pairs of old and new pieces of the code. */
+    push(changes, message = 'feat: other words') {
+      for (const [file, body] of Object.entries(changes)) {
+        const at = path.join(root, file)
+        if (body === null) fs.rmSync(at)
+        else if (typeof body === 'string' || Buffer.isBuffer(body)) {
+          fs.mkdirSync(path.dirname(at), { recursive: true })
+          fs.writeFileSync(at, body)
+        } else {
+          const text = body.reduce((all, [from, to]) => {
+            if (!all.includes(from)) throw new Error(`В ${file} нет «${from}»`)
+            return all.replace(from, to)
+          }, fs.readFileSync(at, 'utf8'))
+          fs.writeFileSync(at, text)
+        }
+      }
+      git('add', '-A')
+      git('commit', '-qm', message)
+      git('push', '-q')
+    },
+  }
+}

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Assets, isSame } from './assets.js'
+import { Assets, digest, isSame } from './assets.js'
 import { carry } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { readCss, tailwindColors } from './styles.js'
@@ -20,7 +20,7 @@ import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
-import { fileKey, settle } from './settle.js'
+import { fileKey, keyIn, settle } from './settle.js'
 import { isPicture } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
@@ -84,6 +84,23 @@ const whole = (edits, refused) => {
   const pairs = new Set([...refused].map((e) => e.pair).filter((pair) => pair && !pair.includes('/')))
   return edits.filter((e) => !pairs.has(e.pair))
 }
+/** Pictures are there for the code that shows them, and go when it does. One that takes the place of another stays also without it, and is told of on its own then. */
+const tidied = (edits) => {
+  const pairs = new Set(edits.filter((e) => e.type !== 'asset').map((e) => e.pair))
+  const told = new Set()
+  return edits.flatMap((e) => {
+    if (e.type !== 'asset' || pairs.has(e.pair)) return e
+    if (!e.over || told.has(e.file)) return []
+    told.add(e.file)
+    const { quiet, ...one } = e
+    return quiet ? { ...one, picture: { file: e.file } } : e
+  })
+}
+/** Questions about a file, by names that no other file has for its own. */
+const askIn = (name, pick, run) => {
+  const done = run((key) => pick(keyIn(name, key)))
+  return { ...done, disputes: done.disputes.map((d) => ({ ...d, key: keyIn(name, d.key) })) }
+}
 /** What the person has chosen and no edit of theirs reaches. */
 const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: patchOf(file, rest.from, rest.to) }] : [])
 
@@ -145,10 +162,26 @@ export class Project {
     return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel), 'utf8') : ''
   }
 
-  /** A file as it is, letter for letter. For a picture of the drafts the one that is going to be there. */
+  /** A file on the disk as it is, letter for letter. Null when there is none. */
+  raw(rel) {
+    return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel)) : null
+  }
+
+  /** The same with the drafts: a picture of theirs is the one that is going to be there. */
   bytes(rel) {
     const drafted = this.asset(rel)
-    return drafted ? this.assets.read(drafted.kept) : fs.readFileSync(path.join(this.root, rel))
+    return drafted && !this.isTaken(rel, drafted) ? this.assets.read(drafted.kept) : this.raw(rel)
+  }
+
+  /** The picture that the page has under this name. */
+  shownBytes(rel) {
+    return this.trial.get(rel)?.bytes ?? this.bytes(rel)
+  }
+
+  /** Whether somebody else has put another picture under the name of this one. The person may have said that theirs takes its place: `over` is what they have seen there. */
+  isTaken(rel, { kept, over }) {
+    const there = this.raw(rel)
+    return there !== null && !isSame(there, kept) && digest(there) !== over
   }
 
   read(rel) {
@@ -250,6 +283,12 @@ export class Project {
     const unseen = []
     for (const [file, { from, to }] of versions) {
       if (from === to) continue
+      if (isPicture(file)) {
+        // A picture is one thing: it is the chosen one, or nothing that can be shown.
+        if (!to) unseen.push(file)
+        else if (!this.bytes(file)?.equals(to)) trial.set(file, { bytes: to, sum: digest(to) })
+        continue
+      }
       const mod = this.isModule(file) && this.exists(file) ? this.readOrNull(file) : null
       const page = mod ? output(mod, this.live(mod)) : this.isModule(file) ? null : this.text(file)
       const text = [page, from, to].includes(null) ? null : settle(file, { base: from, mine: page, theirs: to }, () => 'theirs').text
@@ -258,7 +297,7 @@ export class Project {
       else trial.set(file, mod ? { patch: patchOf(file, unmarked(this.live(mod).code), text) } : { text })
     }
     this.trial = trial
-    const look = (all, file) => JSON.stringify(all.get(file))
+    const look = (all, file) => JSON.stringify([all.get(file)].map((one) => one?.sum ?? one))
     return { files: [...new Set([...before.keys(), ...trial.keys()])].filter((file) => look(before, file) !== look(trial, file)), unseen }
   }
 
@@ -289,9 +328,8 @@ export class Project {
       for (const file of new Set(this.edits.map((e) => e.file))) {
         const edits = this.edits.filter((e) => e.file === file && !halves.has(e))
         const picture = this.asset(file)
-        // Somebody else has put another picture under this name.
         if (picture) {
-          if (this.exists(file) && !isSame(fs.readFileSync(path.join(this.root, file)), picture.kept)) for (const e of edits) stale.add(e)
+          if (this.isTaken(file, picture)) for (const e of edits) stale.add(e)
           continue
         }
         const mod = this.isModule(file) && mods.get(file)
@@ -306,6 +344,8 @@ export class Project {
 
   /** Edits of a file that the person can decide about: the code has something else in their places by now. */
   waitingIn(file) {
+    const picture = this.asset(file)
+    if (picture) return { mod: null, waiting: this.isTaken(file, picture) ? this.edits.filter((e) => e.file === file) : [] }
     const isThere = this.exists(file)
     const mod = isThere && this.isModule(file) ? this.readOrNull(file) : null
     const isKnown = this.isModule(file) && (!isThere || mod)
@@ -465,10 +505,10 @@ export class Project {
 
   /**
    * What becomes of the edits when files get other contents, null for one that goes away. Nothing changes yet.
-   * @param {Map<string, string | null>} files
+   * @param {Map<string, string | Buffer | null>} files pictures as they are, and the others as texts
    * @param {{ pick(key: string): string | undefined, isBack?(edit: object): boolean, nameOf?(file: string): string }} how what the person has said about a dispute,
    *   which edits come with the new contents and will be dropped, and what the file is called in the repository
-   * @returns {{ disputes: object[], edits: object[], sources: Record<string, string>, texts: Map<string, string | null>, refused: Set<object> }}
+   * @returns {{ disputes: object[], edits: object[], sources: Record<string, string>, texts: Map<string, string | Buffer | null>, refused: Set<object> }}
    *   `texts` are the files with the edits, and `refused` the edits that the person has let go
    */
   forecast(files, { pick, isBack = () => false, nameOf = (file) => file }) {
@@ -479,12 +519,13 @@ export class Project {
     let { edits } = this
     for (const [file, after] of files) {
       const isModule = this.isModule(file)
+      const isAsset = edits.some((e) => e.type === 'asset' && e.file === file)
       const before = this.exists(file) ? this.disk(file) : null
       const mod = isModule && before !== null ? this.readOrNull(file) : null
       const all = edits.filter((e) => e.file === file && (!isModule || (mod ? e.rev === mod.rev : e.created)))
       const [own, under] = [all.filter((e) => !isBack(e)), all.filter(isBack)]
       if (!own.length || after === before) continue
-      const done = this.taken(file, { own, under, before, after }, pick, nameOf(file))
+      const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : this.taken(file, { own, under, before, after }, pick, nameOf(file))
       disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
       texts.set(file, done.text)
       for (const e of done.refused) refused.add(e)
@@ -493,7 +534,7 @@ export class Project {
       // What the code has already is not an edit any more.
       edits = [...instead(edits, new Map([...done.next].map(([e, to]) => [e, done.moot.has(e) ? null : to]))), ...jointOf(file, rev, done)]
     }
-    return { disputes, edits: whole(edits, refused), sources, texts, refused }
+    return { disputes, edits: tidied(whole(edits, refused)), sources, texts, refused }
   }
 
   /**
@@ -511,7 +552,7 @@ export class Project {
         const own = waiting.filter((e) => e.rev === rev)
         const [{ created }] = own
         const onto = mod ? next.editsFor(mod) : []
-        const done = mod && !created ? next.carried(mod, rev, pick) : this.taken(file, { own, under: [], before: created ? null : next.sources[rev], after: mod?.code ?? null }, pick, nameOf(file))
+        const done = this.asset(file) ? this.hung(own, this.raw(file), pick, nameOf(file)) : mod && !created ? askIn(nameOf(file), pick, (ask) => next.carried(mod, rev, ask)) : this.taken(file, { own, under: [], before: created ? null : next.sources[rev], after: mod?.code ?? null }, pick, nameOf(file))
         disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
         texts.set(file, done.text)
         for (const e of done.refused) refused.add(e)
@@ -522,6 +563,24 @@ export class Project {
       }
     }
     return { disputes, edits: whole(next.edits, refused), sources: next.sources, texts, refused }
+  }
+
+  /** The same for a picture that somebody else has brought another one for. */
+  hung(own, there, pick, name) {
+    const [{ kept }] = own
+    const mine = this.assets.has(kept) ? this.assets.read(kept) : null
+    const texts = { base: null, mine: null, theirs: null }
+    const nothing = { next: new Map(), moot: new Set(), refused: new Set(), disputes: [], texts }
+    if (there === null || isSame(there, kept)) return { ...nothing, text: mine }
+    const key = fileKey(name, undefined, there)
+    const side = pick(key) ?? null
+    return {
+      ...nothing,
+      next: new Map(side ? own.map((e) => [e, side === 'mine' ? { ...e, over: digest(there) } : null]) : []),
+      refused: new Set(side === 'theirs' ? own : []),
+      disputes: [{ key, kind: 'file', side, base: null, mine: null, theirs: null, bytes: { mine, theirs: there } }],
+      text: side === 'mine' ? mine : there,
+    }
   }
 
   /** The same for one file. */
@@ -540,7 +599,7 @@ export class Project {
       if (side === 'mine') next.set(first, { type: 'patch', uid: first.uid, file, rev: isModule ? hash(after ?? '') : '', name: first.name ?? '', ...(after === null && { created: true }), patch: patchOf(file, after ?? '', texts.mine), like: first.like ?? first })
       return { ...nothing, next, refused: new Set(side === 'theirs' ? own : []), text: side === 'mine' ? texts.mine : after, disputes: [{ key, kind: 'file', side, ...(after === null && { by: 'theirs' }), base: null, mine: null, theirs: null }] }
     }
-    return carry(own, { file, before, after, under }, { isModule, rev: isModule ? hash(after) : '', parse: (code) => parseModule(file, code), pick })
+    return askIn(name, pick, (ask) => carry(own, { file, before, after, under }, { isModule, rev: isModule ? hash(after) : '', parse: (code) => parseModule(file, code), pick: ask }))
   }
 
   /** What becomes of the edits that stand on an older version of a file. Those that the new code disputes wait there. */
@@ -782,8 +841,7 @@ export class Project {
 
   /** Pictures that no edit needs any more go. */
   tidy() {
-    const pairs = new Set(this.edits.filter((e) => e.type !== 'asset').map((e) => e.pair))
-    this.edits = this.edits.filter((e) => e.type !== 'asset' || pairs.has(e.pair))
+    this.edits = tidied(this.edits)
   }
 
   /** Whether another picture can take the place of one on the page, and where the code names it. */
@@ -1445,7 +1503,7 @@ export class Project {
     const step = this[from].at(-1)
     if (!step) return { drafts: [], files: [] }
     /** Of a picture the history knows only where it is kept. */
-    const isNow = (file, was) => (was?.kept ? this.exists(file) && isSame(fs.readFileSync(path.join(this.root, file)), was.kept) : (this.exists(file) ? this.disk(file) : null) === was)
+    const isNow = (file, was) => (was?.kept ? this.exists(file) && isSame(this.raw(file), was.kept) : (this.exists(file) ? this.disk(file) : null) === was)
     for (const [file, { before, after }] of Object.entries(step.files ?? {})) {
       if (!isNow(file, back ? after : before)) {
         throw new EditError('После «Применить» этот код изменили ещё раз, поэтому вернуть его нельзя.')
@@ -1561,8 +1619,9 @@ export class Project {
       if (!edits.length) continue
       const picture = this.asset(file)
       if (picture) {
+        const before = this.raw(file)
         // The block that showed it may have been removed since then.
-        if (!this.exists(file) && this.isNamed(file)) out.push({ file, before: null, after: this.assets.read(picture.kept), kept: picture.kept })
+        if (before ? !isSame(before, picture.kept) : this.isNamed(file)) out.push({ file, before, after: this.assets.read(picture.kept), kept: picture.kept })
         continue
       }
       const before = this.exists(file) ? this.disk(file) : null
@@ -1605,7 +1664,9 @@ export class Project {
     const written = await this.output()
     if (!written.length) return []
     this.putAll(written)
-    this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after, kept }) => [file, { before, after: kept ? { kept } : after }])) })
+    /** A picture that has given way to another one has to be kept too, or it could not come back. */
+    const was = (file, before) => (Buffer.isBuffer(before) ? { kept: this.assets.put(before, path.extname(file).slice(1)) } : before)
+    this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after, kept }) => [file, { before: was(file, before), after: kept ? { kept } : after }])) })
     this.edits = this.edits.filter((e) => stale.has(e))
     return written.map((o) => o.file)
   }

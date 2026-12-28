@@ -122,7 +122,7 @@ export class Delivery {
    *   checks?: (string | object)[],
    *   off: string[],
    *   requests: string[],
-   *   files: { file: string, mine: string | Buffer, base: string | null, head: string | null, disk?: string | Buffer | null, mixed?: boolean }[],
+   *   files: { file: string, mine: string | Buffer, base: string | Buffer | null, head: string | Buffer | null, disk?: string | Buffer | null, mixed?: boolean }[],
    *   waiting?: string[],
    *   typed?: { branch?: string, title?: string, body?: string },
    *   changed(): void,
@@ -349,7 +349,7 @@ export class Delivery {
     for (const { file, ...texts } of files) {
       const full = path.join(this.dir, this.prefix, file)
       if (Buffer.isBuffer(texts.mine)) {
-        await this.layPicture(file, full, texts.mine, open)
+        await this.layPicture(file, full, texts, open)
         continue
       }
       const now = readText(full)
@@ -368,12 +368,12 @@ export class Delivery {
     if (this.clash.length) throw new Error('В этих файлах вы и коллеги изменили одно и то же. Обновите ветку: по дороге можно будет выбрать, что оставить.')
   }
 
-  /** A picture goes as it is: there is nothing in it to put together. One that came from here before may be another by now. */
-  async layPicture(file, full, bytes, open) {
-    if (open) this.wanted.push({ file, content: bytes })
-    if (!fs.existsSync(full)) return put(full, bytes)
-    if (fs.readFileSync(full).equals(bytes)) return
-    if (open && (await this.isAsSent(open, file, full))) put(full, bytes)
+  /** A picture goes as it is: there is nothing in it to put together. It takes the place of the one that the person has seen, or of the one that came from here before. */
+  async layPicture(file, full, { mine, head }, open) {
+    if (open) this.wanted.push({ file, content: mine })
+    const now = fs.existsSync(full) ? fs.readFileSync(full) : null
+    if (now?.equals(mine)) return
+    if (now ? head?.equals(now) || (open && (await this.isAsSent(open, file, full))) : !head) put(full, mine)
     else this.clash.push(file)
   }
 
@@ -411,8 +411,9 @@ export class Delivery {
       if (await repo.holds('HEAD', open, [this.prefix + file])) continue
       const full = path.join(this.dir, this.prefix, file)
       if (isPicture(file)) {
-        // Only a new one could have been sent.
-        if (fs.existsSync(full) && !(await repo.ref(`${base}:${this.prefix}${file}`)) && (await this.isAsSent(open, file, full))) fs.rmSync(full)
+        if (!fs.existsSync(full) || !(await this.isAsSent(open, file, full))) continue
+        const was = await repo.bytes(base, file)
+        was ? put(full, was) : fs.rmSync(full)
         continue
       }
       const [was, then, now] = [await repo.at(base, file), await repo.at(commit, file), readText(full)]
