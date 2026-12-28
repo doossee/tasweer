@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
-import { isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Look } from "@/lib/preview"
@@ -33,6 +33,8 @@ export type Actions = {
   preview(look: Look | null): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
+  /** Opens the chat about what is selected, with these words to go on from. */
+  ask(text: string): void
 }
 
 function SourceLink({ file, line, children = "Открыть код" }: { file: string; line: number; children?: ReactNode }) {
@@ -54,6 +56,18 @@ function InspectorHeader({ title, kind, file, line }: { title: string; kind?: "c
       </div>
       <SourceLink file={file} line={line} />
     </PanelSection>
+  )
+}
+
+/** What cannot be done by hand is said right away, together with who can do it. */
+function FixedLook({ why, ask, actions }: { why: string; ask: string; actions: Actions }) {
+  return (
+    <>
+      <PanelNote>{why}</PanelNote>
+      <Button variant="secondary" onClick={() => actions.ask(ask)}>
+        Поручить Claude
+      </Button>
+    </>
   )
 }
 
@@ -131,6 +145,7 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
   const slot = slotOf(model, el)
   const style = useStyle(dom, model)
+  const fixed = instance && fixedLook(model, instance)
 
   return (
     <>
@@ -180,11 +195,17 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
             </Field>
           ))}
           <PropFields el={el} props={settings} onChange={setProp} />
-          <Button variant="component" onClick={() => actions.open(instance.key, look)}>
-            <Component />
-            Открыть компонент
-          </Button>
-          <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+          {fixed ? (
+            <FixedLook {...fixed} actions={actions} />
+          ) : (
+            <>
+              <Button variant="component" onClick={() => actions.open(instance.key, look)}>
+                <Component />
+                Открыть компонент
+              </Button>
+              <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+            </>
+          )}
         </PanelSection>
       )}
 
@@ -267,15 +288,22 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   const files = new Set(usages.map((u) => u.file)).size
   const using = (group: string, value: string) => usages.filter((u) => (u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
+  const fixed = fixedLook(model, component)
   const fields = (slot: Slot) => (
     <ClassFields key={slot.target} slot={slot} theme={model.theme} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
   )
   return (
     <>
       <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
-      <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-        <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
-      </PanelSection>
+      {fixed ? (
+        <PanelSection>
+          <FixedLook {...fixed} actions={actions} />
+        </PanelSection>
+      ) : (
+        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
+          <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
+        </PanelSection>
+      )}
       {Object.entries(cva?.groups ?? {}).map(([group, values]) => {
         const value = values[look[group]] ? look[group] : cva!.defaults[group]
         const slot = values[value]
@@ -291,9 +319,9 @@ export function ComponentInspector({ model, component, look, actions }: { model:
           )
         )
       })}
-      {cva?.typed && (
+      {cva?.typed && !fixed && (
         <PanelSection>
-          <PanelNote>Вид вариантов задан темой библиотеки, а не классами в этом файле. Здесь его можно только посмотреть.</PanelNote>
+          <PanelNote>Чем варианты отличаются, задано в коде. Здесь меняется то, что у них общее.</PanelNote>
         </PanelSection>
       )}
       {base && (

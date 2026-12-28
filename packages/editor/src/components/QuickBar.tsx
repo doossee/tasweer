@@ -12,7 +12,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
-import { quickOf } from "@/lib/kinds"
+import { fixedLook, quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import { acting, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
@@ -183,7 +183,7 @@ export function QuickBar({ model, id, dom, width, match, full, actions, onFull, 
           )
         })}
       {instance && (
-        <Tooltip label="Цвет, скругление и форма меняются в компоненте, сразу у всех копий">
+        <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
           <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
             <Component />
             Вид

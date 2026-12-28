@@ -31,12 +31,13 @@ import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, SITE, STAGE, type CommitTarget, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
+import { addressOf, SITE, STAGE, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { commandOf, COMMANDS, isTyping, nameKeys, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
+import { fixedLook, rootOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
@@ -385,6 +386,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const props = Object.fromEntries(Object.entries(match?.props ?? {}).map(([k, v]) => [k, v === target.cva?.defaults[k] && !target.cva?.required?.includes(k) ? null : v]))
       actions.stage({ type: "replace", id, componentKey: target.key, props })
     },
+    ask: (text) => askClaude(text),
     resolveColor(token) {
       const doc = Object.values(frames)[0]?.doc
       const style = doc?.defaultView?.getComputedStyle(doc.documentElement)
@@ -932,7 +934,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     ...(current && copies.length > 1 && !more.length && { nth: [copies.indexOf(chosen) + 1, copies.length] as [number, number] }),
     ...(picks.length > 1 && { also: picks.slice(1).map((id) => ({ id, label: labelOf(model, id) })) }),
   })
-  const subject = current ? { id: current, name: labelAll(model, picks), usages: picks.length > 1 ? 0 : usagesOf(model, current), where: where() } : page ? { id: page, name: "Вся страница", usages: 0, where: where() } : null
+  const core = staged && rootOf(model, staged)
+  const subject = staged && core ? { id: core.id, name: staged.name, usages: staged.usages.length, where: where() } : current ? { id: current, name: labelAll(model, picks), usages: picks.length > 1 ? 0 : usagesOf(model, current), where: where() } : page ? { id: page, name: "Вся страница", usages: 0, where: where() } : null
+  const reachOf = (c: ComponentInfo) => (c.usages.length ? `${fixedLook(model, c) ? "стоит" : "правки изменят его"} в ${places(c.usages.length)}` : "пока нигде не стоит")
   const askClaude = (text?: string) => {
     enter("chat")
     setPanels(true)
@@ -1164,9 +1168,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     <ArrowLeft />
                     На сайт
                   </Button>
-                  <span className="min-w-0 truncate" title={`Правки изменят ${component.name} в ${places(component.usages.length)}`}>
+                  <span className="min-w-0 truncate" title={`${component.name} · ${reachOf(component)}`}>
                     {component.name}
-                    <span className="text-muted-foreground"> · правки изменят его в {places(component.usages.length)}</span>
+                    <span className="text-muted-foreground"> · {reachOf(component)}</span>
                   </span>
                 </div>
               ) : (

@@ -76,9 +76,13 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
   const nameOf = useKeyName()
   const [claude, setClaude] = useModel()
   const [text, setText] = useState("")
+  const begun = useRef("")
   useEffect(() => {
     if (!asked) return
-    setText(asked)
+    const last = begun.current
+    // What the person has typed here already stays.
+    setText((t) => (t.trim() && t !== last ? `${t.trimEnd()}\n${asked}` : asked))
+    begun.current = asked
     onAsked()
   }, [asked])
   const voice = model.speech && { speech: model.speech, words: [...new Set(model.insertable.map((c) => c.name))], call: talking, say }
