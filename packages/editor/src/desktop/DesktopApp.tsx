@@ -122,7 +122,9 @@ export function DesktopApp() {
                 active={state.active}
                 lights={state.lights}
                 onOpen={(root, target) => desktop.call("open", { root, ...target })}
-                onMenu={(root) => desktop.call("menu", { root })}
+                onRename={(root, id, name) => desktop.call("renameSet", { root, id, name })}
+                onRemove={(root, id) => desktop.call("removeSet", { root, id })}
+                onMenu={(root, id) => desktop.call("menu", { root, id })}
                 on={state.list && Boolean(state.active)}
                 onHide={() => desktop.call("sidebar")}
                 add={

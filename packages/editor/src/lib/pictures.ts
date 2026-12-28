@@ -34,7 +34,6 @@ export type Pictures = {
   dragged: boolean
   add(files: Iterable<File>): void
   remove(id: number): void
-  clear(): void
   /** For a drop or a paste that nobody else has taken. */
   onEvent(e: Event): void
 }
@@ -87,7 +86,7 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
     for (const name of names) window.addEventListener(name, listener)
     return () => names.forEach((name) => window.removeEventListener(name, listener))
   }, [])
-  return { list, dragged, add, remove: (id) => setList((l) => l.filter((p) => p.id !== id)), clear: () => setList([]), onEvent }
+  return { list, dragged, add, remove: (id) => setList((l) => l.filter((p) => p.id !== id)), onEvent }
 }
 
 /** What is sent: the bytes without the words before them. */

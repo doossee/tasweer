@@ -31,14 +31,20 @@ export function register(project) {
 
 export const known = () => read().filter((p) => fs.existsSync(p.root))
 
-/** The address where a project already runs, whoever started it. */
-export const isRunning = ({ root, url }) =>
-  fetch(new URL('__tasweer/ping', url), { signal: AbortSignal.timeout(400) }).then((r) => r.json()).then((r) => r.root === root, () => false)
+/** Whether another process has a project open at this address, whoever started it. A server that starts anew finds itself there. */
+export const isRunning = ({ root, url }, wait = 400) =>
+  fetch(new URL('__tasweer/ping', url), { signal: AbortSignal.timeout(wait) }).then((r) => r.json()).then((r) => r.root === root && r.pid !== process.pid, () => false)
+
+/** The address of the editor that has a project open. A second one would fight with it over the same drafts. */
+export async function editorOf(root) {
+  const project = known().find((p) => p.root === root)
+  return project && (await isRunning(project, 3000)) ? new URL('__tasweer/', project.url).href : null
+}
 
 /** Other projects, and whether their dev server answers right now. */
 export const others = (root) =>
   Promise.all(
-    read().filter((p) => p.root !== root).map(async (p) => {
+    known().filter((p) => p.root !== root).map(async (p) => {
       const running = await isRunning(p)
       return { ...p, running }
     })

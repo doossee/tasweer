@@ -33,7 +33,7 @@ export function rebase(edits, before, after) {
     // A patch finds its place by the code around it.
     if (edit.type === 'patch') return next
     if (edit.cva) return [...after.cvas.values()].some((c) => c.id === edit.cva) ? next : null
-    for (const key of ['id', 'target']) {
+    for (const key of ['id', 'last', 'target']) {
       if (edit[key] && !(key === 'target' && edit.target.includes('#'))) next[key] = move(edit[key])
       if (next[key] === null) return null
     }
@@ -41,8 +41,8 @@ export function rebase(edits, before, after) {
       next.place = Object.fromEntries(Object.entries(edit.place).map(([k, v]) => [k, typeof v === 'string' ? move(v) : v]))
       if (Object.values(next.place).includes(null)) return null
     }
-    // Text rewritten in the code meanwhile must not be overwritten silently.
-    if (edit.type === 'text' && textOf(before, edit) !== textOf(after, next)) return null
+    // Text rewritten in the code meanwhile must not be overwritten silently. One that stood elsewhere by the time of the edit is looked for by its words.
+    if (edit.type === 'text' && [undefined, textOf(before, edit)].includes(edit.was) && textOf(before, edit) !== textOf(after, next)) return null
     return next
   })
 }

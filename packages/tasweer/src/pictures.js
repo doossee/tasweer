@@ -47,7 +47,7 @@ export class Pictures {
   /** Removes the files that no task shows any more. */
   sweep(tasks) {
     if (!fs.existsSync(this.dir)) return
-    const used = new Set(tasks.flatMap((t) => (t.pictures ?? []).flat()))
+    const used = new Set(tasks.flatMap((t) => t.turns.flatMap((turn) => turn.pictures)))
     for (const name of fs.readdirSync(this.dir)) if (!used.has(name)) fs.rmSync(this.file(name), { force: true })
   }
 }

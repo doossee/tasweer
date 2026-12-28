@@ -76,7 +76,8 @@ export class Projects {
     const attempt = (project.attempt = Symbol())
     this.set(project, { status: 'starting', error: '', needs: null, log: '' })
     // Already started from a terminal: two servers would fight over the same drafts.
-    if (project.url && (await isRunning(project))) return this.set(project, { status: 'running' })
+    const url = known().find((p) => p.root === root)?.url
+    if (url && (await isRunning({ root, url }))) return this.set(project, { url, status: 'running' })
     const { execPath, env } = await nodeFor(await this.host.env, root)
     if (project.attempt !== attempt || project.status !== 'starting') return
     const { child, ready } = start(root, { execPath, env, onLog: (log) => (project.log = log) })
@@ -120,6 +121,19 @@ export class Projects {
     if (code !== 0) return this.set(project, { status: 'failed', needs: 'install', error: 'Зависимости не установились.' })
     project.status = 'stopped'
     return this.start(root)
+  }
+
+  /** Renames a set of edits or removes it. A server that works with the project keeps its sets in memory, so then it is asked to. */
+  async changeSet(root, act, { id, name }) {
+    const url = known().find((p) => p.root === root)?.url
+    if (url && (await isRunning({ root, url }))) {
+      const headers = { 'content-type': 'application/json', origin: new URL(url).origin }
+      await fetch(new URL(`__tasweer/session-${act}`, url), { method: 'POST', headers, body: JSON.stringify({ id, name }) })
+      return
+    }
+    const saved = new Sessions(root)
+    saved[act](id, name)
+    saved.save()
   }
 
   /** Resolves when the server is really gone. */

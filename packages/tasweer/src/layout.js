@@ -1,12 +1,15 @@
 // Takes blocks out of the markup and puts them elsewhere, leaving the file looking hand-written.
 import { children, isComment, parseSource, unitsOf } from './parse.js'
 
-const lineStart = (code, at) => code.lastIndexOf('\n', at - 1) + 1
+export const lineStart = (code, at) => code.lastIndexOf('\n', at - 1) + 1
 const lineEnd = (code, at) => {
   const end = code.indexOf('\n', at)
   return end < 0 ? code.length : end
 }
 export const indentAt = (code, at) => code.slice(lineStart(code, at)).match(/^[ \t]*/)[0]
+
+/** New lines end the way all lines of the file did. */
+export const sameEnds = (code, before) => (/\r\n/.test(before) && !/(^|[^\r])\n/.test(before) ? code.replace(/(^|[^\r])(?=\n)/g, '$1\r') : code)
 
 /** One level of indentation, as this file has it. */
 const step = (code) => (/^\t/m.test(code) ? '\t' : /^ {2}\S/m.test(code) ? '  ' : /^ {4}\S/m.test(code) ? '    ' : '  ')
@@ -39,7 +42,7 @@ export function indented(text, indent) {
   if (!text.includes('\n')) return text
   // The block is parsed on its own only to find template literals.
   const fixed = text.includes('`') ? fixedLines(parseSource(`(<>${text}</>)`).program) : new Set()
-  return text.split('\n').map((line, i) => (i && line && !fixed.has(i + 1) ? indent + line : line)).join('\n')
+  return text.split('\n').map((line, i) => (i && line.trim() && !fixed.has(i + 1) ? indent + line : line)).join('\n')
 }
 
 /** Where a block starts when the comment above it counts as part of it. */
@@ -64,7 +67,7 @@ export function remove(s, mod, list, node) {
   let from = lineStart(code, start)
   let to = Math.min(lineEnd(code, node.end) + 1, code.length)
   // Of two blank lines that would meet, one stays; none stays at the edge of the parent.
-  const blank = /^[ \t]*\n/
+  const blank = /^[ \t]*\r?\n/
   const last = !rest.some((c) => c.start > node.end)
   while (blank.test(code.slice(lineStart(code, from - 1), from)) && (last || blank.test(code.slice(to)))) from = lineStart(code, from - 1)
   if (!rest.some((c) => c.end < start)) while (blank.test(code.slice(to))) to += code.slice(to).match(blank)[0].length
@@ -88,11 +91,24 @@ export function beside(s, mod, list, node, side, text) {
   else s.appendRight(lineEnd(code, node.end), gap + block)
 }
 
+/** Put `text` next to all that an attribute shows: `actions={<Button />}`. The two need something to hold them together. */
+export function pair(s, mod, { whole, slot: { attr } }, side, text) {
+  const { code } = mod
+  const indent = indentAt(code, attr.start)
+  const inner = indent + step(code)
+  const block = inner + step(code)
+  const both = [cut(mod, whole), text]
+  if (side === 'before') both.reverse()
+  s.overwrite(attr.value.start, attr.value.end, `{\n${inner}<>\n${both.map((part) => `${block}${indented(part, block)}\n`).join('')}${inner}</>\n${indent}}`)
+}
+
 /** Put `text` inside an element, as its first or last block. */
 export function inside(s, mod, node, side, text) {
   const { code } = mod
   const units = node.closingElement ? unitsOf(node) : []
   if (units.length) return beside(s, mod, node, side === 'first' ? units[0] : units.at(-1), side === 'first' ? 'before' : 'after', text)
+  const note = node.children.findLast(isComment)
+  if (note) return beside(s, mod, node, note, 'after', text)
   const indent = indentAt(code, node.start)
   const inner = indent + step(code)
   const body = `\n${inner}${indented(text, inner)}\n${indent}`

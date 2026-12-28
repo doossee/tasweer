@@ -1,12 +1,11 @@
-import type { ReactNode } from "react"
-import { useEffect, useState } from "react"
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
 
-import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 
 /** A labelled line of the inspector. */
-export function Field({ label, note, children }: { label: string; note?: ReactNode; children: ReactNode }) {
+export function Field({ label, title, note, children }: { label: string; /** Shown on hover. */ title?: string; note?: ReactNode; children: ReactNode }) {
   return (
-    <div data-field={label} className="grid grid-cols-5 items-center gap-2">
+    <div data-field={label} title={title} className="grid grid-cols-5 items-center gap-2">
       <div className="col-span-2 text-xs text-subtle">
         {label}
         {note && <div className="text-muted-foreground">{note}</div>}
@@ -16,16 +15,56 @@ export function Field({ label, note, children }: { label: string; note?: ReactNo
   )
 }
 
-/** Saves on Enter or when the field loses focus, so one phrase is one edit. */
-export function TextField({ label, value, onCommit }: { label: string; value: string; onCommit(value: string): void }) {
+type Words = {
+  label: string
+  value: string
+  /** Takes the keyboard as soon as it appears. */
+  focus?: boolean
+  /** Left as it was. */
+  onLeave?(): void
+  /** Cannot be left empty. */
+  required?: boolean
+  onCommit(value: string): void
+}
+
+/**
+ * Words of the site. The field grows with them, so all of them are in sight. Saves on Enter or when the field loses
+ * focus, so one phrase is one edit. Esc brings back what was there, and then leaves the field.
+ */
+export function TextInput({ label, value, focus, onLeave, required, onCommit }: Words) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
+  /** Only words that came in several lines may stay in several. */
+  const lines = value.includes("\n")
   const commit = () => {
-    if (draft !== value) onCommit(draft)
+    if (required && !draft.trim()) setDraft(value)
+    else if (draft !== value) onCommit(draft)
+    else onLeave?.()
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !(lines && e.shiftKey)) {
+      e.preventDefault()
+      commit()
+    }
+    if (e.key === "Escape") draft === value ? e.currentTarget.blur() : setDraft(value)
   }
   return (
-    <Field label={label}>
-      <Input aria-label={label} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
-    </Field>
+    <Textarea
+      rows={1}
+      className="block min-h-8"
+      autoFocus={focus}
+      aria-label={label}
+      data-given={draft === value || undefined}
+      value={draft}
+      onChange={(e) => setDraft(lines ? e.target.value : e.target.value.replace(/\s*\n\s*/g, " "))}
+      onBlur={commit}
+      onKeyDown={onKeyDown}
+    />
   )
 }
+
+export const TextField = ({ title, ...words }: Words & { title?: string }) => (
+  <Field label={words.label} title={title}>
+    <TextInput {...words} />
+  </Field>
+)

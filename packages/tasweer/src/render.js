@@ -2,11 +2,13 @@
 import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
 import { addImports } from './imports.js'
-import { around, beside, cut, inside, remove, startOf } from './layout.js'
-import { freeNames, topNames } from './names.js'
-import { children, MARK, VOID } from './parse.js'
+import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
+import { EditError } from './errors.js'
+import { renamed } from './names.js'
+import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
+import { addHooks, reach } from './reach.js'
 
-export class EditError extends Error {}
+export { EditError }
 
 const jsxText = (value) => (/[{}<>&]/.test(value) || value !== value.trim() ? `{${JSON.stringify(value)}}` : value)
 
@@ -23,6 +25,8 @@ const nameEnd = ({ node: { openingElement: open } }) => (open.typeArguments ?? o
 /** Adds the id every element carries while it is a draft. Before spreads, so the page's instance wins. */
 export const mark = (s, element, id) => s.appendLeft(nameEnd(element), ` ${MARK}="${id}"`)
 export const unmarked = (code) => code.replace(new RegExp(` ${MARK}="[^"]*"`, 'g'), '')
+/** What a piece of code says, wherever it stands. */
+export const sourceOf = (mod, node) => unmarked(mod.code.slice(node.start, node.end)).replace(/\s+/g, ' ')
 
 function setAttr(s, mod, element, name, value) {
   const existing = attrNode(element, name)
@@ -35,7 +39,7 @@ function setAttr(s, mod, element, name, value) {
     // One attribute per line stays one attribute per line.
     const start = element.mark?.end ?? nameEnd(element)
     const first = element.node.openingElement.attributes.find((a) => a !== element.mark)
-    const gap = first ? mod.code.slice(start, first.start) : ''
+    const gap = first ? mod.code.slice(start, first.start).match(/\s*$/)[0] : ''
     s.appendLeft(start, `${gap.includes('\n') ? gap : ' '}${attrText(name, value)}`)
   }
 }
@@ -53,43 +57,32 @@ function rename(s, element, name) {
 }
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
-
-/** What stands in the markup for this element: itself, or the expression that produces it. */
-function block(mod, id) {
-  const { node, unitNode, listNode } = need(mod.elements, id)
-  return { list: listNode, node: unitNode ?? node }
-}
+/** The classes that an edit of classes changes. */
+export const classesOf = (mod, target) => (target.includes('#') ? [...mod.cvas.values()].flatMap(slots).find((x) => x.target === target) : mod.elements.get(target)?.className)?.classes ?? ''
 
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod.elements, id)
-  if (!element.listNode) throw new EditError('Это корень компонента, отдельно от него этот элемент не живёт.')
-  if (!element.direct) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок показывается по условию в коде.')
+  if (!element.list) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
+  if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
 
-/** A block that leaves its function may only use what the whole file can see. */
-export function checkReach(mod, node) {
-  const top = topNames(mod.ast)
-  const local = freeNames(node).filter((name) => !top.has(name) && name !== 'React')
-  if (local.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${local.join(', ')}.`)
+const NOTHING = /^(Null|Boolean)Literal$/
+/** Whether a condition still has something to show when this block is gone. */
+const shows = (e, node) => e !== node && !NOTHING.test(e.type) && e.name !== 'undefined' && (!ways(e).length || ways(e).some((way) => shows(way, node)))
+
+/** Neighbours from the first to the last, with all that stands between them, as one piece of markup. */
+function run(mod, first, last) {
+  if (first === last) return first.whole
+  const list = first.listNode
+  if (!list || list !== last.listNode || first.unitNode.start > last.unitNode.start) throw new EditError('Вместе это можно сделать только с соседними блоками.')
+  const [from, to] = [first, last].map(({ unitNode }) => list.children.indexOf(unitNode))
+  return { type: 'JSXFragment', start: first.unitNode.start, end: last.unitNode.end, loc: { start: first.unitNode.loc.start, end: last.unitNode.loc.end }, children: list.children.slice(from, to + 1) }
 }
 
-/** `{user && <Card>{user.name}</Card>}`: outside of that condition there may be no user to read from. */
-export function checkGuards(mod, node, target) {
-  const inside = (outer, inner) => outer.start <= inner.start && inner.end <= outer.end
-  const code = mod.code.slice(node.start, node.end)
-  const visit = (n) => {
-    const branches = n.type === 'ConditionalExpression' ? [n.consequent, n.alternate] : n.type === 'LogicalExpression' && n.operator === '&&' ? [n.right] : []
-    const branch = branches.find((b) => inside(b, node))
-    if (branch && !(target && inside(branch, target))) {
-      const name = freeNames(n.test ?? n.left).find((x) => new RegExp(`(^|[^.\\w$])${x.replace(/\$/g, '\\$')}\\s*[.[]`).test(code))
-      if (name) throw new EditError(`Блок показывается, только когда есть ${name}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
-    }
-    for (const child of children(n)) if (inside(child, node)) visit(child)
-  }
-  visit(mod.ast.program)
-}
+const putBeside = (s, mod, element, side, text) =>
+  element.listNode ? beside(s, mod, element.listNode, element.unitNode, side, text) : pair(s, mod, element, side, text)
 
 function put(s, mod, place, text) {
   if (place.into) {
@@ -97,19 +90,38 @@ function put(s, mod, place, text) {
     if (VOID.has(tag)) throw new EditError('Внутрь этого элемента ничего не положить.')
     return inside(s, mod, node, place.first ? 'first' : 'last', text)
   }
-  const { list, node } = block(mod, place.before ?? place.after)
-  if (!list) throw new EditError('Рядом с корнем компонента нет места для других блоков.')
-  beside(s, mod, list, node, place.before ? 'before' : 'after', text)
+  const goal = need(mod.elements, place.before ?? place.after)
+  if (!goal.list) throw new EditError('Рядом с основой страницы или компонента ничего не поставить. Выберите место внутри неё.')
+  putBeside(s, mod, goal, place.before ? 'before' : 'after', text)
+}
+
+/** Leaves its place in the code. An attribute that showed nothing else goes with it. */
+function takeOut(s, mod, { whole, listNode, slot }) {
+  if (listNode) remove(s, mod, listNode, whole)
+  else setAttr(s, mod, slot.holder, tagName(slot.attr.name), null)
+}
+
+/** Whatever comes or goes beside a text shifts it, so it is known by its words too. */
+function placeOf(texts, { index, was }) {
+  if (was === undefined || texts.some((t) => t.index === index && t.value === was)) return index
+  const same = texts.filter((t) => t.value === was)
+  return same.length === 1 ? same[0].index : -1
 }
 
 const change = {
   text(s, mod, edit) {
-    const child = need(mod.elements, edit.id).node.children[edit.index]
-    if (child?.type !== 'JSXText') throw new EditError('Этот текст приходит из данных, а не из разметки.')
+    const { node, texts } = need(mod.elements, edit.id)
+    const child = node.children[placeOf(texts, edit)]
+    if (child?.type !== 'JSXText') throw new EditError(edit.was === undefined ? 'Этот текст приходит из данных, а не из разметки.' : 'Этого текста здесь уже нет: код изменился.')
     const raw = mod.code.slice(child.start, child.end)
-    const lead = raw.length - raw.trimStart().length
-    const tail = raw.length - raw.trimEnd().length
+    const [lead, tail] = [/^(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
     s.overwrite(child.start + lead, child.end - tail, jsxText(edit.value))
+  },
+  /** The element asks for another phrase. */
+  phrase(s, mod, edit) {
+    const keys = ownKeys(need(mod.elements, edit.id)).filter((n) => n.value === edit.was)
+    if (!keys.length) throw new EditError('Этот текст в коде уже другой.')
+    for (const { start, end } of keys) s.overwrite(start + 1, end - 1, edit.value)
   },
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
@@ -129,7 +141,7 @@ const change = {
     }
     const element = need(mod.elements, edit.target)
     if (element.className) return rewrite(element.className, changeClasses(element.className.classes, edit.changes))
-    if (element.hasClassName) throw new EditError('Классы этого элемента собираются в коде, их нельзя править здесь.')
+    if (element.hasClassName) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
     const classes = changeClasses('', edit.changes)
     if (classes) setAttr(s, mod, element, 'className', classes)
   },
@@ -137,39 +149,45 @@ const change = {
     const element = movable(mod, edit.id)
     const goal = need(mod.elements, edit.place.into ?? edit.place.before ?? edit.place.after)
     const target = edit.place.into ? goal.node : goal.unitNode
-    if (target && target.start >= element.node.start && target.end <= element.node.end) {
-      if (target === element.node && !edit.place.into) return
+    const { whole, listNode } = element
+    if (goal === element && !edit.place.into) return
+    if (target && target.start >= whole.start && target.end <= whole.end) {
+      if (target === whole && !edit.place.into) return
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
-    if ((edit.place.into ? goal.scope : goal.listScope) !== element.listScope) checkReach(mod, element.node)
-    checkGuards(mod, element.node, edit.place.into ? goal.node : goal.listNode)
-    const text = cut(mod, element.node, startOf(mod, element.listNode, element.node))
-    remove(s, mod, element.listNode, element.node)
+    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place).hooks)
+    const text = cut(mod, whole, startOf(mod, listNode, whole))
+    takeOut(s, mod, element)
     put(s, mod, edit.place, text)
   },
   remove(s, mod, edit) {
     const element = movable(mod, edit.id)
-    remove(s, mod, element.listNode, element.node)
+    const { node, whole } = element
+    if (edit.was !== undefined && sourceOf(mod, whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
+    // One that goes to another file takes all of the condition along.
+    if (edit.to || whole === node || !shows(whole.expression, node)) return takeOut(s, mod, element)
+    const { parenthesized, parenStart } = node.extra ?? {}
+    s.overwrite(parenthesized ? parenStart : node.start, parenthesized ? mod.code.indexOf(')', node.end) + 1 : node.end, 'null')
   },
   duplicate(s, mod, edit) {
-    const element = movable(mod, edit.id)
-    beside(s, mod, element.listNode, element.node, 'after', unmarked(cut(mod, element.node)))
+    const first = movable(mod, edit.id)
+    const last = edit.last ? movable(mod, edit.last) : first
+    putBeside(s, mod, last, 'after', unmarked(cut(mod, run(mod, first, last))))
   },
   wrap(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     if (attrNode(element, 'key')) throw new EditError('Этот блок повторяется из списка в коде.')
-    around(s, mod, element.node, `<div className="${edit.classes}">`, '</div>')
+    const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : element.node
+    around(s, mod, node, `<div className="${edit.classes}">`, '</div>')
   },
   insert(s, mod, edit) {
-    let text = edit.code
-    for (const [name, local] of addImports(s, mod, edit.needs)) {
-      if (local !== name) text = text.replace(new RegExp(`(</?)${name}\\b`, 'g'), `$1${local}`)
-    }
-    put(s, mod, edit.place, text)
+    const locals = addImports(s, mod, edit.needs, edit.place)
+    addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
+    put(s, mod, edit.place, renamed(edit.code, locals, true))
   },
   replace(s, mod, edit) {
     const element = need(mod.elements, edit.id)
-    const local = addImports(s, mod, [edit]).get(edit.component)
+    const local = addImports(s, mod, [edit], { after: edit.id }).get(edit.component)
     const keep = element.className ? layoutClasses(element.className.classes) : ''
     setAttr(s, mod, element, 'className', keep || null)
     const props = Object.entries(edit.props).filter(([, v]) => v !== null)

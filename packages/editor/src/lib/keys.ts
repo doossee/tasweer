@@ -11,37 +11,42 @@ type Command = {
   key: string
   /** Works while the site itself is in use, and from the list of projects. */
   anywhere?: boolean
+  /** Other words it is looked for by. */
+  words?: string
 }
 
 export const COMMANDS = [
-  { id: "grow", label: "Расширить область и вернуть", group: "Области", key: "Shift+Escape", anywhere: true },
-  { id: "list", label: "Список слева", group: "Области", key: "Mod+KeyB", anywhere: true },
-  { id: "panel", label: "Панель справа", group: "Области", key: "Mod+Alt+KeyB", anywhere: true },
-  { id: "bare", label: "Только сайт", group: "Области", key: "Mod+Backslash", anywhere: true },
+  { id: "search", label: "Найти", group: "Области", key: "Mod+KeyK", anywhere: true },
+  { id: "grow", label: "Расширить область и вернуть", group: "Области", key: "Shift+Escape", anywhere: true, words: "развернуть на весь экран уменьшить" },
+  { id: "list", label: "Список слева", group: "Области", key: "Mod+KeyB", anywhere: true, words: "проекты сайдбар боковая" },
+  { id: "panel", label: "Панель справа", group: "Области", key: "Mod+Alt+KeyB", anywhere: true, words: "сайдбар боковая" },
+  { id: "bare", label: "Только сайт", group: "Области", key: "Mod+Backslash", anywhere: true, words: "скрыть панели полный экран" },
   { id: "go-list", label: "Перейти к списку", group: "Области", key: "Mod+Digit1", anywhere: true },
   { id: "go-site", label: "Перейти к сайту", group: "Области", key: "Mod+Digit2", anywhere: true },
   { id: "go-panel", label: "Перейти к панели", group: "Области", key: "Mod+Digit3", anywhere: true },
-  { id: "edit", label: "Правка", group: "Режимы", key: "KeyV", anywhere: true },
-  { id: "view", label: "Просмотр", group: "Режимы", key: "KeyP", anywhere: true },
-  { id: "state", label: "Состояния страницы по кругу", group: "Режимы", key: "KeyS", anywhere: true },
-  { id: "original", label: "Как было до правок", group: "Режимы", key: "KeyB", anywhere: true },
-  { id: "closer", label: "Ближе", group: "Режимы", key: "Mod+Equal", anywhere: true },
-  { id: "farther", label: "Дальше", group: "Режимы", key: "Mod+Minus", anywhere: true },
-  { id: "whole", label: "Обычный размер", group: "Режимы", key: "Mod+Digit0", anywhere: true },
-  { id: "closer-selected", label: "Приблизить выбранное", group: "Режимы", key: "KeyZ" },
-  { id: "layers", label: "Слои", group: "Панели", key: "KeyL", anywhere: true },
-  { id: "props", label: "Свойства", group: "Панели", key: "KeyE" },
-  { id: "claude", label: "Чат с Claude", group: "Панели", key: "KeyC", anywhere: true },
-  { id: "voice", label: "Сказать Claude голосом", group: "Панели", key: "KeyM", anywhere: true },
-  { id: "changes", label: "Изменения", group: "Панели", key: "" },
-  { id: "check", label: "Проверка", group: "Панели", key: "KeyX", anywhere: true },
-  { id: "system", label: "Компоненты", group: "Панели", key: "" },
-  { id: "keys", label: "Клавиши", group: "Панели", key: "Mod+Slash", anywhere: true },
-  { id: "insert", label: "Вставить", group: "Правка", key: "KeyI" },
-  { id: "duplicate", label: "Сделать копию", group: "Правка", key: "Mod+KeyD" },
-  { id: "remove", label: "Удалить", group: "Правка", key: "Delete" },
-  { id: "undo", label: "Отменить", group: "Правка", key: "Mod+KeyZ" },
-  { id: "redo", label: "Вернуть", group: "Правка", key: "Mod+Shift+KeyZ" },
+  { id: "edit", label: "Правка", group: "Режимы", key: "KeyV", anywhere: true, words: "редактировать менять выделять" },
+  { id: "view", label: "Просмотр", group: "Режимы", key: "KeyP", anywhere: true, words: "посмотреть пользоваться сайтом" },
+  { id: "state", label: "Состояния страницы по кругу", group: "Режимы", key: "KeyS", anywhere: true, words: "пусто ошибка загрузка" },
+  { id: "original", label: "Как было до правок", group: "Режимы", key: "KeyB", anywhere: true, words: "сравнить до и после" },
+  { id: "closer", label: "Ближе", group: "Режимы", key: "Mod+Equal", anywhere: true, words: "увеличить масштаб zoom" },
+  { id: "farther", label: "Дальше", group: "Режимы", key: "Mod+Minus", anywhere: true, words: "уменьшить масштаб zoom" },
+  { id: "whole", label: "Обычный размер", group: "Режимы", key: "Mod+Digit0", anywhere: true, words: "масштаб 100 zoom" },
+  { id: "closer-selected", label: "Приблизить выбранное", group: "Режимы", key: "KeyZ", words: "увеличить масштаб zoom" },
+  { id: "layers", label: "Слои", group: "Панели", key: "KeyL", anywhere: true, words: "структура дерево блоки" },
+  { id: "props", label: "Свойства", group: "Панели", key: "KeyE", words: "стили настройки цвет отступы размер" },
+  { id: "claude", label: "Чат с Claude", group: "Панели", key: "KeyC", anywhere: true, words: "спросить поручить" },
+  { id: "voice", label: "Сказать Claude голосом", group: "Панели", key: "KeyM", anywhere: true, words: "микрофон записать надиктовать" },
+  { id: "changes", label: "Изменения", group: "Панели", key: "", words: "правки код файлы коммит diff" },
+  { id: "check", label: "Проверка", group: "Панели", key: "KeyX", anywhere: true, words: "самописное цвета токены ошибки" },
+  { id: "system", label: "Компоненты", group: "Панели", key: "", words: "дизайн-система кнопки" },
+  { id: "keys", label: "Клавиши", group: "Панели", key: "Mod+Slash", anywhere: true, words: "горячие сочетания шорткаты" },
+  { id: "insert", label: "Вставить", group: "Правка", key: "KeyI", words: "добавить блок элемент компонент" },
+  { id: "duplicate", label: "Сделать копию", group: "Правка", key: "Mod+KeyD", words: "дублировать повторить" },
+  { id: "copy-look", label: "Копировать вид", group: "Правка", key: "Mod+Alt+KeyC", words: "стиль оформление" },
+  { id: "paste-look", label: "Вставить вид", group: "Правка", key: "Mod+Alt+KeyV", words: "стиль оформление" },
+  { id: "remove", label: "Удалить", group: "Правка", key: "Delete", words: "убрать стереть" },
+  { id: "undo", label: "Отменить", group: "Правка", key: "Mod+KeyZ", words: "назад шаг" },
+  { id: "redo", label: "Вернуть", group: "Правка", key: "Mod+Shift+KeyZ", words: "вперёд шаг повторить" },
 ] as const satisfies readonly Command[]
 
 export type CommandId = (typeof COMMANDS)[number]["id"]
@@ -49,8 +54,15 @@ export type Keys = Record<CommandId, string>
 /** Only what differs from the usual keys. An empty string is a command without one. */
 export type OwnKeys = Partial<Record<string, string>>
 
+/** What presses the site itself while it is edited. */
+export const PRESS = `${MAC ? "⌥" : "Alt"} и щелчок`
+
 /** These move over the page, where they have one meaning each. */
 export const FIXED = [
+  [PRESS, "Нажать на сайте"],
+  ["⇧ и щелчок", "Выбрать несколько"],
+  ["⌘A", "Выбрать всех соседей"],
+  ["⌘C, ⌘X и ⌘V", "Копировать, вырезать и вставить"],
   ["Enter и ⇧Enter", "Блок внутри и снаружи"],
   ["Tab и ⇧Tab", "Соседний блок"],
   ["Стрелки", "Переставить блок"],
@@ -65,11 +77,11 @@ export const keysWith = (own: OwnKeys): Keys => Object.fromEntries(COMMANDS.map(
 
 type Pressed = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">
 
-/** The keys of a press as they are kept, or nothing while only ⌘, ⌥ or ⇧ is down. */
+/** The keys of a press as they are kept, or nothing while only ⌘, ⌥ or ⇧ is down. On a Mac ⌃ is not ⌘: it moves the caret in a text. */
 export function pressOf(e: Pressed): string | null {
-  if (!e.code || /^(Meta|Control|Alt|Shift|CapsLock|Fn)/.test(e.code) || (e.metaKey && e.ctrlKey)) return null
+  if (!e.code || /^(Meta|Control|Alt|Shift|CapsLock|Fn)/.test(e.code) || (MAC ? e.ctrlKey : e.metaKey)) return null
   const code = e.code === "Backspace" ? "Delete" : e.code
-  return [(e.metaKey || e.ctrlKey) && "Mod", e.altKey && "Alt", e.shiftKey && "Shift", code].filter(Boolean).join("+")
+  return [(MAC ? e.metaKey : e.ctrlKey) && "Mod", e.altKey && "Alt", e.shiftKey && "Shift", code].filter(Boolean).join("+")
 }
 
 export function commandOf(e: Pressed, keys: Keys) {

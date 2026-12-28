@@ -10,11 +10,13 @@ type Props = {
   problems: Problem[]
   onClose(): void
   onShow(problem: Problem): void
-  onApply(): void
+  /** What was about to be done, and doing it all the same. */
+  then: "apply" | "send"
+  onGo(): void
 }
 
 /** What breaks at other widths, before it gets into the files. */
-export function WidthsDialog({ problems, onClose, onShow, onApply }: Props) {
+export function WidthsDialog({ problems, onClose, onShow, then, onGo }: Props) {
   const widths = [...new Set(problems.map((p) => p.width))]
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -41,9 +43,9 @@ export function WidthsDialog({ problems, onClose, onShow, onApply }: Props) {
           <Button variant="secondary" onClick={onClose}>
             Вернуться к правкам
           </Button>
-          <Button onClick={onApply}>
+          <Button onClick={onGo}>
             <Check />
-            Всё равно применить
+            {then === "send" ? "Всё равно отправить" : "Всё равно применить"}
           </Button>
         </footer>
       </DialogContent>

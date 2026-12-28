@@ -13,7 +13,7 @@ export function readCss(file, seen = new Set()) {
 const CONFIGS = ['js', 'cjs', 'mjs', 'ts', 'cts', 'mts'].map((ext) => `tailwind.config.${ext}`)
 
 /** The project's own Tailwind 3 with its config, or null. */
-function tailwind3(root) {
+export function tailwind3(root) {
   const file = CONFIGS.map((name) => path.join(root, name)).find((f) => fs.existsSync(f))
   if (!file) return null
   const require = createRequire(path.join(root, 'package.json'))

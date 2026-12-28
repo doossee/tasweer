@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { changeClasses, classKey, isToken, layoutClasses } from '../src/classes.js'
+import { changeClasses, classKey, isToken, knowSizes, layoutClasses } from '../src/classes.js'
 import { parseModule } from '../src/parse.js'
 import { git } from '../src/git.js'
 import { fold, output, play, preview } from '../src/draft.js'
@@ -13,7 +13,7 @@ import { rebase } from '../src/rebase.js'
 import { EditError } from '../src/render.js'
 import { detect } from '../src/config.js'
 import { addImports } from '../src/imports.js'
-import { slug } from '../src/sessions.js'
+import { slug } from '../src/slug.js'
 import { template } from '../src/templates.js'
 import MagicString from 'magic-string'
 
@@ -74,6 +74,9 @@ test('no edits leave the source untouched', () => assert.equal(run(), PAGE))
 test('text keeps indentation and escapes JSX', () => {
   assert.match(run({ type: 'text', id: el('p').id, index: 0, value: 'Three' }), /<p>\n {8}Three\n {6}<\/p>/)
   assert.match(run({ type: 'text', id: el('h1').id, index: 0, value: 'a < b' }), /\{"a < b"\}/)
+  const sum = parseModule('a.tsx', 'export const A = () => <p>Total:&nbsp;<b>1</b>&#160; kg\n</p>')
+  const { id } = sum.elements.values().next().value
+  assert.match(render(sum, [{ type: 'text', id, index: 0, value: 'Sum:' }, { type: 'text', id, index: 2, value: 'g' }]).code, /<p>Sum:&nbsp;<b>1<\/b>&#160; g\n<\/p>/)
 })
 
 test('props are changed, added and removed', () => {
@@ -172,6 +175,41 @@ test('empty and self-closing containers open up', () => {
 test('a block is wrapped in a row', () =>
   assert.match(run({ type: 'wrap', id: el('p').id, classes: 'flex gap-4' }), /<div className="flex gap-4">\n {8}<p>\n {10}One\n {10}two\n {8}<\/p>\n {6}<\/div>/))
 
+test('neighbours are wrapped and copied together', () => {
+  const mod = parseModule('t.tsx', `const A = ({ on }) => (
+  <main>
+    <h1>1</h1>
+
+    {/* Two */}
+    {on && <p>2</p>}
+    <b>3</b>
+    <i>4</i>
+  </main>
+)
+`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const code = (...edits) => render(mod, edits).code
+  const wrap = { type: 'wrap', id: id('h1'), last: id('b'), classes: 'flex' }
+  assert.equal(code(wrap), `const A = ({ on }) => (
+  <main>
+    <div className="flex">
+      <h1>1</h1>
+
+      {/* Two */}
+      {on && <p>2</p>}
+      <b>3</b>
+    </div>
+    <i>4</i>
+  </main>
+)
+`)
+  assert.match(code({ type: 'duplicate', id: id('b'), last: id('i') }), /<b>3<\/b>\n {4}<i>4<\/i>\n\n {4}<b>3<\/b>\n {4}<i>4<\/i>\n {2}<\/main>/)
+  assert.throws(() => code({ ...wrap, id: id('i') }), /соседними/)
+  assert.throws(() => code({ ...wrap, last: id('main') }), /соседними/)
+  const later = parseModule('t.tsx', mod.code.replace('const A', '// note\nconst A'))
+  assert.match(render(later, rebase([wrap], mod, later)).code, /<b>3<\/b>\n {4}<\/div>/)
+})
+
 test('hand-written button becomes the system one and keeps its place', () => {
   const code = run(swap(el('button').id))
   assert.match(code, /import \{ Button \} from "@\/components\/ui\/button"\n/)
@@ -189,13 +227,29 @@ test('a link is wrapped, also when it moves', () => {
   assert.match(code, /<div>\n {8}<Button variant="outline" asChild><Link to="\/x">Open<\/Link><\/Button>\n {8}<button/)
 })
 
+test('размер текста со своим именем не путается с цветом', () => {
+  assert.equal(classKey('text-row'), '/color')
+  knowSizes(['row'])
+  assert.deepEqual([classKey('text-row'), classKey('md:text-row/6'), classKey('text-rows')], ['/fontSize', 'md/fontSize', '/color'])
+  knowSizes([])
+})
+
+test('стороны встают на место общего отступа', () => {
+  assert.equal(changeClasses('flex p-4 text-sm', { '/p': null, '/pl': 'pl-2', '/pr': 'pr-4', '/py': 'py-4' }), 'flex pl-2 pr-4 py-4 text-sm')
+  assert.equal(changeClasses('flex pl-2 text-sm pr-4', { '/pl': null, '/pr': null, '/px': 'px-3' }), 'flex px-3 text-sm')
+  assert.equal(changeClasses('flex', { '/p': null, '/px': 'px-3' }), 'flex px-3')
+})
+
 test('class edits touch one property only', () => {
   assert.equal(changeClasses('a rounded-md hover:bg-x', { '/radius': 'rounded-full' }), 'a rounded-full hover:bg-x')
   assert.equal(changeClasses('a p-2', { '/p': null, 'md/bg': 'md:bg-y' }), 'a md:bg-y')
   assert.equal(classKey('[a&]:hover:bg-primary/90'), '[a&]:hover/bg')
   assert.equal(classKey('text-muted-foreground'), '/color')
   assert.equal(classKey('text-sm/6'), '/fontSize')
-  assert.equal(classKey('border-t'), null)
+  assert.equal(classKey('border-t'), '/borderT')
+  assert.deepEqual(['border-t-2', 'border-tint', 'border-dashed', '-mt-2', 'min-h-screen', 'flex-1', 'leading-6', 'truncate', 'sm:-left-4'].map(classKey), ['/borderT', '/borderColor', '/borderStyle', '/mt', '/minH', '/stretch', '/leading', '/long', 'sm/left'])
+  assert.deepEqual(['bg-gradient-to-r', 'bg-opacity-50', 'text-opacity-70', 'border-opacity-10'].map(classKey), [null, null, null, null])
+  assert.equal(changeClasses('fixed bg-black bg-opacity-50', { '/bg': 'bg-white' }), 'fixed bg-white bg-opacity-50')
   assert.ok(isToken('primary/[0.04]', ['primary']) && isToken('primary/90', ['primary']) && !isToken('blue-600', ['primary']))
   assert.equal(layoutClasses('mt-2 px-4 md:w-full bg-x'), 'mt-2 md:w-full')
 })
@@ -294,8 +348,13 @@ test('drafts merge, vanish when they cancel out, and leave one by one', async ()
   assert.equal(model.elements[id('Button')].component, 'src/components/ui/button/button.tsx#Button')
   await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-2xl' } })
   await stage(p, { type: 'class', target: id('h1'), changes: { '/weight': 'font-bold' } })
-  assert.equal(p.edits.length, 1)
-  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-xl', '/weight': null } })
+  assert.deepEqual(p.edits.map((e) => [e.changes, e.was]), [[{ '/fontSize': 'text-2xl', '/weight': 'font-bold' }, 'text-xl']])
+  p.unstage(p.edits[0].uid, { '/weight': null })
+  assert.deepEqual(p.edits.map((e) => e.changes), [{ '/fontSize': 'text-2xl', '/weight': null }])
+  p.unstage(p.edits[0].uid, { '/fontSize': 'text-xl' })
+  assert.equal(p.edits.length, 0)
+  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-2xl' } })
+  await stage(p, { type: 'class', target: id('h1'), changes: { '/fontSize': 'text-xl' } })
   assert.equal(p.edits.length, 0)
   const copy = await stage(p, { type: 'duplicate', id: id('h1') })
   await stage(p, { type: 'text', id: copy, index: 0, value: 'Two' })
@@ -303,6 +362,32 @@ test('drafts merge, vanish when they cancel out, and leave one by one', async ()
   assert.match((await p.output())[0].after, /One<\/h1>\n {6}<h1 className="text-xl">Two/)
   p.unstage(p.edits[0].uid)
   assert.deepEqual(p.edits.map((e) => e.value), ['One'])
+})
+
+test('правка текста находит свои слова, что бы ни ушло рядом с ними', async () => {
+  const { root, p, read } = project({ 'src/Home.tsx': 'export function Home() {\n  return (\n    <p>\n      One\n      <br />\n      Two\n      <br />\n      Three\n    </p>\n  )\n}\n' })
+  const id = async (tag) => Object.values((await p.model()).elements).find((e) => e.tag === tag).id
+  const said = async () => (await p.output())[0].after.match(/<p>([^]*)<\/p>/)[1].replace(/\s+/g, ' ').trim()
+  await stage(p, { type: 'text', id: await id('p'), index: 2, value: 'TWO' })
+  await stage(p, { type: 'remove', id: await id('br') })
+  // The third text stands where the second one was.
+  await stage(p, { type: 'text', id: await id('p'), index: 2, value: 'THREE' })
+  assert.equal(await said(), 'One TWO <br /> THREE')
+  p.unstage(p.edits[1].uid)
+  assert.equal(await said(), 'One <br /> TWO <br /> THREE')
+  p.unstage(p.edits[0].uid)
+  await stage(p, { type: 'remove', id: await id('br') })
+  p.edits.reverse()
+  assert.equal(await said(), 'One Two <br /> THREE')
+  // The line of the removed one is another by now, and the text is still the same.
+  fs.writeFileSync(path.join(root, 'src/Home.tsx'), read('src/Home.tsx').replace('<br />', '<br className="wide" />'))
+  assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['remove', true], ['text', false]])
+  assert.equal(await said(), 'One <br className="wide" /> Two <br /> THREE')
+  fs.writeFileSync(path.join(root, 'src/Home.tsx'), read('src/Home.tsx').replace('Three', 'Drei'))
+  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [true, true])
+  // Drafts from before the words were kept go by the place alone.
+  p.edits = [{ type: 'text', uid: 'a', file: 'src/Home.tsx', rev: p.read('src/Home.tsx').rev, id: await id('p'), index: 0, value: 'Eins' }]
+  assert.equal(await said(), 'Eins <br className="wide" /> Two <br /> Drei')
 })
 
 test('components are inserted with their parts, or not offered at all', async () => {
@@ -340,6 +425,87 @@ test('a block moves to another file with its imports, and back as one step', asy
   assert.equal(p.edits.length, 0)
 })
 
+test('several blocks move to another file in their order', async () => {
+  const { p } = project({ ...files, 'src/parts/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <p>x</p>\n    </aside>\n  )\n}\n' })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  // The second is told to stand after the first, whose address is another one by then.
+  await p.track(() => p.stageAll([
+    { type: 'move', id: id('h1'), name: 'h1', place: { after: id('p') } },
+    { type: 'move', id: id('Button'), name: 'Button', place: { after: id('h1') } },
+  ]))
+  const side = (await p.output()).find((o) => o.file === 'src/parts/Side.tsx').after
+  assert.match(side, /<p>x<\/p>\s*<h1 className="text-xl">Hello<\/h1>\s*<Button>Go<\/Button>\s*<\/aside>/)
+  assert.equal(p.past.length, 1)
+})
+
+test('a place is tried without a trace', async () => {
+  const { root, p } = project({ ...files, 'src/parts/Side.tsx': 'export function Side({ name }) {\n  return (\n    <aside>\n      <p>{name}</p>\n    </aside>\n  )\n}\n' })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const tried = (tag, place) => p.refusal(() => p.stageAll([{ type: 'move', id: id(tag), name: tag, place }]))
+  assert.equal(await tried('h1', { after: id('p') }), null)
+  assert.match(await tried('p', { after: id('h1') }), /нет: name/)
+  assert.deepEqual([p.edits, p.past], [[], []])
+  await stage(p, { type: 'text', id: id('h1'), index: 0, value: 'Hi' })
+  // The file changes meanwhile: the edit still finds its way there.
+  fs.writeFileSync(path.join(root, 'src/Home.tsx'), HOME.replace('<main>', '<main>\n      <hr />'))
+  await tried('Button', { before: id('h1') })
+  assert.equal((await p.model()).edits[0].stale, false)
+})
+
+test('copied blocks go anywhere with all they need, even when they are gone from their place', async () => {
+  const { p } = project({
+    ...files,
+    'src/i18n.ts': 'export const useWords = () => ({ t: (key) => key })\n',
+    'src/Home.tsx': `import { Button } from "@/components/ui/button"
+import { useWords } from "./i18n"
+
+export function Home() {
+  const { t } = useWords()
+  return (
+    <main>
+      <h1>{t("hello")}</h1>
+      <Button>Go</Button>
+    </main>
+  )
+}
+`,
+    'src/parts/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <p>x</p>\n    </aside>\n  )\n}\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const paste = async (place, clip) => (await p.track(() => p.paste(place, clip, 'copy'))).select
+  const out = async (file) => (await p.output()).find((o) => o.file === file)?.after
+  p.copy([id('h1'), id('Button')], 'one')
+  await stage(p, { type: 'remove', id: id('h1') })
+  await paste({ into: id('aside') }, 'one')
+  assert.equal(await out('src/parts/Side.tsx'), `import { useWords } from "../i18n"
+import { Button } from "@/components/ui/button"
+
+export function Side() {
+  const { t } = useWords()
+  return (
+    <aside>
+      <p>x</p>
+      <h1>{t("hello")}</h1>
+      <Button>Go</Button>
+    </aside>
+  )
+}
+`)
+  // Once more, at the other end: the hook is there already, and the order stays.
+  const last = await paste({ after: id('p') }, 'one')
+  const side = await out('src/parts/Side.tsx')
+  assert.equal(side.match(/useWords\(\)/g).length, 1)
+  assert.match(side, /<p>x<\/p>\n {6}<h1>\{t\("hello"\)\}<\/h1>\n {6}<Button>Go<\/Button>\n {6}<h1>/)
+  assert.equal((await p.model()).elements[last].tag, 'Button')
+  // Back home nothing has to be brought along.
+  await paste({ after: id('Button') }, 'one')
+  assert.match(await out('src/Home.tsx'), /const \{ t \} = useWords\(\)\n {2}return \(\n {4}<main>\n {6}<Button>Go<\/Button>\n {6}<h1>\{t\("hello"\)\}<\/h1>\n {6}<Button>/)
+  await assert.rejects(paste({ into: id('aside') }, 'other'), /уже нет/)
+})
+
 test('rewritten code keeps the ids of what stayed', async () => {
   const { p, read } = project(files)
   const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
@@ -368,16 +534,109 @@ test('phrases are found and changed in every kind of translation file', async ()
   })
   const el = Object.values((await p.model()).elements).find((e) => e.file === 'src/T.tsx')
   assert.deepEqual(el.phrases.sort(), ['common:home.title', 'save'])
-  const [title] = p.findPhrases({ keys: ['common:home.title'] }).phrases
+  const [title] = (await p.findPhrases({ keys: ['common:home.title'] })).phrases
   assert.deepEqual(title.values, { ru: 'Привет, {{name}}', en: '' })
-  assert.equal(p.findPhrases({ texts: ['Привет, Анна'] }).phrases[0].key, 'home.title')
-  await stage(p, { type: 'locale', space: title.space, path: title.path, locale: 'en', value: 'Hi "all"' })
-  const [save] = p.findPhrases({ texts: ['Save'] }).phrases
-  await stage(p, { type: 'locale', space: save.space, path: save.path, locale: 'ru', value: "Со'хранить" })
+  assert.equal((await p.findPhrases({ texts: ['Привет, Анна'] })).phrases[0].key, 'common.home.title')
+  await stage(p, { type: 'locale', ...title.at.en, locale: 'en', value: 'Hi "all"' })
+  const [save] = (await p.findPhrases({ texts: ['Save'] })).phrases
+  await stage(p, { type: 'locale', ...save.at.ru, locale: 'ru', value: "Со'хранить" })
   const out = Object.fromEntries((await p.output()).map((o) => [o.file, o.after]))
   assert.deepEqual(JSON.parse(out['public/locales/en/common.json']), { home: { title: 'Hi "all"' } })
   assert.match(out['src/i18n/messages.ts'], /ru: \{ save: 'Со\\'хранить' \}/)
-  assert.equal(p.findPhrases({ texts: ['Hi "all"'] }).phrases.length, 1)
+  assert.equal((await p.findPhrases({ texts: ['Hi "all"'] })).phrases.length, 1)
+})
+
+test('строка кода меняется там, где на неё показали, даже если такая уже есть', async () => {
+  const { p } = project({ 'src/Page.tsx': `const items = ['Готово', 'Отмена', 'Назад']\nexport const Page = () => items.map((x) => <p>{x}</p>)\n` })
+  const write = async (index, was, value) => {
+    await stage(p, { type: 'literal', file: 'src/Page.tsx', index, was, value })
+    return p.current('src/Page.tsx').split('\n')[0]
+  }
+  assert.equal(await write(0, 'Отмена', 'Готово'), "const items = ['Готово', 'Готово', 'Назад']")
+  assert.equal(await write(0, 'Готово', 'Сделано'), "const items = ['Сделано', 'Готово', 'Назад']")
+  assert.equal(await write(0, 'Готово', 'Нет'), "const items = ['Сделано', 'Нет', 'Назад']")
+  // The last one goes on with the same edit.
+  assert.equal(await write(0, 'Нет', 'Да'), "const items = ['Сделано', 'Да', 'Назад']")
+  assert.equal(p.edits.length, 3)
+})
+
+test('правка не выходит за папку проекта и не пишет пустоту вместо слов', async () => {
+  const { p: outer } = project({ 'other.ts': 'export const words = "Привет"\n', 'app/src/Page.tsx': 'export const Page = () => <p />\n', 'app/src/i18n/ru.json': '{ "title": "Привет" }\n' })
+  const p = new Project({ root: path.join(outer.root, 'app'), resolve: async () => null })
+  await assert.rejects(stage(p, { type: 'literal', file: '../other.ts', index: 0, was: 'Привет', value: 'Пока' }), /не из этого проекта/)
+  assert.throws(() => p.put('../other.ts', ''), /не из этого проекта/)
+  const [{ layers, path: way }] = p.phrases().phrases
+  await assert.rejects(stage(p, { type: 'locale', space: layers.ru[0].space, path: way, locale: 'ru' }), /нет места/)
+  assert.deepEqual(p.edits, [])
+})
+
+const SPOKEN = {
+  ...files,
+  'src/locales/ru.json': '{\n  "cards": {\n    "inside": "Сейчас внутри",\n    "rows_one": "{{count}} строка",\n    "rows_few": "{{count}} строки",\n    "sum": "Сумма"\n  }\n}\n',
+  'src/locales/en.json': '{\n  "cards": {\n    "inside": "Inside now",\n    "rows_one": "{{count}} row",\n    "sum": "Sum"\n  }\n}\n',
+  'src/T.tsx': `export function T() {
+  return (
+    <main>
+      <h2 title={t("cards.sum")}>{t("cards.inside")}</h2>
+      <p>{t("cards.rows", { count: 3 })}</p>
+    </main>
+  )
+}
+`,
+  'src/U.tsx': 'export const U = () => <b>{t("cards.inside")}</b>\n',
+}
+
+test('скопированный блок получает свою фразу, а исходный остаётся со старой', async () => {
+  const { p } = project(SPOKEN)
+  const say = (id, value, more = {}) => p.track(() => p.stageAll([{ type: 'locale', space: 'src/locales', path: ['cards', 'inside'], locale: 'ru', value, ids: [id], ...more }]))
+  const out = async () => Object.fromEntries((await p.output()).map((o) => [o.file, o.after]))
+  const { elements } = await p.model()
+  const h2 = Object.values(elements).find((e) => e.tag === 'h2').id
+  const copy = await stage(p, { type: 'duplicate', id: h2, name: 'h2' })
+  const asked = { keys: ['cards.inside'], texts: ['Сейчас внутри'] }
+  assert.equal((await p.findPhrases({ ...asked, ids: [copy] })).phrases[0].uses, 1)
+  await say(copy, 'Свободно мест')
+  const files = await out()
+  assert.match(files['src/T.tsx'], /<h2 title=\{t\("cards.sum"\)\}>\{t\("cards.inside"\)\}<\/h2>\s*<h2 title=\{t\("cards.sum"\)\}>\{t\("cards.inside2"\)\}<\/h2>/)
+  assert.match(files['src/locales/ru.json'], /"inside": "Сейчас внутри",\n {4}"inside2": "Свободно мест",\n {4}"rows_one"/)
+  assert.deepEqual(JSON.parse(files['src/locales/en.json']).cards.inside2, 'Inside now')
+  assert.equal(p.edits.filter((e) => !e.quiet).length, 2)
+  // Other words for the same phrase go on with it, and all of it leaves together.
+  await p.track(() => p.stageAll([{ type: 'locale', space: 'src/locales', path: ['cards', 'inside2'], locale: 'en', value: 'Free places', ids: [copy] }]))
+  assert.equal(JSON.parse((await out())['src/locales/en.json']).cards.inside2, 'Free places')
+  p.unstage(p.edits.find((e) => e.value === 'Свободно мест').uid)
+  assert.deepEqual(p.edits.map((e) => e.type), ['duplicate'])
+  // What was copied is not to change the copy either, and one step takes all of that back.
+  const steps = p.past.length
+  await say(h2, 'Внутри')
+  assert.match((await out())['src/T.tsx'], /"cards.inside2"[\s\S]*"cards.inside"/)
+  assert.equal(p.past.length, steps + 1)
+  p.travel('past', 'future')
+  assert.deepEqual(p.edits.map((e) => e.type), ['duplicate'])
+  // Without the copy its words are of no use.
+  await say(copy, 'Свободно мест')
+  p.unstage(p.edits[0].uid)
+  assert.equal(p.edits.length, 0)
+})
+
+test('общая фраза меняется везде, а по просьбе только здесь', async () => {
+  const { p } = project(SPOKEN)
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const say = (path, tag, value, more) => p.stageAll([{ type: 'locale', space: 'src/locales', path: ['cards', path], locale: 'ru', value, ids: [id(tag)], ...more }])
+  const words = async (lang = 'ru') => JSON.parse((await p.output()).find((o) => o.file === `src/locales/${lang}.json`)?.after ?? 'null')?.cards
+  assert.equal((await p.findPhrases({ keys: ['cards.inside'], texts: ['Сейчас внутри'], ids: [id('b')] })).phrases[0].uses, 2)
+  const { shared } = await say('inside', 'b', 'Внутри')
+  assert.deepEqual(shared, { uses: 2, was: 'Сейчас внутри' })
+  assert.equal((await words()).inside, 'Внутри')
+  await say('inside', 'b', 'Внутри', { alone: shared.was })
+  assert.deepEqual([(await words()).inside, (await words()).inside2, (await words('en')).inside2], ['Сейчас внутри', 'Внутри', 'Inside now'])
+  assert.match((await p.output()).find((o) => o.file === 'src/U.tsx').after, /t\("cards.inside2"\)/)
+  // A phrase that stands in one place needs no words about it, and one with forms takes all of them along.
+  assert.equal((await say('sum', 'h2', 'Итого')).shared, null)
+  await say('rows_few', 'p', '{{count}} ряда', { alone: '{{count}} строки' })
+  assert.deepEqual(Object.entries(await words()).filter(([key]) => key.startsWith('rows2')), [['rows2_one', '{{count}} строка'], ['rows2_few', '{{count}} ряда']])
+  assert.match((await p.output()).find((o) => o.file === 'src/T.tsx').after, /t\("cards.rows2", \{ count: 3 \}\)/)
 })
 
 test('applied drafts can be taken back until the file changes', async () => {
@@ -394,6 +653,148 @@ test('applied drafts can be taken back until the file changes', async () => {
   assert.equal(p.edits.length, 0)
   fs.appendFileSync(path.join(root, 'src/Home.tsx'), '// mine\n')
   assert.throws(() => p.travel('past', 'future', true), EditError)
+})
+
+const box = (name, inside) => `export function ${name}() {\n  return (\n    <main>\n${inside.map((line) => `      ${line}\n`).join('')}    </main>\n  )\n}\n`
+const boxes = { 'src/A.tsx': box('A', ['<h1>A</h1>', '<p>Block</p>', '<h2>End</h2>']), 'src/B.tsx': box('B', ['<i>B</i>']), 'src/C.tsx': box('C', ['<b>C</b>']) }
+/** Finds an element of the page as it is now. */
+const finder = (p) => (file, tag) => [...p.live(p.read(file)).elements.values()].find((e) => e.tag === tag).id
+
+test('блок, который перенесли несколько раз, не теряется, какой бы шаг ни сняли', async () => {
+  const { p } = project(boxes)
+  const at = finder(p)
+  const now = () => Object.keys(boxes).map((file) => p.current(file))
+  const carry = (from, to, tag, what = 'p') => stage(p, { type: 'move', id: at(from, what), place: { after: at(to, tag) }, name: what })
+  await carry('src/A.tsx', 'src/B.tsx', 'i')
+  const there = now()
+  await carry('src/B.tsx', 'src/A.tsx', 'h2')
+  assert.deepEqual(now(), [box('A', ['<h1>A</h1>', '<h2>End</h2>', '<p>Block</p>']), boxes['src/B.tsx'], boxes['src/C.tsx']])
+  p.unstage(p.edits.at(-1).uid)
+  assert.deepEqual(now(), there)
+  // Back in its own place nothing is left to tell.
+  await carry('src/B.tsx', 'src/A.tsx', 'h1')
+  assert.deepEqual([now(), p.edits], [Object.values(boxes), []])
+  // Without the first step there is nothing to carry on.
+  await carry('src/A.tsx', 'src/B.tsx', 'i')
+  await carry('src/B.tsx', 'src/C.tsx', 'b')
+  p.unstage(p.edits.find((e) => e.file === 'src/A.tsx').uid)
+  assert.deepEqual([now(), p.edits], [Object.values(boxes), []])
+})
+
+test('блок возвращается, когда снимают то, что в нём сделали до переноса', async () => {
+  const files = { ...boxes, 'src/A.tsx': box('A', ['<section>', '  <p>Block</p>', '  <u>1</u>', '</section>', '<h2>End</h2>']) }
+  for (const first of [{ type: 'text', index: 0, value: 'New' }, { type: 'move', place: { file: 'src/C.tsx', tag: 'b' } }, { type: 'move', place: { file: 'src/A.tsx', tag: 'h2' } }]) {
+    const { p } = project(files)
+    const at = finder(p)
+    await stage(p, { ...first, id: at('src/A.tsx', 'p'), ...(first.place && { place: { after: at(first.place.file, first.place.tag) } }) })
+    const { uid } = p.edits[0]
+    await stage(p, { type: 'move', id: at('src/A.tsx', 'section'), place: { after: at('src/B.tsx', 'i') } })
+    p.unstage(uid)
+    assert.deepEqual([Object.keys(files).map((file) => p.current(file)), p.edits], [Object.values(files), []])
+  }
+})
+
+test('правка, которой нет места, ждёт вместе со своей второй половиной', async () => {
+  const { p, read } = project(boxes)
+  const at = finder(p)
+  await stage(p, { type: 'move', id: at('src/A.tsx', 'p'), place: { after: at('src/B.tsx', 'i') }, name: 'p' })
+  await stage(p, { type: 'text', id: at('src/A.tsx', 'h1'), index: 0, value: 'AA' })
+  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), box('B', ['<u>new</u>']))
+  assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['insert', true], ['remove', true], ['text', false]])
+  assert.deepEqual(await p.write(), ['src/A.tsx'])
+  assert.equal(read('src/A.tsx'), boxes['src/A.tsx'].replace('>A<', '>AA<'))
+  assert.deepEqual(p.edits.map((e) => e.type), ['insert', 'remove'])
+  assert.deepEqual(await p.write(), [])
+  // The place is there again, but the block itself has got other words in the code.
+  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), boxes['src/B.tsx'])
+  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [false, false])
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('Block', 'New words'))
+  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [true, true])
+})
+
+test('файлы пишутся все или ни одного', async () => {
+  const { p, read } = project(boxes)
+  const at = finder(p)
+  await stage(p, { type: 'move', id: at('src/A.tsx', 'p'), place: { after: at('src/B.tsx', 'i') }, name: 'p' })
+  const locked = (name, run) => {
+    const { put } = p
+    p.put = (file, code) => {
+      if (file === name) throw Object.assign(new Error('no'), { code: 'EACCES' })
+      put.call(p, file, code)
+    }
+    return Promise.resolve().then(run).finally(() => delete p.put)
+  }
+  await assert.rejects(locked('src/B.tsx', () => p.write()), /src\/B\.tsx \(EACCES\)/)
+  assert.deepEqual([read('src/A.tsx'), p.edits.length, p.past.length], [boxes['src/A.tsx'], 2, 1])
+  await p.write()
+  const applied = read('src/A.tsx')
+  await assert.rejects(locked('src/B.tsx', () => p.travel('past', 'future', true)), /EACCES/)
+  assert.equal(read('src/A.tsx'), applied)
+  p.travel('past', 'future', true)
+  assert.equal(read('src/A.tsx'), boxes['src/A.tsx'])
+})
+
+test('правки фраз проверяются за один проход по файлу', async () => {
+  const words = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, `Слово ${i}`]))
+  const { p } = project({ 'src/Page.tsx': 'export const Page = () => <p />\n', 'locales/ru.json': JSON.stringify(words) })
+  for (const key of Object.keys(words)) await stage(p, { type: 'locale', space: 'locales', path: [key], locale: 'ru', value: 'Да' })
+  let reads = 0
+  p.disk = (file) => (reads++, Project.prototype.disk.call(p, file))
+  assert.equal((await p.model()).edits.filter((e) => !e.stale).length, 30)
+  assert.ok(reads < 10, `${reads}`)
+  // Somebody has not finished with the file yet.
+  fs.writeFileSync(path.join(p.root, 'locales/ru.json'), '{ "k1": ')
+  assert.equal((await p.model()).edits.filter((e) => e.stale).length, 30)
+})
+
+test('концы строк остаются такими, какими были', async () => {
+  const crlf = (text) => text.replaceAll('\n', '\r\n')
+  const page = `import { A } from "./A"\n\nexport function Page() {\n  return (\n    <main>\n      <h1>Hi</h1>\n\n      <p>\n        One\n\n        <b>1</b>\n      </p>\n\n      <A />\n    </main>\n  )\n}\n`
+  const words = '{\n  "ru": { "a": "А" },\n  "en": {}\n}\n'
+  const edits = [
+    (id) => ({ type: 'move', id: id('h1'), place: { after: id('p') } }),
+    (id) => ({ type: 'duplicate', id: id('p') }),
+    (id) => ({ type: 'wrap', id: id('p'), direction: 'row' }),
+    (id) => ({ type: 'remove', id: id('p') }),
+    (id) => ({ type: 'insert', place: { before: id('p') }, block: 'row' }),
+    () => ({ type: 'locale', space: 'locales/all#0', path: ['a'], locale: 'en', value: 'A' }),
+  ]
+  for (const edit of edits) {
+    const [lf, windows] = await Promise.all([(text) => text, crlf].map(async (ends) => {
+      const { p } = project({ 'src/Page.tsx': ends(page), 'src/A.tsx': ends('export const A = () => <i />\n'), 'locales/all.json': ends(words) })
+      await stage(p, edit((tag) => finder(p)('src/Page.tsx', tag)))
+      return (await p.output())[0].after
+    }))
+    assert.ok(lf && !/ \n/.test(lf), lf)
+    assert.equal(windows, crlf(lf))
+  }
+})
+
+test('файл, который следует настройкам Prettier и редактора, следует им и после правки', async () => {
+  const { p } = project({
+    ...boxes,
+    'package.json': '{}',
+    'node_modules/prettier/index.js': `const own = {
+  resolveConfig: async (file, options) => ({ tabWidth: options?.editorconfig ? 6 : 2 }),
+  format: async (code, { tabWidth }) => (tabWidth === 6 ? code.replace('<h1>Long</h1>', '<h1>\\n        Long\\n      </h1>') : ''),
+}
+module.exports = Object.create(null)
+for (const name of Object.keys(own)) module.exports[name] = own[name]
+`,
+  })
+  await stage(p, { type: 'text', id: finder(p)('src/A.tsx', 'h1'), index: 0, value: 'Long' })
+  assert.match((await p.output())[0].after, /<h1>\n {8}Long\n {6}<\/h1>/)
+})
+
+test('файл в старой кодировке остаётся нетронутым', async () => {
+  const { p } = project(boxes)
+  const old = Buffer.concat([Buffer.from('// '), Buffer.from([0xcf, 0xf0, 0xe8]), Buffer.from(`\n${boxes['src/A.tsx']}`)])
+  await stage(p, { type: 'text', id: finder(p)('src/B.tsx', 'i'), index: 0, value: 'BB' })
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), old)
+  await assert.rejects(stage(p, { type: 'text', id: finder(p)('src/A.tsx', 'h1'), index: 0, value: 'AA' }), /старой кодировке/)
+  assert.throws(() => p.put('src/A.tsx', ''), /старой кодировке/)
+  assert.deepEqual(await p.write(), ['src/B.tsx'])
+  assert.deepEqual(fs.readFileSync(path.join(p.root, 'src/A.tsx')), old)
 })
 
 test('a session branch gets a commit while the working copy stays put', async () => {
@@ -425,11 +826,90 @@ export const Btn = ({ variant = "b", tone }: P) => <button className={tone}>{var
   assert.deepEqual([Object.keys(groups), defaults, required, typed], [['variant', 'tone'], { variant: 'b', tone: 'x' }, ['tone'], true])
 })
 
+test('props that need no code are read from the types', () => {
+  const mod = parseModule('src/Card.tsx', `
+type Tone = 'calm' | 'loud'
+interface CardProps {
+  label: string
+  /** Shows a spinner in place of the value. */
+  busy?: boolean
+  value: React.ReactNode
+  hint?: React.ReactNode
+  icon?: React.ReactNode
+  columns?: 1 | 2 | 3
+  rows?: number
+  tone?: Tone
+  mark?: boolean | 'off'
+  onOpen?: () => void
+  className?: string
+  items: string[]
+}
+export const Card = ({ busy = true, columns = 2, rows, ...rest }: Readonly<CardProps>) => <div {...rest}>{rows}</div>`)
+  const props = Object.fromEntries(mod.components.get('Card').props.map(({ name, ...p }) => [name, p]))
+  assert.deepEqual(Object.keys(props), ['label', 'busy', 'hint', 'columns', 'rows', 'tone', 'mark'])
+  assert.deepEqual(props.busy, { kind: 'flag', optional: true, fallback: true, note: 'Shows a spinner in place of the value.' })
+  assert.deepEqual(props.columns, { kind: 'choice', values: [1, 2, 3], optional: true, fallback: 2 })
+  assert.deepEqual([props.label.kind, props.label.optional, props.rows.kind, props.mark.kind], ['text', false, 'number', 'flag'])
+})
+
+test('keys of phrases are read also where only a part of them is known', () => {
+  const mod = parseModule('src/T.tsx', 'export const T = ({ s, ok }) => <p title={t(ok ? "a.yes" : "a.no")}>{t(`status.${s}`)}{t(`${s}`)}</p>')
+  assert.deepEqual([...mod.elements.values()][0].phrases.sort(), ['a.no', 'a.yes', 'status.*'])
+})
+
+test('слова столбцов таблицы находятся по имени, под которым их передали', async () => {
+  const { p } = project({
+    ...files,
+    'src/locales/ru.json': '{"users":{"name":"Название","empty":"Пусто","saved":"Готово"},"shops":{"name":"Название"}}',
+    'src/T.tsx': `export function T({ rows }) {
+  const columns = useMemo(() => [{ key: "name", title: t("users.name"), render: (row) => <b>{t("users.row")}</b> }], [t])
+  const save = () => toast(t("users.saved"))
+  return <Table columns={columns} empty={t("users.empty")} onSave={save} rows={rows} />
+}
+`,
+    'src/Shops.tsx': 'export const Shops = () => <Table title={t("shops.name")} />\n',
+  })
+  const el = Object.values((await p.model()).elements).find((e) => e.file === 'src/T.tsx' && e.tag === 'Table')
+  assert.deepEqual(el.phrases, ['users.name', 'users.empty'])
+  const words = async (keys) => (await p.findWords({ text: 'Название', keys, files: ['src/T.tsx'] })).phrases.map((f) => f.key)
+  assert.deepEqual(await words(el.phrases), ['users.name'])
+  // The words that are named right here are others, but these can still be told by the file.
+  assert.deepEqual(await words(['users.empty']), ['users.name'])
+})
+
 test('компонент с именем встроенного объекта не подменяет его', () => {
   const mod = parseModule('a.tsx', `import x from './x'\n\nexport const A = () => {\n  if (!x) throw new Error('no')\n  return <div>{x}</div>\n}\n`)
   const s = new MagicString(mod.code)
   assert.equal(addImports(s, mod, [{ component: 'Error', importPath: './error' }]).get('Error'), 'UiError')
   assert.match(s.toString(), /import \{ Error as UiError \} from '.\/error'/)
+})
+
+test('код и примечания вокруг правки остаются', () => {
+  const page = (inside) => `export function A() {\n  return (\n    <main>\n      ${inside}\n      <p>1</p>\n    </main>\n  )\n}\n`
+  const at = (mod, tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const run = (code, type, tag, more) => {
+    const mod = parseModule('a.tsx', code)
+    return render(mod, [{ type, id: at(mod, tag), name: 'x', ...more(mod) }]).code
+  }
+  const drop = (imports) => run(imports + page('<X />'), 'remove', 'X', () => ({})).split('export function')[0]
+  assert.equal(drop('import { X } from "./x"; import { Y } from "./y"; const z = Y\n'), 'import { Y } from "./y"; const z = Y\n')
+  assert.equal(drop('import { X } from "./x" // the mark\nimport { Y } from "./y"\n'), 'import { Y } from "./y"\n')
+  assert.equal(drop('import {\n  W, // first\n  X, // second\n  Y,\n} from "./x"\nY(W)\n'), 'import {\n  W, // first\n  Y,\n} from "./x"\nY(W)\n')
+  assert.equal(drop('import {\n  W, // first\n  X,\n} from "./x"\nW()\n'), 'import {\n  W, // first\n} from "./x"\nW()\n')
+  assert.equal(drop('import { W, X, Y } from "./x"\nY(W)\n'), 'import { W, Y } from "./x"\nY(W)\n')
+  assert.equal(drop('import W, { X } from "./x"\nW()\n'), 'import W from "./x"\nW()\n')
+  assert.equal(drop('import X, { W } from "./x"\nW()\n'), 'import { W } from "./x"\nW()\n')
+
+  const add = (head) => run(head + page('<b />'), 'insert', 'p', (mod) => ({ place: { after: at(mod, 'p') }, code: '<X />', needs: [{ component: 'X', importPath: './x' }, { component: 'Y', importPath: './y' }] })).split('export function')[0]
+  const both = 'import { X } from "./x"\nimport { Y } from "./y"\n\n'
+  assert.equal(add(''), both)
+  assert.equal(add('\uFEFF'), `\uFEFF${both}`)
+  assert.equal(add('// @ts-nocheck\n'), `// @ts-nocheck\n${both}`)
+  assert.equal(add('"use client"\n\n'), `"use client"\n\n${both}`)
+  assert.equal(add('/* Made by us */\n\n/** The page. */\n'), `/* Made by us */\n\n${both}/** The page. */\n`)
+
+  assert.match(run(page('<div>\n        {/* keep the box */}\n      </div>'), 'move', 'p', (mod) => ({ place: { into: at(mod, 'div') } })), /<div>\n {8}\{\/\* keep the box \*\/\}\n {8}<p>1<\/p>\n {6}<\/div>/)
+  assert.match(run(page('<b\n        // why\n        id="b"\n      />'), 'prop', 'b', () => ({ name: 'title', value: 'x' })), /<b\n {8}title="x"\n {8}\/\/ why\n {8}id="b"\n/)
 })
 
 test('без обязательных данных компонент не предлагается, готовый виджет вставляется без текста', () => {
@@ -467,6 +947,274 @@ test('блок не уезжает из условия, от которого з
   assert.ok(move('b', { after: id('h1') }))
 })
 
+test('блок с условием переносится, копируется и уходит вместе с ним', () => {
+  const mod = parseModule('a.tsx', `export function A({ user, rows }) {
+  const admin = useAdmin()
+  return (
+    <main>
+      <h1>Hi</h1>
+      {admin && <Button>Export</Button>}
+      {user ? (
+        <Card />
+      ) : (
+        <Empty />
+      )}
+      {rows.length ? <Table /> : null}
+      {rows.map((r) => <i key={r}>{r}</i>)}
+      {render(<b />)}
+      <p>End</p>
+    </main>
+  )
+}`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const edit = (type, tag, more) => render(mod, [{ type, id: id(tag), name: 'x', ...more }])
+  assert.deepEqual([...mod.elements.values()].filter((e) => e.list).map((e) => [e.tag, e.moves]), [['h1', true], ['Button', true], ['Card', true], ['Empty', true], ['Table', true], ['i', false], ['b', false], ['p', true]])
+  assert.match(edit('move', 'Button', { place: { after: id('p') } }).code, /<h1>Hi<\/h1>\n {6}\{user \? [^]*<p>End<\/p>\n {6}\{admin && <Button>Export<\/Button>\}\n {4}<\/main>/)
+  assert.match(edit('move', 'Empty', { place: { before: id('h1') } }).code, /<main>\n {6}\{user \? \(\n {8}<Card \/>\n {6}\) : \(\n {8}<Empty \/>\n {6}\)\}\n {6}<h1>/)
+  assert.match(edit('duplicate', 'Button').code, /(\{admin && <Button>Export<\/Button>\}\n {6}){2}\{user/)
+  assert.match(edit('remove', 'Button').code, /<\/h1>\n {6}\{user/)
+  assert.match(edit('remove', 'Table').code, /\)\}\n {6}\{rows\.map/)
+  // The other way of the condition stays.
+  assert.match(edit('remove', 'Card').code, /\{user \? null : \(\n {8}<Empty \/>/)
+  assert.match(edit('remove', 'Empty').code, /<Card \/>\n {6}\) : null\}/)
+  assert.throws(() => edit('remove', 'i'), /повторяется/)
+  assert.throws(() => edit('move', 'b', { place: { before: id('h1') } }), /собирается в коде/)
+})
+
+test('рядом с единственной кнопкой в свойстве встаёт вторая, и её можно унести или убрать', () => {
+  const mod = parseModule('a.tsx', `export function A({ can, rows }) {
+  return (
+    <Shell
+      title="Hi"
+      actions={<Button>New</Button>}
+      extra={can && <Link>More</Link>}
+      icon={can ? <Sun /> : <Moon />}
+      cell={(x) => <i>{x}</i>}
+    >
+      <p>End</p>
+      <Row side={<b>1</b>}>{rows.map((r) => <Item key={r} tail={<u>{r}</u>} />)}</Row>
+    </Shell>
+  )
+}`)
+  const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const edit = (type, tag, more) => render(mod, [{ type, id: id(tag), name: 'x', ...more }]).code
+  const moves = (tag) => mod.elements.get(id(tag)).moves
+  assert.deepEqual(['Button', 'Link', 'Sun', 'Moon', 'i', 'b', 'u', 'Shell'].map(moves), [true, true, true, true, false, true, true, false])
+  const text = '<Button>\n  Old\n</Button>'
+  assert.match(edit('insert', 'p', { place: { after: id('Button') }, code: text, needs: [] }), /title="Hi"\n {6}actions=\{\n {8}<>\n {10}<Button>New<\/Button>\n {10}<Button>\n {12}Old\n {10}<\/Button>\n {8}<\/>\n {6}\}\n {6}extra/)
+  assert.match(edit('move', 'p', { place: { before: id('Link') } }), /extra=\{\n {8}<>\n {10}<p>End<\/p>\n {10}\{can && <Link>More<\/Link>\}\n {8}<\/>\n {6}\}\n[^]*>\n {6}<Row/)
+  assert.match(edit('duplicate', 'b'), /<Row side=\{\n {8}<>\n {10}<b>1<\/b>\n {10}<b>1<\/b>\n {8}<\/>\n {6}\}>/)
+  assert.match(edit('move', 'Button', { place: { after: id('p') } }), /title="Hi"\n {6}extra[^]*<p>End<\/p>\n {6}<Button>New<\/Button>\n/)
+  assert.match(edit('move', 'Link', { place: { into: id('Shell') } }), /<\/Row>\n {6}\{can && <Link>More<\/Link>\}\n {4}<\/Shell>/)
+  assert.doesNotMatch(edit('remove', 'Link'), /extra/)
+  assert.match(edit('remove', 'Sun'), /icon=\{can \? null : <Moon \/>\}/)
+  assert.match(edit('wrap', 'Button', { classes: 'flex' }), /actions=\{<div className="flex"><Button>New<\/Button><\/div>\}/)
+  assert.equal(edit('move', 'Button', { place: { after: id('Button') } }), mod.code)
+  assert.throws(() => edit('move', 'u', { place: { after: id('p') } }), /r/)
+})
+
+test('в другом файле блок сохраняет всё, что значили его имена', async () => {
+  const { p } = project({
+    'src/Home.tsx': `import * as React from "react"
+import { Plus } from "./icons"
+import { useCart } from "./cart"
+import { price } from "./money"
+import type { Row } from "./types"
+import { Part as SidePart, type Kind } from "./Side"
+
+export type Mode = "a"
+
+export function Home() {
+  const { rows } = useCart()
+  return (
+    <main>
+      <section>
+        <Tile icon={Plus} look={{ Plus }} plus={rows[0].Plus}>{price(100)}</Tile>
+        <SidePart kind={"x" as Kind} mode={"a" as Mode} />
+        <React.Fragment>{(rows as Row[]).length}</React.Fragment>
+      </section>
+      <h1>Hi</h1>
+    </main>
+  )
+}
+
+export const Tile = (props) => <b {...props} />
+`,
+    'src/Side.tsx': `import React from "react"
+import { useCart } from "./other"
+import { Plus } from "./math"
+
+export type Kind = "x"
+export function Part() { return <i /> }
+export function Side() {
+  const all = useCart().map((x) => x.price)
+  return (
+    <aside>
+      <p>{Plus(1, 2)}</p>
+    </aside>
+  )
+}
+`,
+    'src/icons.tsx': 'export const Plus = () => <svg />\n',
+    'src/types.ts': 'export type Row = {}\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await stage(p, { type: 'move', id: id('section'), place: { after: id('p') } })
+  const side = (await p.output()).find((o) => o.file === 'src/Side.tsx').after
+  assert.equal(side, `import React from "react"
+import { useCart as useUiCart } from "./cart"
+import { Tile } from "./Home"
+import type { Mode } from "./Home"
+import { Plus as UiPlus } from "./icons"
+import { price } from "./money"
+import { useCart } from "./other"
+import { Plus } from "./math"
+import type { Row } from "./types"
+
+export type Kind = "x"
+export function Part() { return <i /> }
+export function Side() {
+  const { rows } = useUiCart()
+  const all = useCart().map((x) => x.price)
+  return (
+    <aside>
+      <p>{Plus(1, 2)}</p>
+      <section>
+        <Tile icon={UiPlus} look={{ Plus: UiPlus }} plus={rows[0].Plus}>{price(100)}</Tile>
+        <Part kind={"x" as Kind} mode={"a" as Mode} />
+        <React.Fragment>{(rows as Row[]).length}</React.Fragment>
+      </section>
+    </aside>
+  )
+}
+`)
+})
+
+test('первые импорты файла встают по порядку, а типы React известны и без импорта', async () => {
+  const { p } = project({
+    'src/Home.tsx': `import { Go } from "./go"
+import { cn } from "@/lib/cn"
+import { Link } from "react-router"
+
+export function Home() {
+  return (
+    <main>
+      <Link to="/" className={cn("p-4")}><Go /></Link>
+      <button onClick={(event: React.MouseEvent) => event.preventDefault()}>Go</button>
+    </main>
+  )
+}
+`,
+    'src/Side.tsx': 'export const Side = () => <aside><p>x</p></aside>\n',
+    'src/Bar.tsx': 'import * as React from "react"\n\nexport const Bar = () => <nav><b>x</b></nav>\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  await stage(p, { type: 'move', id: id('Link'), place: { after: id('p') } })
+  assert.match(p.current('src/Side.tsx'), /^import \{ Link \} from "react-router"\nimport \{ cn \} from "@\/lib\/cn"\nimport \{ Go \} from ".\/go"\n\nexport const Side/)
+  await stage(p, { type: 'move', id: id('button'), place: { after: id('b') } })
+  assert.match(p.current('src/Bar.tsx'), /^import \* as React from "react"\n\nexport const Bar = .*React\.MouseEvent/)
+})
+
+test('условие остаётся на месте, когда на другой странице о нём не знают', async () => {
+  const { p } = project({
+    'src/Home.tsx': 'import { Button } from "./ui"\n\nexport function Home({ admin }) {\n  return (\n    <main>\n      <h1>Hi</h1>\n      {admin && <Button>Go</Button>}\n    </main>\n  )\n}\n',
+    'src/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <p>x</p>\n    </aside>\n  )\n}\n',
+    'src/Bar.tsx': 'export function Bar({ admin }) {\n  return (\n    <nav>\n      <b>x</b>\n    </nav>\n  )\n}\n',
+    'src/ui.tsx': 'export const Button = (props) => <button {...props} />\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  const out = async (file) => (await p.output()).find((o) => o.file === file)?.after
+  p.copy([id('Button')], 'one')
+  assert.equal((await p.track(() => p.paste({ after: id('p') }, 'one', 'copy'))).left, 'admin')
+  assert.match(await out('src/Side.tsx'), /<p>x<\/p>\n {6}<Button>Go<\/Button>/)
+  // At home the condition is known, and it comes along.
+  assert.equal((await p.track(() => p.paste({ before: id('h1') }, 'one', 'copy'))).left, undefined)
+  assert.match(await out('src/Home.tsx'), /<main>\n {6}\{admin && <Button>Go<\/Button>\}\n {6}<h1>/)
+  // A move never opens to everyone what only some may see.
+  await assert.rejects(stage(p, { type: 'move', id: id('Button'), place: { after: id('p') } }), /admin/)
+})
+
+test('состояние остаётся в своём компоненте, а общее для всех есть и в другом', async () => {
+  const { p } = project({
+    'src/Page.tsx': `import { useRef } from "react"
+import { useForm } from "react-hook-form"
+import { useTranslation } from "react-i18next"
+import { useDisclosure, useIsMobile, useMenu, useUser } from "./hooks"
+import { useCart } from "./store"
+
+export function Page() {
+  const { t } = useTranslation()
+  const { isOpen, onOpen } = useDisclosure()
+  const { show } = useMenu()
+  const isMobile = useIsMobile()
+  const user = useUser()
+  const box = useRef(null)
+  const { register } = useForm()
+  const rows = useCart()
+  return (
+    <main>
+      <a onClick={onOpen}>1</a>
+      <b onClick={show}>1</b>
+      <i ref={box}>1</i>
+      <u {...register("x")}>1</u>
+      <h1>{t("hi")}</h1>
+      <h2>{isMobile ? 1 : 2}</h2>
+      <h3>{user.name}</h3>
+      <h4>{rows.length}</h4>
+    </main>
+  )
+}
+
+export function Header() {
+  const { isOpen, onOpen } = useDisclosure()
+  return (
+    <header>
+      <p>x</p>
+    </header>
+  )
+}
+`,
+    'src/Side.tsx': 'export function Side() {\n  return (\n    <aside>\n      <s>x</s>\n    </aside>\n  )\n}\n',
+    'src/hooks.ts': `import * as React from "react"
+import { useContext, useEffect, useState as useKept } from "react"
+const User = React.createContext(null)
+export function useDisclosure() {
+  const [isOpen, setOpen] = useKept(false)
+  const onOpen = () => setOpen(true)
+  return { isOpen, onOpen }
+}
+export const useMenu = () => {
+  const menu = useDisclosure()
+  return React.useMemo(() => ({ show: menu.onOpen }), [menu])
+}
+export function useIsMobile() {
+  const [is, setIs] = React.useState<boolean | undefined>(undefined)
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)")
+    query.addEventListener("change", () => setIs(query.matches))
+  }, [])
+  return !!is
+}
+export const useUser = () => useContext(User)
+`,
+    'src/store.ts': 'import { create } from "zustand"\nexport const useCart = create((set) => ({ rows: [], add: () => set({}) }))\n',
+  })
+  const { elements } = await p.model()
+  const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
+  for (const place of [{ after: id('p') }, { after: id('s') }]) {
+    for (const [tag, name] of Object.entries({ a: 'onOpen', b: 'show', i: 'box', u: 'register' })) await assert.rejects(stage(p, { type: 'move', id: id(tag), place }), new RegExp(`связан с тем, что рядом \\(${name}\\)`))
+    for (const tag of ['h1', 'h2', 'h3', 'h4']) await stage(p, { type: 'duplicate', id: id(tag) })
+    for (const tag of ['h1', 'h2', 'h3', 'h4']) await stage(p, { type: 'move', id: Object.values((await p.model()).elements).findLast((e) => e.tag === tag && e.owner.endsWith('#Page')).id, place })
+  }
+  for (const [file, from] of [['src/Page.tsx', 'export function Header'], ['src/Side.tsx', 'export function Side']]) {
+    const code = p.current(file)
+    for (const line of ['const { t } = useTranslation()', 'const isMobile = useIsMobile()', 'const user = useUser()', 'const rows = useCart()']) assert.ok(code.slice(code.indexOf(from)).includes(line), `${file}: ${line}`)
+  }
+})
+
 test('в другую ветку условия блок тоже не переносится', () => {
   const mod = parseModule('a.tsx', `export function A({ user }) {
   return <main>{user ? <section><p>{user.name}</p></section> : <aside><b>Hi</b></aside>}</main>
@@ -492,5 +1240,7 @@ test('вариант от Claude начинается со страницы бе
   const before = p.drafted()[0].code
   await p.track(() => p.stagePatches([{ file: 'src/Home.tsx', before, after: before.replace('text-xl', 'text-5xl') }, { file: 'src/New.tsx', before: null, after: 'export const New = () => <b>N</b>\n' }], 'first', 'T'))
   assert.match(p.drafted()[0].code, /text-5xl/)
-  assert.deepEqual(p.drafted(['first']), [{ file: 'src/Home.tsx', code: before }])
+  const base = p.as({ ...p.state(), edits: p.edits.filter((e) => e.pair !== 'first') })
+  assert.deepEqual(base.drafted(), [{ file: 'src/Home.tsx', code: before }])
+  assert.equal(p.edits.length, 3, 'сам проект не меняется')
 })

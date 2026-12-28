@@ -4,28 +4,35 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
 import { changeConfig, readConfig } from './config.js'
+import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { preview } from './draft.js'
+import { entryOf } from './gate.js'
 import { git } from './git.js'
 import { readKeys, saveKeys } from './keys.js'
+import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
 import { Project } from './project.js'
+import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
 import { needsReload } from './reload.js'
-import { forget, launch, others, register } from './registry.js'
+import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
 import { EditError, unmarked } from './render.js'
-import { fingerprint, Sessions } from './sessions.js'
+import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { getSpeech, recognise, speech } from './speech.js'
 import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
-import { DIRECTIONS, plainTask, Tasks } from './tasks.js'
+import { translate } from './translate.js'
+import { answered, DIRECTIONS, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 const STAGE = 'virtual:tasweer-stage'
+/** The stage that stands inside the app itself. */
+const INSIDE = '-inside'
 
 /** Vite 6 and newer keep the browser's modules in an environment; before that they belonged to the server. */
 const clientOf = (server) =>
@@ -41,10 +48,12 @@ export default function tasweer(given = {}, chosen = false) {
   let project
   /** @type {Sessions} */
   let sessions
+  /** @type {Phrases} */
+  let phrases
   let config
   let classFile
   let options
-  /** Set when the project loads the plugin itself and was also opened with the command. */
+  /** Set when the project loads the plugin itself and was also opened with the command, or is open elsewhere. */
   let spare = false
 
   const plugin = {
@@ -70,6 +79,12 @@ export default function tasweer(given = {}, chosen = false) {
 
     async configureServer(server) {
       if (spare) return
+      // The command has looked before it started the server.
+      const other = chosen ? null : await editorOf(config.root)
+      if (other) {
+        spare = true
+        return config.logger.warn(`  Tasweer: проект уже открыт в редакторе, ${other}\n  Здесь сайт работает без редактора: два сервера спорили бы за одни и те же правки.`)
+      }
       const env = clientOf(server)
       adoptProject(config.root)
       options = readConfig(config.root, given)
@@ -81,13 +96,14 @@ export default function tasweer(given = {}, chosen = false) {
       await project.loadPalette()
       sessions = new Sessions(config.root)
       project.load(sessions.current)
+      phrases = new Phrases({ project, modules: () => env.moduleGraph.idToModuleMap.values(), send: (event, data) => server.ws.send(event, data) })
       writeClasses()
       serve(server)
     },
 
     async resolveId(source, importer) {
       if (spare || !project) return
-      if (source === STAGE) return `\0${STAGE}`
+      if (source === STAGE || source === STAGE + INSIDE || source === PAGE) return `\0${source}`
       // Files that so far exist only in drafts.
       const created = project.created()
       if (!created.length) return
@@ -105,7 +121,8 @@ export default function tasweer(given = {}, chosen = false) {
     },
 
     async load(id) {
-      if (id === `\0${STAGE}` && !spare) return stageModule(await project.model(), config.base, `/${project.rel(project.cssFile() ?? '')}`, options.wrap)
+      if (id === `\0${PAGE}` && !spare) return pageModule(config.base)
+      if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
       if (spare || !project || id.startsWith('\0') || /[?&](raw|url|worker)\b/.test(id)) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (project.edits.some((e) => e.file === rel)) return project.isModule(rel) ? (project.exists(rel) ? undefined : '') : project.text(rel)
@@ -122,7 +139,7 @@ export default function tasweer(given = {}, chosen = false) {
           return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n`, map: null }
         }
         if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: `${code}\n${await draftCss(config.root, project.draftClasses())}`, map: null }
-        if (!project.isSource(path.normalize(file))) return
+        if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
         let mod
         try {
           mod = project.parse(project.rel(file), code)
@@ -130,14 +147,29 @@ export default function tasweer(given = {}, chosen = false) {
         } catch {
           return // A syntax error: Vite reports it better than we would.
         }
-        return preview(project.showOriginal ? mod : project.live(mod))
+        const gate = await project.gate()
+        return preview(project.showOriginal ? mod : project.live(mod), gate?.file === mod.file ? gate : null)
+      },
+    },
+
+    /** Phrases that were changed in a code editor, by a colleague, or written to their files by us. Tailwind has to see the files first. */
+    handleHotUpdate: {
+      order: 'post',
+      handler({ file, modules }) {
+        if (spare || !project) return
+        const rel = project.rel(path.normalize(file))
+        // Without an id it is only a file that Tailwind reads classes from.
+        if (phrases.tell([rel]).has(rel)) return modules.filter((m) => !m.id)
       },
     },
 
     transformIndexHtml(html, { path: url }) {
-      if (spare || url.startsWith('/__tasweer')) return
+      if (spare || (url.startsWith('/__tasweer') && url !== '/__tasweer/stage')) return
       const source = sessions?.data.url && dataSource()
+      const own = { tag: 'script', attrs: { type: 'module', src: `${config.base}@id/__x00__${PAGE}` }, injectTo: 'head' }
+      if (url === '/__tasweer/stage') return source ? [own, { tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : [own]
       return [
+        own,
         { tag: 'script', injectTo: 'body', children: launcher(config.base) },
         ...(source ? [{ tag: 'script', injectTo: 'head-prepend', children: shim(config.base, source, sessions.data.writes) }] : []),
         // After the one above, so that it is asked first.
@@ -159,6 +191,8 @@ export default function tasweer(given = {}, chosen = false) {
 
   function serve(server) {
     const repo = git(config.root)
+    /** Something that nobody waits for has failed. */
+    const report = (error) => config.logger.error(`[tasweer] ${error.stack}`)
     const written = new Set()
     const listeners = new Set()
     const tell = (event, data = {}) => {
@@ -166,38 +200,292 @@ export default function tasweer(given = {}, chosen = false) {
     }
     const pictures = new Pictures(config.root)
     const sweep = () => pictures.sweep(sessions.list.flatMap((s) => s.tasks))
-    const tasks = new Tasks({
-      root: config.root,
-      picture: (name) => pictures.file(name),
-      uiDir: () => project.uiDir,
-      // A variant starts from the page as it was, not from another variant that is being tried on.
-      drafted: (task) => project.drafted(task.group ? variantsOf(task.group).map((t) => t.id) : []),
-      changed() {
-        sessions.save()
-        for (const res of listeners) res.write('data: changed\n\n')
-      },
-    })
+    const working = (task) => ['running', 'waiting'].includes(task.status)
+    const sessionOf = (task) => sessions.list.find((s) => s.tasks.includes(task))
+    /** The project with the edits that a task belongs to: by now another set may be open. */
+    const projectOf = (task) => {
+      const session = sessionOf(task)
+      if (!session || session === sessions.current) return project
+      const other = project.as(session)
+      other.follow(other.scan().mods)
+      return other
+    }
+    /** Where the changes that came from a message are now. */
+    const placeOf = (task, i) => {
+      // An answer that an older version has put on the page is known only by its edits.
+      if (projectOf(task).edits.some((e) => e.pair === pairOf(task, i))) return 'page'
+      if (!task.turns[i]?.patches.length) return null
+      return task.turns[i].applied ? 'files' : 'off'
+    }
     const taskOf = (id) => {
       const task = sessions.current?.tasks.find((t) => t.id === id)
       if (!task) throw new EditError('Задача не найдена.')
       return task
     }
-    const variantsOf = (group) => (sessions.current?.tasks ?? []).filter((t) => t.group === group)
-    const tried = (task) => project.edits.some((e) => e.pair === task.id)
+    const variantsOf = (group) => sessions.list.flatMap((s) => s.tasks).filter((t) => group && t.group === group)
+    const pairsOf = (task) => task.turns.map((_, i) => pairOf(task, i))
+    const tried = (task) => project.edits.some((e) => pairsOf(task).includes(e.pair))
+    /** What the element is in the code that Claude will see. */
+    const locate = (id, from = project) => {
+      const file = id.replace(/:[^:]+:\d+$/, '')
+      const mod = from.isModule(file) && from.live(from.read(file))
+      const element = mod && mod.elements.get(id)
+      if (!element) return null
+      const plain = from.drafted().find((d) => d.file === file)?.code ?? mod.code
+      const code = unmarked(mod.code.slice(element.node.start, element.node.end))
+      // Imports dropped on the way out shift the lines Claude will see.
+      const place = plain.indexOf(code)
+      return { file, line: place < 0 ? element.line : plain.slice(0, place).split('\n').length, code: code.slice(0, 4000) }
+    }
+    /** What Claude starts from. For a variant it is the page as it was, not another variant that is being tried on. */
+    const baseOf = (task) => {
+      const from = projectOf(task)
+      const pairs = variantsOf(task.group).flatMap(pairsOf)
+      return pairs.length ? from.as({ ...from.state(), edits: from.edits.filter((e) => !pairs.includes(e.pair)) }) : from
+    }
+    const tasks = new Tasks({
+      root: config.root,
+      picture: (name) => pictures.file(name),
+      uiDir: () => project.uiDir,
+      drafted: (task) => baseOf(task).drafted(),
+      locate: (task) => task.element && locate(task.element, baseOf(task)),
+      place: placeOf,
+      others: (task) =>
+        (sessionOf(task)?.tasks ?? [])
+          .filter((t) => t !== task && (!t.group || t.group !== task.group) && answered(t) >= 0)
+          .slice(0, 5)
+          .reverse()
+          .map((t) => ({ label: t.label, text: t.turns[answered(t)].text, answer: t.turns[answered(t)].answer })),
+      heard,
+      finished: (task) => (queue = queue.then(() => settle(task)).catch(report)),
+      changed() {
+        sessions.save()
+        tell('message')
+      },
+    })
+    /** Words come many times a second, and nobody reads that fast. */
+    const quiet = new Map()
+    const often = (event, id, news, still) => {
+      if (quiet.has(id)) return void Object.assign(quiet.get(id), news)
+      quiet.set(id, {})
+      tell(event, { id, ...news })
+      setTimeout(() => {
+        const next = quiet.get(id)
+        quiet.delete(id)
+        if (Object.keys(next).length && still()) tell(event, { id, ...next })
+      }, 100)
+    }
+    function heard(task, words) {
+      often('talk', task.id, { step: task.step, ...(words !== null && { words }) }, () => working(task))
+    }
+    const heardStep = (session, step, line) => often('talk', `${session}/${step}`, { step: line }, () => deliveries.has(session))
+    /** Edits of a message go to the drafts, where they show on the page and wait for "apply" as always. */
+    const putOn = (task, i, where = project) => where.stagePatches(task.turns[i].patches, pairOf(task, i), task.group ? `${task.turns[0].text} Вариант ${task.variant}` : task.turns[i].text)
+    /** Groups in which the person has already looked for themselves. */
+    const compared = new Set()
+    const wear = (task) => {
+      const before = project.edits
+      try {
+        const files = takeOff(task.group)
+        return [...new Set([...files, ...putOn(task, answered(task)).files])]
+      } catch (error) {
+        project.edits = before
+        throw error
+      }
+    }
+    /** New edits remember the page that they were made on. */
+    const signed = async (where, page, run) => {
+      const known = new Set(where.edits.map((e) => e.uid))
+      const result = await run()
+      for (const e of where.edits) if (page && !known.has(e.uid)) e.page = page
+      return result
+    }
+    /** What Claude has done goes to the page at once: it is a draft, and one press takes it back. */
+    async function settle(task) {
+      const session = sessionOf(task)
+      if (!session || task.status !== 'review') return
+      if (task.group) {
+        // Of several variants the first one that is ready shows itself.
+        const on = variantsOf(task.group).find(tried)
+        if (session === sessions.current && (on === task || (!on && !compared.has(task.group)))) await change(() => wear(task), undefined, task.where?.page)
+        return
+      }
+      const i = answered(task)
+      try {
+        if (session === sessions.current) {
+          if (unchanged(task.turns[i])) sessions.entitle(task.turns[i].text)
+          await change(() => putOn(task, i), undefined, task.where?.page)
+        } else {
+          const other = projectOf(task)
+          await other.track(() => signed(other, task.where?.page, () => putOn(task, i, other)))
+          Object.assign(session, other.state(), { updated: new Date().toISOString() })
+        }
+        task.status = 'done'
+        const waiting = deliveries.get(session.id)
+        if (waiting?.fixing === task.id && session === sessions.current && waiting.print !== printOf()) await deliver(waiting.auto)
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+        // The message stays without an answer, so it can be asked again.
+        Object.assign(task.turns[i], { answer: '', patches: [] })
+        Object.assign(task, { status: 'failed', claude: null, problem: 'Пока Claude работал, это место в коде изменилось, и правка к нему уже не подходит. Повторите, и он сделает то же на новом коде.' })
+      }
+    }
     /** Takes a tried variant off the page. Returns the files that change. */
     const takeOff = (group) =>
       variantsOf(group).flatMap((task) => {
-        const edits = project.edits.filter((e) => e.pair === task.id)
+        const edits = project.edits.filter((e) => pairsOf(task).includes(e.pair))
         return edits.length ? project.unstage(edits[0].uid) : []
       })
     /** The variant on the page is the chosen one, and the others are not needed any more. */
     const keep = (group) => {
       const chosen = variantsOf(group).find(tried)
-      if (!chosen) return
+      if (!chosen) return null
       for (const task of variantsOf(group)) if (task !== chosen) tasks.stop(task)
-      Object.assign(chosen, { status: 'done', changes: [], group: null })
-      sessions.current.tasks = sessions.current.tasks.filter((t) => t.group !== group)
+      sessions.current.tasks = sessions.current.tasks.filter((t) => t === chosen || t.group !== group)
+      Object.assign(chosen, { status: 'done', group: null })
       sweep()
+      return chosen
+    }
+    /** Edits leave the drafts when they are written to the files, and come back when that is undone. */
+    const follow = (before) => {
+      const has = (edits, pair) => edits.some((e) => e.pair === pair)
+      for (const task of sessions.current?.tasks ?? []) {
+        task.turns.forEach((turn, i) => {
+          const was = has(before, pairOf(task, i))
+          if (was !== has(project.edits, pairOf(task, i))) turn.applied = was
+        })
+      }
+    }
+    /** Claude is asked for the words of other languages. `problem` tells why it did not work out the last time. */
+    let translation = { busy: false, problem: '' }
+    const closing = new AbortController()
+    async function translateRest() {
+      const session = sessions.current
+      const asked = project.behind()
+      if (translation.busy || !asked.length) return
+      translation = { busy: true, problem: '' }
+      let problem = ''
+      try {
+        const said = await translate(asked, closing.signal)
+        const put = queue.then(() => session === sessions.current && change(() => project.stageTranslations(asked, said)))
+        queue = put.catch(() => {})
+        await put
+        if (said.some((words, i) => asked[i].left.some(({ locale }) => !words[locale]))) problem = 'Claude перевёл не все фразы. Попробуйте ещё раз или впишите остальные сами.'
+      } catch (error) {
+        problem = error.message
+      }
+      translation = { busy: false, problem }
+      tell('message')
+    }
+    /** Edits on their way to a review, by the set they come from. */
+    const deliveries = new Map()
+    /** Whether a written file holds more than Tasweer has put there: with all of that taken back it is not the one of the last commit. */
+    const isMixed = async (file, head) => {
+      let text = project.disk(file)
+      for (const { files } of project.past.toReversed()) {
+        if (text === null || text === head) break
+        const step = files?.[file]
+        if (step) text = text === step.after ? step.before : ((step.before === null ? null : await repo.merge(text, step.after, step.before)) ?? text)
+      }
+      return text !== head
+    }
+    /** The edits as files: what is written and not in a commit yet, and the drafts over it. */
+    const outgoing = async () => {
+      const files = new Map()
+      const at = (file) => repo.at('HEAD', file)
+      for (const file of written) {
+        if (!project.exists(file)) continue
+        const head = await at(file)
+        files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
+      }
+      for (const { file, before, after } of await project.output()) {
+        const head = await at(file)
+        const base = written.has(file) ? head : before
+        if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
+      }
+      return [...files.values()]
+    }
+    const printOf = () => fingerprint(project.edits) + [...written]
+    async function deliver(auto) {
+      const session = sessions.current
+      if (!session) throw new EditError('Отправлять пока нечего.')
+      const files = await outgoing()
+      const { edits } = await project.model()
+      const last = deliveries.get(session.id)
+      // What is on its way to the server is not called back.
+      if (last?.status === 'sending') return
+      last?.stop()
+      const delivery = new Delivery({
+        repo,
+        session,
+        checks: options.checks,
+        off: sessions.off,
+        requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
+        files,
+        waiting: edits.filter((e) => e.stale).map((e) => e.file),
+        typed: last?.typed,
+        changed: () => tell('message'),
+        heard: (step, line) => heardStep(session.id, step, line),
+        // What is not an edit goes only when the person has seen that it does.
+        ready: () => delivery.auto && delivery.passed && !delivery.mixed.length && !delivery.extra && dispatch(session, delivery).catch(report),
+      })
+      Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries([...writtenIn(project.past), ...edits.filter((e) => !e.stale)].map((e) => [e.uid, e.v ?? 0])) })
+      deliveries.set(session.id, delivery)
+      delivery.start().catch(report)
+    }
+    const delivering = () => {
+      const delivery = deliveries.get(sessions.current?.id)
+      if (!delivery) throw new EditError('Эта отправка уже закончена.')
+      return delivery
+    }
+    /** What the panel needs to know about the way of the open set to a review. */
+    const plainDelivery = () => {
+      const { current } = sessions
+      const delivery = current && deliveries.get(current.id)
+      if (!delivery) return null
+      // Claude may also answer that there is nothing to change.
+      const fixing = current.tasks.some((task) => task.id === delivery.fixing && (working(task) || task.status === 'review'))
+      return { ...delivery.plain(), id: current.id, auto: delivery.auto, outdated: delivery.print !== printOf(), fixing }
+    }
+    /** The edits leave this computer. The person has said so. */
+    async function dispatch(session, delivery, anyway) {
+      const sent = await delivery.send(anyway)
+      if (!sent) return
+      if (deliveries.get(session.id) === delivery) deliveries.delete(session.id)
+      session.sent = { ...sent, marks: delivery.marks, edits: delivery.edits }
+      sessions.save()
+      queue = queue.then(async () => {
+        // In the branch of a task the folder gets the commit too: the person goes on from there.
+        if (delivery.task && delivery.task === (await repo.status()).branch) await update(`${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
+        await accept()
+        await stand(true)
+      }).catch(report)
+      await queue
+      tell('message')
+    }
+    /** The sent sets are known to the update: their files on the disk are not a second version of the same thing. */
+    const update = (follow) => repo.update(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), follow)
+    /** Edits that came back with the code of the branch are not edits any more. */
+    async function accept() {
+      for (const session of sessions.list) {
+        const { sent } = session
+        if (!sent || sent.taken) continue
+        sent.merged ||= await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent)
+        // On the branch that was sent the folder has them too, but only for as long as the person looks at it.
+        if (!(sent.merged || sent.task) || !(await repo.holds('HEAD', sent))) continue
+        sent.taken = true
+        const own = session === sessions.current ? project : session
+        const left = own.edits.filter((e) => sent.marks[e.uid] !== (e.v ?? 0))
+        const gone = own.edits.filter((e) => !left.includes(e))
+        const before = own.edits
+        own.edits = left
+        session.applied += gone.length
+        if (own !== project) continue
+        follow(before)
+        await reopen()
+        await refresh([...new Set(gone.map((e) => e.file))])
+      }
+      sessions.save()
     }
     const reopen = async () => {
       written.clear()
@@ -206,14 +494,39 @@ export default function tasweer(given = {}, chosen = false) {
       for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
     }
     reopen()
+    sweepCopies(repo)
+    server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
+    /**
+     * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
+     * will do, and when it says something new the editor asks again.
+     */
+    let stands = null
+    let asking = null
+    const stand = async (fresh = false) => {
+      if (fresh) {
+        await asking
+        stands = null
+      }
+      asking ??= repo.status().then((next) => {
+        const other = stands && JSON.stringify(stands) !== JSON.stringify(next)
+        stands = next
+        asking = null
+        if (other) tell('message')
+      })
+      return stands ?? asking.then(() => stands)
+    }
     /** What the last look at the server of the repository gave, and whether an update brought other dependencies. */
-    const news = { checking: false, failed: null, dependencies: false }
+    const news = { checking: false, failed: null, dependencies: false, server: false }
+    /** Without a server there is nobody to send edits to. */
+    const knowServer = () => repo.serverOf().then((name) => (news.server = Boolean(name)), () => {})
+    knowServer()
     let looked = 0
     const look = async () => {
       if (news.checking || Date.now() - looked < 15_000) return
       looked = Date.now()
       news.checking = true
-      const before = JSON.stringify([await repo.status(), news.failed])
+      const before = JSON.stringify([await stand(true), news.failed])
+      await knowServer()
       try {
         await repo.fetch()
         news.failed = null
@@ -221,14 +534,19 @@ export default function tasweer(given = {}, chosen = false) {
         news.failed = error.killed ? 'Сервер не ответил за минуту.' : (error.stderr || error.message).trim().split('\n').at(-1)
       }
       news.checking = false
-      if (JSON.stringify([await repo.status(), news.failed]) !== before) for (const res of listeners) res.write('data: changed\n\n')
+      await (queue = queue.then(accept).catch(() => {}))
+      if (JSON.stringify([await stand(true), news.failed]) !== before) tell('message')
     }
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
       try {
         const { clash, dependencies } = await run()
         news.dependencies ||= dependencies
-        if (!clash.length) await reopen()
+        if (!clash.length) {
+          await reopen()
+          await accept()
+        }
+        await stand(true)
         const next = await state()
         sessions.save()
         return { ...next, clash }
@@ -244,8 +562,9 @@ export default function tasweer(given = {}, chosen = false) {
     // Requests change shared drafts, so they run one after another.
     let queue = Promise.resolve()
 
-    const refresh = async (files) => {
+    const refresh = async (files, alive = true) => {
       const env = clientOf(server)
+      const said = alive ? phrases.tell(files) : new Set()
       const targets = files.map((f) => path.join(config.root, f))
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
@@ -255,6 +574,11 @@ export default function tasweer(given = {}, chosen = false) {
         for (const mod of mods ?? []) {
           // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
           if (!mod.id) continue
+          // The page has the new phrases already, and gets the file with them the next time it is loaded.
+          if (said.has(project.rel(file))) {
+            env.moduleGraph.invalidateModule(mod)
+            continue
+          }
           if (/\.[jt]sx?$/.test(file) && needsReload(mod, read)) {
             whole = true
             env.moduleGraph.invalidateModule(mod)
@@ -264,53 +588,80 @@ export default function tasweer(given = {}, chosen = false) {
           if (project.exists(project.rel(file)) || project.created().includes(project.rel(file))) await env.reloadModule(mod)
           else env.moduleGraph.invalidateModule(mod)
         }
-        if (config.publicDir && file.startsWith(config.publicDir + path.sep)) whole = true
+        if (config.publicDir && file.startsWith(config.publicDir + path.sep) && !said.has(project.rel(file))) whole = true
       }
       if (whole) server.ws.send({ type: 'full-reload' })
     }
+    // What the page cannot change by itself it gets in the usual way.
+    server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
     const state = async () => {
       const model = await project.model()
       const { current } = sessions
       if (current) Object.assign(current, project.state(), { written: [...written] })
       return {
         ...model,
-        git: { ...(await repo.status()), ...news },
+        git: { ...(await stand()), ...news },
         written: [...written],
+        told: project.told(written),
         session: current?.id ?? null,
         sessions: sessions.summary(),
-        tasks: (current?.tasks ?? []).map(plainTask),
+        tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
+        delivery: plainDelivery(),
+        translation,
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
         speech: speech(),
         project: { name: path.basename(config.root), root: config.root, url: address },
       }
     }
-    /** Drafts live in the session: note the time and save after every change. */
+    /** Nothing has been changed in the open set, or all of it has been taken back. A question that Claude has answered changes nothing. */
+    const unchanged = (but = null) => {
+      const { tasks, applied, saved, sent } = sessions.current
+      const isQuestion = ({ answer, patches }) => answer && !patches.length
+      return !project.edits.length && !applied && !saved && !sent && tasks.every((t) => t.turns.every((turn) => turn === but || isQuestion(turn)))
+    }
     /** Any new step shows the page with its edits again. Returns the files that were shown without them. */
     const reveal = () => {
       const files = project.showOriginal ? project.edits.map((e) => e.file) : []
       project.showOriginal = false
       return files
     }
-    const change = async (run) => {
+    /** Drafts live in the session: note the time and save after every change. */
+    const change = async (run, title, page) => {
       if (!sessions.current) sessions.create()
-      let select = null
+      const first = unchanged()
+      let told = { select: null, left: null, shared: null }
       const files = await project.track(async () => {
-        const result = await run()
-        select = result.select ?? null
+        const result = await signed(project, page, run)
+        if (result.files) told = { select: result.select ?? null, left: result.left ?? null, shared: result.shared ?? null }
         return result.files ?? result
       })
       await refresh([...new Set([...files, ...reveal()])])
+      if (first) sessions.entitle(title)
       const next = await state()
       sessions.current.updated = new Date().toISOString()
       sessions.save()
-      return { ...next, select }
+      return { ...next, ...told }
     }
+    /** All of it or nothing. */
+    const together = (run, title, page) =>
+      change(async () => {
+        const { edits, sources } = project
+        try {
+          return await run()
+        } catch (error) {
+          Object.assign(project, { edits, sources })
+          throw error
+        }
+      }, title, page)
     const travel = async (from, to, back) => {
       const hidden = reveal()
+      const before = project.edits
+      const step = project[from].at(-1)
       const { drafts, files } = project.travel(from, to, back)
+      if (files.length) follow(before)
       const dirty = await repo.dirty(files).catch(() => files)
-      for (const file of files) dirty.includes(file) ? written.add(file) : written.delete(file)
+      for (const file of files) dirty.includes(file) && !(back && step.files[file].first) ? written.add(file) : written.delete(file)
       await refresh([...new Set([...drafts, ...hidden])])
       const next = await state()
       sessions.save()
@@ -325,25 +676,16 @@ export default function tasweer(given = {}, chosen = false) {
 
     const routes = {
       model: () => state(),
-      edit: ({ edit }) =>
-        change(async () => {
-          // Several edits sent together count as one step for undo.
-          const before = project.edits
-          const files = []
-          let select = null
-          try {
-            for (const e of [edit].flat()) {
-              const done = await project.stage(e)
-              files.push(...done.files)
-              select = done.select ?? select
-            }
-          } catch (error) {
-            project.edits = before
-            throw error
-          }
-          return { files: [...new Set(files)], select }
-        }),
-      unstage: ({ uid }) => change(() => project.unstage(uid)),
+      /** Several edits sent together count as one step for undo. */
+      edit: ({ edit, title, page }) => together(() => project.stageAll([edit].flat()), title, page),
+      unstage: ({ uid, changes }) => change(() => [uid].flat().flatMap((one) => project.unstage(one, changes))),
+      copy({ ids, clip }) {
+        project.copy(ids, clip)
+        return {}
+      },
+      paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
+      /** Whether something that is being carried can go to a place. */
+      fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
       clear: () =>
         change(() => {
           const files = [...new Set(project.edits.map((e) => e.file))]
@@ -360,6 +702,9 @@ export default function tasweer(given = {}, chosen = false) {
         return state()
       },
       'session-remove'({ id }) {
+        deliveries.get(id)?.stop()
+        deliveries.delete(id)
+        for (const name of ['commit', 'tip', 'disk']) repo.call(['update-ref', '-d', `refs/tasweer/sent/${id}/${name}`]).catch(() => {})
         sessions.remove(id)
         sweep()
         return switchTo(sessions.current)
@@ -394,8 +739,15 @@ export default function tasweer(given = {}, chosen = false) {
           throw new EditError(error.message)
         }
       },
-      phrases: ({ keys, texts }) => project.findPhrases({ keys, texts }),
-      literals: ({ text }) => ({ literals: project.findLiterals(text) }),
+      phrases: (asked) => project.findPhrases(asked),
+      /** The answer comes at once, and the translations when they are ready. */
+      translate() {
+        translateRest()
+        return state()
+      },
+      words: (asked) => project.findWords(asked),
+      pages: (asked) => project.pages(asked),
+      search: (asked) => project.search(asked),
       /** Where the page takes data from: a server from the project's list, or null for the project's own setup. */
       async data({ url = null, writes = false, add, drop }) {
         if (add) {
@@ -416,21 +768,22 @@ export default function tasweer(given = {}, chosen = false) {
         server.ws.send({ type: 'full-reload' })
         return state()
       },
-      async 'task-new'({ id, text, label, variants, pictures: shown }) {
+      async 'task-new'({ id, text, label, variants, pictures: shown, where, model }) {
+        const title = text?.trim() || `${label}: ${variants ? 'варианты' : 'как на картинке'}`
         if (shown?.length && !text?.trim()) text = 'Сделай как на картинке.'
         if (variants && !text?.trim()) text = 'Сделай этот элемент лучше.'
         if (!text?.trim()) throw new EditError('Напишите, что нужно изменить.')
-        const file = id.replace(/:[^:]+:\d+$/, '')
-        const mod = project.isModule(file) && project.live(project.read(file))
-        const element = mod && mod.elements.get(id)
-        if (!element) throw new EditError('Элемент не найден.')
+        const place = locate(id)
+        if (!place) throw new EditError('Элемент не найден.')
         if (!sessions.current) sessions.create()
-        const plain = project.drafted().find((d) => d.file === file)?.code ?? mod.code
-        const code = unmarked(mod.code.slice(element.node.start, element.node.end))
-        // Imports dropped on the way out shift the lines Claude will see.
-        const place = plain.indexOf(code)
-        const line = place < 0 ? element.line : plain.slice(0, place).split('\n').length
-        const asked = { element: id, file, line, label: String(label ?? element.tag), text: text.trim(), code: code.slice(0, 4000), pictures: [pictures.keep(shown)] }
+        // Whether it is a question is seen from the answer. Until then only the first of them gives the set its name.
+        if (unchanged() && (variants || !sessions.current.tasks.length)) sessions.entitle(title)
+        // Other elements that were selected with it: by now they may stand on other lines.
+        const also = (where?.also ?? []).flatMap((o) => {
+          const at = locate(o.id)
+          return at ? [{ label: String(o.label), file: at.file, line: at.line }] : []
+        })
+        const asked = { element: id, ...place, label: String(label ?? 'Элемент'), text: text.trim(), pictures: pictures.keep(shown), where: { ...where, also }, model: MODELS.includes(model) ? model : null }
         const group = variants ? randomUUID() : null
         const made = variants ? DIRECTIONS.map((_, i) => tasks.create({ ...asked, group, variant: i + 1 })) : [tasks.create(asked)]
         sessions.current.tasks.unshift(...made)
@@ -438,18 +791,14 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      'task-more'({ id, text, pictures: shown }) {
+      /** The next message of the same talk. Without words the last one is asked again. */
+      'task-more'({ id, text, pictures: shown, model }) {
         const task = taskOf(id)
         const kept = pictures.keep(shown)
         if (kept.length && !text?.trim()) text = 'Посмотри на картинку.'
-        if (text?.trim()) {
-          task.more.push(text.trim())
-          // Tasks of earlier versions have none.
-          task.pictures ??= []
-          task.pictures[task.more.length] = kept
-          for (let i = 0; i < task.more.length; i++) task.pictures[i] ??= []
-        }
-        tasks.start(task)
+        if (model !== undefined) task.model = MODELS.includes(model) ? model : null
+        if (text?.trim()) tasks.say(task, text.trim(), kept)
+        else if (task.status === 'failed') tasks.start(task)
         sessions.save()
         return state()
       },
@@ -458,34 +807,28 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      /** The proposal joins the drafts: it shows on the page, and files wait for "apply" as always. */
-      'task-accept': ({ id }) =>
+      /** Takes what came of a message off the page, or puts it back. */
+      'task-hide': ({ id, turn }) => change(() => project.unstage(project.edits.find((e) => e.pair === pairOf(taskOf(id), turn))?.uid)),
+      'task-show': ({ id, turn }) =>
         change(() => {
           const task = taskOf(id)
-          if (task.status !== 'review') throw new EditError('У этой задачи нет изменений.')
-          const result = project.stagePatches(task.changes, task.id, task.text)
-          Object.assign(task, { status: 'done', changes: [] })
-          return result
-        }),
+          if (placeOf(task, turn) !== 'off') throw new EditError('Эта правка уже на сайте.')
+          return putOn(task, turn)
+        }, undefined, taskOf(id).where?.page),
+      /** The code behind an answer is asked for only when somebody wants to read it. */
+      'task-code': ({ id, turn }) => ({ files: (taskOf(id).turns[turn]?.patches ?? []).map(({ file, patch }) => ({ file, patch: plainPatch(patch) })) }),
       /** Puts one variant on the page in place of another, or takes them all off. */
       'variant-try': ({ group, id = null }) =>
         change(() => {
+          compared.add(group)
           const task = id && taskOf(id)
           if (task && task.status !== 'review') throw new EditError('Этот вариант ещё не готов.')
-          const before = project.edits
-          const files = takeOff(group)
-          try {
-            if (task) files.push(...project.stagePatches(task.changes, task.id, `${task.text} Вариант ${task.variant}`).files)
-          } catch (error) {
-            project.edits = before
-            throw error
-          }
-          return [...new Set(files)]
-        }),
-      'variant-keep'({ group }) {
-        keep(group)
+          return task ? wear(task) : takeOff(group)
+        }, undefined, id && taskOf(id).where?.page),
+      async 'variant-keep'({ group }) {
+        const chosen = keep(group)
         sessions.save()
-        return state()
+        return { ...(await state()), kept: chosen?.id ?? null }
       },
       'variant-drop': ({ group }) =>
         change(() => {
@@ -503,7 +846,7 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      ping: () => ({ root: project.root }),
+      ping: () => ({ root: project.root, pid: process.pid }),
       async original({ on }) {
         project.showOriginal = Boolean(on)
         await refresh([...new Set(project.edits.map((e) => e.file))])
@@ -523,16 +866,65 @@ export default function tasweer(given = {}, chosen = false) {
         await look()
         return { branches: await repo.branches() }
       },
-      'git-update': () => move('Обновить не получилось.', () => repo.update()),
+      'git-update': () => move('Обновить не получилось.', update),
       'git-switch': ({ branch }) => move('Сменить ветку не получилось.', () => repo.switch(branch)),
-      async apply() {
-        const files = await write()
+      /** Everything that has to be done before the edits may go to a review. Nothing leaves this computer yet. */
+      async 'send-start'({ auto = false }) {
+        await deliver(Boolean(auto))
+        return state()
+      },
+      /** One of the checks is switched on or off, or started anew. The choice is kept for the next time. */
+      'send-step'({ id, on, keep: kept }) {
+        const delivery = delivering()
+        delivery.turn(id, Boolean(on))
+        if (kept) {
+          sessions.off = sessions.off.filter((s) => s !== id).concat(on ? [] : id)
+          sessions.save()
+        }
+        return state()
+      },
+      /** What the person has typed. */
+      'send-words'({ words = {}, auto }) {
+        const delivery = delivering()
+        delivery.type(words)
+        if (auto !== undefined) delivery.auto = Boolean(auto)
+        return state()
+      },
+      /** The step that is seen by others. */
+      async 'send-go'({ words = {}, anyway }) {
+        const delivery = delivering()
+        delivery.type(words)
+        if (delivery.status !== 'ready') throw new EditError('Проверки ещё идут.')
+        dispatch(sessions.current, delivery, anyway).catch(report)
+        return state()
+      },
+      'send-stop'() {
+        const { id } = sessions.current ?? {}
+        deliveries.get(id)?.stop()
+        deliveries.delete(id)
+        return state()
+      },
+      'send-log': ({ id }) => ({ log: delivering().logs.get(id) ?? '' }),
+      /** Claude is shown what the checks have found, and works on the edits themselves. When it is done the checks start over. */
+      'send-fix'({ where, model }) {
+        const delivery = delivering()
+        const { text, details } = delivery.complaint()
+        const task = tasks.create({ element: null, label: 'Проверки', text, details, where, model: MODELS.includes(model) ? model : null })
+        sessions.current.tasks.unshift(task)
+        delivery.fixing = task.id
+        tasks.start(task)
+        sessions.save()
+        return state()
+      },
+      /** `said`: what each edit does and to what, in words. */
+      async apply({ said }) {
+        const files = await write(said)
         const next = await state()
         sessions.save()
         return { ...next, applied: files }
       },
       /** target "session": a commit on the session branch, local files stay as they are. */
-      async commit({ message, target }) {
+      async commit({ message, target, said }) {
         const text = message?.trim()
         if (!text) throw new EditError('Нужно сообщение коммита.')
         if (target === 'session') {
@@ -543,15 +935,17 @@ export default function tasweer(given = {}, chosen = false) {
             const commit = await repo.commitTo(current.branch, [...files].map(([file, content]) => ({ file, content })), text)
             current.saved = { commit, edits: fingerprint(project.edits) }
             sessions.save()
+            await stand(true)
             return { ...(await state()), commit, branch: current.branch }
           } catch (error) {
             throw new EditError(`Коммит не создан. ${(error.stderr || error.message).trim()}`)
           }
         }
-        const applied = await write()
+        const applied = await write(said)
         try {
           const commit = await repo.commit([...written], text)
           written.clear()
+          await stand(true)
           return { ...(await state()), applied, commit }
         } catch (error) {
           return { ...(await state()), applied, commitError: (error.stderr || error.stdout || error.message).trim() }
@@ -565,20 +959,29 @@ export default function tasweer(given = {}, chosen = false) {
       server.httpServer?.once('listening', look)
       server.httpServer?.once('close', () => clearInterval(timer))
     }
-    const write = async () => {
+    const write = async (said) => {
       project.showOriginal = false
-      const count = project.edits.length
+      const before = project.edits
+      const count = before.length
       // What goes into the files is chosen.
       for (const group of new Set((sessions.current?.tasks ?? []).map((t) => t.group).filter(Boolean))) keep(group)
       const files = await project.write()
-      files.forEach((f) => written.add(f))
+      if (files.length) project.past.at(-1).said = said ?? {}
+      follow(before)
+      for (const file of files) {
+        // Once this is undone, whatever else is in the file is the person's own.
+        project.past.at(-1).files[file].first = !written.has(file)
+        written.add(file)
+      }
       if (sessions.current) sessions.current.applied += count - project.edits.length
       return files
     }
 
     server.watcher.on('all', (event, file) => {
       if (!file.startsWith(project.src)) return
-      for (const res of listeners) res.write('data: changed\n\n')
+      // With a file that has come or gone an import may lead elsewhere.
+      if (event !== 'change') project.resolved.clear()
+      tell('message')
     })
 
     // The editor may be rebuilt while it is open, for one when it edits itself.
@@ -599,7 +1002,9 @@ export default function tasweer(given = {}, chosen = false) {
     }
 
     server.middlewares.use(async (req, res, next) => {
-      const url = new URL(req.url, 'http://localhost')
+      const url = addressOf(req.url)
+      // Vite has its own answer to an address that nobody can read.
+      if (!url) return next()
       const base = config.base === '/' ? '' : config.base.replace(/\/$/, '')
       const route = url.pathname.replace(base, '')
       if (!route.startsWith('/__tasweer') || route.startsWith('/__tasweer/data/')) {
@@ -612,6 +1017,7 @@ export default function tasweer(given = {}, chosen = false) {
           }
         }
         const shared = config.publicDir && project.rel(path.join(config.publicDir, decodeURIComponent(route)))
+        if (shared && mayHold(shared)) phrases.take(shared, project.text(shared))
         if (shared && !project.isModule(shared) && project.edits.some((e) => e.file === shared)) {
           res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
           return res.end(project.text(shared))
@@ -643,7 +1049,13 @@ export default function tasweer(given = {}, chosen = false) {
           return send(200, PICTURE_TYPES[path.extname(file)], fs.readFileSync(file))
         }
         if (name === 'stage') {
-          const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage"></div><script type="module" src="/@id/__x00__${STAGE}"></script></body></html>`
+          const own = project.disk('index.html')
+          const entry = url.searchParams.has('plain') || !(await project.gate()) ? null : entryOf(own)
+          const script = (inside) => `<script type="module" src="/@id/__x00__${STAGE}${inside}"></script>`
+          // The page of the project as it is, with the component there before the app starts.
+          const html = entry
+            ? own.replace(entry.tag, () => `${script(INSIDE)}${entry.tag.replace(/(\bsrc\s*=\s*["'])[^"']+/i, (_, src) => `${src}/${entry.file}`)}`)
+            : `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage"></div>${script('')}</body></html>`
           return send(200, 'text/html; charset=utf-8', await server.transformIndexHtml('/__tasweer/stage', html))
         }
         if (name === 'events') {
@@ -665,15 +1077,20 @@ export default function tasweer(given = {}, chosen = false) {
           for await (const chunk of req) raw += chunk
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
-        // These take long and leave the drafts alone.
-        const apart = name === 'project-open' || name === 'speech-text' || name === 'git-look'
-        const result = apart ? handler(body) : queue.then(() => handler(body))
+        // These take long and leave the drafts alone, or are not to wait for those that take long.
+        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping'].includes(name)
+        const run = () => {
+          // The person may have opened another set of edits after the press.
+          if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')
+          return handler(body)
+        }
+        const result = apart ? run() : queue.then(run)
         if (!apart) queue = result.catch(() => {})
         const answer = await result
         const have = req.headers['x-tasweer-have']
         send(200, 'application/json', have !== undefined && answer.elements ? delta.pack(answer, Number(have)) : JSON.stringify(answer))
       } catch (error) {
-        if (!(error instanceof EditError)) config.logger.error(`[tasweer] ${error.stack}`)
+        if (!(error instanceof EditError)) report(error)
         send(error instanceof EditError ? 422 : 500, 'application/json', JSON.stringify({ error: error.message }))
       }
     })
@@ -689,6 +1106,16 @@ export default function tasweer(given = {}, chosen = false) {
   }
 
   return plugin
+}
+
+/** Where a request goes. Null for `//` and `/50%.png`. */
+function addressOf(target) {
+  try {
+    const url = new URL(target, 'http://localhost')
+    return decodeURIComponent(url.pathname) && url
+  } catch {
+    return null
+  }
 }
 
 const launcher = (base) => `

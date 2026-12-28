@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { cva } from "class-variance-authority"
 
 import { Button } from "@/components/ui/button"
 import { ProjectsSidebar } from "@/components/ProjectsSidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { inDesktop } from "@/lib/desktop"
+import { freeKeyboard } from "@/lib/focus"
 import { KeysContext, keysWith } from "@/lib/keys"
 import { useList } from "@/lib/list"
 import { useSlide } from "@/lib/slide"
 import { getModel, post, watch, type Model } from "@/lib/api"
+import { hear } from "@/lib/live"
 import { EditorScreen } from "@/screens/EditorScreen"
 
-export type Send = (name: string, body?: object) => Promise<Model | null>
-type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be done about it right away. */ act?: ToastAct }
+/** `act` is offered together with the reason when it cannot be done. */
+export type Send = (name: string, body?: object, act?: ToastAct) => Promise<Model | null>
+type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be done about it right away. */ act?: ToastAct | ToastAct[] }
 export type ToastAct = { label: string; run(): void }
-export type Say = (text: string, bad?: boolean, act?: ToastAct) => void
+export type Say = (text: string, bad?: boolean, act?: ToastAct | ToastAct[]) => void
 
-const toastVariants = cva("fixed bottom-20 flex items-center gap-3 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
+/** At the top: the chat, its answers and the choice of variants stand below. */
+const toastVariants = cva("fixed top-13 flex items-center gap-3 left-1/2 z-50 w-max max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
   variants: { bad: { true: "bg-removed text-destructive", false: "bg-popover text-popover-foreground" } },
 })
 
@@ -44,14 +48,14 @@ export function App() {
     return () => clearTimeout(timer)
   }, [toast])
 
-  const send: Send = useCallback(async (name, body) => {
+  const send: Send = useCallback(async (name, body, act) => {
     setBusy(true)
     try {
       const next = await post(name, body)
       setModel(next)
       return next
     } catch (error) {
-      say((error as Error).message, true)
+      say((error as Error).message, true, act)
       return null
     } finally {
       setBusy(false)
@@ -74,12 +78,18 @@ export function App() {
       (e) => setFailed(e.message)
     )
     let timer = 0
-    const stop = watch(() => {
-      clearTimeout(timer)
-      timer = window.setTimeout(load, 120)
-    }, () => setToast({ text: "Интерфейс Tasweer изменился", reload: true }), ({ method, path }) => setToast({ text: `Остановлен запрос ${method} ${path}: данные открыты только для чтения` }), ({ error, ...speech }) => {
-      setModel((m) => m && { ...m, speech })
-      if (error) say(error, true)
+    const stop = watch({
+      onChange() {
+        clearTimeout(timer)
+        timer = window.setTimeout(load, 120)
+      },
+      onInterface: () => setToast({ text: "Интерфейс Tasweer изменился", reload: true }),
+      onBlocked: ({ method, path }) => setToast({ text: `Остановлен запрос ${method} ${path}: данные открыты только для чтения` }),
+      onSpeech({ error, ...speech }) {
+        setModel((m) => m && { ...m, speech })
+        if (error) say(error, true)
+      },
+      onTalk: hear,
     })
     return () => {
       clearTimeout(timer)
@@ -87,11 +97,14 @@ export function App() {
     }
   }, [])
 
-  // The app's window has its own list of projects and says here which set of edits was picked in it.
+  useEffect(freeKeyboard, [])
+
+  // The app's window has its own list of projects and says here which set of edits was picked in it, or what to do with one.
   useEffect(() => {
-    const onSession = (e: Event) => {
-      const { id } = (e as CustomEvent<{ id?: string }>).detail
-      id ? send("session-open", { id }) : send("session-new")
+    const onSession = async (e: Event) => {
+      const { id, act, name, done } = (e as CustomEvent<{ id?: string; act?: "rename" | "remove"; name?: string; done?(): void }>).detail
+      await send(`session-${act ?? (id ? "open" : "new")}`, { id, name })
+      done?.()
     }
     // Shortcuts are shared by all projects, and may have been changed in another one.
     const onKeys = () => void getModel().then(setModel, () => {})
@@ -126,30 +139,24 @@ export function App() {
             />
           )}
         </div>
-        {!model && failed && (
-          <main className="fixed inset-0 m-auto flex h-fit max-w-md flex-col items-center gap-3 p-6 text-center">
-            <h1 className="text-base font-medium">Проект не открылся</h1>
-            <p className="text-pretty wrap-break-word text-muted-foreground">{failed}</p>
-            <Button variant="secondary" onClick={() => location.reload()}>
-              Попробовать снова
-            </Button>
-          </main>
-        )}
+        {!model && failed && <Stopped title="Проект не открылся" text={failed} act="Попробовать снова" />}
         {toast && (
-          <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })}>
+          // It may cover what the person wants to press next, so a press puts it away.
+          <div role="status" className={toastVariants({ bad: Boolean(toast.bad) })} onClick={() => !toast.reload && setToast(null)}>
             {toast.text}
-            {toast.act && (
+            {[toast.act ?? []].flat().map(({ label, run }) => (
               <Button
+                key={label}
                 size="sm"
                 variant="secondary"
                 onClick={() => {
                   setToast(null)
-                  toast.act!.run()
+                  run()
                 }}
               >
-                {toast.act.label}
+                {label}
               </Button>
-            )}
+            ))}
             {toast.reload && (
               <Button size="sm" onClick={() => location.reload()}>
                 Обновить
@@ -160,4 +167,27 @@ export function App() {
       </TooltipProvider>
     </KeysContext>
   )
+}
+
+/** What there is to read in place of the editor. */
+function Stopped({ title, text, act }: { title: string; text: string; act: string }) {
+  return (
+    <main className="fixed inset-0 m-auto flex h-fit max-w-md flex-col items-center gap-3 p-6 text-center">
+      <h1 className="text-base font-medium">{title}</h1>
+      <p className="text-pretty wrap-break-word text-muted-foreground">{text}</p>
+      <Button variant="secondary" onClick={() => location.reload()}>
+        {act}
+      </Button>
+    </main>
+  )
+}
+
+/** An error of the editor itself would leave an empty window. */
+export class Rescue extends Component<{ children: ReactNode }> {
+  state = { failed: false }
+  static getDerivedStateFromError = () => ({ failed: true })
+  render() {
+    if (!this.state.failed) return this.props.children
+    return <Stopped title="В редакторе произошла ошибка" text="Ваши правки сохранены. Откройте редактор заново, и можно продолжать." act="Открыть заново" />
+  }
 }

@@ -1,0 +1,126 @@
+// The pages of a site as its router names them, and the modules each of them is made of.
+import { children, parseSource, tagName } from './parse.js'
+
+/** What tells a route from any other object with a path in it. */
+const PARTS = new Set(['element', 'Component', 'component', 'lazy', 'children', 'loader', 'getParentRoute', 'index'])
+const DRAWS = /^(element|[Cc]omponent|lazy)$/
+const GONE = /^(Navigate|Redirect|redirect)$/
+
+const nameOf = (node) => node?.name ?? node?.value
+const propOf = (node, name) => node.properties.find((p) => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key) === name)?.value
+const attributeOf = (node, name) => {
+  const value = node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name)?.value
+  return value?.type === 'JSXExpressionContainer' ? value.expression : value
+}
+const isRoute = (node) => {
+  if (node.type === 'JSXElement') return /Route$/.test(tagName(node.openingElement.name)) && node.openingElement.attributes.length > 0
+  if (node.type !== 'ObjectExpression') return false
+  const names = node.properties.map((p) => nameOf(p.key))
+  // A frame around several pages has no address of its own.
+  return names.some((n) => PARTS.has(n)) && names.some((n) => n === 'path' || n === 'index' || (n === 'children' && names.some((o) => DRAWS.test(o))))
+}
+
+/** Every module that a file asks for, also at the moment it is needed. */
+export const askedBy = (code) => [...code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*(['"])([^'"\n]+)\1/g)].map((m) => m[2])
+
+/** A string, or an object of strings, as far as it is written out. */
+export function writtenOut(node, named) {
+  switch (node?.type) {
+    case 'StringLiteral':
+      return node.value
+    case 'TemplateLiteral': {
+      const parts = node.quasis.flatMap((q, i) => (i < node.expressions.length ? [q.value.cooked, writtenOut(node.expressions[i], named)] : [q.value.cooked]))
+      return parts.every((p) => typeof p === 'string') ? parts.join('') : null
+    }
+    case 'TSAsExpression': case 'TSSatisfiesExpression':
+      return writtenOut(node.expression, named)
+    case 'ObjectExpression':
+      return Object.fromEntries(node.properties.filter((p) => p.type === 'ObjectProperty' && !p.computed).map((p) => [nameOf(p.key), writtenOut(p.value, named)]))
+    case 'CallExpression':
+      return node.callee.property?.name === 'freeze' ? writtenOut(node.arguments[0], named) : null
+    case 'Identifier':
+      return named(node.name)
+    case 'MemberExpression':
+      return writtenOut(node.object, named)?.[node.computed ? writtenOut(node.property, named) : node.property.name] ?? null
+  }
+  return null
+}
+
+/** What the names at the top of a file stand for. */
+export function constantsOf(ast) {
+  const found = new Map()
+  for (const node of ast.program.body) for (const d of (node.declaration ?? node).declarations ?? []) if (d.id.type === 'Identifier' && d.init) found.set(d.id.name, d.init)
+  return found
+}
+
+/** As it is written in the address line: without the parts that may be left out, and without names of layouts. */
+function joined(parent, path) {
+  const parts = (path.startsWith('/') ? path : `${parent}/${path}`).split('/')
+  return `/${parts.filter((p) => p && p !== '*' && p !== '$' && !p.endsWith('?') && !/^(_|\(.*\)$)/.test(p)).join('/')}`
+}
+
+/**
+ * Every address that a file gives to the router. `own` are the modules that draw the page, `around` those of the routes it stands in.
+ * A page that is drawn in the same file has none of its own.
+ * @param {(name: string) => unknown} named what a name from another file stands for
+ * @returns {{ path: string, own: string[], around: string[] }[]}
+ */
+export function routesIn(file, code, named = () => null) {
+  if (!/[Rr]oute/.test(code) || !/\bpath\b|\bindex\b|createFileRoute|createLazyFileRoute/.test(code)) return []
+  let ast
+  try {
+    ast = parseSource(code, file)
+  } catch {
+    return [] // The page shows what is wrong with the file.
+  }
+  const constants = constantsOf(ast)
+  const value = (name) => (constants.has(name) ? writtenOut(constants.get(name), value) : named(name))
+  /** Names of the file that bring a module: an import, or a component that loads later. */
+  const brought = new Map()
+  for (const node of ast.program.body) if (node.type === 'ImportDeclaration') for (const s of node.specifiers) brought.set(s.local.name, [node.source.value])
+  const loads = (node, out = new Set()) => {
+    if (node.type === 'CallExpression' && node.callee.type === 'Import') out.add(node.arguments[0].value)
+    if (/^(Identifier|JSXIdentifier)$/.test(node.type)) for (const source of brought.get(node.name) ?? []) out.add(source)
+    for (const child of children(node)) if (!isRoute(child)) loads(child, out)
+    return out
+  }
+  for (const [name, init] of constants) if (/^(CallExpression|ArrowFunctionExpression|ConditionalExpression)$/.test(init.type) && !/[Rr]oute/.test(init.callee?.name ?? '')) brought.set(name, [...(brought.get(name) ?? []), ...loads(init)])
+
+  const found = []
+  const used = new Set()
+  const leaves = (node) => GONE.test(nameOf(node) ?? '') || [...children(node)].some((child) => !isRoute(child) && leaves(child))
+  const add = (path, own, around) => found.push({ path, own: [...own].filter(Boolean), around })
+  const at = (node) => (node.type === 'Identifier' && constants.get(node.name)) || node
+  const visit = (node, parent, around) => {
+    if (used.has(node)) return
+    if (node.type === 'SpreadElement') return visit(at(node.argument), parent, around)
+    if (isRoute(node)) {
+      used.add(node)
+      const written = node.type === 'JSXElement' ? attributeOf(node, 'path') : propOf(node, 'path')
+      const own = writtenOut(written, value)
+      const path = typeof own === 'string' ? joined(parent, own) : parent
+      const modules = loads(node)
+      const nested = node.type === 'JSXElement' ? node.children : [propOf(node, 'children')].filter(Boolean)
+      const holds = nested.some((n) => isRoute(n) || (n.type === 'ArrayExpression' && n.elements.length) || n.type === 'Identifier')
+      // A catch-all shows what is left when there is no such page.
+      if ((typeof own === 'string' ? !/^[*$]$/.test(own) && !holds : !written && !holds && (node.type === 'JSXElement' || propOf(node, 'index'))) && !leaves(node)) add(path || '/', modules, around)
+      for (const child of nested) visit(at(child), path, [...modules, ...around])
+      return
+    }
+    // createFileRoute("/about")({ component: About })
+    if (node.type === 'CallExpression' && /^create(Lazy)?FileRoute$/.test(node.callee.name ?? '') && node.arguments[0]?.type === 'StringLiteral') add(joined('', node.arguments[0].value), [], around)
+    for (const child of children(node)) visit(child, parent, around)
+  }
+  // A list with a name of its own may belong inside of a route: then its addresses begin with those of the route.
+  const inner = new Set()
+  const look = (node) => {
+    const list = node.type === 'SpreadElement' ? node.argument : isRoute(node) && node.type === 'ObjectExpression' ? propOf(node, 'children') : null
+    if (list?.type === 'Identifier' && constants.has(list.name)) inner.add(constants.get(list.name))
+    for (const child of children(node)) look(child)
+  }
+  look(ast.program)
+  const holds = (node) => [...inner].some((init) => node.start <= init.start && init.end <= node.end)
+  for (const node of ast.program.body) if (!holds(node)) visit(node, '', [])
+  for (const init of inner) visit(init, '', [])
+  return found
+}

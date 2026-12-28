@@ -1,6 +1,6 @@
 // The Tasweer window: the list of projects, and over it the editor of the open one.
 // Each project keeps its own dev server and its own view, so switching loses nothing.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, systemPreferences, WebContentsView } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, systemPreferences, webContents as pages, WebContentsView } from 'electron'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readKeys } from 'tasweer/keys'
 import { adoptFile } from 'tasweer/legacy'
 import { find, loadEnvironment, run } from './environment.js'
-import { appMenu, buildMenu, projectMenu } from './menu.js'
+import { appMenu, buildMenu, projectMenu, setMenu } from './menu.js'
 import { Projects } from './projects.js'
 import { RELEASES, Updater } from './updater.js'
 
@@ -56,8 +56,8 @@ let choice = null
 let notice = null
 /** The list has given its room to the panels of the editor. */
 let aside = false
-/** Nothing but the site is on screen. */
-let bare = false
+/** The Mac's own buttons are in sight. */
+let buttons = true
 /** The keyboard was last used in the list, not in the editor. */
 let inList = false
 /** Shortcuts the person has changed, the same in all projects. */
@@ -86,8 +86,11 @@ const updater = MAC && app.isPackaged
     })
   : null
 
+/** The editor on screen shows nothing but the site. */
+const bare = () => Boolean(views.get(settings.active)?.bare)
+
 // With no project on screen the list is all there is to press.
-const sidebarShown = () => (settings.sidebar && !aside && !bare) || !settings.active || Boolean(choice)
+const sidebarShown = () => (settings.sidebar && !aside && !bare()) || !settings.active || Boolean(choice)
 
 /** The Mac's own buttons stand in the corner of the window, but not in full screen. */
 const lights = () => MAC && !window.isFullScreen()
@@ -121,6 +124,7 @@ function layout() {
     view.setVisible(root === settings.active && !choice)
     tellFrame(view)
   }
+  if (MAC && buttons === bare()) window.setWindowButtonVisibility((buttons = !buttons))
 }
 
 /** What the editor's top line has to know: it is the title bar of the window. */
@@ -135,6 +139,13 @@ function tellFrame({ webContents }) {
 const words = {
   // Packages that the project itself lists, after its files came from another commit.
   install: () => calls.renew({ root: settings.active }),
+  claude: () => calls.claude(),
+  /** Claude has finished while the person was busy with something else. */
+  ready() {
+    if (window.isFocused()) return
+    app.dock?.bounce('informational')
+    app.dock?.setBadge('•')
+  },
   sidebar: () => calls.sidebar(),
   'list/enter': () => enterList(),
   'list/leave': () => enterEditor(),
@@ -145,12 +156,10 @@ const words = {
     aside = false
   },
   'bare/on'() {
-    bare = true
-    if (MAC) window.setWindowButtonVisibility(false)
+    views.get(settings.active).bare = true
   },
   'bare/off'() {
-    bare = false
-    if (MAC) window.setWindowButtonVisibility(true)
+    views.get(settings.active).bare = false
   },
 }
 
@@ -170,6 +179,27 @@ function enterEditor() {
   inList = false
   views.get(settings.active)?.webContents.focus()
   update()
+}
+
+/** On a Mac the right button leaves the keyboard where it was: a new name, asked for in its menu, would be typed somewhere else. */
+function followRightButton(webContents) {
+  if (!MAC) return
+  webContents.on('before-mouse-event', (_, { type, button }) => {
+    if (type === 'mouseDown' && button === 'right') webContents.focus()
+  })
+}
+
+/** Larger pictures Claude sees no better. */
+const SHOT = 1600
+
+/** A picture of a part of the editor, which the person shows to Claude. The place is in the editor's own pixels. */
+async function shoot(webContents, id, place) {
+  const zoom = webContents.getZoomFactor()
+  const [x, y, width, height] = place.map((n) => Math.round(n * zoom))
+  const image = await webContents.capturePage({ x, y, width, height }).catch(() => null)
+  const small = image && image.getSize().width > SHOT ? image.resize({ width: SHOT }) : image
+  const data = small && !small.isEmpty() ? small.toJPEG(88).toString('base64') : null
+  await webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('tasweer-shot', { detail: ${JSON.stringify({ id, data })} }))`).catch(() => {})
 }
 
 function closeView(root, view) {
@@ -199,17 +229,21 @@ function createView(root) {
   webContents.setUserAgent(webContents.getUserAgent().replace(/ Electron\/\S+/, '').replace(/ \S*tasweer\S*\/\S+/i, '') + ` Tasweer/${app.getVersion()}`)
   webContents.setWindowOpenHandler(({ url }) => {
     const word = url.match(/^tasweer:\/\/(.+?)\/?$/)?.[1]
+    const shot = word?.match(/^shot\/(shot-\d+)((?:\/\d+){4})$/)
     if (!word) openOutside(url)
     // Only the editor on screen: the others are loading or waiting out of sight.
-    else if (Object.hasOwn(words, word) && root === settings.active) {
+    else if (root !== settings.active) return { action: 'deny' }
+    else if (shot) shoot(webContents, shot[1], shot[2].slice(1).split('/').map(Number))
+    else if (Object.hasOwn(words, word)) {
       words[word]()
       update()
     }
     return { action: 'deny' }
   })
+  // Nothing but the editor opens here. The site in it could put a page of its own in this place.
   webContents.on('will-navigate', (event) => {
     const { url } = projects.map.get(root) ?? {}
-    if (url && new URL(event.url).origin === new URL(url).origin) return
+    if (url && event.url.startsWith(new URL('__tasweer/', url).href)) return
     event.preventDefault()
     openOutside(event.url)
   })
@@ -217,6 +251,7 @@ function createView(root) {
     inList = false
     update()
   })
+  followRightButton(webContents)
   webContents.on('did-stop-loading', () => {
     webContents.tasweerFrame = null
     tellFrame(view)
@@ -255,6 +290,14 @@ async function open(root, { id, fresh } = {}) {
   if (settings.active === root) view.webContents.focus()
 }
 
+/** Renames a set of edits or removes it. In an open project its editor does that, and shows it at once. */
+async function changeSet(act, { root, id, name }) {
+  const page = views.get(root)?.webContents
+  if (page) await page.executeJavaScript(`new Promise((done) => window.dispatchEvent(new CustomEvent('tasweer-session', { detail: { ...${JSON.stringify({ act, id, name })}, done } })))`).catch(() => {})
+  else await projects.changeSet(root, act, { id, name })
+  projects.refresh()
+}
+
 function add(folder) {
   notice = null
   const apps = projects.add(folder)
@@ -287,6 +330,8 @@ const calls = {
     if (fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return add(folder)
   },
   open: ({ root, id, fresh }) => open(root, { id, fresh }),
+  renameSet: (set) => changeSet('rename', set),
+  removeSet: (set) => changeSet('remove', set),
   stop: ({ root }) => projects.stop(root),
   async renew({ root }) {
     await projects.stop(root)
@@ -301,8 +346,10 @@ const calls = {
     notice = null
     update()
   },
-  menu: ({ root }) => {
+  menu: ({ root, id }) => {
     const project = projects.map.get(root)
+    // The list does that itself, right in the line of the set. A menu may say that it is closed before it says what was chosen.
+    if (id) return new Promise((done) => setMenu(done).popup({ window, callback: () => setTimeout(done, 200) }))
     if (project) projectMenu(project, calls).popup({ window })
   },
   reveal: ({ root }) => shell.openPath(root),
@@ -361,10 +408,25 @@ const calls = {
   },
 }
 
+/** Is the keyboard in a text, on the page or on the site in it? One that has been given already does not count, as in packages/editor/src/screens/EditorScreen.tsx. */
+const TYPING = `(() => {
+  let at = document.activeElement
+  while (at?.contentDocument) at = at.contentDocument.activeElement
+  return Boolean(at?.isContentEditable || at?.matches('input:not([data-given]), textarea:not([data-given])'))
+})()`
+
 /** What the menu needs of the open project. */
 const menuActions = {
   ...calls,
+  /** «Отменить» and «Повторить» are about the text that is being typed, and with no such text about the edits. */
+  async back(id) {
+    const page = pages.getFocusedWebContents()
+    if (await page?.executeJavaScript(TYPING).catch(() => false)) page[id]()
+    else calls.key({ id })
+  },
   sidebar() {
+    // The editor has to bring back its own panels too.
+    if (bare()) return calls.key({ id: 'list' })
     if (!sidebarShown()) views.get(settings.active)?.webContents.executeJavaScript("window.dispatchEvent(new Event('tasweer-list'))").catch(() => {})
     calls.sidebar()
   },
@@ -406,6 +468,7 @@ function createWindow() {
       inList = true
       update()
     })
+    followRightButton(webContents)
     // The window's own pages never leave: a folder dropped beside the target would replace them.
     webContents.on('will-navigate', (event) => event.preventDefault())
     webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -415,6 +478,7 @@ function createWindow() {
   window.on('resize', layout)
   for (const name of ['enter-full-screen', 'leave-full-screen']) window.on(name, update)
   window.on('focus', () => {
+    app.dock?.setBadge('')
     projects.refresh()
     // Asking starts Claude Code, so it stops once the answer is yes.
     if (!claude?.busy && !claude?.signedIn) checkClaude()
@@ -446,7 +510,7 @@ const only = (handler) => (event, ...args) => {
   return handler(...args)
 }
 ipcMain.handle('state', only(state))
-ipcMain.handle('call', only((name, body = {}) => (Object.hasOwn(calls, name) ? Promise.resolve(calls[name](body)).then(() => null) : null)))
+ipcMain.handle('call', only((name, body = {}) => (Object.hasOwn(calls, name) ? Promise.resolve(calls[name](body)).then((answer) => (typeof answer === 'string' ? answer : null)) : null)))
 
 let dropped = null
 app.on('open-file', (event, folder) => {

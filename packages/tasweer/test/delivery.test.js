@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { Delivery, pageOf } from '../src/delivery.js'
+import { PACKAGE, step, team, text } from './team.js'
+
+test('правки уходят своей веткой от свежего кода, а папка остаётся какой была', async () => {
+  const { mine, push, repo, edit, start, of, state, options, server } = team({ 'app/package.json': PACKAGE({ lint: 'echo ok lint; echo 1 > src/лишнее.tsx; git add -A' }), '.gitlab/merge_request_templates/default.md': '<!-- подсказка -->\n## What changed\n\n## How it was verified\n' })
+  push({ 'app/src/карточка.tsx': text({ 1: 'их\n' }) })
+  // The developer has something unfinished in the same file and in another one.
+  mine.put('app/src/карточка.tsx', text({ 10: 'своё незаконченное\n' }))
+  mine.put('app/src/новый.tsx', 'своё')
+  const before = state()
+  const delivery = await start([await edit('src/карточка.tsx', text({ 10: 'своё незаконченное\n', 18: 'правка\n' }))])
+  assert.equal(delivery.problem, '')
+  assert.equal(delivery.status, 'ready')
+  assert.equal(step(delivery, 'lint').status, 'ok')
+  assert.deepEqual([delivery.words.branch, delivery.words.title], ['tasweer/kartochka', 'fix(app): update карточка'])
+  assert.match(delivery.plain().body, /^## What changed\n\n## How it was verified\n\n```\n\$ npm run lint\n/)
+  assert.deepEqual(execFileSync('git', ['branch', '--list'], { cwd: server }).toString().trim(), '* develop')
+  delivery.type({ title: 'fix(app): "кавычки" и $(date)', branch: 'fix/card' })
+  const sent = await delivery.send()
+  assert.equal(delivery.problem, '')
+  assert.equal(of('fix/card', 'app/src/карточка.tsx'), text({ 1: 'их\n', 18: 'правка\n' }))
+  // Nothing of the person's own, nor what a check has left in the copy.
+  for (const file of ['новый', 'лишнее']) assert.throws(() => of('fix/card', `app/src/${file}.tsx`))
+  assert.equal(execFileSync('git', ['log', '-1', '--format=%s %an', 'fix/card'], { cwd: server }).toString().trim(), 'fix(app): "кавычки" и $(date) a')
+  assert.deepEqual([sent.url, sent.made, sent.target], ['https://gitlab.example.com/team/site/-/merge_requests/7', true, 'develop'])
+  assert.deepEqual(options().slice(0, 3), ['merge_request.create', 'merge_request.target=develop', 'merge_request.title=fix(app): "кавычки" и $(date)'])
+  assert.match(options()[3], /^merge_request\.description=## What changed\\n\\n## How/)
+  assert.deepEqual(state(), before)
+  assert.equal(mine.git('worktree', 'list').split('\n').length, 1)
+  assert.equal(await repo.holds('refs/remotes/origin/develop', sent), false)
+})
+
+test('после ответа коллег правки уходят в ту же ветку, поверх чужих', async () => {
+  const { dir, colleague, mine, repo, edit, start, of } = team()
+  const session = { id: 's1', name: 'Новая шапка' }
+  // As in a clone of one branch: the others do not come by themselves.
+  mine.git('config', 'remote.origin.fetch', '+refs/heads/develop:refs/remotes/origin/develop')
+  const first = await start([await edit('src/b.tsx', text({ 3: 'правка\n' })), await edit('src/карточка.tsx', text({ 3: 'лишнее\n' })), { file: 'src/c.tsx', mine: 'новый\n', base: null, head: null }], { session })
+  assert.equal(first.words.branch, 'tasweer/novaya-shapka')
+  session.sent = await first.send()
+  assert.equal(of('tasweer/novaya-shapka', 'app/src/c.tsx'), 'новый\n')
+  colleague.git('fetch', '-q')
+  colleague.git('checkout', '-q', 'tasweer/novaya-shapka')
+  // One edit has changed, one was taken back, and the new file is gone.
+  const better = await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))
+  const late = await start([better], { session })
+  colleague.put('app/src/b.tsx', text({ 3: 'правка\n', 15: 'коллега\n' }))
+  colleague.git('commit', '-qam', 'more')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  assert.deepEqual([await late.send(), late.status, late.problem], [null, 'failed', 'Пока шли проверки, в этой ветке на сервере появилось новое. Попробуйте ещё раз: правки лягут поверх.'])
+  fs.rmSync(path.join(dir, 'options'))
+  const second = await start([better], { session })
+  assert.equal(second.problem, '')
+  assert.deepEqual([second.words.branch, second.plain().again], ['tasweer/novaya-shapka', true])
+  second.type({ title: 'После ответа' })
+  const sent = await second.send()
+  assert.equal(of('tasweer/novaya-shapka', 'app/src/b.tsx'), text({ 3: 'правка лучше\n', 15: 'коллега\n' }))
+  assert.equal(of('tasweer/novaya-shapka', 'app/src/карточка.tsx'), text())
+  assert.throws(() => of('tasweer/novaya-shapka', 'app/src/c.tsx'))
+  assert.deepEqual([sent.url, sent.title, sent.base], [session.sent.url, session.sent.title, session.sent.base])
+  assert.equal(fs.existsSync(path.join(dir, 'options')), false)
+  // Nothing new to send.
+  session.sent = sent
+  assert.equal((await start([await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))], { session })).problem, 'Всё это уже отправлено.')
+  // The request is taken, squashed into one commit, and the next edits start a branch of their own.
+  colleague.git('checkout', '-q', 'develop')
+  colleague.put('app/src/b.tsx', text({ 1: 'ещё чужое\n', 3: 'правка лучше\n', 15: 'коллега\n' }))
+  colleague.git('commit', '-qam', 'squashed')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  await repo.fetch()
+  assert.equal(await repo.holds('refs/remotes/origin/develop', sent), true)
+  assert.equal(await repo.holds('HEAD', sent), false)
+  await repo.update()
+  assert.equal(await repo.holds('HEAD', sent), true)
+  const next = await start([await edit('src/b.tsx', mine.get('app/src/b.tsx').replace('line 19', 'новое'))], { session })
+  assert.deepEqual([next.problem, next.words.branch, next.plain().again], ['', 'tasweer/novaya-shapka-2', false])
+  next.stop()
+})
+
+test('из запроса уходит только то, от чего отказались', async () => {
+  const { mine, edit, start, of } = team()
+  const session = { id: 's1', name: 'Шапка' }
+  const next = async (files, host) => (session.sent = await (await start(files, { session, ...host })).send())
+  const there = (file) => of('tasweer/shapka', `app/src/${file}`)
+  await next([await edit('src/b.tsx', text({ 3: 'правка\n' })), await edit('src/карточка.tsx', text({ 3: 'ждёт\n' }))])
+  // One edit is in a commit of the folder by now, the other has lost its place in the code of today.
+  mine.put('app/src/b.tsx', text({ 3: 'правка\n' }))
+  mine.git('commit', '-qam', 'by hand')
+  await next([{ file: 'src/c.tsx', mine: 'новый\n', base: null, head: null }], { waiting: ['src/карточка.tsx'] })
+  assert.deepEqual([there('b.tsx'), there('карточка.tsx'), there('c.tsx')], [text({ 3: 'правка\n' }), text({ 3: 'ждёт\n' }), 'новый\n'])
+  // The folder has got the rest too, so nothing of it is among the edits any more.
+  session.sent.taken = true
+  await next([await edit('src/b.tsx', text({ 3: 'правка\n', 9: 'ещё\n' }))])
+  assert.deepEqual([there('b.tsx'), there('c.tsx')], [text({ 3: 'правка\n', 9: 'ещё\n' }), 'новый\n'])
+})
+
+test('записанное в файлы, отправленное и принятое не спорит с обновлением', async () => {
+  const { colleague, mine, repo, edit, start } = team()
+  const [written, fresh, own] = [text({ 3: 'записано\n' }), 'новый\n', text({ 10: 'своё\n' })]
+  mine.put('app/src/b.tsx', written)
+  mine.put('app/src/новый.tsx', fresh)
+  mine.put('app/src/карточка.tsx', own)
+  const delivery = await start([
+    { ...(await edit('src/b.tsx', text({ 3: 'правка\n' }), text())), disk: written },
+    { file: 'src/новый.tsx', mine: 'новый, с правкой\n', base: null, head: null, disk: fresh },
+    { ...(await edit('src/карточка.tsx', text({ 3: 'правка\n', 10: 'своё\n' }))), disk: own },
+  ])
+  const sent = await delivery.send()
+  assert.equal(delivery.problem, '')
+  // Accepted as one new commit. The person meanwhile goes on in the same file.
+  colleague.git('fetch', '-q')
+  colleague.git('merge', '-q', '--squash', `origin/${sent.branch}`)
+  colleague.git('commit', '-qm', 'one')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  mine.put('app/src/b.tsx', text({ 3: 'записано\n', 15: 'дальше\n' }))
+  await repo.fetch()
+  assert.deepEqual((await repo.update()).clash, ['app/src/b.tsx', 'app/src/новый.tsx'])
+  assert.deepEqual((await repo.update([sent])).clash, [])
+  assert.equal(mine.get('app/src/b.tsx'), text({ 3: 'правка\n', 15: 'дальше\n' }))
+  assert.equal(mine.get('app/src/новый.tsx'), 'новый, с правкой\n')
+  // What was not sent is still the person's own.
+  assert.equal(mine.get('app/src/карточка.tsx'), text({ 3: 'правка\n', 10: 'своё\n' }))
+  assert.deepEqual(await repo.dirty(['src/b.tsx', 'src/новый.tsx', 'src/карточка.tsx']), ['src/b.tsx', 'src/карточка.tsx'])
+})
+
+test('место на сервере уже другое: ничего не отправляется, и видно, где', async () => {
+  const { mine, push, edit, start, state } = team()
+  push({ 'app/src/b.tsx': text({ 3: 'их\n' }) })
+  const before = state()
+  const delivery = await start([await edit('src/b.tsx', text({ 3: 'правка\n' })), await edit('src/карточка.tsx', text({ 3: 'правка\n' }))])
+  assert.deepEqual([delivery.status, delivery.clash], ['failed', ['src/b.tsx']])
+  assert.deepEqual(state(), before)
+  assert.equal(fs.existsSync(delivery.dir), false)
+  // Nor is anything sent from the middle of a merge.
+  fs.writeFileSync(path.join(mine.root, '.git/MERGE_HEAD'), mine.git('rev-parse', 'HEAD'))
+  assert.match((await start([await edit('src/карточка.tsx', text({ 3: 'правка\n' }))])).problem, /^В папке не закончено другое действие git/)
+})
+
+test('правки рядом с незаконченным уходят вместе с ним, и об этом сказано', async () => {
+  const { mine, edit, start } = team()
+  mine.put('app/src/b.tsx', text({ 3: 'своё\n' }))
+  const delivery = await start([await edit('src/b.tsx', text({ 3: 'своё с правкой\n' }))])
+  assert.deepEqual([delivery.problem, delivery.mixed], ['', ['src/b.tsx']])
+  delivery.stop()
+})
+
+test('что сервер принял, то отправлено, а пока его нет, запрос остаётся тем же', async () => {
+  const { dir, server, mine, edit, start } = team()
+  const branches = () => execFileSync('git', ['branch', '--format=%(refname:short)'], { cwd: server }).toString().trim().split('\n')
+  const session = { id: 's1', name: 'Шапка' }
+  // Nothing that goes wrong here afterwards changes that.
+  mine.put('.git/refs/tasweer/sent/s1/tip.lock', '')
+  const first = await start([await edit('src/b.tsx', text({ 3: 'правка\n' }))], { session })
+  const { rmSync } = fs
+  fs.rmSync = () => {
+    throw new Error('ENOTEMPTY')
+  }
+  try {
+    session.sent = await first.send()
+  } finally {
+    fs.rmSync = rmSync
+  }
+  assert.deepEqual([first.problem, first.status, session.sent?.branch], ['', 'sent', 'tasweer/shapka'])
+  // Without a connection it is not known that the branch is there, and it is not taken for gone.
+  fs.renameSync(server, `${server}-away`)
+  const second = await start([await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))], { session })
+  assert.deepEqual([second.status, second.plain().again, second.words.branch], ['ready', true, 'tasweer/shapka'])
+  const other = await start([await edit('src/карточка.tsx', text({ 3: 'правка\n' }))], { session: { id: 's2', name: 'Подвал' } })
+  assert.equal(await other.send(), null)
+  assert.match(other.problem, /^Сервер не отвечает или не пускает\./)
+  fs.renameSync(`${server}-away`, server)
+  // The person stops waiting for a server that has the branch already and thinks on.
+  fs.writeFileSync(path.join(server, 'hooks/post-receive'), `#!/bin/sh\ntouch '${dir}/got'\nsleep 5\n`, { mode: 0o755 })
+  const going = other.send()
+  while (!fs.existsSync(path.join(dir, 'got'))) await new Promise((done) => setTimeout(done, 20))
+  other.stop()
+  assert.equal((await going)?.branch, 'tasweer/podval')
+  assert.deepEqual(branches(), ['develop', 'tasweer/podval', 'tasweer/shapka'])
+  second.stop()
+})
+
+test('в ветке задачи правки ложатся в неё же, вместе с её коммитами', async () => {
+  const { dir, server, colleague, mine, repo, edit, start, of, options } = team()
+  // It follows the branch that it was made from.
+  mine.git('checkout', '-qb', 'feat/cards', 'origin/develop')
+  mine.put('app/src/карточка.tsx', text({ 5: 'коммит\n' }))
+  mine.git('commit', '-qam', 'feat(app): cards')
+  const file = await edit('src/b.tsx', text({ 3: 'правка\n' }))
+  // Written into the files already, but not in a commit.
+  mine.put('app/src/b.tsx', text({ 3: 'правка\n' }))
+  const delivery = await start([file])
+  assert.deepEqual([delivery.words.branch, delivery.target, delivery.plain().task, delivery.extra], ['feat/cards', 'develop', true, 1])
+  await delivery.send()
+  assert.equal(of('feat/cards', 'app/src/карточка.tsx'), text({ 5: 'коммит\n' }))
+  assert.equal(of('feat/cards', 'app/src/b.tsx'), text({ 3: 'правка\n' }))
+  assert.equal(options()[1], 'merge_request.target=develop')
+  assert.deepEqual(await repo.update([], 'origin/feat/cards'), { clash: [], dependencies: false })
+  assert.equal(mine.git('status', '--porcelain'), '')
+  // The next time both sides have something new, and the request may have got other words.
+  colleague.git('fetch', '-q')
+  colleague.git('checkout', '-q', 'feat/cards')
+  colleague.git('commit', '-q', '--allow-empty', '-m', 'colleague')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  mine.git('commit', '-q', '--allow-empty', '-m', 'mine')
+  mine.git('config', 'merge.ff', 'only')
+  fs.rmSync(path.join(dir, 'options'))
+  const second = await start([await edit('src/b.tsx', text({ 3: 'правка\n', 9: 'ещё\n' }))])
+  assert.deepEqual([Boolean(await second.send()), second.problem, second.extra], [true, '', 1])
+  assert.deepEqual(options(), ['merge_request.create'])
+  assert.deepEqual(execFileSync('git', ['log', '--no-merges', '--format=%s', 'develop..feat/cards'], { cwd: server }).toString().trim().split('\n').sort(), ['colleague', 'feat(app): cards', 'fix(app): update b', 'fix(app): update b', 'mine'])
+})
+
+test('ссылка на GitHub открывается и с длинным описанием', () => {
+  const delivery = new Delivery({ files: [] })
+  Object.assign(delivery, { place: pageOf('git@github.com:a/b.git'), target: 'main' })
+  delivery.type({ body: 'Описание правок. '.repeat(300) })
+  const link = delivery.compared('fix/x', 'Название')
+  assert.ok(link.length > 7000 && link.length <= 8000, String(link.length))
+  assert.match(new URL(link).searchParams.get('body'), /^Описание правок\. [^]*…$/)
+})
+
+test('страница репозитория по адресу git', () => {
+  assert.deepEqual(pageOf('git@gitlab.com:group/sub/site.git'), { page: 'https://gitlab.com/group/sub/site', kind: 'gitlab' })
+  assert.deepEqual(pageOf('https://token@github.com/a/b.git'), { page: 'https://github.com/a/b', kind: 'github' })
+  assert.deepEqual(pageOf('ssh://git@git.example.org:2222/a/b'), { page: 'https://git.example.org/a/b', kind: null })
+  assert.equal(pageOf('/srv/git/site.git'), null)
+})

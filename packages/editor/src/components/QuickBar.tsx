@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
-import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
+import { propertyOf, splitClass, tokens } from "tasweer/classes"
 import { ChevronUp, Component, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
@@ -11,43 +11,18 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { ElementInfo, Model } from "@/lib/api"
+import type { Model } from "@/lib/api"
+import { fixedLook, quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
-import { conditionLabel, PROPERTIES, splitKey } from "@/lib/properties"
-import type { Rect } from "@/lib/tree"
+import { inCode, propName, valueName } from "@/lib/names"
+import { acting, chainTo, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
+import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
+import { useStyle } from "@/lib/style"
+import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { isComponent, labelOf, nameOf } from "@/lib/words"
+import { isComponent, labelOf, nameOf, REPEATS, timesOf } from "@/lib/words"
 
-const WIDTHS: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, "2xl": 1536 }
 const SPACE = 8
-
-/** What is changed most often in an element of this kind. */
-function quick(el: ElementInfo): string[] {
-  const classes: string[] = tokens(el.className?.classes ?? "")
-  const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
-  const grid = classes.includes("grid")
-  const flex = classes.includes("flex") || classes.includes("inline-flex")
-  // What a row takes from code is more often another block than words.
-  if (el.texts.length || el.phrases.length || (el.dynamicText && !flex && !grid)) {
-    const box = ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius")
-    return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]
-  }
-  if (grid) return ["cols", "gap", "p", "radius"]
-  if (flex) return ["direction", "gap", "items", "radius"]
-  if (["img", "svg", "video"].includes(el.tag)) return ["w", "radius"]
-  return ["bg", "p", ...(has("maxW") ? ["maxW"] : []), "radius"]
-}
-
-/** The class that decides how a property looks on a screen of this width. */
-function acting(classes: string, property: string, width: number) {
-  let found = { key: `/${property}`, util: "", from: -1 }
-  for (const cls of tokens(classes)) {
-    const { mod, util } = splitClass(cls)
-    const from = mod ? WIDTHS[mod] : 0
-    if (propertyOf(util) === property && from !== undefined && from <= width && from >= found.from) found = { key: classKey(cls)!, util, from }
-  }
-  return found
-}
 
 const CONTENT = "a, button, input, select, textarea, img, svg, video, canvas, [role=button], [role=tab]"
 export const STEP = 14
@@ -69,10 +44,17 @@ export function contentIn(doc: Document, { left, top, right, bottom }: Rect, ste
   return found
 }
 
+/** How many things to press lie in a box. */
+export const controlsIn = (blocks: Element[], { left, top, right, bottom }: Rect) =>
+  blocks.flatMap((block) => [...block.querySelectorAll("a, button, input, select, textarea, [role=button], [role=tab]")]).filter((dom) => {
+    const r = dom.getBoundingClientRect()
+    return r.width > 0 && r.left < right && r.right > left && r.top < bottom && r.bottom > top
+  }).length
+
 const SETTLE = 400
 
 /** Stands by the selected element on the side where it hides the least of the page, and stays inside the canvas when the element does not. */
-export function Floating({ rect, height, hides, children }: { rect: Rect; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
+export function Floating({ rect, around, height, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   /** The side is chosen once: a bar that jumps while the element changes is hard to use. */
   const side = useRef({ name: "", since: 0 })
@@ -95,6 +77,7 @@ export function Floating({ rect, height, hides, children }: { rect: Rect; height
       { name: "before", left: rect.left - w - SPACE, top: middle },
       { name: "above-end", left: within(rect.right - w), top: above },
       { name: "below-end", left: within(rect.right - w), top: below },
+      ...(around ? [{ name: "over", left: within(rect.left), top: around.top - h - SPACE }, { name: "under", left: within(rect.left), top: around.bottom + SPACE }] : []),
     ].filter((s) => s.top >= 0 && s.top + h <= height && s.left >= least && s.left <= Math.max(least, most))
     let at = sides.find((s) => s.name === side.current.name)
     if (!at || Date.now() - side.current.since < SETTLE) {
@@ -131,21 +114,24 @@ export function Floating({ rect, height, hides, children }: { rect: Rect; height
 type Props = {
   model: Model
   id: string
+  dom: Element | undefined
+  copies: number
   /** Width of the screen it is changed on. */
   width: number
   match: Match | null
   full: boolean
   actions: Actions
   onFull(): void
-  /** Ids of the blocks around this one, nearest first. */
-  outside: string[]
-  onSelect(id: string): void
+  /** The blocks around this one, nearest first. */
+  outside: TreeNode[]
+  onSelect(node: TreeNode): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, width, match, full, actions, onFull, outside, onSelect }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, full, actions, onFull, outside, onSelect }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
+  const style = useStyle(dom, model)
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
 
@@ -161,15 +147,20 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
           <PopoverTrigger asChild>
             <Button variant="ghost" size="sm" disabled={!outside.length} className={cn("max-w-44 gap-1 px-2 disabled:opacity-100", instance && "text-component", custom && "text-custom")}>
               <span className="truncate">{nameOf(model, el)}</span>
+              {copies > 1 && (
+                <span className="text-muted-foreground tabular-nums" title={REPEATS}>
+                  {timesOf(copies)}
+                </span>
+              )}
               {outside.length > 0 && <ChevronUp className="text-muted-foreground" />}
             </Button>
           </PopoverTrigger>
         </Tooltip>
         <PopoverContent side="top" className="max-h-80 w-60 overflow-y-auto">
-          {outside.map((id) => (
-            <PopoverClose asChild key={id}>
-              <RowButton variant={isComponent(model, model.elements[id]) ? "component" : undefined} onClick={() => onSelect(id)}>
-                <span className="truncate">{labelOf(model, id)}</span>
+          {outside.map((node) => (
+            <PopoverClose asChild key={node.id}>
+              <RowButton variant={isComponent(model, model.elements[node.id]) ? "component" : undefined} onClick={() => onSelect(node)}>
+                <span className="truncate">{labelOf(model, node.id)}</span>
               </RowButton>
             </PopoverClose>
           ))}
@@ -193,13 +184,13 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
               value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
               onValueChange={(v) => actions.stage({ type: "prop", id, name: group, value: v === fallback && !instance.cva!.required?.includes(group) ? null : v })}
             >
-              <SelectTrigger look="bare" aria-label={group} title={group}>
-                {group}
+              <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
+                {propName(group)}
               </SelectTrigger>
               <SelectContent>
                 {Object.keys(values).map((v) => (
-                  <SelectItem key={v} value={v}>
-                    {v}
+                  <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                    {valueName(v)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -207,7 +198,7 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
           )
         })}
       {instance && (
-        <Tooltip label="Цвет, скругление и форма меняются в компоненте, сразу у всех копий">
+        <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
           <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
             <Component />
             Вид
@@ -217,19 +208,26 @@ export function QuickBar({ model, id, width, match, full, actions, onFull, outsi
 
       {!custom &&
         slot &&
-        (instance ? ["radius"] : quick(el)).map((property) => {
-          const { key, util } = acting(slot.classes, property, width)
-          const { condition } = splitKey(key)
+        (instance ? ["radius"] : quickOf(el, dom)).map((property) => {
+          const { classes, target } = slot
+          const sides = sidesOf(property)
+          const find = (properties: string[]) => acting(classes, properties, width, model.theme)
+          const at = sides ? decides(sides, find) : find([property])
+          const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : [property], width, model.theme)
           return (
             <ClassControl
               key={property}
-              def={PROPERTIES[property]}
-              note={conditionLabel(condition) ?? ""}
-              util={util}
+              property={property}
+              note={conditionLabel(condition, model.theme) ?? ""}
+              util={at ? (sides ? restated(property, at.util) : at.util) : ""}
+              shown={shownNow(property, style, model.theme)}
+              kept={Boolean(at && at.condition !== condition)}
+              theme={model.theme}
               colors={model.colors}
               resolveColor={actions.resolveColor}
               look="bare"
-              onChange={(next) => actions.stage({ type: "class", target: slot.target, changes: { [key]: next && (condition ? `${condition}:${next}` : next) } })}
+              onPreview={actions.preview}
+              onChange={(next) => actions.stage({ type: "class", target, changes: sides ? sideChanges(sides, classes, condition, next) : { [`${condition}/${property}`]: next && (condition ? `${condition}:${next}` : next) } })}
             />
           )
         })}

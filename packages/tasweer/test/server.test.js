@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -11,6 +12,7 @@ import { Project } from '../src/project.js'
 import { Sessions } from '../src/sessions.js'
 import { Pictures } from '../src/pictures.js'
 import { DIRECTIONS, Tasks, plainTask, prompt } from '../src/tasks.js'
+import { open } from './site.js'
 
 const listen = (handler) =>
   new Promise((resolve) => {
@@ -55,8 +57,21 @@ test('данные другого сервера открыты для чтен�
   }
 })
 
+test('адрес, который не прочитать, не останавливает сервер', async () => {
+  const site = await open('')
+  try {
+    for (const target of ['/img/50%.png', '//']) {
+      const status = await new Promise((done, fail) => http.get(site.url, { path: target, signal: AbortSignal.timeout(3000) }, (res) => done(res.resume().statusCode)).on('error', fail))
+      assert.ok(status < 500, `${target}: ${status}`)
+    }
+    assert.equal((await site.call('ping')).root, site.root)
+  } finally {
+    await site.close()
+  }
+})
+
 /** Runs one task with a stand-in for Claude Code that does what the script says. */
-async function runTask(script, { pictures = [], picture } = {}) {
+async function runTask(script, { pictures = [], picture, more = [], host: own = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-test-'))
   const file = (name, text) => {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
@@ -71,7 +86,16 @@ async function runTask(script, { pictures = [], picture } = {}) {
   try {
     return await new Promise((resolve) => {
       const drafted = [{ file: 'src/Page.tsx', code: 'export const Page = () => <h1>Черновик</h1>\n' }]
-      const host = { root, picture, uiDir: () => 'src/ui', drafted: () => drafted, changed: () => ['review', 'answered', 'failed'].includes(task.status) && resolve({ task, root, disk: fs.readFileSync(path.join(root, 'src/Page.tsx'), 'utf8') }) }
+      let left = [...more]
+      const host = {
+        root, picture, uiDir: () => 'src/ui', drafted: () => drafted,
+        changed() {
+          if (!['review', 'answered', 'failed'].includes(task.status)) return
+          if (left.length) return tasks.say(task, left.shift(), [])
+          resolve({ task, root, disk: fs.readFileSync(path.join(root, 'src/Page.tsx'), 'utf8') })
+        },
+        ...own,
+      }
       const tasks = new Tasks(host)
       const task = tasks.create({ file: 'src/Page.tsx', line: 1, label: 'Заголовок', code: '<h1>', text: 'Измени', pictures })
       tasks.start(task)
@@ -88,18 +112,49 @@ test('Claude правит копию с черновиками, а файлы п
     fs.writeFileSync('src/Page.tsx', fs.readFileSync('src/Page.tsx', 'utf8').replace('Черновик', 'Готово'))
     fs.writeFileSync('src/New.tsx', 'export const New = 1\\n')
     result({ is_error: false, result: 'Сделано' })`)
-  assert.equal(task.status, 'review', task.answer)
-  assert.equal(task.answer, 'Сделано')
+  assert.equal(task.status, 'review', task.problem)
+  const [{ answer, patches }] = task.turns
+  assert.equal(answer, 'Сделано')
   assert.match(disk, /На диске/)
-  const { files } = plainTask(task)
-  assert.deepEqual(files.map((f) => f.file).sort(), ['src/New.tsx', 'src/Page.tsx'])
-  assert.match(files.find((f) => f.file === 'src/Page.tsx').patch, /-.*Черновик[^]*\+.*Готово/)
+  assert.deepEqual(patches.map((p) => p.file).sort(), ['src/New.tsx', 'src/Page.tsx'])
+  assert.match(patches.find((p) => p.file === 'src/Page.tsx').patch, /-.*Черновик[^]*\+.*Готово/)
+  // The editor gets the sizes, and the code only when it is asked for.
+  assert.deepEqual(plainTask(task).turns[0].files.find((f) => f.file === 'src/Page.tsx'), { file: 'src/Page.tsx', added: 1, removed: 1 })
+})
+
+test('компонент, который переехал в другой файл, узнаётся и там', async () => {
+  const site = await open('', { files: {
+    'src/Page.tsx': 'import { Card } from "./Card"\nexport function Page() {\n  return <main><Card /></main>\n}\n',
+    'src/Card.tsx': 'export function Card() {\n  return <p>Платежи</p>\n}\n',
+  } })
+  const cardOf = (m) => Object.values(m.elements).find((e) => e.tag === 'Card').component
+  try {
+    assert.equal(cardOf(await site.call('model')), 'src/Card.tsx#Card')
+    fs.mkdirSync(path.join(site.root, 'src/Card'))
+    fs.renameSync(path.join(site.root, 'src/Card.tsx'), path.join(site.root, 'src/Card/index.tsx'))
+    await site.until((m) => cardOf(m) === 'src/Card/index.tsx#Card')
+  } finally {
+    await site.close()
+  }
+})
+
+test('копия проекта для Claude не остаётся, когда Tasweer закрывают', () => {
+  const [root, tmp] = ['site', 'tmp'].map((name) => fs.mkdtempSync(path.join(os.tmpdir(), `tasweer-${name}-`)))
+  fs.writeFileSync(path.join(root, 'page.js'), 'код')
+  const script = `
+    import { Tasks } from '${new URL('../src/tasks.js', import.meta.url)}'
+    const heard = ({ step }) => step === 'Думает' && process.exit()
+    const tasks = new Tasks({ root: '${root}', uiDir: () => 'src/ui', drafted: () => [], heard, changed() {} })
+    tasks.start(tasks.create({ text: 'Крупнее', pictures: [] }))`
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TMPDIR: tmp, TASWEER_CLAUDE: '/nowhere/claude' } })
+  assert.deepEqual(fs.readdirSync(tmp), [])
 })
 
 test('ошибка Claude видна в задаче, ответ без изменений тоже', async () => {
   const failed = await runTask(`result({ is_error: true, result: 'Нужно войти' })`)
   assert.equal(failed.task.status, 'failed')
-  assert.equal(failed.task.answer, 'Нужно войти')
+  assert.equal(failed.task.problem, 'Нужно войти')
+  assert.equal(failed.task.turns[0].answer, '')
   const answered = await runTask(`result({ is_error: false, result: 'Так нельзя' })`)
   assert.equal(answered.task.status, 'answered')
 })
@@ -138,6 +193,23 @@ test('набор правок называется сам и переимено�
   assert.throws(() => sessions.rename(first.id, ' '))
 })
 
+test('набор без имени называется первым, что в нём сделано', () => {
+  const sessions = new Sessions(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-title-')))
+  sessions.create()
+  sessions.entitle('Сделай кнопку «Экспорт» крупнее и поставь её первой, а потом выровняй заголовок')
+  assert.equal(sessions.current.name, 'Сделай кнопку «Экспорт» крупнее и поставь её первой, а…')
+  // The first thing was taken back, and another is done instead of it.
+  sessions.entitle('Главная: «Скачать»')
+  assert.equal(sessions.current.name, 'Главная: «Скачать»')
+  // A name that a person has given stays.
+  sessions.rename(sessions.current.id, 'Кнопки')
+  sessions.entitle('Главная: «Выгрузить»')
+  assert.equal(sessions.current.name, 'Кнопки')
+  sessions.create('Шапка')
+  sessions.entitle('Главная: «Выгрузить»')
+  assert.equal(sessions.current.name, 'Шапка')
+})
+
 test('правка текста не трогает стили, новый класс добавляет только себя', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-css-'))
   fs.mkdirSync(path.join(root, 'src'))
@@ -168,7 +240,7 @@ test('после первого ответа приходит только то,
 })
 
 test('у каждого варианта своё направление', () => {
-  const task = { label: 'Заголовок', file: 'src/Page.tsx', line: 1, code: '<h1>', text: 'Сделай лучше' }
+  const task = { label: 'Заголовок', file: 'src/Page.tsx', line: 1, code: '<h1>', turns: [{ text: 'Сделай лучше', pictures: [], answer: '', patches: [] }] }
   const texts = DIRECTIONS.map((_, i) => prompt({ ...task, variant: i + 1 }, { uiDir: 'src/ui' }))
   DIRECTIONS.forEach((direction, i) => assert.deepEqual(texts.map((t) => t.includes(direction)), DIRECTIONS.map((_, j) => i === j)))
   assert.doesNotMatch(prompt(task, { uiDir: 'src/ui' }), /вариант/)
@@ -184,11 +256,11 @@ test('картинки доходят до Claude и не считаются п�
   assert.throws(() => pictures.keep(Array(7).fill(png.toString('base64'))), /не больше/)
   const { task } = await runTask(
     `const [shown] = fs.readdirSync('.tasweer'); result({ is_error: false, result: shown + ' ' + fs.statSync('.tasweer/' + shown).size })`,
-    { pictures: [[name]], picture: (file) => pictures.file(file) }
+    { pictures: [name], picture: (file) => pictures.file(file) }
   )
-  assert.equal(task.answer, `${name} ${png.length}`)
+  assert.equal(task.turns[0].answer, `${name} ${png.length}`)
   assert.equal(task.status, 'answered')
-  const text = prompt(task, { uiDir: 'src/ui' })
+  const text = prompt({ ...task, turns: [{ ...task.turns[0], answer: '' }] }, { uiDir: 'src/ui' })
   assert.match(text, new RegExp(`\\.tasweer/${name}`))
   assert.match(text, /инструментом Read/)
   pictures.sweep([task])

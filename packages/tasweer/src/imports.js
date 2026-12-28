@@ -1,5 +1,8 @@
 // Adds and drops imports the way a person would: in the right group, in alphabetical order.
-import { children } from './parse.js'
+import { EditError } from './errors.js'
+import { lineStart } from './layout.js'
+import { parts } from './names.js'
+import { hiddenAt } from './reach.js'
 
 /** The order most import sorters use. */
 const { compare } = new Intl.Collator('en', { caseFirst: 'upper', numeric: true })
@@ -10,37 +13,70 @@ const common = (a, b) => {
   return a.slice(0, i).split('/').length - 1
 }
 
+/** Packages come first, and the files next door last. */
+const rank = (importPath) => (importPath.startsWith('.') ? 2 : /^[@~]\//.test(importPath) ? 1 : 0)
+
+/** Another name for what comes to a file where its own is taken. A hook stays a hook. */
+function rename(name, taken) {
+  const next = /^use[A-Z]/.test(name) ? `useUi${name.slice(3)}` : /^[a-z]/.test(name) ? `ui${name[0].toUpperCase()}${name.slice(1)}` : `Ui${name}`
+  let n = 1
+  while (taken.has(n > 1 ? next + n : next)) n++
+  return n > 1 ? next + n : next
+}
+
 /**
- * Make components available in this module.
- * @param {{ component: string, imported?: string, importPath: string | null, resolved?: string[] }[]} wanted
+ * Make names of other files available in this module, at one place of it at least.
+ * @param {{ component: string, imported?: string, importPath: string | null, local?: string, resolved?: string[], typeOnly?: boolean }[]} wanted
  * @returns {Map<string, string>} the local name of each
  */
-export function addImports(s, mod, wanted) {
+export function addImports(s, mod, wanted, place) {
   const locals = new Map()
+  const hidden = hiddenAt(mod, place)
   // A component called Error or Map would take the place of the built-in one this file uses.
-  const taken = used(mod.ast)
+  const taken = new Set([...mod.names, ...used(mod.ast)])
   const missing = new Map()
-  for (const { component, imported = component, importPath, resolved = [] } of wanted) {
+  for (const { component, imported = component, importPath, local: own = component, resolved = [], typeOnly = false } of wanted) {
     const sources = [importPath, ...resolved]
-    const known = mod.imports.find((i) => i.imported === imported && sources.includes(i.source) && !i.typeOnly)
+    const alone = /^(\*|default)$/.test(imported)
+    // React is the same by either of its two names.
+    const same = (i) => i.imported === imported || (importPath === 'react' && alone && /^(\*|default)$/.test(i.imported))
+    const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
-    const local = known?.local ?? (importPath && (mod.names.has(component) || taken.has(component)) ? `Ui${component}` : component)
+    if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
+    const local = known?.local ?? (!importPath ? own : taken.has(component) ? rename(component, taken) : component)
     locals.set(component, local)
     if (known || !importPath) continue
-    const from = missing.get(importPath) ?? { named: [], sources }
+    taken.add(local)
+    // A line of types takes either such a name or a list of them.
+    const key = `${importPath} ${typeOnly} ${typeOnly && alone ? local : ''}`
+    const from = missing.get(key) ?? { importPath, typeOnly, named: [], sources }
     if (imported === '*') from.base = `* as ${local}`
     else if (imported === 'default') from.base = local
     else from.named.push({ name: imported, spec: local === imported ? local : `${imported} as ${local}` })
-    missing.set(importPath, from)
+    missing.set(key, from)
   }
-  for (const [importPath, from] of missing) addLine(s, mod, importPath, from)
+  const lines = [...missing.values()].sort((a, b) => rank(a.importPath) - rank(b.importPath) || compare(a.importPath, b.importPath)).map((from) => addLine(s, mod, from)).filter(Boolean)
+  if (lines.length) addFirst(s, mod, lines.join('\n'))
   return locals
 }
 
-function addLine(s, mod, importPath, { base, named, sources }) {
+/** What has to stay above everything: `#!`, "use client", notes for tools and the license. */
+const HEAD = /@ts-|@jsx|eslint|prettier|@license|copyright/i
+/** Puts the first imports into a file that had none. */
+function addFirst(s, { code, ast: { program } }, lines) {
+  const isApart = ({ end }) => /^[^\S\n]*\n[^\S\n]*\n/.test(code.slice(end))
+  const notes = (program.body[0]?.leadingComments ?? []).filter((c) => HEAD.test(c.value) || isApart(c))
+  const top = [program.interpreter, program.directives.at(-1), notes.at(-1)].filter(Boolean).sort((a, b) => b.end - a.end)[0]
+  if (top) s.appendRight(top.end, isApart(top) ? `\n\n${lines}` : `\n${lines}\n`)
+  // A mark of the encoding is the very first thing in a file.
+  else s.appendRight(code.startsWith('\uFEFF') ? 1 : 0, `${lines}\n\n`)
+}
+
+/** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
+function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const { code, importNodes: nodes } = mod
   named.sort((a, b) => compare(a.name, b.name))
-  const host = !base && nodes.find((n) => sources.includes(n.source.value) && n.importKind !== 'type' && n.specifiers.some((x) => x.type === 'ImportSpecifier'))
+  const host = !base && nodes.find((n) => sources.includes(n.source.value) && (n.importKind === 'type') === typeOnly && n.specifiers.some((x) => x.type === 'ImportSpecifier'))
   if (host) {
     const present = host.specifiers.filter((x) => x.type === 'ImportSpecifier')
     for (const { name, spec } of named) {
@@ -52,19 +88,15 @@ function addLine(s, mod, importPath, { base, named, sources }) {
   const quote = /from\s+'/.test(code) ? "'" : '"'
   const semi = /from\s+["'][^"']+["'];/.test(code) ? ';' : ''
   const names = [base, named.length && `{ ${named.map((n) => n.spec).join(', ')} }`].filter(Boolean).join(', ')
-  const line = `import ${names} from ${quote}${importPath}${quote}${semi}`
-  if (!nodes.length) {
-    // Directives such as "use client" stay on top.
-    const top = mod.ast.program.directives.at(-1)
-    return void (top ? s.appendRight(top.end, `\n\n${line}`) : s.prepend(`${line}\n\n`))
-  }
+  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${semi}`
+  if (!nodes.length) return line
   const kin = (n) => (n.source.value.startsWith('.') === importPath.startsWith('.') ? common(n.source.value, importPath) + 1 : 0)
   const best = Math.max(...nodes.map(kin))
   // Closest relatives; of several groups set apart by blank lines, the last one.
   const relatives = nodes.filter((n) => kin(n) === best)
   let group = relatives
   relatives.forEach((n, i) => {
-    if (i && /\n[ \t]*\n/.test(code.slice(relatives[i - 1].end, n.start))) group = relatives.slice(i)
+    if (i && /\n[ \t]*\r?\n/.test(code.slice(relatives[i - 1].end, n.start))) group = relatives.slice(i)
   })
   const next = best > 0 && group.find((n) => compare(n.source.value, importPath) > 0)
   if (next) s.appendLeft(next.start, `${line}\n`)
@@ -76,29 +108,45 @@ function used(ast) {
   const names = new Set()
   const visit = (node) => {
     if (node.type === 'ImportDeclaration') return
-    if (node.type === 'Identifier' || node.type === 'JSXIdentifier') names.add(node.name)
-    for (const child of children(node)) visit(child)
+    // <time> is a tag, and <time.Zone> begins with a name of the code.
+    const { name } = node.type === 'JSXMemberExpression' ? node.object : node
+    if (node.type === 'Identifier' || node.type === 'JSXMemberExpression' || (node.type === 'JSXIdentifier' && /^[A-Z]/.test(name))) names.add(name)
+    for (const child of parts(node)) visit(child)
   }
   visit(ast.program)
   return names
 }
 
+/** Cuts one name out of a list, with its line when it has one of its own. */
+function cutName(s, code, list, gone, x) {
+  const from = lineStart(code, x.start)
+  const rest = code.slice(x.end).match(/^[ \t]*,?[ \t]*(\/\/.*)?\r?\n/)
+  if (rest && !code.slice(from, x.start).trim()) return s.remove(from, x.end + rest[0].length)
+  const next = list.slice(list.indexOf(x) + 1).find((y) => !gone.includes(y))
+  s.remove(next ? x.start : list.findLast((y) => !gone.includes(y)).end, next ? next.start : x.end)
+}
+
 /** Remove imports that the drafts left without use. Imports that were already unused stay. */
 export function dropImports(s, mod, before) {
+  const { code } = mod
   const [was, now] = [used(before.ast), used(mod.ast)]
-  const gone = (x) => was.has(x.local.name) && !now.has(x.local.name)
   for (const node of mod.importNodes) {
-    const keep = node.specifiers.filter((x) => !gone(x))
-    if (keep.length === node.specifiers.length) continue
-    if (!keep.length) {
-      const end = mod.code.indexOf('\n', node.end)
-      s.remove(node.start, end < 0 ? node.end : end + 1)
+    const all = node.specifiers
+    const gone = all.filter((x) => was.has(x.local.name) && !now.has(x.local.name))
+    if (!gone.length) continue
+    if (gone.length === all.length) {
+      const from = lineStart(code, node.start)
+      const rest = code.slice(node.end).match(/^[ \t]*(\/\/.*)?(\r?\n|$)/)
+      // Other code on the same line stays.
+      if (rest && !code.slice(from, node.start).trim()) s.remove(from, node.end + rest[0].length)
+      else s.remove(node.start, node.end + code.slice(node.end).match(/^[ \t]*/)[0].length)
       continue
     }
-    const named = keep.filter((x) => x.type === 'ImportSpecifier').map((x) => mod.code.slice(x.start, x.end))
-    const other = keep.filter((x) => x.type !== 'ImportSpecifier').map((x) => mod.code.slice(x.start, x.end))
-    if (named.length) other.push(`{ ${named.join(', ')} }`)
-    const head = mod.code.slice(node.start).match(/^import\s+(type\s+)?/)[0]
-    s.overwrite(node.start + head.length, mod.code.lastIndexOf('from', node.source.start), `${other.join(', ')} `)
+    const named = all.filter((x) => x.type === 'ImportSpecifier')
+    const other = all.filter((x) => x.type !== 'ImportSpecifier')
+    if (named.length && named.every((x) => gone.includes(x))) s.remove(other.at(-1).end, code.indexOf('}', named.at(-1).end) + 1)
+    else for (const x of named) if (gone.includes(x)) cutName(s, code, named, gone, x)
+    if (named.length && gone.includes(other[0])) s.remove(other[0].start, code.indexOf('{', other[0].end))
+    else for (const x of other) if (gone.includes(x)) cutName(s, code, other, gone, x)
   }
 }

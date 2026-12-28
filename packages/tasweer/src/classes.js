@@ -13,37 +13,70 @@ export function splitClass(cls) {
   return cut < 0 ? { mod: '', util: cls } : { mod: cls.slice(0, cut), util: cls.slice(cut + 1) }
 }
 
-/** @type {[string, RegExp][]} */
+const SIDES = ['t', 'r', 'b', 'l']
+/** @type {[string, RegExp][]} The first rule that fits says what a class is about. */
 const RULES = [
-  ['bg', /^bg-(?!(gradient|linear|radial|conic|cover|contain|center|top|bottom|left|right|repeat|no-repeat|fixed|local|scroll|clip|origin|none|blend)\b)(?!\[url)/],
+  ['bg', /^bg-(?!(gradient|linear|radial|conic|cover|contain|center|top|bottom|left|right|repeat|no-repeat|fixed|local|scroll|clip|origin|none|blend|opacity)\b)(?!\[url)/],
   ['fontSize', /^text-(xs|sm|base|lg|\d*xl|\[[\d.]+(px|rem|em)\])(\/.+)?$/],
   ['align', /^text-(left|center|right|justify|start|end)$/],
-  ['color', /^text-(?!(wrap|nowrap|balance|pretty|ellipsis|clip|shadow)\b)/],
+  ['long', /^(truncate|line-clamp-(\d+|none)|whitespace-(normal|nowrap)|text-(wrap|nowrap|balance|pretty))$/],
+  ['color', /^text-(?!(ellipsis|clip|shadow|opacity)\b)/],
   ['weight', /^font-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)$/],
+  ['font', /^font-[a-z][\w-]*$/],
+  ['leading', /^leading-/],
+  ['tracking', /^-?tracking-/],
+  ['italic', /^(not-)?italic$/],
+  ['line', /^(underline|line-through|no-underline)$/],
+  ['letters', /^(uppercase|lowercase|capitalize|normal-case)$/],
   ['radius', /^rounded(-(none|xs|sm|md|lg|\d?xl|full|\[.+\]))?$/],
   ['shadow', /^shadow(-(2xs|xs|sm|md|lg|xl|2xl|none))?$/],
+  ['opacity', /^opacity-/],
   ['borderWidth', /^border(-\d+)?$/],
-  ['borderColor', /^border-(?!([trblxyse]|solid|dashed|dotted|double|none|collapse|separate|spacing)(-|$))(?!\[[\d.]+(px|rem|em)\])/],
-  ['px', /^px-/],
-  ['py', /^py-/],
+  ['borderStyle', /^border-(solid|dashed|dotted|none)$/],
+  ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-\\d+)?$`)]),
+  ['borderColor', /^border-(?!([trblxyse]|solid|dashed|dotted|double|none|collapse|separate|spacing|opacity)(-|$))(?!\[[\d.]+(px|rem|em)\])/],
+  ...['p', 'm'].flatMap((box) => ['x', 'y', ...SIDES].map((side) => [box + side, new RegExp(`^${box === 'm' ? '-?' : ''}${box}${side}-`)])),
   ['p', /^p-/],
-  ['gap', /^gap-(?![xy]-)/],
-  ['mt', /^mt-/],
-  ['mb', /^mb-/],
+  ['m', /^-?m-/],
+  ['gapX', /^gap-x-/],
+  ['gapY', /^gap-y-/],
+  ['gap', /^gap-/],
+  ['spaceX', /^space-x-(?!reverse)/],
+  ['spaceY', /^space-y-(?!reverse)/],
+  ['size', /^size-/],
+  ['minH', /^min-h-/],
+  ['maxH', /^max-h-/],
   ['h', /^h-/],
-  ['w', /^w-/],
-  ['overflow', /^overflow-(hidden|clip|visible|auto|scroll)$/],
-  ['display', /^(block|flex|grid|inline-flex|hidden)$/],
-  ['direction', /^flex-(row|col)$/],
-  ['cols', /^grid-cols-/],
+  ['minW', /^min-w-/],
   ['maxW', /^max-w-/],
+  ['w', /^w-/],
+  ['aspect', /^aspect-/],
+  ['fit', /^object-(cover|contain|fill|none|scale-down)$/],
+  ['overflow', /^overflow-(hidden|clip|visible|auto|scroll)$/],
+  ['display', /^(block|inline-block|inline|flex|inline-flex|grid|inline-grid|hidden)$/],
+  ['direction', /^flex-(row|col)(-reverse)?$/],
+  ['wrap', /^flex-(wrap|nowrap|wrap-reverse)$/],
+  ['stretch', /^flex-(1|auto|none|initial)$/],
+  ['grow', /^grow(-0)?$/],
+  ['shrink', /^shrink(-0)?$/],
+  ['cols', /^grid-cols-/],
+  ['span', /^col-span-/],
   ['items', /^items-/],
   ['justify', /^justify-(?!(items|self)-)/],
   ['self', /^self-/],
+  ['position', /^(static|relative|absolute|fixed|sticky)$/],
+  ...['top', 'right', 'bottom', 'left'].map((side) => [side, new RegExp(`^-?${side}-`)]),
+  ['z', /^-?z-/],
 ]
+
+/** Sizes of text that the project has named itself: "text-row" would pass for a colour. */
+let sizes = new Set()
+/** @param {Iterable<string>} names */
+export const knowSizes = (names) => void (sizes = new Set(names))
 
 /** Which visual property a class controls, or null when the editor does not handle it. */
 export function propertyOf(util) {
+  if (util.startsWith('text-') && sizes.has(util.slice(5).replace(/\/.+$/, ''))) return 'fontSize'
   for (const [prop, re] of RULES) if (re.test(util)) return prop
   return null
 }
@@ -66,11 +99,21 @@ export const tokens = (classes) => classes.split(/\s+/).filter(Boolean)
 /** Apply { "hover/bg": "hover:bg-accent", "/radius": null } to a class string, keeping the rest. */
 export function changeClasses(classes, changes) {
   const list = tokens(classes)
+  let free = -1
+  // The last class of a kind is the one that wins after tailwind-merge.
+  const find = (key) => list.findLastIndex((cls) => classKey(cls) === key)
   for (const [key, next] of Object.entries(changes)) {
-    // The last class of a kind is the one that wins after tailwind-merge.
-    const at = list.findLastIndex((cls) => classKey(cls) === key)
-    if (at >= 0) next ? (list[at] = next) : list.splice(at, 1)
-    else if (next) list.push(next)
+    const at = next ? -1 : find(key)
+    if (at < 0) continue
+    list.splice(at, 1)
+    if (at < free || free < 0) free = at
+  }
+  for (const [key, next] of Object.entries(changes)) {
+    if (!next) continue
+    const at = find(key)
+    if (at >= 0) list[at] = next
+    // What takes the place of something else stands there too.
+    else free < 0 ? list.push(next) : list.splice(free++, 0, next)
   }
   return list.join(' ')
 }

@@ -1,58 +1,83 @@
 import { useState } from "react"
 import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
 
-import { propertyOf, splitClass, tokens } from "tasweer/classes"
-
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
 import { PhraseFields } from "@/components/PhraseFields"
+import { PropFields, propsOf } from "@/components/PropFields"
+import type { Doing } from "@/components/Selection"
+import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
-import { openInEditor, type Changes, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
+import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
+import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
+import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
-import { canMove, neighbours } from "@/lib/tree"
-import { isComponent, labelOf, nameOf, places, plural } from "@/lib/words"
-
-/** What a place decides for a component that stands in it. */
-const PLACING = ["display", "w", "maxW", "self", "mt", "mb", "items", "justify"]
-/** What this copy has already been given of its own. It wins over the component, so it can only be changed here. */
-const ownLook = (classes: string) => tokens(classes).flatMap((cls: string) => propertyOf(splitClass(cls).util) ?? [])
+import { inCode, propName, valueName } from "@/lib/names"
+import type { Look } from "@/lib/preview"
+import { useStyle } from "@/lib/style"
+import { neighbours, type TreeNode } from "@/lib/tree"
+import { cn } from "@/lib/utils"
+import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf } from "@/lib/words"
 
 export type Actions = {
   stage(edit: EditInput | EditInput[]): Promise<boolean>
-  open(key: string, look?: Record<string, string>): void
+  /** `part`: what is meant inside of it. */
+  open(key: string, look?: Record<string, string>, part?: TreeNode | null): void
   resolveColor(token: string): string
+  /** Shows a look on the page while it is being chosen. */
+  preview(look: Look | null): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
+  /** Shows a block on the site, on another page when it is not on this one. */
+  show(id: string): void
+  /** Opens the chat about what is selected, with these words to go on from. */
+  ask(text: string): void
 }
 
 function SourceLink({ file, line }: { file: string; line: number }) {
   return (
-    <RowButton size="text" title="Открыть в редакторе кода" className="gap-1.5 text-muted-foreground" onClick={() => openInEditor(file, line)}>
-      <span className="truncate font-mono text-xs">
-        {file.replace(/^src\//, "")}:{line}
-      </span>
+    <RowButton size="text" title={`Открыть код: ${file}:${line}`} className="gap-1.5 text-xs text-muted-foreground" onClick={() => openInEditor(file, line)}>
+      <span className="truncate">Открыть код</span>
       <ExternalLink className="size-3" />
     </RowButton>
   )
 }
 
-function InspectorHeader({ title, kind, file, line }: { title: string; kind?: "component" | "custom"; file: string; line: number }) {
+function InspectorHeader({ title, words, copies = 1, kind, file, line }: { title: string; words?: string; copies?: number; kind?: "component" | "custom"; file: string; line: number }) {
   return (
     <PanelSection className="gap-1">
       <div className="flex min-h-7 items-center gap-2">
-        <h2 className="truncate text-base font-medium">{title}</h2>
+        <h2 className={cn("text-base font-medium", words ? "max-w-3/5 shrink-0 truncate" : "truncate")}>{title}</h2>
+        {words && <span className="truncate text-muted-foreground">{words}</span>}
+        {copies > 1 && (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums" title={REPEATS}>
+            {timesOf(copies)}
+          </span>
+        )}
         {kind === "component" && <Badge variant="component">Компонент</Badge>}
         {kind === "custom" && <Badge variant="custom">Самописное</Badge>}
       </div>
       <SourceLink file={file} line={line} />
     </PanelSection>
+  )
+}
+
+/** What cannot be done by hand is said right away, together with who can do it. */
+function FixedLook({ why, ask, actions }: { why: string; ask: string; actions: Actions }) {
+  return (
+    <>
+      <PanelNote>{why}</PanelNote>
+      <Button variant="secondary" onClick={() => actions.ask(ask)}>
+        Поручить Claude
+      </Button>
+    </>
   )
 }
 
@@ -73,7 +98,7 @@ function NewVariant({ component, from, el, actions }: { component: ComponentInfo
   return (
     <PanelSection>
       <PanelTitle>Новый вариант</PanelTitle>
-      <PanelNote>Копия «{source}», которую можно изменить внутри компонента.</PanelNote>
+      <PanelNote>Копия варианта «{valueName(source)}», которую можно изменить внутри компонента.</PanelNote>
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -93,34 +118,51 @@ function NewVariant({ component, from, el, actions }: { component: ComponentInfo
 type ElementProps = {
   model: Model
   id: string
+  /** The same with all that goes with it. */
+  block: Block
   match: Match | null
-  /** Its texts as they are on screen. */
+  /** Itself on the page, how many of it are there, and the width of that screen. */
+  dom: Element | undefined
+  copies: number
+  width: number
+  /** Its texts as they are on screen, the files with the code around it, and words from all over the page. */
   shown: string[]
+  files: string[]
+  page: string[]
   actions: Actions
+  doing: Doing
   send: Send
 }
 
-export function ElementInspector({ model, id, match, shown, actions, send }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, actions, doing, send }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
-  const name = labelOf(model, id)
-  const row = neighbours(model, el)
-  const earlier = row.findLast((e) => e.unit < el.unit)
-  const later = row.find((e) => e.unit > el.unit)
+  const row = neighbours(model, block)
+  const earlier = row.findLast((e) => e.unit < block.unit)
+  const later = row.find((e) => e.unit > block.unit)
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
-  const fields = Object.entries(el.props).filter(([k, v]) => typeof v === "string" && !(k in look) && !["key", "type", "role", "id", "htmlFor", "path"].includes(k))
-  const deaf = !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
-  const slot: Slot | null = el.className ?? (el.hasClassName || deaf ? null : { target: el.id, classes: "" })
+  const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name))
+  /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
+  const words = props.filter((p) => p.kind === "text")
+  const spoken = !instance || el.texts.length > 0 || words.some((p) => p.name in el.props)
+  const content = !instance ? props : spoken ? words : []
+  const settings = props.filter((p) => !content.includes(p))
+  const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
+  const slot = slotOf(model, el)
+  const style = useStyle(dom, model)
+  const fixed = instance && fixedLook(model, instance)
+  const deaf = isDeaf(model, el)
+  const wraps = block.moves && !isAfloat(dom)
 
   return (
     <>
-      <InspectorHeader title={nameOf(model, el)} kind={custom ? "custom" : instance ? "component" : undefined} file={el.file} line={el.line} />
+      <InspectorHeader title={nameOf(model, el)} words={wordsOf(model, id)} copies={copies} kind={custom ? "custom" : instance ? "component" : undefined} file={el.file} line={el.line} />
 
       {custom && target && (
         <PanelSection data-section="swap">
@@ -128,7 +170,7 @@ export function ElementInspector({ model, id, match, shown, actions, send }: Ele
             <>
               <p>
                 На {Math.round(match.score * 100)}% похож на {target.name}
-                {Object.keys(match.props).length > 0 && ` (${Object.values(match.props).join(", ")})`}
+                {Object.keys(match.props).length > 0 && ` (${Object.values(match.props).map(valueName).join(", ")})`}
               </p>
               {match.differs.length > 0 && <PanelNote>После замены изменится: {match.differs.join(", ")}.</PanelNote>}
             </>
@@ -148,91 +190,103 @@ export function ElementInspector({ model, id, match, shown, actions, send }: Ele
       {instance && (
         <PanelSection>
           {groups.map(([group, values]) => (
-            <Field key={group} label={group}>
+            <Field key={group} label={propName(group)} title={inCode(propName(group), group)}>
               <Select
                 disabled={el.dynamic.includes(group)}
                 value={el.dynamic.includes(group) ? "" : look[group]}
                 onValueChange={(v) => stage({ type: "prop", id, name: group, value: v === instance.cva!.defaults[group] && !required(group) ? null : v })}
               >
-                <SelectTrigger aria-label={group}>Задаётся в коде</SelectTrigger>
+                <SelectTrigger aria-label={propName(group)}>Задаётся в коде</SelectTrigger>
                 <SelectContent>
                   {Object.keys(values).map((v) => (
-                    <SelectItem key={v} value={v}>
-                      {v}
+                    <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                      {valueName(v)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
           ))}
-          <Button variant="component" onClick={() => actions.open(instance.key, look)}>
-            <Component />
-            Открыть компонент
-          </Button>
-          <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+          <PropFields el={el} props={settings} onChange={setProp} />
+          {fixed ? (
+            <FixedLook {...fixed} actions={actions} />
+          ) : (
+            <>
+              <Button variant="component" onClick={() => actions.open(instance.key, look)}>
+                <Component />
+                Открыть компонент
+              </Button>
+              <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+            </>
+          )}
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || fields.length > 0 || el.dynamicText) && (
+      {(el.texts.length > 0 || content.length > 0) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
           {el.texts.map((t) => (
-            <TextField key={t.index} label="Текст" value={t.value} onCommit={(v) => v.trim() && stage({ type: "text", id, index: t.index, value: v.trim() })} />
+            <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}
-          {fields.map(([name, value]) => (
-            <TextField key={name} label={name} value={String(value)} onCommit={(v) => stage({ type: "prop", id, name, value: v })} />
-          ))}
-          {el.dynamicText && <PanelNote>Часть текста приходит из данных. Меняйте её там, где она задана.</PanelNote>}
+          <PropFields el={el} props={content} onChange={setProp} />
         </PanelSection>
       )}
 
       {(el.phrases.length > 0 || el.dynamicText || el.dynamic.length > 0) && (
-        <PhraseFields el={el} shown={shown} version={model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()} onStage={stage} />
+        <PhraseFields model={model} el={el} shown={shown} files={files} page={page} send={send} onStage={stage} />
       )}
 
       {!custom && slot && (
         <PanelSection>
-          <PanelTitle>{instance ? "Размещение" : "Вид"}</PanelTitle>
-          <ClassFields
+          <StyleFields
             key={id}
-            slot={slot}
+            title={instance ? "Размещение" : "Вид"}
+            slots={[slot]}
+            theme={model.theme}
             colors={model.colors}
             resolveColor={actions.resolveColor}
-            always={instance ? undefined : ["radius"]}
+            width={width}
+            style={style}
+            usual={instance ? [] : usualOf(el, dom)}
             only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
-            onChange={(changes: Changes) => stage({ type: "class", target: slot.target, changes })}
+            onPreview={actions.preview}
+            onChange={([given]) => stage({ type: "class", ...given })}
           />
         </PanelSection>
       )}
-      {!custom && !slot && (
+      {!custom && !slot && (!deaf || wraps) && (
         <PanelSection>
-          <PanelNote>{deaf ? `${nameOf(model, el)} не принимает размещение снаружи. Измените его внутри компонента или оберните в ряд.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
+          <PanelNote>{deaf ? `${nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.` : "Вид этого элемента собирается в коде, здесь его не изменить."}</PanelNote>
         </PanelSection>
       )}
 
-      {canMove(el) && (
+      {block.moves && (
         <PanelSection>
           <PanelTitle>Блок</PanelTitle>
           <div className="grid grid-cols-2 gap-2">
-            <Button variant="secondary" disabled={!earlier} onClick={() => stage({ type: "move", id, name, place: { before: earlier!.id } })}>
+            <Button variant="secondary" disabled={!earlier} onClick={() => doing.move({ before: earlier!.id })}>
               <ArrowUp />
               Раньше
             </Button>
-            <Button variant="secondary" disabled={!later} onClick={() => stage({ type: "move", id, name, place: { after: later!.id } })}>
+            <Button variant="secondary" disabled={!later} onClick={() => doing.move({ after: later!.id })}>
               <ArrowDown />
               Позже
             </Button>
-            <Button variant="secondary" title="Обернуть в ряд" onClick={() => stage({ type: "wrap", id, name, direction: "row" })}>
-              <Columns2 />В ряд
-            </Button>
-            <Button variant="secondary" title="Обернуть в колонку" onClick={() => stage({ type: "wrap", id, name, direction: "column" })}>
-              <Rows2 />В колонку
-            </Button>
-            <Button variant="secondary" title={keyName("duplicate")} onClick={() => stage({ type: "duplicate", id, name })}>
+            {wraps && (
+              <>
+                <Button variant="secondary" title="Обернуть в ряд" onClick={() => doing.wrap("row")}>
+                  <Columns2 />В ряд
+                </Button>
+                <Button variant="secondary" title="Обернуть в колонку" onClick={() => doing.wrap("column")}>
+                  <Rows2 />В колонку
+                </Button>
+              </>
+            )}
+            <Button variant="secondary" title={keyName("duplicate")} onClick={doing.duplicate}>
               <Copy />
               Копия
             </Button>
-            <Button variant="destructive" title="Delete" onClick={() => stage({ type: "remove", id, name })}>
+            <Button variant="destructive" title="Delete" onClick={doing.remove}>
               <Trash2 />
               Удалить
             </Button>
@@ -251,23 +305,30 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   const files = new Set(usages.map((u) => u.file)).size
   const using = (group: string, value: string) => usages.filter((u) => (u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
+  const fixed = fixedLook(model, component)
   const fields = (slot: Slot) => (
-    <ClassFields key={slot.target} slot={slot} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
+    <ClassFields key={slot.target} slot={slot} theme={model.theme} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
   )
   return (
     <>
       <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
-      <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
-        <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
-      </PanelSection>
+      {fixed ? (
+        <PanelSection>
+          <FixedLook {...fixed} actions={actions} />
+        </PanelSection>
+      ) : (
+        <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
+          <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
+        </PanelSection>
+      )}
       {Object.entries(cva?.groups ?? {}).map(([group, values]) => {
         const value = values[look[group]] ? look[group] : cva!.defaults[group]
         const slot = values[value]
         return (
           slot && (
             <PanelSection key={group} data-section={group}>
-              <PanelTitle>
-                {group}: {value}
+              <PanelTitle title={`${group}: ${value}`}>
+                {propName(group)}: {valueName(value).toLowerCase()}
               </PanelTitle>
               <PanelNote>Стоит в {places(using(group, value))}</PanelNote>
               {fields(slot)}
@@ -275,9 +336,9 @@ export function ComponentInspector({ model, component, look, actions }: { model:
           )
         )
       })}
-      {cva?.typed && (
+      {cva?.typed && !fixed && (
         <PanelSection>
-          <PanelNote>Вид вариантов задан темой библиотеки, а не классами в этом файле. Здесь его можно только посмотреть.</PanelNote>
+          <PanelNote>Чем варианты отличаются, задано в коде. Здесь меняется то, что у них общее.</PanelNote>
         </PanelSection>
       )}
       {base && (
@@ -291,7 +352,14 @@ export function ComponentInspector({ model, component, look, actions }: { model:
         <PanelSection>
           <PanelTitle>Где используется</PanelTitle>
           {usages.map((u) => (
-            <SourceLink key={u.id} file={u.file} line={u.line} />
+            <div key={u.id} className="group flex items-center">
+              <RowButton size="text" title="Показать на сайте" className="min-w-0 flex-1 text-xs text-muted-foreground" onClick={() => actions.show(u.id)}>
+                <span className="truncate">{[model.components[u.owner ?? ""]?.name, wordsOf(model, u.id)].filter(Boolean).join(": ")}</span>
+              </RowButton>
+              <Button variant="ghost" size="icon-xs" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Открыть код: ${u.file}:${u.line}`} title={`Открыть код: ${u.file}:${u.line}`} onClick={() => openInEditor(u.file, u.line)}>
+                <ExternalLink />
+              </Button>
+            </div>
           ))}
         </PanelSection>
       )}

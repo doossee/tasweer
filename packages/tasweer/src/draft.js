@@ -3,7 +3,9 @@
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
+import { openGate } from './gate.js'
 import { dropImports } from './imports.js'
+import { sameEnds } from './layout.js'
 import { setPhrase } from './locales.js'
 import { parseModule } from './parse.js'
 import { lineMap } from './rebase.js'
@@ -76,7 +78,7 @@ export function play(draft, edit) {
     next = parseModule(draft.file, code, true)
   } catch (error) {
     if (error instanceof EditError) throw error
-    throw new EditError(`Правка ломает код: ${error.message}`)
+    throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
   }
   return marked(next, edit.uid)
 }
@@ -109,8 +111,9 @@ export function fold(mod, edits) {
 }
 
 /** Drafts of a file that is not a component: styles, translations, plain code. */
-export function foldText(file, code, edits) {
+export function foldText(file, before, edits) {
   const failed = new Set()
+  let code = before
   for (const edit of edits) {
     try {
       const next = edit.type === 'locale' ? setPhrase(file, code, edit) : patched(code, edit.patch)
@@ -121,7 +124,7 @@ export function foldText(file, code, edits) {
       failed.add(edit)
     }
   }
-  return { code, failed }
+  return { code: sameEnds(code, before), failed }
 }
 
 /** What goes into the file. */
@@ -129,12 +132,13 @@ export function output(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = new MagicString(plain.code)
   dropImports(s, plain, mod)
-  return s.toString()
+  return sameEnds(s.toString(), mod.code)
 }
 
-/** What the browser runs: the module with ids on everything that can carry one. */
-export function preview(mod) {
+/** What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone. */
+export function preview(mod, gate = null) {
   const s = new MagicString(mod.code)
+  openGate(s, mod, gate)
   for (const el of mod.elements.values()) {
     if (!el.mark && el.marked) mark(s, el, el.id)
     if (el.mark && !el.marked) s.remove(el.mark.start - 1, el.mark.end)

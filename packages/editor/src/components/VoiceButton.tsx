@@ -70,7 +70,7 @@ export function VoiceButton({ speech, words, call, say, onText }: VoiceButtonPro
         )}
         <Tooltip label={label} command={recording ? undefined : "voice"} keys="Enter">
           <PopoverAnchor asChild>
-            <Button ref={button} variant={recording ? "secondary" : "ghost"} size="icon-sm" aria-label={label} aria-pressed={recording} aria-disabled={voice.state === "reading"} onClick={press}>
+            <Button ref={button} data-keep="" variant={recording ? "secondary" : "ghost"} size="icon-sm" aria-label={label} aria-pressed={recording} aria-disabled={voice.state === "reading"} onClick={press}>
               {recording ? <Square className="text-destructive" /> : voice.state === "idle" ? <Mic /> : <LoaderCircle className="animate-spin" />}
             </Button>
           </PopoverAnchor>

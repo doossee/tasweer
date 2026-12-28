@@ -1,0 +1,53 @@
+// Room inside and outside of a block, side by side: which class decides each side, and what to write to change some of them.
+import type { Changes } from "@/lib/api"
+import { chainTo, given, type Acting } from "@/lib/properties"
+
+export type Box = "p" | "m"
+export type Side = "t" | "r" | "b" | "l"
+export const ALL = ["t", "r", "b", "l"] as const
+
+export const isBox = (property: string): property is Box => property === "p" || property === "m"
+export const codesOf = (box: Box) => ["", "x", "y", ...ALL].map((code) => box + code)
+
+/** The sides that a property is about, `px` is left and right, or null for one that is about something else. */
+export function sidesOf(property: string): { box: Box; codes: Side[] } | null {
+  const [, box, code] = property.match(/^([pm])([xytrbl]?)$/) ?? []
+  if (!box) return null
+  return { box: box as Box, codes: code === "x" ? ["l", "r"] : code === "y" ? ["t", "b"] : code ? [code as Side] : [...ALL] }
+}
+
+/** What stands behind the name of a class for a side: "4", "auto" or "-2". */
+const amount = (util: string) => util.replace(/^(-?)[pm][xytrbl]?-/, "$1")
+const named = (property: string, value: string) => `${value.startsWith("-") ? "-" : ""}${property}-${value.replace(/^-/, "")}`
+/** The class of another side in the words of this one: `p-4` is `px-4` for the sides. */
+export const restated = (property: string, util: string) => named(property, amount(util))
+
+/** What decides some sides together. Null when it is not the same for each of them. */
+export function decides({ box, codes }: { box: Box; codes: Side[] }, find: (properties: string[]) => Acting | null): Acting | null {
+  const [first, ...rest] = codes.map((code) => find(chainTo(box + code)))
+  return first && rest.every((at) => at && amount(at.util) === amount(first.util)) ? first : null
+}
+
+/** The classes for four sides, as few of them as it takes, in place of those that are there. */
+function classesFor(box: Box, classes: string, condition: string, sides: Record<Side, string | null>): Changes {
+  const changes: Changes = Object.fromEntries(codesOf(box).filter((code) => given(classes, [code], condition)).map((code) => [`${condition}/${code}`, null]))
+  const put = (code: string, value: string | null) => {
+    if (value === null) return
+    const util = named(box + code, value)
+    changes[`${condition}/${box}${code}`] = condition ? `${condition}:${util}` : util
+  }
+  const { t, r, b, l } = sides
+  if (t === b && l === r && t === l) put("", t)
+  else {
+    l === r ? put("x", l) : (put("l", l), put("r", r))
+    t === b ? put("y", t) : (put("t", t), put("b", b))
+  }
+  return changes
+}
+
+/** Gives some sides another size, or takes it away. The others keep what the place gives them. */
+export function sideChanges({ box, codes }: { box: Box; codes: Side[] }, classes: string, condition: string, util: string | null): Changes {
+  const sides = Object.fromEntries(ALL.map((code) => [code, given(classes, chainTo(box + code), condition)?.util ?? null]).map(([code, own]) => [code, own && amount(own)])) as Record<Side, string | null>
+  for (const code of codes) sides[code] = util && amount(util)
+  return classesFor(box, classes, condition, sides)
+}

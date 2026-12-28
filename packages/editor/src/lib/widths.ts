@@ -5,6 +5,15 @@ export type Problem = { width: number; kind: 'wide' | 'cut'; id: string | null; 
 
 export const WIDTHS = [320, 390, 768, 1024, 1280, 1536]
 
+/** Narrower than any phone, and wider than any display. */
+export const NARROWEST = 280
+const WIDEST = 3840
+/** A width as it is typed or kept, held within what makes sense. Null when it is no width at all. */
+export function readWidth(text: string) {
+  const width = Math.round(Number(text.replace(/px|\s/g, '')))
+  return width > 0 ? Math.min(WIDEST, Math.max(NARROWEST, width)) : null
+}
+
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 /** The element or its closest ancestor known to the source. */
@@ -68,9 +77,9 @@ export async function checkWidths(path: string): Promise<Problem[]> {
   frame.src = path
   document.body.append(frame)
   try {
-    await Promise.race([loaded, wait(8000)])
+    // A picture or a font may never come.
+    await Promise.race([loaded.then(() => frame.contentDocument!.fonts.ready), wait(8000)])
     const doc = frame.contentDocument!
-    await doc.fonts.ready
     // The app draws after the page has loaded, and its data comes later still: wait for it to calm down.
     for (let i = 0, size = -1; i < 15; i++) {
       const next = doc.body.querySelectorAll('*').length

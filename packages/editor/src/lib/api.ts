@@ -1,3 +1,5 @@
+import { knowSizes } from 'tasweer/classes'
+
 export type Slot = { target: string; classes: string }
 
 /** While the editor edits itself, it shows the demo site behind a proxy (scripts/self.js). */
@@ -16,7 +18,54 @@ export type Session = {
   /** Claude is busy with one of its tasks. */
   working: boolean
   commit: string | null
-  status: 'draft' | 'saved' | 'applied' | 'empty'
+  /** Where the edits were sent for a review. */
+  sent: Sent | null
+  status: 'draft' | 'saved' | 'applied' | 'empty' | 'sent' | 'merged'
+}
+
+/** `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken. */
+export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean }
+
+/** `old`: it fails without the edits too. `said`: there is something to read. */
+export type SendStep = { id: string; label: string; command?: string; status: 'waiting' | 'running' | 'ok' | 'failed' | 'off'; seconds?: number; note?: string; old?: boolean; said?: boolean }
+export type Finding = { file: string; line: number | null; serious: boolean; text: string }
+export type Words = { title: string; branch: string; body: string }
+/** Edits on their way to a review. */
+export type Delivery = {
+  /** Another one with every new try. */
+  key: string
+  /** The set of edits it comes from. */
+  id: string
+  status: 'preparing' | 'ready' | 'sending' | 'sent' | 'failed' | 'stopped'
+  steps: SendStep[]
+  findings: Finding[]
+  /** Nothing stands in the way. */
+  passed: boolean
+  /** A hook of the project has said no to the last press. The next one goes without it when it is made `anyway`. */
+  refused: boolean
+  title: string
+  branch: string
+  /** Known when the checks are over: what they said goes into it. */
+  body: string | null
+  /** The branch the edits are offered to. */
+  target: string
+  /** They go to the branch the folder is on. */
+  task: boolean
+  /** They join a request that is open already. */
+  again: boolean
+  problem: string
+  /** Files that have other code on the server in the same places. */
+  clash: string[]
+  /** Files with unfinished changes of the person's own, which come along. */
+  mixed: string[]
+  /** The person's own commits that come along. */
+  extra: number
+  /** Goes by itself when everything has passed. */
+  auto: boolean
+  /** Something has been edited since the checks began. */
+  outdated: boolean
+  /** Claude is working on what the checks have found. */
+  fixing: boolean
 }
 
 export type ProjectInfo = { name: string; root: string; url: string | null }
@@ -32,11 +81,8 @@ export type ElementInfo = {
   /** Blocks with the same list stand side by side; `unit` is the place in it. */
   list: string | null
   unit: number
-  /** False when an expression such as a loop or a condition puts it on the page. */
-  direct: boolean
-  /** Blocks can only change places where the same data is in reach. */
-  scope: string | null
-  listScope: string | null
+  /** It can go to another place, together with the condition it is shown on. One of a loop cannot. */
+  moves: boolean
   loop: boolean
   props: Record<string, string | number | boolean>
   /** Props whose value is computed in code. */
@@ -62,6 +108,9 @@ export type Cva = {
   required?: string[]
 }
 
+/** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string }
+
 export type ComponentInfo = {
   key: string
   name: string
@@ -77,35 +126,60 @@ export type ComponentInfo = {
   /** False when it drops a className given from outside. */
   takesClass: boolean
   takesChildren: boolean
+  props: Prop[]
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */
 export type Insertable = { key: string; name: string; system: boolean; uses: number }
 
-/** A text from the translation files, by language. */
-export type Phrase = { space: string; path: string[]; key: string; values: Record<string, string> }
+/** A text from the translation files, by language. `at` is its place in the files of each one, and `uses` the number of places where other words will show. */
+export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, { space: string; path: string[]; file: string }> }
 
 export type FilePatch = { file: string; patch: string }
 
+/** A message to Claude and what came of it. */
+export type Turn = {
+  text: string
+  pictures: string[]
+  answer: string
+  /** Files that were changed, with the number of lines. */
+  files: { file: string; added: number; removed: number }[]
+  /** Where the changes are now: among the edits on the page, written to the project, or taken back. */
+  place: 'page' | 'files' | 'off' | null
+}
+
+/** A talk with Claude about one element. */
 export type Task = {
   id: string
-  element: string
+  /** Nothing when the talk is about the project itself. */
+  element: string | null
   file: string
   line: number
   label: string
+  /** The first message. */
   text: string
   /** Variants of one request share a group until one of them is chosen. */
   group?: string | null
   variant?: number
-  /** Later remarks to the same task. */
-  more: string[]
-  /** Pictures of the request, and then of each remark. Older tasks have none. */
-  pictures?: string[][]
+  turns: Turn[]
+  /** "review" is a variant that is ready to be looked at. */
   status: 'waiting' | 'running' | 'review' | 'answered' | 'done' | 'failed'
   /** What Claude is doing right now. */
   step: string
-  answer: string
-  files: FilePatch[]
+  /** Why the last message has no answer. */
+  problem: string
+}
+
+/** What stands around the element that Claude is told about. */
+export type Where = {
+  page: string
+  width: number
+  /** Components from the nearest one to the farthest. */
+  within: string[]
+  /** Which of the same elements, and of how many. */
+  nth?: [number, number]
+  /** Others that are selected together with it. */
+  also?: { id: string; label: string }[]
 }
 
 export type DataSource = { name?: string; url: string; paths?: string[] }
@@ -114,28 +188,34 @@ export type Changes = Record<string, string | null>
 
 /** Where a block goes. The id may stand for a block that code produces: then it is next to all of them. */
 export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
+export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
 /** `name` is what the block is called in the list of changes, where it may be gone from the page. */
 export type EditInput =
   | { type: 'text'; id: string; index: number; value: string }
   | { type: 'prop'; id: string; name: string; value: string | number | boolean | null }
   | { type: 'move'; id: string; place: Place; name: string }
-  | { type: 'remove' | 'duplicate'; id: string; name: string; to?: string }
-  | { type: 'locale'; space: string; path: string[]; locale: string; value: string }
-  | { type: 'literal'; file: string; index: number; was: string; value: string }
-  | { type: 'wrap'; id: string; direction: 'row' | 'column'; name: string }
+  | { type: 'remove'; id: string; name: string; to?: string }
+  | { type: 'duplicate'; id: string; /** The end of a row of neighbours. */ last?: string; name: string }
+  /** `ids` are the elements that the words come through, the nearest first. `alone`: only that one gets them, and all others get these back. `aside`: a translation is put right, and the other languages have nothing to follow. */
+  | { type: 'locale'; space: string; path: string[]; locale: string; value: string; ids?: string[]; alone?: string; aside?: boolean }
+  /** `id` is the block that shows the words. */
+  | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
+  | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
   | { type: 'class'; target: string; changes: Changes }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
 
-/** Edits the server makes itself: a block that came from another file, and code written by Claude. */
+/** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
+  | { type: 'phrase'; id: string; was: string; value: string }
 
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string }
+/** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, and `from` the words that a translation was made from. */
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -152,15 +232,26 @@ export type Git = {
   failed: string | null
   /** The new version needs other packages than those installed. */
   dependencies: boolean
+  /** The repository has a server, so edits can be sent to others. */
+  server: boolean
 }
 /** `remote` is set for a branch that is not on this computer yet. */
 export type Branch = { name: string; remote: string | null }
+
+/** Steps of the design system by kind. A number is pixels, or a number without a unit. */
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+
+/** What an edit does, and to what. `mark` is the language of words. */
+export type Told = { text: string; mark?: string; about: string }
 
 export type Model = {
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
   insertable: Insertable[]
   tasks: Task[]
+  delivery: Delivery | null
+  /** Claude is busy with the words of other languages, or could not do it the last time. */
+  translation: { busy: boolean; problem: string }
   data: { url: string | null; writes: boolean; sources: DataSource[] }
   /** Shortcuts the person has changed. */
   keys: Record<string, string>
@@ -175,8 +266,13 @@ export type Model = {
   colors: string[]
   /** The CSS behind each colour token. */
   colorValues: Record<string, string>
+  theme: Theme
   /** What the last edit put on the page. */
   select?: string | null
+  /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */
+  left?: string | null
+  /** The last edit has changed a phrase in several places. `was` is what it said, or null when one place cannot be told from the others. */
+  shared?: { uses: number; was: string | null } | null
   edits: Edit[]
   showOriginal: boolean
   canUndo: boolean
@@ -184,13 +280,16 @@ export type Model = {
   git: Git
   /** Files that kept the branch from being updated or changed. */
   clash?: string[]
-  /** Files written since the last commit. */
+  /** Files written since the last commit, and the edits that are in them, in words. */
   written: string[]
+  told: ({ uid: string; file: string } & Told)[]
   applied?: string[]
   commit?: string
   /** Set when the commit went to the session branch. */
   branch?: string
   commitError?: string
+  /** The variant that was chosen. */
+  kept?: string | null
 }
 
 export type CommitTarget = 'session' | 'current'
@@ -211,6 +310,7 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
     delete (name.startsWith('files') ? files : components)[name.slice(at + 1)]
   }
   Object.assign(held, { number: delta.number, files, components })
+  knowSizes(Object.keys(rest.theme.text))
   return { ...rest, elements: Object.assign({}, ...Object.values(files)), components }
 }
 
@@ -232,25 +332,50 @@ async function call<T>(name: string, body?: object): Promise<T> {
   return { ...own, ...(await call<Model>('model')) } as T
 }
 
+/** Keeps blocks on the server as they are now, to be pasted under this name. */
+export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', { ids, clip })
+/** Why the drafts would not take this, or null when they would. */
+export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
-export const findPhrases = (query: { keys: string[]; texts: string[] }) => call<{ locales: string[]; phrases: Phrase[] }>('phrases', query)
+/** `keys` are what the code around the words asks for, `files` is where that code is, and `page` holds words from all over the page: they tell which language it speaks. */
+export const findPhrases = (query: { keys: string[]; texts: string[]; files: string[]; page: string[]; ids: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
-export const findLiterals = (text: string) => call<{ literals: Literal[] }>('literals', { text }).then((r) => r.literals)
+/** Where the code keeps words that a page shows. */
+export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[] }>('words', query)
+/** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */
+export const getPages = (file?: string) => call<{ pages: string[] }>('pages', { file })
+/** Where the code of the site says something. The pages closest to that place come first. */
+export type Hit = { text: string; pages: string[]; files: string[] }
+export const searchSite = (query: { text: string; page: string[] }) => call<{ found: Hit[] }>('search', query)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })
 export const getSpeech = () => call<{ speech: Speech }>('speech-get', {})
 export const speechToText = (audio: string, words: string[]) => call<{ text: string }>('speech-text', { audio, words })
 export const post = (name: string, body: object = {}) => call<Model>(name, body)
-export const watch = (onChange: () => void, onInterface: () => void, onBlocked: (request: { method: string; path: string }) => void, onSpeech: (speech: Speech) => void) => {
+/** The code behind one of Claude's answers. */
+export const getCode = (id: string, turn: number) => call<{ files: FilePatch[] }>('task-code', { id, turn })
+/** What a check has printed. */
+export const getLog = (id: string) => call<{ log: string }>('send-log', { id })
+/** What Claude does and says at the moment, or a check prints, many times a second. */
+export type TalkNews = { id: string; step: string; words?: string }
+type Listeners = {
+  onChange(): void
+  onInterface(): void
+  onBlocked(request: { method: string; path: string }): void
+  onSpeech(speech: Speech): void
+  onTalk(news: TalkNews): void
+}
+export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Listeners) => {
   const events = new EventSource(`${API}events`)
   events.onmessage = onChange
   events.addEventListener('interface', onInterface)
   events.addEventListener('blocked', (e) => onBlocked(JSON.parse(e.data)))
   events.addEventListener('speech', (e) => onSpeech(JSON.parse(e.data)))
+  events.addEventListener('talk', (e) => onTalk(JSON.parse(e.data)))
   return () => events.close()
 }
 

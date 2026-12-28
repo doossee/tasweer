@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react"
 
 import { STAGE, type ComponentInfo } from "@/lib/api"
-import type { Cell, StageWindow } from "@/lib/match"
+import { PRESS } from "@/lib/keys"
+import type { Cell } from "@/lib/match"
+import { propName, valueName } from "@/lib/names"
+import { useStage, type Section } from "@/lib/stage"
 
 export type Look = Record<string, string>
 
 /** Everything the component can look like: each state, variant and size. */
-function sections(c: ComponentInfo, look: Look): { title: string; cells: Cell[] }[] {
+function sections(c: ComponentInfo, look: Look): Section[] {
   const groups = Object.entries(c.cva?.groups ?? {})
-  const cell = (title: string, props: Record<string, unknown>, label: string): Cell => ({
-    id: `${title}|${label}`,
+  const cell = (group: string, props: Record<string, unknown>, value: string, label = value): Cell => ({
+    id: `${group}|${value}`,
     component: c.key,
     label,
     props: c.empty ? { placeholder: "Подсказка", ...props } : props,
@@ -25,25 +28,25 @@ function sections(c: ComponentInfo, look: Look): { title: string; cells: Cell[] 
   const states = [cell("Состояния", look, "обычное")]
   if (hover) states.push(cell("Состояния", { ...look, className: hover }, "наведение"))
   if (/disabled:/.test((c.cva?.base ?? c.slot)?.classes ?? "")) states.push(cell("Состояния", { ...look, disabled: true }, "недоступно"))
-  return [{ title: "Состояния", cells: states }, ...groups.map(([group, values]) => ({ title: group, cells: Object.keys(values).map((v) => cell(group, { ...look, [group]: v }, v)) }))]
+  return [{ title: "Состояния", cells: states }, ...groups.map(([group, values]) => ({ title: propName(group), cells: Object.keys(values).map((v) => cell(group, { ...look, [group]: v }, v, valueName(v))) }))]
+}
+
+/** It gets its look a little after its props. */
+const SETTLED = 400
+/** Whether every sample has nothing but its caption: a window that is closed, say. */
+const isBlank = (doc: Document | null | undefined) => {
+  const cells = [...(doc?.querySelectorAll("[data-cell]") ?? [])]
+  return cells.length > 0 && cells.every((cell) => cell.children.length < 2)
 }
 
 export function ComponentStage({ component, look, onPick }: { component: ComponentInfo; look: Look; onPick(look: Look): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
-  const [ready, setReady] = useState(false)
-  const spec = JSON.stringify(sections(component, look))
-
+  const ready = useStage(iframe, sections(component, look))
+  const [blank, setBlank] = useState(false)
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (!(iframe.current?.contentWindow as StageWindow | null)?.tasweerStage?.ready) return
-      clearInterval(timer)
-      setReady(true)
-    }, 50)
-    return () => clearInterval(timer)
-  }, [])
-  useEffect(() => {
-    if (ready) (iframe.current!.contentWindow as StageWindow).tasweerStage!.render({ sections: JSON.parse(spec) })
-  }, [ready, spec])
+    const timer = setTimeout(() => setBlank(ready && isBlank(iframe.current?.contentDocument)), SETTLED)
+    return () => clearTimeout(timer)
+  }, [ready, component, look])
 
   const pick = (e: React.MouseEvent) => {
     const box = iframe.current!.getBoundingClientRect()
@@ -54,7 +57,13 @@ export function ComponentStage({ component, look, onPick }: { component: Compone
   return (
     <div className="absolute inset-0 overflow-hidden rounded-2xl border bg-card">
       <iframe ref={iframe} src={STAGE} data-stage="" title={`Компонент ${component.name}`} className="size-full border-0" />
-      <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} />
+      <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} onWheel={(e) => iframe.current?.contentDocument?.querySelector("[data-scroll]")?.scrollBy(e.deltaX, e.deltaY)} />
+      {!ready && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Готовлю компонент…</p>}
+      {blank && (
+        <p className="absolute inset-0 grid place-items-center bg-card p-8 text-center text-sm text-pretty text-muted-foreground">
+          <span className="max-w-sm">{component.name} открывается поверх страницы, отдельно от неё его не видно. Откройте его на сайте: {PRESS} по кнопке, которая его показывает.</span>
+        </p>
+      )}
     </div>
   )
 }

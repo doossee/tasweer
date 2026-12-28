@@ -39,10 +39,14 @@ export function KeysPanel({ own, voice, send }: { own: OwnKeys; /** Speech can b
       setWaiting(null)
     }
     const stop = () => setWaiting(null)
+    // Another press on the same button stops it by itself.
+    const onPress = (e: PointerEvent) => (e.target as Element).closest("[data-keys] [aria-pressed=true]") || stop()
     window.addEventListener("keydown", onKey, true)
+    window.addEventListener("pointerdown", onPress, true)
     window.addEventListener("blur", stop)
     return () => {
       window.removeEventListener("keydown", onKey, true)
+      window.removeEventListener("pointerdown", onPress, true)
       window.removeEventListener("blur", stop)
     }
   }, [waiting, own])

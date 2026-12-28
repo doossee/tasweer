@@ -23,31 +23,55 @@ function news({ behind, ahead, upstream, branch, failed }: Git) {
   return ahead ? `Новее, чем на сервере, на ${plural(ahead, "коммит", "коммита", "коммитов")}` : "Самая свежая версия"
 }
 
+type Clash = { files: string[]; branch?: string }
+
+/** Moving the folder to other commits: a newer version of its branch, or another branch. */
+export function useBranch({ model, send, say }: Props) {
+  const [moving, setMoving] = useState(false)
+  const [clash, setClash] = useState<Clash | null>(null)
+  /** Whether the folder is there now. */
+  const move = async (branch?: string) => {
+    setMoving(true)
+    setClash(null)
+    const lost = model.edits.filter((e) => e.stale).length
+    const next = await send(branch ? "git-switch" : "git-update", { branch })
+    setMoving(false)
+    if (!next) return false
+    if (next.clash?.length) {
+      setClash({ files: next.clash, branch })
+      return false
+    }
+    const stale = next.edits.filter((e) => e.stale).length - lost
+    const done = branch ? `Открыта ветка ${branch}` : `Ветка ${next.git.branch} обновлена`
+    say(stale > 0 ? `${done}. ${edits(stale)} не на месте: этот код в ней другой. Подробнее в «Изменениях»` : done)
+    return true
+  }
+  return { moving, clash, move }
+}
+
+/** Files that both sides have changed. The folder is as it was. */
+export const ClashNote = ({ clash }: { clash: Clash }) => (
+  <div role="alert" className="mx-0.5 mb-1 rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">
+    <p>{clash.branch ? `Ничего не изменилось. В ветке ${clash.branch} эти файлы другие, а у вас в них есть незакоммиченное:` : "Ничего не изменилось. В этих файлах вы и коллеги поменяли одно и то же место:"}</p>
+    <ul className="max-h-24 overflow-y-auto py-1.5 font-mono wrap-anywhere">
+      {clash.files.map((f) => (
+        <li key={f}>{f}</li>
+      ))}
+    </ul>
+    <p>{clash.branch ? "Сделайте коммит или уберите эти изменения и попробуйте снова." : "Соедините их в редакторе кода, потом ветка обновится и здесь."}</p>
+  </div>
+)
+
 /** The branch the project's folder is on: is there anything new in it, and what other ones there are. */
 export function BranchHead({ model, send, say }: Props) {
   const { git } = model
   const [branches, setBranches] = useState<Branch[] | null>(null)
   const [choosing, setChoosing] = useState(false)
   const [query, setQuery] = useState("")
-  const [moving, setMoving] = useState(false)
-  const [clash, setClash] = useState<{ files: string[]; branch?: string } | null>(null)
+  const { moving, clash, move } = useBranch({ model, send, say })
   useEffect(() => {
     lookAtGit().then((r) => setBranches(r.branches), () => setBranches([]))
   }, [])
-
-  const move = async (name: "git-update" | "git-switch", branch?: string) => {
-    setMoving(true)
-    setClash(null)
-    const lost = model.edits.filter((e) => e.stale).length
-    const next = await send(name, { branch })
-    setMoving(false)
-    if (!next) return
-    if (next.clash?.length) return setClash({ files: next.clash, branch })
-    setChoosing(false)
-    const stale = next.edits.filter((e) => e.stale).length - lost
-    const done = branch ? `Открыта ветка ${branch}` : `Ветка ${next.git.branch} обновлена`
-    say(stale > 0 ? `${done}. ${edits(stale)} не на месте: этот код в ней другой. Подробнее в «Изменениях»` : done)
-  }
 
   const others = (branches ?? []).filter((b) => b.name !== git.branch)
   const found = others.filter((b) => b.name.toLowerCase().includes(query.trim().toLowerCase()))
@@ -62,24 +86,14 @@ export function BranchHead({ model, send, say }: Props) {
           <PanelNote title={git.failed ?? undefined}>{news(git)}</PanelNote>
         </div>
         {(git.behind > 0 || moving) && (
-          <Button size="sm" disabled={moving} onClick={() => move("git-update")}>
+          <Button size="sm" disabled={moving} onClick={() => move()}>
             {moving && <LoaderCircle className="animate-spin" />}
             Обновить
           </Button>
         )}
       </div>
       {git.behind > 0 && !clash && <PanelNote className="px-2 pb-1.5">Ваши правки и незаконченные файлы останутся.</PanelNote>}
-      {clash && (
-        <div role="alert" className="mx-0.5 mb-1 rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">
-          <p>{clash.branch ? `Ничего не изменилось. В ветке ${clash.branch} эти файлы другие, а у вас в них есть незакоммиченное:` : "Ничего не изменилось. В этих файлах вы и коллеги поменяли одно и то же место:"}</p>
-          <ul className="max-h-24 overflow-y-auto py-1.5 font-mono wrap-anywhere">
-            {clash.files.map((f) => (
-              <li key={f}>{f}</li>
-            ))}
-          </ul>
-          <p>{clash.branch ? "Сделайте коммит или уберите эти изменения и попробуйте снова." : "Соедините их в редакторе кода, потом ветка обновится и здесь."}</p>
-        </div>
-      )}
+      {clash && <ClashNote clash={clash} />}
       {git.dependencies && (
         <div className="mx-0.5 mb-1 flex items-center gap-2 rounded-lg bg-component-muted px-3 py-2 text-xs text-component">
           <p className="flex-1">{inDesktop ? "Новой версии нужны другие зависимости." : "Новой версии нужны другие зависимости. Установите их и перезапустите проект."}</p>
@@ -99,7 +113,7 @@ export function BranchHead({ model, send, say }: Props) {
           {others.length > MANY && <Input autoFocus className="my-1" aria-label="Найти ветку" placeholder="Найти ветку" value={query} onChange={(e) => setQuery(e.target.value)} />}
           <div className="max-h-52 overflow-y-auto">
             {found.map((b) => (
-              <RowButton key={b.name} data-to={b.name} disabled={moving} title={b.remote ? `${b.name}: пока только на сервере` : b.name} onClick={() => move("git-switch", b.name)}>
+              <RowButton key={b.name} data-to={b.name} disabled={moving} title={b.remote ? `${b.name}: пока только на сервере` : b.name} onClick={async () => (await move(b.name)) && setChoosing(false)}>
                 <span className="flex-1 truncate pl-6">{b.name}</span>
                 {b.remote && <span className="text-xs text-muted-foreground">с сервера</span>}
               </RowButton>

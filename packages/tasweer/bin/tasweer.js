@@ -10,6 +10,7 @@ import { CONFIG, detect, writeConfig } from '../src/config.js'
 import tasweer from '../src/plugin.js'
 import { adoptProject } from '../src/legacy.js'
 import { Project } from '../src/project.js'
+import { editorOf } from '../src/registry.js'
 import { demoOf, startDemo } from '../src/self.js'
 
 const args = process.argv.slice(2)
@@ -60,6 +61,8 @@ const apps = findApps(asked)
 if (!apps.length) fail(`в ${asked} не найден проект на Vite. Другие сборщики пока не поддерживаются.`)
 if (apps.length > 1) fail(`в ${asked} несколько проектов, укажите один:\n${apps.map((a) => `    ${a}`).join('\n')}`)
 const [root] = apps
+const open = onlyInit ? null : await editorOf(root)
+if (open) fail(`проект уже открыт: ${open}\n  Откройте этот адрес или закройте Tasweer там, где он запущен, и повторите.`)
 
 const [vite, react, tailwind] = await Promise.all(['vite', 'react', 'tailwindcss'].map((name) => own(root, name)))
 if (!vite) fail(`в ${root} не установлены зависимости. Установите их и запустите снова.`, 'install')

@@ -1,0 +1,154 @@
+// The project's own checks: which there are, and running them the way a person would in a terminal.
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Commands that run everything there is. */
+const WHOLE = { scripts: ['check', 'checks', 'check:all', 'validate', 'verify', 'ci', 'precommit', 'pre-commit'], files: ['scripts/check.sh', 'scripts/checks.sh', 'script/check', 'bin/check', 'check.sh'] }
+/** The rest by kind. `known` tells that a bigger command already does it. */
+const KINDS = [
+  { kind: 'types', label: 'Типы', names: ['typecheck', 'type-check', 'types', 'check:types', 'check-types', 'types:check', 'tsc'], known: /\btsc\b|type-?check|check-?types/ },
+  { kind: 'lint', label: 'Правила кода', names: ['lint', 'eslint', 'lint:check', 'biome'], known: /\blint\b|eslint|biome|oxlint/ },
+  { kind: 'tests', label: 'Тесты', names: ['test:unit', 'unit', 'test:ci', 'test'], known: /\b(npm|pnpm|yarn|bun) (run )?test\b|test:unit|\bvitest\b|\bjest\b/ },
+]
+/** Such scripts need a browser or a server, wait for a person, or do nothing. */
+const NOT_HERE = /playwright|cypress|\be2e\b|storybook|--watch(?!=false|All=false)|no test specified/
+
+const RUNNERS = [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['package-lock.json', 'npm']]
+/** The package manager of a folder, or of the closest one above it that has a lock file. */
+export function managerOf(top, folder) {
+  for (let dir = folder; ; dir = path.posix.dirname(dir)) {
+    const at = path.join(top, dir)
+    const found = RUNNERS.find(([lock]) => fs.existsSync(path.join(at, lock)))
+    if (found) return { name: found[1], lock: path.posix.join(dir, found[0]), folder: dir }
+    if (dir === '.' || !dir) return { name: 'npm', lock: null, folder }
+  }
+}
+
+/**
+ * Whether a file tells what is run here: scripts of packages, what is installed, hooks and their settings, a file that is a check itself.
+ * @param {(string | { command: string })[]} [listed]
+ */
+export function isCommand(file, listed = []) {
+  const named = [...WHOLE.files, ...listed.flatMap((c) => String(c.command ?? c).split(/\s+/)).map((f) => path.posix.normalize(f))]
+  return /(^|\/)(\.|package\.json$|makefile$|lefthook|lint-staged)/i.test(file) || RUNNERS.some(([lock]) => path.posix.basename(file) === lock) || named.some((f) => `/${file}`.endsWith(`/${f}`))
+}
+
+/**
+ * What the project checks its code with. Its own list in tasweer.json wins; otherwise it is found
+ * out from the scripts of the project and of the repository around it.
+ * @param {string} top the repository
+ * @param {string} folder the project in it, "." when it is all of it
+ * @param {(string | { name?: string, command: string, folder?: string })[]} [listed]
+ * @returns {{ id: string, label: string, command: string, folder: string }[]}
+ */
+export function checksOf(top, folder, listed) {
+  if (listed) {
+    return listed.map((c) => (typeof c === 'string' ? { command: c } : c)).filter((c) => c.command).map((c) => ({ id: c.command, label: c.name ?? 'Проверка', command: c.command, folder: c.folder ?? folder }))
+  }
+  const found = []
+  const covered = []
+  for (const dir of new Set([folder, '.'])) {
+    const own = readJson(path.join(top, dir, 'package.json'))
+    const scripts = own?.scripts ?? {}
+    const run = (name) => `${managerOf(top, dir).name} run ${name}`
+    const add = (kind, label, command) => found.push({ id: `${kind}:${dir}`, label, command, folder: dir })
+    const all = WHOLE.scripts.find((name) => scripts[name] && !NOT_HERE.test(scripts[name]))
+    const file = WHOLE.files.find((name) => fs.existsSync(path.join(top, dir, name)))
+    if (file) {
+      add('all', 'Проверки проекта', `bash ${file}`)
+      covered.push(fs.readFileSync(path.join(top, dir, file), 'utf8'))
+    } else if (all) {
+      add('all', 'Проверки проекта', run(all))
+      covered.push(scripts[all])
+    }
+    for (const { kind, label, names } of KINDS) {
+      if (found.some((c) => c.id.startsWith(`${kind}:`))) continue
+      const name = names.find((n) => scripts[n] && !NOT_HERE.test(scripts[n]))
+      if (name) add(kind, label, run(name))
+      else if (kind === 'types' && dir === folder) {
+        const settings = path.join(top, dir, 'tsconfig.json')
+        if (!fs.existsSync(settings) || !fs.existsSync(path.join(top, dir, 'node_modules/.bin/tsc'))) continue
+        add(kind, label, /"references"/.test(fs.readFileSync(settings, 'utf8')) ? 'npx tsc -b' : 'npx tsc --noEmit')
+      }
+    }
+  }
+  return found.filter((c) => {
+    const own = KINDS.find(({ kind }) => c.id.startsWith(`${kind}:`))
+    return !own || !covered.some((text) => own.known.test(text))
+  })
+}
+
+const LIMIT = 400_000
+const PLAIN = /\x1b\[[\d;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g
+/** What was set for Tasweer itself or for the site must not reach the project's tools. */
+const environment = () => {
+  const env = { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', GIT_TERMINAL_PROMPT: '0' }
+  for (const name of Object.keys(env)) if (/^(NODE_ENV|INIT_CWD|ELECTRON_RUN_AS_NODE|TASWEER_\w+|npm_\w+)$/.test(name)) delete env[name]
+  return env
+}
+
+const running = new Set()
+/** A command may start others, and all of them have to end. */
+const stop = (child, how = 'SIGTERM') => {
+  try {
+    process.platform === 'win32' ? child.kill() : process.kill(-child.pid, how)
+  } catch {}
+}
+process.on('exit', () => running.forEach((c) => stop(c, 'SIGKILL')))
+
+/**
+ * @param {string | string[]} command a line for the shell, or a program with its arguments
+ * @param {{ cwd: string, signal: AbortSignal, env?: object, onLine?(line: string): void }} options
+ * @returns {Promise<{ ok: boolean, code: number | null, log: string }>}
+ */
+export function run(command, { cwd, signal, env, onLine }) {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve({ ok: false, code: null, log: '' })
+    const [name, ...args] = [command].flat()
+    const child = spawn(name, args, { cwd, shell: typeof command === 'string', detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: { ...environment(), ...env } })
+    running.add(child)
+    let log = ''
+    const hear = (piece) => {
+      log = (log + piece.replace(PLAIN, '').replace(/\r\n?/g, '\n')).slice(-LIMIT)
+      const line = log.trimEnd().split('\n').at(-1).trim()
+      // npm repeats the command that it runs, and the command is shown already.
+      if (line && !line.startsWith('> ')) onLine?.(line.slice(0, 200))
+    }
+    for (const out of [child.stdout, child.stderr]) out.setEncoding('utf8').on('data', hear)
+    let timer = null
+    const done = (code) => {
+      clearTimeout(timer)
+      running.delete(child)
+      signal.removeEventListener('abort', abort)
+      resolve({ ok: code === 0, code, log: log.trim() })
+    }
+    // What a command has left running holds its output open, and may even be out of reach.
+    const end = (code) => {
+      stop(child)
+      timer ??= setTimeout(() => {
+        stop(child, 'SIGKILL')
+        done(code)
+      }, 3000)
+    }
+    const abort = () => end(null)
+    signal.addEventListener('abort', abort, { once: true })
+    child.on('error', (error) => {
+      log += error.message
+      done(null)
+    })
+    child.on('exit', end)
+    child.on('close', done)
+  })
+}
+
+/** The end of a log, where the tools sum up. Lines with ">" are the package manager repeating the command. */
+export const tail = (log, lines, letters = 8000) => log.split('\n').filter((l) => l.trim() && !l.startsWith('> ')).slice(-lines).join('\n').slice(-letters)

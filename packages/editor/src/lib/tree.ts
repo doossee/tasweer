@@ -66,8 +66,21 @@ export const chainOf = (node: TreeNode | null) => {
   return chain
 }
 
+/** A veil over the whole window, or a box as large as it that only holds another one. */
+const isVeil = (dom: Element, r: DOMRect) => {
+  const view = dom.ownerDocument.defaultView!
+  return r.left <= 0 && r.top <= 0 && r.right >= view.innerWidth && r.bottom >= view.innerHeight && view.getComputedStyle(dom).position === 'fixed'
+}
+/** The part of an element that is seen. One that takes no room, or all of the window, stands for what is inside it. */
+function seenOf(dom: Element): DOMRect[] {
+  const r = dom.getBoundingClientRect()
+  return r.width && r.height && !isVeil(dom, r) ? [r] : [...dom.children].flatMap(seenOf)
+}
+
 export function rectOf(nodes: TreeNode[]): Rect | null {
-  const rects = nodes.flatMap((n) => n.doms).map((d) => d.getBoundingClientRect()).filter((r) => r.width || r.height)
+  const doms = nodes.flatMap((n) => n.doms)
+  const seen = doms.flatMap(seenOf)
+  const rects = seen.length ? seen : doms.map((d) => d.getBoundingClientRect()).filter((r) => r.width || r.height)
   if (!rects.length) return null
   return {
     left: Math.min(...rects.map((r) => r.left)),
@@ -160,7 +173,7 @@ export function step(model: Model, tree: Tree, node: TreeNode, entered: string |
   return row[row.indexOf(node) + (way === 'next' ? 1 : -1)] ?? null
 }
 
-type Sibling = { id: string; unit: number; rect: Rect }
+type Sibling = { id: string; unit: number; rect: Rect; dom: Element }
 
 /** What a list shows, in one rendered copy of its holder. */
 function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | null): Sibling[] {
@@ -171,97 +184,220 @@ function blocksOf(model: Model, tree: Tree, list: string, holder: TreeNode | nul
   }
   return [...units].flatMap(([unit, nodes]) => {
     const rect = rectOf(nodes)
-    return rect ? [{ id: nodes[0].id, unit, rect }] : []
+    return rect ? [{ id: nodes[0].id, unit, rect, dom: nodes[0].doms[0] }] : []
   })
 }
 
-type Lists = { byList: Map<string, ElementInfo[]>; byParent: Map<string, string> }
+type Lists = Map<string, ElementInfo[]>
 const known = new WeakMap<Model['elements'], Lists>()
 
 /** Thousands of elements are sorted into their lists once for each model, not on each click. */
 function listsOf({ elements }: Model): Lists {
   const hit = known.get(elements)
   if (hit) return hit
-  const lists: Lists = { byList: new Map(), byParent: new Map() }
+  const lists: Lists = new Map()
   for (const e of Object.values(elements)) {
     if (!e.list) continue
-    const same = lists.byList.get(e.list)
+    const same = lists.get(e.list)
     if (same) same.push(e)
-    else lists.byList.set(e.list, [e])
-    if (e.parent && !lists.byParent.has(e.parent)) lists.byParent.set(e.parent, e.list)
+    else lists.set(e.list, [e])
   }
-  for (const list of lists.byList.values()) list.sort((a, b) => a.unit - b.unit)
+  for (const list of lists.values()) list.sort((a, b) => a.unit - b.unit)
   known.set(elements, lists)
   return lists
 }
 
 /** Neighbours in the code, in order. */
-export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf(model).byList.get(el.list) ?? []) : [])
+export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf(model).get(el.list) ?? []) : [])
 
-export const canMove = (el: ElementInfo) => Boolean(el.direct && el.list)
+/** The first reason why these cannot be taken from their places. */
+export function whyFixed(els: ElementInfo[]): string | null {
+  const el = els.find((e) => !e.moves)
+  if (!el) return null
+  if (el.loop) return 'Этот блок повторяется из списка данных: порядок и количество задают данные.'
+  return el.list ? 'Этот блок собирается в коде, отдельно от остального его не взять.' : 'Это основа страницы или компонента, на ней держится всё внутри. Выберите блок внутри неё.'
+}
+
+const fills = (n: TreeNode, { doms }: TreeNode) => {
+  // What a menu has opened over the page hangs elsewhere in the document and is not a part of the place.
+  const own = n.doms.filter((d) => d.parentNode === doms[0]?.parentNode)
+  return own.length > 0 && own.length === doms.length && own.every((d, i) => d === doms[i])
+}
+/**
+ * What goes when this block is moved, copied or removed. A hint, a menu or a check of rights around a button takes no room of
+ * its own, and a component used once stands where its root does: without them only a piece of the block would go.
+ */
+export function wholeOf(model: Model, tree: Tree | undefined, id: string, entered: string | null): string {
+  const node = tree?.byId.get(id)?.[0]
+  let whole = id
+  if (!node?.doms.length) return whole
+  for (let n = node.parent; n && fills(n, node); n = n.parent) {
+    const el = model.elements[n.id]
+    if (!el?.list || !isOpenNode(model, n, entered)) continue
+    // A page has no neighbours where the router shows it, and must not be taken out of there.
+    if (el.owner === model.elements[whole].owner || neighbours(model, el).length > 1) whole = el.id
+  }
+  return whole
+}
+
+/** It only passes on what is in it, and has room for one block: a hint, or a check of rights. */
+function isShell(model: Model, node: TreeNode): boolean {
+  const inside = (n: TreeNode): boolean => n.children.some((c) => (model.elements[c.id]?.parent === node.id ? fills(node, c) : inside(c)))
+  return node.doms.length > 0 && inside(node)
+}
 
 const HOLDERS = new Set(['div', 'section', 'main', 'header', 'footer', 'nav', 'aside', 'article', 'form', 'ul', 'ol', 'li', 'fieldset'])
-/** Boxes made to hold other blocks. Texts, buttons and the like are not. */
-export const canHold = (el: ElementInfo) => (el.component ? el.hasElements : HOLDERS.has(el.tag) && !el.texts.length)
+/** What is pressed or read as one thing, whatever it is made of. */
+const SINGLE = 'button, a, label, p, h1, h2, h3, h4, h5, h6, select, summary, svg'
+/** A box made to hold other blocks. Texts, buttons and the like are not. */
+export function isBox(model: Model, node: TreeNode): boolean {
+  const el = model.elements[node.id]
+  const holds = !el.texts.length && (el.component ? el.hasElements && !el.dynamicText : HOLDERS.has(el.tag))
+  return holds && !node.doms[0]?.matches(SINGLE) && !isShell(model, node)
+}
 
 /** The first words a block shows, to tell it from others with the same name. */
-export function firstWords({ doms }: TreeNode): string {
+export function* textsOf({ doms }: TreeNode) {
   for (const dom of doms) {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
-    while (walker.nextNode()) {
-      const text = walker.currentNode.nodeValue?.trim()
-      if (text) return text.slice(0, 60)
-    }
+    while (walker.nextNode()) yield walker.currentNode as Text
   }
+}
+export function firstWords(node: TreeNode): string {
+  for (const { nodeValue } of textsOf(node)) if (nodeValue?.trim()) return nodeValue.trim().slice(0, 60)
   return ''
 }
 
-/** Texts this node itself puts on screen, without those of the blocks in it. */
-export function shownBy(tree: Tree, node: TreeNode): string[] {
-  const own = (dom: Node | null): TreeNode | undefined => (dom ? (tree.byDom.get(dom as Element) ?? own(dom.parentNode)) : undefined)
+export const line = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim()
+const SPOKEN = ['placeholder', 'title', 'alt', 'aria-label']
+
+/** Texts this block puts on screen, together with what is closed inside it, but without those of the blocks that can be reached on their own. */
+export function shownBy(model: Model, tree: Tree, node: TreeNode, entered: string | null): string[] {
+  const own = (dom: Node | null): TreeNode | null => (dom ? (tree.byDom.get(dom as Element) ?? own(dom.parentNode)) : null)
+  const mine = (dom: Node | null) => reachable(model, own(dom), entered) === node
   const found = node.doms.flatMap((dom) => {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
     const texts: string[] = []
-    while (walker.nextNode()) if (own(walker.currentNode.parentNode) === node) texts.push(walker.currentNode.nodeValue ?? '')
-    return [...texts, texts.join(''), ...['placeholder', 'title', 'alt', 'aria-label'].map((a) => dom.getAttribute(a) ?? '')]
+    while (walker.nextNode()) if (mine(walker.currentNode.parentNode)) texts.push(walker.currentNode.nodeValue ?? '')
+    const spoken = [dom, ...dom.querySelectorAll(SPOKEN.map((a) => `[${a}]`).join())].filter((d) => d === dom || mine(d))
+    return [...texts, texts.join(''), ...spoken.flatMap((d) => SPOKEN.map((a) => d.getAttribute(a) ?? ''))]
   })
-  return [...new Set(found.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 20)
+  return [...new Set(found.map(line).filter(Boolean))].slice(0, 40)
 }
 
-export type Drop = { place: Place | null; line: Rect; into: boolean }
+/** Words from all over a page, enough to tell its language by. */
+export function wordsOn(doc: Document): string[] {
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  const words = new Set<string>()
+  while (words.size < 120 && walker.nextNode()) {
+    const text = line(walker.currentNode.nodeValue)
+    if (/\p{L}{3}/u.test(text)) words.add(text)
+  }
+  return [...words]
+}
+
+/** `own`: among the blocks it stands with already. */
+export type Drop = { place: Place | null; line: Rect; into: boolean; own?: boolean }
 
 const EDGE = 10
-const near = (r: Rect, x: number, y: number) =>
-  Math.min(x - r.left, r.right - x) < Math.min(EDGE, (r.right - r.left) / 5) || Math.min(y - r.top, r.bottom - y) < Math.min(EDGE, (r.bottom - r.top) / 5)
+/** At an edge of a box. One at the end of the window is not an edge: there is nowhere to point at behind it. */
+function near(r: Rect, x: number, y: number, { clientWidth, clientHeight }: Element) {
+  const at = (from: number, to: number, end: number, p: number) => Math.min(from > EDGE ? p - from : EDGE, to < end - EDGE ? to - p : EDGE) < Math.min(EDGE, (to - from) / 5)
+  return at(r.left, r.right, clientWidth, x) || at(r.top, r.bottom, clientHeight, y)
+}
 
-/** Where a dragged block would land: the box under the pointer and the closest gap in it. */
-export function findDrop(model: Model, tree: Tree, entered: string | null, node: TreeNode, over: TreeNode | null, x: number, y: number): Drop | null {
+/** A provider or a router: it shows what is inside it, and nothing of its own. */
+export function isPassage(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
-  const own = chainOf(over).find((n) => n.id === node.id)
-  const start = own ? own.parent : over
-  const boxes = chainOf(start).filter((n) => {
-    const e = model.elements[n.id]
-    return e && isOpen(model, e.owner, entered) && canHold(e)
-  })
-  const holder = boxes.find((n, i) => {
-    const rect = rectOf([n])
-    return i === boxes.length - 1 || (rect && !near(rect, x, y))
-  })
-  const list = holder ? listsOf(model).byParent.get(holder.id) : el.list
-  const blocks = list ? blocksOf(model, tree, list, holder ?? holderOf(model, node)) : []
-  if (!blocks.length) {
-    const rect = holder && rectOf([holder])
-    return rect ? { place: { into: holder.id }, line: rect, into: true } : null
-  }
+  return !el.component && /^[A-Z]/.test(el.tag) && node.children.length > 0 && node.doms.every((dom) => node.children.some((c) => c.doms.includes(dom)))
+}
+const isWrittenIn = (model: Model, id: string, box: string): boolean => {
+  const { parent } = model.elements[id]
+  return parent !== null && (parent === box || isWrittenIn(model, parent, box))
+}
+/** It shows something that is written elsewhere: the frame of a site has a place for its pages. */
+function isPlaceOfPage(model: Model, node: TreeNode): boolean {
+  const shown = (n: TreeNode): TreeNode[] => n.children.flatMap((c) => (model.elements[c.id] && !isPassage(model, c) ? [c] : shown(c)))
+  return isPassage(model, node) && shown(node).every((n) => !isWrittenIn(model, n.id, node.id))
+}
 
-  const gap = (r: Rect) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
-  const target = [...blocks].sort((a, b) => gap(a.rect) - gap(b.rect))[0]
-  const r = target.rect
-  const inRow = blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
-  const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
-  const line = inRow
-    ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
-    : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
-  const same = list === el.list && target.unit === el.unit
-  return { line, into: false, place: same ? null : after ? { after: target.id } : { before: target.id } }
+/** What a box shows: rows of blocks, its own or those that come to it through a component, and pages, which stand alone. */
+function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | null) {
+  const lists = new Map<string, TreeNode | null>()
+  const pages: TreeNode[] = []
+  // A component may be several blocks without a box of their own: they stand in this one, beside what is around the component.
+  const list = (n: TreeNode) => {
+    lists.set(model.elements[n.id].list!, holderOf(model, n))
+    for (const c of n.children) {
+      const el = model.elements[c.id]
+      if (el?.list && !el.parent && el.owner === model.elements[n.id].component && isOpenNode(model, c, entered)) list(c)
+    }
+  }
+  const walk = (node: TreeNode) => {
+    for (const n of node.children) {
+      if (!isOpenNode(model, n, entered) || isPlaceOfPage(model, n)) walk(n)
+      else if (model.elements[n.id].list) list(n)
+      else if (isBox(model, n)) pages.push(n)
+    }
+  }
+  walk(box)
+  return { rows: [...lists].map(([list, holder]) => blocksOf(model, tree, list, holder)).filter((row) => row.length), pages }
+}
+
+/** Where a new block goes when a box is pressed: the frame of a site gives way to the page in it. */
+export function homeIn(model: Model, tree: Tree, box: TreeNode, entered: string | null): TreeNode {
+  const { rows, pages } = insideOf(model, tree, box, entered)
+  return !rows.length && pages.length === 1 ? homeIn(model, tree, pages[0], entered) : box
+}
+
+/** Which way the row goes that a single block stands in: only its box can tell. */
+function goesSideways(dom: Element | undefined) {
+  if (!dom?.parentElement) return false
+  const look = (el: Element) => el.ownerDocument.defaultView!.getComputedStyle(el)
+  const box = look(dom.parentElement)
+  return box.display.includes('flex') ? box.flexDirection.startsWith('row') : look(dom).display.startsWith('inline')
+}
+
+/** Where a carried block would land, the likeliest place first: the box under the pointer and the closest gap in it. A new block has no `node` yet. */
+export function findDrops(model: Model, tree: Tree, entered: string | null, node: TreeNode | null, over: TreeNode | null, x: number, y: number): Drop[] {
+  const el = node && model.elements[node.id]
+  const own = node && chainOf(over).find((n) => n.id === node.id)
+  const path = chainOf(own ?? over).filter((n) => model.elements[n.id] && isOpen(model, model.elements[n.id].owner, entered))
+  // An icon still finds another place in its own button.
+  const boxes = path.filter((n) => n !== own && (n.id === el?.parent || isBox(model, n)))
+  const gap = ({ rect: r }: { rect: Rect }) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
+  const inside = (n: TreeNode) => insideOf(model, tree, n, entered)
+  // At its edge a box gives way to the one around it, but not where the edge is that of a block in its row: there the row has its end.
+  let holder = boxes.find((n, i) => {
+    const rect = rectOf([n])
+    return i === boxes.length - 1 || (rect && (!near(rect, x, y, n.doms[0].ownerDocument.documentElement) || inside(n).rows.some((row) => row.length > 1 && row.some((s) => !gap(s)))))
+  })
+  let { rows, pages } = holder ? inside(holder) : { rows: el?.list ? [blocksOf(model, tree, el.list, holderOf(model, node!))] : [], pages: [] }
+  // Under the last block of a page the frame of the site begins, but it is the end of the page that is meant, not a place on all of them.
+  for (;;) {
+    const [page] = pages.flatMap((n) => ({ n, rect: rectOf([n]) })).flatMap(({ n, rect }) => (rect ? { n, away: gap({ rect }) } : [])).sort((a, b) => a.away - b.away)
+    if (!page || rows.flat().some((s) => gap(s) < page.away)) break
+    holder = page.n
+    ;({ rows, pages } = inside(holder))
+  }
+  const least = Math.min(...rows.flat().map(gap))
+  const closest = rows.flat().filter((s) => gap(s) === least)
+  // One that is empty takes the block, unless the pointer is at something in its header.
+  if (!closest.length || (holder && least > 0 && !rows.flat().some((s) => model.elements[s.id].parent))) {
+    const rect = holder && rectOf([holder])
+    return holder && rect ? [{ place: { into: holder.id }, line: rect, into: true }] : []
+  }
+  const found = closest.map((target) => {
+    const blocks = rows.find((row) => row.includes(target))!
+    const r = target.rect
+    const inRow = blocks.length === 1 ? goesSideways(target.dom) : blocks.some((s) => s !== target && Math.min(s.rect.bottom, r.bottom) - Math.max(s.rect.top, r.top) > Math.min(s.rect.bottom - s.rect.top, r.bottom - r.top) / 2)
+    const after = inRow ? x > (r.left + r.right) / 2 : y > (r.top + r.bottom) / 2
+    const line = inRow
+      ? { left: after ? r.right + 2 : r.left - 4, right: after ? r.right + 4 : r.left - 2, top: r.top, bottom: r.bottom }
+      : { left: r.left, right: r.right, top: after ? r.bottom + 2 : r.top - 4, bottom: after ? r.bottom + 4 : r.top - 2 }
+    const own = Boolean(el?.list) && model.elements[target.id].list === el!.list
+    return { line, into: false, own, place: own && target.unit === el!.unit ? null : after ? { after: target.id } : { before: target.id }, whole: wholeOf(model, tree, target.id, entered) === target.id }
+  })
+  // A component and what fills it are in the same place: its own neighbours come first, and then the one that has neighbours here.
+  return found.sort((a, b) => gap({ rect: a.line }) - gap({ rect: b.line }) || Number(b.own) - Number(a.own) || Number(b.whole) - Number(a.whole))
 }

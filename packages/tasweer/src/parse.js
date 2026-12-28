@@ -23,7 +23,7 @@ export function* children(node) {
   }
 }
 
-const tagName = (node) =>
+export const tagName = (node) =>
   node.type === 'JSXIdentifier' ? node.name
   : node.type === 'JSXMemberExpression' ? `${tagName(node.object)}.${node.property.name}`
   : `${node.namespace.name}:${node.name.name}`
@@ -58,6 +58,11 @@ function givesText(node) {
       const made = ['map', 'flatMap'].includes(node.callee.property?.name) && node.arguments[0]?.body
       return !made || made.type === 'BlockStatement' || givesText(made)
     }
+    // Whatever a component was given: blocks as a rule.
+    case 'Identifier':
+      return node.name !== 'children'
+    case 'MemberExpression':
+      return node.property.name !== 'children'
   }
   return true
 }
@@ -108,24 +113,49 @@ export function readExports(ast) {
   return { exports, passed, stars }
 }
 
-/** Keys of the phrases an expression takes from translation files: t("home.title"), formatMessage({ id: "…" }). */
-function phraseKeys(node, out = []) {
+/** Where a phrase's key is written: in one place, or in the two that a condition picks from. */
+function keysIn(node) {
+  if (node?.type === 'ConditionalExpression') return [...keysIn(node.consequent), ...keysIn(node.alternate)]
+  if (node?.type === 'LogicalExpression') return [...keysIn(node.left), ...keysIn(node.right)]
+  if (node?.type === 'TSAsExpression') return keysIn(node.expression)
+  return ['StringLiteral', 'TemplateLiteral'].includes(node?.type) ? [node] : []
+}
+/** What is known of a key: all of it, or `status.*` where a part comes from data. */
+function keyOf({ value, quasis }) {
+  const key = value ?? quasis.map((q) => q.value.cooked).join('*')
+  return quasis && !/\w{3}/.test(key) ? [] : [key]
+}
+
+/** The keys of the phrases an expression takes from translation files: t("home.title"), formatMessage({ id: "…" }). */
+function keyNodes(node, out = []) {
   if (!node || node.type === 'JSXElement' || node.type === 'JSXFragment') return out
   if (node.type === 'CallExpression') {
     const name = node.callee.name ?? node.callee.property?.name
     const [first] = node.arguments
-    if (/^(t|tr|\$t|translate)$/.test(name) && first?.type === 'StringLiteral') out.push(first.value)
-    if (name === 'formatMessage' && first?.type === 'ObjectExpression') {
-      const id = first.properties.find((p) => p.key?.name === 'id')?.value
-      if (id?.type === 'StringLiteral') out.push(id.value)
-    }
+    if (/^(t|tr|\$t|translate)$/.test(name)) out.push(...keysIn(first))
+    if (name === 'formatMessage' && first?.type === 'ObjectExpression') out.push(...keysIn(first.properties.find((p) => p.key?.name === 'id')?.value))
   }
-  for (const child of children(node)) phraseKeys(child, out)
+  for (const child of children(node)) keyNodes(child, out)
   return out
 }
+const phraseKeys = (node) => keyNodes(node).flatMap(keyOf)
+const namesPhrase = (name, tag) => name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage')
+
+/** The keys that are written out in an element itself, so it can be given others. */
+export function ownKeys({ node, tag }) {
+  const attributes = node.openingElement.attributes.filter((a) => a.value)
+  return attributes.flatMap((a) => (namesPhrase(a.name.name, tag) ? [a.value] : keyNodes(a.value))).concat(node.children.flatMap((child) => keyNodes(child))).filter((n) => n.type === 'StringLiteral')
+}
+
+/** What a condition may show: the ways of `a ? b : c`, and the end of `a && b`. */
+export const ways = (e) => (e.type === 'LogicalExpression' ? [...(e.operator === '&&' ? [] : [e.left]), e.right] : e.type === 'ConditionalExpression' ? [e.consequent, e.alternate] : [])
+const leadsTo = (e, node) => e === node || ways(e).some((way) => leadsTo(way, node))
+/** What stands among the neighbours for a block. `{user && <Card />}` goes anywhere together with its condition, and one of a loop goes nowhere. */
+const wholeOf = ({ unitNode: unit, slot }, node) =>
+  unit === node || (slot && unit.expression === node) ? node : unit?.type === 'JSXExpressionContainer' && leadsTo(unit.expression, node) ? unit : null
 
 /** Context of an element that has no siblings to change places with. */
-const ALONE = { parent: null, list: null, listScope: null, unit: -1, unitNode: null }
+const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
 /** @param {boolean} [draft] every known element carries a mark, so one without it is new */
 export function parseModule(file, code, draft = false) {
@@ -180,6 +210,10 @@ export function parseModule(file, code, draft = false) {
     mod.cvas.set(name, cva)
   }
 
+  /** What the names of the code stand for by the time an element uses them: `columns={columns}` says the words of its columns. */
+  const values = new Map()
+  const asked = (value) => phraseKeys(value.type === 'JSXExpressionContainer' && value.expression.type === 'Identifier' ? values.get(value.expression.name) : value)
+
   const visitElement = (node, ctx) => {
     const open = node.openingElement
     const tag = tagName(open.name)
@@ -187,7 +221,7 @@ export function parseModule(file, code, draft = false) {
     const id = mark?.value.value ?? (draft ? `new ${at(node)}` : at(node))
     const props = {}
     const dynamic = []
-    const phrases = node.children.flatMap((c) => phraseKeys(c))
+    const phrases = node.children.flatMap(asked)
     let className = null
     let hasClassName = false
     for (const attr of open.attributes) {
@@ -204,24 +238,26 @@ export function parseModule(file, code, draft = false) {
       else if (['StringLiteral', 'NumericLiteral', 'BooleanLiteral'].includes(inner.type)) props[name] = inner.value
       else {
         dynamic.push(name)
-        phrases.push(...phraseKeys(value))
+        // What a handler says is said later and somewhere else.
+        phrases.push(...(/^on[A-Z]/.test(name) ? phraseKeys(value) : asked(value)))
       }
-      if (typeof props[name] === 'string' && (name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage'))) phrases.push(props[name])
+      if (typeof props[name] === 'string' && namesPhrase(name, tag)) phrases.push(props[name])
     }
     const units = unitsOf(node)
+    const whole = wholeOf(ctx, node)
+    const slot = whole && ctx.slot
+    const row = ctx.list ?? slot?.attr
     const element = {
       id, tag, file,
       line: node.loc.start.line,
       owner: ctx.owner,
       parent: ctx.parent?.id ?? null,
-      // Blocks that can change places share a `list`; `unit` is the place in it.
-      list: ctx.list && `${file}:${ctx.list.start}`,
+      // Blocks that can change places share a `list`; `unit` is the place in it. What an attribute shows, `actions={<Button />}`, is a list of one.
+      list: row ? `${file}:${row.start}` : null,
       unit: ctx.unit,
       direct: ctx.unitNode === node,
+      moves: Boolean(row && whole),
       loop: ctx.loop,
-      // Same scope: whatever one block can name, the other can too.
-      scope: ctx.scope,
-      listScope: ctx.listScope,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
       texts: node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
@@ -231,6 +267,7 @@ export function parseModule(file, code, draft = false) {
       node, mark,
       listNode: ctx.list,
       unitNode: ctx.unitNode,
+      whole, slot,
     }
     mod.elements.set(id, element)
     if (ctx.owner) {
@@ -238,13 +275,13 @@ export function parseModule(file, code, draft = false) {
       component.root ??= id
     }
     // Attributes hold their own trees (icons, route elements): no shared parent with children.
-    visit(open, { ...ctx, ...ALONE })
+    for (const attr of open.attributes) visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element }, unit: 0, unitNode: attr.value }) })
     visitChildren(node, { ...ctx, parent: element })
   }
 
   const visitChildren = (node, ctx) => {
     const units = unitsOf(node)
-    for (const child of node.children) visit(child, { ...ctx, list: node, listScope: ctx.scope, unit: units.indexOf(child), unitNode: child })
+    for (const child of node.children) visit(child, { ...ctx, list: node, slot: null, unit: units.indexOf(child), unitNode: child })
   }
 
   const visit = (node, ctx) => {
@@ -253,6 +290,7 @@ export function parseModule(file, code, draft = false) {
     if (node.type === 'JSXFragment') return visitChildren(node, ctx)
     if (node.type === 'VariableDeclarator' && node.id.name) {
       mod.names.add(node.id.name)
+      values.set(node.id.name, node.init)
       if (node.init?.type === 'CallExpression' && node.init.callee.name === 'cva') readCva(node.id.name, node.init)
       const init = node.init?.type === 'CallExpression' ? node.init.arguments.find((a) => /Function/.test(a.type)) : node.init
       if (/^[A-Z]/.test(node.id.name) && init && /Function/.test(init.type)) next = enter(node.id.name, init, ctx)
@@ -262,7 +300,6 @@ export function parseModule(file, code, draft = false) {
       if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, ctx)
     }
     if (node.type === 'CallExpression' && ['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
-    if (/Function/.test(node.type)) next = { ...next, scope: `${file}:${node.start}` }
     for (const child of children(node)) visit(child, next)
   }
 
@@ -272,12 +309,13 @@ export function parseModule(file, code, draft = false) {
     return { ...ctx, owner: name, ...ALONE, loop: false }
   }
 
-  visit(ast.program, { owner: null, ...ALONE, loop: false, scope: null })
+  visit(ast.program, { owner: null, ...ALONE, loop: false })
 
   const types = typeTable(ast)
   for (const component of mod.components.values()) {
     const body = code.slice(component.start, component.end)
     component.options = readOptions(component, types)
+    component.props = readProps(component, types)
     // Text and children only: safe to put on a page without knowing what else it needs.
     component.plain = !component.fn.params?.length
     component.children = /\bchildren\b/.test(body)
@@ -324,13 +362,60 @@ function typeTable(ast) {
 const membersOf = (type, types) => {
   if (type?.type === 'TSTypeLiteral') return type.members
   if (type?.type === 'TSIntersectionType') return type.types.flatMap((t) => membersOf(t, types))
-  if (type?.type === 'TSTypeReference') return membersOf(types.get(type.typeName.name), types)
-  return []
+  if (type?.type !== 'TSTypeReference') return []
+  const name = typeName(type)
+  // Props<T> with something done to them are the same props.
+  return membersOf(/^(Readonly|Partial|Required|PropsWithChildren)$/.test(name) ? (type.typeParameters ?? type.typeArguments)?.params[0] : types.get(name), types)
 }
-const propsType = (component, types) => {
+const typeName = ({ typeName: name }) => name.name ?? name.right?.name
+const patternOf = (component) => {
   const first = component.fn.params?.[0]
-  const pattern = first?.type === 'AssignmentPattern' ? first.left : first
-  return pattern?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
+  return first?.type === 'AssignmentPattern' ? first.left : first
+}
+const propsType = (component, types) => patternOf(component)?.typeAnnotation?.typeAnnotation ?? types.get(`${component.name}Props`)
+/** The value a prop has when nobody gives one, if it is written right in the function's parameters. */
+const fallbackOf = (component, name) => {
+  const pattern = patternOf(component)
+  const own = pattern?.type === 'ObjectPattern' ? pattern.properties.find((p) => p.key?.name === name)?.value : null
+  const value = own?.type === 'AssignmentPattern' ? own.right : null
+  return ['StringLiteral', 'NumericLiteral', 'BooleanLiteral'].includes(value?.type) ? value.value : null
+}
+
+/** Props that only mean something to the code, to React or to the browser. */
+const INNER = /^(key|ref|className|style|children|id|type|role|name|htmlFor|as|asChild|form|tabIndex|autoComplete|testId)$|^on[A-Z]|class(es|Names?)?$/i
+/** Any markup fits here, and a name like this says that words are meant. */
+const WORDS = /label|title|text|description|sub|hint|note|caption|heading|message|name$/i
+
+/** What kind of value a prop takes, of those that can be given without writing code. */
+function kindOf(type, types, name, depth = 0) {
+  if (!type || depth > 6) return null
+  const deeper = (t) => kindOf(t, types, name, depth + 1)
+  const literal = type.type === 'TSLiteralType' ? type.literal.value : undefined
+  if (type.type === 'TSBooleanKeyword' || typeof literal === 'boolean') return { kind: 'flag' }
+  if (type.type === 'TSStringKeyword') return { kind: 'text' }
+  if (type.type === 'TSNumberKeyword') return { kind: 'number' }
+  if (type.type === 'TSParenthesizedType') return deeper(type.typeAnnotation)
+  if (type.type === 'TSTypeReference') return typeName(type) === 'ReactNode' ? (WORDS.test(name) ? { kind: 'text' } : null) : deeper(types.get(typeName(type)))
+  if (type.type !== 'TSUnionType') return null
+  const parts = type.types.filter((t) => !['TSUndefinedKeyword', 'TSNullKeyword'].includes(t.type))
+  if (parts.length === 1) return deeper(parts[0])
+  const values = parts.map((t) => (t.type === 'TSLiteralType' ? t.literal.value : null))
+  if (values.every((v) => ['string', 'number'].includes(typeof v))) return { kind: 'choice', values }
+  const kinds = parts.map((t) => deeper(t)?.kind)
+  return ['flag', 'text', 'number'].filter((kind) => kinds.includes(kind)).map((kind) => ({ kind }))[0] ?? null
+}
+
+/** What a copy of the component can be told: switches, words, numbers and choices, by its props type. */
+function readProps(component, types) {
+  const seen = new Set()
+  return membersOf(propsType(component, types), types).flatMap((m) => {
+    const name = m.key?.name
+    const found = m.type === 'TSPropertySignature' && name && !INNER.test(name) && !seen.has(name) && kindOf(m.typeAnnotation?.typeAnnotation, types, name)
+    if (!found) return []
+    seen.add(name)
+    const note = m.leadingComments?.at(-1)?.value.split('\n').map((l) => l.replace(/^[\s*]+/, '').trim()).find((l) => l && !l.startsWith('@'))
+    return [{ name, ...found, optional: Boolean(m.optional), fallback: fallbackOf(component, name), ...(note && { note }) }]
+  })
 }
 
 /** Props that a new instance could not do without, and that nobody but the developer can fill in. */
@@ -347,8 +432,6 @@ function requiredProps(component, types) {
  * union of plain strings. The values have no classes of their own, so `typed` closes style editing.
  */
 function readOptions(component, types) {
-  const first = component.fn.params?.[0]
-  const pattern = first?.type === 'AssignmentPattern' ? first.left : first
   const literals = (type) => {
     if (type?.type === 'TSTypeReference') return literals(types.get(type.typeName.name))
     if (type?.type !== 'TSUnionType') return null
@@ -364,8 +447,7 @@ function readOptions(component, types) {
     // The HTML type of a button is behaviour, not a look.
     if (!values || name === 'type') continue
     groups[name] = Object.fromEntries(values.map((v) => [v, null]))
-    const own = pattern?.type === 'ObjectPattern' && pattern.properties.find((p) => p.key?.name === name)?.value
-    const fallback = own?.type === 'AssignmentPattern' && own.right.type === 'StringLiteral' ? own.right.value : null
+    const fallback = fallbackOf(component, name)
     defaults[name] = fallback ?? values[0]
     if (!fallback) required.push(name)
   }

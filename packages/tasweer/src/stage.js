@@ -1,17 +1,23 @@
-// Source of the page that renders system components on their own, with the app's React and CSS.
-export function stageModule(model, base, cssPath, wrap = []) {
-  const files = [...new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.file))]
+// Source of the page that renders system components on their own: inside the app, in the place of its pages, or,
+// where that place is not known, bare with the app's React and CSS.
+
+/** An app that never gets to its pages, say without a sign-in, gives way to the bare stage. */
+const PATIENCE = 5000
+
+export function stageModule(model, { css, wrap = [], gate }) {
   const components = Object.values(model.components).filter((c) => c.system && c.exported)
+  const files = [...new Set(components.map((c) => c.file))]
   return `
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
-${cssPath.endsWith('.css') ? `import ${JSON.stringify(cssPath)}` : ''}
+${css.endsWith('.css') ? `import ${JSON.stringify(css)}` : ''}
 ${files.map((file, i) => `import * as m${i} from ${JSON.stringify(`/${file}`)}`).join('\n')}
-
+${gate?.router ? `import { MemoryRouter } from ${JSON.stringify(gate.router)}` : ''}
 ${wrap.map((w, i) => `import { ${w.split('#')[1]} as Wrap${i} } from ${JSON.stringify(`/${w.split('#')[0]}`)}`).join('\n')}
 
-const wrappers = [${wrap.map((_, i) => `Wrap${i}`).join(', ')}]
-const components = {
+const wrappers = [${[...(gate?.router ? ['MemoryRouter'] : []), ...wrap.map((_, i) => `Wrap${i}`)].join(', ')}]
+const store = (window.tasweerStage ??= { spec: { sections: [] }, listeners: new Set() })
+store.components = {
 ${components.map((c) => `  ${JSON.stringify(c.key)}: m${files.indexOf(c.file)}[${JSON.stringify(c.name)}],`).join('\n')}
 }
 const h = React.createElement
@@ -26,26 +32,31 @@ class Guard extends React.Component {
 }
 
 function Cell({ cell }) {
-  const Component = components[cell.component]
+  const Component = store.components[cell.component]
   if (!Component) return null
   return h('div', { 'data-cell': cell.id, style: { display: 'grid', gap: 8, justifyItems: 'start', padding: 12, borderRadius: 6 } },
     h(Guard, null, h(Component, cell.props, ...(cell.children === null ? [] : [cell.icon ? icon : cell.children]))),
     cell.label && h('span', { style: caption }, cell.label))
 }
 
-function Stage({ spec }) {
-  return h('div', { style: { padding: 32, display: 'grid', gap: 32 } }, spec.sections.map((s) =>
+const listen = (f) => (store.listeners.add(f), () => store.listeners.delete(f))
+function Stage() {
+  const spec = React.useSyncExternalStore(listen, () => store.spec)
+  React.useEffect(() => void (store.ready = true), [])
+  // Over whatever the app lays out for its pages, with a scroll of its own.
+  return h('div', { 'data-scroll': '', style: { position: 'fixed', inset: 0, overflow: 'auto', textAlign: 'start' } }, h('div', { style: { padding: 32, display: 'grid', gap: 32 } }, spec.sections.map((s) =>
     h('section', { key: s.title }, s.title && h('div', { style: { ...caption, fontWeight: 600, padding: '0 12px 4px' } }, s.title),
-      h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 4 } }, s.cells.map((c) => h(Cell, { key: c.id, cell: c }))))))
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 4 } }, s.cells.map((c) => h(Cell, { key: c.id, cell: c })))))))
 }
+const Inside = () => wrappers.reduceRight((inner, W) => h(W, null, inner), h(Stage))
 
-const store = (window.tasweerStage ??= { spec: { sections: [] }, root: createRoot(document.getElementById('stage')) })
 store.render = (spec) => {
   store.spec = spec
-  store.root.render(wrappers.reduceRight((inner, W) => h(W, null, inner), h(Stage, { spec })))
+  for (const f of store.listeners) f()
 }
-store.render(store.spec)
-store.ready = true
+${gate ? `globalThis.tasweerInside = Inside
+setTimeout(() => store.ready || location.replace('?plain'), ${PATIENCE})` : `store.root ??= createRoot(document.getElementById('stage'))
+store.root.render(h(Inside))`}
 import.meta.hot?.accept()
 `
 }

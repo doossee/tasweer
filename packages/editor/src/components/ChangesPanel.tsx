@@ -1,30 +1,113 @@
-import { useEffect, useState } from "react"
-import { Check, GitCommitHorizontal, SplitSquareHorizontal, Trash2 } from "lucide-react"
+import { useEffect, useState, type ReactNode } from "react"
+import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2, X } from "lucide-react"
 
+import type { Say, Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
+import { stayed, TranslateButton } from "@/components/RestNote"
+import { gistOf, SendPanel, SentNote } from "@/components/SendPanel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { getDiff, type CommitTarget, type Diff, type Model } from "@/lib/api"
-import { describe, plural } from "@/lib/words"
+import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model, type Told } from "@/lib/api"
+import { valueName } from "@/lib/names"
+import { pageName } from "@/lib/search"
+import { cn } from "@/lib/utils"
+import { labelOf, leftIn, linesOf, madeIn, nameOf, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
   busy: boolean
-  onDrop(uid: string): void
+  /** The page that is open. */
+  page: string
+  /** Shows the block of an edit on its page. */
+  onShow(edit: Edit): void
+  /** Takes edits back, or only a part of one. */
+  onDrop(uid: string | string[], changes?: Changes): void
   onClear(): void
   onApply(): void
   onCommit(message: string, target: CommitTarget): void
+  /** Starts everything that goes before a review. */
+  onSend(): void
+  /** Claude puts right what the checks have found. */
+  onFix(): void
   /** Shows the page as it was, or brings the edits back. */
   onOriginal(): void
+  send: Send
+  say: Say
+}
+
+/** What a person calls the block of an edit. Its words are not said twice, and inside of a component they differ from copy to copy. */
+function blockOf(model: Model, edit: Edit, id: string) {
+  const el = model.elements[id]
+  const home = model.components[el.owner ?? ""]
+  if (home && home.kind !== "single") return `${home.name}: ${nameOf(model, el)}`
+  return ["text", "locale", "literal"].includes(edit.type) ? nameOf(model, el) : labelOf(model, id)
+}
+
+/** What an edit is about: a block, or a component whose look it changes, and the page if it is not the one that is open. */
+function aboutOf(model: Model, edit: Edit, page?: string) {
+  const { id, key, look } = seenAt(model, edit)
+  return [
+    key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, edit, id),
+    edit.page && edit.page !== page && (pageName(edit.page) ?? edit.page),
+  ].filter(Boolean).join(" · ")
+}
+
+/** The edits in words, for the time when they are in the files and their blocks are called otherwise. */
+export const retell = (model: Model): Record<string, Told> =>
+  Object.fromEntries(
+    madeIn(model).flat().map((e) => {
+      const lines = linesOf(model, e)
+      return [e.uid, { text: lines.map(({ text }) => text).join(", "), mark: lines[0].mark, about: aboutOf(model, e) }]
+    })
+  )
+
+const Mark = ({ children }: { children?: string }) => (children ? <span className="ml-1.5 text-xs text-muted-foreground">{children}</span> : null)
+
+/** One edit in words, or one phrase in several languages. A press shows its block on the site. */
+function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pick<Props, "model" | "page" | "onShow" | "onDrop">) {
+  const [edit] = edits
+  const lines = edits.flatMap((e) => linesOf(model, e).map((line) => ({ ...line, uid: e.uid })))
+  const about = aboutOf(model, edit, page)
+  const drop = (label: string, icon: ReactNode, uid: string | string[], changes?: Changes) => (
+    <Button variant="ghost" size="icon-sm" className="pointer-events-auto text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100" aria-label={label} title={label} onClick={() => onDrop(uid, changes)}>
+      {icon}
+    </Button>
+  )
+  return (
+    <div data-edit="" className="group relative rounded-lg py-1 pr-1 pl-2 hover:bg-accent">
+      {about && <button type="button" aria-label={`Показать на сайте: ${lines[0].text}`} className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onShow(edit)} />}
+      <div className="pointer-events-none relative">
+        {lines.map(({ text, back, mark, uid }) => (
+          <div key={text + mark} className="flex min-h-7 items-center gap-1">
+            <p className="min-w-0 flex-1 py-0.5 wrap-break-word">
+              {text}
+              <Mark>{mark}</Mark>
+            </p>
+            {/* Without the first words there is nothing that the others would be a translation of. */}
+            {lines.length > 1 && (back || uid !== edit.uid) && drop("Убрать только это", <X />, uid, back)}
+          </div>
+        ))}
+        <div className="flex items-center gap-1">
+          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{[about, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")}</p>
+          {drop("Убрать правку", <Trash2 />, edits.map((e) => e.uid))}
+        </div>
+        {edit.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
+      </div>
+    </div>
+  )
 }
 
 /** All that differs from the files on disk: the edits, the code they make, and the ways to keep it. */
-export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, onOriginal }: Props) {
+export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApply, onCommit, onSend, onFix, onOriginal, send, say }: Props) {
   const session = model.sessions.find((s) => s.id === model.session)
+  const { delivery } = model
+  /** While the edits are checked one may look at the list again. */
+  const [aside, setAside] = useState<string | null>(null)
+  const [committing, setCommitting] = useState(false)
   const [diff, setDiff] = useState<Diff | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [target, setTarget] = useState<CommitTarget>("session")
@@ -32,82 +115,120 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
     getDiff().then(setDiff, () => setDiff({ files: [], dirty: [] }))
   }, [model.edits, model.written])
   const live = model.edits.some((e) => !e.stale)
+  const edits = madeIn(model)
   const text = message ?? session?.name ?? ""
+  const sent = session?.sent
 
-  if (!model.edits.length && !model.written.length) return <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
+  if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} onBack={() => setAside(delivery.key)} onFix={onFix} />
+  const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
+  if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
     <>
+      {note}
       <div className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="grid gap-3 p-2 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <div className="min-w-0">
-            <div className="flex items-center gap-1 pb-1 pl-2">
-              <PanelNote className="flex-1">{plural(model.edits.length, "правка", "правки", "правок")}</PanelNote>
+            <div hidden={!model.edits.length} className="flex items-center gap-1 pb-1 pl-2">
+              <PanelNote className="flex-1">{plural(edits.length, "правка", "правки", "правок")}</PanelNote>
               <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать, как было до правок"} command="original">
                 <Button variant="ghost" size="icon-sm" aria-label="Показать без правок" aria-pressed={model.showOriginal} disabled={!model.edits.length} onClick={onOriginal}>
                   <SplitSquareHorizontal />
                 </Button>
               </Tooltip>
-              {model.edits.length > 1 && (
+              {edits.length > 1 && (
                 <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onClear}>
                   Убрать все
                 </Button>
               )}
             </div>
-            {model.edits.map((e) => (
-              <div key={e.uid} data-edit="" className="group flex items-start gap-1 rounded-lg py-1.5 pr-1 pl-2 hover:bg-accent">
-                <div className="min-w-0 flex-1">
-                  <p className="wrap-break-word">{describe(model, e)}</p>
-                  <p className="truncate text-xs text-muted-foreground">{e.file}</p>
-                  {e.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
-                </div>
-                <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label="Убрать правку" onClick={() => onDrop(e.uid)}>
-                  <Trash2 />
-                </Button>
-              </div>
+            {edits.map((e) => (
+              <EditRow key={e[0].uid} model={model} edits={e} page={page} onShow={onShow} onDrop={onDrop} />
             ))}
-            {model.written.length > 0 && <PanelNote className="p-2">Записано в файлы, но не в коммите: {model.written.join(", ")}</PanelNote>}
+            {leftIn(model.edits).length > 0 && <TranslateButton model={model} send={send} className="my-1.5 ml-2" />}
+            {model.written.length > 0 && <Written model={model} sent={session?.status === "sent"} />}
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             {diff?.files.map((f) => <DiffFile key={f.file} {...f} />)}
           </div>
         </div>
       </div>
-      {diff && diff.dirty.length > 0 && (
-        <p className="mx-2.5 shrink-0 rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">В этих файлах есть ваши незакоммиченные правки, они тоже попадут в коммит: {diff.dirty.join(", ")}</p>
-      )}
-      <footer className="flex shrink-0 flex-col gap-2 p-2.5">
+      {/* When all of it has been sent, there is nothing left to do here. */}
+      <footer hidden={session?.status === "sent" && !live} className="flex shrink-0 flex-col gap-2 p-2.5">
         {model.git.repo ? (
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (text.trim()) onCommit(text, target)
-            }}
-          >
-            <Segmented aria-label="Куда коммитить" value={target} onValueChange={(v) => setTarget(v as CommitTarget)}>
-              <SegmentedItem value="session" title={`Ветка ${session?.branch}. Ваши файлы не изменятся.`}>
-                <span className="truncate">Отдельная ветка</span>
-              </SegmentedItem>
-              <SegmentedItem value="current" title="Файлы будут записаны и закоммичены в текущую ветку.">
-                <span className="truncate">{model.git.branch || "Текущая"}</span>
-              </SegmentedItem>
-            </Segmented>
-            <div className="flex gap-2">
-              <Input className="flex-1" value={text} aria-label="Сообщение коммита" placeholder="Сообщение коммита" onChange={(e) => setMessage(e.target.value)} />
-              <Button type="submit" variant="secondary" disabled={!text.trim() || busy || (!live && !model.written.length)}>
-                <GitCommitHorizontal />
-                Коммит
-              </Button>
-            </div>
-          </form>
+          <>
+            <Button variant="ghost" size="sm" className="self-start px-1.5 text-muted-foreground" aria-expanded={committing} onClick={() => setCommitting(!committing)}>
+              <ChevronRight className={cn("transition-transform", committing && "rotate-90")} />
+              Сделать коммит здесь
+            </Button>
+            {committing && (
+              <form
+                className="flex flex-col gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (text.trim()) onCommit(text, target)
+                }}
+              >
+                {diff && diff.dirty.length > 0 && <p className="rounded-lg bg-custom-muted px-3 py-2 text-xs text-custom">В этих файлах есть ваши незакоммиченные правки, они тоже попадут в коммит: {diff.dirty.join(", ")}</p>}
+                <Segmented aria-label="Куда коммитить" value={target} onValueChange={(v) => setTarget(v as CommitTarget)}>
+                  <SegmentedItem value="session" title={`Ветка ${session?.branch}. Ваши файлы не изменятся.`}>
+                    <span className="truncate">Отдельная ветка</span>
+                  </SegmentedItem>
+                  <SegmentedItem value="current" title="Файлы будут записаны и закоммичены в текущую ветку.">
+                    <span className="truncate">{model.git.branch || "Текущая"}</span>
+                  </SegmentedItem>
+                </Segmented>
+                <div className="flex gap-2">
+                  <Input className="flex-1" value={text} aria-label="Сообщение коммита" placeholder="Сообщение коммита" onChange={(e) => setMessage(e.target.value)} />
+                  <Button type="submit" variant="secondary" disabled={!text.trim() || busy || (!live && !model.written.length)}>
+                    <GitCommitHorizontal />
+                    Коммит
+                  </Button>
+                </div>
+              </form>
+            )}
+          </>
         ) : (
           <PanelNote>Папка не под git, коммит недоступен</PanelNote>
         )}
-        <Button disabled={!live || busy} onClick={onApply}>
+        <Button variant={model.git.server ? "secondary" : "default"} disabled={!live || busy} onClick={onApply}>
           <Check />
           Записать в файлы
         </Button>
+        {delivery ? (
+          <Button onClick={() => setAside(null)}>
+            {delivery.status === "ready" ? <SendIcon /> : <LoaderCircle className={cn(delivery.status !== "failed" && "animate-spin")} />}
+            {gistOf(delivery)}
+          </Button>
+        ) : (
+          model.git.server &&
+          session?.status !== "sent" && (
+            <Button disabled={busy || (!live && !model.written.length)} onClick={onSend}>
+              <SendIcon />
+              {sent && !sent.merged ? "Отправить новые правки" : "Отправить на проверку"}
+            </Button>
+          )
+        )}
       </footer>
     </>
+  )
+}
+
+/** What is in the files already, and waits for a commit or for those who look at the request. */
+function Written({ model: { written, told, git }, sent }: { model: Model; sent: boolean }) {
+  const others = written.filter((file) => !told.some((e) => e.file === file))
+  return (
+    <section data-written="" className="flex flex-col pt-1">
+      <PanelNote className="px-2 pb-1">Записано в файлы{sent ? " и отправлено" : git.repo && ", в коммите ещё нет"}</PanelNote>
+      {told.map((e) => (
+        <div key={e.uid} className="px-2 py-1.5">
+          <p className="wrap-break-word">
+            {e.text}
+            <Mark>{e.mark}</Mark>
+          </p>
+          <p className="truncate text-xs text-muted-foreground">{e.about}</p>
+        </div>
+      ))}
+      {others.length > 0 && <PanelNote className="px-2 py-1.5 wrap-break-word">{told.length > 0 && "А также "}{others.join(", ")}</PanelNote>}
+    </section>
   )
 }
