@@ -1,6 +1,7 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
+import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
@@ -133,6 +134,7 @@ const change = {
   },
   /** An attribute shows another picture. Whatever else named the old one, for other screens or in other kinds, goes. */
   picture(s, mod, edit) {
+    if (edit.drawn) return changeDrawing(s, mod, edit)
     const element = need(mod.elements, edit.id)
     const { value } = attrNode(element, edit.name) ?? {}
     const node = placesOf(value)[edit.at]?.node

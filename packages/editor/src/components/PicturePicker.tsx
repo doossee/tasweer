@@ -9,8 +9,7 @@ import { ownUrl, type OwnPicture } from "@/lib/api"
 import { menuRoom } from "@/lib/desktop"
 import { learn, type Size } from "@/lib/framing"
 import { OUT, stepFrom } from "@/lib/grid"
-import { isSeen, lookWith, onScreens, seenOf, type Choice } from "@/lib/photos"
-import { preview } from "@/lib/preview"
+import { isSeen, onScreens, seenOf, tryPicture, type Choice } from "@/lib/photos"
 import { fits } from "@/lib/search"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -82,7 +81,7 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
 
   useEffect(() => {
     setSize(null)
-    if (!on || on.now) preview([], null)
+    if (!on || on.now) tryPicture([], null)
     if (!on) return
     let gone = false
     // The page would be blank there while the picture is on its way.
@@ -90,7 +89,7 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
     learn(url).then((size) => {
       if (gone) return
       if (!isDrawing(on)) setSize(size)
-      if (over && !on.now) preview(doms, lookWith(over.dom, url))
+      if (over && !on.now) tryPicture(doms, { url, size })
     }, () => {})
     return () => void (gone = true)
   }, [on])

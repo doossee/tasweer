@@ -5,10 +5,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import MagicString from 'magic-string'
 import { isHeavy, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
+import { deafTo, drawnFrom, fileOfTag, fitted, goneFrom, inColorAround, kindOf, linesOf, readCode, readSvg } from './drawings.js'
 import { EditError } from './errors.js'
 import { placeless } from './exif.js'
 import { addImports, dropImports, quoteOf } from './imports.js'
-import { sameEnds } from './layout.js'
+import { sameEnds, step } from './layout.js'
 import { parseModule, parseSource, tagName } from './parse.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
@@ -31,6 +32,10 @@ const FROM_DATA = 'Эта картинка приходит из данных, �
 /** How a place of the code may say which picture it shows: by all of its address, or by the end of it. */
 const WAYS = ['shows', 'ends']
 const GONE = 'Этой картинки уже нет. Выберите её ещё раз.'
+const WORKED_OUT = 'Этот рисунок код собирает сам, поэтому файлом его не заменить.'
+const GIVEN = 'Этот рисунок получает свой вид из настроек в коде, а у файла вид уже свой.'
+/** A drawing that is wider or higher than this on the page is no icon in a row of words. */
+const LARGE = 96
 
 const newId = () => randomBytes(4).toString('hex')
 const isVector = (file) => /\.svg$/i.test(file)
@@ -66,6 +71,14 @@ const drawnIn = (address) => {
 const line = (text) => text.replace(/\s+/g, ' ').trim().toLowerCase()
 const camel = (stem) => wordsOf(stem).map((word, i) => (i ? word[0].toUpperCase() + word.slice(1) : word)).join('')
 const dirOf = (file) => path.posix.dirname(file)
+const boxOf = (size) => (size?.width > 0 && size.height > 0 ? [0, 0, size.width, size.height] : null)
+const attrsText = (attrs) => Object.entries(attrs).map(([name, value]) => (value ? ` ${name}="${value}"` : '')).join('')
+/** What the tag of a drawing is told: `more` stands for attributes that come from elsewhere. */
+function saidBy({ node, className }) {
+  const attrs = node.openingElement.attributes
+  const has = (test) => attrs.some((a) => a.type === 'JSXAttribute' && test.test(tagName(a.name)))
+  return { more: attrs.some((a) => a.type !== 'JSXAttribute'), ref: has(/^ref$/), label: has(/^(aria-label|aria-labelledby|aria-hidden|role|title)$/), size: /(?<!\S)([\w-]+:)*(size|[wh])-/.test(className?.classes ?? '') }
+}
 /** Pictures of a library, or of another project, are not for this one to change. */
 const isOwn = (file) => !file.startsWith('..') && !file.includes('node_modules/')
 /** How far two folders are from each other. */
@@ -415,14 +428,15 @@ export class Images {
   /**
    * The pictures of the project to choose from, the likeliest first: drawings in the place of a drawing and photos in any other, those of the same folder before the rest.
    * @param {string | null} [src] the address on the page of the one that is to be replaced
+   * @param {boolean} [drawn] it is a drawing that the code holds itself
    * @returns {{ file: string, version: string, bytes: number, now?: true }[]} `now` is the one that is there
    */
-  choice(src = null) {
+  choice(src = null, drawn = false) {
     const { shared } = this.project
     const shown = src && this.shown(src)
     const own = this.pictures().filter(isOwn)
     const now = shown ? own.find((file) => this.isShown({ file }, shown)) : null
-    const far = (file) => [isVector(file) !== isVector(now ?? ''), now ? apart(dirOf(file), dirOf(now)) : dirOf(file) === shared].map(Number)
+    const far = (file) => [isVector(file) !== (drawn || isVector(now ?? '')), now ? apart(dirOf(file), dirOf(now)) : dirOf(file) === shared].map(Number)
     const byName = new Intl.Collator('en', { numeric: true }).compare
     return own
       .filter((file) => file === now || dirOf(file) !== shared || !SIGNS.test(path.posix.basename(file)))
@@ -447,9 +461,9 @@ export class Images {
     return there.find((file) => file === chosen) ?? there.find(isIt) ?? null
   }
 
-  /** Whether a place can name a file: some can only do it by an address, and some only when it lies in their `folder`. */
+  /** Whether a place can name a file: some can only do it by an address, some only by an import, and some only when it lies in their `folder`. */
   reaches(file, { only, folder }) {
-    return only === 'address' ? this.isShared(file) : only === 'beside' ? dirOf(file) === folder : true
+    return only === 'address' ? this.isShared(file) : only === 'import' ? !this.isShared(file) : only === 'beside' ? dirOf(file) === folder : true
   }
 
   /** The picture that a path in the code of a file leads to, as far as it can be told without the settings of the build: `@/assets/a.png`. */
@@ -548,6 +562,14 @@ export class Images {
     return { component: this.localOf(file, mod, like), imported: 'default', importPath: await this.sourceOf(file, mod.file, like) }
   }
 
+  /** How a new tag names a picture: `"/images/tea.jpg"`, or `{tea}` with the import that it needs. `known` are those that are on their way to the file. */
+  async srcOf(file, mod, known = []) {
+    const address = this.isShared(file) && this.addressOf(file)
+    if (address) return { src: this.project.base === '/' ? `"${address}"` : `{\`\${import.meta.env.BASE_URL}${address.slice(1)}\`}`, need: null }
+    const need = known.find((n) => n.file === file) ?? { ...(await this.importFor(file, { ...mod, code: `${mod.code}\n${known.map((n) => n.component).join('\n')}` })), file }
+    return { src: `{${need.component}}`, need }
+  }
+
   /** Nothing but an address will do in classes, in data that cannot import anything, and where the code makes something of the address first. */
   takesAddress({ mod, node, near, name, given }) {
     if (!mod || near || node.type === 'Identifier') return false
@@ -599,6 +621,7 @@ export class Images {
    * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string, index?: number, kept: string, name?: string, file?: string, width?: number, height?: number, whole?: { kept: string, name: string, width: number, height: number, at: { x: number, y: number } } }} asked `index` is the choice of the person when there are several places, `file` is where the new one lies when the project has it already, and `whole` is the picture that this one was cut from, with what is seen of it there
    */
   async replace(asked, dropped = null) {
+    if (asked.drawn) return this.redraw(asked)
     const { project } = this
     const { ids, src, index, kept, name, file: chosen, width, height, whole } = asked
     if (whole && !project.assets.has(whole.kept ?? '')) throw new EditError(GONE)
@@ -609,18 +632,9 @@ export class Images {
       ? project.edits.find((e) => e.type === 'picture' && e.id === place.id && e.name === place.name && e.at === place.at)
       : project.edits.findLast((e) => e.file === place.file)
     const again = last?.picture?.file && !last.picture.light && last.picture.file === place.target.file ? last : null
-    if (again) {
-      const before = project.edits
-      project.drop(again)
-      try {
-        const { files } = await new Images(project).replace({ ...asked, src: again.picture.src, index: again.picture.index }, again)
-        // With the picture of the project itself nothing is left of the edit, and the page has to get it back.
-        return { files: [...new Set([...files, again.file, again.picture.file])], select: null }
-      } catch (error) {
-        project.edits = before
-        throw error
-      }
-    }
+    if (again) return this.instead(again, (images) => images.replace({ ...asked, src: again.picture.src, index: again.picture.index }, again))
+    const drawing = isTag && project.edits.find((e) => e.drawn && e.id === place.id && e.picture.file === place.target.file)
+    if (drawing) return this.redraw({ ...asked, ids: [place.id] })
     const old = place.target.file
     const inside = old && isOwn(old)
     const only = place.target.beside ? 'beside' : this.takesAddress(place) ? 'address' : null
@@ -633,6 +647,126 @@ export class Images {
     if (fresh) project.bring({ file, kept, pair })
     project.tidy()
     return { files: [...files, file], select: null }
+  }
+
+  /** Makes an edit anew, as if the one before had never been there. */
+  async instead(last, make) {
+    const { project } = this
+    const before = project.edits
+    project.drop(last)
+    try {
+      const { files } = await make(new Images(project))
+      // With the picture of the project itself nothing is left of the edit, and the page has to get it back.
+      return { files: [...new Set([...files, last.file, last.picture.file])].filter(Boolean), select: null }
+    } catch (error) {
+      project.edits = before
+      throw error
+    }
+  }
+
+  /**
+   * Where the code draws what is seen on the page: in the tag of the drawing itself, or in that of the component that it is in.
+   * @param {{ ids?: string[], lines?: string }} asked `ids` are the elements that show nothing but the drawing, the nearest first, and `lines` is what its lines say on the page
+   * @returns {Promise<{ mod: object, element: object } | null>}
+   */
+  async drawing({ ids = [], lines = '' }) {
+    for (const id of ids) {
+      const { live, element } = this.project.find(id)
+      const found = element ? await this.drawnBy(live, element) : []
+      const place = found.length > 1 ? found.find((one) => linesOf(one.element.node) === lines) : found[0]
+      // What a component gets into its own tag is no matter of those around it.
+      if (place || element?.tag === 'svg') return place ?? null
+    }
+    return null
+  }
+
+  /** Tags that may draw what a tag shows. A component hands its own attributes to them. */
+  async drawnBy(mod, element, depth = 0) {
+    if (kindOf(mod, element)) return [{ mod, element }]
+    const { project } = this
+    const { mods } = project.scan()
+    const [file, name] = (await project.componentKey(element.tag, mod, mods))?.split('#') ?? []
+    if (!mods.has(file) || depth > 4) return []
+    const home = project.live(mods.get(file))
+    const own = [...home.elements.values()].filter((el) => el.owner === name && el.node.openingElement.attributes.some((a) => a.type === 'JSXSpreadAttribute'))
+    return (await Promise.all(own.map((el) => this.drawnBy(home, el, depth + 1)))).flat()
+  }
+
+  /**
+   * Puts a file in the place of a drawing that the code holds itself, or that it makes a component of.
+   * @param {{ ids: string[], lines?: string, kept: string, name?: string, file?: string, width?: number, height?: number, whole?: object, drawn: { size: [number, number], on?: { fill?: string, stroke?: string }, loose?: boolean } }} asked
+   *   `drawn` is how the old one is seen there: its size, what the styles of the page say of its colours, and whether it takes all the room only because nothing says its size
+   */
+  async redraw(asked) {
+    const { project } = this
+    const place = await this.drawing(asked)
+    const id = place?.element.id ?? asked.ids[0]
+    const last = project.edits.find((e) => e.drawn && e.id === id)
+    if (last) return this.instead(last, (images) => images.redraw({ ...asked, ids: [id], drawn: last.drawn }))
+    if (!place) throw new EditError(WORKED_OUT)
+    const { file = null, fresh, kept = asked.kept, needs = [], code } = await this.drawnAs(asked, place)
+    if (!code) return { files: [], select: null }
+    if (deafTo(place.mod, place.element, code).length) throw new EditError(GIVEN)
+    const pair = newId()
+    const name = file ?? asked.name ?? asked.file ?? 'drawing.svg'
+    const picture = { ...(file && { file }), name: path.posix.basename(name), ...(asked.whole && { whole: asked.whole }) }
+    const { files } = await project.stage({ type: 'picture', id, was: goneFrom(place.mod, place.element), code, needs, pair, picture, drawn: asked.drawn })
+    if (fresh) project.bring({ file, kept, pair })
+    project.tidy()
+    return { files: file ? [...files, file] : files, select: null }
+  }
+
+  /** What stands in the code for a file: another component of an SVG, the shapes themselves, or a picture where the file is no drawing. */
+  async drawnAs(asked, place) {
+    const { kept, name, file, width, height, drawn } = asked
+    if (!KEPT.test(kept ?? '')) throw new EditError(GONE)
+    const { mod, element } = place
+    const kind = kindOf(mod, element)
+    const text = isVector(kept) ? this.project.assets.read(kept).toString() : null
+    if (kind === 'file' && text) return this.asComponent(asked, place)
+    const has = saidBy(element)
+    // What an icon of a set is given at once with others says nothing to a drawing.
+    if (kind === 'icon' && has.more) throw new EditError(GIVEN)
+    const svg = text && readSvg(text)
+    const [, , w, h] = svg?.box ?? boxOf(text ? sizeOfSvg(text) : { width, height }) ?? [0, 0, ...drawn.size]
+    // A component has a size of its own, which goes with it.
+    const [wide, high] = kind === 'code' || has.size ? [] : fitted([w, h], drawn.size)
+    const attrs = { ...(wide && { width: wide, height: high }), ...(kind === 'icon' && !has.label && { 'aria-hidden': true }) }
+    const shapes = svg && drawnFrom(svg, { ...this.partsFor(place, name ?? file), mod, element, attrs, on: drawn.on, old: kind === 'code' ? readCode(mod, element.node) : null })
+    if (shapes) return { code: shapes }
+    const { file: at, fresh } = await this.place({ kept, name, file }, { from: mod.file, owner: element.owner, was: null })
+    const { src, need } = await this.srcOf(at, mod)
+    const made = { file: at, fresh, needs: need ? [{ component: need.component, imported: need.imported, importPath: need.importPath }] : [] }
+    // Something small stays a drawing to all that is around it, and so does what is given more than its tag says.
+    if (has.more || has.ref || (kind !== 'file' && Math.max(...drawn.size) <= LARGE)) return { ...made, code: `<svg${attrsText({ ...attrs, viewBox: `0 0 ${w} ${h}` })}>\n${step(mod.code)}<image href=${src} width="${w}" height="${h}" />\n</svg>` }
+    const room = [element.props.width, element.props.height].map((side) => parseFloat(side) || 0)
+    const [own, tall] = wide ? [wide, high] : room.every(Boolean) ? fitted([w, h], room) : drawn.loose ? ['100%'] : []
+    const { lazy, async: later } = this.habits()
+    return { ...made, code: `<img src=${src} alt=""${attrsText({ width: own, height: tall, loading: lazy && 'lazy', decoding: later && 'async' })} />` }
+  }
+
+  /** Another SVG beside the old one, made a component the same way: `import Logo from './logo.svg?react'`. */
+  async asComponent({ kept: given, name, file: chosen, drawn }, { mod, element }) {
+    const { assets } = this.project
+    const like = fileOfTag(mod, element.tag)
+    const [source, query = ''] = like.source.split(/(?=\?)/)
+    const old = await this.importOf(source, mod.file)
+    const folder = old && isOwn(old) && !this.isShared(old) ? dirOf(old) : null
+    // One that the project has already may stand in other places too, and stays as it is.
+    const painted = old && !chosen && inColorAround(assets.read(given).toString(), this.project.bytes(old).toString(), drawn.on)
+    const kept = painted ? assets.put(Buffer.from(painted), 'svg') : given
+    const { file, fresh } = await this.place({ kept, name, file: chosen }, { from: mod.file, owner: element.owner, was: old, folder, only: 'import' })
+    if (file === old && !fresh) return {}
+    const importPath = (await this.sourceOf(file, mod.file, old && { source, file: old })) + query
+    const known = mod.imports.find((i) => i.source === importPath && i.imported === like.imported && !i.typeOnly)
+    const component = known?.local ?? this.localOf(file, mod, { local: like.local, file: old ?? source })
+    return { file, fresh, kept, needs: [{ component, imported: like.imported, importPath }], code: `<${component} />` }
+  }
+
+  /** What the parts of a drawing are called after, and which names the rest of the code has already. */
+  partsFor({ mod, element: { owner, node } }, given) {
+    const codes = [...this.codes].map(([file, code]) => (file === mod.file ? mod.code.slice(0, node.start) + mod.code.slice(node.end) : code))
+    return { name: stemOf(nameFor({ given, owner, kind: 'svg', beside: [] })), isTaken: (id) => codes.some((code) => code.includes(`"${id}"`)) }
   }
 
   /** The place that is meant, and how many there are. */
@@ -785,13 +919,8 @@ export class Images {
       shown.push(file)
       const size = isVector(file) ? sizeOfSvg(project.assets.read(kept).toString()) : null
       const [w, h] = size && !size.own ? [size.width, size.height] : habits.sized ? [width, height] : []
-      let src
-      if (this.isShared(file)) src = project.base === '/' ? `"${this.addressOf(file)}"` : `{\`\${import.meta.env.BASE_URL}${this.addressOf(file).slice(1)}\`}`
-      else {
-        const need = needs.find((n) => n.file === file) ?? { ...(await this.importFor(file, { ...live, code: `${live.code}\n${needs.map((n) => n.component).join('\n')}` })), file }
-        if (!needs.includes(need)) needs.push(need)
-        src = `{${need.component}}`
-      }
+      const { src, need } = await this.srcOf(file, live, needs)
+      if (need && !needs.includes(need)) needs.push(need)
       const classes = [look.stretch && 'self-start', look.fluid === false && 'h-auto max-w-full'].filter(Boolean).join(' ')
       const style = [look.stretch && "alignSelf: 'flex-start'", look.fluid === false && "maxWidth: '100%', height: 'auto'"].filter(Boolean).join(', ')
       const shape = !classes ? null : project.cssFile() ? `className="${classes}"` : `style={{ ${style} }}`
@@ -806,10 +935,25 @@ export class Images {
   }
 }
 
-/** Whether another picture can take the place of one, and where. Nothing changes. */
+/** Whether another picture can take the place of one, and where. Nothing changes. A drawing asks for the file too, once it is known: not every one can stand there. */
 export async function placesFor(project, asked) {
+  if (asked.drawn) return drawingFor(project, asked)
   const places = await new Images(project).find(asked)
   return { why: places.length ? null : FROM_DATA, places: places.map(({ mod, file = mod?.file, line, name, about = null }) => ({ file, line, name, about })) }
+}
+
+async function drawingFor(project, asked) {
+  // Nothing of this is meant to stay.
+  const images = new Images(project.as(project.state()))
+  const place = await images.drawing(asked)
+  try {
+    if (asked.kept) await images.redraw(asked)
+    else if (!place) throw new EditError(WORKED_OUT)
+  } catch (error) {
+    if (error instanceof EditError) return { why: error.message, places: [] }
+    throw error
+  }
+  return { why: null, places: place ? [{ file: place.mod.file, line: place.element.line, name: place.element.tag, about: null }] : [] }
 }
 
 export const isAdding = (edit) => edit.type === 'insert' && Array.isArray(edit.pictures)

@@ -22,10 +22,15 @@ const wayToPlace = (mod, place) => {
 
 /** The function, block or loop that a name belongs to at the end of the way. Null when the whole file knows it, or the whole browser. */
 const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name)) ?? null
+/** Tells which function or block around the place a name belongs to. */
+export const homesAt = (mod, place) => {
+  const way = place ? wayToPlace(mod, place) : []
+  return (name) => homeOf(way, name)
+}
 /** Tells names that a function or a block around the place has taken for its own. */
 export const hiddenAt = (mod, place) => {
-  const way = place ? wayToPlace(mod, place) : []
-  return (name) => homeOf(way, name) !== null
+  const home = homesAt(mod, place)
+  return (name) => home(name) !== null
 }
 
 /** Whether the code there runs only after the line that makes the name. */

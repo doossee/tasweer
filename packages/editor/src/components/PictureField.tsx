@@ -4,6 +4,7 @@ import { Feather, ImageUp, Move } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { weighPicture, type Model } from "@/lib/api"
+import { faceOf, isDrawing } from "@/lib/drawings"
 import { useCut } from "@/lib/framing"
 import { lighter } from "@/lib/lighter"
 import { fileName, sourceOf, widthOn } from "@/lib/photos"
@@ -18,14 +19,15 @@ const UNKNOWN: Weight = { bytes: null, light: null }
 /** The page takes one of several files for its screen, so the one that is seen says little of the others. */
 const isOneOfMany = (dom: Element) => dom.hasAttribute("srcset") || dom.parentElement?.localName === "picture"
 
-/** The file behind a picture of the page, also after the site has put another one there. */
+const lookAt = (dom: Element) => (isDrawing(dom) ? faceOf(dom) : sourceOf(dom))
+/** The file behind a picture of the page, also after the site has put another one there. A drawing of the code is a picture without one. */
 function useSource(dom: Element) {
-  const [src, setSrc] = useState(() => sourceOf(dom))
+  const [src, setSrc] = useState(() => lookAt(dom))
   useEffect(() => {
-    const read = () => setSrc(sourceOf(dom))
+    const read = () => setSrc(lookAt(dom))
     read()
     const watch = new MutationObserver(read)
-    watch.observe(dom, { attributes: true })
+    watch.observe(dom, isDrawing(dom) ? { attributes: true, childList: true, subtree: true } : { attributes: true })
     // A picture behind a block may stand in the styles of the site.
     watch.observe(dom.ownerDocument.head, { childList: true, subtree: true, characterData: true })
     return () => watch.disconnect()
@@ -70,7 +72,7 @@ export function PictureField({ model, dom, onSwap, onMove, onLighten }: Props) {
   const { bytes, light } = useWeight(dom, src, size)
   const cut = useCut(dom, model)
   if (!src) return null
-  const name = fileName(src)
+  const name = isDrawing(dom) ? "Рисунок в коде" : fileName(src)
   const about = [size?.width && size.height && `${size.width} × ${size.height}`, bytes !== null && weightOf(bytes)].filter(Boolean).join(" · ")
   return (
     <div data-picture="" className="flex items-start gap-3">

@@ -12,7 +12,7 @@ export const indentAt = (code, at) => code.slice(lineStart(code, at)).match(/^[ 
 export const sameEnds = (code, before) => (/\r\n/.test(before) && !/(^|[^\r])\n/.test(before) ? code.replace(/(^|[^\r])(?=\n)/g, '$1\r') : code)
 
 /** One level of indentation, as this file has it. */
-const step = (code) => (/^\t/m.test(code) ? '\t' : /^ {2}\S/m.test(code) ? '  ' : /^ {4}\S/m.test(code) ? '    ' : '  ')
+export const step = (code) => (/^\t/m.test(code) ? '\t' : /^ {2}\S/m.test(code) ? '  ' : /^ {4}\S/m.test(code) ? '    ' : '  ')
 
 /** True when nothing else shares the lines this range is on. */
 const ownLines = (code, start, end) => !code.slice(lineStart(code, start), start).trim() && !code.slice(end, lineEnd(code, end)).trim()
