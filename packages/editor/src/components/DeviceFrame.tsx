@@ -15,6 +15,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { distances } from "@/lib/distances"
 import { addressIn, pageOf } from "@/lib/frame"
+import { useWindow } from "@/lib/heard"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
@@ -445,23 +446,13 @@ export function DeviceFrame(props: Props) {
   /** Over something that the selected block is pulled by. There ⌥ has another meaning. */
   const onGrip = useRef(false)
   // What a press would select is another thing from the moment the key is down, and the pointer does not have to move for that.
-  useEffect(() => {
+  const onKey = (e: KeyboardEvent) => {
     if (interactive) return
-    const onKey = (e: KeyboardEvent) => {
-      setMeasuring(e.altKey && !onGrip.current)
-      if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
-    }
-    // The key may come up in another window.
-    const stop = () => setMeasuring(false)
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('keyup', onKey)
-    window.addEventListener('blur', stop)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('keyup', onKey)
-      window.removeEventListener('blur', stop)
-    }
-  })
+    setMeasuring(e.altKey && !onGrip.current)
+    if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
+  }
+  // The key may come up in another window.
+  useWindow({ keydown: onKey, keyup: onKey, blur: () => setMeasuring(false) })
 
   const isPicked = (id: string) => id === selected || more.includes(id)
   const pick = (node: TreeNode | null, at: Element | null = null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, at })

@@ -39,6 +39,7 @@ import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, 
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { addressIn } from "@/lib/frame"
+import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
@@ -906,50 +907,44 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     }
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (problems || (e.target as HTMLElement).closest("[role=listbox], [role=menu], [data-slot=popover-content], [data-slot=dialog-content]")) return
-      const press = pressOf(e)
-      const command = commandOf(e, keys)
-      // Text that is being typed has its own copy, undo and the rest. Only the areas of the window can still be changed, and the keys looked up.
-      const field = (e.target as HTMLElement).closest("input, textarea")
-      if (field) {
-        // What has been given to the site is taken back there.
-        const back = (command?.id === "undo" || command?.id === "redo") && field.matches("[data-given]")
-        if (command && (back || command.group === "Области" || command.id === "keys") && !isTyping(e, press)) onCommand(e, command)
-        return
-      }
-      if (command) return onCommand(e, command)
-      if (press === "Mod+KeyA") {
-        // All the words of the editor itself are of no use to anyone.
-        e.preventDefault()
-        return selectRow()
-      }
-      if (onWalk(e)) return e.preventDefault()
-      if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
-      if (press !== "Escape") return
-      if (model.showOriginal) compare(false)
-      else if (thing?.inner) onThing.leave()
-      else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
-      else if (entered) goBack()
-      else setOpened(null)
+  const onKey = (e: KeyboardEvent) => {
+    if (problems || (e.target as HTMLElement).closest("[role=listbox], [role=menu], [data-slot=popover-content], [data-slot=dialog-content]")) return
+    const press = pressOf(e)
+    const command = commandOf(e, keys)
+    // Text that is being typed has its own copy, undo and the rest. Only the areas of the window can still be changed, and the keys looked up.
+    const field = (e.target as HTMLElement).closest("input, textarea")
+    if (field) {
+      // What has been given to the site is taken back there.
+      const back = (command?.id === "undo" || command?.id === "redo") && field.matches("[data-given]")
+      if (command && (back || command.group === "Области" || command.id === "keys") && !isTyping(e, press)) onCommand(e, command)
+      return
     }
-    // What has been used last is the active area. The top line and menus belong to none.
-    const onTouch = (e: Event) => {
-      const at = e.target as HTMLElement
-      if (!at.closest) return
-      if (at.closest("[data-dock]")) enter("panel")
-      else if (at.closest("[data-chat]")) enter("chat")
-      else if (at.closest("[data-canvas]")) enter("site")
-      else if (at.closest("[data-sidebar]") && !list.active) list.enter()
+    if (command) return onCommand(e, command)
+    if (press === "Mod+KeyA") {
+      // All the words of the editor itself are of no use to anyone.
+      e.preventDefault()
+      return selectRow()
     }
-    const onWindow = (e: Event) => run((e as CustomEvent<{ id: CommandId }>).detail.id)
-    const events = [["keydown", onKey], ["keyup", onCompareKey], ["pointerdown", onTouch], ["focusin", onTouch], ["tasweer-key", onWindow]] as [string, EventListener][]
-    for (const [name, listener] of events) window.addEventListener(name, listener)
-    return () => {
-      for (const [name, listener] of events) window.removeEventListener(name, listener)
-    }
-  })
+    if (onWalk(e)) return e.preventDefault()
+    if (choice && /^Digit[0-3]$/.test(press ?? "")) tryVariant(Number(press!.at(-1)))
+    if (press !== "Escape") return
+    if (model.showOriginal) compare(false)
+    else if (thing?.inner) onThing.leave()
+    else if (selected && !(entered && selected === origin.current?.part)) setSelected(null)
+    else if (entered) goBack()
+    else setOpened(null)
+  }
+  // What has been used last is the active area. The top line and menus belong to none.
+  const onTouch = (e: Event) => {
+    const at = e.target as HTMLElement
+    if (!at.closest) return
+    if (at.closest("[data-dock]")) enter("panel")
+    else if (at.closest("[data-chat]")) enter("chat")
+    else if (at.closest("[data-canvas]")) enter("site")
+    else if (at.closest("[data-sidebar]") && !list.active) list.enter()
+  }
+  const onWindow = (e: Event) => run((e as CustomEvent<{ id: CommandId }>).detail.id)
+  useWindow({ keydown: onKey, keyup: onCompareKey, pointerdown: onTouch, focusin: onTouch, "tasweer-key": onWindow })
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
