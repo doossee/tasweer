@@ -236,6 +236,8 @@ export function DeviceFrame(props: Props) {
     fault.current = null
     const health = (tree: Tree) => {
       const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
+      // A click puts it away, and the page is as empty as before.
+      if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
       latest.current.onHealth(overlay || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null))
     }
     const failed = (message: unknown, caught: boolean) => {

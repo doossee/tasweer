@@ -3,10 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
-import { isSame, typeOf } from './assets.js'
+import { digest, isSame, typeOf } from './assets.js'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
+import { plainDisputes } from './disputes.js'
 import { preview } from './draft.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
@@ -15,18 +16,22 @@ import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
-import { Project } from './project.js'
+import { hash, Project } from './project.js'
 import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
+import { recent } from './recent.js'
 import { needsReload } from './reload.js'
 import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
+import { backwards, codeAt, editsAt, isCalledSo, placeAt, talkGoesTo } from './renames.js'
 import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
+import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
 import { isPicture } from './sources.js'
 import { stageModule } from './stage.js'
 import { withDrafts } from './styles.js'
 import { FAILED, states } from './states.js'
+import { parseModule } from './parse.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { translate } from './translate.js'
 import { answered, DIRECTIONS, didChange, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
@@ -67,6 +72,8 @@ export default function tasweer(given = {}, chosen = false) {
   let phrases
   let config
   let classFile
+  /** Tailwind reads a style sheet anew only when a file that it is made of has become newer on the disk, and drafts are not there. This one is a part of it, and is touched instead. */
+  let touchFile
   let options
   /** Set when the project loads the plugin itself and was also opened with the command, or is open elsewhere. */
   let spare = false
@@ -89,6 +96,7 @@ export default function tasweer(given = {}, chosen = false) {
         }
         spare = plugins.find((p) => p.name === 'tasweer') !== plugin
         classFile = path.join(resolved.cacheDir, 'tasweer-classes.txt')
+        touchFile = path.join(resolved.cacheDir, 'tasweer-touch.css')
       },
     },
 
@@ -113,7 +121,7 @@ export default function tasweer(given = {}, chosen = false) {
       await project.loadPalette()
       sessions = new Sessions(config.root)
       project.load(sessions.current)
-      phrases = new Phrases({ project, modules: () => env.moduleGraph.idToModuleMap.values(), send: (event, data) => server.ws.send(event, data) })
+      phrases = new Phrases({ project: () => arriving ?? project, modules: () => env.moduleGraph.idToModuleMap.values(), send: (event, data) => server.ws.send(event, data) })
       writeClasses()
       serve(server)
     },
@@ -140,9 +148,10 @@ export default function tasweer(given = {}, chosen = false) {
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
       if (/[?&](raw|url|worker)\b/.test(id)) return
-      if (!project.edits.some((e) => e.file === rel)) return
+      const from = arriving ?? project
+      if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
       if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
-      const text = project.text(rel)
+      const text = from.shownText(rel)
       // Vite looks for the pictures of a stylesheet on the disk.
       return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
         const file = path.posix.join(path.posix.dirname(rel), decodeURIComponent(address))
@@ -158,19 +167,21 @@ export default function tasweer(given = {}, chosen = false) {
         if (query && !/^(t|v)=/.test(query)) return
         if (file.endsWith('.css') && /@import\s+["']tailwindcss/.test(code)) {
           // Lets Tailwind generate classes that exist only in drafts so far.
-          return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n`, map: null }
+          const touched = path.relative(path.dirname(file), touchFile).split(path.sep).join('/')
+          return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n@import ${JSON.stringify(touched)};\n`, map: null }
         }
         if (file.endsWith('.css') && /@tailwind\s+utilities/.test(code)) return { code: await withDrafts(code, path.normalize(file), { root: config.root, classFile, classes: () => project.draftClasses() }), map: null }
         if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
+        const from = arriving ?? project
         let mod
         try {
           mod = project.parse(project.rel(file), code)
-          project.follow(new Map([[mod.file, mod]]))
+          from.follow(new Map([[mod.file, mod]]))
         } catch {
           return // A syntax error: Vite reports it better than we would.
         }
         const gate = await project.gate()
-        return preview(project.showOriginal ? mod : project.live(mod), gate?.file === mod.file ? gate : null)
+        return preview(from.shown(mod), gate?.file === mod.file ? gate : null)
       },
     },
 
@@ -180,6 +191,7 @@ export default function tasweer(given = {}, chosen = false) {
       handler({ file, modules }) {
         if (spare || !project) return
         const rel = project.rel(path.normalize(file))
+        if (isPicture(rel)) renew([rel])
         // Without an id it is only a file that Tailwind reads classes from.
         if (phrases.tell([rel]).has(rel)) return modules.filter((m) => !m.id)
       },
@@ -200,6 +212,10 @@ export default function tasweer(given = {}, chosen = false) {
     },
   }
 
+  /** The project with the edits that it is going to have in a moment: the page asks for the files of an update as soon as they are on the disk, and hooks of the project may take their time after that. */
+  let arriving = null
+  /** Shows the page anew when files that the site gives out as they are have become others: Vite says nothing about them. */
+  let renew = () => {}
   /** The file that an import means, when it so far exists only in drafts. */
   const createdAt = (plain, importer) => {
     const created = project.created()
@@ -225,6 +241,7 @@ export default function tasweer(given = {}, chosen = false) {
 
   const writeClasses = () => {
     fs.mkdirSync(path.dirname(classFile), { recursive: true })
+    if (!fs.existsSync(touchFile)) fs.writeFileSync(touchFile, '')
     const next = project.draftClasses().join('\n')
     if (fs.existsSync(classFile) && fs.readFileSync(classFile, 'utf8') === next) return false
     fs.writeFileSync(classFile, next)
@@ -243,11 +260,12 @@ export default function tasweer(given = {}, chosen = false) {
     const pictures = new Pictures(config.root)
     /** Pictures of the site that some set of edits still needs, or would after a step back. */
     const needed = () => {
-      const steps = sessions.list.flatMap((s) => [s, ...s.past, ...s.future])
+      const steps = [...sessions.list, ...(undoable?.sets ?? [])].flatMap((s) => [s, ...s.past, ...s.future])
       const talks = sessions.list.flatMap((s) => s.tasks).flatMap((t) => t.turns)
       const all = [
         ...steps.flatMap(({ edits, files = {} }) => [...edits, ...edits.map((e) => e.picture?.whole), ...Object.values(files).flatMap(({ before, after }) => [before, after])]),
         ...talks.flatMap(({ originals = {}, assets = [] }) => [...Object.values(originals), ...assets]),
+        ...project.trial.values(),
       ]
       return new Set(all.map((one) => one?.kept).filter(Boolean))
     }
@@ -485,15 +503,15 @@ export default function tasweer(given = {}, chosen = false) {
       for (const file of written) {
         if (!project.exists(file)) continue
         if (isPicture(file)) {
-          const mine = project.bytes(file)
-          files.set(file, { file, mine, base: null, head: null, disk: mine, mixed: false })
+          const [mine, head] = [project.raw(file), await repo.bytes('HEAD', file)]
+          files.set(file, { file, mine, base: head, head, disk: mine, mixed: false })
           continue
         }
         const head = await at(file)
         files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
       }
       for (const { file, before, after, kept } of await project.output()) {
-        const head = kept ? null : await at(file)
+        const head = await (kept ? repo.bytes('HEAD', file) : at(file))
         const base = written.has(file) ? head : before
         if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
       }
@@ -550,15 +568,226 @@ export default function tasweer(given = {}, chosen = false) {
       sessions.save()
       queue = queue.then(async () => {
         // In the branch of a task the folder gets the commit too: the person goes on from there.
-        if (delivery.task && delivery.task === (await repo.status()).branch) await update(`${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
+        if (delivery.task && delivery.task === (await repo.status()).branch) await update({}, `${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
         await accept()
         await stand(true)
       }).catch(report)
       await queue
       tell('message')
     }
-    /** The sent sets are known to the update: their files on the disk are not a second version of the same thing. */
-    const update = (follow) => repo.update(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), follow)
+    /** A picture is what is in it, and any other file is its text. */
+    const wordsFor = (file, bytes) => (isPicture(file) ? bytes : (bytes?.toString() ?? null))
+    /** What the person keeps when they say nothing: their own, and of two new things both. */
+    const usual = (d) => (isHarmless(d) ? 'both' : 'mine')
+    const isOpen = (d) => !d.side && !isHarmless(d)
+    /** A file by its path from the project, or null when it belongs to another part of the repository. */
+    const insideOf = (prefix) => (file) => (file.startsWith(prefix) ? file.slice(prefix.length) : null)
+    /** Names of files by their paths from the project. Those that have come into it, or have left it, are not among them. */
+    const namesIn = (inside, names) => new Map([...names].map(([old, file]) => [inside(old), inside(file)]).filter((pair) => !pair.includes(null)))
+    /** Reads versions of files. While the person chooses it is always the same ones, and what has been made of them is kept with them. */
+    const reader = () => choice?.look.read ?? recent(parseModule, { room: 1_500_000, pause: null })
+    /**
+     * What an update would make of the folder and of the edits. Nothing changes yet.
+     * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing, and only the last one has to tell what becomes of the edits
+     */
+    const foresee = async (branch) => {
+      const { prefix } = await repo.place()
+      const inside = insideOf(prefix)
+      const aliasesOf = (names, takes) => project.aliases(namesIn(inside, names), takes.filter(([file]) => inside(file) !== null).map(([file, sources]) => [inside(file), sources]))
+      // The sent sets are known to the update: their files on the disk are not a second version of the same thing.
+      const ground = await repo.ground(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), branch, aliasesOf)
+      if (!ground) return null
+      const { sent } = sessions.current ?? {}
+      const isBack = Boolean(sent && !sent.taken) && (sent.merged || sent.task || (await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent))) && (await repo.holds(ground.tree, sent))
+      const isTheSame = (e) => isBack && sent.marks[e.uid] === (e.v ?? 0)
+      const nameOf = (file) => prefix + file
+      /** Files that others have called otherwise. Until the update they have their old names here, on the disk and on the page. */
+      const moved = await project.moved(namesIn(inside, ground.moved.names))
+      const now = (file) => moved?.was.get(file) ?? file
+      const then = (file) => moved?.names.get(file) ?? file
+      /** Files as they were sent. */
+      const sentAs = new Map()
+      const asSent = async (file) => {
+        if (!sentAs.has(file)) sentAs.set(file, wordsFor(file, await repo.bytes(sent.commit, now(file))))
+        const text = sentAs.get(file)
+        return moved && typeof text === 'string' ? codeAt(text, now(file), file, moved) : text
+      }
+      const read = reader()
+      const look = async (pick, isLast = false) => {
+        const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
+        const after = async (file) => wordsFor(file, await plan.after(prefix + file))
+        const files = new Map()
+        for (const file of new Set(project.edits.map((e) => then(e.file)))) if (plan.files.includes(prefix + file)) files.set(file, await after(file))
+        // What the person has sent is no version of somebody else: whatever they have made of it since then stays.
+        const before = new Map()
+        if (isBack) for (const file of files.keys()) if ((await asSent(file)) !== null) before.set(file, await asSent(file))
+        const how = { isBack: isTheSame, nameOf, moved, read }
+        const own = new Set(project.forecast(before, { ...how, pick: () => undefined, isLook: true }).disputes.map((d) => d.key))
+        const drafts = project.forecast(files, { ...how, pick: (key) => (own.has(key) ? 'mine' : pick(key)), isLook: !isLast })
+        // One place is one question, however many versions of their own the person has there. They see the last one.
+        const disputes = [...plan.disputes]
+        for (const d of drafts.disputes.filter((d) => !own.has(d.key)).map((d) => ({ ...d, file: prefix + d.file }))) {
+          const same = disputes.findIndex((o) => o.file === d.file && o.key === d.key)
+          same < 0 ? disputes.push(d) : disputes.splice(same, 1, d)
+        }
+        return {
+          plan,
+          drafts,
+          disputes,
+          moved,
+          inside: (file) => (inside(file) === null ? null : now(inside(file))),
+          async textOf(file) {
+            const next = then(file)
+            const text = drafts.texts.has(next) ? drafts.texts.get(next) : await after(next)
+            return next !== file && typeof text === 'string' ? codeAt(text, next, file, backwards(moved)) : text
+          },
+          authors: () => repo.authorsOf([...new Set(disputes.map((d) => d.file))], plan.head, plan.tip, plan.moved),
+        }
+      }
+      return Object.assign(look, { read })
+    }
+    /** The same for edits that wait because the code has other things in their places by now. */
+    const reconsider = async () => {
+      const { prefix } = await repo.place().catch(() => ({ prefix: '' }))
+      const read = reader()
+      const look = async (pick, isLast = false) => {
+        const drafts = project.decide({ pick, nameOf: (file) => prefix + file, isLook: !isLast, read })
+        return { drafts, disputes: drafts.disputes.map((d) => ({ ...d, file: prefix + d.file })), inside: insideOf(prefix), textOf: async (file) => drafts.texts.get(file), authors: async () => new Map() }
+      }
+      return Object.assign(look, { read })
+    }
+    /** What there is to decide about: whose version the page has there now, and how to see the outcome. */
+    const MATTERS = { update: { now: 'mine', begin: foresee }, edits: { now: 'theirs', begin: reconsider } }
+    /**
+     * What the person is choosing between right now, and what they have said so far.
+     * @type {{ about: 'update' | 'edits', look: Function, answers: Record<string, 'mine' | 'theirs' | 'both'>, bytes: Map<string, { mine: Buffer | null, theirs: Buffer | null } | undefined>, disputes: object[] } | null}
+     */
+    let choice = null
+    /** Every question gets an answer: the one the person has given, or the usual one. The page shows what comes of them, and nothing else changes. */
+    const weigh = async (about, choices = {}, known = null) => {
+      const { now, begin } = MATTERS[about]
+      const answers = {}
+      const asked = new Map()
+      const look = known ?? (await begin())
+      let found = null
+      // One answer may bring up another question. A question is told as it stands without an answer: with one, the edits over that place have nothing left to argue with.
+      for (let i = 0; look && i < 5; i++) {
+        found = await look((key) => answers[key])
+        const open = found.disputes.filter((d) => !d.side)
+        if (!open.length) break
+        for (const d of open) {
+          asked.set(d.key, d)
+          answers[d.key] = choices[d.key] ?? usual(d)
+        }
+      }
+      const disputes = (found?.disputes ?? []).map((d) => ({ ...asked.get(d.key), side: d.side }))
+      const files = [...new Set(disputes.flatMap((d) => (d.texts.theirs === null && d.texts.mine === null && !isPicture(d.file) ? [] : (found.inside(d.file) ?? []))))]
+      const before = files.length ? await look(() => now) : null
+      const versions = new Map()
+      for (const file of files) versions.set(file, { from: await before.textOf(file), to: await found.textOf(file) })
+      const { files: changed, unseen } = await project.tryOn(versions)
+      await refresh(changed)
+      renew(changed)
+      /** Other parts of the repository are read from the disk only. */
+      const isUnseen = ({ file, side }) => (found.inside(file) === null ? side !== now : unseen.includes(found.inside(file)))
+      choice = disputes.length ? { about, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), isUnseen, project.speaker()) } : null
+    }
+    /** The choice is made or put off: nothing is tried on any more. Returns the files that the page showed so. */
+    const lookAway = () => {
+      const files = [...project.trial.keys()]
+      project.trial = new Map()
+      choice = null
+      return files
+    }
+    const reweigh = (choices) => choice && weigh(choice.about, { ...choice.answers, ...choices }, choice.look)
+    /** What the person edits meanwhile is their version from now on, and the one that they want to see. */
+    const edited = async () => {
+      const mine = () => new Map(choice?.disputes.map((d) => [d.key, JSON.stringify([d.changes?.mine ?? d.mine, choice.bytes.get(d.key)?.mine && digest(choice.bytes.get(d.key).mine)])]))
+      const before = mine()
+      await reweigh()
+      const other = [...mine()].filter(([key, now]) => before.has(key) && before.get(key) !== now && choice.answers[key] === 'theirs')
+      if (other.length) await reweigh(Object.fromEntries(other.map(([key]) => [key, 'mine'])))
+    }
+    /** All that is remembered of files goes along with them when they are called otherwise. */
+    const goAlong = (moved) => {
+      const names = (files) => files.map((file) => placeAt(file, moved))
+      Object.assign(project, editsAt(project.state(), moved, hash))
+      const known = names([...written])
+      written.clear()
+      for (const file of known) written.add(file)
+      for (const session of sessions.list) {
+        Object.assign(session, session === sessions.current ? { ...project.state(), written: known } : { ...editsAt(session, moved, hash), ...(session.written && { written: names(session.written) }) })
+        for (const task of session.tasks) talkGoesTo(task, moved)
+      }
+    }
+    const sought = new Map()
+    /** Another version may come past Tasweer, from a terminal or a code editor. Where a file of the edits is gone from its place, git may know what it is called now. */
+    const seek = async () => {
+      const lost = project.lost()
+      const head = lost.length ? await repo.ref('HEAD') : null
+      if (!head) return
+      const { prefix } = await repo.place()
+      const names = new Map()
+      for (const file of lost) {
+        const key = `${head} ${file}`
+        if (!sought.has(key)) sought.set(key, await repo.nameNow(prefix + file))
+        const next = sought.get(key) && insideOf(prefix)(sought.get(key))
+        if (next && isCalledSo(config.root, next)) names.set(file, next)
+      }
+      const moved = names.size ? await project.moved(names) : null
+      if (!moved) return
+      goAlong(moved)
+      await refresh([...moved.names.values()])
+    }
+    /** Other files come into the folder, and the page sees them with these edits from the start. */
+    const bring = async (next, run) => {
+      arriving = Object.assign(project.as(next), { showOriginal: project.showOriginal })
+      try {
+        return await run()
+      } finally {
+        arriving = null
+      }
+    }
+    /** What it takes to undo the last update, for as long as nothing else has been done. */
+    let undoable = null
+    const printNow = () => JSON.stringify([sessions.current?.id, project.edits])
+    const KEPT = ['edits', 'sources', 'past', 'future', 'written', 'sent', 'applied']
+    /** Brings the branch up to date. As long as there is something to ask about, nothing changes at all: `ask` is the look that has shown it. */
+    const update = async (choices = {}, branch) => {
+      const look = await foresee(branch)
+      if (!look) return { clash: [], dependencies: false }
+      const pick = (key) => choices[key]
+      const { plan: { clash }, disputes } = await look(pick)
+      if (clash.length || disputes.some(isOpen)) return { clash, dependencies: false, ask: clash.length ? null : look }
+      const { plan, drafts, moved } = await look(pick, true)
+      const { edits, sources } = project
+      if (sessions.current) Object.assign(sessions.current, project.state(), { written: [...written] })
+      const before = { sets: structuredClone(sessions.list.map((s) => ({ id: s.id, ...Object.fromEntries(KEPT.map((name) => [name, s[name]])) }))), dependencies: news.dependencies }
+      const tried = lookAway()
+      const point = await bring({ ...project.state(), edits: drafts.edits, sources: { ...sources, ...drafts.sources } }, () => repo.carryOut(plan))
+      // The page may have read the new files already and moved the edits as far as they go without answers.
+      Object.assign(project, { edits, sources })
+      if (moved) goAlong(moved)
+      const put = () => void Object.assign(project, { edits: drafts.edits, sources: { ...project.sources, ...drafts.sources } })
+      // Edits that only stand on other lines now are nothing to undo.
+      if (drafts.disputes.length || drafts.edits.length !== edits.length) await project.track(put)
+      else put()
+      follow(edits.filter((e) => !drafts.refused.has(e)))
+      await refresh([...new Set([...tried, ...drafts.texts.keys()])])
+      undoable = { point, moved, ...before }
+      return { clash: [], dependencies: plan.dependencies }
+    }
+    /** What the page has made of a file: its blocks, or its phrases. */
+    const shownIn = (file) => {
+      if (file === null) return { live: null, words: null }
+      const mod = project.isModule(file) && project.exists(file) ? project.readOrNull(file) : null
+      const all = mod ? null : project.phrases()
+      const words = (way) => {
+        for (const { key, layers } of all.phrases) for (const [locale, places] of Object.entries(layers)) if (places.some((at) => at.file === file && at.path.join('\n') === way.slice(-at.path.length).join('\n'))) return { key, locale }
+        return null
+      }
+      return { live: mod && project.tried(mod), words: all?.files.has(file) ? words : null }
+    }
     /** Edits that came back with the code of the branch are not edits any more. */
     async function accept() {
       for (const session of sessions.list) {
@@ -635,11 +864,13 @@ export default function tasweer(given = {}, chosen = false) {
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
       try {
-        const { clash, dependencies } = await run()
+        const { clash, dependencies, ask } = await run()
         news.dependencies ||= dependencies
-        if (!clash.length) {
+        if (!clash.length && !ask) {
+          await seek()
           await reopen()
           await accept()
+          if (undoable) undoable.print ??= printNow()
         }
         await stand(true)
         const next = await state()
@@ -649,6 +880,21 @@ export default function tasweer(given = {}, chosen = false) {
         throw new EditError(`${what} ${(error.stderr || error.message).trim()}`)
       }
     }
+    /** Without answers nothing is decided yet, and those given before are kept. */
+    const bringUp = (answers) => {
+      const known = answers ?? (choice?.about === 'update' ? choice.answers : {})
+      return move('Обновить не получилось.', async () => {
+        try {
+          const done = await update(answers)
+          if (done.ask) await weigh('update', known, done.ask)
+          return done
+        } catch (error) {
+          // Nobody should have to choose twice.
+          if (answers) await weigh('update', answers).catch(() => {})
+          throw error
+        }
+      })
+    }
     const delta = new Delta()
     let address = null
     // Local addresses always work. Any other one has to be listed in tasweer.json.
@@ -657,20 +903,19 @@ export default function tasweer(given = {}, chosen = false) {
     // Requests change shared drafts, so they run one after another.
     let queue = Promise.resolve()
 
-    /** Pictures that the page has got by an address that does not tell one version from another: the name of a drafted one, or null for that of the project. */
+    /** Pictures that the page has got by an address that does not tell one version from another, by what was in them. */
     const given = new Map()
     /** Under a name that it knows the page would go on with the old one. */
     const isOld = (file) => {
-      if (!given.has(file)) return false
-      const [had, now] = [given.get(file), project.drawing(file)]
-      if (now || !project.exists(file)) return Boolean(now) && now !== had
-      return had !== null && !isSame(project.bytes(file), had)
+      const bytes = given.has(file) ? project.bytes(file) : null
+      return bytes !== null && digest(bytes) !== given.get(file)
     }
     const refresh = async (files, alive = true) => {
       const env = clientOf(server)
       const said = alive ? phrases.tell(files) : new Set()
       const targets = [...files.map((f) => path.join(config.root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? [])])]
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
+      if (files.some((file) => /\.(css|scss|sass|less)$/.test(file))) fs.writeFileSync(touchFile, '')
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
       let whole = false
       for (const file of targets) {
@@ -691,10 +936,11 @@ export default function tasweer(given = {}, chosen = false) {
             env.moduleGraph.invalidateModule(mod)
             continue
           }
+          // The page may be waiting for this file since before the edit. Without a word Vite would give it out once more the way it was then.
+          env.moduleGraph.invalidateModule(mod)
           // A file that was only in the drafts and has left them: whoever imported it is reloaded without it.
           const gone = !project.exists(rel) && !project.created().includes(rel)
-          if (gone || isIdle(mod)) env.moduleGraph.invalidateModule(mod)
-          else await env.reloadModule(mod)
+          if (!gone && !isIdle(mod)) await env.reloadModule(mod)
         }
         // An imported one has got its new address above.
         if (isPicture(rel)) whole ||= isOld(rel) && ![...(mods ?? [])].some((mod) => mod.id && !isIdle(mod))
@@ -702,21 +948,32 @@ export default function tasweer(given = {}, chosen = false) {
       }
       if (whole) server.ws.send({ type: 'full-reload' })
     }
+    renew = (files) => {
+      const isOther = (file) => {
+        const bytes = project.bytes(file)
+        return bytes === null || digest(bytes) !== given.get(file)
+      }
+      // Phrases find their own way to the page.
+      const isGiven = (file) => config.publicDir && path.join(config.root, file).startsWith(config.publicDir + path.sep) && !mayHold(file)
+      if (files.some((file) => isGiven(file) && isOther(file))) server.ws.send({ type: 'full-reload' })
+    }
     // What the page cannot change by itself it gets in the usual way.
     server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
     const state = async () => {
+      await seek()
       const model = await project.model()
       const { current } = sessions
       if (current) Object.assign(current, project.state(), { written: [...written] })
       return {
         ...model,
-        git: { ...(await stand()), ...news },
+        git: { ...(await stand()), ...news, back: Boolean(undoable?.print) && undoable.print === printNow() },
         written: [...written],
         told: project.told(written),
         session: current?.id ?? null,
         sessions: sessions.summary(),
         tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
         delivery: plainDelivery(),
+        choice: choice && { about: choice.about, disputes: choice.disputes },
         translation,
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
@@ -747,6 +1004,7 @@ export default function tasweer(given = {}, chosen = false) {
         return result.files ?? result
       })
       await refresh([...new Set([...files, ...reveal()])])
+      await edited()
       if (first) sessions.entitle(title)
       const next = await state()
       sessions.current.updated = new Date().toISOString()
@@ -773,12 +1031,15 @@ export default function tasweer(given = {}, chosen = false) {
       const dirty = await repo.dirty(files).catch(() => files)
       for (const file of files) dirty.includes(file) && !(back && step.files[file].first) ? written.add(file) : written.delete(file)
       await refresh([...new Set([...drafts, ...hidden])])
+      await edited()
       const next = await state()
       sessions.save()
       return next
     }
     const switchTo = async (session) => {
+      choice = null
       await refresh(project.load(session))
+      await seek()
       await reopen()
       sessions.save()
       return state()
@@ -997,8 +1258,58 @@ export default function tasweer(given = {}, chosen = false) {
         await look()
         return { branches: await repo.branches() }
       },
-      'git-update': () => move('Обновить не получилось.', update),
-      'git-switch': ({ branch }) => move('Сменить ветку не получилось.', () => repo.switch(branch)),
+      /** With something to decide first, the answer has the choice in it, and nothing else has changed. */
+      'git-update': () => bringUp(),
+      'git-switch': ({ branch }) =>
+        move('Сменить ветку не получилось.', async () => {
+          const done = await repo.switch(branch)
+          if (done.clash.length) return done
+          undoable = null
+          await refresh(lookAway())
+          return done
+        }),
+      /** The branch, the files and the edits become what they were before the last update. */
+      'git-back': () =>
+        move('Вернуть не получилось.', async () => {
+          if (undoable?.print !== printNow()) throw new EditError('После обновления вы уже что-то поменяли. Отмените это, и можно будет вернуть.')
+          const { point, moved, sets, dependencies } = undoable
+          await bring(sets.find((s) => s.id === sessions.current?.id) ?? project.state(), () => repo.back(point))
+          undoable = null
+          news.dependencies = dependencies
+          const { edits } = project
+          for (const { id, ...kept } of sets) Object.assign(sessions.list.find((s) => s.id === id) ?? {}, kept)
+          if (moved) for (const task of sessions.list.flatMap((s) => s.tasks)) talkGoesTo(task, backwards(moved))
+          await refresh([...lookAway(), ...project.load(sessions.current)])
+          follow(edits)
+          return { clash: [], dependencies: false }
+        }),
+      /**
+       * Whose version stays. `about` begins it for edits that wait, `choices` are answers to some of the questions, and with none of them it is put off.
+       * @param {{ about?: 'edits', choices?: Record<string, 'mine' | 'theirs' | 'both'> }} body
+       */
+      async choose({ about, choices }) {
+        if (about) await weigh(about)
+        else if (choices) await reweigh(choices)
+        else await refresh(lookAway())
+        return state()
+      },
+      /** All is chosen. The branch is brought up to date then, or edits that have waited find their places. */
+      async decide() {
+        if (!choice) return state()
+        const { about, answers } = choice
+        if (about === 'update') return bringUp(answers)
+        const { drafts, disputes } = await (await reconsider())((key) => answers[key], true)
+        if (disputes.some(isOpen)) {
+          await weigh(about, answers)
+          return state()
+        }
+        const before = project.edits
+        return change(() => {
+          Object.assign(project, { edits: drafts.edits, sources: drafts.sources })
+          follow(before.filter((e) => !drafts.refused.has(e)))
+          return [...lookAway(), ...drafts.texts.keys()]
+        })
+      },
       /** Everything that has to be done before the edits may go to a review. Nothing leaves this computer yet. */
       async 'send-start'({ auto = false }) {
         await deliver(Boolean(auto))
@@ -1151,17 +1462,17 @@ export default function tasweer(given = {}, chosen = false) {
         // A picture of the drafts, by its address on the site or by its place in the code. One that has just been written Vite may not know yet.
         const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && project.holds(file))
         if (shown) {
-          const drafted = project.drawing(shown)
-          if (!url.searchParams.has('v')) given.set(shown, drafted)
-          if (drafted || written.has(shown)) {
+          const bytes = project.bytes(shown)
+          if (!url.searchParams.has('v')) given.set(shown, digest(bytes))
+          if (project.drawing(shown) || project.asset(shown) || written.has(shown)) {
             res.writeHead(200, { 'content-type': typeOf(shown), 'cache-control': 'no-store', ...ALONE })
-            return res.end(project.bytes(shown))
+            return res.end(bytes)
           }
         }
-        if (shared && mayHold(shared)) phrases.take(shared, project.text(shared))
-        if (shared && !project.isModule(shared) && project.edits.some((e) => e.file === shared)) {
+        if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
+        if (shared && !isPicture(shared) && !project.isModule(shared) && (project.trial.has(shared) || project.edits.some((e) => e.file === shared))) {
           res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-          return res.end(project.text(shared))
+          return res.end(project.shownText(shared))
         }
         return next()
       }
@@ -1188,6 +1499,15 @@ export default function tasweer(given = {}, chosen = false) {
           const file = PICTURE.test(picture) && pictures.file(picture)
           if (!file || !fs.existsSync(file)) return send(404, 'text/plain', 'Not found')
           return send(200, PICTURE_TYPES[path.extname(file)], fs.readFileSync(file))
+        }
+        // Both versions of a picture that the person is choosing between.
+        const [, key, side] = name.match(/^version\/([\w-]+)\/(mine|theirs)$/) ?? []
+        if (key) {
+          const bytes = choice?.bytes.get(key)?.[side]
+          const type = typeOf(choice?.disputes.find((d) => d.key === key)?.file ?? '')
+          if (!bytes || !type) return send(404, 'text/plain', 'Not found')
+          res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', ...ALONE })
+          return res.end(bytes)
         }
         const kept = name.match(/^kept\/(.+)$/)?.[1]
         if (kept) {

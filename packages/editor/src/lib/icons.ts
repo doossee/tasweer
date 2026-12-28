@@ -204,6 +204,13 @@ export const unsized = ({ size: _, ...look }: IconLook): IconLook => drawing(loo
 /** How the icons of the choice are drawn: like the one that is there, or as is usual here. */
 export const lookIn = (model: Model, source: string, icon: Icon | null) => plain(icon?.source === source ? icon.look : drawing(usualLook(model, source)))
 
+/** What an icon of the project's sets looks like on this page, for the editor. */
+export async function faceOf(model: Model, doc: Document, { source, name }: IconChoice): Promise<string | null> {
+  const set = model.icons.includes(source) ? await setOn(doc, source) : null
+  const [face] = (await set?.draw([name], lookIn(model, source, null))) ?? []
+  return face ?? null
+}
+
 /** How a new one looks in the place of an old one. */
 export async function drawnAs(model: Model, icon: Icon, { source, name }: IconChoice): Promise<string | null> {
   const set = await setOn(icon.svg.ownerDocument, source)

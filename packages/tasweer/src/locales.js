@@ -45,13 +45,26 @@ const languagesOf = (object) => {
   return own.every((p) => isLocale(keyOf(p) ?? '') && textOf(unwrap(p.value)) === null) ? own.map(keyOf) : []
 }
 
+const partsOf = (rel) => rel.replace(/\.(json|[cm]?[jt]s)$/, '').split(/[/.]/)
+/** The same space of phrases when its file is called otherwise. */
+export function spaceAt(space, old, file) {
+  const namesOf = (rel) => {
+    const parts = partsOf(rel)
+    const at = parts.findLastIndex(isLocale)
+    return [parts, parts.filter((_, i) => i !== at)].map((all) => all.join('/'))
+  }
+  const [was, now] = [old, file].map(namesOf)
+  const i = was.findIndex((name) => space.startsWith(name) && /^([#>]|$)/.test(space.slice(name.length)))
+  return i < 0 ? space : now[i] + space.slice(was[i].length)
+}
+
 /**
  * Phrases of one file by language. `inner` is the way to them inside an object, `names` is what the code
  * puts before their keys, and `over` is set for those that take the place of others. The code hands `lone` ones
  * over one by one: `as` is the name it gives them, and a phrase next to them would not reach the page.
  */
 function readFile(rel, code) {
-  const parts = rel.replace(/\.(json|[cm]?[jt]s)$/, '').split(/[/.]/)
+  const parts = partsOf(rel)
   const at = parts.findLastIndex(isLocale)
   const file = parts.join('/')
   const found = []

@@ -1,6 +1,7 @@
+import { useState } from "react"
 import { ArrowDown, ChevronDown, EyeOff, Plus } from "lucide-react"
 
-import type { Send } from "@/App"
+import type { Say, Send } from "@/App"
 import { BranchHead } from "@/components/BranchHead"
 import { SessionRow } from "@/components/SessionRow"
 import { StatusDot } from "@/components/StatusDot"
@@ -13,15 +14,16 @@ import { useKeyName } from "@/lib/keys"
 import { STATUS } from "@/lib/words"
 
 /** Sets of edits. One is made by itself with the first edit; the rest are for those who want several. */
-export function SessionMenu({ model, send, say, onSwitch, onBare }: { model: Model; send: Send; say(text: string, bad?: boolean): void; onSwitch(): void; onBare(): void }) {
+export function SessionMenu({ model, send, say, onSwitch, onBare, onChanges }: { model: Model; send: Send; say: Say; onSwitch(): void; onBare(): void; onChanges(): void }) {
   const nameOf = useKeyName()
+  const [open, setOpen] = useState(false)
   const current = model.sessions.find((s) => s.id === model.session)
   const go = async (name: string, body?: object) => {
     onSwitch()
     await send(name, body)
   }
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" className="max-w-72 min-w-16 shrink gap-1 px-2 text-sm" aria-label="Наборы правок" title={`${model.project.name}: ${current?.name ?? "без правок"}${model.git.behind ? `. Новых изменений в ${model.git.branch}: ${model.git.behind}` : ""}`}>
           <span className="truncate">{current?.name ?? model.project.name}</span>
@@ -36,7 +38,17 @@ export function SessionMenu({ model, send, say, onSwitch, onBare }: { model: Mod
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-80">
-        {model.git.repo && <BranchHead model={model} send={send} say={say} />}
+        {model.git.repo && (
+          <BranchHead
+            model={model}
+            send={send}
+            say={say}
+            onChanges={() => {
+              setOpen(false)
+              onChanges()
+            }}
+          />
+        )}
         {model.sessions.length > 0 ? (
           <div className="max-h-60 overflow-y-auto">
             {model.sessions.map((s) => (

@@ -1,19 +1,18 @@
 import { useEffect, useState } from "react"
-import { ChevronDown, ChevronRight, GitBranch, LoaderCircle } from "lucide-react"
+import { ChevronDown, ChevronRight, GitBranch, LoaderCircle, Undo2 } from "lucide-react"
 
-import type { Send } from "@/App"
+import type { Say, Send } from "@/App"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { lookAtGit, type Branch, type Git, type Model } from "@/lib/api"
 import { inDesktop, tell } from "@/lib/desktop"
-import { plural } from "@/lib/words"
+import { isHeldUp, madeIn, plural } from "@/lib/words"
 
-type Props = { model: Model; send: Send; say(text: string, bad?: boolean): void }
+type Props = { model: Model; send: Send; say: Say; /** Both sides have changed the same things, or edits wait: the changes tell about it. */ onChanges(): void }
 
 const MANY = 8
-const edits = (n: number) => plural(n, "правка", "правки", "правок")
 
 function news({ behind, ahead, upstream, branch, failed }: Git) {
   if (!branch) return "Открыт отдельный коммит, а не ветка"
@@ -26,14 +25,13 @@ function news({ behind, ahead, upstream, branch, failed }: Git) {
 type Clash = { files: string[]; branch?: string }
 
 /** Moving the folder to other commits: a newer version of its branch, or another branch. */
-export function useBranch({ model, send, say }: Props) {
+export function useBranch({ model, send, say, onChanges }: Props) {
   const [moving, setMoving] = useState(false)
   const [clash, setClash] = useState<Clash | null>(null)
   /** Whether the folder is there now. */
   const move = async (branch?: string) => {
     setMoving(true)
     setClash(null)
-    const lost = model.edits.filter((e) => e.stale).length
     const next = await send(branch ? "git-switch" : "git-update", { branch })
     setMoving(false)
     if (!next) return false
@@ -41,12 +39,21 @@ export function useBranch({ model, send, say }: Props) {
       setClash({ files: next.clash, branch })
       return false
     }
-    const stale = next.edits.filter((e) => e.stale).length - lost
+    // Nothing has changed yet: the person has to choose first.
+    if (next.choice) {
+      onChanges()
+      return false
+    }
+    const waitIn = (at: Model) => madeIn(at).filter(([e]) => e.stale && !e.present)
+    const waiting = waitIn(next).length - waitIn(model).length
+    const why = waitIn(next).every(([e]) => isHeldUp(next, e)) ? "в файле ошибка" : `код на ${waiting > 1 ? "их местах" : "её месте"} здесь другой`
     const done = branch ? `Открыта ветка ${branch}` : `Ветка ${next.git.branch} обновлена`
-    say(stale > 0 ? `${done}. ${edits(stale)} не на месте: этот код в ней другой. Подробнее в «Изменениях»` : done)
+    if (waiting > 0) say(`${done}. ${plural(waiting, "правка ждёт", "правки ждут", "правок ждут")}: ${why}`, false, { label: "Посмотреть", run: onChanges })
+    else say(done, false, next.git.back ? { label: "Вернуть как было", run: () => void back() } : undefined)
     return true
   }
-  return { moving, clash, move }
+  const back = async () => (await send("git-back")) && say("Всё как до обновления")
+  return { moving, clash, move, back }
 }
 
 /** Files that both sides have changed. The folder is as it was. */
@@ -63,12 +70,12 @@ export const ClashNote = ({ clash }: { clash: Clash }) => (
 )
 
 /** The branch the project's folder is on: is there anything new in it, and what other ones there are. */
-export function BranchHead({ model, send, say }: Props) {
+export function BranchHead({ model, send, say, onChanges }: Props) {
   const { git } = model
   const [branches, setBranches] = useState<Branch[] | null>(null)
   const [choosing, setChoosing] = useState(false)
   const [query, setQuery] = useState("")
-  const { moving, clash, move } = useBranch({ model, send, say })
+  const { moving, clash, move, back } = useBranch({ model, send, say, onChanges })
   useEffect(() => {
     lookAtGit().then((r) => setBranches(r.branches), () => setBranches([]))
   }, [])
@@ -88,7 +95,7 @@ export function BranchHead({ model, send, say }: Props) {
         {(git.behind > 0 || moving) && (
           <Button size="sm" disabled={moving} onClick={() => move()}>
             {moving && <LoaderCircle className="animate-spin" />}
-            Обновить
+            {model.choice?.about === "update" ? "Выбрать" : "Обновить"}
           </Button>
         )}
       </div>
@@ -103,6 +110,12 @@ export function BranchHead({ model, send, say }: Props) {
             </Button>
           )}
         </div>
+      )}
+      {git.back && (
+        <RowButton disabled={moving} title="Ветка, файлы и правки станут такими, какими были до обновления" onClick={back}>
+          <Undo2 />
+          Вернуть как было до обновления
+        </RowButton>
       )}
       <RowButton aria-expanded={choosing} disabled={!others.length} className="disabled:opacity-40" onClick={() => setChoosing(!choosing)}>
         <span className="flex-1">Работать с другой веткой</span>

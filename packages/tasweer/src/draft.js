@@ -88,13 +88,14 @@ export function play(draft, edit) {
 /**
  * @param {ReturnType<typeof parseModule>} mod the file on disk
  * @param {object[]} edits in the order they were made
- * @returns the draft as a module, and the edits that no longer fit
+ * @returns the draft as a module, how it was after each of them, and the edits that no longer fit
  */
 export function fold(mod, edits) {
   // Most calls repeat the previous list with one more edit at the end.
   const steps = (mod.steps ??= [])
   let draft = start(mod)
   const failed = new Set()
+  const drafts = []
   edits.forEach((edit, i) => {
     const json = JSON.stringify(edit)
     if (steps[i]?.json !== json) {
@@ -107,14 +108,16 @@ export function fold(mod, edits) {
       }
     }
     draft = steps[i].draft
+    drafts.push(draft)
     if (steps[i].error) failed.add(edit)
   })
-  return { draft, failed }
+  return { draft, drafts, failed }
 }
 
-/** Drafts of a file that is not a component: styles, translations, plain code. */
+/** Drafts of a file that is not a component: styles, translations, plain code. `codes` are what it was after each edit. */
 export function foldText(file, before, edits) {
   const failed = new Set()
+  const codes = []
   let code = before
   for (const edit of edits) {
     try {
@@ -122,15 +125,26 @@ export function foldText(file, before, edits) {
       if (next === null) throw new EditError('Для этого текста нет места в файле перевода.')
       code = next
     } catch (error) {
-      if (!(error instanceof EditError)) throw error
+      // Somebody may be in the middle of changing the code, and then it cannot be read.
+      if (!(error instanceof EditError || error instanceof SyntaxError)) throw error
       failed.add(edit)
     }
+    codes.push(sameEnds(code, before))
   }
-  return { code: sameEnds(code, before), failed }
+  return { code: sameEnds(code, before), codes, failed }
 }
 
+const outputs = new WeakMap()
 /** What goes into the file. */
 export function output(mod, draft) {
+  const known = outputs.get(draft)
+  if (known?.mod === mod) return known.code
+  const code = written(mod, draft)
+  outputs.set(draft, { mod, code })
+  return code
+}
+
+function written(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = new MagicString(plain.code)
   dropImports(s, plain, mod)

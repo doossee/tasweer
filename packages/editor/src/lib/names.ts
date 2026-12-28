@@ -7,6 +7,8 @@ const PROPS: Record<string, string> = {
   open: "Открыто", active: "Активно", selected: "Выбрано", checked: "Отмечено", loading: "Загрузка", disabled: "Недоступно", required: "Обязательно", readOnly: "Только чтение", empty: "Пусто",
   strokeWidth: "Толщина линий", width: "Ширина", height: "Высота", minWidth: "Ширина не меньше", maxWidth: "Ширина не больше", minHeight: "Высота не меньше", maxHeight: "Высота не больше",
   count: "Количество", total: "Всего", percent: "Процент", progress: "Прогресс", danger: "Опасное действие",
+  heading: "Заголовок", caption: "Подпись", body: "Текст", content: "Текст", quote: "Цитата", question: "Вопрос", answer: "Ответ", price: "Цена", period: "Период", date: "Дата", time: "Время", hours: "Часы работы",
+  address: "Адрес", city: "Город", phone: "Телефон", email: "Почта", author: "Автор", image: "Картинка", photo: "Фото", link: "Ссылка", url: "Ссылка", button: "Кнопка", cta: "Кнопка",
 }
 
 const TONES: Record<string, string> = {
