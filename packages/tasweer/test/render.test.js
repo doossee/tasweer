@@ -725,6 +725,34 @@ test('компонент с именем встроенного объекта �
   assert.match(s.toString(), /import \{ Error as UiError \} from '.\/error'/)
 })
 
+test('код и примечания вокруг правки остаются', () => {
+  const page = (inside) => `export function A() {\n  return (\n    <main>\n      ${inside}\n      <p>1</p>\n    </main>\n  )\n}\n`
+  const at = (mod, tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+  const run = (code, type, tag, more) => {
+    const mod = parseModule('a.tsx', code)
+    return render(mod, [{ type, id: at(mod, tag), name: 'x', ...more(mod) }]).code
+  }
+  const drop = (imports) => run(imports + page('<X />'), 'remove', 'X', () => ({})).split('export function')[0]
+  assert.equal(drop('import { X } from "./x"; import { Y } from "./y"; const z = Y\n'), 'import { Y } from "./y"; const z = Y\n')
+  assert.equal(drop('import { X } from "./x" // the mark\nimport { Y } from "./y"\n'), 'import { Y } from "./y"\n')
+  assert.equal(drop('import {\n  W, // first\n  X, // second\n  Y,\n} from "./x"\nY(W)\n'), 'import {\n  W, // first\n  Y,\n} from "./x"\nY(W)\n')
+  assert.equal(drop('import {\n  W, // first\n  X,\n} from "./x"\nW()\n'), 'import {\n  W, // first\n} from "./x"\nW()\n')
+  assert.equal(drop('import { W, X, Y } from "./x"\nY(W)\n'), 'import { W, Y } from "./x"\nY(W)\n')
+  assert.equal(drop('import W, { X } from "./x"\nW()\n'), 'import W from "./x"\nW()\n')
+  assert.equal(drop('import X, { W } from "./x"\nW()\n'), 'import { W } from "./x"\nW()\n')
+
+  const add = (head) => run(head + page('<b />'), 'insert', 'p', (mod) => ({ place: { after: at(mod, 'p') }, code: '<X />', needs: [{ component: 'X', importPath: './x' }, { component: 'Y', importPath: './y' }] })).split('export function')[0]
+  const both = 'import { X } from "./x"\nimport { Y } from "./y"\n\n'
+  assert.equal(add(''), both)
+  assert.equal(add('\uFEFF'), `\uFEFF${both}`)
+  assert.equal(add('// @ts-nocheck\n'), `// @ts-nocheck\n${both}`)
+  assert.equal(add('"use client"\n\n'), `"use client"\n\n${both}`)
+  assert.equal(add('/* Made by us */\n\n/** The page. */\n'), `/* Made by us */\n\n${both}/** The page. */\n`)
+
+  assert.match(run(page('<div>\n        {/* keep the box */}\n      </div>'), 'move', 'p', (mod) => ({ place: { into: at(mod, 'div') } })), /<div>\n {8}\{\/\* keep the box \*\/\}\n {8}<p>1<\/p>\n {6}<\/div>/)
+  assert.match(run(page('<b\n        // why\n        id="b"\n      />'), 'prop', 'b', () => ({ name: 'title', value: 'x' })), /<b\n {8}title="x"\n {8}\/\/ why\n {8}id="b"\n/)
+})
+
 test('без обязательных данных компонент не предлагается, готовый виджет вставляется без текста', () => {
   const mod = parseModule('a.tsx', `import { DayPicker } from 'react-day-picker'
 type P = { options: string[]; label?: string }

@@ -1,7 +1,7 @@
 // Takes blocks out of the markup and puts them elsewhere, leaving the file looking hand-written.
 import { children, isComment, parseSource, unitsOf } from './parse.js'
 
-const lineStart = (code, at) => code.lastIndexOf('\n', at - 1) + 1
+export const lineStart = (code, at) => code.lastIndexOf('\n', at - 1) + 1
 const lineEnd = (code, at) => {
   const end = code.indexOf('\n', at)
   return end < 0 ? code.length : end
@@ -104,6 +104,8 @@ export function inside(s, mod, node, side, text) {
   const { code } = mod
   const units = node.closingElement ? unitsOf(node) : []
   if (units.length) return beside(s, mod, node, side === 'first' ? units[0] : units.at(-1), side === 'first' ? 'before' : 'after', text)
+  const note = node.children.findLast(isComment)
+  if (note) return beside(s, mod, node, note, 'after', text)
   const indent = indentAt(code, node.start)
   const inner = indent + step(code)
   const body = `\n${inner}${indented(text, inner)}\n${indent}`

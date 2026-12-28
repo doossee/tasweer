@@ -37,7 +37,7 @@ function setAttr(s, mod, element, name, value) {
     // One attribute per line stays one attribute per line.
     const start = element.mark?.end ?? nameEnd(element)
     const first = element.node.openingElement.attributes.find((a) => a !== element.mark)
-    const gap = first ? mod.code.slice(start, first.start) : ''
+    const gap = first ? mod.code.slice(start, first.start).match(/\s*$/)[0] : ''
     s.appendLeft(start, `${gap.includes('\n') ? gap : ' '}${attrText(name, value)}`)
   }
 }
