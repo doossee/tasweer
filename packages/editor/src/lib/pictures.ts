@@ -1,7 +1,7 @@
 // Pictures that come from outside: dropped, pasted or picked from a folder. Those for Claude are kept here, and what becomes of the others lib/photos.ts knows.
 import { useEffect, useRef, useState } from "react"
 
-import { keepPicture, keptUrl, type Photo } from "@/lib/api"
+import { keepPicture, keptUrl, ownUrl, type OwnPicture, type Photo } from "@/lib/api"
 import { GIVEN } from "@/lib/desktop"
 
 /** `url` is what Claude looks at, a data: address, and `photo` the file itself: the person may ask to put it on the site. */
@@ -32,6 +32,18 @@ const imageAt = (url: string) =>
     image.src = url
   })
 
+/** Where the files lie that the project itself has given. */
+const homes = new WeakMap<File, string>()
+/** A picture that the project has. From here on it goes the way of all the others. */
+export async function ownFile(picture: OwnPicture): Promise<File> {
+  const got = await fetch(ownUrl(picture))
+  if (!got.ok) throw new Error("Этой картинки в проекте уже нет")
+  const blob = await got.blob()
+  const file = new File([blob], picture.file.split("/").at(-1)!, { type: blob.type })
+  homes.set(file, picture.file)
+  return file
+}
+
 const known = new WeakMap<File, Promise<Photo>>()
 /** The server keeps the file, and the page tells its size. */
 export function keep(file: File): Promise<Photo> {
@@ -43,7 +55,7 @@ export function keep(file: File): Promise<Photo> {
 async function bring(file: File): Promise<Photo> {
   const about = await keepPicture(bytesOf(await urlOf(file)))
   const { naturalWidth, naturalHeight } = await imageAt(keptUrl(about.kept))
-  return { ...about, name: file.name, width: naturalWidth, height: naturalHeight }
+  return { ...about, name: file.name, width: naturalWidth, height: naturalHeight, file: homes.get(file) }
 }
 
 /** A drawing may be as small as an icon, and Claude has to see what is in it. */

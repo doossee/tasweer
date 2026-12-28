@@ -22,9 +22,44 @@ const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.
  * @param {Map<string, object>} values what the names of the file stand for
  */
 function meantBy(thing, values) {
+  const node = whole(thing, values)
+  const told = saidBy(node, values)
+  const made = !told.said.length && madeBy(node, values)
+  if (!made) return told
+  const each = made.node?.type === 'ArrayExpression' ? made.node.elements : [made.node]
+  const all = each.map((e) => saidBy(whole(e, made.values), made.values))
+  // Several things come in the place of one: they are what it is called by.
+  return { ...(all.length === 1 ? all[0] : { ...told, parts: all }), made: true }
+}
+
+/** What a function of the same file gives back for what it gets: `nameColumn(t)` is the column that it returns. */
+function madeBy(node, values) {
+  const made = node?.type === 'CallExpression' && node.callee.type === 'Identifier' && values.get(node.callee.name)
+  if (!made || !isFunction(made)) return null
+  const own = new Map(values)
+  const put = ({ name }, value) => name && (value ? value.name !== name && own.set(name, value) : own.delete(name))
+  made.params.forEach((param, i) => put(param, node.arguments[i]))
+  if (made.body.type !== 'BlockStatement') return { node: bare(made.body), values: own }
+  for (const line of made.body.body) for (const { id, init } of line.declarations ?? []) put(id, init)
+  return { node: bare(made.body.body.findLast((line) => line.type === 'ReturnStatement')?.argument), values: own }
+}
+
+/** The same of a thing that stands there as it is. */
+function saidBy(of, values) {
   const said = []
+  const open = new Set() // Names that stand for something with the same name in it.
   const visit = (node, depth, isName) => {
     if (!node || /^TS(?!As|Satisfies|NonNull)/.test(node.type)) return
+    if (node.type === 'Identifier') {
+      const value = isName && !open.has(node.name) && values.get(node.name)
+      if (!value || isFunction(value)) return
+      open.add(node.name)
+      visit(bare(value), depth, isName)
+      return void open.delete(node.name)
+    }
+    // Neither the function that is called nor the object that is asked says anything itself.
+    if (node.type === 'CallExpression' && node.callee.type === 'Identifier') return node.arguments.forEach((e) => visit(e, depth, isName))
+    if (node.type === 'MemberExpression') return visit(node.object, depth), node.computed && visit(node.property, depth)
     const text = stringOf(node) ?? (node.type === 'JSXText' ? renderedText(node.value).trim() : null)
     if (text !== null) return void (text && said.push({ text, depth, start: node.start }))
     if (node.type === 'TemplateLiteral') return
@@ -45,7 +80,6 @@ function meantBy(thing, values) {
     if (node.type === 'JSXAttribute') return TECHNICAL.has(nameOf(node.name)) ? undefined : visit(node.value, depth, true)
     for (const child of children(node)) visit(child, depth, isName)
   }
-  const of = whole(thing, values)
   if (!of) return { said, ids: [] }
   // A thing that is a list itself, like `['Name', 'name']`, is called by what stands right in it.
   if (of.type === 'ArrayExpression') of.elements.forEach((e) => visit(e, 0))
@@ -59,7 +93,7 @@ function whole(thing, values, deep = 0) {
   const node = bare(thing)
   if (!node || deep > 5) return node
   if (node.type === 'LogicalExpression' && node.operator === '&&') return whole(node.right, values, deep + 1)
-  if (node.type === 'Identifier' && values.has(node.name)) return whole(values.get(node.name), values, deep + 1)
+  if (node.type === 'Identifier' && values.get(node.name)) return whole(values.get(node.name), values, deep + 1)
   if (node.type === 'SpreadElement') {
     const held = whole(node.argument, values, deep + 1)
     return held?.type === 'ArrayExpression' && held.elements.length === 1 ? whole(held.elements[0], values, deep + 1) : held?.type === 'ArrayExpression' ? null : held
@@ -88,7 +122,7 @@ const read = new Map() // Files by path and content.
  * Every list of a file. `path` is the way to it by the names around it, so it outlives changes of the code beside it.
  * `named` holds what stands under a name in the constants of the file, `{ '/orders': { label: 'Заказы' } }`: a list may have only those names.
  * `keys` are the keys that the code puts a name into, `status.*` for t(`status.${name}`), and `sources` the files that it takes things from.
- * @returns {{ lists: { path: string, node: object, things: { node: object, said: { text: string, depth: number, start: number }[], ids: string[] }[] }[], named: Map<string, { text: string, depth: number, start: number }[]>, keys: string[], sources: string[] }}
+ * @returns {{ lists: { path: string, node: object, things: { node: object, said: { text: string, depth: number, start: number }[], ids: string[], made?: true, parts?: object[] }[] }[], named: Map<string, { text: string, depth: number, start: number }[]>, keys: string[], sources: string[] }}
  */
 export function listsIn(file, code, ast) {
   const known = read.get(file)
@@ -100,7 +134,9 @@ export function listsIn(file, code, ast) {
   const taken = new Map()
   const { program } = ast ?? parseSource(code, file)
   const gather = (node) => {
-    if (node.type === 'VariableDeclarator' && node.id.name && node.init && !values.has(node.id.name)) values.set(node.id.name, node.init)
+    const is = node.type === 'VariableDeclarator' ? node.init : node.type === 'FunctionDeclaration' && node
+    // What stands for two things in one file tells of neither.
+    if (is && node.id?.name) values.set(node.id.name, values.has(node.id.name) ? null : is)
     if (node.type === 'TemplateLiteral' && node.expressions.length === 1 && /\w[.:]$/.test(node.quasis[0].value.cooked)) keys.add(node.quasis.map((q) => q.value.cooked).join('*'))
     for (const child of children(node)) gather(child)
   }
@@ -153,6 +189,19 @@ export function pairUp(things, items, isSame) {
   const count = (of) => of.filter((t) => t >= 0).length
   const ordered = count(inOrder) >= count(anyhow) * 0.7
   return { of: ordered ? inOrder : anyhow, ordered }
+}
+
+/** Between two things that are known those without a name are what stands there, when there are as many of them. */
+export function fillGaps(of, things, isNameless) {
+  const all = [...of]
+  for (let i = 0, last = -1; i < of.length; i++) {
+    const [from, first] = [i, last + 1]
+    while (i < of.length && of[i] < 0) i++
+    last = of[i] ?? things
+    const gap = Array.from({ length: last - first }, (_, n) => first + n)
+    if (gap.length === i - from && gap.every(isNameless)) all.splice(from, gap.length, ...gap)
+  }
+  return all
 }
 
 const spanOf = (code, { start, end, extra }) => (extra?.parenthesized ? { start: extra.parenStart, end: code.indexOf(')', end) + 1 } : { start, end })

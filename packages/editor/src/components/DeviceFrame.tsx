@@ -15,13 +15,16 @@ import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { distances } from "@/lib/distances"
 import { addressIn, pageOf } from "@/lib/frame"
+import { useCut } from "@/lib/framing"
+import { useWindow } from "@/lib/heard"
+import { iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
-import { chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -107,6 +110,10 @@ type Props = {
   aim?(view: PageView): ReactNode
   /** One was asked for in the place of another. `open`: the component that it is in can be opened instead. */
   onSwap(over: Spot, open?: (() => void) | null): void
+  /** One that its frame cuts is to be moved there. */
+  onMovePicture(dom: Element): void
+  /** Another icon was asked for in the place of this one. */
+  onIcon(svg: Element, tree: Tree): void
   /** Which place of the code a picture is meant by. */
   question: Question | null
   /** The site is the active area of the window. */
@@ -423,20 +430,25 @@ export function DeviceFrame(props: Props) {
   }
   const nodeAt = (e: Pointer) => nodeOn(point(e))
   const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc()?.elementFromPoint(x, y) ?? null)
-  const nodeOf = (dom: Node | null): TreeNode | null => {
-    while (dom && !tree?.byDom.has(dom as Element)) dom = dom.parentElement
-    return dom && tree!.byDom.get(dom as Element)!
-  }
+  const nodeOf = (dom: Node | null) => blockOf(tree ?? undefined, dom)
 
-  /** The part of the selected element that is meant. */
-  const seen = props.thing?.inner ? itemOf(props.thing) : null
+  /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
+  const seen = props.thing?.inner && chosen.length ? itemOf(props.thing) : null
   const part = seen?.ownerDocument === doc() ? rectOfThing(seen!) : null
 
-  const aimedAt = (hit: TreeNode | null) => meant(model, tree!, hit, entered, chosen[0])
+  /** The lines of a small drawing are not picked one by one: it is the icon that is meant. */
+  const wholeIcon = (hit: TreeNode | null) => {
+    const svg = hit?.doms[0]?.parentElement?.closest("svg")
+    return (svg && iconIn([svg]) && nodeOf(svg)) || hit
+  }
+  const aimedAt = (hit: TreeNode | null) => meant(model, tree!, wholeIcon(hit), entered, chosen[0])
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
     const hit = nodeAt(e)
-    return isDeep(e) ? hit : aimedAt(hit)
+    if (!isDeep(e)) return aimedAt(hit)
+    // Only in an icon that is picked already a press goes on to its lines.
+    const icon = wholeIcon(hit)
+    return icon && !chosen.includes(icon) ? icon : hit
   }
 
   /** Where the pointer is over the site, and where in the window it was pressed last. */
@@ -445,23 +457,13 @@ export function DeviceFrame(props: Props) {
   /** Over something that the selected block is pulled by. There ⌥ has another meaning. */
   const onGrip = useRef(false)
   // What a press would select is another thing from the moment the key is down, and the pointer does not have to move for that.
-  useEffect(() => {
+  const onKey = (e: KeyboardEvent) => {
     if (interactive) return
-    const onKey = (e: KeyboardEvent) => {
-      setMeasuring(e.altKey && !onGrip.current)
-      if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
-    }
-    // The key may come up in another window.
-    const stop = () => setMeasuring(false)
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('keyup', onKey)
-    window.addEventListener('blur', stop)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('keyup', onKey)
-      window.removeEventListener('blur', stop)
-    }
-  })
+    setMeasuring(e.altKey && !onGrip.current)
+    if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
+  }
+  // The key may come up in another window.
+  useWindow({ keydown: onKey, keyup: onKey, blur: () => setMeasuring(false) })
 
   const isPicked = (id: string) => id === selected || more.includes(id)
   const pick = (node: TreeNode | null, at: Element | null = null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, at })
@@ -596,6 +598,8 @@ export function DeviceFrame(props: Props) {
   const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
   const [button, setButton] = useState<{ x: number; y: number } | null>(null)
   const [photo, setPhoto] = useState<Spot | null>(null)
+  const cut = useCut(photo?.dom, model)
+  const [icon, setIcon] = useState<Element | null>(null)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
@@ -607,6 +611,7 @@ export function DeviceFrame(props: Props) {
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
     const picture = pictureAt(doc()!, x, y, true)
     setPhoto(picture && spotOf(picture, tree!))
+    setIcon(iconAt(point(e)))
     setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
@@ -614,11 +619,18 @@ export function DeviceFrame(props: Props) {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (!e.shiftKey && !e.altKey) dive(point(e))
   }
-  /** What a double click is for: to write the words at a point, to take another picture, or to open the component there. */
+  /** The icon at a point, when the project has a set to take another one from. */
+  const iconAt = ({ x, y }: { x: number; y: number }) => {
+    const svg = model.icons.length ? doc()?.elementFromPoint(x, y)?.closest("svg") : null
+    return svg ? iconIn([svg]) : null
+  }
+  /** What a double click is for: to write the words at a point, to take another picture or icon, or to open the component there. */
   const dive = ({ x, y }: { x: number; y: number }) => {
     const hit = nodeOn({ x, y })
     const picked = aimedAt(hit)
     if (!picked) return
+    const icon = iconAt({ x, y })
+    if (icon) return props.onIcon(icon, tree!)
     const picture = pictureAt(doc()!, x, y)
     const spot = picture && spotOf(picture, tree!)
     const said = spot ? null : wordsAt(doc()!, x, y)
@@ -806,7 +818,7 @@ export function DeviceFrame(props: Props) {
   })
 
   const page = doc()
-  const view: PageView | null = tree && page && { doc: page, tree, shown, point, place, dropsAt, scrollAt }
+  const view: PageView | null = tree && page && { doc: page, tree, shown, height, point, place, dropsAt, scrollAt }
   const aimed = view && props.aim?.(view)
   const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
   const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
@@ -865,9 +877,9 @@ export function DeviceFrame(props: Props) {
                   {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
                   {!editing && !drop && !aimed && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
-                  {!editing && more.filter(known).map((id) => outline(id, "selected"))}
-                  {!editing && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
-                  {!editing && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
+                  {!editing && !aimed && more.filter(known).map((id) => outline(id, "selected"))}
+                  {!editing && !aimed && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && !aimed && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
                     const r = rectOf([n])
                     return r && (
@@ -893,6 +905,8 @@ export function DeviceFrame(props: Props) {
                     {photo.dom.localName === "img" ? "Заменить картинку…" : "Заменить фон…"}
                   </MenuItem>
                 )}
+                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{photo.dom.localName === "img" ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
+                {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
                     Нажать на сайте

@@ -115,6 +115,7 @@
   --color-mark-custom: #f59e0b;
   --color-mark-measure: #f0453a;
   --color-mark-foreground: #ffffff;
+  --color-mark-veil: rgb(0 0 0 / 0.6);
 }
 
 @layer base {

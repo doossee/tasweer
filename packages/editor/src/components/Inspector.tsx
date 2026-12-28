@@ -4,6 +4,8 @@ import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Repl
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
+import { IconField } from "@/components/IconField"
+import type { IconDoing } from "@/components/IconSwap"
 import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
@@ -19,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
+import { settledIn } from "@/lib/icons"
 import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
@@ -138,6 +141,8 @@ type ElementProps = {
   part: Part | null
   /** The picture that it is, or only frames. */
   picture: Element | null
+  /** The icon that it is, or has. */
+  icon: IconDoing | null
   /** The list of the code that it shows, or that it is in. */
   things: Things | null
   onThing: ThingDoing
@@ -146,10 +151,11 @@ type ElementProps = {
   send: Send
   onSelect(node: TreeNode): void
   onSwap(): void
+  onMove(): void
   onLighten(src: string, file: File): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, things, onThing, actions, doing, send, onSelect, onSwap, onLighten }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onLighten }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -162,14 +168,15 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
-  const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name))
+  const slot = slotOf(model, el)
+  const settled = settledIn(icon?.icon, el, Boolean(slot))
+  const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
   /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
   const words = props.filter((p) => p.kind === "text")
   const spoken = !instance || el.texts.length > 0 || words.some((p) => p.name in el.props)
   const content = !instance ? props : spoken ? words : []
   const settings = props.filter((p) => !content.includes(p))
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
-  const slot = slotOf(model, el)
   const style = useStyle(dom, model)
   const fixed = instance && fixedLook(model, instance)
   const deaf = isDeaf(model, el)
@@ -255,10 +262,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || content.length > 0 || picture) && (
+      {(el.texts.length > 0 || content.length > 0 || picture || icon) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
-          {picture && <PictureField dom={picture} onSwap={onSwap} onLighten={onLighten} />}
+          {picture && <PictureField model={model} dom={picture} onSwap={onSwap} onMove={onMove} onLighten={onLighten} />}
+          {icon && <IconField model={model} id={id} doing={icon} onStage={(edit) => void stage(edit)} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}
@@ -281,7 +289,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instance ? [] : usualOf(el, dom)}
+            usual={instance ? [] : usualOf(el, dom, model.theme.pair)}
             only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}

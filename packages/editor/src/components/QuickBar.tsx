@@ -1,10 +1,12 @@
 import type { ReactNode } from "react"
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
-import { ChevronUp, Component, ImageUp, Replace, SlidersHorizontal } from "lucide-react"
+import { ChevronUp, Component, ImageUp, Move, Replace, SlidersHorizontal } from "lucide-react"
 
 import { ClassControl } from "@/components/ClassFields"
+import { IconFace, IconSwap, type IconDoing } from "@/components/IconSwap"
 import type { Actions } from "@/components/Inspector"
+import { MOVE } from "@/components/PictureField"
 import { ThingBar } from "@/components/ThingBar"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
@@ -13,6 +15,8 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
+import { useCut } from "@/lib/framing"
+import { squareOf } from "@/lib/icons"
 import { fixedLook, quickOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
@@ -58,7 +62,7 @@ const SETTLE = 400
 const CLEAR = 6
 
 /** Stands by the selected element on the side where it hides the least of the page, and stays inside the canvas when the element does not. */
-export function Floating({ rect, around, height, press, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** Where the pointer was pressed: a second press there is still for the page. */ press?: { x: number; y: number } | null; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
+export function Floating({ rect, around, height, within: own, press, hides, children }: { rect: Rect; /** The window of the site that it is in. */ around?: Rect | null; height: number; /** The screen cuts off what goes over its edge. */ within?: boolean; /** Where the pointer was pressed: a second press there is still for the page. */ press?: { x: number; y: number } | null; /** How much of the page is under a box. */ hides?(box: Rect): number; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   /** The side is chosen once: a bar that jumps while the element changes is hard to use. */
   const side = useRef({ name: "", since: 0 })
@@ -68,8 +72,8 @@ export function Floating({ rect, around, height, press, hides, children }: { rec
     const frame = bar.offsetParent.getBoundingClientRect()
     const area = bar.closest("[data-canvas]")!.getBoundingClientRect()
     const { offsetWidth: w, offsetHeight: h } = bar
-    const least = area.left - frame.left
-    const most = area.right - frame.left - w
+    const least = own ? SPACE : area.left - frame.left
+    const most = (own ? frame.width - SPACE : area.right - frame.left) - w
     const within = (left: number) => Math.max(least, Math.min(left, most))
     const above = rect.top - h - SPACE
     const below = rect.bottom + SPACE
@@ -140,15 +144,20 @@ type Props = {
   /** The blocks around this one, nearest first. */
   outside: TreeNode[]
   onSelect(node: TreeNode): void
-  /** Another picture can be asked for. */
-  onSwap?(): void
+  /** The picture that it is, or only frames. */
+  picture: Element | null
+  /** The icon that it is, or has. */
+  icon: IconDoing | null
+  onSwap(): void
+  onMove(): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, onSwap }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
+  const cut = useCut(picture, model)
   const custom = model.custom.find((c) => c.id === id)
   const target = custom && model.components[custom.component]
 
@@ -156,12 +165,21 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
   const ownCorners = instance && el.className && tokens(el.className.classes).some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
   const slot = (instance && !ownCorners) || (el.component && !model.components[el.component].takesClass) ? null : (el.className ?? (el.hasClassName ? null : { target: el.id, classes: "" }))
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
+  const swap = icon && (
+    <IconSwap model={model} doing={icon} by="bar">
+      <Button variant="ghost" size="sm" className="px-2" aria-label="Сменить иконку">
+        <IconFace face={icon.icon.face} />
+        {icon.icon.by === id && "Сменить"}
+      </Button>
+    </IconSwap>
+  )
 
   return (
     <Panel data-quick="" className="max-w-full flex-row items-center gap-0.5 rounded-xl p-1 shadow-lg">
       {thing?.inner ? (
         <>
           <ThingBar thing={thing} name={nameOfThing(thing, thing.index)} doing={onThing} />
+          {swap}
           <Tooltip label={`Выбрать ${nameOf(model, el)} целиком`} keys="⇧Enter">
             <Button variant="ghost" size="sm" className={cn("max-w-32 px-2", instance && "text-component", custom && "text-custom")} onClick={onWhole}>
               <span className="truncate">{nameOf(model, el)}</span>
@@ -203,7 +221,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
             </Tooltip>
           )}
 
-          {onSwap && (
+          {picture && (
             <Tooltip label="Другая картинка с компьютера. Её можно и перетащить сюда">
               <Button variant="ghost" size="sm" className="px-2" onClick={onSwap}>
                 <ImageUp />
@@ -211,6 +229,16 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
               </Button>
             </Tooltip>
           )}
+          {cut && (
+            <Tooltip label={MOVE}>
+              <Button variant="ghost" size="sm" className="px-2" onClick={onMove}>
+                <Move />
+                Сдвинуть
+              </Button>
+            </Tooltip>
+          )}
+
+          {swap}
 
           {custom && target && (
             <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>
@@ -258,7 +286,8 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
               const sides = sidesOf(property)
               const find = (properties: string[]) => acting(classes, properties, width, model.theme)
               const at = sides ? decides(sides, find) : find([property])
-              const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : [property], width, model.theme)
+              const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : property === "size" ? [property, "w"] : [property], width, model.theme)
+              const when = (next: string | null) => next && (condition ? `${condition}:${next}` : next)
               return (
                 <ClassControl
                   key={property}
@@ -272,7 +301,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
                   resolveColor={actions.resolveColor}
                   look="bare"
                   onPreview={actions.preview}
-                  onChange={(next) => actions.stage({ type: "class", target, changes: sides ? sideChanges(sides, classes, condition, next) : { [`${condition}/${property}`]: next && (condition ? `${condition}:${next}` : next) } })}
+                  onChange={(next) => actions.stage({ type: "class", target, changes: sides ? sideChanges(sides, classes, condition, next) : property === "size" ? squareOf(classes, condition, next, model.theme.pair) : { [`${condition}/${property}`]: when(next) } })}
                 />
               )
             })}

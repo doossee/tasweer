@@ -1,4 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
+import { isLarge } from "@/lib/icons"
 import { propName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -17,19 +18,23 @@ const TAGS: Record<string, string> = {
   main: "Содержимое", section: "Секция", header: "Шапка", footer: "Подвал", nav: "Навигация", aside: "Боковая панель",
   form: "Форма", ul: "Список", ol: "Список", li: "Пункт списка", img: "Картинка", svg: "Иконка", button: "Кнопка", input: "Поле", a: "Ссылка", Link: "Ссылка", NavLink: "Ссылка",
   h1: "Заголовок 1", h2: "Заголовок 2", h3: "Заголовок 3", p: "Абзац", span: "Текст", label: "Подпись",
+  g: "Группа", path: "Контур", line: "Линия", polyline: "Линия", polygon: "Фигура", rect: "Прямоугольник", circle: "Круг", ellipse: "Овал",
 }
 
 /** What a person would call this element, instead of its tag. */
 export function nameOf(model: Model, el: ElementInfo): string {
   if (el.component) return model.components[el.component].name
+  if (el.icon) return TAGS.svg
   if (el.tag === "div") {
     const classes = tokens(el.className?.classes ?? "")
     if (classes.includes("grid")) return "Сетка"
     if (classes.includes("flex")) return classes.includes("flex-col") ? "Колонка" : "Ряд"
     return "Блок"
   }
-  // `item.icon`: which one it is, only the data knows.
-  return TAGS[el.tag] ?? (/icon$/i.test(el.tag) ? TAGS.svg : el.tag)
+  // `item.icon`: which one it is, only the data knows, and that it is one at all, the page.
+  const dom = page?.byId.get(el.id)?.[0]?.doms[0]
+  if (el.tag === "svg") return dom && isLarge(dom) ? "Рисунок" : TAGS.svg
+  return TAGS[el.tag] ?? (/icon$/i.test(el.tag) || dom?.localName === "svg" ? TAGS.svg : el.tag)
 }
 
 /** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */
@@ -172,6 +177,7 @@ function describe(model: Model, e: Edit): string {
     case "insert":
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       if (shown) return others.length ? `Новые картинки: ${others.length + 1}` : `Новая картинка: ${shown}`
+      if ("icon" in e) return `Новая иконка: ${e.icon.name}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
@@ -183,10 +189,12 @@ function describe(model: Model, e: Edit): string {
       return `Текст: ${quote(e.value)}`
     case "phrase":
       return `${name(e.id)}: своя фраза`
+    case "icon":
+      return `Другая иконка: ${e.name}`
     case "picture":
-      return `Другая картинка: ${shown}`
+      return `${e.picture?.moved ? "Картинка сдвинута" : "Другая картинка"}: ${shown}`
     case "patch":
-      if (shown) return `${e.picture!.light ? "Картинка легче" : "Другая картинка"}: ${shown}`
+      if (shown) return `${e.picture!.light ? "Картинка легче" : e.picture!.moved ? "Картинка сдвинута" : "Другая картинка"}: ${shown}`
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       return `Claude: ${quote(e.name)}`
     case "asset":

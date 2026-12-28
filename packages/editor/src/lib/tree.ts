@@ -13,7 +13,8 @@ type Fiber = {
   sibling: Fiber | null
 }
 
-const HOST_TAGS = new Set([5, 26, 27])
+/** Kinds of fibers that are elements of the page. */
+export const HOST_TAGS = new Set([5, 26, 27])
 
 export function readTree(doc: Document): Tree {
   const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
@@ -64,6 +65,12 @@ export const chainOf = (node: TreeNode | null) => {
   const chain: TreeNode[] = []
   for (let n = node; n; n = n.parent) chain.push(n)
   return chain
+}
+
+/** The block that something on the page belongs to. What a library has made has none of its own. */
+export function blockOf(tree: Tree | undefined, dom: Node | null): TreeNode | null {
+  while (dom && !tree?.byDom.has(dom as Element)) dom = dom.parentElement
+  return dom && tree!.byDom.get(dom as Element)!
 }
 
 /** How an element looks. A page that is being loaded anew has left its window, and in this one nothing of it has any look. */

@@ -43,14 +43,20 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
     flex,
     // What comes from code may be words as well as blocks, and only the page knows.
     text: el.texts.length > 0 || el.phrases.length > 0 || (el.dynamicText && !!dom && speaks(dom)),
-    picture: ["img", "svg", "video", "canvas"].includes(el.tag),
+    picture: ["img", "video", "canvas"].includes(el.tag),
     box: ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius"),
     has,
   }
 }
 
+/** An icon has nothing but its size and its colour, and a line of its drawing not even that. */
+const isDrawing = (el: ElementInfo, dom: Element | undefined) => Boolean(el.icon) || el.tag === "svg" || (!el.component && dom?.localName === "svg")
+const isLine = (dom: Element | undefined) => Boolean(dom?.parentElement?.closest("svg"))
+
 /** The few for the bar by the element. */
 export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
+  if (isLine(dom)) return []
+  if (isDrawing(el, dom)) return ["size", "color"]
   const { grid, flex, text, picture, box, has } = kindOf(el, dom)
   if (text) return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]
   if (grid) return ["cols", "gap", ...(has("px", "py") ? ["px", "py"] : ["p"]), "radius"]
@@ -59,9 +65,11 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
   return ["bg", ...(has("px", "py") ? ["px", "py"] : ["p"]), ...(has("maxW") ? ["maxW"] : []), "radius"]
 }
 
-/** What the panel shows even while nothing is set. */
-export function usualOf(el: ElementInfo, dom: Element | undefined): string[] {
-  const { grid, flex, text, picture } = kindOf(el, dom)
+/** What the panel shows even while nothing is set. `pair`: the design system has one class for the width and the height. */
+export function usualOf(el: ElementInfo, dom: Element | undefined, pair: boolean): string[] {
+  const { grid, flex, text, picture, has } = kindOf(el, dom)
+  if (isLine(dom)) return []
+  if (isDrawing(el, dom)) return [...(pair && !has("w", "h") ? ["size"] : ["w", "h"]), "color"]
   return [
     ...(text ? ["fontSize", "weight", "color", "align"] : []),
     ...(grid ? ["cols", "gap"] : flex ? ["direction", "items", "justify", "gap"] : []),

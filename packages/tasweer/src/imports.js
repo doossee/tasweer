@@ -27,7 +27,7 @@ function rename(name, taken) {
 
 /**
  * Make names of other files available in this module, at one place of it at least.
- * @param {{ component: string, imported?: string, importPath: string | null, local?: string, resolved?: string[], typeOnly?: boolean }[]} wanted
+ * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean }[]} wanted `other` is what it goes by where its own name is taken
  * @returns {Map<string, string>} the local name of each
  */
 export function addImports(s, mod, wanted, place) {
@@ -36,7 +36,7 @@ export function addImports(s, mod, wanted, place) {
   // A component called Error or Map would take the place of the built-in one this file uses.
   const taken = new Set([...mod.names, ...used(mod.ast)])
   const missing = new Map()
-  for (const { component, imported = component, importPath, local: own = component, resolved = [], typeOnly = false } of wanted) {
+  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false } of wanted) {
     const sources = [importPath, ...resolved]
     const alone = /^(\*|default)$/.test(imported)
     // React is the same by either of its two names.
@@ -44,7 +44,7 @@ export function addImports(s, mod, wanted, place) {
     const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
     if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
-    const local = known?.local ?? (!importPath ? own : taken.has(component) ? rename(component, taken) : component)
+    const local = known?.local ?? (!importPath ? own : [component, other].find((name) => name && !taken.has(name)) ?? rename(component, taken))
     locals.set(component, local)
     if (known || !importPath) continue
     taken.add(local)
@@ -73,6 +73,10 @@ function addFirst(s, { code, ast: { program } }, lines) {
   else s.appendRight(code.startsWith('\uFEFF') ? 1 : 0, `${lines}\n\n`)
 }
 
+/** The quotes that a file is written with: those of its imports, or of its first string when it has none. */
+export const quoteOf = (code) => (code.match(/\bfrom\s+(["'])/) ?? code.match(/(["'])/))?.[1] ?? '"'
+const endOf = (code) => ((/\bfrom\s+["']/.test(code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(code) ? ';' : '')
+
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
 function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const { code, importNodes: nodes } = mod
@@ -80,16 +84,18 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   const host = !base && nodes.find((n) => sources.includes(n.source.value) && (n.importKind === 'type') === typeOnly && n.specifiers.some((x) => x.type === 'ImportSpecifier'))
   if (host) {
     const present = host.specifiers.filter((x) => x.type === 'ImportSpecifier')
+    // Where each name has a line of its own, a new one gets one too.
+    const [indent, ...others] = present.map((x) => code.slice(lineStart(code, x.start), x.start))
+    const gap = [indent, ...others].every((before) => !before.trim()) ? `,\n${indent}` : ', '
     for (const { name, spec } of named) {
       const next = present.find((x) => compare(x.imported.name, name) > 0)
-      next ? s.appendLeft(next.start, `${spec}, `) : s.appendLeft(present.at(-1).end, `, ${spec}`)
+      next ? s.appendLeft(next.start, `${spec}${gap}`) : s.appendLeft(present.at(-1).end, `${gap}${spec}`)
     }
     return
   }
-  const quote = /from\s+'/.test(code) ? "'" : '"'
-  const semi = /from\s+["'][^"']+["'];/.test(code) ? ';' : ''
+  const quote = quoteOf(code)
   const names = [base, named.length && `{ ${named.map((n) => n.spec).join(', ')} }`].filter(Boolean).join(', ')
-  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${semi}`
+  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${endOf(code)}`
   if (!nodes.length) return line
   const kin = (n) => (n.source.value.startsWith('.') === importPath.startsWith('.') ? common(n.source.value, importPath) + 1 : 0)
   const best = Math.max(...nodes.map(kin))

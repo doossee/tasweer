@@ -1,6 +1,7 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
+import { changeIcon } from './icons.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
@@ -126,6 +127,7 @@ const change = {
     for (const { start, end } of keys) s.overwrite(start + 1, end - 1, edit.value)
   },
   list: (s, mod, edit) => changeList(s, mod.file, mod.code, mod.ast, edit),
+  icon: changeIcon,
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
   },
@@ -136,7 +138,9 @@ const change = {
     const node = placesOf(value)[edit.at]?.node
     if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
     const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
-    s.overwrite(node.start, node.end, node === value && !/^["']/.test(code) ? `{${code}}` : code)
+    // Only code needs the braces of `{photo}`.
+    if (node === value.expression && /^(["'])[^"'&\\]*\1$/.test(code)) s.overwrite(value.start, value.end, `"${code.slice(1, -1)}"`)
+    else s.overwrite(node.start, node.end, node === value && !/^["']/.test(code) ? `{${code}}` : code)
     for (const name of ['srcSet', 'srcset', 'sizes']) if (name !== edit.name && attrNode(element, name)) setAttr(s, mod, element, name, null)
     const frame = mod.elements.get(element.parent)
     if (frame?.tag === 'picture') for (const one of frame.node.children) if (one.type === 'JSXElement' && tagName(one.openingElement.name) === 'source') remove(s, mod, frame.node, one)
