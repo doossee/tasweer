@@ -55,7 +55,11 @@ test('правки проверяются, Claude исправляет найд�
 
     // Accepted: the update brings the edits with the code, and nothing of them is left here.
     site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')
-    model = await site.call('git-update', {})
+    const order = []
+    const ask = (name, body) => site.call(name, body).then((answer) => (order.push(name), answer))
+    // Whoever asks meanwhile whether the project is open does not wait.
+    ;[model] = await Promise.all([ask('git-update', {}), ask('ping')])
+    assert.deepEqual(order, ['ping', 'git-update'])
     assert.deepEqual([model.clash, model.edits.length, model.written, model.git.behind, model.sessions[0].status], [[], 0, [], 0, 'merged'])
     assert.match(fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8'), /Это хорошо/)
     assert.equal(site.git('status', '--porcelain', '--untracked-files=no'), '')

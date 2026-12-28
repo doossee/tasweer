@@ -76,7 +76,8 @@ export class Projects {
     const attempt = (project.attempt = Symbol())
     this.set(project, { status: 'starting', error: '', needs: null, log: '' })
     // Already started from a terminal: two servers would fight over the same drafts.
-    if (project.url && (await isRunning(project))) return this.set(project, { status: 'running' })
+    const url = known().find((p) => p.root === root)?.url
+    if (url && (await isRunning({ root, url }))) return this.set(project, { url, status: 'running' })
     const { execPath, env } = await nodeFor(await this.host.env, root)
     if (project.attempt !== attempt || project.status !== 'starting') return
     const { child, ready } = start(root, { execPath, env, onLog: (log) => (project.log = log) })

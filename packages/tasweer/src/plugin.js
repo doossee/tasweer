@@ -15,7 +15,7 @@ import { adoptProject } from './legacy.js'
 import { Project } from './project.js'
 import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
 import { needsReload } from './reload.js'
-import { forget, launch, others, register } from './registry.js'
+import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
 import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions } from './sessions.js'
@@ -52,7 +52,7 @@ export default function tasweer(given = {}, chosen = false) {
   let config
   let classFile
   let options
-  /** Set when the project loads the plugin itself and was also opened with the command. */
+  /** Set when the project loads the plugin itself and was also opened with the command, or is open elsewhere. */
   let spare = false
 
   const plugin = {
@@ -78,6 +78,12 @@ export default function tasweer(given = {}, chosen = false) {
 
     async configureServer(server) {
       if (spare) return
+      // The command has looked before it started the server.
+      const other = chosen ? null : await editorOf(config.root)
+      if (other) {
+        spare = true
+        return config.logger.warn(`  Tasweer: проект уже открыт в редакторе, ${other}\n  Здесь сайт работает без редактора: два сервера спорили бы за одни и те же правки.`)
+      }
       const env = clientOf(server)
       adoptProject(config.root)
       options = readConfig(config.root, given)
@@ -795,7 +801,7 @@ export default function tasweer(given = {}, chosen = false) {
         sessions.save()
         return state()
       },
-      ping: () => ({ root: project.root }),
+      ping: () => ({ root: project.root, pid: process.pid }),
       async original({ on }) {
         project.showOriginal = Boolean(on)
         await refresh([...new Set(project.edits.map((e) => e.file))])
@@ -1017,8 +1023,8 @@ export default function tasweer(given = {}, chosen = false) {
           for await (const chunk of req) raw += chunk
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
-        // These take long and leave the drafts alone.
-        const apart = ['project-open', 'speech-text', 'git-look', 'send-log'].includes(name)
+        // These take long and leave the drafts alone, or are not to wait for those that take long.
+        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping'].includes(name)
         const result = apart ? handler(body) : queue.then(() => handler(body))
         if (!apart) queue = result.catch(() => {})
         const answer = await result
