@@ -881,6 +881,16 @@ export class Project {
     }
   }
 
+  /** What is in the files and in no commit yet, in the words it had as a draft: by now its blocks may be gone. A file that is written for the first time after a commit starts anew. */
+  told(written) {
+    let told = []
+    for (const { edits, files = {}, said = {} } of this.past) {
+      told = told.filter(({ file }) => !files[file]?.first)
+      told.push(...edits.filter((e) => files[e.file] && written.has(e.file) && said[e.uid]).map(({ uid, file }) => ({ uid, file, ...said[uid] })))
+    }
+    return told
+  }
+
   remember(step) {
     this.past = [...this.past, step].slice(-HISTORY)
     this.future = []

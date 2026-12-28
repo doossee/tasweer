@@ -56,7 +56,7 @@ import { cn } from "@/lib/utils"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { knowPage, labelAll, labelOf, places, plural, usagesOf } from "@/lib/words"
+import { knowPage, labelAll, labelOf, places, plural, retell, usagesOf } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -572,7 +572,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (p.id && model.elements[p.id]) reveal(p.id)
   }
   const apply = async () => {
-    const next = await send("apply")
+    const next = await send("apply", { said: retell(model) })
     if (next) finish(`Записано: ${plural(next.applied!.length, "файл", "файла", "файлов")}`)
   }
   /** What goes before a review goes on by itself, and the panel shows how far it is. */
@@ -587,7 +587,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (next) openTask(next.tasks[0].id)
   }
   const commit = async (message: string, target: CommitTarget) => {
-    const next = await send("commit", { message, target })
+    const next = await send("commit", { message, target, said: retell(model) })
     if (!next) return
     if (next.commitError) finish(`Файлы записаны, но коммит не создан. ${next.commitError}`, true)
     else finish(next.branch ? `Коммит ${next.commit} в ветке ${next.branch}. Ваши файлы не менялись.` : `Коммит ${next.commit} создан`)
@@ -1216,6 +1216,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     {delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(model.edits.length, "правка", "правки", "правок") : "Записано"}
                   </Button>
                 </Tooltip>
+              )}
+              {session?.status === "applied" && model.written.length > 0 && model.git.server && !delivery && (
+                <Button size="sm" className="ml-1" disabled={busy || checking} onClick={() => tryApply("send")}>
+                  Отправить на проверку
+                </Button>
               )}
               {model.edits.length > 0 && (
                 <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking} sent={session?.status === "sent"} onApply={() => tryApply()} onSend={() => tryApply("send")} />

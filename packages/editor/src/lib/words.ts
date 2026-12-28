@@ -1,4 +1,4 @@
-import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
+import type { Changes, Edit, ElementInfo, Model, Session, Told } from "@/lib/api"
 import { describeChange } from "@/lib/properties"
 import { chainOf, firstWords, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
@@ -110,6 +110,15 @@ export function describe(model: Model, e: Edit): string {
       return `Новый вариант ${e.name}`
   }
 }
+
+/** The edits in words, for the time when they are in the files and their blocks are called otherwise. */
+export const retell = (model: Model): Record<string, Told> =>
+  Object.fromEntries(
+    model.edits.map((e) => {
+      const id = e.type === "class" ? e.target : "id" in e ? e.id : ""
+      return [e.uid, { text: describe(model, e), about: model.elements[id] ? labelOf(model, id) : e.file }]
+    })
+  )
 
 export const STATUS: Record<Session["status"], { label: string; tone: "default" | "component" | "custom" | "success" }> = {
   draft: { label: "В работе", tone: "custom" },

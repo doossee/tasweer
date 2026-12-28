@@ -57,7 +57,7 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
       <div className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="grid gap-3 p-2 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <div className="min-w-0">
-            <div className="flex items-center gap-1 pb-1 pl-2">
+            <div hidden={!model.edits.length} className="flex items-center gap-1 pb-1 pl-2">
               <PanelNote className="flex-1">{plural(model.edits.length, "правка", "правки", "правок")}</PanelNote>
               <Tooltip label={model.showOriginal ? "Показать с правками" : "Показать, как было до правок"} command="original">
                 <Button variant="ghost" size="icon-sm" aria-label="Показать без правок" aria-pressed={model.showOriginal} disabled={!model.edits.length} onClick={onOriginal}>
@@ -82,7 +82,7 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
                 </Button>
               </div>
             ))}
-            {model.written.length > 0 && <PanelNote className="p-2">Записано в файлы, но не в коммите: {model.written.join(", ")}</PanelNote>}
+            {model.written.length > 0 && <Written model={model} />}
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             {diff?.files.map((f) => <DiffFile key={f.file} {...f} />)}
@@ -146,5 +146,22 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
         )}
       </footer>
     </>
+  )
+}
+
+/** What is in the files already, and waits for a commit. */
+function Written({ model: { written, told, git } }: { model: Model }) {
+  const others = written.filter((file) => !told.some((e) => e.file === file))
+  return (
+    <section data-written="" className="flex flex-col pt-1">
+      <PanelNote className="px-2 pb-1">Записано в файлы{git.repo && ", в коммите ещё нет"}</PanelNote>
+      {told.map((e) => (
+        <div key={e.uid} className="px-2 py-1.5">
+          <p className="wrap-break-word">{e.text}</p>
+          <p className="truncate text-xs text-muted-foreground">{e.about}</p>
+        </div>
+      ))}
+      {others.length > 0 && <PanelNote className="px-2 py-1.5 wrap-break-word">{told.length > 0 && "А также "}{others.join(", ")}</PanelNote>}
+    </section>
   )
 }
