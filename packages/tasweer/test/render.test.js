@@ -571,27 +571,38 @@ const boxes = { 'src/A.tsx': box('A', ['<h1>A</h1>', '<p>Block</p>', '<h2>End</h
 /** Finds an element of the page as it is now. */
 const finder = (p) => (file, tag) => [...p.live(p.read(file)).elements.values()].find((e) => e.tag === tag).id
 
-test('блок, который перенесли несколько раз, не теряется вместе с последним шагом', async () => {
+test('блок, который перенесли несколько раз, не теряется, какой бы шаг ни сняли', async () => {
   const { p } = project(boxes)
   const at = finder(p)
   const now = () => Object.keys(boxes).map((file) => p.current(file))
-  const carry = (from, to, tag) => stage(p, { type: 'move', id: at(from, 'p'), place: { after: at(to, tag) }, name: 'p' })
+  const carry = (from, to, tag, what = 'p') => stage(p, { type: 'move', id: at(from, what), place: { after: at(to, tag) }, name: what })
   await carry('src/A.tsx', 'src/B.tsx', 'i')
+  const there = now()
   await carry('src/B.tsx', 'src/A.tsx', 'h2')
-  assert.equal(now()[0], box('A', ['<h1>A</h1>', '<h2>End</h2>', '<p>Block</p>']))
+  assert.deepEqual(now(), [box('A', ['<h1>A</h1>', '<h2>End</h2>', '<p>Block</p>']), boxes['src/B.tsx'], boxes['src/C.tsx']])
   p.unstage(p.edits.at(-1).uid)
-  assert.deepEqual(now(), Object.values(boxes))
-  // The same through another file.
-  await carry('src/A.tsx', 'src/B.tsx', 'i')
-  await carry('src/B.tsx', 'src/C.tsx', 'b')
-  p.unstage(p.edits[0].uid)
+  assert.deepEqual(now(), there)
+  // Back in its own place nothing is left to tell.
+  await carry('src/B.tsx', 'src/A.tsx', 'h1')
   assert.deepEqual([now(), p.edits], [Object.values(boxes), []])
-  // Another edit keeps the first step in its place: then the second one goes with it.
+  // Without the first step there is nothing to carry on.
   await carry('src/A.tsx', 'src/B.tsx', 'i')
-  await stage(p, { type: 'text', id: at('src/B.tsx', 'i'), index: 0, value: 'BB' })
   await carry('src/B.tsx', 'src/C.tsx', 'b')
-  p.unstage(p.edits[0].uid)
-  assert.deepEqual(now(), [boxes['src/A.tsx'], box('B', ['<i>BB</i>']), boxes['src/C.tsx']])
+  p.unstage(p.edits.find((e) => e.file === 'src/A.tsx').uid)
+  assert.deepEqual([now(), p.edits], [Object.values(boxes), []])
+})
+
+test('блок возвращается, когда снимают то, что в нём сделали до переноса', async () => {
+  const files = { ...boxes, 'src/A.tsx': box('A', ['<section>', '  <p>Block</p>', '  <u>1</u>', '</section>', '<h2>End</h2>']) }
+  for (const first of [{ type: 'text', index: 0, value: 'New' }, { type: 'move', place: { file: 'src/C.tsx', tag: 'b' } }, { type: 'move', place: { file: 'src/A.tsx', tag: 'h2' } }]) {
+    const { p } = project(files)
+    const at = finder(p)
+    await stage(p, { ...first, id: at('src/A.tsx', 'p'), ...(first.place && { place: { after: at(first.place.file, first.place.tag) } }) })
+    const { uid } = p.edits[0]
+    await stage(p, { type: 'move', id: at('src/A.tsx', 'section'), place: { after: at('src/B.tsx', 'i') } })
+    p.unstage(uid)
+    assert.deepEqual([Object.keys(files).map((file) => p.current(file)), p.edits], [Object.values(files), []])
+  }
 })
 
 test('правка, которой нет места, ждёт вместе со своей второй половиной', async () => {
@@ -605,6 +616,11 @@ test('правка, которой нет места, ждёт вместе со
   assert.equal(read('src/A.tsx'), boxes['src/A.tsx'].replace('>A<', '>AA<'))
   assert.deepEqual(p.edits.map((e) => e.type), ['insert', 'remove'])
   assert.deepEqual(await p.write(), [])
+  // The place is there again, but the block itself has got other words in the code.
+  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), boxes['src/B.tsx'])
+  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [false, false])
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('Block', 'New words'))
+  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [true, true])
 })
 
 test('файлы пишутся все или ни одного', async () => {

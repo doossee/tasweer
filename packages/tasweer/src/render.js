@@ -25,6 +25,8 @@ const nameEnd = ({ node: { openingElement: open } }) => (open.typeArguments ?? o
 /** Adds the id every element carries while it is a draft. Before spreads, so the page's instance wins. */
 export const mark = (s, element, id) => s.appendLeft(nameEnd(element), ` ${MARK}="${id}"`)
 export const unmarked = (code) => code.replace(new RegExp(` ${MARK}="[^"]*"`, 'g'), '')
+/** What a piece of code says, wherever it stands. */
+export const sourceOf = (mod, node) => unmarked(mod.code.slice(node.start, node.end)).replace(/\s+/g, ' ')
 
 function setAttr(s, mod, element, name, value) {
   const existing = attrNode(element, name)
@@ -153,6 +155,7 @@ const change = {
   remove(s, mod, edit) {
     const element = movable(mod, edit.id)
     const { node, whole } = element
+    if (edit.was !== undefined && sourceOf(mod, whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
     // One that goes to another file takes all of the condition along.
     if (edit.to || whole === node || !shows(whole.expression, node)) return takeOut(s, mod, element)
     const { parenthesized, parenStart } = node.extra ?? {}

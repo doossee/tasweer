@@ -16,7 +16,7 @@ import { findPhrases, languageOf, readLocales } from './locales.js'
 import { parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
-import { EditError, unmarked } from './render.js'
+import { EditError, sourceOf, unmarked } from './render.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
@@ -171,10 +171,15 @@ export class Project {
         const { failed } = mod ? fold(mod, mine) : foldText(file, this.disk(file), mine)
         for (const e of edits) if (failed.has(e) || !mine.includes(e)) stale.add(e)
       }
-      const pairs = new Set([...stale].map((e) => e.pair).filter(Boolean))
-      for (const e of this.edits) if (pairs.has(e.pair) && !stale.has(e)) for (const set of [stale, halves]) set.add(e)
+      for (const e of this.pairedWith([...stale])) if (!stale.has(e)) for (const set of [stale, halves]) set.add(e)
     } while (stale.size > found)
     return stale
+  }
+
+  /** Edits that were made together with these. */
+  pairedWith(edits) {
+    const pairs = new Set(edits.map((e) => e.pair).filter(Boolean))
+    return this.edits.filter((e) => pairs.has(e.pair))
   }
 
   async resolveFile(source, file) {
@@ -188,7 +193,7 @@ export class Project {
   }
 
   /** What a file takes and gives, also when it holds no components. */
-  sourceOf(file, mods) {
+  moduleOf(file, mods) {
     const mod = mods.get(file)
     if (mod) return mod
     try {
@@ -202,7 +207,7 @@ export class Project {
   /** The component behind an exported name, also when index files pass it on. */
   async exported(file, name, mods, any = false, depth = 0) {
     if (!file || depth > 5) return null
-    const source = this.sourceOf(file, mods)
+    const source = this.moduleOf(file, mods)
     if (!source) return null
     const local = source.exports.get(name)
     if (local && (source.components?.has(local) || (any && !source.imports.some((i) => i.local === local)))) return `${file}#${local}`
@@ -249,9 +254,9 @@ export class Project {
 
   /** Whether each component that calls a hook gets something of its own from it. A hook of a package is known only by its name. */
   async isOwn(hook, file, mods, depth = 0) {
-    const i = this.sourceOf(file, mods)?.imports.find((x) => x.local === hook)
+    const i = this.moduleOf(file, mods)?.imports.find((x) => x.local === hook)
     const [home, name] = (i ? await this.keyOf(i, file, mods) : `${file}#${hook}`)?.split('#') ?? []
-    const source = home && depth < 5 && this.sourceOf(home, mods)
+    const source = home && depth < 5 && this.moduleOf(home, mods)
     const fn = source && functionOf(source.ast, name)
     if (!fn) return OWN.test(i && i.imported !== 'default' ? i.imported : hook)
     const own = new Set()
@@ -487,12 +492,27 @@ export class Project {
     }
     const after = fold(mod, next)
     if (after.failed.size > before.failed.size) throw new EditError('Правка не сочетается с предыдущими.')
-    if (output(mod, after.draft) === mod.code) next = next.filter((e) => after.failed.has(e))
 
     this.sources[mod.rev] = mod.code
     this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...next]
+    this.settle(mod.file)
     const born = bornId(mod.file, edit.uid)
     return { files: [mod.file], select: after.draft.elements.has(born) ? born : null }
+  }
+
+  /** Edits that leave a file as it was vanish. A block that came through several files does so only when all of them are. */
+  settle(file) {
+    const files = new Set([file])
+    for (const one of files) for (const e of this.pairedWith(this.edits.filter((e) => e.file === one))) files.add(e.file)
+    const kept = []
+    for (const one of files) {
+      const mod = this.isModule(one) && this.readOrNull(one)
+      if (!mod) return
+      const { draft, failed } = fold(mod, this.editsFor(mod))
+      if (output(mod, draft) !== mod.code) return
+      kept.push(...this.edits.filter((e) => e.file === one && (e.rev !== mod.rev || failed.has(e))))
+    }
+    this.edits = this.edits.filter((e) => !files.has(e.file) || kept.includes(e))
   }
 
   /** Edits that were made as one, in their order. */
@@ -515,11 +535,10 @@ export class Project {
   async carry(input, mod, mods) {
     const live = this.live(mod)
     const ready = await this.packed(live, input.id, input.place, mods)
-    const came = this.edits.find((e) => e.pair && bornId(e.file, e.uid) === input.id)
-    let pair = randomBytes(4).toString('hex')
-    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, to: fileOf(addressOf(input.place)) })
-    // It was only passing through here, so it has come from where it was before.
-    if (came && !this.edits.includes(came)) ({ pair } = came)
+    const pair = randomBytes(4).toString('hex')
+    // What is changed in it here later has not gone there, so it has to stay then.
+    const was = sourceOf(live, live.elements.get(input.id).whole)
+    const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
     const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file })
     return { files: [...gone.files, ...born.files], select: born.select }
   }
@@ -987,8 +1006,7 @@ export class Project {
     while (next.length) {
       const before = this.edits
       files.push(...this.unstageOne(next.pop()))
-      const pairs = new Set(before.filter((e) => e.pair && !this.edits.includes(e)).map((e) => e.pair))
-      next.push(...this.edits.filter((e) => pairs.has(e.pair)).map((e) => e.uid))
+      next.push(...this.pairedWith(before.filter((e) => !this.edits.includes(e))).map((e) => e.uid))
     }
     return files
   }
@@ -1030,7 +1048,8 @@ export class Project {
         continue
       }
       const mod = this.read(file)
-      out.push({ file, before, after: await this.formatted(file, mod.code, output(mod, fold(mod, edits).draft)) })
+      const code = output(mod, fold(mod, edits).draft)
+      if (before === null || code !== before) out.push({ file, before, after: await this.formatted(file, mod.code, code) })
     }
     return out
   }
@@ -1057,7 +1076,7 @@ export class Project {
     if (!written.length) return []
     this.putAll(written)
     this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after }) => [file, { before, after }])) })
-    this.edits = this.edits.filter((e) => stale.has(e) || !written.some((o) => o.file === e.file))
+    this.edits = this.edits.filter((e) => stale.has(e))
     return written.map((o) => o.file)
   }
 }
