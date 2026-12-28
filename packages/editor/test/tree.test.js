@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import './alias.js'
 
-registerHooks({
-  resolve: (name, context, next) => next(name.startsWith('@/') ? new URL(`../src/${name.slice(2)}.ts`, import.meta.url).href : /^\.\/\w+$/.test(name) && context.parentURL?.endsWith('.ts') ? `${name}.ts` : name, context),
-})
 const { aroundAll, homesOf, isFrame, meant, partAt } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
@@ -34,6 +31,7 @@ const written = [
   ['link', 'Menu', { parent: 'list', component: 'Link', loop: true }],
   ['link-foot', 'Other', { component: 'Link' }],
   ['a', 'Link', { tag: 'a', dynamicText: true }],
+  ['glyph', null, { tag: 'Glyph' }],
   ['title', 'Shell', { parent: 'root', tag: 'h1', list: 'root', unit: 1, moves: true, dynamicText: true }],
   ['page', 'Orders', { parent: 'shell' }],
   ['filter', 'Orders', { parent: 'page', list: 'page', moves: true }],
@@ -52,7 +50,7 @@ const ownerDocument = { documentElement: { clientWidth: 1000, clientHeight: 800 
 ownerDocument.documentElement.ownerDocument = ownerDocument
 globalThis.NodeFilter = { SHOW_TEXT: 4 }
 const tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
-/** `[id, [left, top, right, bottom], ...children]`: without a place of its own a component stands where its root does. */
+/** `[id, [left, top, right, bottom], ...children]`: without a place of its own a component stands where its root does. A glyph is an icon. */
 function build([id, at, ...inside], parent = null) {
   const node = { id, parent, children: [], doms: [] }
   tree.all.push(node)
@@ -60,7 +58,7 @@ function build([id, at, ...inside], parent = null) {
   node.children = inside.map((child) => build(child, node))
   if (at) {
     const [left, top, right, bottom] = at
-    node.doms = [{ localName: 'div', parentNode: parent, children: [], childElementCount: 0, textContent: '', ownerDocument, matches: () => false, getBoundingClientRect: () => ({ left, top, right, bottom, width: right - left, height: bottom - top }) }]
+    node.doms = [{ localName: id === 'glyph' ? 'svg' : 'div', parentNode: parent, children: [], childElementCount: 0, textContent: '', ownerDocument, matches: () => false, getBoundingClientRect: () => ({ left, top, right, bottom, width: right - left, height: bottom - top }) }]
     tree.byDom.set(node.doms[0], node)
   } else node.doms = node.children[0].doms
   return node
@@ -68,7 +66,7 @@ function build([id, at, ...inside], parent = null) {
 const row = (n) => ['cell', [220, 300 + n * 40, 980, 340 + n * 40], ['mark', null, ['dot', [230, 310 + n * 40, 260, 330 + n * 40]]]]
 tree.roots = [
   build(['layout', null, ['shell', null, ['root', [0, 0, 1000, 800],
-    ['aside', [0, 0, 200, 800], ['menu', null, ['list', [0, 100, 200, 400], ['link', null, ['a', [10, 100, 190, 140]]], ['link', null, ['a', [10, 140, 190, 180]]]]]],
+    ['aside', [0, 0, 200, 800], ['menu', null, ['list', [0, 100, 200, 400], ['link', null, ['a', [10, 100, 190, 140]]], ['link', null, ['a', [10, 140, 190, 180], ['glyph', [12, 150, 32, 170]]]]]]],
     ['title', [220, 20, 400, 60]],
     ['shell', null, ['page', [200, 80, 1000, 800], ['filter', [220, 100, 980, 140]], ['table', null, ['grid', [220, 200, 980, 700], row(0), row(1)]]]],
   ]]]),
@@ -115,6 +113,8 @@ test('around a part stand the others of its component, then the component, and s
   assert.deepEqual(outside(nodes('cell')[0]), ['grid', 'table', 'page', 'shell', 'layout'])
   assert.deepEqual(outside(first), ['link', 'list', 'menu', 'aside', 'root', 'shell', 'layout'])
   assert.deepEqual(outside(filter), ['page', 'shell', 'layout'])
+  // An icon that a plain function gives to a menu is written in no component, and lies in the menu all the same.
+  assert.deepEqual(outside(nodes('glyph')[0]), ['a', ...outside(second)])
   assert.deepEqual(outside(nodes('cell')[0], 'Table'), ['grid'])
   assert.deepEqual(homesOf(model, first, null).map(({ home, place }) => [home, place.id]), [['Link', 'link'], ['Shell', 'shell']])
 })

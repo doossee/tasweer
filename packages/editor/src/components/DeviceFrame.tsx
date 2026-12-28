@@ -4,20 +4,26 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { cva, type VariantProps } from "class-variance-authority"
 import { MessageSquare } from "lucide-react"
 
+import { Distances } from "@/components/Distances"
+import type { GripView } from "@/components/Handles"
+import type { PageView } from "@/components/PictureAim"
 import { contentIn, controlsIn, Floating, STEP } from "@/components/QuickBar"
 import { Badge } from "@/components/ui/badge"
 import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
+import { distances } from "@/lib/distances"
 import { addressIn, pageOf } from "@/lib/frame"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
+import { holderOf, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
-import { chainOf, findDrops, homeOf, isOpen, line, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
+import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -34,6 +40,8 @@ export type Picking = {
   add?: boolean
   /** The site has only been used: the component that is open stays open. */
   stay?: boolean
+  /** What was pressed: it may be one thing of a list that the element shows. */
+  at?: Element | null
 }
 
 type Props = {
@@ -46,6 +54,11 @@ type Props = {
   copy: number
   /** What is selected together with it. */
   more: string[]
+  /** The thing of a list that is selected: a part of the element, like a column of a table or a tab, or all of it. */
+  thing: Thing | null
+  onThing: ThingDoing
+  /** Whether there is one under the last press is not known yet. */
+  isAsking(): boolean
   marks: boolean
   /** Elements with an open task. */
   pins: string[]
@@ -56,6 +69,8 @@ type Props = {
   scale: number
   /** Tools that stand by the selected element. */
   bar?: ReactNode
+  /** What the selected element is pulled by. */
+  handles?(view: GripView): ReactNode
   /** What the right button offers for the selected element. */
   menu?: ReactNode
   /** What the sides of the site are pulled by. */
@@ -88,6 +103,12 @@ type Props = {
   onTouch(): void
   /** Something is dropped or pasted on the site, and the site has left it alone. */
   onHanded(e: Event): void
+  /** Pictures from outside look for their place, over everything else on the page. */
+  aim?(view: PageView): ReactNode
+  /** One was asked for in the place of another. `open`: the component that it is in can be opened instead. */
+  onSwap(over: Spot, open?: (() => void) | null): void
+  /** Which place of the code a picture is meant by. */
+  question: Question | null
   /** The site is the active area of the window. */
   on: boolean
 }
@@ -103,23 +124,29 @@ type Held = {
   kept: boolean
   x: number
   y: number
+  /** The very element that was pressed, and whether it is in the thing that was selected before. */
+  on: Element | null
+  again: boolean
   active: boolean
+  /** A thing of a list goes to another place in it, and the block stays. */
+  thing: Thing | null
   /** The pointer, while it is over the site. */
   at: Pointer | null
   fits: ReturnType<typeof judge>
   /** Where it goes if it is let go now. */
   to: Drop | null
+  gap: number | null
   waiting: boolean
   free?(): void
 }
 
-/** One of the places in the code that hold the same words. */
+/** One of the places in the code that hold the same words, or the same picture. */
 type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
 
 /** The background of a page, which is white when it has none. */
-const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => d.defaultView!.getComputedStyle(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
+const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
 
 const outlineVariants = cva("pointer-events-none absolute", {
   variants: {
@@ -168,8 +195,12 @@ export function DeviceFrame(props: Props) {
   const [hover, setHover] = useState<TreeNode | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const [editing, setEditing] = useState(false)
+  /** A side, a gap or a corner of the selected element is in the hand. */
+  const [pulling, setPulling] = useState(false)
+  /** With ⌥ down the page tells how far the block under the pointer is from the selected one. */
+  const [measuring, setMeasuring] = useState(false)
   /** The words under the pointer stand in several places of the code. */
-  const [choice, setChoice] = useState<{ found: Source[]; rect: Rect } | null>(null)
+  const [choice, setChoice] = useState<{ found: Source[]; rect: Rect; ask?: string; /** It has gone away, with an answer or without one. */ onEnd?(): void } | null>(null)
   const [overflow, setOverflow] = useState(false)
   /** The colour of the page goes under it too: any other would shine through at the round corners. */
   const [paper, setPaper] = useState("transparent")
@@ -256,6 +287,8 @@ export function DeviceFrame(props: Props) {
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)
+    // A picture takes its room only when it has come.
+    d.addEventListener('load', follow, { capture: true })
     // Panels come and go beside the site, and it takes another width.
     d.defaultView.addEventListener('resize', () => {
       measure()
@@ -395,6 +428,10 @@ export function DeviceFrame(props: Props) {
     return dom && tree!.byDom.get(dom as Element)!
   }
 
+  /** The part of the selected element that is meant. */
+  const seen = props.thing?.inner ? itemOf(props.thing) : null
+  const part = seen?.ownerDocument === doc() ? rectOfThing(seen!) : null
+
   const aimedAt = (hit: TreeNode | null) => meant(model, tree!, hit, entered, chosen[0])
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
@@ -405,20 +442,29 @@ export function DeviceFrame(props: Props) {
   /** Where the pointer is over the site, and where in the window it was pressed last. */
   const pointer = useRef<Pointer | null>(null)
   const pressed = useRef<{ x: number; y: number } | null>(null)
+  /** Over something that the selected block is pulled by. There ⌥ has another meaning. */
+  const onGrip = useRef(false)
   // What a press would select is another thing from the moment the key is down, and the pointer does not have to move for that.
   useEffect(() => {
     if (interactive) return
-    const onKey = (e: KeyboardEvent) => pointer.current && !drag.current && /^(Meta|Control)/.test(e.code) && setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
+    const onKey = (e: KeyboardEvent) => {
+      if (/^Alt/.test(e.code)) setMeasuring(e.altKey && !onGrip.current)
+      if (pointer.current && !drag.current && /^(Meta|Control)/.test(e.code)) setHover(under({ clientX: pointer.current.clientX, clientY: pointer.current.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }))
+    }
+    // The key may come up in another window.
+    const stop = () => setMeasuring(false)
     window.addEventListener('keydown', onKey)
     window.addEventListener('keyup', onKey)
+    window.addEventListener('blur', stop)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKey)
+      window.removeEventListener('blur', stop)
     }
   })
 
   const isPicked = (id: string) => id === selected || more.includes(id)
-  const pick = (node: TreeNode | null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0 })
+  const pick = (node: TreeNode | null, at: Element | null = null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, at })
 
   /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
   const press = ({ x, y }: { x: number; y: number }) => {
@@ -444,13 +490,15 @@ export function DeviceFrame(props: Props) {
     if (e.shiftKey) return void (node && props.onSelect(node.id, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
-    if (!kept) pick(node)
+    const at = point(e)
+    const on = doc()!.elementFromPoint(at.x, at.y)
+    if (!kept) pick(node, on)
     if (node) {
-      drag.current = hold(node, kept, point(e))
+      drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
-  const hold = (node: TreeNode | null, kept = false, at = { x: 0, y: 0 }): Held => ({ node, whole: node, kept, ...at, active: !node, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, waiting: false })
+  const hold = (node: TreeNode | null): Held => ({ node, whole: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
   // What has no place yet goes with the pointer, and no button is held down.
   useEffect(() => {
     if (!props.carried) return
@@ -469,12 +517,19 @@ export function DeviceFrame(props: Props) {
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
     pointer.current = e.nativeEvent
-    if (!d) return setHover(under(e))
+    onGrip.current = Boolean((e.target as Element).closest("[data-grip], [data-grips]"))
+    setMeasuring(e.altKey && !onGrip.current)
+    // What is pulled lies over the page, and nothing under it is meant.
+    if (!d) return setHover(onGrip.current ? null : under(e))
     const { x, y } = point(e)
     if (!d.active) {
-      if (Math.hypot(x - d.x, y - d.y) * shown < 5) return
+      if (Math.hypot(x - d.x, y - d.y) * shown < 5 || props.isAsking()) return
+      // A column is taken by its head, and by its cells only when it is selected already: they are what the whole table is taken by.
+      const { thing } = props
+      const item = itemOf(thing)
+      d.thing = item && thing!.list.ordered && !d.kept && (d.again || item.contains(d.on)) ? thing : null
       const whole = wholeOf(model, tree!, d.node!.id, homeOf(model, d.node!.id, entered))
-      const why = whyFixed([model.elements[whole]])
+      const why = !d.thing && whyFixed([model.elements[whole]])
       if (why) {
         drag.current = null
         props.onLocked(why)
@@ -487,13 +542,20 @@ export function DeviceFrame(props: Props) {
     d.at = e.nativeEvent
     aim()
   }
+  /** Where a block can go from there. Something new has no home yet: it finds one where the pointer is. */
+  const dropsAt = (at: { x: number; y: number }, whole: TreeNode | null = null) => {
+    const over = nodeOn(at)
+    const near = whole ?? aimedAt(over)
+    return findDrops(model, tree!, near ? homeOf(model, near.id, entered) : entered, whole, over, at.x, at.y)
+  }
   const aim = () => {
     const d = drag.current!
-    const { x, y } = point(d.at!)
-    const over = nodeAt(d.at!)
-    // Something new has no home yet: it finds one where the pointer is.
-    const at = d.whole ?? aimedAt(over)
-    const found = findDrops(model, tree!, at ? homeOf(model, at.id, entered) : entered, d.whole, over, x, y)
+    if (d.thing) {
+      const found = gapAt(d.thing.items, point(d.at!))
+      d.gap = found?.gap ?? null
+      return setDrop(found && { line: found.line, place: null, into: false })
+    }
+    const found = dropsAt(point(d.at!), d.whole)
     const next = d.fits(found)
     d.waiting = next === undefined
     // One that takes nothing is not shown, but whoever lets go there hears why.
@@ -521,22 +583,30 @@ export function DeviceFrame(props: Props) {
     const d = drag.current
     if (!d?.node) return
     if (d.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
+    if (d.active && d.thing && d.gap !== null) {
+      const { list, index } = d.thing
+      const to = placeAt(list, index, d.gap)
+      if (to !== index) props.onThing.move(index, to)
+    }
     if (d.kept && !d.active) pick(d.node)
     letGo()
   }
 
-  /** The words that the menu was opened on, if they can be changed, and the place, if something can be pressed there. */
+  /** The words that the menu was opened on, if they can be changed, the place, if something can be pressed there, and the picture. */
   const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
   const [button, setButton] = useState<{ x: number; y: number } | null>(null)
+  const [photo, setPhoto] = useState<Spot | null>(null)
   const onContextMenu = (e: React.MouseEvent) => {
     setChoice(null)
     const hit = nodeAt(e)
     const node = aimedAt(hit)
-    if (!node || !isPicked(node.id)) pick(node)
     const { x, y } = point(e)
+    if (!node || !isPicked(node.id) || more.length === 0) pick(node, doc()!.elementFromPoint(x, y))
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
+    const picture = pictureAt(doc()!, x, y, true)
+    setPhoto(picture && spotOf(picture, tree!))
     setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
@@ -544,12 +614,14 @@ export function DeviceFrame(props: Props) {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (!e.shiftKey && !e.altKey) dive(point(e))
   }
-  /** What a double click is for: to write the words at a point, or to open the component there. */
+  /** What a double click is for: to write the words at a point, to take another picture, or to open the component there. */
   const dive = ({ x, y }: { x: number; y: number }) => {
     const hit = nodeOn({ x, y })
     const picked = aimedAt(hit)
     if (!picked) return
-    const said = wordsAt(doc()!, x, y)
+    const picture = pictureAt(doc()!, x, y)
+    const spot = picture && spotOf(picture, tree!)
+    const said = spot ? null : wordsAt(doc()!, x, y)
     const isAimed = said && isOn(said, x, y)
     // Something see-through may lie over the words, and then the press has got to another block.
     const from = isAimed ? nodeOf(said) : hit
@@ -560,6 +632,10 @@ export function DeviceFrame(props: Props) {
     // The design system has a stage, where the look of its components is changed. The parts of any other are worked with right here.
     const open = own && own.kind !== 'single' && (!part || (own.system && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
     const deeper = () => (open ? open() : part && pick(part))
+    if (spot) {
+      pick(holderOf(model, tree!, picture, entered))
+      return props.onSwap(spot, open)
+    }
     // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
     // It goes into the component where there are none, or none to change.
     if (said && (isAimed || said.parentElement === doc()!.elementFromPoint(x, y) || (!open && !part && hit?.doms.some((dom) => dom.contains(said))))) return void editWords(said, from, open, part)
@@ -613,7 +689,7 @@ export function DeviceFrame(props: Props) {
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, null)) + 1)
     const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument) }
     const { activeElement } = document
-    const { locale, phrases, literals } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [] }))
+    const { locale, phrases, literals, joined } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [], joined: false }))
     // By now the person may be busy with something else, and the keyboard is theirs.
     if (!said.isConnected || latest.current.interactive || latest.current.selected !== selected || document.activeElement !== activeElement) return
     const stage = (edit: EditInput) => latest.current.onStage(edit)
@@ -639,14 +715,27 @@ export function DeviceFrame(props: Props) {
       })
     if (found.length === 1) return found[0].write()
     if (found.length) return setChoice({ found, rect: rangeOf(said).getBoundingClientRect() })
-    const joined = near.find((el) => el.phrases.length && el.dynamicText)
-    if (joined) return props.onFields(joined.id, 'Этот текст собирается из частей, все они в панели справа')
+    const parts = joined && near.find((el) => el.phrases.length && el.dynamicText)
+    if (parts) return props.onFields(parts.id, 'Этот текст собирается из частей, все они в панели справа')
     if (!open && part) pick(part)
     props.onLocked('Этот текст приходит из данных. Измените его там, где он задан.', open)
   }
 
   // The question goes away together with the selection it was about.
   useEffect(() => setChoice(null), [selected, interactive, path])
+  // The same about a picture comes from outside, where it may have been asked for in other ways, and has to hear when nobody answers.
+  useEffect(() => {
+    const { question } = props
+    if (!question) return
+    const found = question.places.map(({ file, line, name, about }, i) => ({
+      title: about ?? (name ? propName(name) : 'Картинка в коде'),
+      note: `${file.split('/').at(-1)}, строка ${line}`,
+      file,
+      write: () => (question.answer(i), setChoice(null)),
+    }))
+    setChoice({ found, rect: seenOf(question.over.dom), ask: 'Эта картинка есть в коде в нескольких местах. Какую заменить?', onEnd: () => question.answer(null) })
+  }, [props.question])
+  useEffect(() => () => choice?.onEnd?.(), [choice])
 
   const wheel = useRef({ x: 0, y: 0, waiting: false })
   const onWheel = (e: WheelEvent) => {
@@ -703,7 +792,7 @@ export function DeviceFrame(props: Props) {
     return { left, top, width: right - left, height: bottom - top }
   }
   /** A square frame would hide how round the block is. */
-  const round = ({ doms }: TreeNode) => (doms.length === 1 ? doc()!.defaultView!.getComputedStyle(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
+  const round = ({ doms }: TreeNode) => (doms.length === 1 ? lookOf(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   /** All copies of an element, of which one may be meant. */
   const outline = (id: string, kind: OutlineKind, label?: string, one?: TreeNode) =>
@@ -716,8 +805,17 @@ export function DeviceFrame(props: Props) {
     outlined.current = !interactive && Boolean(marks || entered || hover || pointed || selected || pins.length)
   })
 
-  const anchor = props.bar && !editing && !drop && !choice ? rectOf(chosen) : null
+  const page = doc()
+  const view: PageView | null = tree && page && { doc: page, tree, shown, point, place, dropsAt, scrollAt }
+  const aimed = view && props.aim?.(view)
+  const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
+  const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
+  const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? rectOf(chosen)) : null
   const near = anchor && onCanvas(anchor)
+  /** The block that is measured to: the one under the pointer, or the nearest one around that leaves any room. */
+  const other = measuring && !pulling && pointer.current && anchor
+    ? hover && !isPicked(hover.id) ? rectOf([hover]) : chainOf(chosen[0]).slice(1).map((n) => rectOf([n])).find((r) => r && distances(anchor, r).length > 0)
+    : null
   const dialog = near && chosen[0].doms[0].closest("[role=dialog], [role=alertdialog], dialog")
 
   return (
@@ -753,6 +851,7 @@ export function DeviceFrame(props: Props) {
                 <div
                   ref={overlay}
                   data-overlay={device.width}
+                  data-measuring={other ? "" : undefined}
                   className={cn("absolute inset-0 touch-none select-none", editing && "pointer-events-none", props.carried ? "cursor-copy" : drop && "cursor-grabbing")}
                   onPointerDown={onPointerDown}
                   onPointerMove={onPointerMove}
@@ -764,10 +863,11 @@ export function DeviceFrame(props: Props) {
                 >
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
                   {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
-                  {!editing && !drop && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
+                  {!editing && !drop && !aimed && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && more.filter(known).map((id) => outline(id, "selected"))}
-                  {!editing && known(selected) && outline(selected, "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
                     const r = rectOf([n])
                     return r && (
@@ -776,6 +876,9 @@ export function DeviceFrame(props: Props) {
                       </span>
                     )
                   }))}
+                  {!editing && !drop && !aimed && handles}
+                  {other && anchor && <Distances one={anchor} other={other} place={place} />}
+                  {aimed}
                   {drop && <div className={cn("pointer-events-none absolute min-h-1 min-w-1", drop.into ? "rounded-md border-2 border-mark bg-mark/20" : "rounded-full bg-mark")} style={place(drop.line)} />}
                 </div>
               </MenuTrigger>
@@ -785,12 +888,17 @@ export function DeviceFrame(props: Props) {
                     Изменить текст
                   </MenuItem>
                 )}
+                {photo && (
+                  <MenuItem keys={words ? undefined : "двойной щелчок"} onSelect={() => props.onSwap(photo)}>
+                    {photo.dom.localName === "img" ? "Заменить картинку…" : "Заменить фон…"}
+                  </MenuItem>
+                )}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
                     Нажать на сайте
                   </MenuItem>
                 )}
-                {(words || button) && <MenuLine />}
+                {(words || photo || button) && <MenuLine />}
                 {props.menu}
               </MenuContent>
             </Menu>
@@ -799,7 +907,7 @@ export function DeviceFrame(props: Props) {
         {choice && !interactive && (
           <Floating rect={onCanvas(choice.rect)} height={height}>
             <Panel data-choice="" className="w-80 gap-0.5 p-1.5 shadow-lg">
-              <PanelNote className="px-2 py-1.5">Этот текст есть в коде в нескольких местах. Какое изменить?</PanelNote>
+              <PanelNote className="px-2 py-1.5">{choice.ask ?? "Этот текст есть в коде в нескольких местах. Какое изменить?"}</PanelNote>
               <div className="max-h-60 overflow-y-auto">
                 {choice.found.map((at) => (
                   <RowButton key={at.file + at.note} size="lg" title={at.file} onClick={at.write}>
@@ -815,7 +923,7 @@ export function DeviceFrame(props: Props) {
         )}
         {near && near.bottom > 0 && near.top < height && near.right > 0 && near.left < device.width * scale && (
           <Floating
-            key={selected}
+            key={`${selected} ${part ? props.thing!.index : ""}`}
             rect={near}
             around={dialog && onCanvas(dialog.getBoundingClientRect())}
             height={height}
@@ -828,7 +936,8 @@ export function DeviceFrame(props: Props) {
               return contentIn(page, box, STEP / shown) + 1000 * controlsIn(dialog ? [dialog] : chosen[0].doms, box)
             }}
           >
-            {props.bar}
+            {/* It would be in the way of the hand, and it has to be where it was after that. */}
+            <div className={cn((pulling || other) && "invisible")}>{props.bar}</div>
           </Floating>
         )}
         {props.edges}

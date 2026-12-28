@@ -14,7 +14,7 @@ import type { Model, Task, Where } from "@/lib/api"
 import { MIN_HEIGHT, MIN_WIDTH, MODELS, PLACES, useModel, type Chat } from "@/lib/chat"
 import { useKeyName } from "@/lib/keys"
 import { useLive } from "@/lib/live"
-import { bytesOf, type Pictures } from "@/lib/pictures"
+import { sentOf, type Pictures } from "@/lib/pictures"
 import { isOver, isWorking, newsOf, requestsOf, stateOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
 
@@ -205,7 +205,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
   const whole = task && <Conversation key={task.id} task={task} busy={busy} send={send} onBack={place === "bottom" ? undefined : () => (onOpen(null), setSheet("list"))} onRemoved={() => onOpen(null)} tools={tools} />
   const working = Boolean(task && isWorking(task))
   const ask = async (about: Subject, words: string, variants: boolean) => {
-    const next = await send("task-new", { id: about.id, text: words, label: about.name, where: about.where, variants, pictures: bytesOf(pictures.list), model: claude })
+    const next = await send("task-new", { id: about.id, text: words, label: about.name, where: about.where, variants, pictures: pictures.list.map(sentOf), model: claude })
     const added = next?.tasks.find((t) => !model.tasks.some((o) => o.id === t.id))
     if (added) {
       setSheet(null)
@@ -225,7 +225,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
           placeholder={working ? "Claude работает, но можно дописать" : task.status === "answered" ? "Ответить Claude" : "Что сделать иначе?"}
           about={task.label}
           onStop={working ? () => send("task-stop", { id: task.id }) : undefined}
-          onSubmit={async (words) => Boolean(await send("task-more", { id: task.id, text: words, pictures: bytesOf(pictures.list), model: claude }))}
+          onSubmit={async (words) => Boolean(await send("task-more", { id: task.id, text: words, pictures: pictures.list.map(sentOf), model: claude }))}
         />
       )
     return (

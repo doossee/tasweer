@@ -4,9 +4,11 @@ import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Repl
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
 import { Field, TextField } from "@/components/Field"
+import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
+import { ThingRows } from "@/components/ThingRows"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -20,19 +22,22 @@ import { useKeyName } from "@/lib/keys"
 import { fixedLook, isAfloat, isDeaf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
 import { neighbours, type TreeNode } from "@/lib/tree"
+import type { ThingDoing, Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
 export type Actions = {
-  stage(edit: EditInput | EditInput[]): Promise<boolean>
+  /** Returns what came of it, or nothing when it was refused. */
+  stage(edit: EditInput | EditInput[]): Promise<Model | null>
   /** `part`: what is meant inside of it. */
   open(key: string, look?: Record<string, string>, part?: TreeNode | null): void
   resolveColor(token: string): string
-  /** Shows a look on the page while it is being chosen. */
-  preview(look: Look | null): void
+  /** Shows a look on the page while it is being chosen. `within`: not on the element itself, but on what it holds. */
+  preview(look: Look | null, within?: Within): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
   /** Shows a block on the site, on another page when it is not on this one. */
@@ -131,13 +136,20 @@ type ElementProps = {
   page: string[]
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** The picture that it is, or only frames. */
+  picture: Element | null
+  /** The list of the code that it shows, or that it is in. */
+  things: Things | null
+  onThing: ThingDoing
   actions: Actions
   doing: Doing
   send: Send
   onSelect(node: TreeNode): void
+  onSwap(): void
+  onLighten(src: string, file: File): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, actions, doing, send, onSelect }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, things, onThing, actions, doing, send, onSelect, onSwap, onLighten }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -175,6 +187,13 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               {part.name}
             </button>
           </p>
+        </PanelSection>
+      )}
+
+      {things && (
+        <PanelSection data-section="things">
+          <PanelTitle>{things.kind.all}</PanelTitle>
+          <ThingRows things={things} doing={onThing} className="-mx-2 max-h-56" />
         </PanelSection>
       )}
 
@@ -236,9 +255,10 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {(el.texts.length > 0 || content.length > 0) && (
+      {(el.texts.length > 0 || content.length > 0 || picture) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
+          {picture && <PictureField dom={picture} onSwap={onSwap} onLighten={onLighten} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
           ))}

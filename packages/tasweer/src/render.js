@@ -4,9 +4,11 @@ import { changeClasses, layoutClasses, tokens } from './classes.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
+import { changeList } from './lists.js'
 import { renamed } from './names.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
+import { placesOf } from './sources.js'
 
 export { EditError }
 
@@ -123,8 +125,27 @@ const change = {
     if (!keys.length) throw new EditError('Этот текст в коде уже другой.')
     for (const { start, end } of keys) s.overwrite(start + 1, end - 1, edit.value)
   },
+  list: (s, mod, edit) => changeList(s, mod.file, mod.code, mod.ast, edit),
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
+  },
+  /** An attribute shows another picture. Whatever else named the old one, for other screens or in other kinds, goes. */
+  picture(s, mod, edit) {
+    const element = need(mod.elements, edit.id)
+    const { value } = attrNode(element, edit.name) ?? {}
+    const node = placesOf(value)[edit.at]?.node
+    if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
+    const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
+    s.overwrite(node.start, node.end, node === value && !/^["']/.test(code) ? `{${code}}` : code)
+    for (const name of ['srcSet', 'srcset', 'sizes']) if (name !== edit.name && attrNode(element, name)) setAttr(s, mod, element, name, null)
+    const frame = mod.elements.get(element.parent)
+    if (frame?.tag === 'picture') for (const one of frame.node.children) if (one.type === 'JSXElement' && tagName(one.openingElement.name) === 'source') remove(s, mod, frame.node, one)
+    // The size in the tag holds the place of the picture until it comes, so it has its proportions.
+    const { width, height } = element.props
+    if (edit.size && Number(width) > 0 && Number(height) > 0 && !/(^|[\s:])object-/.test(element.className?.classes ?? '')) {
+      const next = Math.round((Number(width) * edit.size[1]) / edit.size[0])
+      if (next !== Number(height)) setAttr(s, mod, element, 'height', typeof height === 'string' ? String(next) : next)
+    }
   },
   class(s, mod, edit) {
     const rewrite = (slot, classes) => {

@@ -140,6 +140,8 @@ type PhraseAt = { space: string; path: string[]; file: string }
 export type Phrase = { key: string; uses: number; values: Record<string, string>; at: Record<string, PhraseAt>; forms?: { like: number; value: string; at: PhraseAt }[] }
 
 export type FilePatch = { file: string; patch: string }
+/** A picture that comes to the project together with the code. */
+export type FilePicture = { file: string; picture: { kept: string; bytes: number } }
 
 /** A message to Claude and what came of it. */
 export type Turn = {
@@ -184,6 +186,8 @@ export type Where = {
   nth?: [number, number]
   /** Others that are selected together with it. */
   also?: { id: string; label: string }[]
+  /** The one thing of a list that is meant in it, and where the code has it. */
+  thing?: { name: string; file: string; line: number; code: string }
 }
 
 export type DataSource = { name?: string; url: string; paths?: string[] }
@@ -193,6 +197,13 @@ export type Changes = Record<string, string | null>
 /** Where a block goes. The id may stand for a block that code produces: then it is next to all of them. */
 export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
 export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
+
+/** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back. */
+export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean }
+/** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
+export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string }
+/** Where the code names it. `about` is what the data around says of itself. */
+export type PhotoPlace = { file: string; line: number; name: string | null; about: string | null }
 
 /** `name` is what the block is called in the list of changes, where it may be gone from the page. */
 export type EditInput =
@@ -205,9 +216,15 @@ export type EditInput =
   | { type: 'locale'; space: string; path: string[]; locale: string; value: string; ids?: string[]; alone?: string; aside?: boolean }
   /** `id` is the block that shows the words. */
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
+  /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
+  | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; said: string; name: string; id?: string }
   | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
+  /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
+  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean }; block?: undefined; componentKey?: undefined; from?: undefined }
+  /** `index` is what the person has chosen when the code names the picture in several places. */
+  | (Shown & Photo & { type: 'picture'; index?: number })
   | { type: 'class'; target: string; changes: Changes }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
@@ -216,10 +233,11 @@ export type EditInput =
 type ServerEdit =
   | { type: 'insert'; place: Place; from: string; name: string; block?: undefined; componentKey?: undefined }
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
+  | { type: 'asset'; kept: string; name?: string }
   | { type: 'phrase'; id: string; was: string; value: string }
 
-/** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, and `from` the words that a translation was made from. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string }
+/** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
+export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; light?: boolean } }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -243,7 +261,7 @@ export type Git = {
 export type Branch = { name: string; remote: string | null }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }
@@ -298,7 +316,7 @@ export type Model = {
 
 export type CommitTarget = 'session' | 'current'
 
-export type Diff = { files: FilePatch[]; dirty: string[] }
+export type Diff = { files: (FilePatch | FilePicture)[]; dirty: string[] }
 
 type Delta = { number: number; base: number; gone: string[]; files: Record<string, Model['elements']>; components: Model['components'] }
 
@@ -349,7 +367,15 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
-export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[] }>('words', query)
+export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
+/**
+ * A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself.
+ * One that is `named` has only its name in the list: what it is the code says somewhere else. `words` is the edit that calls it something else.
+ */
+export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; things: ListThing[] }
+type ListThing = { name: string; was: string; line: number; named?: true; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
+/** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
+export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[] }) => call<{ lists: ThingList[] }>('lists', query)
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */
 export const getPages = (file?: string) => call<{ pages: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first. */
@@ -361,7 +387,7 @@ export const getSpeech = () => call<{ speech: Speech }>('speech-get', {})
 export const speechToText = (audio: string, words: string[]) => call<{ text: string }>('speech-text', { audio, words })
 export const post = (name: string, body: object = {}) => call<Model>(name, body)
 /** The code behind one of Claude's answers. */
-export const getCode = (id: string, turn: number) => call<{ files: FilePatch[] }>('task-code', { id, turn })
+export const getCode = (id: string, turn: number) => call<{ files: (FilePatch | FilePicture)[] }>('task-code', { id, turn })
 /** What a check has printed. */
 export const getLog = (id: string) => call<{ log: string }>('send-log', { id })
 /** What Claude does and says at the moment, or a check prints, many times a second. */
@@ -385,6 +411,15 @@ export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Li
 
 /** Where the page finds a picture shown to Claude. */
 export const pictureUrl = (name: string) => `${API}picture/${name}`
+/** Gives the server a picture for the site, in base64. It comes back in a kind that browsers show. */
+export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy'>>('picture-keep', { data })
+/** Where the page finds it. */
+export const keptUrl = (kept: string) => `${API}kept/${kept}`
+/** Where the code says which picture this is, or why another one cannot take its place. */
+export const findPicture = ({ src, ids, sheet, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, sheet, nth, words })
+
+/** The weight of a picture of the site. It is unknown for one from elsewhere, and `heavy` only where a lighter one can take its place. */
+export const weighPicture = (src: string) => call<{ bytes: number | null; heavy: boolean }>('picture-weigh', { src })
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

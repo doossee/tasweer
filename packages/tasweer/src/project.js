@@ -5,18 +5,22 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { Assets, isSame } from './assets.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { readCss, tailwindColors } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { entryOf, findGate } from './gate.js'
+import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
-import { findLiterals, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findPhrases, formsOf, isAsked, languageOf, likeOf, plainKey, readLocales } from './locales.js'
+import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
+import { changeText, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
+import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales, sayer } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { rebase } from './rebase.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { classesOf, EditError, sourceOf, unmarked } from './render.js'
+import { isPicture, names } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { themeOf } from './theme.js'
@@ -69,10 +73,18 @@ const closest = (pages, files) => pages.map(([at, reach]) => [at, Math.min(...fi
 
 export class Project {
   /**
-   * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options }} options
+   * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options, base?: string, publicDir?: string }} options
+   *   `base` is the address that the site stands at, and `publicDir` the folder with files that it gives out as they are
    */
-  constructor({ root, resolve, options = {} }) {
+  constructor({ root, resolve, options = {}, base = '/', publicDir = '' }) {
     this.root = root
+    this.base = base
+    /** The public folder from the project, when it is in it. */
+    this.shared = publicDir.startsWith(root + path.sep) ? this.rel(publicDir) : null
+    /** Pictures that wait for the edits to be written. */
+    this.assets = new Assets(root)
+    /** Names that Claude has been told for the pictures of a talk: `{ file, kept }`. Nobody else may take them. */
+    this.promised = () => []
     this.src = path.join(root, options.src ?? 'src')
     this.resolve = resolve
     this.options = options
@@ -117,6 +129,12 @@ export class Project {
     return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel), 'utf8') : ''
   }
 
+  /** A file as it is, letter for letter. For a picture of the drafts the one that is going to be there. */
+  bytes(rel) {
+    const drafted = this.drawing(rel)
+    return drafted ? this.assets.read(drafted) : fs.readFileSync(path.join(this.root, rel))
+  }
+
   read(rel) {
     return this.parse(rel, this.disk(rel))
   }
@@ -128,6 +146,30 @@ export class Project {
   /** Files that drafts add to the project. */
   created() {
     return [...new Set(this.edits.filter((e) => e.created).map((e) => e.file))].filter((file) => !this.exists(file))
+  }
+
+  /** The edit that brings a picture to this place, if there is one. The last one: a drawing may have been changed after it had come. */
+  asset(file) {
+    return this.edits.findLast((e) => e.type === 'asset' && e.file === file) ?? null
+  }
+
+  /** The picture that the drafts show under this name, by the name it is kept under: one that waits for them, or a drawing with other code in it. */
+  drawing(file) {
+    const asset = this.asset(file)
+    if (asset) return asset.kept
+    if (this.showOriginal || !/\.svg$/i.test(file) || !this.edits.some((e) => e.file === file)) return null
+    return this.assets.put(Buffer.from(this.text(file)), 'svg')
+  }
+
+  /** Whether there is such a file, on the disk or in the drafts. */
+  holds(file) {
+    return this.exists(file) || Boolean(this.drawing(file))
+  }
+
+  /** Files of the code, or of another folder, with such names. Those of the drafts too. */
+  filesLike(test, dir = this.src) {
+    const there = fs.existsSync(dir) ? [...walk(dir)].map((file) => this.rel(file)) : []
+    return [...new Set([...there, ...this.created().filter((file) => path.join(this.root, file).startsWith(dir + path.sep) && !this.asset(file))])].filter((file) => test.test(file))
   }
 
   /** Contents with drafts, for files that are not components. */
@@ -172,6 +214,12 @@ export class Project {
       found = stale.size
       for (const file of new Set(this.edits.map((e) => e.file))) {
         const edits = this.edits.filter((e) => e.file === file && !halves.has(e))
+        const picture = this.asset(file)
+        // Somebody else has put another picture under this name.
+        if (picture) {
+          if (this.exists(file) && !isSame(fs.readFileSync(path.join(this.root, file)), picture.kept)) for (const e of edits) stale.add(e)
+          continue
+        }
         const mod = this.isModule(file) && mods.get(file)
         const mine = this.isModule(file) ? edits.filter((e) => e.rev === mod?.rev) : edits
         const { failed } = mod ? fold(mod, mine) : foldText(file, this.disk(file), mine)
@@ -471,6 +519,9 @@ export class Project {
   async stage(input) {
     if (input.type === 'locale') return this.stagePhrase(input)
     if (input.type === 'literal') return this.stageLiteral(input)
+    if (input.type === 'list') return this.stageList(input)
+    if (input.type === 'picture' && !input.code) return new Images(this).replace(input)
+    if (isAdding(input)) return new Images(this).add(input)
     const { mods } = this.scan()
     const place = input.place && addressOf(input.place)
     const address = input.id ?? input.target ?? input.cva ?? place
@@ -494,7 +545,7 @@ export class Project {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
       if (edit.type === 'class') Object.assign(joined, { changes: { ...old.changes, ...edit.changes }, was: old.was })
-      if (edit.type === 'text') joined.was = old.was
+      if (['text', 'picture'].includes(edit.type)) joined.was = old.was
       const without = mine.filter((e) => e !== old)
       const merged = mine.with(at, joined)
       const { code } = fold(mod, merged).draft
@@ -517,6 +568,8 @@ export class Project {
     for (const one of files) for (const e of this.pairedWith(this.edits.filter((e) => e.file === one))) files.add(e.file)
     const kept = []
     for (const one of files) {
+      // A picture is there for the code that shows it.
+      if (this.asset(one)) continue
       const mod = this.isModule(one) && this.readOrNull(one)
       if (!mod) return
       const { draft, failed } = fold(mod, this.editsFor(mod))
@@ -524,6 +577,31 @@ export class Project {
       kept.push(...this.edits.filter((e) => e.file === one && (e.rev !== mod.rev || failed.has(e))))
     }
     this.edits = this.edits.filter((e) => !files.has(e.file) || kept.includes(e))
+  }
+
+  /**
+   * A picture comes to the project with the code that shows it: both stand or fall together. It is not told of on its own, unless it
+   * has a `name`, and one that is shown twice comes with each of the two.
+   */
+  bring({ file, kept, pair, name }) {
+    this.edits = [...this.edits, { type: 'asset', uid: newId(), pair, file, rev: '', kept, created: true, ...(name ? { name } : { quiet: true }) }]
+  }
+
+  /** Takes an edit out together with its pair. */
+  drop(edit) {
+    const gone = [edit, ...this.pairedWith([edit])]
+    this.edits = this.edits.filter((e) => !gone.includes(e))
+  }
+
+  /** Pictures that no edit needs any more go. */
+  tidy() {
+    const pairs = new Set(this.edits.filter((e) => e.type !== 'asset' || e.name).map((e) => e.pair))
+    this.edits = this.edits.filter((e) => e.type !== 'asset' || pairs.has(e.pair))
+  }
+
+  /** Whether another picture can take the place of one on the page, and where the code names it. */
+  findImage(asked) {
+    return placesFor(this, asked)
   }
 
   /** Edits that were made as one, in their order. */
@@ -671,7 +749,7 @@ export class Project {
   }
 
   /**
-   * Where the words on a page come from: phrases of the translation files, or strings of the code.
+   * Where the words on a page come from: phrases of the translation files, or strings of the code. `joined` is set for a text that is put together from phrases.
    * @param {{ text: string, keys?: string[], files?: string[], page?: string[] }} asked
    */
   async findWords({ text, keys = [], files = [], page = [] }) {
@@ -696,7 +774,106 @@ export class Project {
       })
     })
     const found = await this.nearest(phrases, literals, files, all)
-    return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND) }
+    return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND), joined: isJoined(all, keys, wanted) }
+  }
+
+  /**
+   * Lists of the code behind things that stand side by side on the page: columns of a table, tabs, lines of a menu. They are known by their words.
+   * @param {{ groups: { items: string[][], at: number }[], files?: string[], page?: string[] }} asked the things around a place, the closest ones first:
+   *   `items` holds the words of each, and `at` tells which one the place is in. One that stands alone may be the chosen one of a closed list
+   * @returns {Promise<{ lists: { group: number, file: string, path: string, index: number, ordered: boolean, items: number[], things: { name: string, was: string, line: number, named?: true, words?: object }[] }[] }>}
+   *   at most one list for a group. `items` tells which of its things each one on the page is, or -1, and `words` is the edit that gives a thing another name
+   */
+  async findLists({ groups = [], files = [], page = [] }) {
+    const shown = groups.map(({ items, at }) => ({ items: items.map((words) => words.map(plainText)), at }))
+    const words = [...new Set(shown.flatMap(({ items }) => items.flat()))]
+    const all = this.phrases()
+    const locale = languageOf(all, page.length ? page : words)
+    const says = sayer(all, locale, words)
+    const drafts = new Map(this.drafted().map((d) => [d.file, d.code]))
+    const listsOf = (file) => {
+      const code = drafts.get(file) ?? this.disk(file)
+      try {
+        return { file, code, ...listsIn(file, code) }
+      } catch {
+        return { file, code, lists: [], named: new Map(), keys: [], sources: [] } // The page shows what is wrong with the file.
+      }
+    }
+    const read = []
+    let best = []
+    // First the files around the place with those that they take things from. A list that is not there may come to them from somewhere else.
+    for (let next = files, far = 0; next.length && far < 3 && !best.some((found) => found?.whole); far++) {
+      const fresh = next.map((file) => ({ far, ...listsOf(file) }))
+      read.push(...fresh)
+      const sources = await Promise.all(fresh.flatMap(({ file, sources }) => sources.map((source) => this.resolveFile(source, file))))
+      next = [...new Set(sources)].filter((file) => file && /\.[jt]sx?$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
+      if (far || !next.length) best = this.matchLists(shown, read, says, locale)
+    }
+    return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
+  }
+
+  /** The list that fits each group best. `whole` is set when nothing in the group is left without a thing of the list. */
+  matchLists(groups, read, says, locale) {
+    const shown = new Set(groups.flatMap(({ items }) => items.flat()))
+    const keys = [...new Set(read.flatMap((r) => r.keys))]
+    const named = Map.groupBy(read.flatMap(({ file, named }) => [...named].map(([id, said]) => ({ id, file, said }))), (told) => told.id)
+    /** What a string of the code says, and what has the words: a phrase, or the string itself. A dash in place of a number is no name. */
+    const nameOf = ({ text, start }, file) => says(text) ?? (isSaid(text) && /[\p{L}\d]/u.test(text) ? { words: plainText(text), file, start } : null)
+    /** More than one place may tell of the same name: a page has its title, and a line of the menu its own. */
+    const byId = (id, file) => {
+      const told = (named.get(id) ?? []).toSorted((a, b) => (b.file === file) - (a.file === file)).flatMap((at) => at.said.map((said) => nameOf(said, at.file)))
+      const names = [...told, ...keys.map((key) => says(key.replace('*', id)))].filter(Boolean)
+      return names.find(({ words }) => shown.has(words)) ?? names[0] ?? null
+    }
+    const namesOf = ({ said, ids }, file) => {
+      const labels = said.flatMap((one) => { const name = nameOf(one, file); return name ? [{ ...name, depth: one.depth }] : [] })
+      const top = Math.min(...labels.map((l) => l.depth))
+      return top === 0 || !ids.length ? labels.filter((l) => l.depth === top) : ids.map((id) => byId(id, file)).filter(Boolean)
+    }
+    /** Only its name stands in the list, and what it is the code tells in another place. */
+    const isNamed = ({ said, ids }) => !said.some((one) => !one.depth && nameOf(one) && !(ids.includes(one.text) && says(one.text)))
+    const literals = new Map()
+    /** The edit that puts other words in the place of a name. */
+    const wordsOf = ({ words, phrase, file, start }) => {
+      const at = phrase?.layers[locale]?.at(-1)
+      if (phrase) return at && { type: 'locale', space: at.space, path: at.path, locale }
+      if (!literals.has(file)) literals.set(file, literalsBy(file, read.find((r) => r.file === file).code))
+      const own = literals.get(file).get(start)
+      return own && { type: 'literal', file, index: own.index, was: words }
+    }
+    const lists = read.flatMap(({ file, far, code, lists }) => lists.map(({ path, things }) => ({ file, far, code, path, things, names: things.map((thing) => namesOf(thing, file)) })))
+    const matches = groups.map(({ items, at }, group) =>
+      lists.flatMap(({ names, ...list }) => {
+        // The first of its words that is a name is what a thing is called: a table has those of all its columns. Farther on come its contents.
+        const called = items.map((words) => {
+          const word = words.slice(0, 4).find((text) => names.some((own) => own.some((name) => fits(name.words, text))))
+          return names.map((own) => word !== undefined && own.some((name) => fits(name.words, word)))
+        })
+        const { of, ordered } = pairUp(names.length, items.length, (t, i) => called[i][t])
+        const found = of.filter((t) => t >= 0).length
+        const index = at === null ? 0 : (of[at] ?? -1)
+        const known = names.filter((n) => n.length).length
+        // Several lists may be put together into one, and then each has a part of what stands there.
+        const isPart = ordered && of.findLastIndex((t) => t >= 0) - of.findIndex((t) => t >= 0) < found
+        const isLike = items.length === 1 ? found === 1 && isChoice(list) : found >= (ordered ? 2 : 3) && (isPart || found >= items.length * 0.75)
+        if (index < 0 || !isLike || known < Math.max(2, names.length / 2)) return []
+        return [{ ...list, names, group, of, ordered, index, found, left: items.length - found, spare: names.length - found }]
+      }),
+    )
+    return matches.map((found, group) => {
+      // The lines of a menu may be the same for two kinds of people, and what stands around them tells whose they are.
+      const around = (list) => Math.max(0, ...matches.slice(group + 1).flat().filter((o) => o.file === list.file && list.path.startsWith(`${o.path}/`)).map((o) => o.found / (o.found + o.left + o.spare)))
+      const [list] = found.toSorted((a, b) => b.found - a.found || a.left - b.left || around(b) - around(a) || a.spare - b.spare || a.far - b.far)
+      if (!list) return
+      const { items } = groups[group]
+      const things = list.things.map((thing, i) => {
+        const own = list.names[i]
+        const name = own.find(({ words }) => items[list.of.indexOf(i)]?.some((text) => fits(words, text))) ?? own[0]
+        const words = name && wordsOf(name)
+        return { name: name?.words ?? thing.ids[0] ?? '', was: thingOf(list.code, thing.node), line: thing.node.loc.start.line, ...(isNamed(thing) && { named: true }), ...(words && { words }) }
+      })
+      return { whole: !list.left && items.length > 1, list: { group, file: list.file, path: list.path, index: list.index, ordered: list.ordered, items: list.of, things } }
+    })
   }
 
   /** Each of these files with those it takes things from right after it. */
@@ -875,6 +1052,19 @@ export class Project {
     return phrase && was ? formsOf(all, phrase).flatMap((form) => (form === phrase ? [] : (form.layers[locale]?.filter((l) => l.space === space && l.value === was) ?? []))) : []
   }
 
+  /** A free name next to the one of a phrase, and all that goes by it: the forms for one, few and many are one phrase. */
+  keyBeside(all, { space, path: way }) {
+    const parent = way.slice(0, -1).join('.')
+    const last = plainKey(way.at(-1))
+    const near = all.phrases.filter((p) => Object.values(p.layers).some((list) => list.some((l) => l.space === space && l.path.slice(0, -1).join('.') === parent)))
+    const names = new Set(near.map((p) => plainKey(p.path.at(-1))))
+    const base = /\d$/.test(last) ? `${last}Copy` : last
+    let n = 2
+    while (names.has(base + n)) n++
+    const renamed = (key) => key.slice(0, key.lastIndexOf(last)) + base + n + key.slice(key.lastIndexOf(last) + last.length)
+    return { forms: near.filter((p) => plainKey(p.path.at(-1)) === last), renamed }
+  }
+
   /** One element gets a phrase of its own: a new key next to the old one, with the words of the old one in all other languages. */
   async separate(phrase, all, { space, path: way, locale, value, id, keys, alone, aside }) {
     const files = []
@@ -883,18 +1073,10 @@ export class Project {
       if (alone) files.push(...this.putPhrase({ space, path, locale, value: alone }).files)
       else if (alone !== undefined) this.edits = this.edits.filter((e) => !(e.type === 'locale' && e.space === space && e.locale === locale && e.path.join('.') === path.join('.')))
     }
-    const parent = way.slice(0, -1).join('.')
-    const last = plainKey(way.at(-1))
-    // The forms of a phrase for one, few and many go together.
-    const near = all.phrases.filter((p) => Object.values(p.layers).some((list) => list.some((l) => l.space === space && l.path.slice(0, -1).join('.') === parent)))
-    const names = new Set(near.map((p) => plainKey(p.path.at(-1))))
-    const base = /\d$/.test(last) ? `${last}Copy` : last
-    let n = 2
-    while (names.has(base + n)) n++
-    const renamed = (key) => key.slice(0, key.lastIndexOf(last)) + base + n + key.slice(key.lastIndexOf(last) + last.length)
+    const { forms, renamed } = this.keyBeside(all, { space, path: way })
     const pair = newId()
     for (const was of keys) files.push(...(await this.stage({ type: 'phrase', id, was, value: renamed(was), pair, quiet: true })).files)
-    for (const form of near.filter((p) => plainKey(p.path.at(-1)) === last)) {
+    for (const form of forms) {
       for (const [language, list] of Object.entries(form.layers)) {
         const { space, path: at, value: said } = list.at(-1)
         const mine = form === phrase && language === locale
@@ -1008,7 +1190,8 @@ export class Project {
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
     const files = [...walk(this.src)].filter((f) => /\.[jt]sx?$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
-    return [...new Set([...files, ...this.created()])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
+    const created = this.created().filter((file) => /\.[jt]sx?$/.test(file))
+    return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 
   /** Other words in a string of the code. Changing the same string again goes on with the same edit. */
@@ -1036,9 +1219,61 @@ export class Project {
     }
   }
 
-  /** Every file of the drafts with its drafted contents. */
+  /**
+   * A thing of a list goes to another place in it, gets a copy, or goes away. Moving the same one again only changes where it lands.
+   * @param {{ file: string, path: string, index: number, was: string, act: 'move' | 'copy' | 'remove', to?: number, said?: string, name: string, id?: string }} input
+   *   `was` is what the code says of it, `said` the words it is called by on the page, and `id` the element that shows the list
+   */
+  stageList({ file, path: way, index, was, act, to, said, name, id }) {
+    this.writable(file)
+    const mod = this.isModule(file) ? this.read(file) : null
+    const before = this.edits
+    const mine = before.filter((e) => e.file === file && (!mod || e.rev === mod.rev))
+    const last = mine.at(-1)
+    const again = act === 'move' && last?.type === 'list' && last.act === 'move' && last.path === way && last.to === index && last.was === was ? last : null
+    const rest = mine.filter((e) => e !== again)
+    const draft = mod ? fold(mod, rest).draft : { code: foldText(file, this.disk(file), rest).code }
+    const pair = newId()
+    try {
+      const copied = act === 'copy' ? this.copyWords(thingAt(file, draft.code, { path: way, index, was }), said, pair) : null
+      const edit = { type: 'list', uid: newId(), file, rev: mod?.rev ?? '', path: way, index, was, act, ...(act === 'move' && { to }), ...(copied?.files.length && { keys: copied.keys, pair }), name, ...(id && { id }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1, index: again.index }) }
+      if (mod) {
+        this.sources[mod.rev] = mod.code
+        play(draft, edit)
+      } else changeText(file, draft.code, edit)
+      // Moved back to where it was, it has not moved.
+      this.edits = [...this.edits.filter((e) => e !== again), ...(again && again.index === to ? [] : [edit])]
+      return { files: [file, ...(copied?.files ?? [])], select: null }
+    } catch (error) {
+      this.edits = before
+      throw error
+    }
+  }
+
+  /** The copy of a thing has words of its own from the start: whoever calls it something else does not mean the other one. What many places say stays one phrase, unless it is the name of the thing. */
+  copyWords({ said: labels }, name, pair) {
+    const all = this.phrases()
+    const keys = {}
+    const files = []
+    const codes = this.codes(all)
+    for (const { text } of labels) {
+      const [found] = text in keys ? [] : findPhrases(all, [text], [name])
+      const phrase = found?.named && all.phrases.find((p) => p.key === found.key)
+      if (!phrase || (!found.shown && this.sharing(phrase, codes, []).uses > 1)) continue
+      const { forms, renamed } = this.keyBeside(all, Object.values(phrase.layers)[0].at(-1))
+      keys[text] = renamed(text)
+      for (const form of forms)
+        for (const [locale, list] of Object.entries(form.layers)) {
+          const { space, path: at, value } = list.at(-1)
+          if (value) files.push(...this.putPhrase({ space, path: [...at.slice(0, -1), renamed(at.at(-1))], locale, value, after: at.at(-1), pair, quiet: true }).files)
+        }
+    }
+    return { keys, files }
+  }
+
+  /** Every file of the drafts with its drafted contents. Pictures are no code, and have none. */
   drafted() {
-    return [...new Set(this.edits.map((e) => e.file))].map((file) => {
+    return [...new Set(this.edits.filter((e) => e.type !== 'asset').map((e) => e.file))].map((file) => {
       const mine = this.edits.filter((e) => e.file === file)
       if (!this.isModule(file)) return { file, code: foldText(file, this.disk(file), mine).code }
       const mod = this.read(file)
@@ -1053,9 +1288,10 @@ export class Project {
       (edit.type === 'text' ? e.id === edit.id && e.index === edit.index
       : edit.type === 'prop' ? e.id === edit.id && e.name === edit.name
       : edit.type === 'class' ? e.target === edit.target
+      : edit.type === 'picture' ? e.id === edit.id && e.name === edit.name && e.at === edit.at
       : false)
     const at = edits.findLastIndex(same)
-    const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
+    const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant', 'picture'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
     if (at > rebuilt) return at
     // Dragging the same block again just changes where it lands.
     return edit.type === 'move' && edits.at(-1)?.type === 'move' && edits.at(-1).id === edit.id ? edits.length - 1 : -1
@@ -1175,15 +1411,20 @@ export class Project {
 
   /** Step back (or forward) through draft states. An applied draft also takes its files back. */
   travel(from, to, back = true) {
-    const now = (file) => (this.exists(file) ? this.disk(file) : null)
     const step = this[from].at(-1)
     if (!step) return { drafts: [], files: [] }
+    /** Of a picture the history knows only where it is kept. */
+    const isNow = (file, was) => (was?.kept ? this.exists(file) && isSame(fs.readFileSync(path.join(this.root, file)), was.kept) : (this.exists(file) ? this.disk(file) : null) === was)
     for (const [file, { before, after }] of Object.entries(step.files ?? {})) {
-      if (now(file) !== (back ? after : before)) {
+      if (!isNow(file, back ? after : before)) {
         throw new EditError('После «Применить» этот код изменили ещё раз, поэтому вернуть его нельзя.')
       }
     }
-    this.putAll(Object.entries(step.files ?? {}).map(([file, { before, after }]) => (back ? { file, before: after, after: before } : { file, before, after })))
+    const contents = (one) => (one?.kept ? this.assets.read(one.kept) : one)
+    this.putAll(Object.entries(step.files ?? {}).map(([file, step]) => {
+      const [before, after] = [step.before, step.after].map(contents)
+      return back ? { file, before: after, after: before } : { file, before, after }
+    }))
     const files = this.edits.map((e) => e.file)
     this[from] = this[from].slice(0, -1)
     this[to] = [...this[to], { ...step, edits: this.edits }]
@@ -1191,16 +1432,16 @@ export class Project {
     return { drafts: [...new Set([...files, ...this.edits.map((e) => e.file)])], files: Object.keys(step.files ?? {}) }
   }
 
-  /** Where a file is on the disk, if it may be changed: nothing is written outside of the project, or where letters would be spoiled. */
-  writable(file) {
+  /** Where a file is on the disk, if it may be changed: nothing is written outside of the project, or where letters would be spoiled. A picture has none. */
+  writable(file, picture = false) {
     const full = path.join(this.root, file)
     if (![this.root, this.src].some((dir) => full.startsWith(dir + path.sep))) throw new EditError(`Файл ${file} не из этого проекта.`)
-    if (fs.existsSync(full) && !isUtf8(fs.readFileSync(full))) throw new EditError(`Файл ${file} сохранён в старой кодировке. Чтобы не испортить в нём буквы, пересохраните его в UTF-8.`)
+    if (!picture && fs.existsSync(full) && !isUtf8(fs.readFileSync(full))) throw new EditError(`Файл ${file} сохранён в старой кодировке. Чтобы не испортить в нём буквы, пересохраните его в UTF-8.`)
     return full
   }
 
   put(file, code) {
-    const full = this.writable(file)
+    const full = this.writable(file, isPicture(file))
     if (code === null) return fs.rmSync(full)
     fs.mkdirSync(path.dirname(full), { recursive: true })
     fs.writeFileSync(full, code)
@@ -1287,6 +1528,12 @@ export class Project {
     for (const file of new Set(this.edits.map((e) => e.file))) {
       const edits = this.edits.filter((e) => e.file === file && !stale.has(e))
       if (!edits.length) continue
+      const picture = this.asset(file)
+      if (picture) {
+        // The block that showed it may have been removed since then.
+        if (!this.exists(file) && this.isNamed(file)) out.push({ file, before: null, after: this.assets.read(picture.kept), kept: picture.kept })
+        continue
+      }
       const before = this.exists(file) ? this.disk(file) : null
       if (!this.isModule(file)) {
         const after = foldText(file, before ?? '', edits).code
@@ -1298,6 +1545,11 @@ export class Project {
       if (before === null || code !== before) out.push({ file, before, after: await this.formatted(file, mod.code, code) })
     }
     return out
+  }
+
+  /** Whether the code of the drafts still has a picture of theirs in it. */
+  isNamed(file) {
+    return this.drafted().some(({ code }) => names(code, file))
   }
 
   /** The project's own Prettier, when the file already followed it. */
@@ -1321,7 +1573,7 @@ export class Project {
     const written = await this.output()
     if (!written.length) return []
     this.putAll(written)
-    this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after }) => [file, { before, after }])) })
+    this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after, kept }) => [file, { before, after: kept ? { kept } : after }])) })
     this.edits = this.edits.filter((e) => stale.has(e))
     return written.map((o) => o.file)
   }

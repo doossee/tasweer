@@ -1,0 +1,386 @@
+// Lists that are written in the code and not in the markup: columns of a table, tabs, lines of a menu, cards. On the page
+// their things stand side by side, and by their words the server finds which list of the code it is.
+import { useEffect, useRef, useState } from "react"
+
+import { findLists, type EditInput, type Model, type ThingList } from "@/lib/api"
+import { seenOf } from "@/lib/photos"
+import { chainOf, line, wordsOn, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { isComponent } from "@/lib/words"
+
+/** Things of the page that stand side by side, and the one that is meant. A `closed` list to choose from shows at most what is chosen. */
+type Row = { items: Element[]; at: number | null; closed?: boolean }
+/** A list of the code on the page. */
+export type Things = {
+  items: Element[]
+  list: ThingList
+  /** What one of them is called, and all together. */
+  kind: { one: string; all: string }
+  closed: boolean
+  /** The one that is meant: its place on the page, where it may not be now, and in the code. */
+  at: number | null
+  index: number | null
+  /** It is what the person works on, and not only what holds the block that they work on. */
+  own: boolean
+  /** It is a part of the block that is selected. */
+  inner: boolean
+}
+export type Thing = Things & { index: number }
+/** What can be done with the things of a list. */
+export type ThingDoing = {
+  /** Selects one of them. */
+  pick(index: number): void
+  /** Back to the whole block. */
+  leave(): void
+  move(index: number, to: number): void
+  copy(index: number): void
+  remove(index: number): void
+  rename(index: number, words: string): Promise<unknown>
+}
+export const nameOfThing = ({ kind, list }: Things, index: number) => `${kind.one} «${list.things[index].name}»`
+/** What there is of it on the page. */
+export const itemOf = (thing: Things | null) => (thing && thing.at !== null ? thing.items[thing.at] : null)
+
+/** The first words of a thing say what it is. */
+const WORDS = 12
+/** A row that is longer holds data. */
+const MOST = 60
+const LEVELS = 10
+
+const HEAD = "th, [role=columnheader]"
+const CELL = "td, [role=cell], [role=gridcell]"
+const TABLE = "table, [role=table], [role=grid]"
+/** What opens a list to choose from. */
+const CHOICE = "select, [aria-haspopup=listbox], [aria-haspopup=menu], [role=combobox]"
+
+/** Words of an element as they are read: React writes "5 мест" as two pieces. One that shows only an icon is called by its label. */
+export function wordsIn(el: Element, most = WORDS): string[] {
+  const words: string[] = []
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  let last: Node | null = null
+  for (let node = walker.nextNode(); node && words.length <= most; node = walker.nextNode()) {
+    if (/^(script|style|noscript)$/i.test(node.parentElement!.localName)) continue
+    if (last && node.previousSibling === last) words[words.length - 1] += node.nodeValue
+    else words.push(node.nodeValue!)
+    last = node
+  }
+  const said = words.map(line).filter(Boolean).slice(0, most)
+  if (said.length) return said
+  const named = el.matches("[aria-label], [title]") ? el : el.querySelector("[aria-label], [title], img[alt]")
+  return [line(named?.getAttribute("aria-label") ?? named?.getAttribute("title") ?? named?.getAttribute("alt") ?? null)].filter(Boolean)
+}
+
+/** A cell of a table is a part of its column, and that is called by its head. */
+function headOf(cell: Element): Element | null {
+  const table = cell.matches(CELL) && cell.closest(TABLE)
+  if (!table) return null
+  const heads = [...([...table.querySelectorAll(HEAD)].at(-1)?.parentElement?.children ?? [])]
+  const cells = [...cell.parentElement!.children]
+  return heads.length === cells.length ? heads[cells.indexOf(cell)] : null
+}
+
+/** The element of the code that has made a thing of the page: the outermost one that is there only for it. */
+function madeBy(tree: Tree, item: Element): string | null {
+  let node = tree.byDom.get(item)
+  const isInside = (n: TreeNode) => n.doms.length > 0 && n.doms.every((dom) => item.contains(dom))
+  if (!node || !isInside(node)) return null
+  while (node.parent && isInside(node.parent)) node = node.parent
+  return node.id
+}
+/** Each has a tag of its own in the code, so there they are blocks like any other. */
+const areWritten = (tree: Tree, items: Element[]) => {
+  const ids = items.map((item) => madeBy(tree, item))
+  return !ids.includes(null) && new Set(ids).size === items.length
+}
+
+/** Those of these elements that may be things of one list. */
+function thingsOf(tree: Tree, all: Element[]): Element[] {
+  const items = all.length > MOST ? [] : all.filter((item) => wordsIn(item, 1).length)
+  return items.length > 1 && !areWritten(tree, items) ? items : []
+}
+
+/** What stands side by side around a place, the closest first. */
+export function rowsAround(tree: Tree, from: Element): Row[] {
+  const rows: Row[] = []
+  const add = (all: Element[], of: Element) => {
+    const items = thingsOf(tree, all)
+    if (items.includes(of)) rows.push({ items, at: items.indexOf(of) })
+  }
+  for (let el: Element | null = from, n = 0; el && el !== el.ownerDocument.body && n < LEVELS; el = el.parentElement, n++) {
+    const place: Element = headOf(el) ?? el
+    if (place.parentElement) add([...place.parentElement.children], place)
+  }
+  return rows
+}
+
+/** What a block lets choose from, when that is all it is there for. */
+function choicesOf(block: Element): Row[] {
+  const [choice, another] = block.matches(CHOICE) ? [block] : block.querySelectorAll(CHOICE)
+  if (!choice || another) return []
+  if (choice.localName === "select") return [{ items: [...(choice as HTMLSelectElement).options], at: null, closed: true }]
+  return wordsIn(block, 2).length === 1 ? [{ items: [block], at: null, closed: true }] : []
+}
+
+/** What stands side by side inside of a block, the outermost first. */
+export function rowsIn(tree: Tree, block: Element): Row[] {
+  const rows: Row[] = []
+  for (let level = [block]; level.length && rows.length < LEVELS; level = level.flatMap((el) => [...el.children]))
+    for (const el of level) {
+      const items = rows.length < LEVELS ? thingsOf(tree, [...el.children]) : []
+      if (items.length) rows.push({ items, at: null })
+    }
+  return rows
+}
+
+/** What a thing takes on the page. A column goes down to the end of its table, and may be scrolled out of sight there. */
+export function rectOfThing(item: Element): Rect | null {
+  const { left, top, right, bottom } = item.getBoundingClientRect()
+  const table = item.matches(HEAD) && item.closest(TABLE)
+  const seen = seenOf(item, { left, top, right, bottom: table ? table.getBoundingClientRect().bottom : bottom })
+  return seen.right > seen.left && seen.bottom > seen.top ? seen : null
+}
+
+/** They stand in a line, and not one under another. */
+export function isAcross({ items }: Pick<Things, "items">) {
+  const [a, b] = items.map((item) => item.getBoundingClientRect())
+  return Boolean(b) && Math.abs(b.left - a.left) >= Math.abs(b.top - a.top)
+}
+
+/** One of them and all of them, as a person calls them. */
+const KINDS = {
+  column: { one: "Колонка", all: "Колонки" },
+  tab: { one: "Вкладка", all: "Вкладки" },
+  option: { one: "Вариант", all: "Варианты" },
+  line: { one: "Пункт", all: "Пункты" },
+  row: { one: "Строка", all: "Строки" },
+  thing: { one: "Элемент", all: "Элементы списка" },
+}
+/** @param of the name of the component that shows them */
+function kindOf([item]: Element[], of: string) {
+  if (item.matches(HEAD)) return KINDS.column
+  if (item.closest("[role=tab], [role=tablist]") || /tabs?$/i.test(of)) return KINDS.tab
+  if (item.matches("[role=option], [role=radio]")) return KINDS.option
+  if (item.matches("li, [role^=menuitem]") || item.closest("nav, aside, header, footer, [role=menu], [role=navigation]")) return KINDS.line
+  if (item.matches("tr, [role=row]")) return KINDS.row
+  return KINDS.thing
+}
+
+/** The next things before this one and after it, and whether they stand in a line with it. Those that are not on the page count only for one that is not there either. */
+export function stepsOf({ items, list, at, index }: Thing) {
+  if (at === null) return { across: false, back: index > 0 ? index - 1 : null, on: index < list.things.length - 1 ? index + 1 : null }
+  const [back = null] = list.items.slice(0, at).toReversed().filter((i) => i >= 0)
+  const [on = null] = list.items.slice(at + 1).filter((i) => i >= 0)
+  return { across: isAcross({ items }), back, on }
+}
+
+/** Where a thing goes in the code when it is let go between others of the page: before the one at `gap`. */
+export function placeAt({ items }: ThingList, index: number, gap: number): number {
+  const before = items.slice(0, gap).findLast((i) => i >= 0 && i !== index)
+  if (before !== undefined) return index < before ? before : before + 1
+  const after = items.slice(gap).find((i) => i >= 0 && i !== index)
+  return after === undefined ? index : index < after ? after - 1 : after
+}
+
+/** Between which of these things a point is, and the line that shows it. They may go on in the next line. */
+export function gapAt(items: Element[], { x, y }: { x: number; y: number }): { gap: number; line: Rect } | null {
+  const across = isAcross({ items })
+  const rects = items.map(rectOfThing)
+  const away = (r: Rect) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
+  const near = rects.reduce<number | null>((best, r, i) => (r && (best === null || away(r) < away(rects[best]!)) ? i : best), null)
+  if (near === null || away(rects[near]!) > FAR) return null
+  const at = rects[near]!
+  const isAfter = across ? x > (at.left + at.right) / 2 : y > (at.top + at.bottom) / 2
+  const gap = near + (isAfter ? 1 : 0)
+  const beside = rects[isAfter ? near + 1 : near - 1]
+  /** In the middle of what is between the two, if they stand in one line. */
+  const edge = (own: number, other: number | undefined) => (other !== undefined && Math.abs(other - own) < FAR ? (own + other) / 2 : own)
+  if (across) {
+    const left = isAfter ? edge(at.right, beside?.left) : edge(at.left, beside?.right)
+    return { gap, line: { left: left - 1, right: left + 1, top: at.top, bottom: at.bottom } }
+  }
+  const top = isAfter ? edge(at.bottom, beside?.top) : edge(at.top, beside?.bottom)
+  return { gap, line: { left: at.left, right: at.right, top: top - 1, bottom: top + 1 } }
+}
+/** So far from a list it is not aimed at any more. */
+const FAR = 48
+
+/** So long a change of the code is on its way to the page. */
+const PATIENCE = 10_000
+/** And so long its new words, while nothing there is like the list. */
+const WORDS_LATE = 1500
+/**
+ * Which thing is meant, whatever the page shows by then: the one at a place, or the one that the code says the same of.
+ * One that is `unseen` was chosen in the list, and stays chosen where the page has nothing to show for it.
+ */
+type Goal = { file: string; path: string; index: number; was?: string; count: number; unseen: boolean; /** The edits that it was before. */ from: Model["edits"]; until: number }
+
+type Asked = {
+  model: Model
+  /** The page as it is now: another object whenever its blocks or words are others. */
+  frame: { doc: Document; tree: Tree } | undefined
+  chosen: TreeNode | undefined
+  /** What was pressed inside of it. */
+  touched: Element | null
+  /** Lists can be changed now. */
+  open: boolean
+  onTouch(item: Element | null): void
+  /** The thing that was selected has gone. */
+  onGone(thing: Things): void
+  onStage(edit: EditInput): Promise<unknown>
+  /** What a copy needs is written in other places too. */
+  onStuck(name: string): void
+}
+
+/** The list that the selected block is in, or that is shown inside of it, and what can be done with its things. */
+export function useThings({ model, frame, chosen, touched, open, onTouch, onGone, onStage, onStuck }: Asked) {
+  const [found, setFound] = useState<{ thing: Thing | null; shown: Things | null }>(NOTHING)
+  /** What was asked last, and from where: the same page and the same code have the same lists. */
+  const last = useRef<{ from: Element | null; question: string; edits: Model["edits"]; asking: boolean }>({ from: null, question: "", edits: model.edits, asking: false })
+  const goal = useRef<Goal | null>(null)
+  const changed = useRef(0)
+  /** What was pressed or selected last, by the person or from here. */
+  const meant = useRef<{ id?: string; touched: Element | null; mine?: Element | null }>({ touched: null })
+  const [dom] = chosen?.doms ?? []
+  const from = open && dom ? (touched?.isConnected && (dom.contains(touched) || touched.contains(dom)) ? touched : dom) : null
+  const touch = (item: Element | null) => {
+    meant.current.mine = item
+    onTouch(item)
+  }
+  const aim = (next: Pick<Goal, "file" | "path" | "index" | "was" | "count" | "unseen">, from = model.edits) => {
+    goal.current = { ...next, from, until: next.unseen ? Infinity : Date.now() + PATIENCE }
+  }
+
+  useEffect(() => {
+    let late = 0
+    const was = meant.current
+    // While the page loads anew, nothing is selected for a moment.
+    if ((chosen && was.id !== chosen.id) || (was.touched !== touched && was.mine !== touched)) goal.current = null
+    meant.current = { id: chosen?.id ?? was.id, touched }
+    if (!from || !frame || !chosen) {
+      last.current = { from: null, question: "", edits: model.edits, asking: false }
+      return setFound(NOTHING)
+    }
+    if (last.current.edits !== model.edits) {
+      changed.current = Date.now()
+      if (goal.current?.from !== last.current.edits && found.thing) {
+        const { list, index, at } = found.thing
+        aim({ file: list.file, path: list.path, index, was: list.things[index].was, count: list.things.length, unseen: at === null }, last.current.edits)
+      }
+    }
+    last.current.edits = model.edits
+    const of = isComponent(model, model.elements[chosen.id]) ? model.components[model.elements[chosen.id].component!].name : ""
+    const rows = [...rowsAround(frame.tree, from), ...choicesOf(dom), ...(of ? rowsIn(frame.tree, dom) : [])]
+    const groups = rows.map(({ items, at }) => ({ items: items.map((item) => wordsIn(item)), at }))
+    const files = [...new Set(chainOf(nearest(frame.tree, from)).flatMap((n) => model.elements[n.id]?.file ?? []))]
+    const question = JSON.stringify([groups, files, model.edits.map((e) => [e.uid, e.v])])
+    // Until the answer is here the old one stays, unless another place is meant.
+    const isSame = last.current.from === from
+    setFound(({ thing, shown }) => {
+      const item = itemOf(thing)
+      return {
+        thing: thing && (isSame || item?.contains(from)) ? { ...thing, ...(item && relation(item, chosen)) } : null,
+        shown: shown && dom.contains(shown.items[0]) ? shown : null,
+      }
+    })
+    if (isSame && last.current.question === question) return
+    let over = false
+    last.current.asking = true
+    const answer = groups.length ? findLists({ groups, files, page: wordsOn(frame.doc) }).catch(() => ({ lists: [] })) : Promise.resolve({ lists: [] })
+    answer.then(({ lists }) => {
+      if (over) return
+      last.current = { ...last.current, from, question, asking: false }
+      const to = goal.current && Date.now() < goal.current.until ? goal.current : null
+      const own = to && lists.find((l) => l.file === to.file && l.path === to.path)
+      const index = own ? indexOf(to, own) : null
+      // It went away with the edit that had made it.
+      if (own && index === null) {
+        goal.current = null
+        touch(null)
+      }
+      const wanted = own && index !== null && (to!.unseen || own.items.includes(index)) ? own : null
+      const list = wanted ?? lists.find((l) => rows[l.group].at !== null)
+      const known = ({ items }: ThingList) => items.filter((i) => i >= 0).length
+      const held = lists.filter((l) => rows[l.group].at === null).sort((a, b) => known(b) - known(a))[0]
+      const thingsOf = (list: ThingList) => {
+        const { items, closed = false } = rows[list.group]
+        return { items, list, closed, kind: closed ? KINDS.option : kindOf(items, of) }
+      }
+      let thing: Thing | null = null
+      if (list) {
+        const { items, at, closed } = rows[list.group]
+        const place = !wanted ? at! : closed ? -1 : list.items.indexOf(index!)
+        if (place >= 0 && place !== at) touch(items[place])
+        thing = { ...thingsOf(list), index: wanted ? index! : list.index, ...(place < 0 ? { at: null, own: true, inner: at === null } : { at: place, ...relation(items[place], chosen) }) }
+      }
+      const next = { thing, shown: held ? { ...thingsOf(held), at: null, index: null, own: false, inner: true } : null }
+      if (list || held || Date.now() - changed.current > WORDS_LATE) setFound(next)
+      else late = window.setTimeout(() => setFound(next), WORDS_LATE)
+    })
+    return () => {
+      over = true
+      clearTimeout(late)
+    }
+  }, [from, frame, chosen, model.edits])
+
+  /** The list that is worked with: one that the block only stands in gives way to one of its own. */
+  const things: Things | null = found.thing?.own || !found.shown ? found.thing : found.shown
+  const shownAt = (index: number) => (things!.closed ? undefined : things!.items[things!.list.items.indexOf(index)])
+  const leave = () => {
+    goal.current = null
+    setFound(({ thing, shown }) => ({ thing: thing?.at === null ? null : thing, shown }))
+    onTouch(null)
+  }
+  const change = async (act: "move" | "copy" | "remove", index: number, to?: number) => {
+    const { file, path, things: all } = things!.list
+    const { name, was, named } = all[index]
+    if (act === "copy" && named) return onStuck(nameOfThing(things!, index))
+    const isGone = act === "remove" && index === things!.index
+    if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })
+    const done = await onStage({ type: "list", file, path, index, was, act, to, said: name, name: nameOfThing(things!, index), id: chosen!.id })
+    if (!done) goal.current = null
+    else if (isGone) things!.at === null ? leave() : onGone(things!)
+  }
+  const doing: ThingDoing = {
+    pick(index) {
+      const item = shownAt(index)
+      if (item) return onTouch(item)
+      const { file, path, things: all } = things!.list
+      aim({ file, path, index, count: all.length, unseen: true })
+      setFound((found) => ({ ...found, thing: { ...things!, at: null, index, own: true } }))
+      touch(null)
+    },
+    leave,
+    move: (index, to) => void change("move", index, to),
+    copy: (index) => void change("copy", index),
+    remove: (index) => void change("remove", index),
+    async rename(index, value) {
+      const { words } = things!.list.things[index]
+      return words && onStage(words.type === "locale" ? { ...words, value, ids: [chosen!.id] } : { ...words, value, id: chosen!.id })
+    },
+  }
+  return {
+    ...found,
+    things,
+    doing,
+    /** Nobody knows yet what is under the pointer. */
+    isAsking: () => last.current.asking,
+  }
+}
+const NOTHING = { thing: null, shown: null }
+
+/** The place of the thing that is meant in the list as it is now. */
+function indexOf({ index, was, count }: Goal, { things }: ThingList): number | null {
+  if (was === undefined) return index
+  const same = things.flatMap((t, i) => (t.was === was ? [i] : [])).sort((a, b) => Math.abs(a - index) - Math.abs(b - index))
+  // Only its words are others when nothing has come or gone.
+  return same[0] ?? (things.length === count ? index : null)
+}
+
+const nearest = (tree: Tree, dom: Element | null): TreeNode | null => (dom ? (tree.byDom.get(dom) ?? nearest(tree, dom.parentElement)) : null)
+
+/** How a thing stands to the block that is selected. */
+function relation(item: Element, { doms, parent }: TreeNode) {
+  const isPart = doms.some((dom) => dom !== item && dom.contains(item))
+  // The block may be all that there is of the thing.
+  const isAll = doms.every((dom) => item.contains(dom)) && !parent?.doms.every((dom) => item.contains(dom))
+  return { own: isPart || isAll, inner: isPart }
+}

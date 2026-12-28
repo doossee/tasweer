@@ -113,6 +113,7 @@
   --color-mark: #2f7cf6;
   --color-mark-component: #8a5cf6;
   --color-mark-custom: #f59e0b;
+  --color-mark-measure: #f0453a;
   --color-mark-foreground: #ffffff;
 }
 
@@ -154,4 +155,8 @@
 }
 @utility app-no-drag {
   -webkit-app-region: no-drag;
+}
+/* Behind a picture with parts that let things through: neither a dark logo nor a white one is lost on it. */
+@utility see-through {
+  background: #b5b3ad;
 }

@@ -48,7 +48,8 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
     onText((t) => (t.trim() ? `${t.trimEnd()} ${said}` : said))
     field.current?.focus()
   }
-  const { list, dragged } = pictures
+  const { list, held } = pictures
+  const hint = held === "claude" ? "Отпустите картинку, и Claude её увидит" : list.some((p) => p.photo) ? `Сделать похоже или поставить ${list.length > 1 ? "их" : "её"}?` : placeholder
   const ready = Boolean(text.trim() || list.length)
   /** Nothing has been written since the last words were sent. */
   const [given, setGiven] = useState(true)
@@ -66,7 +67,7 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
   const submit = () => void (ready && send(onSubmit))
   return (
     <form
-      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className, dragged && "ring-2 ring-ring")}
+      className={cn("flex flex-col rounded-xl border bg-input focus-within:border-ring", className, held === "claude" && "ring-2 ring-ring")}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
@@ -76,7 +77,9 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
         <ul aria-label="Картинки для Claude" className="flex flex-wrap gap-2 px-3 pt-2.5">
           {list.map((p) => (
             <li key={p.id} className="relative">
-              <img src={p.url} alt={p.name} title={p.name} className="h-14 max-w-32 rounded-lg border object-cover" />
+              <span className="flex h-14 max-w-32 min-w-10 items-center justify-center overflow-hidden rounded-lg border">
+                <img src={p.url} alt={p.name} title={p.name} className="see-through max-h-full max-w-full" />
+              </span>
               <Button variant="secondary" size="icon-xs" className="absolute -top-1.5 -right-1.5 rounded-full" aria-label={`Убрать ${p.name}`} title="Убрать" onClick={() => pictures.remove(p.id)}>
                 <X />
               </Button>
@@ -90,7 +93,7 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
           value={text}
           aria-label={label}
           data-given={(given && !text) || undefined}
-          placeholder={dragged ? "Отпустите картинку, и Claude её увидит" : placeholder}
+          placeholder={hint}
           className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
           onChange={(e) => {
             setGiven(false)

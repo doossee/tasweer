@@ -920,6 +920,8 @@ test('одинаковые слова различает место, котор�
   assert.deepEqual(await find('Сохранить'), ['shop12.save'])
   assert.deepEqual(await find('4'), ['src/Table.tsx:count'])
   assert.deepEqual([await find('5'), await find('6')], [['src/Shop.tsx:value'], ['src/Shop.tsx:of']])
+  const joined = async (text) => (await p.findWords({ text, keys: ['shop1.save', 'shop1.name'] })).joined
+  assert.deepEqual([await joined('Сохранить · Alfa'), await joined('Alfa')], [true, false], 'имя из данных не собрано из фраз, хотя они и стоят рядом')
   // Handed to a function, or far from here: on the page such a number is mostly another one.
   assert.deepEqual([await find('0'), await find('7'), await find('3', ['src/Table.tsx'])], [[], [], []])
 })
@@ -1268,6 +1270,22 @@ test('в другую ветку условия блок тоже не пере�
 }`)
   const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
   assert.throws(() => play(mod, { type: 'move', uid: '1', id: id('p'), place: { after: id('b') }, name: 'x' }), /user/)
+})
+
+test('классы, которые приходят вместе с другими свойствами, видны как заданные в коде', () => {
+  const mod = parseModule('t.tsx', `const ICON = { size: 16, className: "shrink-0" } as const
+const PLAIN = { size: 16 }
+export const A = (props) => (
+  <p>
+    <Mail {...ICON} />
+    <Mail {...PLAIN} />
+    <Mail {...props} />
+    <Mail {...ICON} className="size-6" />
+    <Mail className="size-6" {...ICON} />
+  </p>
+)`)
+  const icons = [...mod.elements.values()].filter((e) => e.tag === 'Mail')
+  assert.deepEqual(icons.map((e) => [e.hasClassName, e.className?.classes ?? null]), [[true, null], [false, null], [false, null], [true, 'size-6'], [true, null]])
 })
 
 test('компонент знает, показывает ли он вложенное', () => {

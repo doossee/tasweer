@@ -1,5 +1,6 @@
 // Compares a hand-written element with every look of a system component, by computed style.
 import type { ComponentInfo } from './api'
+import { lookOf } from './tree'
 
 export type Cell = { id: string; component: string; props: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
 export type Match = { props: Record<string, string>; score: number; differs: string[] }
@@ -21,14 +22,14 @@ function rgba(color: string): number[] {
 /** What shows through an element without a background of its own. */
 function backdrop(el: Element): number[] {
   for (let e = el.parentElement; e; e = e.parentElement) {
-    const color = rgba(e.ownerDocument.defaultView!.getComputedStyle(e).backgroundColor)
+    const color = rgba(lookOf(e).backgroundColor)
     if (color[3] > 0.95) return color
   }
   return [255, 255, 255, 1]
 }
 
 function look(el: Element): Look {
-  const s = el.ownerDocument.defaultView!.getComputedStyle(el)
+  const s = lookOf(el)
   const height = el.getBoundingClientRect().height
   const width = parseFloat(s.borderTopWidth)
   const border = rgba(s.borderTopColor)

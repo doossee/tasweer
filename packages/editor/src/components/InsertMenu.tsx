@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Columns2, Component, Heading, Plus, Rows2, Type, type LucideIcon } from "lucide-react"
+import { Columns2, Component, Heading, ImagePlus, Plus, Rows2, Type, type LucideIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -29,17 +29,22 @@ type Props = {
   open: boolean
   onOpenChange(open: boolean): void
   onInsert(piece: Piece): void
+  /** A picture from the computer. */
+  onPicture(): void
 }
 
 /** A list that is longer than this is looked through by typing. */
 const LONG = 6
 
 /** New blocks for the page: components of the system first, then plain text and containers. */
-export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }: Props) {
+export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert, onPicture }: Props) {
   const [typed, setTyped] = useState("")
   const all = model.insertable.filter((c) => c.key !== owner).sort((a, b) => Number(b.system) - Number(a.system) || b.uses - a.uses)
   const components = all.filter((c) => fits(c.name, calledOf(c.name), typed))
-  const blocks = BLOCKS.filter(([, name]) => fits(name, "", typed))
+  const blocks: { name: string; icon: LucideIcon; run(): void }[] = [
+    ...BLOCKS.map(([block, name, icon]) => ({ name, words: "", icon, run: () => onInsert({ block }) })),
+    { name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, run: onPicture },
+  ].filter(({ name, words }) => fits(name, words, typed))
   const change = (open: boolean) => {
     setTyped("")
     onOpenChange(open)
@@ -61,7 +66,7 @@ export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }
               const [block] = blocks
               if (!typed.trim() || !(component || block)) return
               change(false)
-              onInsert(component ? { componentKey: component.key } : { block: block[0] })
+              component ? onInsert({ componentKey: component.key }) : block.run()
             }}
           >
             <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
@@ -78,9 +83,9 @@ export function InsertMenu({ model, owner, where, open, onOpenChange, onInsert }
         ))}
         {components.length > 0 && blocks.length > 0 && <div className="my-1.5 h-px bg-border" />}
         {!components.length && !blocks.length && <PanelNote className="px-2 py-1.5">Такого компонента в проекте нет.</PanelNote>}
-        {blocks.map(([block, name, Icon]) => (
-          <PopoverClose asChild key={block}>
-            <RowButton onClick={() => onInsert({ block })}>
+        {blocks.map(({ name, icon: Icon, run }) => (
+          <PopoverClose asChild key={name}>
+            <RowButton onClick={run}>
               <Icon />
               {name}
             </RowButton>

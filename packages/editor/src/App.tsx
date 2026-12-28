@@ -11,6 +11,7 @@ import { useList } from "@/lib/list"
 import { useSlide } from "@/lib/slide"
 import { getModel, post, watch, type Model } from "@/lib/api"
 import { hear } from "@/lib/live"
+import { preview } from "@/lib/preview"
 import { EditorScreen } from "@/screens/EditorScreen"
 
 /** `act` is offered together with the reason when it cannot be done. */
@@ -50,6 +51,8 @@ export function App() {
 
   const send: Send = useCallback(async (name, body, act) => {
     setBusy(true)
+    // A look that is still waited for is not wanted after a step back.
+    if (name === "undo" || name === "redo") preview([], null)
     try {
       const next = await post(name, body)
       setModel(next)

@@ -13,7 +13,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model, type Told } from "@/lib/api"
 import { valueName } from "@/lib/names"
-import { pageName } from "@/lib/search"
+import { placeName } from "@/lib/search"
 import { cn } from "@/lib/utils"
 import { labelOf, leftIn, linesOf, madeIn, nameOf, plural, seenAt } from "@/lib/words"
 
@@ -52,7 +52,7 @@ function aboutOf(model: Model, edit: Edit, page?: string) {
   const { id, key, look } = seenAt(model, edit)
   return [
     key ? [model.components[key].name, ...Object.values(look ?? {}).map(valueName)].join(", ") : id && blockOf(model, edit, id),
-    edit.page && edit.page !== page && (pageName(edit.page) ?? edit.page),
+    edit.page && edit.page !== page && placeName(edit.page),
   ].filter(Boolean).join(" · ")
 }
 

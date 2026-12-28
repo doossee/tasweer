@@ -2,7 +2,8 @@ import { cva } from "class-variance-authority"
 import { useState } from "react"
 import { ChevronRight } from "lucide-react"
 
-import type { FilePatch } from "@/lib/api"
+import { keptUrl, type FilePatch, type FilePicture } from "@/lib/api"
+import { weightOf } from "@/lib/words"
 import { cn } from "@/lib/utils"
 
 type Line = { kind: "same" | "added" | "removed" | "gap"; old?: number; now?: number; text: string }
@@ -32,10 +33,10 @@ const lineVariants = cva("flex w-max min-w-full", {
   variants: { kind: { same: "", added: "bg-added", removed: "bg-removed", gap: "my-1 h-px bg-border" } },
 })
 
-/** A changed file: its name with the size of the change, and under it the code. */
-export function DiffFile({ file, patch, folded = false }: FilePatch & { folded?: boolean }) {
+/** A changed file: its name with the size of the change, and under it the code, or the picture. */
+export function DiffFile({ file, folded = false, ...made }: (FilePatch | FilePicture) & { folded?: boolean }) {
   const [open, setOpen] = useState(!folded)
-  const lines = parsePatch(patch)
+  const lines = "patch" in made ? parsePatch(made.patch) : []
   const count = (kind: Line["kind"]) => lines.filter((l) => l.kind === kind).length
   return (
     <section data-diff="" className="min-w-0 shrink-0 overflow-hidden rounded-lg border">
@@ -43,10 +44,21 @@ export function DiffFile({ file, patch, folded = false }: FilePatch & { folded?:
         <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
         {/* The end of a path says more than its beginning. */}
         <span className="min-w-0 flex-1 truncate">{file.split("/").slice(-2).join("/")}</span>
-        <span className="text-success tabular-nums">+{count("added")}</span>
-        <span className="text-destructive tabular-nums">−{count("removed")}</span>
+        {"picture" in made ? (
+          <span className="text-muted-foreground tabular-nums">{weightOf(made.picture.bytes)}</span>
+        ) : (
+          <>
+            <span className="text-success tabular-nums">+{count("added")}</span>
+            <span className="text-destructive tabular-nums">−{count("removed")}</span>
+          </>
+        )}
       </button>
-      {open && <div className="overflow-x-auto border-t py-1.5 font-mono text-xs leading-5">
+      {open && "picture" in made && (
+        <div className="grid place-items-center border-t p-3">
+          <img src={keptUrl(made.picture.kept)} alt={file} className="see-through max-h-48 max-w-full rounded-md object-contain" />
+        </div>
+      )}
+      {open && "patch" in made && <div className="overflow-x-auto border-t py-1.5 font-mono text-xs leading-5">
         {lines.map((line, i) => (
           <div key={i} className={lineVariants({ kind: line.kind })}>
             {line.kind !== "gap" && (

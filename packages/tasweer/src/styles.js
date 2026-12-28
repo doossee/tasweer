@@ -17,8 +17,9 @@ export function tailwind3(root) {
   const file = CONFIGS.map((name) => path.join(root, name)).find((f) => fs.existsSync(f))
   if (!file) return null
   const require = createRequire(path.join(root, 'package.json'))
-  if (!require('tailwindcss/package.json').version.startsWith('3.')) return null
-  return { require, config: require('tailwindcss/loadConfig')(file) }
+  const { version } = require('tailwindcss/package.json')
+  if (!version.startsWith('3.')) return null
+  return { require, version, file, config: require('tailwindcss/loadConfig')(file) }
 }
 
 /** Colours the project adds or defines itself; Tailwind's stock palette is not a design system. */
@@ -39,12 +40,47 @@ export async function tailwindColors(root) {
   return colors
 }
 
-/** Tailwind 3 looks for classes in files on disk, so drafts are generated separately. */
-export async function draftCss(root, classes) {
+/** The rules for some classes and nothing else, for a Tailwind 3 that cannot be given a config in a stylesheet. */
+async function rulesFor({ require, config }, classes) {
+  if (!classes.length) return ''
+  const plugin = require('tailwindcss')
+  const postcss = createRequire(require.resolve('tailwindcss/package.json'))('postcss')
+  return (await postcss([plugin({ ...config, content: [{ raw: classes.join(' '), extension: 'html' }], safelist: [] })]).process('@tailwind utilities;', { from: undefined })).css
+}
+
+const posix = (file) => file.split(path.sep).join('/')
+/** How one file names another. Both kinds of modules, and Tailwind, take what starts with a dot for a file. */
+const nameFrom = (dir, file) => posix(path.relative(dir, file)).replace(/^(?!\.\.?\/)/, './')
+
+/** The config of the project that looks for classes in one more file. It is written once, next to that file. */
+function configWith(classFile, config) {
+  const dir = path.dirname(classFile)
+  const file = path.join(dir, `tasweer-${path.basename(config).replace(/\W+/g, '-')}.cjs`)
+  const code = `const found = require(${JSON.stringify(nameFrom(dir, config))})
+const own = found.default ?? found
+const content = Array.isArray(own.content) ? { files: own.content } : { ...own.content }
+// Its files are named from its own folder then, and this is another one.
+const isNear = content.relative ?? (own.future === 'all' || own.future?.relativeContentPathsByDefault)
+const from = (file) => (isNear && typeof file === 'string' ? file.replace(/^!?/, (not) => not + ${JSON.stringify(`${posix(path.dirname(config))}/`)}) : file)
+module.exports = { ...own, content: { ...content, relative: false, files: [...(content.files ?? []).map(from), ${JSON.stringify(nameFrom(process.cwd(), classFile))}] } }
+`
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== code) fs.writeFileSync(file, code)
+  return file
+}
+
+/**
+ * Gives a stylesheet of Tailwind 3 the classes that so far exist only in drafts. Tailwind goes through the whole project again whenever the stylesheet
+ * is another one, and that takes a second or more for every edit. So it stays the same, and only the file with the classes changes.
+ * @param {string} code
+ * @param {string} file the stylesheet
+ * @param {{ root: string, classFile: string, classes(): string[] }} drafts
+ */
+export async function withDrafts(code, file, { root, classFile, classes }) {
   const tw = tailwind3(root)
-  if (!tw || !classes.length) return ''
-  const plugin = tw.require('tailwindcss')
-  const postcss = createRequire(tw.require.resolve('tailwindcss/package.json'))('postcss')
-  const config = { ...tw.config, content: [{ raw: classes.join(' '), extension: 'html' }], safelist: [] }
-  return (await postcss([plugin(config)]).process('@tailwind utilities;', { from: undefined })).css
+  if (!tw) return code
+  // "@config" came with 3.2, and what is left of Tailwind 2 in a config has the last word on where to look.
+  if (Number(tw.version.split('.')[1]) < 2 || tw.config.purge) return `${code}\n${await rulesFor(tw, classes())}`
+  const [line, , named] = code.match(/@config\s+(["'])(.+?)\1\s*;?/) ?? []
+  const config = configWith(classFile, named ? path.resolve(path.dirname(file), named) : tw.file)
+  return `${line ? code.replace(line, '') : code}\n@config ${JSON.stringify(nameFrom(path.dirname(file), config))};\n`
 }
