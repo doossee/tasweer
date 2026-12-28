@@ -6,6 +6,7 @@ import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { changeList } from './lists.js'
+import { classesNow, redress } from './looks.js'
 import { renamed } from './names.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
@@ -63,8 +64,11 @@ function rename(s, element, name) {
 }
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
-/** The classes that an edit of classes changes. */
-export const classesOf = (mod, target) => (target.includes('#') ? [...mod.cvas.values()].flatMap(slots).find((x) => x.target === target) : mod.elements.get(target)?.className)?.classes ?? ''
+/** The classes that an edit of classes changes. `picked` are the ways of the look that the page shows. */
+export function classesOf(mod, { target, picked }) {
+  const look = mod.elements.get(target)?.className
+  return look ? classesNow(look, picked) : ([...mod.cvas.values()].flatMap(slots).find((x) => x.target === target)?.classes ?? '')
+}
 
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
@@ -155,11 +159,11 @@ const change = {
     }
   },
   class(s, mod, edit) {
-    const rewrite = (slot, classes) => {
-      const quote = mod.code[slot.node.start]
-      s.overwrite(slot.node.start, slot.node.end, quote + classes + quote)
-    }
     if (edit.target.includes('#')) {
+      const rewrite = (slot, classes) => {
+        const quote = mod.code[slot.node.start]
+        s.overwrite(slot.node.start, slot.node.end, quote + classes + quote)
+      }
       const cva = [...mod.cvas.values()].find((c) => edit.target.startsWith(`${c.id}/`))
       const slot = cva && slots(cva).find((x) => x.target === edit.target)
       if (!slot) throw new EditError('Вариант не найден.')
@@ -168,7 +172,7 @@ const change = {
       return
     }
     const element = need(mod.elements, edit.target)
-    if (element.className) return rewrite(element.className, changeClasses(element.className.classes, edit.changes))
+    if (element.className) return redress(s, element.className, edit)
     if (element.hasClassName) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
     const classes = changeClasses('', edit.changes)
     if (classes) setAttr(s, mod, element, 'className', classes)

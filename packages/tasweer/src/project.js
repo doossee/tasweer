@@ -16,6 +16,7 @@ import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icon
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
+import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales, sayer } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
@@ -853,7 +854,7 @@ export class Project {
       if (live !== mod) {
         // Only what the file on disk does not have: otherwise a changed word would rebuild all the CSS.
         const known = new Set(mod.code.match(/[^\s"'`]+/g))
-        const fresh = [...needed, ...[...live.elements.values()].flatMap((el) => tokens(el.className?.classes ?? ''))].filter((cls) => !known.has(cls))
+        const fresh = [...needed, ...[...live.elements.values()].flatMap((el) => everyClass(el.className))].filter((cls) => !known.has(cls))
         for (const cls of fresh) out.add(cls), needed.add(cls)
       }
       // The component stage shows the hover state without a mouse, so it needs these unprefixed.
@@ -867,7 +868,7 @@ export class Project {
 
   /**
    * Add an edit to the drafts, or update the one it continues. Edits that change nothing vanish.
-   * @returns {Promise<{ files: string[], select: string | null }>}
+   * @returns {Promise<{ files: string[], select: string | null, shared?: { uses: number, was: string | null } }>} `shared` when more than one place has changed
    */
   async stage(input) {
     if (input.type === 'locale') return this.stagePhrase(input)
@@ -886,7 +887,7 @@ export class Project {
     this.follow(new Map([[mod.file, mod]]))
     if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods)
     const live = this.live(mod)
-    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input.target) }) }
+    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input) }) }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
     if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place).hooks, mod.file, mods)
@@ -895,7 +896,11 @@ export class Project {
     const before = fold(mod, mine)
     const at = this.continued(edit, mine)
     let next = [...mine, edit]
-    if (played.code === live.code) next = mine
+    if (edit.type === 'class' && edit.alone !== undefined && at >= 0 && mine[at].alone === undefined) {
+      // A moment ago it was made for all states of the block, and now it is for one.
+      const rest = Object.entries(mine[at].changes).filter(([key]) => !(key in edit.changes))
+      next = mine.toSpliced(at, 1, ...(rest.length ? [{ ...mine[at], changes: Object.fromEntries(rest) }] : []), { ...edit, was: edit.alone })
+    } else if (played.code === live.code) next = mine
     else if (at >= 0) {
       const old = mine[at]
       const joined = { ...old, ...edit, uid: old.uid, v: (old.v ?? 0) + 1 }
@@ -914,7 +919,8 @@ export class Project {
     this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...next]
     this.settle(mod.file)
     const born = bornId(mod.file, edit.uid)
-    return { files: [mod.file], select: after.draft.elements.has(born) ? born : null }
+    const uses = edit.type === 'class' ? restyled(live, after.draft) : 0
+    return { files: [mod.file], select: after.draft.elements.has(born) ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
   }
 
   /** Edits that leave a file as it was vanish. A block that came through several files does so only when all of them are. */
@@ -1679,6 +1685,8 @@ export class Project {
       : edit.type === 'icon' ? e.id === edit.id && e.way === edit.way
       : false)
     const at = edits.findLastIndex(same)
+    // What all looks of a block have in common may have been changed in another one since.
+    if (edit.type === 'class' && (![undefined, edit.alone].includes(edits[at]?.alone) || String(edits[at]?.picked ?? []) !== String(edit.picked ?? []))) return -1
     const rebuilt = edits.findLastIndex((e) => !['text', 'prop', 'phrase', 'class', 'variant', 'picture', 'icon'].includes(e.type) && (e.id === edit.id || e.id === edit.target || e.type === 'insert' || e.type === 'duplicate'))
     if (at > rebuilt) return at
     // Dragging the same block again just changes where it lands.
@@ -1974,7 +1982,18 @@ export class Project {
   }
 }
 
-const plainSlot = ({ target, classes }) => ({ target, classes })
+/** How many blocks have other classes now. Those that take them from the same line of the code change together. */
+const restyled = (before, after) =>
+  [...after.elements].filter(([id, { className }]) => {
+    const was = before.elements.get(id)?.className
+    return was && className && String(everyClass(was)) !== String(everyClass(className))
+  }).length
+
+/** `parts` are there when the code picks from several looks: words that stand always, and lists of those that it picks from. Null is one that comes from elsewhere. */
+const plainSlot = ({ target, classes, parts }) => ({
+  target, classes,
+  ...(parts?.some(({ ways }) => ways) && { parts: parts.map((part) => part.ways?.map((way) => way && way.classes) ?? part.classes) }),
+})
 
 function plainCva({ id, base, groups, defaults }) {
   const plain = (values) => Object.fromEntries(Object.entries(values).map(([name, slot]) => [name, plainSlot(slot)]))
@@ -2006,7 +2025,8 @@ function findHandWritten(elements, components) {
   const found = []
   for (const el of Object.values(elements)) {
     if (!el.owner || components[el.owner]?.system) continue
-    if (el.component) continue
+    // A system component has no place for a look that code changes.
+    if (el.component || el.className?.parts?.some((part) => Array.isArray(part) && part.some((way) => way !== null))) continue
     const { keys } = about(el.className?.classes ?? '')
     const has = (...props) => props.some((p) => keys.has(`/${p}`))
     const isLink = el.tag === 'a' || el.tag === 'Link' || el.tag === 'NavLink'

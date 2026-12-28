@@ -2,6 +2,7 @@
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
+import { slotOf } from "@/lib/kinds"
 import { PROPERTIES } from "@/lib/properties"
 import { isComponent, nameOf } from "@/lib/words"
 
@@ -27,25 +28,25 @@ const variantsOf = (model: Model, el: ElementInfo) => {
   return Object.fromEntries(Object.keys(cva?.groups ?? {}).filter((g) => !el.dynamic.includes(g)).map((g) => [g, String(el.props[g] ?? cva!.defaults[g])]))
 }
 
-export const takeLook = (model: Model, el: ElementInfo): Taken => ({
+export const takeLook = (model: Model, el: ElementInfo, dom: Element | undefined): Taken => ({
   name: nameOf(model, el),
   component: isComponent(model, el) ? el.component : null,
-  classes: el.className?.classes ?? "",
+  classes: slotOf(model, el, dom)?.classes ?? "",
   props: variantsOf(model, el),
 })
 
 /** The edits that make an element look like the one the look was taken from, or the reason why it cannot be done. */
-export function giveLook(model: Model, taken: Taken, el: ElementInfo): EditInput[] | string {
+export function giveLook(model: Model, taken: Taken, el: ElementInfo, dom: Element | undefined): EditInput[] | string {
   const component = isComponent(model, el) ? el.component : null
   if (component !== taken.component) return component ? `Вид ${nameOf(model, el)} задан внутри него, чужой вид ему не дать` : `Вид ${taken.name} можно дать только другому ${taken.name}`
-  const closed = el.className ? false : el.hasClassName || Boolean(el.component && !model.components[el.component].takesClass)
-  if (closed && !component) return `Вид «${nameOf(model, el)}» собирается в коде, здесь его не изменить`
+  const slot = slotOf(model, el, dom)
+  if (!slot && !component) return `Вид «${nameOf(model, el)}» собирается в коде, здесь его не изменить`
   const cva = component ? model.components[component].cva : null
   const now = variantsOf(model, el)
   const props = Object.entries(taken.props).filter(([name, value]) => name in now && now[name] !== value)
-  const changes = closed ? {} : changesTo(el.className?.classes ?? "", taken.classes)
+  const changes = slot ? changesTo(slot.classes, taken.classes) : {}
   return [
     ...props.map(([name, value]): EditInput => ({ type: "prop", id: el.id, name, value: value === cva?.defaults[name] && !cva.required?.includes(name) ? null : value })),
-    ...(Object.keys(changes).length ? [{ type: "class", target: el.className?.target ?? el.id, changes } satisfies EditInput] : []),
+    ...(slot && Object.keys(changes).length ? [{ type: "class", target: slot.target, picked: slot.picked, changes } satisfies EditInput] : []),
   ]
 }

@@ -14,6 +14,8 @@ export function lineMap(before, after) {
   return map
 }
 
+/** How many ways there are to pick from. */
+const shapeOf = (mod, id) => String(mod.elements.get(id)?.className?.parts?.flatMap((part) => part.ways?.length ?? []))
 const textOf = (mod, edit) => mod.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
 
 /**
@@ -41,6 +43,7 @@ export function rebase(edits, before, after) {
       next.place = Object.fromEntries(Object.entries(edit.place).map(([k, v]) => [k, typeof v === 'string' ? move(v) : v]))
       if (Object.values(next.place).includes(null)) return null
     }
+    if (edit.picked && shapeOf(before, edit.target) !== shapeOf(after, next.target)) return null
     // Text rewritten in the code meanwhile must not be overwritten silently. One that stood elsewhere by the time of the edit is looked for by its words.
     if (edit.type === 'text' && [undefined, textOf(before, edit)].includes(edit.was) && textOf(before, edit) !== textOf(after, next)) return null
     return next

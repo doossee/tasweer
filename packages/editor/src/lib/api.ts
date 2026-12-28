@@ -1,6 +1,11 @@
 import { knowSizes } from 'tasweer/classes'
 
-export type Slot = { target: string; classes: string }
+/**
+ * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
+ * it picks from, with null for one that comes from elsewhere. `picked` says which of them the page shows, and null is one that is not known.
+ * `coded` are the classes on the page that come from elsewhere.
+ */
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string }
 
 /** While the editor edits itself, it shows the demo site behind a proxy (scripts/self.js). */
 const API = import.meta.env.DEV ? '/demo/__tasweer/' : new URL('./', location.href).pathname
@@ -238,7 +243,8 @@ export type EditInput =
   | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
   | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole })
-  | { type: 'class'; target: string; changes: Changes }
+  /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
+  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
 
@@ -349,7 +355,7 @@ export type Model = {
   select?: string | null
   /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */
   left?: string | null
-  /** The last edit has changed a phrase in several places. `was` is what it said, or null when one place cannot be told from the others. */
+  /** The last edit has changed several places at once. `was` is what a phrase said, or null when one place cannot be told from the others. */
   shared?: { uses: number; was: string | null } | null
   edits: Edit[]
   showOriginal: boolean

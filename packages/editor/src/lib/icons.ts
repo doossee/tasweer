@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { splitClass, tokens } from "tasweer/classes"
 
 import { findIcon, SITE, type Changes, type EditInput, type ElementInfo, type IconLook, type IconPlace, type Model } from "@/lib/api"
+import { slotOf } from "@/lib/kinds"
 import { given, stepBy, stepFor } from "@/lib/properties"
 import { blockOf, chainOf, HOST_TAGS, isOpen, isOpenNode, line, lookOf, type Tree, type TreeNode } from "@/lib/tree"
 
@@ -255,15 +256,16 @@ export async function swapsFor(model: Model, icon: Icon, { source, name }: IconC
     const tell = (name: string, value: IconLook[string] | null): EditInput => ({ type: "prop", id: el.id, name, value })
     const strange = ["size", ...Object.keys(ONLY)].filter((name) => tells(name) && !knows(set, source, name))
     const added = Object.entries(look).filter(([name]) => !tells(name) || strange.includes(name))
-    const classes: string = el.className?.classes ?? ""
+    const slot = slotOf(model, el, icon.svg)
+    const classes = slot?.classes ?? ""
     const width = Math.round(icon.svg.getBoundingClientRect().width) || 24
     const isSized = tokens(classes).some(isSize) || isSizedOutside(icon.svg) || (tells("size") && knows(set, source, "size")) || face?.includes(` width="${width}"`)
-    const step = !isSized && !set?.sized ? stepFor("size", String(width), model.theme) : null
+    const step = !isSized && !set?.sized && slot ? stepFor("size", String(width), model.theme) : null
     if (!isSized && !step) added.unshift(...(set?.sized ? ["size"] : ["width", "height"]).map((name): [string, number] => [name, width]))
     return [
       was === null ? { ...edit, props: Object.fromEntries(added) } : edit,
       ...(was === null ? [] : [...strange.filter((name) => !added.some(([other]) => other === name)).map((name) => tell(name, null)), ...added.map(([name, value]) => tell(name, value))]),
-      ...(step ? [{ type: "class" as const, target: el.id, changes: squareOf(classes, "", step.util, model.theme.pair) }] : []),
+      ...(slot && step ? [{ type: "class" as const, target: slot.target, picked: slot.picked, changes: squareOf(classes, "", step.util, model.theme.pair) }] : []),
     ]
   })
 }

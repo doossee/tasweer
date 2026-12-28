@@ -82,6 +82,15 @@ function met(edit, now) {
   return { ...known(edit), ...(edit.needs && { needs: edit.needs.map(known) }) }
 }
 
+/** Which of the ways that a look has are the same ones there. The code may have got others besides them. */
+function sameWays(old, now, picked) {
+  const [was, is] = [old, now].map((look) => (look?.parts ?? []).flatMap(({ ways }) => (ways ? [ways.map((way) => way?.classes)] : [])))
+  return picked.map((at, i) => {
+    const there = at === null ? -1 : (is[i]?.indexOf(was[i]?.[at]) ?? -1)
+    return there < 0 ? at : there
+  })
+}
+
 /** The same edit for another draft: the first of these that gives what is wanted is the one. */
 function* forms(edit, old, now, disputes) {
   for (const form of placesOf(edit, old, now, disputes)) {
@@ -107,7 +116,8 @@ function* placesOf(edit, old, now, disputes) {
     // Another text may have come to stand beside it.
     for (const { index, value } of [...texts.filter((t) => t.value === edit.was), ...texts.filter((t) => t.value !== edit.was)]) yield { ...next, index, was: value }
   } else if (edit.type === 'class') {
-    const was = classesOf(now, next.target)
+    if (edit.picked) next.picked = sameWays(old.elements.get(edit.target)?.className, now.elements.get(next.target)?.className, edit.picked)
+    const was = classesOf(now, next)
     const given = new Set(disputes.flatMap((d) => (d.kind === 'class' && d.side !== 'mine' ? Object.keys(d.changes.mine) : [])))
     const changes = Object.fromEntries(Object.entries(edit.changes).filter(([key, value]) => !given.has(key) && changeClasses(was, { [key]: value }) !== tokens(was).join(' ')))
     if (Object.keys(changes).length) yield { ...next, was, changes }

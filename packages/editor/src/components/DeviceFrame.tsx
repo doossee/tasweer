@@ -468,7 +468,7 @@ export function DeviceFrame(props: Props) {
   useWindow({ keydown: onKey, keyup: onKey, blur: () => setMeasuring(false) })
 
   const isPicked = (id: string) => id === selected || more.includes(id)
-  const pick = (node: TreeNode | null, at: Element | null = null) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, at })
+  const pick = (node: TreeNode | null, options: Picking = {}) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, ...options })
 
   /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
   const press = ({ x, y }: { x: number; y: number }) => {
@@ -491,12 +491,12 @@ export function DeviceFrame(props: Props) {
     }
     const node = under(e)
     pressed.current = { x: e.clientX, y: e.clientY }
-    if (e.shiftKey) return void (node && props.onSelect(node.id, { add: true }))
+    if (e.shiftKey) return void (node && pick(node, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
     const at = point(e)
     const on = doc()!.elementFromPoint(at.x, at.y)
-    if (!kept) pick(node, on)
+    if (!kept) pick(node, { at: on })
     if (node) {
       drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
       overlay.current!.setPointerCapture(e.pointerId)
@@ -607,7 +607,7 @@ export function DeviceFrame(props: Props) {
     const hit = nodeAt(e)
     const node = aimedAt(hit)
     const { x, y } = point(e)
-    if (!node || !isPicked(node.id) || more.length === 0) pick(node, doc()!.elementFromPoint(x, y))
+    if (!node || !isPicked(node.id) || more.length === 0) pick(node, { at: doc()!.elementFromPoint(x, y) })
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
