@@ -161,7 +161,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
             С начала проверок правки изменились. Уйдёт то, что было проверено.
           </Note>
         )}
-        {mixed.length > 0 && <Note>Рядом с правками есть ваши незаконченные изменения, и они тоже уйдут: {mixed.join(", ")}</Note>}
+        {mixed.length > 0 && <Note>В файлах с правками есть и ваши незаконченные изменения, они тоже уйдут: {mixed.join(", ")}</Note>}
         {extra > 0 && <Note>Вместе с правками уйдут и ваши коммиты, которых ещё нет на сервере: {extra}</Note>}
         {!over && (delivery.title || typed.title !== undefined) && (
           <div className="flex flex-col gap-2.5 px-3.5">
@@ -185,7 +185,8 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
         )}
       </div>
       <footer className="flex shrink-0 flex-col gap-2 p-2.5">
-        {status === "preparing" && !failed && (
+        {/* What else goes along has to be seen first. */}
+        {status === "preparing" && !failed && !mixed.length && !extra && (
           <label className="flex items-center gap-2 px-1 text-xs text-subtle">
             <span className="flex-1">Отправить сразу, как всё пройдёт</span>
             <Switch checked={auto} onCheckedChange={(on) => send("send-words", { auto: on })} />

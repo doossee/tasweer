@@ -56,7 +56,7 @@ test('правки проверяются, Claude исправляет найд�
 })
 
 test('правки остаются в наборе, пока их нет в ветке, для которой они', async () => {
-  const site = await open(CLAUDE, { files: { ...files, 'src/Other.tsx': 'export const Other = () => <section><b>Один</b><i>Два</i></section>\n' }, shared: true })
+  const site = await open(CLAUDE, { files: { ...files, 'src/Other.tsx': 'export const Other = () => (\n  <section>\n    <b>Один</b>\n    <p>Между</p>\n    <i>Два</i>\n  </section>\n)\n' }, shared: true })
   const other = path.join(site.root, 'src/Other.tsx')
   const word = async (tag, value) => {
     const { elements } = await site.call('model')
@@ -84,6 +84,35 @@ test('правки остаются в наборе, пока их нет в в�
     site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')
     model = await site.call('git-update', {})
     assert.deepEqual([model.clash, values(model), model.sessions[0].status], [[], ['Важная'], 'draft'])
+  } finally {
+    await site.close()
+  }
+})
+
+test('вместе с чем-то ещё правки ждут нажатия, а незаконченное остаётся в папке', async () => {
+  const site = await open(CLAUDE, { files, shared: true })
+  const page = path.join(site.root, 'src/Page.tsx')
+  try {
+    fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace('</main>', '  <i>не для коллег</i>\n    </main>'))
+    await site.call('edit', { edit: { type: 'text', id: site.id('h1'), index: 0, value: 'Приходы' } })
+    await site.call('apply', {})
+    await site.call('send-start', { auto: true })
+    let model = await site.until(over)
+    assert.deepEqual([model.delivery.passed, model.delivery.mixed, model.sessions[0].sent], [true, ['src/Page.tsx'], null])
+    // As an edit it can be told apart from the rest of the file. A commit that nobody has seen waits too.
+    await site.call('undo', {})
+    site.git('commit', '-q', '--allow-empty', '-m', 'mine')
+    await site.call('send-start', { auto: true })
+    model = await site.until(over)
+    assert.deepEqual([model.delivery.passed, model.delivery.mixed, model.delivery.extra, model.sessions[0].sent], [true, [], 1, null])
+    await site.call('send-go', {})
+    await site.until((m) => m.sessions[0].sent)
+    const there = site.git('show', 'refs/remotes/origin/fix/title:src/Page.tsx')
+    assert.deepEqual([/Приходы/.test(there), /не для коллег/.test(there)], [true, false])
+    site.git('push', '-q', 'origin', 'refs/remotes/origin/fix/title:refs/heads/main')
+    model = await site.call('git-update', {})
+    assert.deepEqual([model.clash, model.edits.length], [[], 0])
+    assert.match(fs.readFileSync(page, 'utf8'), /Приходы[\s\S]*не для коллег/)
   } finally {
     await site.close()
   }

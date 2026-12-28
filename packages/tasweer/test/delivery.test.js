@@ -163,12 +163,14 @@ test('из запроса уходит только то, от чего отка
 
 test('записанное в файлы, отправленное и принятое не спорит с обновлением', async () => {
   const { colleague, mine, repo, edit, start } = team()
-  const [written, fresh] = [text({ 3: 'записано\n' }), 'новый\n']
+  const [written, fresh, own] = [text({ 3: 'записано\n' }), 'новый\n', text({ 10: 'своё\n' })]
   mine.put('app/src/b.tsx', written)
   mine.put('app/src/новый.tsx', fresh)
+  mine.put('app/src/карточка.tsx', own)
   const delivery = await start([
     { ...(await edit('src/b.tsx', text({ 3: 'правка\n' }), text())), disk: written },
     { file: 'src/новый.tsx', mine: 'новый, с правкой\n', base: null, head: null, disk: fresh },
+    { ...(await edit('src/карточка.tsx', text({ 3: 'правка\n', 10: 'своё\n' }))), disk: own },
   ])
   const sent = await delivery.send()
   assert.equal(delivery.problem, '')
@@ -183,17 +185,22 @@ test('записанное в файлы, отправленное и приня
   assert.deepEqual((await repo.update([sent])).clash, [])
   assert.equal(mine.get('app/src/b.tsx'), text({ 3: 'правка\n', 15: 'дальше\n' }))
   assert.equal(mine.get('app/src/новый.tsx'), 'новый, с правкой\n')
-  assert.deepEqual(await repo.dirty(['src/b.tsx', 'src/новый.tsx', 'src/карточка.tsx']), ['src/b.tsx'])
+  // What was not sent is still the person's own.
+  assert.equal(mine.get('app/src/карточка.tsx'), text({ 3: 'правка\n', 10: 'своё\n' }))
+  assert.deepEqual(await repo.dirty(['src/b.tsx', 'src/новый.tsx', 'src/карточка.tsx']), ['src/b.tsx', 'src/карточка.tsx'])
 })
 
 test('место на сервере уже другое: ничего не отправляется, и видно, где', async () => {
-  const { push, edit, start, state } = team()
+  const { mine, push, edit, start, state } = team()
   push({ 'app/src/b.tsx': text({ 3: 'их\n' }) })
   const before = state()
   const delivery = await start([await edit('src/b.tsx', text({ 3: 'правка\n' })), await edit('src/карточка.tsx', text({ 3: 'правка\n' }))])
   assert.deepEqual([delivery.status, delivery.clash], ['failed', ['src/b.tsx']])
   assert.deepEqual(state(), before)
   assert.equal(fs.existsSync(delivery.dir), false)
+  // Nor is anything sent from the middle of a merge.
+  fs.writeFileSync(path.join(mine.root, '.git/MERGE_HEAD'), mine.git('rev-parse', 'HEAD'))
+  assert.match((await start([await edit('src/карточка.tsx', text({ 3: 'правка\n' }))])).problem, /^В папке не закончено другое действие git/)
 })
 
 test('правки рядом с незаконченным уходят вместе с ним, и об этом сказано', async () => {
@@ -238,7 +245,7 @@ test('в ветке задачи правки ложатся в неё же, в�
   // Written into the files already, but not in a commit.
   mine.put('app/src/b.tsx', text({ 3: 'правка\n' }))
   const delivery = await start([file])
-  assert.deepEqual([delivery.words.branch, delivery.target, delivery.plain().task], ['feat/cards', 'develop', true])
+  assert.deepEqual([delivery.words.branch, delivery.target, delivery.plain().task, delivery.extra], ['feat/cards', 'develop', true, 1])
   await delivery.send()
   assert.equal(of('feat/cards', 'app/src/карточка.tsx'), text({ 5: 'коммит\n' }))
   assert.equal(of('feat/cards', 'app/src/b.tsx'), text({ 3: 'правка\n' }))

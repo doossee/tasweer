@@ -36,6 +36,7 @@ export function git(root) {
     const ssh = process.env.GIT_SSH_COMMAND ?? (await call(['config', 'core.sshCommand']).catch(() => 'ssh'))
     return { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes` }
   }
+  /** Nobody else is in the middle of something here. */
   const idle = async () => {
     for (const mark of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']) {
       if (fs.existsSync(path.resolve(root, await call(['rev-parse', '--git-path', mark])))) throw new Error('В папке не закончено другое действие git: слияние или перенос коммитов. Сначала завершите его.')
@@ -118,6 +119,7 @@ export function git(root) {
     merge,
     unattended,
     serverOf,
+    idle,
     /** A commit over another one that no branch shows. */
     commitOver: async (commit, files, message) => call(['commit-tree', await treeWith(commit, files), '-p', commit, '-m', message]),
     /** The repository's own folder, and the project's place in it. */

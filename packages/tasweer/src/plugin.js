@@ -339,14 +339,29 @@ export default function tasweer(given = {}, chosen = false) {
     }
     /** Edits on their way to a review, by the set they come from. */
     const deliveries = new Map()
+    /** Whether a written file holds more than Tasweer has put there: with all of that taken back it is not the one of the last commit. */
+    const isMixed = async (file, head) => {
+      let text = project.disk(file)
+      for (const { files } of project.past.toReversed()) {
+        if (text === null || text === head) break
+        const step = files?.[file]
+        if (step) text = text === step.after ? step.before : ((step.before === null ? null : await repo.merge(text, step.after, step.before)) ?? text)
+      }
+      return text !== head
+    }
     /** The edits as files: what is written and not in a commit yet, and the drafts over it. */
     const outgoing = async () => {
       const files = new Map()
       const at = (file) => repo.at('HEAD', file)
-      for (const file of written) if (project.exists(file)) files.set(file, { file, mine: project.disk(file), base: await at(file), head: await at(file), disk: project.disk(file) })
+      for (const file of written) {
+        if (!project.exists(file)) continue
+        const head = await at(file)
+        files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
+      }
       for (const { file, before, after } of await project.output()) {
         const head = await at(file)
-        if (after !== (written.has(file) ? head : before)) files.set(file, { file, mine: after, base: written.has(file) ? head : before, head, disk: before })
+        const base = written.has(file) ? head : before
+        if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
       }
       return [...files.values()]
     }
@@ -367,7 +382,8 @@ export default function tasweer(given = {}, chosen = false) {
         waiting: edits.filter((e) => e.stale).map((e) => e.file),
         changed: () => tell('message'),
         heard: (step, line) => heardStep(session.id, step, line),
-        ready: () => delivery.auto && delivery.passed && dispatch(session, delivery),
+        // What is not an edit goes only when the person has seen that it does.
+        ready: () => delivery.auto && delivery.passed && !delivery.mixed.length && !delivery.extra && dispatch(session, delivery),
       })
       Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries(edits.filter((e) => !e.stale).map((e) => [e.uid, e.v ?? 0])) })
       deliveries.set(session.id, delivery)
@@ -593,10 +609,11 @@ export default function tasweer(given = {}, chosen = false) {
     const travel = async (from, to, back) => {
       const hidden = reveal()
       const before = project.edits
+      const step = project[from].at(-1)
       const { drafts, files } = project.travel(from, to, back)
       if (files.length) follow(before)
       const dirty = await repo.dirty(files).catch(() => files)
-      for (const file of files) dirty.includes(file) ? written.add(file) : written.delete(file)
+      for (const file of files) dirty.includes(file) && !(back && step.files[file].first) ? written.add(file) : written.delete(file)
       await refresh([...new Set([...drafts, ...hidden])])
       const next = await state()
       sessions.save()
@@ -893,7 +910,11 @@ export default function tasweer(given = {}, chosen = false) {
       for (const group of new Set((sessions.current?.tasks ?? []).map((t) => t.group).filter(Boolean))) keep(group)
       const files = await project.write()
       follow(before)
-      files.forEach((f) => written.add(f))
+      for (const file of files) {
+        // Once this is undone, whatever else is in the file is the person's own.
+        project.past.at(-1).files[file].first = !written.has(file)
+        written.add(file)
+      }
       if (sessions.current) sessions.current.applied += count - project.edits.length
       return files
     }

@@ -109,12 +109,12 @@ export class Delivery {
    *   checks?: (string | object)[],
    *   off: string[],
    *   requests: string[],
-   *   files: { file: string, mine: string, base: string | null, head: string | null }[],
+   *   files: { file: string, mine: string, base: string | null, head: string | null, disk?: string | null, mixed?: boolean }[],
    *   waiting?: string[],
    *   changed(): void,
    *   heard(step: string, line: string): void,
    *   ready(): void,
-   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for
+   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for
    */
   constructor(host) {
     this.host = host
@@ -134,7 +134,7 @@ export class Delivery {
     /** Files where the code on the server is another one by now. */
     this.clash = []
     /** Files that also hold changes of the person's own, which had to come along. */
-    this.mixed = []
+    this.mixed = host.files.filter((f) => f.mixed).map((f) => f.file)
     /** What the files of an open request would be without the work of others in it. */
     this.wanted = []
     /** Commits of the person's own that are not on the server yet. */
@@ -211,6 +211,7 @@ export class Delivery {
   /** Decides where the edits go: a branch of their own that starts from a lasting one, or the branch of a task the folder is on. */
   async plan() {
     const { repo, session } = this.host
+    await repo.idle()
     await repo.fetch().catch(() => this.set('copy', { note: 'Сервер не отвечает, беру код, полученный раньше' }))
     const { branch, upstream } = await repo.status()
     this.server = await repo.serverOf(upstream)
@@ -219,6 +220,7 @@ export class Delivery {
     const head = await repo.ref('HEAD')
     if (!head) throw new Error('В репозитории ещё нет ни одного коммита.')
     const there = (name) => repo.ref(`refs/remotes/${this.server}/${name}`)
+    const ahead = async (commit) => commit ? Number(await repo.call(['rev-list', '--count', '--no-merges', `${commit}..HEAD`])) : 0
     const main = (await repo.call(['symbolic-ref', '--quiet', '--short', `refs/remotes/${this.server}/HEAD`]).catch(() => '')).slice(this.server.length + 1)
     const lasting = []
     for (const name of new Set([main, 'develop', 'dev', 'main', 'master'])) if (name && (await there(name))) lasting.push(name)
@@ -230,7 +232,8 @@ export class Delivery {
         const far = Number(await repo.call(['rev-list', '--count', `refs/remotes/${this.server}/${name}..HEAD`]))
         if (far < least) [least, this.target] = [far, name]
       }
-      Object.assign(this, { task: true, from: head, join: upstream && (await repo.ref(`refs/remotes/${upstream}`)), open: open?.branch === branch ? open : null })
+      const join = upstream && (await repo.ref(`refs/remotes/${upstream}`))
+      Object.assign(this, { task: true, from: head, join, extra: await ahead(join ?? (await there(this.target))), open: open?.branch === branch ? open : null })
       this.words.branch = branch
     } else if (open) {
       // Sent already and not taken yet: new edits join the same request. Those that the folder has got stay in it as they are.
@@ -238,7 +241,8 @@ export class Delivery {
       this.words.branch = open.branch
     } else {
       this.target = branch && (await there(branch)) ? branch : lasting[0]
-      if (this.target) Object.assign(this, { from: head, join: await there(this.target), extra: Number(await repo.call(['rev-list', '--count', '--no-merges', `refs/remotes/${this.server}/${this.target}..HEAD`])) })
+      const join = await there(this.target)
+      Object.assign(this, { from: head, join, extra: await ahead(join) })
     }
     if (!this.target) throw new Error('На сервере нет ветки, в которую можно предложить правки.')
   }
@@ -620,8 +624,9 @@ export class Delivery {
       const offered = this.place?.kind === 'github' ? this.compared(branch, title) : answer.match(/https?:\/\/\S+/)?.[0]
       const { open, joined, tip } = this
       const commit = joined ? await repo.commitOver(open.base, this.wanted, title) : tip
-      // What was sent from files on the disk will meet them there when it comes back.
-      const unsaved = this.host.files.filter((f) => typeof f.disk === 'string' && f.disk !== f.head).map((f) => ({ file: f.file, content: f.disk }))
+      // What went along from files on the disk will meet them there when it comes back. The rest is still the person's own.
+      const along = (f) => f.base === f.head || this.mixed.includes(f.file)
+      const unsaved = this.host.files.filter((f) => typeof f.disk === 'string' && f.disk !== f.head && along(f)).map((f) => ({ file: f.file, content: f.disk }))
       const disk = unsaved.length ? await repo.commitOver('HEAD', unsaved, title) : null
       // Without these a branch that is deleted after the merge would take the commits with it.
       for (const [name, at] of Object.entries({ commit, tip, ...(disk && { disk }) })) await repo.call(['update-ref', `refs/tasweer/sent/${this.host.session.id}/${name}`, at])
