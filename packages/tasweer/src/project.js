@@ -320,6 +320,7 @@ export class Project {
     }
     const theme = this.theme()
     const colors = this.colors()
+    const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
     const insertable = [...lives.values()].flatMap((mod) =>
@@ -343,7 +344,10 @@ export class Project {
       showOriginal: this.showOriginal,
       canUndo: this.past.length > 0,
       canRedo: this.future.length > 0,
-      edits: this.edits.map((e) => ({ ...e, stale: this.isStale(e, mods.get(e.file)) })),
+      edits: this.edits.map((e) => {
+        const left = behind.find((p) => p.own.some((o) => o.uid === e.uid))?.left.map((l) => l.locale)
+        return { ...e, stale: this.isStale(e, mods.get(e.file)), ...(left && { left }) }
+      }),
     }
   }
 
@@ -756,7 +760,7 @@ export class Project {
   }
 
   /** One element gets a phrase of its own: a new key next to the old one, with the words of the old one in all other languages. */
-  async separate(phrase, all, { space, path: way, locale, value, id, keys, alone }) {
+  async separate(phrase, all, { space, path: way, locale, value, id, keys, alone, aside }) {
     const files = []
     if (alone) files.push(...this.putPhrase({ space, path: way, locale, value: alone }).files)
     else if (alone !== undefined) this.edits = this.edits.filter((e) => !(e.type === 'locale' && e.space === space && e.locale === locale && e.path.join('.') === way.join('.')))
@@ -775,10 +779,51 @@ export class Project {
       for (const [language, list] of Object.entries(form.layers)) {
         const { space, path: at, value: said } = list.at(-1)
         const mine = form === phrase && language === locale
-        if (mine || said) files.push(...this.putPhrase({ space, path: [...at.slice(0, -1), renamed(at.at(-1))], locale: language, value: mine ? value : said, after: at.at(-1), pair, ...(mine ? { id } : { quiet: true }) }).files)
+        if (mine || said) files.push(...this.putPhrase({ space, path: [...at.slice(0, -1), renamed(at.at(-1))], locale: language, value: mine ? value : said, after: at.at(-1), pair, ...(mine ? { id, aside } : { quiet: true }) }).files)
       }
     }
     return { files, select: null }
+  }
+
+  /**
+   * Phrases of these edits that say something new in one language and the old in others: `own` are the edits of the
+   * person, `from` is what they say, and `left` holds the languages with the old words. A translation made from other words is old too.
+   */
+  behind() {
+    const nameOf = (locale, { space, path }) => [locale, space, ...path].join('\n')
+    const edits = new Map(this.edits.flatMap((e) => (e.type === 'locale' ? [[nameOf(e.locale, e), e]] : [])))
+    if (!edits.size) return []
+    const { phrases } = this.phrases()
+    return phrases.flatMap(({ key, path, layers }) => {
+      const languages = Object.entries(layers).map(([locale, list]) => ({ locale, list, edit: list.map((at) => edits.get(nameOf(locale, at))).findLast(Boolean) }))
+      const own = languages.flatMap(({ edit }) => (edit && !edit.quiet && !edit.aside && edit.from === undefined ? edit : []))
+      if (!own.length) return []
+      const from = own.map((e) => e.value).join('\n')
+      const left = languages.flatMap(({ locale, list, edit }) => {
+        const at = list.findLast((l) => l.space === own[0].space) ?? list.at(-1)
+        const done = edit ? !edit.quiet && (edit.from ?? from) === from : own.some((e) => e.fits?.from === from && e.fits.languages.includes(locale))
+        return at.value && !done ? { locale, ...at } : []
+      })
+      if (!left.length) return []
+      const known = [...own, ...left].map((l) => l.locale)
+      const beside = (p) => p.path.length === path.length && p.path.slice(0, -1).join() === path.slice(0, -1).join() && p.key !== key && known.every((l) => p.layers[l]?.at(-1).value && !edits.has(nameOf(l, p.layers[l].at(-1))))
+      return { key, own, from, left, near: phrases.filter(beside).slice(0, 8).map((p) => Object.fromEntries(known.map((l) => [l, p.layers[l].at(-1).value]))) }
+    })
+  }
+
+  /** Puts translations in, `said` for each of the phrases that were `asked` for. Those that have changed since then wait for the next time. */
+  stageTranslations(asked, said) {
+    const files = []
+    for (const { own, from, left } of this.behind()) {
+      const words = said[asked.findIndex((p) => p.from === from && p.own[0].uid === own[0].uid)] ?? {}
+      const same = left.filter(({ locale, value }) => words[locale] === value).map((l) => l.locale)
+      if (same.length) this.edits = this.edits.map((e) => (e.uid === own[0].uid ? { ...e, fits: { from, languages: same.concat(e.fits?.from === from ? e.fits.languages : []) } } : e))
+      for (const { locale, space, path, value } of left) {
+        const { id, page } = own[0]
+        if (words[locale] && words[locale] !== value) files.push(...this.putPhrase({ space, path, locale, value: words[locale], from, id, page }).files)
+      }
+    }
+    return files
   }
 
   putPhrase({ space, path: way, locale, value, ...more }) {
@@ -786,8 +831,8 @@ export class Project {
     if (!at) throw new EditError('Файл перевода не найден.')
     const { file, index, inner } = at
     const same = (e) => e.type === 'locale' && e.file === file && e.index === index && e.locale === locale && e.path.join('.') === way.join('.')
-    const { quiet: _, ...old } = this.edits.find(same) ?? {}
-    const edit = { ...old, ...more, type: 'locale', uid: old.uid ?? newId(), ...(old.uid && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
+    const { quiet, from: _from, aside: _aside, ...old } = this.edits.find(same) ?? {}
+    const edit = { ...old, ...(quiet && { was: old.value }), ...more, type: 'locale', uid: old.uid ?? newId(), ...(old.uid && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
     const rest = this.edits.filter((e) => !same(e))
     const code = this.disk(file)
     const before = foldText(file, code, rest.filter((e) => e.file === file))
@@ -1003,8 +1048,16 @@ export class Project {
         return [edit.file]
       }
     }
+    // Words that a phrase of its own got after the others: it keeps the ones it began with.
+    if (edit?.type === 'locale' && edit.was !== undefined) {
+      const { was, from: _, ...rest } = edit
+      this.edits = this.edits.map((e) => (e === edit ? { ...rest, v: (edit.v ?? 0) + 1, value: was, quiet: true } : e))
+      return [edit.file]
+    }
     const pair = edit?.pair
-    const all = pair ? this.edits.filter((e) => e.pair === pair).map((e) => e.uid) : [uid]
+    // Translations go together with the words that they were made from.
+    const follows = (e) => e.type === 'locale' && e.from !== undefined && edit?.type === 'locale' && edit.from === undefined && e.space === edit.space && e.path.join() === edit.path.join()
+    const all = this.edits.filter((e) => e.uid === uid || (pair && e.pair === pair) || follows(e)).map((e) => e.uid)
     return all.reverse().flatMap((one) => this.unstageOne(one))
   }
 

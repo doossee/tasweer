@@ -3,6 +3,7 @@ import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIco
 
 import type { Say, Send } from "@/App"
 import { DiffFile } from "@/components/DiffFile"
+import { stayed, TranslateButton } from "@/components/RestNote"
 import { gistOf, SendPanel, SentNote } from "@/components/SendPanel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,7 +14,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model } from "@/lib/api"
 import { pageName } from "@/lib/search"
 import { cn } from "@/lib/utils"
-import { labelOf, linesOf, madeIn, nameOf, plural, seenAt } from "@/lib/words"
+import { labelOf, leftIn, linesOf, madeIn, nameOf, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -22,8 +23,8 @@ type Props = {
   page: string
   /** Shows the block of an edit on its page. */
   onShow(edit: Edit): void
-  /** Takes an edit back, or only a part of it. */
-  onDrop(uid: string, changes?: Changes): void
+  /** Takes edits back, or only a part of one. */
+  onDrop(uid: string | string[], changes?: Changes): void
   onClear(): void
   onApply(): void
   onCommit(message: string, target: CommitTarget): void
@@ -45,14 +46,15 @@ function blockOf(model: Model, edit: Edit, id: string) {
   return ["text", "locale", "literal"].includes(edit.type) ? nameOf(model, el) : labelOf(model, id)
 }
 
-/** One edit in words. A press shows its block on the site. */
-function EditRow({ model, edit, page, onShow, onDrop }: { edit: Edit } & Pick<Props, "model" | "page" | "onShow" | "onDrop">) {
-  const lines = linesOf(model, edit)
+/** One edit in words, or one phrase in several languages. A press shows its block on the site. */
+function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pick<Props, "model" | "page" | "onShow" | "onDrop">) {
+  const [edit] = edits
+  const lines = edits.flatMap((e) => linesOf(model, e).map((line) => ({ ...line, uid: e.uid })))
   const { id, key, look } = seenAt(model, edit)
   const away = edit.page && edit.page !== page ? (pageName(edit.page) ?? edit.page) : ""
-  const about = [key ? [model.components[key].name, ...Object.values(look ?? {})].join(", ") : id && blockOf(model, edit, id), away].filter(Boolean).join(" · ")
-  const drop = (label: string, icon: ReactNode, changes?: Changes) => (
-    <Button variant="ghost" size="icon-sm" className="pointer-events-auto text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100" aria-label={label} title={label} onClick={() => onDrop(edit.uid, changes)}>
+  const about = [key ? [model.components[key].name, ...Object.values(look ?? {})].join(", ") : id && blockOf(model, edit, id), away, edit.left && stayed(edit.left)].filter(Boolean).join(" · ")
+  const drop = (label: string, icon: ReactNode, uid: string | string[], changes?: Changes) => (
+    <Button variant="ghost" size="icon-sm" className="pointer-events-auto text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100" aria-label={label} title={label} onClick={() => onDrop(uid, changes)}>
       {icon}
     </Button>
   )
@@ -60,15 +62,19 @@ function EditRow({ model, edit, page, onShow, onDrop }: { edit: Edit } & Pick<Pr
     <div data-edit="" className="group relative rounded-lg py-1 pr-1 pl-2 hover:bg-accent">
       {(key || id || away) && <button type="button" aria-label={`Показать на сайте: ${lines[0].text}`} className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onShow(edit)} />}
       <div className="pointer-events-none relative">
-        {lines.map(({ text, back }) => (
-          <div key={text} className="flex items-center gap-1">
-            <p className="min-w-0 flex-1 py-0.5 wrap-break-word">{text}</p>
-            {lines.length > 1 && drop("Убрать только это", <X />, back)}
+        {lines.map(({ text, back, mark, uid }) => (
+          <div key={text + mark} className="flex min-h-7 items-center gap-1">
+            <p className="min-w-0 flex-1 py-0.5 wrap-break-word">
+              {text}
+              {mark && <span className="ml-1.5 text-xs text-muted-foreground">{mark}</span>}
+            </p>
+            {/* Without the first words there is nothing that the others would be a translation of. */}
+            {lines.length > 1 && (back || uid !== edit.uid) && drop("Убрать только это", <X />, uid, back)}
           </div>
         ))}
         <div className="flex items-center gap-1">
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{about}</p>
-          {drop("Убрать правку", <Trash2 />)}
+          {drop("Убрать правку", <Trash2 />, edits.map((e) => e.uid))}
         </div>
         {edit.stale && <Badge variant="destructive">Код уже другой, правка не применится</Badge>}
       </div>
@@ -94,7 +100,7 @@ export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApp
   const text = message ?? session?.name ?? ""
   const sent = session?.sent
 
-  if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} delivery={delivery} busy={busy} send={send} onBack={() => setAside(delivery.key)} onFix={onFix} />
+  if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} onBack={() => setAside(delivery.key)} onFix={onFix} />
   const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
   if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
@@ -117,8 +123,9 @@ export function ChangesPanel({ model, busy, page, onShow, onDrop, onClear, onApp
               )}
             </div>
             {edits.map((e) => (
-              <EditRow key={e.uid} model={model} edit={e} page={page} onShow={onShow} onDrop={onDrop} />
+              <EditRow key={e[0].uid} model={model} edits={e} page={page} onShow={onShow} onDrop={onDrop} />
             ))}
+            {leftIn(model.edits).length > 0 && <TranslateButton model={model} send={send} className="my-1.5 ml-2" />}
             {model.written.length > 0 && <PanelNote className="p-2">Записано в файлы, но не в коммите: {model.written.join(", ")}</PanelNote>}
           </div>
           <div className="flex min-w-0 flex-col gap-2">

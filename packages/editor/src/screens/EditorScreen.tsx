@@ -303,6 +303,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     } else return
     if (inDesktop) tell("ready")
   }, [delivery?.key, delivery?.status, sent?.at, model.session])
+  const { translation } = model
+  const translating = useRef(translation.busy)
+  useEffect(() => {
+    if (translating.current && !translation.busy) say(translation.problem || "Остальные языки переведены", Boolean(translation.problem))
+    translating.current = translation.busy
+  }, [translation.busy])
   // The chat is about what is selected: another element is another talk.
   const about = model.tasks.find((t) => t.id === opened)?.element
   useEffect(() => {

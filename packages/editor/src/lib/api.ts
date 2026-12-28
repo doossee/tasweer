@@ -197,8 +197,8 @@ export type EditInput =
   | { type: 'move'; id: string; place: Place; name: string }
   | { type: 'remove'; id: string; name: string; to?: string }
   | { type: 'duplicate'; id: string; /** The end of a row of neighbours. */ last?: string; name: string }
-  /** `ids` are the elements that the words come through, the nearest first. `alone`: only that one gets them, and all others get these back. */
-  | { type: 'locale'; space: string; path: string[]; locale: string; value: string; ids?: string[]; alone?: string }
+  /** `ids` are the elements that the words come through, the nearest first. `alone`: only that one gets them, and all others get these back. `aside`: a translation is put right, and the other languages have nothing to follow. */
+  | { type: 'locale'; space: string; path: string[]; locale: string; value: string; ids?: string[]; alone?: string; aside?: boolean }
   /** `id` is the block that shows the words. */
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
@@ -214,8 +214,8 @@ type ServerEdit =
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string } }
   | { type: 'phrase'; id: string; was: string; value: string }
 
-/** `quiet`: it only comes along with another of its pair. `page` is where it was made, and `was` holds the classes before an edit of classes. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string }
+/** `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, and `from` the words that a translation was made from. */
+export type Edit = (EditInput | ServerEdit) & { uid: string; file: string; stale: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -247,6 +247,8 @@ export type Model = {
   insertable: Insertable[]
   tasks: Task[]
   delivery: Delivery | null
+  /** Claude is busy with the words of other languages, or could not do it the last time. */
+  translation: { busy: boolean; problem: string }
   data: { url: string | null; writes: boolean; sources: DataSource[] }
   /** Shortcuts the person has changed. */
   keys: Record<string, string>

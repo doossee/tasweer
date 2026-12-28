@@ -200,7 +200,7 @@ export function ElementInspector({ model, id, block, match, dom, width, shown, f
       )}
 
       {(el.phrases.length > 0 || el.dynamicText || el.dynamic.length > 0) && (
-        <PhraseFields el={el} shown={shown} files={files} page={page} version={model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()} onStage={stage} />
+        <PhraseFields model={model} el={el} shown={shown} files={files} page={page} send={send} onStage={stage} />
       )}
 
       {!custom && slot && (

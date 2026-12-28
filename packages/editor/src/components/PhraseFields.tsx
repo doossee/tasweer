@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 
+import type { Send } from "@/App"
 import { TextField } from "@/components/Field"
+import { RestNote } from "@/components/RestNote"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { findPhrases, type EditInput, type ElementInfo, type Phrase } from "@/lib/api"
+import { findPhrases, type EditInput, type ElementInfo, type Model, type Phrase } from "@/lib/api"
 import { useKept } from "@/lib/kept"
-import { places } from "@/lib/words"
+import { leftIn, places } from "@/lib/words"
 
 type Props = {
+  model: Model
   el: ElementInfo
   /** Texts of the element as they are on screen. */
   shown: string[]
@@ -16,15 +19,16 @@ type Props = {
   files: string[]
   /** Words from all over the page. */
   page: string[]
-  /** Changes with every draft, so the fields follow undo. */
-  version: string
+  send: Send
   onStage(edit: EditInput): void
 }
 
 /** Texts that come from translation files: in the language on screen, and in the others when they are asked for. */
-export function PhraseFields({ el, shown, files, page, version, onStage }: Props) {
+export function PhraseFields({ model, el, shown, files, page, send, onStage }: Props) {
   const [found, setFound] = useState<{ locale: string | null; phrases: Phrase[] } | null>(null)
   const [all, setAll] = useKept("languages", false)
+  /** Changes with every draft, so the fields follow undo. */
+  const version = model.edits.map((e) => e.uid + (e.type === "locale" ? e.value : "")).join()
   const query = JSON.stringify({ keys: el.phrases, texts: shown, files, page, ids: [el.id] })
   useEffect(() => {
     let alive = true
@@ -41,6 +45,7 @@ export function PhraseFields({ el, shown, files, page, version, onStage }: Props
         <PanelNote>Текст собирается в коде. Попробуйте изменить его двойным щелчком на сайте.</PanelNote>
       </PanelSection>
     ) : null
+  const leftOf = (p: Phrase) => leftIn(model.edits.filter((e) => e.type === "locale" && p.at[e.locale]?.space === e.space && p.at[e.locale].path.join() === e.path.join()))
   const others = [...new Set(phrases.flatMap((p) => Object.keys(p.values)))].filter((l) => l !== locale)
   return (
     <PanelSection data-section="phrases">
@@ -49,9 +54,10 @@ export function PhraseFields({ el, shown, files, page, version, onStage }: Props
         <div key={p.key + Object.values(p.at)[0].space} title={p.key} className="flex flex-col gap-1.5">
           {[locale, ...others].map(
             (l) =>
-              l && l in p.values && (l === locale || all || !locale || !(locale in p.values)) && <TextField key={l} label={l} value={p.values[l]} onCommit={(value) => onStage({ type: "locale", ...p.at[l], locale: l, value, ids: [el.id] })} />
+              l && l in p.values && (l === locale || all || !locale || !(locale in p.values)) && <TextField key={l} label={l} value={p.values[l]} onCommit={(value) => onStage({ type: "locale", ...p.at[l], locale: l, value, ids: [el.id], ...(locale && l !== locale && { aside: true }) })} />
           )}
           {p.uses > 1 && <PanelNote>Стоит в {places(p.uses)} и изменится во всех.</PanelNote>}
+          <RestNote model={model} left={leftOf(p)} send={send} />
         </div>
       ))}
       {locale && others.length > 0 && (

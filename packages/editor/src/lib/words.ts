@@ -71,8 +71,20 @@ const changesOf = (changes: Changes) => {
   return Object.entries(changes).filter(([key, value]) => value || !box(key) || !set.has(box(key)))
 }
 
-/** The edits as the person has made them, without what the server has added to them. */
-export const madeIn = (model: Model) => model.edits.filter((e) => !e.quiet)
+/** The edits as the person sees them: one phrase in several languages is one, and what the server has added to another is none. */
+export function madeIn(model: Model): Edit[][] {
+  const made = new Map<string, Edit[]>()
+  for (const e of model.edits) {
+    if (e.quiet) continue
+    const key = e.type === "locale" ? [e.space, ...e.path].join() : e.uid
+    // What was translated from other words stands after them.
+    made.set(key, e.from === undefined ? [e, ...(made.get(key) ?? [])] : [...(made.get(key) ?? []), e])
+  }
+  return [...made.values()]
+}
+
+/** Languages that some of these edits have not reached. */
+export const leftIn = (edits: Edit[]) => [...new Set(edits.flatMap((e) => e.left ?? []))]
 
 /** Where an edit can be seen: its block, or the component whose look it changes. */
 export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look?: Record<string, string> } {
@@ -89,8 +101,9 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
   return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
 }
 
-/** What an edit has done, thing by thing. `back` takes only this one back. */
-export function linesOf(model: Model, e: Edit): { text: string; back?: Changes }[] {
+/** What an edit has done, thing by thing. `back` takes only this one back, and `mark` is the language of words. */
+export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; mark?: string }[] {
+  if (e.type === "locale") return [{ text: describe(model, e), mark: e.locale }]
   if (e.type !== "class" || e.was === undefined) return [{ text: describe(model, e) }]
   const all = changedBy(e.was, e.changes, model.theme)
   return all.length ? all.map(({ key, value, back }) => ({ text: describeChange(key, value, model.theme), back })) : [{ text: describe(model, e) }]
@@ -122,7 +135,7 @@ function describe(model: Model, e: Edit): string {
     case "literal":
       return `Текст: ${quote(e.value)}`
     case "locale":
-      return `Перевод ${e.locale}: ${quote(e.value)}`
+      return `Текст: ${quote(e.value)}`
     case "phrase":
       return `${name(e.id)}: своя фраза`
     case "patch":

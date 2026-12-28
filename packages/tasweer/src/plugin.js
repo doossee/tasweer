@@ -24,6 +24,7 @@ import { stageModule } from './stage.js'
 import { draftCss } from './styles.js'
 import { FAILED, states } from './states.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
+import { translate } from './translate.js'
 import { answered, DIRECTIONS, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
@@ -352,6 +353,27 @@ export default function tasweer(given = {}, chosen = false) {
         })
       }
     }
+    /** Claude is asked for the words of other languages. `problem` tells why it did not work out the last time. */
+    let translation = { busy: false, problem: '' }
+    const closing = new AbortController()
+    async function translateRest() {
+      const session = sessions.current
+      const asked = project.behind()
+      if (translation.busy || !asked.length) return
+      translation = { busy: true, problem: '' }
+      let problem = ''
+      try {
+        const said = await translate(asked, closing.signal)
+        const put = queue.then(() => session === sessions.current && change(() => project.stageTranslations(asked, said)))
+        queue = put.catch(() => {})
+        await put
+        if (said.some((words, i) => asked[i].left.some(({ locale }) => !words[locale]))) problem = 'Claude перевёл не все фразы. Попробуйте ещё раз или впишите остальные сами.'
+      } catch (error) {
+        problem = error.message
+      }
+      translation = { busy: false, problem }
+      tell('message')
+    }
     /** Edits on their way to a review, by the set they come from. */
     const deliveries = new Map()
     /** Whether a written file holds more than Tasweer has put there: with all of that taken back it is not the one of the last commit. */
@@ -470,7 +492,7 @@ export default function tasweer(given = {}, chosen = false) {
     }
     reopen()
     sweepCopies(repo)
-    server.httpServer?.once('close', () => deliveries.forEach((d) => d.stop()))
+    server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
      * will do, and when it says something new the editor asks again.
@@ -581,6 +603,7 @@ export default function tasweer(given = {}, chosen = false) {
         sessions: sessions.summary(),
         tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
         delivery: plainDelivery(),
+        translation,
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
         speech: speech(),
@@ -650,7 +673,7 @@ export default function tasweer(given = {}, chosen = false) {
       model: () => state(),
       /** Several edits sent together count as one step for undo. */
       edit: ({ edit, title, page }) => together(() => project.stageAll([edit].flat()), title, page),
-      unstage: ({ uid, changes }) => change(() => project.unstage(uid, changes)),
+      unstage: ({ uid, changes }) => change(() => [uid].flat().flatMap((one) => project.unstage(one, changes))),
       copy({ ids, clip }) {
         project.copy(ids, clip)
         return {}
@@ -710,6 +733,11 @@ export default function tasweer(given = {}, chosen = false) {
         }
       },
       phrases: (asked) => project.findPhrases(asked),
+      /** The answer comes at once, and the translations when they are ready. */
+      translate() {
+        translateRest()
+        return state()
+      },
       words: (asked) => project.findWords(asked),
       pages: () => project.pages(),
       search: (asked) => project.search(asked),
