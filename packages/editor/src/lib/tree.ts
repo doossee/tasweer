@@ -212,6 +212,8 @@ function listsOf({ elements }: Model): Lists {
 export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf(model).byList.get(el.list) ?? []) : [])
 
 export const canMove = (el: ElementInfo) => Boolean(el.direct && el.list)
+export const whyFixed = (el: ElementInfo) =>
+  el.loop ? 'Этот блок повторяется из списка данных: порядок задают данные.' : el.list ? 'Этот блок показывается по условию в коде, перенести его нельзя.' : 'Это корень компонента, отдельно его не перенести.'
 
 const HOLDERS = new Set(['div', 'section', 'main', 'header', 'footer', 'nav', 'aside', 'article', 'form', 'ul', 'ol', 'li', 'fieldset'])
 /** Boxes made to hold other blocks. Texts, buttons and the like are not. */

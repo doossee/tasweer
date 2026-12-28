@@ -11,7 +11,8 @@ import { ElementMenu } from "@/components/ElementMenu"
 import { KeysPanel } from "@/components/KeysPanel"
 import { InsertMenu, PIECES, type Piece } from "@/components/InsertMenu"
 import { ComponentInspector, ElementInspector, type Actions } from "@/components/Inspector"
-import { ComponentList, Findings, Layers } from "@/components/LeftPanel"
+import { Layers } from "@/components/Layers"
+import { ComponentList, Findings } from "@/components/LeftPanel"
 import { QuickBar } from "@/components/QuickBar"
 import { SelectionBar, SelectionInspector } from "@/components/Selection"
 import { gistOf } from "@/components/SendPanel"
@@ -825,6 +826,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     add ? addSelected(id) : setSelected(id, copy)
   }, [])
   const openLayer = useCallback((id: string) => latestSelect.current(id, { open: true }), [])
+  /** One of several that are selected takes the others with it. */
+  const moveBlock = (id: string, place: Place) => (picks.length > 1 && picks.includes(id) ? doing.move(place) : actions.stage({ type: "move", id, place, name: labelOf(model, id) }))
+  const locked = (message: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })
+  const latestMove = useRef({ moveBlock, locked })
+  latestMove.current = { moveBlock, locked }
+  const moveLayer = useCallback((id: string, place: Place) => void latestMove.current.moveBlock(id, place), [])
+  const sayLocked = useCallback((message: string) => latestMove.current.locked(message), [])
   systems.current = useMemo(() => new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.key)), [model.components])
 
   const onReady = useCallback((device: string, doc: Document, tree: Tree, texts: boolean) => setFrames((f) => (!texts && f[device]?.tree === tree && f[device].doc === doc ? f : { ...f, [device]: { doc, tree } })), [])
@@ -945,7 +953,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           <Menu>
             <MenuTrigger asChild>
               <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-                <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={chosen ?? null} more={more} onSelect={pickLayer} onOpen={openLayer} />
+                <Layers model={model} tree={frame?.tree} entered={staged ? null : entered} selected={chosen ?? null} more={more} onSelect={pickLayer} onOpen={openLayer} onMove={moveLayer} onLocked={sayLocked} />
               </div>
             </MenuTrigger>
             <MenuContent>{menu}</MenuContent>
@@ -1202,11 +1210,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       setActive(device.id)
                       select(id, options)
                     }}
-                    onStage={(edit) => (edit.type === "move" && picks.length > 1 && picks.includes(edit.id) ? doing.move(edit.place) : actions.stage(edit))}
+                    onStage={(edit) => (edit.type === "move" ? moveBlock(edit.id, edit.place) : actions.stage(edit))}
                     onNavigate={goTo}
                     onReady={onReady}
                     onHealth={device === devices[0] ? setBroken : ignore}
-                    onLocked={(message) => say(message, false, { label: "Поручить Claude", run: () => askClaude() })}
+                    onLocked={locked}
                     onFields={(id, message) => {
                       setSelected(id)
                       showTab("props")

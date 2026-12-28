@@ -10,7 +10,8 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model } from "@/lib/api"
-import { canMove, chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { usePointed } from "@/lib/pointed"
+import { canMove, chainOf, findDrop, isOpen, line, reachable, readTree, rectOf, sameTree, whyFixed, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { partsOf, typeOver, type Part } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -106,6 +107,7 @@ const toneOf = (model: Model, id: string): Tone =>
 export function DeviceFrame(props: Props) {
   const { device, path, model, entered, selected, copy, more, marks, pins, interactive, height, caption, scale } = props
   const zoom = useZoom(device.id)
+  const pointed = usePointed()
   /** Pixels of the canvas in one pixel of the page. */
   const shown = scale * zoom.by
   const iframe = useRef<HTMLIFrameElement>(null)
@@ -343,7 +345,7 @@ export function DeviceFrame(props: Props) {
       const el = model.elements[d.node.id]
       if (!canMove(el)) {
         drag.current = null
-        props.onLocked(el.loop ? 'Этот блок повторяется из списка данных: порядок задают данные.' : el.list ? 'Этот блок показывается по условию в коде, перенести его нельзя.' : 'Это корень компонента, отдельно его не перенести.')
+        props.onLocked(whyFixed(el))
         return
       }
       d.active = true
@@ -530,7 +532,7 @@ export function DeviceFrame(props: Props) {
       })
 
   useLayoutEffect(() => {
-    outlined.current = !interactive && Boolean(marks || entered || hover || selected || pins.length)
+    outlined.current = !interactive && Boolean(marks || entered || hover || pointed || selected || pins.length)
   })
 
   const anchor = props.bar && !editing && !drop && !choice ? rectOf(chosen) : null
@@ -581,6 +583,7 @@ export function DeviceFrame(props: Props) {
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
                   {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
                   {!editing && !drop && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
+                  {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && more.filter(known).map((id) => outline(id, "selected"))}
                   {!editing && known(selected) && outline(selected, "selected", near ? undefined : nameOf(model, model.elements[selected]))}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
