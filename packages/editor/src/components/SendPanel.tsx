@@ -86,7 +86,7 @@ type Props = { delivery: Delivery; busy: boolean; send: Send; /** Back to the li
 
 /** The way of the edits to a review: what is checked, the words of the request, and the button that sends them. */
 export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
-  const { status, steps, findings, target, passed, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
+  const { status, steps, findings, target, passed, refused, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
   const [typed, setTyped] = useState<Partial<Words>>({})
   const key = useRef(delivery.key)
   if (key.current !== delivery.key) {
@@ -208,9 +208,9 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
               Попробовать ещё раз
             </Button>
           ) : (
-            <Button variant={passed ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || !value("title").trim()} onClick={() => send("send-go", { words: typed })}>
+            <Button variant={passed && !refused ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || !value("title").trim()} onClick={() => send("send-go", { words: typed })}>
               {status === "sending" ? <LoaderCircle className="animate-spin" /> : <SendIcon />}
-              {status === "sending" ? "Отправляю" : passed ? "Отправить" : "Отправить как есть"}
+              {status === "sending" ? "Отправляю" : refused ? "Отправить без проверки" : passed ? "Отправить" : "Отправить как есть"}
             </Button>
           )}
         </div>

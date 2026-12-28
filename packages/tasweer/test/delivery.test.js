@@ -58,7 +58,7 @@ function team(files = {}) {
 const step = (delivery, id) => delivery.steps.find((s) => s.id.startsWith(id))
 
 test('правки уходят своей веткой от свежего кода, а папка остаётся какой была', async () => {
-  const { mine, push, repo, edit, start, of, state, options, server } = team({ 'app/package.json': PACKAGE({ lint: 'echo ok lint' }), '.gitlab/merge_request_templates/default.md': '<!-- подсказка -->\n## What changed\n\n## How it was verified\n' })
+  const { mine, push, repo, edit, start, of, state, options, server } = team({ 'app/package.json': PACKAGE({ lint: 'echo ok lint; echo 1 > src/лишнее.tsx; git add -A' }), '.gitlab/merge_request_templates/default.md': '<!-- подсказка -->\n## What changed\n\n## How it was verified\n' })
   push({ 'app/src/карточка.tsx': text({ 1: 'их\n' }) })
   // The developer has something unfinished in the same file and in another one.
   mine.put('app/src/карточка.tsx', text({ 10: 'своё незаконченное\n' }))
@@ -75,7 +75,8 @@ test('правки уходят своей веткой от свежего ко
   const sent = await delivery.send()
   assert.equal(delivery.problem, '')
   assert.equal(of('fix/card', 'app/src/карточка.tsx'), text({ 1: 'их\n', 18: 'правка\n' }))
-  assert.throws(() => of('fix/card', 'app/src/новый.tsx'))
+  // Nothing of the person's own, nor what a check has left in the copy.
+  for (const file of ['новый', 'лишнее']) assert.throws(() => of('fix/card', `app/src/${file}.tsx`))
   assert.equal(execFileSync('git', ['log', '-1', '--format=%s %an', 'fix/card'], { cwd: server }).toString().trim(), 'fix(app): "кавычки" и $(date) a')
   assert.deepEqual([sent.url, sent.made, sent.target], ['https://gitlab.example.com/team/site/-/merge_requests/7', true, 'develop'])
   assert.deepEqual(options().slice(0, 3), ['merge_request.create', 'merge_request.target=develop', 'merge_request.title=fix(app): "кавычки" и $(date)'])
@@ -234,6 +235,43 @@ test('хуки проекта работают при коммите и отпр
   assert.equal(step(good, 'hooks').status, 'ok')
   assert.match(good.logs.get('hooks'), /прочитано$/)
   good.stop()
+})
+
+test('хук, который не пропускает, назван, и второе нажатие обходится без него', async () => {
+  const { mine, push, edit, start, server } = team()
+  const log = (branch) => execFileSync('git', ['log', '--format=%s', branch], { cwd: server }).toString().trim().split('\n')
+  const hook = (name, body) => fs.writeFileSync(path.join(mine.root, '.git/hooks', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  push({ 'app/src/карточка.tsx': text({ 1: 'их\n' }) }, 'feat: colleague')
+  const file = await edit('src/b.tsx', text({ 3: 'правка\n' }))
+  // git runs this one even with --no-verify.
+  hook('prepare-commit-msg', 'echo "нет терминала"; exit 1')
+  const first = await start([file])
+  assert.deepEqual([step(first, 'hooks').status, first.logs.get('hooks'), first.passed], ['failed', 'нет терминала', false])
+  first.type({ title: 'как есть' })
+  await first.send()
+  assert.deepEqual(log(first.words.branch), ['как есть', ...log('develop')])
+  fs.rmSync(path.join(mine.root, '.git/hooks/prepare-commit-msg'))
+
+  hook('commit-msg', 'grep -q плохо "$1" && echo "нужен номер задачи" && exit 1; exit 0')
+  hook('pre-push', 'echo "ветка HEAD не подходит"; exit 1')
+  const delivery = await start([file])
+  const press = async (title) => {
+    delivery.type({ title })
+    const sent = await delivery.send()
+    return [Boolean(sent), delivery.plain().refused, delivery.problem.split('\n').slice(0, 2).join(' ')]
+  }
+  const refused = 'Проверка проекта при коммите (commit-msg) не пропустила это название. Поправьте его или отправьте без проверки. нужен номер задачи'
+  assert.deepEqual(await press('плохо'), [false, true, refused])
+  assert.deepEqual(await press('тоже плохо'), [false, true, refused])
+  assert.deepEqual(await press('тоже плохо'), [false, true, 'Проверка проекта перед отправкой (pre-push) не пропустила ветку. Можно отправить без проверки. ветка HEAD не подходит'])
+  assert.deepEqual(await press('тоже плохо'), [true, true, ''])
+  assert.deepEqual(log(delivery.words.branch), ['тоже плохо', ...log('develop')])
+
+  // Without a commit of its own there is nothing to go on with.
+  mine.git('config', 'commit.gpgsign', 'true')
+  mine.git('config', 'gpg.program', '/nowhere/gpg')
+  const none = await start([file])
+  assert.deepEqual([none.status, /^Коммит не создан\./.test(none.problem)], ['failed', true])
 })
 
 test('в ветке задачи правки ложатся в неё же, вместе с её коммитами', async () => {

@@ -31,10 +31,10 @@ export function git(root) {
     const remotes = (await call(['remote'])).split('\n').filter(Boolean)
     return remotes.find((r) => upstream?.startsWith(`${r}/`)) ?? (remotes.includes('origin') ? 'origin' : (remotes[0] ?? null))
   }
-  /** There is nobody to answer a question about a password. */
+  /** There is nobody to answer a question about a password. And what git says is looked through for words that are known in English. */
   const unattended = async () => {
     const ssh = process.env.GIT_SSH_COMMAND ?? (await call(['config', 'core.sshCommand']).catch(() => 'ssh'))
-    return { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes` }
+    return { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes`, LANGUAGE: 'en' }
   }
   /** Nobody else is in the middle of something here. */
   const idle = async () => {

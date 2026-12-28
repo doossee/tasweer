@@ -99,11 +99,11 @@ process.on('exit', () => running.forEach((c) => stop(c, 'SIGKILL')))
 /**
  * @param {string | string[]} command a line for the shell, or a program with its arguments
  * @param {{ cwd: string, signal: AbortSignal, env?: object, onLine?(line: string): void }} options
- * @returns {Promise<{ ok: boolean, log: string }>}
+ * @returns {Promise<{ ok: boolean, code: number | null, log: string }>}
  */
 export function run(command, { cwd, signal, env, onLine }) {
   return new Promise((resolve) => {
-    if (signal.aborted) return resolve({ ok: false, log: '' })
+    if (signal.aborted) return resolve({ ok: false, code: null, log: '' })
     const [name, ...args] = [command].flat()
     const child = spawn(name, args, { cwd, shell: typeof command === 'string', detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], env: { ...environment(), ...env } })
     running.add(child)
@@ -120,16 +120,16 @@ export function run(command, { cwd, signal, env, onLine }) {
       setTimeout(() => stop(child, 'SIGKILL'), 3000).unref()
     }
     signal.addEventListener('abort', end, { once: true })
-    const done = (ok) => {
+    const done = (code) => {
       running.delete(child)
       signal.removeEventListener('abort', end)
-      resolve({ ok, log: log.trim() })
+      resolve({ ok: code === 0, code, log: log.trim() })
     }
     child.on('error', (error) => {
       log += error.message
-      done(false)
+      done(null)
     })
-    child.on('close', (code) => done(code === 0))
+    child.on('close', done)
   })
 }
 

@@ -131,6 +131,8 @@ export class Delivery {
     this.words = { branch: '', title: '', body: '' }
     this.typed = new Set()
     this.problem = ''
+    /** What a hook of the project has not let through: the next press sends it without that hook. @type {'title' | 'push' | null} */
+    this.refused = null
     /** Files where the code on the server is another one by now. */
     this.clash = []
     /** Files that also hold changes of the person's own, which had to come along. */
@@ -361,26 +363,34 @@ export class Delivery {
     if (!this.files.length && !this.extra) throw new Error(this.open ? 'Всё это уже отправлено.' : `Эти правки уже есть в ветке ${this.target}.`)
     await this.guess()
     this.tip = this.base
+    const at = path.resolve(this.dir, await this.git(['rev-parse', '--git-path', 'hooks']))
+    // Husky has a file there for every hook, and those of the project lie one folder up.
+    const has = (name) => fs.existsSync(path.join(path.basename(at) === '_' ? path.dirname(at) : at, name))
+    this.hooks = ['pre-commit', 'prepare-commit-msg', 'commit-msg'].filter(has)
+    this.guarded = has('pre-push')
     if (!this.files.length) return
-    const hooks = path.resolve(this.dir, await this.git(['rev-parse', '--git-path', 'hooks']))
-    if (['pre-commit', 'prepare-commit-msg', 'commit-msg'].some((name) => fs.existsSync(path.join(hooks, name)))) {
+    let done = null
+    if (this.hooks.length) {
       this.steps.push({ id: 'hooks', label: 'Проверки при коммите', status: 'running' })
-      const { ok, log } = await this.write(this.words.title)
-      this.logs.set('hooks', log)
-      this.set('hooks', { status: ok ? 'ok' : 'failed' })
-      if (!ok) await this.write(this.words.title, '--no-verify')
-    } else {
-      const { ok, log } = await this.write(this.words.title)
-      if (!ok) throw new Error(`Коммит не создан. ${log}`)
+      done = await this.write(this.words.title, true)
+      this.logs.set('hooks', done.log)
+      this.set('hooks', { status: done.ok ? 'ok' : 'failed' })
     }
+    // What the hooks have refused is committed without them: whether it goes any further is for the person to say.
+    if (!done?.ok) done = await this.write(this.words.title, !this.hooks.length)
+    if (!done.ok) throw new Error(`Коммит не создан. ${done.log}`)
     this.tip = await this.git(['rev-parse', 'HEAD'])
   }
 
-  /** `git commit` as the person would run it, with the hooks. */
-  write(message, ...flags) {
+  /** `git commit` as the person would run it, or without the hooks. */
+  write(message, hooks, ...flags) {
     const file = path.join(path.dirname(this.dir), 'message')
     fs.writeFileSync(file, `${message}\n`)
-    return this.run(this.step('hooks') ? 'hooks' : 'copy', ['git', 'commit', '--quiet', ...flags, '-F', file])
+    return this.run(this.step('hooks') ? 'hooks' : 'copy', ['git', ...(hooks ? [] : QUIET), 'commit', '--quiet', ...flags, '-F', file])
+  }
+
+  checkout(commit) {
+    return this.git([...QUIET, 'checkout', '--quiet', '--detach', '--force', commit])
   }
 
   /** A title and a branch in the way the repository names them. Claude has better ones in a while, if it is there. */
@@ -461,8 +471,7 @@ export class Delivery {
   async compare() {
     const failed = this.steps.filter((s) => s.command && s.status === 'failed' && s.old === undefined)
     if (!failed.length || !this.files.length) return
-    const go = (commit) => this.git([...QUIET, 'checkout', '--quiet', '--detach', '--force', commit])
-    await go(this.base)
+    await this.checkout(this.base)
     for (const step of failed) {
       this.set(step.id, { status: 'running', note: 'Смотрю, проходит ли она без ваших правок' })
       const { ok, log } = await this.run(step.id, step.command, step.folder)
@@ -470,7 +479,7 @@ export class Delivery {
       const fresh = [...said(this.logs.get(step.id))].some((l) => !known.has(l) && (/fail|error|✗|×|✖|❌|not ok/i.test(l) || this.files.some((f) => l.includes(path.basename(f)))))
       this.set(step.id, { status: 'failed', old: !ok && !fresh, note: '' })
     }
-    await go(this.tip)
+    await this.checkout(this.tip)
   }
 
   /** What Claude is shown of the edits. */
@@ -589,6 +598,7 @@ export class Delivery {
       if (typeof words[name] !== 'string' || words[name] === this.shown(name)) continue
       this.words[name] = words[name]
       this.typed.add(name)
+      this.refused = null
     }
   }
 
@@ -614,9 +624,13 @@ export class Delivery {
       if (!title) throw new Error('Напишите название.')
       if (!branch || !(await this.fits(branch))) throw new Error('Такое имя ветки не подойдёт: нужны латинские буквы, цифры, дефис и косая черта.')
       if (!this.open && !this.task && (await this.lives(branch))) throw new Error(`Ветка ${branch} на сервере уже есть. Назовите свою иначе.`)
-      if (this.files.length && title !== (await this.git(['log', '-1', '--format=%B']))) {
-        const { ok, log } = await this.write(title, '--amend', ...(this.step('hooks')?.status === 'failed' ? ['--no-verify'] : []))
-        if (!ok) throw new Error(`Проект не принял такое название коммита.\n${tail(log, 8, 600)}`)
+      if (this.files.length && title !== (await this.git(['log', '-1', '--format=%B', this.tip]))) {
+        // A check may have left the copy somewhere else, and only this commit is ours to change.
+        await this.checkout(this.tip)
+        const hooks = this.step('hooks')?.status === 'ok' && this.refused !== 'title'
+        const { ok, log } = await this.write(title, hooks, '--amend')
+        if (!ok && hooks) this.refused = 'title'
+        if (!ok) throw new Error(`${hooks ? `Проверка проекта при коммите (${this.hooks.join(', ')}) не пропустила это название. Поправьте его или отправьте без проверки.` : 'Коммит не создан.'}\n${tail(log, 8, 600)}`)
         this.tip = await this.git(['rev-parse', 'HEAD'])
       }
       const answer = await this.push(branch, title)
@@ -654,11 +668,16 @@ export class Delivery {
     // GitLab opens the request itself when the push asks for it.
     const request = this.open || this.place?.kind === 'github' ? [] : ['create', `target=${this.target}`, `title=${title}`, `description=${this.shown('body').replace(/\r?\n/g, '\\n')}`].flatMap((o) => ['-o', `merge_request.${o}`])
     const env = await this.host.repo.unattended()
-    const go = (options) => this.run('push', ['git', 'push', ...options, this.server, `${this.tip}:refs/heads/${branch}`], '.', this.control.signal, env)
+    const go = (options) => this.run('push', ['git', 'push', ...(this.refused === 'push' ? ['--no-verify'] : []), ...options, this.server, `${this.tip}:refs/heads/${branch}`], '.', this.control.signal, env)
     let done = await go(request)
     if (!done.ok && request.length && /does not support push options/.test(done.log)) done = await go([])
     if (done.ok) return done.log
-    const reason = tail(done.log.replace(/^remote: ?/gm, '').replace(/^hint: .*$/gm, ''), 12, 1500)
+    const reason = tail(done.log.replace(/^remote: ?/gm, '').replace(/^(hint: |error: failed to push some refs).*$/gm, ''), 12, 1500)
+    // Once the server was asked, git tells what became of the branch. Otherwise it was the hook.
+    if (this.guarded && this.refused !== 'push' && done.code === 1 && !/^ ! \[|RPC failed|hung up unexpectedly/m.test(done.log)) {
+      this.refused = 'push'
+      throw new Error(`Проверка проекта перед отправкой (pre-push) не пропустила ветку. Можно отправить без проверки.\n${reason}`)
+    }
     if (/permission denied|could not read|authentication failed|access denied|not allowed to push/i.test(reason)) throw new Error(`Сервер не пустил. Проверьте, что с этого компьютера работает git push.\n${reason}`)
     throw new Error(`Сервер не принял ветку.\n${reason}`)
   }
@@ -676,9 +695,9 @@ export class Delivery {
 
   /** For the editor: everything but the logs. */
   plain() {
-    const { key, status, target, problem, clash, mixed, extra, findings, task, open, passed } = this
+    const { key, status, target, problem, clash, mixed, extra, findings, task, open, passed, refused } = this
     return {
-      key, status, target, problem, clash, mixed, extra, findings, passed, task: Boolean(task), again: Boolean(open),
+      key, status, target, problem, clash, mixed, extra, findings, passed, refused: Boolean(refused), task: Boolean(task), again: Boolean(open),
       branch: this.words.branch, title: this.words.title, body: ['preparing', 'failed'].includes(status) ? null : this.shown('body'),
       // There is something to read of a check that has run.
       steps: this.steps.map(({ control, folder, ...step }) => ({ ...step, said: Boolean(this.logs.get(step.id)) })),

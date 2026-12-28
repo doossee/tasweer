@@ -41,6 +41,8 @@ export type Delivery = {
   findings: Finding[]
   /** Nothing stands in the way. */
   passed: boolean
+  /** A hook of the project has said no to the last press. The next one goes without it. */
+  refused: boolean
   title: string
   branch: string
   /** Known when the checks are over: what they said goes into it. */
