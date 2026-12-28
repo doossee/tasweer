@@ -76,6 +76,30 @@ test('потерянный разговор и старый Claude Code не м�
   }
 })
 
+test('набор называется первой правкой, а не вопросом', async () => {
+  const site = await open(`
+    if (text.includes('крупнее')) swap('text-xl', 'text-3xl')
+    say('Готово.')`)
+  const name = (m) => m.sessions.find((s) => s.id === m.session).name
+  const change = (value) => site.call('edit', { edit: { type: 'text', id: site.id('p'), index: 0, value }, title: `Главная: «${value}»` })
+  try {
+    await site.call('task-new', { id: site.id('h1'), text: 'Что это?', label: 'Заголовок' })
+    let model = await site.until(idle)
+    assert.equal(name(model), 'Что это?')
+    await site.call('task-more', { id: model.tasks[0].id, text: 'Сделай крупнее' })
+    model = await site.until((m) => idle(m) && m.tasks[0].turns[1]?.answer)
+    assert.equal(name(model), 'Сделай крупнее')
+    assert.equal(name(await change('Вчера')), 'Сделай крупнее')
+
+    await site.call('session-new', {})
+    await site.call('task-new', { id: site.id('h1'), text: 'А это?', label: 'Заголовок' })
+    await site.until(idle)
+    assert.equal(name(await change('Завтра')), 'Главная: «Завтра»')
+  } finally {
+    await site.close()
+  }
+})
+
 test('сообщение во время работы дожидается ответа, остановка ничего не ломает', async () => {
   const site = await open(`
     await wait(250)

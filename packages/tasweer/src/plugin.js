@@ -312,8 +312,10 @@ export default function tasweer(given = {}, chosen = false) {
       }
       const i = answered(task)
       try {
-        if (session === sessions.current) await change(() => putOn(task, i), undefined, task.where?.page)
-        else {
+        if (session === sessions.current) {
+          if (unchanged(task.turns[i])) sessions.entitle(task.turns[i].text)
+          await change(() => putOn(task, i), undefined, task.where?.page)
+        } else {
           const other = projectOf(task)
           await other.track(() => signed(other, task.where?.page, () => putOn(task, i, other)))
           Object.assign(session, other.state(), { updated: new Date().toISOString() })
@@ -612,10 +614,11 @@ export default function tasweer(given = {}, chosen = false) {
         project: { name: path.basename(config.root), root: config.root, url: address },
       }
     }
-    /** Nothing is in the open set, or all of it has been taken back. */
-    const untouched = () => {
+    /** Nothing has been changed in the open set, or all of it has been taken back. A question that Claude has answered changes nothing. */
+    const unchanged = (but = null) => {
       const { tasks, applied, saved, sent } = sessions.current
-      return !project.edits.length && !tasks.length && !applied && !saved && !sent
+      const isQuestion = ({ answer, patches }) => answer && !patches.length
+      return !project.edits.length && !applied && !saved && !sent && tasks.every((t) => t.turns.every((turn) => turn === but || isQuestion(turn)))
     }
     /** Any new step shows the page with its edits again. Returns the files that were shown without them. */
     const reveal = () => {
@@ -626,7 +629,7 @@ export default function tasweer(given = {}, chosen = false) {
     /** Drafts live in the session: note the time and save after every change. */
     const change = async (run, title, page) => {
       if (!sessions.current) sessions.create()
-      const first = untouched()
+      const first = unchanged()
       let told = { select: null, left: null, shared: null }
       const files = await project.track(async () => {
         const result = await signed(project, page, run)
@@ -773,7 +776,8 @@ export default function tasweer(given = {}, chosen = false) {
         const place = locate(id)
         if (!place) throw new EditError('Элемент не найден.')
         if (!sessions.current) sessions.create()
-        if (untouched()) sessions.entitle(title)
+        // Whether it is a question is seen from the answer. Until then only the first of them gives the set its name.
+        if (unchanged() && (variants || !sessions.current.tasks.length)) sessions.entitle(title)
         // Other elements that were selected with it: by now they may stand on other lines.
         const also = (where?.also ?? []).flatMap((o) => {
           const at = locate(o.id)
