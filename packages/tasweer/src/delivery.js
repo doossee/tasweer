@@ -121,10 +121,11 @@ export class Delivery {
    *   requests: string[],
    *   files: { file: string, mine: string, base: string | null, head: string | null, disk?: string | null, mixed?: boolean }[],
    *   waiting?: string[],
+   *   typed?: { branch?: string, title?: string, body?: string },
    *   changed(): void,
    *   heard(step: string, line: string): void,
    *   ready(): void,
-   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for
+   * }} host `files` are the edits: `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `typed`: words from the try before this one
    */
   constructor(host) {
     this.host = host
@@ -137,9 +138,10 @@ export class Delivery {
     this.logs = new Map()
     /** @type {{ file: string, line: number | null, serious: boolean, text: string }[]} */
     this.findings = []
-    /** The words of the request. What the person has typed stays as it is, whatever Claude comes up with. */
-    this.words = { branch: '', title: '', body: '' }
-    this.typed = new Set()
+    /** What the person has typed stays as it is, whatever Claude comes up with, and goes over to the next try. */
+    this.typed = { ...host.typed }
+    /** The words of the request. */
+    this.words = { branch: '', title: '', body: '', ...this.typed }
     this.problem = ''
     /** What a hook of the project has not let through: the next press sends it without that hook. @type {'title' | 'push' | null} */
     this.refused = null
@@ -461,7 +463,7 @@ export class Delivery {
     const russian = this.subjects.filter((s) => /[а-яё]/i.test(s)).length > this.subjects.length / 2
     const what = `${russian ? 'поправить' : 'update'} ${about.slice(0, 3).join(', ')}${about.length > 3 ? ` +${about.length - 3}` : ''}`
     const scope = most(typed.map((m) => m[2]).filter(Boolean))
-    this.words.title = !this.files.length ? (this.subjects[0] ?? '') : typed.length > this.subjects.length * 0.4 ? `fix${scope ? `(${scope})` : ''}: ${what}` : what[0].toUpperCase() + what.slice(1)
+    this.words.title ||= !this.files.length ? (this.subjects[0] ?? '') : typed.length > this.subjects.length * 0.4 ? `fix${scope ? `(${scope})` : ''}: ${what}` : what[0].toUpperCase() + what.slice(1)
     if (this.words.branch) return
     const kinds = this.branches.map((b) => b.match(/^(\w+)\//)?.[1])
     const kind = ['fix', 'bugfix', 'feat', 'feature'].find((k) => kinds.includes(k)) ?? 'tasweer'
@@ -581,14 +583,14 @@ export class Delivery {
       ])
       const branch = String(found?.branch ?? '').trim()
       if (!found?.title) throw new Error('Claude не ответил.')
-      if (!this.typed.has('title')) this.words.title = String(found.title).trim().split('\n')[0]
-      if (!this.typed.has('body')) this.words.body = String(found.description ?? '').trim()
-      if (branch && !this.typed.has('branch') && !this.open && !this.task && (await this.fits(branch))) this.words.branch = await this.free(branch)
+      if (!this.typed.title) this.words.title = String(found.title).trim().split('\n')[0]
+      if (this.typed.body === undefined) this.words.body = String(found.description ?? '').trim()
+      if (branch && !this.typed.branch && !this.open && !this.task && (await this.fits(branch))) this.words.branch = await this.free(branch)
       this.set('describe', { status: 'ok' })
     } catch (error) {
       if (this.stopped) throw error
       // Without Claude the person writes the words, so nothing stops here.
-      if (!this.typed.has('body')) this.words.body = [template?.replace(/<!--[\s\S]*?-->\n*/g, '').trim(), RESULTS].filter(Boolean).join('\n\n')
+      if (this.typed.body === undefined) this.words.body = [template?.replace(/<!--[\s\S]*?-->\n*/g, '').trim(), RESULTS].filter(Boolean).join('\n\n')
       this.set('describe', { status: 'off', note: error.message })
     }
   }
@@ -652,19 +654,26 @@ export class Delivery {
   /** Words of the request that the person has typed. */
   type(words) {
     for (const name of Object.keys(this.words)) {
-      if (typeof words[name] !== 'string' || words[name] === this.shown(name)) continue
-      this.words[name] = words[name]
-      this.typed.add(name)
+      // Only the description may be left empty.
+      if (typeof words[name] !== 'string' || words[name] === this.shown(name) || (name !== 'body' && !words[name].trim())) continue
+      // What the checks have said stays theirs, whatever is written around it: the next time they may say something else.
+      const results = name === 'body' && this.results()
+      this.words[name] = this.typed[name] = results ? words[name].replace(results, () => RESULTS) : words[name]
       this.refused = null
     }
+  }
+
+  /** What the checks said, as the description quotes it. */
+  results() {
+    const ran = this.steps.filter((s) => s.command && ['ok', 'failed'].includes(s.status))
+    const text = ran.map((s) => `$ ${s.command}\n${tail(this.logs.get(s.id) ?? '', 5, 1000)}`.trim()).join('\n\n').replaceAll('```', "'''")
+    return text && `\`\`\`\n${text}\n\`\`\``
   }
 
   /** The words as they go out: with what the checks said in its place. */
   shown(name) {
     if (name !== 'body' || !this.words.body.includes(RESULTS)) return this.words[name]
-    const ran = this.steps.filter((s) => s.command && ['ok', 'failed'].includes(s.status))
-    const results = ran.map((s) => `$ ${s.command}\n${tail(this.logs.get(s.id) ?? '', 5, 1000)}`.trim()).join('\n\n').replaceAll('```', "'''")
-    return this.words.body.replaceAll(RESULTS, () => (results ? `\`\`\`\n${results}\n\`\`\`` : '')).trim()
+    return this.words.body.replaceAll(RESULTS, () => this.results()).trim()
   }
 
   /**

@@ -369,11 +369,12 @@ export default function tasweer(given = {}, chosen = false) {
     async function deliver(auto) {
       const session = sessions.current
       if (!session) throw new EditError('Отправлять пока нечего.')
-      // What is on its way to the server is not called back.
-      if (deliveries.get(session.id)?.status === 'sending') return
       const files = await outgoing()
       const { edits } = await project.model()
-      deliveries.get(session.id)?.stop()
+      const last = deliveries.get(session.id)
+      // What is on its way to the server is not called back.
+      if (last?.status === 'sending') return
+      last?.stop()
       const delivery = new Delivery({
         repo,
         session,
@@ -382,6 +383,7 @@ export default function tasweer(given = {}, chosen = false) {
         requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
         files,
         waiting: edits.filter((e) => e.stale).map((e) => e.file),
+        typed: last?.typed,
         changed: () => tell('message'),
         heard: (step, line) => heardStep(session.id, step, line),
         // What is not an edit goes only when the person has seen that it does.
@@ -401,7 +403,8 @@ export default function tasweer(given = {}, chosen = false) {
       const { current } = sessions
       const delivery = current && deliveries.get(current.id)
       if (!delivery) return null
-      const fixing = current.tasks.some((task) => task.id === delivery.fixing && !['done', 'failed'].includes(task.status))
+      // Claude may also answer that there is nothing to change.
+      const fixing = current.tasks.some((task) => task.id === delivery.fixing && (working(task) || task.status === 'review'))
       return { ...delivery.plain(), id: current.id, auto: delivery.auto, outdated: delivery.print !== printOf(), fixing }
     }
     /** The edits leave this computer. The person has said so. */

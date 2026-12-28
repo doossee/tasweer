@@ -6,12 +6,12 @@ import { open } from './site.js'
 
 Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
 
-/** The project's check does not like a word, and Claude knows a better one. */
+/** The project's check does not like a word, and Claude knows a better one when it is asked again. */
 const CLAUDE = `
   const data = (d) => print({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: d })
-  if (text.includes('название ветки')) data({ branch: 'fix/title', title: 'fix: the title', body: 'About it' })
+  if (text.includes('название ветки')) data({ branch: 'fix/title', title: 'fix: the title', description: 'About it\\n\\n{{checks}}' })
   else if (text.includes('замечания')) data({ findings: [] })
-  else if (text.includes('слово плохо')) { swap('плохо', 'хорошо'); say('Поменял слово.') }
+  else if (text.includes('слово плохо') && text.includes('Нечего менять')) { swap('плохо', 'хорошо'); say('Поменял слово.') }
   else say('Нечего менять.')`
 const CHECK = `const text = require('fs').readFileSync('src/Page.tsx', 'utf8'); if (text.includes('плохо')) { console.log('слово плохо'); process.exit(1) }`
 const files = { 'package.json': JSON.stringify({ type: 'module', scripts: { check: 'node check.cjs' } }), 'check.cjs': CHECK, '.gitignore': '.tasweer\n' }
@@ -31,10 +31,19 @@ test('правки проверяются, Claude исправляет найд�
     assert.deepEqual(model.delivery.steps.filter((s) => s.status === 'failed').map((s) => s.label), ['Проверки проекта'])
     assert.match((await site.call('send-log', { id: model.delivery.steps.find((s) => s.status === 'failed').id })).log, /слово плохо/)
 
-    await site.call('send-fix', { where: { page: '/', width: 1280, within: [] } })
+    // What the person has typed meanwhile stays, and what the checks say in it is new each time.
+    const quote = '\n\n```\n$ npm run check\nслово плохо\n```'
+    assert.equal(model.delivery.body, `About it${quote}`)
+    await site.call('send-words', { words: { title: 'Моё', body: `О правке${quote}\nИ ещё` } })
+    const fix = () => site.call('send-fix', { where: { page: '/', width: 1280, within: [] } })
+    await fix()
+    model = await site.until(over)
+    assert.deepEqual([model.tasks[0].status, model.delivery.passed], ['answered', false])
+    await fix()
     model = await site.until((m) => over(m) && m.delivery.passed)
     assert.deepEqual([model.tasks[0].label, model.tasks[0].element, model.edits.length], ['Проверки', null, 2])
-    assert.deepEqual([model.delivery.branch, model.delivery.title, model.delivery.outdated], ['fix/title', 'fix: the title', false])
+    const { branch, title, body, outdated } = model.delivery
+    assert.deepEqual([branch, title, body, outdated], ['fix/title', 'Моё', 'О правке\n\n```\n$ npm run check\n```\nИ ещё', false])
 
     // It goes by itself when the person has allowed that, and the folder is as it was.
     await site.call('send-stop', {})

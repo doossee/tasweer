@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { ArrowLeft, Check, Circle, CircleMinus, ExternalLink, LoaderCircle, Play, RotateCw, Send as SendIcon, Sparkles, SquareX, TriangleAlert, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
@@ -88,11 +88,12 @@ type Props = { delivery: Delivery; busy: boolean; send: Send; /** Back to the li
 export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
   const { status, steps, findings, target, passed, refused, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
   const [typed, setTyped] = useState<Partial<Words>>({})
-  const key = useRef(delivery.key)
-  if (key.current !== delivery.key) {
-    key.current = delivery.key
-    if (Object.keys(typed).length) setTyped({})
+  /** The server has the words from then on, for the next try too. */
+  const keep = async () => {
+    if (Object.keys(typed).length && (await send("send-words", { words: typed }))) setTyped((now) => (now === typed ? {} : now))
   }
+  // The checks may start over while somebody is still typing.
+  useEffect(() => void keep(), [delivery.key])
   const going = status === "preparing" || status === "sending"
   const over = status === "failed"
   const value = (name: keyof Words) => typed[name] ?? delivery[name] ?? ""
@@ -100,7 +101,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
     value: value(name),
     disabled: status === "sending",
     onChange: (e: { target: { value: string } }) => setTyped((t) => ({ ...t, [name]: e.target.value })),
-    onBlur: () => typed[name] !== undefined && typed[name] !== delivery[name] && send("send-words", { words: { [name]: typed[name] } }),
+    onBlur: keep,
   })
   const failed = steps.some((s) => s.status === "failed" && !s.old)
   const restart = () => send("send-start", { auto })
@@ -163,7 +164,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
         )}
         {mixed.length > 0 && <Note>В файлах с правками есть и ваши незаконченные изменения, они тоже уйдут: {mixed.join(", ")}</Note>}
         {extra > 0 && <Note>Вместе с правками уйдут и ваши коммиты, которых ещё нет на сервере: {extra}</Note>}
-        {!over && (delivery.title || typed.title !== undefined) && (
+        {!over && (delivery.title || Object.keys(typed).length > 0) && (
           <div className="flex flex-col gap-2.5 px-3.5">
             <label className="flex flex-col gap-1 text-xs text-subtle">
               {again || task ? "Название коммита" : "Название"}

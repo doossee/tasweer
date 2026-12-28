@@ -48,7 +48,7 @@ export function ChangesPanel({ model, busy, onDrop, onClear, onApply, onCommit, 
   const text = message ?? session?.name ?? ""
   const sent = session?.sent
 
-  if (delivery && aside !== delivery.key) return <SendPanel delivery={delivery} busy={busy} send={send} onBack={() => setAside(delivery.key)} onFix={onFix} />
+  if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} delivery={delivery} busy={busy} send={send} onBack={() => setAside(delivery.key)} onFix={onFix} />
   const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
   if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
