@@ -713,6 +713,7 @@ export class Project {
    *   whole files or ready patches; `before` is the drafted code they started from
    */
   stagePatches(changes, pair, name) {
+    for (const { file } of changes) this.inside(file)
     const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
       type: 'patch', uid: randomBytes(4).toString('hex'), pair, name, file,
       rev: this.isModule(file) ? this.read(file).rev : '',
@@ -748,17 +749,19 @@ export class Project {
     const next = plainText(String(value ?? ''))
     if (!next) throw new EditError('Текст не может быть пустым.')
     const same = this.edits.findLast((e) => e.file === file)
-    const again = same?.literal && same.literal.index === index && same.literal.value === was ? same : null
+    // Those words may have stood in the code before: `at` tells which of them the edit has made.
+    const again = same?.literal && (same.literal.at ?? same.literal.index) === index && same.literal.value === was ? same : null
     const before = this.edits
     try {
       if (again) this.edits = this.edits.filter((e) => e !== again)
-      const start = again ? again.literal.was : was
-      if (start === next) return { files: [file], select: null }
+      const start = again ? again.literal : { index, was }
+      if (start.was === next) return { files: [file], select: null }
       const code = this.current(file)
-      const place = findLiterals(file, code, start)[index]
+      const place = findLiterals(file, code, start.was)[start.index]
       if (!place) throw new EditError('Этот текст в коде уже другой. Обновите страницу редактора.')
-      const done = this.stagePatches([{ file, before: code, after: writeLiteral(code, place, next) }], null, next)
-      this.edits.at(-1).literal = { index, was: start, value: next }
+      const after = writeLiteral(code, place, next)
+      const done = this.stagePatches([{ file, before: code, after }], null, next)
+      this.edits.at(-1).literal = { index: start.index, was: start.was, value: next, at: findLiterals(file, after, next).findIndex((s) => s.end > place.start) }
       return done
     } catch (error) {
       this.edits = before
@@ -897,8 +900,15 @@ export class Project {
     return { drafts: [...new Set([...files, ...this.edits.map((e) => e.file)])], files: Object.keys(step.files ?? {}) }
   }
 
-  put(file, code) {
+  /** Where a file of the project is on the disk. Nothing is written anywhere else. */
+  inside(file) {
     const full = path.join(this.root, file)
+    if (![this.root, this.src].some((dir) => full.startsWith(dir + path.sep))) throw new EditError(`Файл ${file} не из этого проекта.`)
+    return full
+  }
+
+  put(file, code) {
+    const full = this.inside(file)
     if (code === null) return fs.rmSync(full)
     fs.mkdirSync(path.dirname(full), { recursive: true })
     fs.writeFileSync(full, code)

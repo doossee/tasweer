@@ -306,7 +306,7 @@ export function languageOf({ locales, phrases: all }, texts) {
 /** New contents of a translation file with one phrase changed or added. Null when there is no place for it. */
 export function setPhrase(file, code, { index, inner, path: way, value }) {
   const object = objectsIn(file, code)[index]?.node
-  if (!object) return null
+  if (!object || typeof value !== 'string') return null
   const json = file.endsWith('.json')
   const quote = json ? '"' : (code.match(/:\s*(['"])/)?.[1] ?? "'")
   const literal = (s) => (quote === '"' ? JSON.stringify(s) : `'${JSON.stringify(s).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`)

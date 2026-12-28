@@ -522,6 +522,30 @@ test('phrases are found and changed in every kind of translation file', async ()
   assert.equal((await p.findPhrases({ texts: ['Hi "all"'] })).phrases.length, 1)
 })
 
+test('строка кода меняется там, где на неё показали, даже если такая уже есть', async () => {
+  const { p } = project({ 'src/Page.tsx': `const items = ['Готово', 'Отмена', 'Назад']\nexport const Page = () => items.map((x) => <p>{x}</p>)\n` })
+  const write = async (index, was, value) => {
+    await stage(p, { type: 'literal', file: 'src/Page.tsx', index, was, value })
+    return p.current('src/Page.tsx').split('\n')[0]
+  }
+  assert.equal(await write(0, 'Отмена', 'Готово'), "const items = ['Готово', 'Готово', 'Назад']")
+  assert.equal(await write(0, 'Готово', 'Сделано'), "const items = ['Сделано', 'Готово', 'Назад']")
+  assert.equal(await write(0, 'Готово', 'Нет'), "const items = ['Сделано', 'Нет', 'Назад']")
+  // The last one goes on with the same edit.
+  assert.equal(await write(0, 'Нет', 'Да'), "const items = ['Сделано', 'Да', 'Назад']")
+  assert.equal(p.edits.length, 3)
+})
+
+test('правка не выходит за папку проекта и не пишет пустоту вместо слов', async () => {
+  const { p: outer } = project({ 'other.ts': 'export const words = "Привет"\n', 'app/src/Page.tsx': 'export const Page = () => <p />\n', 'app/src/i18n/ru.json': '{ "title": "Привет" }\n' })
+  const p = new Project({ root: path.join(outer.root, 'app'), resolve: async () => null })
+  await assert.rejects(stage(p, { type: 'literal', file: '../other.ts', index: 0, was: 'Привет', value: 'Пока' }), /не из этого проекта/)
+  assert.throws(() => p.put('../other.ts', ''), /не из этого проекта/)
+  const [{ layers, path: way }] = p.phrases().phrases
+  await assert.rejects(stage(p, { type: 'locale', space: layers.ru[0].space, path: way, locale: 'ru' }), /нет места/)
+  assert.deepEqual(p.edits, [])
+})
+
 test('applied drafts can be taken back until the file changes', async () => {
   const { root, p, read } = project(files)
   const h1 = Object.values((await p.model()).elements).find((e) => e.tag === 'h1').id
