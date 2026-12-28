@@ -84,12 +84,20 @@ export function rowsBetween(x, y, to) {
   })
 }
 
+const met = new WeakMap()
 /**
  * @param {import('./outline.js').Unit} a
  * @param {import('./outline.js').Unit} b
  * @returns {{ to: Map, from: Map }} units of the one by those of the other, both ways
  */
 export function pairs(a, b) {
+  if (!met.has(a)) met.set(a, new WeakMap())
+  const known = met.get(a)
+  if (!known.has(b)) known.set(b, compared(a, b))
+  return known.get(b)
+}
+
+function compared(a, b) {
   const to = new Map()
   const from = new Map()
   const link = (x, y) => {

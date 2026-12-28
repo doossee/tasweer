@@ -9,6 +9,7 @@ import { freeNames, namesOf, topNames } from './names.js'
 import { hasCommas, holdersOf, isNamed, notesOf, outline, unitsOf } from './outline.js'
 import { pairs, rowsBetween } from './pairs.js'
 import { parseSource } from './parse.js'
+import { recent } from './recent.js'
 
 /**
  * `mine`, `theirs` and `base` are units of the three versions, or runs of them for what both have added or put in order. Nothing stands for what one of them does not have.
@@ -522,7 +523,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
 }
 
 /** What a file is made of at its top, for work on its imports. */
-function moduleOf(file, code) {
+const moduleOf = recent((file, code) => {
   const ast = parseSource(code, file)
   const importNodes = ast.program.body.filter((n) => n.type === 'ImportDeclaration')
   const imports = importNodes.flatMap((n) => n.specifiers.map((s) => ({
@@ -531,7 +532,7 @@ function moduleOf(file, code) {
   })))
   const names = topNames(ast)
   return { file, code, ast, importNodes, imports, names, missing: new Set(freeNames(ast.program).filter((name) => !names.has(name))) }
-}
+})
 const same = (a, b) => a?.source === b?.source && a?.imported === b?.imported
 
 /** The lines of imports follow from what the code uses. Returns the names that nobody makes any more, too. */

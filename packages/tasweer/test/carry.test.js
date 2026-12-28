@@ -75,6 +75,27 @@ test('спорная правка ждёт ответа, а остальные �
   assert.deepEqual([their.types, [...their.refused], their.text], [[null, 'text'], [their.edits[0]], open.text])
 })
 
+test('много правок подряд: каждая остаётся собой, а спорная посреди них ждёт', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => `        <li\n          className="p-${i + 1}"\n        >\n          Строка ${i}\n        </li>\n`)
+  const code = PAGE.replace('        <li>Первая</li>\n        <li>Вторая</li>\n', rows.join(''))
+  const edits = drafts(rows.map((_, n) => (n % 3 ? { type: 'text', tag: 'li', n, value: `Моё ${n}` } : { type: 'class', tag: 'li', n, changes: { '/p': `p-${n + 20}` } })), code)
+  // One of them says something else there, another one has got the same class already, and all have gone further down.
+  const after = changed(code, [['Строка 4\n', 'Чужое\n'], ['className="p-7"', 'className="p-26"'], ['      <p>Сегодня</p>\n', '      <p>Сегодня</p>\n      <p>Вчера</p>\n']])
+  const look = (pick, more) => carry(edits, { file: FILE, before: code, after }, { isModule: true, rev: 'new', parse: read, pick, ...more })
+  const open = look(() => undefined)
+  assert.deepEqual(open.disputes.map((d) => d.kind), ['text'])
+  const types = ({ next }) => edits.map((e) => next.get(e)?.type)
+  const wanted = edits.map((e) => e.type)
+  assert.deepEqual([types(open), [...open.moot], open.rest], [wanted.with(4, undefined), [edits[6]], undefined])
+  const mine = look(() => 'mine')
+  assert.deepEqual([types(mine), [...mine.moot], mine.refused.size], [wanted, [edits[6]], 0])
+  const { draft, failed } = fold(read(after), edits.map((e) => mine.next.get(e)))
+  assert.deepEqual([failed.size, output(read(after), draft)], [0, mine.text])
+  assert.match(mine.text, /p-20[^]*Моё 1\n[^]*Моё 4\n[^]*p-26[^]*Моё 11\n/)
+  // A look tells the same, and says nothing about the edits.
+  for (const done of [open, mine]) assert.deepEqual((({ text, disputes, next }) => [text, disputes.length, next.size])(look(() => (done === mine ? 'mine' : undefined), { isLook: true })), [done.text, 1, 0])
+})
+
 test('у правки стилей остаётся то, о чём не спорили', () => {
   const list = [{ type: 'class', tag: 'h1', changes: { '/fontSize': 'text-3xl', '/weight': 'font-bold' } }]
   const theirs = [['text-xl', 'text-2xl']]

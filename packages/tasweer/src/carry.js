@@ -13,11 +13,15 @@ import { rebase } from './rebase.js'
 import { classesOf, sourceOf, unmarked } from './render.js'
 import { settle } from './settle.js'
 
+const places = new WeakMap()
 /** Elements of a draft by where they stand in its code without the marks. */
 export function placed(mod) {
-  const code = unmarked(mod.code)
-  const ids = [...mod.elements.keys()]
-  return { tree: outline(mod.file, code), ids: new Map([...parseModule(mod.file, code).elements.values()].map((el, i) => [el.node.start, ids[i]])) }
+  if (!places.has(mod)) {
+    const code = unmarked(mod.code)
+    const ids = [...mod.elements.keys()]
+    places.set(mod, { tree: outline(mod.file, code), ids: new Map([...parseModule(mod.file, code).elements.values()].map((el, i) => [el.node.start, ids[i]])) })
+  }
+  return places.get(mod)
 }
 /** Which element of one draft is which of another. */
 function addresses(old, now) {
@@ -113,17 +117,20 @@ export function rewritten(edit, file, before, after) {
  * @param {object[]} edits those that stand on `before`, in the order they were made
  * @param {{ file: string, before: string, after: string, onto?: object[], under?: object[] }} at the old version of the file and the new one. `onto` are edits that stand on the new one already,
  *   and `under` those that it has in its code: they have been sent and have come back
- * @param {{ isModule: boolean, rev: string, parse(code: string): object, pick(key: string): string | undefined }} how
+ * @param {{ isModule: boolean, rev: string, parse(code: string): object, pick(key: string): string | undefined, isLook?: boolean }} how `isLook` asks only for the disputes and the text, and not for what has become of the edits
  * @returns {{ next: Map<object, object | null>, moot: Set<object>, refused: Set<object>, disputes: import('./settle.js').Dispute[], texts: { base: string, mine: string, theirs: string }, text: string, rest?: { from: string, to: string } }}
  *   `next`: what has become of each edit, null when nothing is left of it. Those `moot` change nothing any more, and of those `refused` are because the person has chosen so.
  *   An edit that is not there waits for the person. `rest` is what the edits together do not reach of the chosen text
  */
-export function carry(edits, { file, before, after, onto = [], under = [] }, { isModule, rev, parse, pick }) {
+export function carry(edits, { file, before, after, onto = [], under = [] }, { isModule, rev, parse, pick, isLook = false }) {
   const [was, is] = isModule ? [before, after].map(parse) : [{ code: before }, { code: after }]
   const kit = isModule
-    ? { start: (mod, list) => fold(mod, list), play, text: output }
+    ? { start: fold, play, text: output }
     : {
-        start: (mod, list) => (({ code, failed }) => ({ draft: { code }, failed }))(foldText(file, mod.code, list)),
+        start(mod, list) {
+          const { code, codes, failed } = foldText(file, mod.code, list)
+          return { draft: { code }, drafts: codes.map((code) => ({ code })), failed }
+        },
         play(draft, edit) {
           const { code, failed } = foldText(file, draft.code, [edit])
           if (failed.size) throw new EditError('Для этой правки нет места.')
@@ -131,36 +138,28 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
         },
         text: (_, draft) => draft.code,
       }
-  const { draft: mine, failed } = kit.start(was, [...under, ...edits])
+  const { draft: mine, drafts, failed } = kit.start(was, [...under, ...edits])
+  /** The old version with all edits up to this one. */
+  const upTo = new Map(edits.map((e, i) => [e, drafts[under.length + i]]))
   const live = edits.filter((e) => !failed.has(e))
-  const [ground, first] = [kit.start(was, under).draft, kit.start(is, onto).draft]
-  const texts = { base: kit.text(was, ground), mine: kit.text(was, mine), theirs: kit.text(is, first) }
+  let old = kit.start(was, under).draft
+  let now = kit.start(is, onto).draft
+  const texts = { base: kit.text(was, old), mine: kit.text(was, mine), theirs: kit.text(is, now) }
   const whole = settle(file, texts, pick)
   const sides = new Map(whole.disputes.map((d) => [d.key, d.kind === 'added' ? (d.side ?? 'both') : d.side]))
   const done = { next: new Map(), moot: new Set(), refused: new Set(), disputes: whole.disputes, texts, text: whole.text }
-
-  // Nearly always only the lines have moved.
-  const moved = isModule ? rebase(live, was, is) : live
-  if (!whole.disputes.length && !onto.length && !under.length && !moved.includes(null)) {
-    const { draft, failed: lost } = kit.start(is, moved)
-    if (!lost.size && isAlike(file, kit.text(is, draft), whole.text)) {
-      live.forEach((e, i) => done.next.set(e, isModule ? { ...moved[i], rev } : e))
-      return done
-    }
-  }
+  if (isLook) return done
 
   const orders = whole.disputes.filter((d) => d.kind === 'order')
   const order = orders.length === 1 ? orders[0] : null
-  let old = ground
-  let now = first
-  for (const edit of live) {
-    const made = kit.play(old, edit)
-    const step = { base: kit.text(was, old), mine: kit.text(was, made), theirs: kit.text(is, now) }
+  /** An edit that finds its place on its own, or waits for the person. */
+  const alone = (edit) => {
+    const step = { base: kit.text(was, old), mine: kit.text(was, upTo.get(edit)), theirs: kit.text(is, now) }
     // What is asked here and not about all of the edits together does not matter in the end. An order is made in several steps.
     const { text, disputes } = settle(file, step, (key, kind) => (sides.has(key) ? (sides.get(key) ?? undefined) : kind === 'order' && order ? (order.side ?? undefined) : 'theirs'))
     const before = old
-    old = made
-    if (disputes.some((d) => !d.side)) continue
+    old = upTo.get(edit)
+    if (disputes.some((d) => !d.side)) return
     const isMoot = isAlike(file, text, step.theirs)
     if (isMoot) done.moot.add(edit)
     if (isMoot && disputes.length) done.refused.add(edit)
@@ -182,6 +181,52 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
     }
     done.next.set(edit, next?.edit ?? null)
     if (next) now = next.draft
+  }
+
+  // Nearly always only the lines have moved, at least where nobody argues.
+  const moved = new Map((isModule ? rebase(live, was, is) : live).map((e, i) => [live[i], e && (isModule ? { ...e, rev } : e)]))
+  /** Edits in a row that have nothing to do with what the others have done go over at once: a long page is not read again for each of them. */
+  const together = (list, known = null) => {
+    const next = list.map((e) => moved.get(e))
+    if (next.includes(null)) return false
+    const goal = upTo.get(list.at(-1)) ?? old
+    const { text, disputes } = known ?? settle(file, { base: kit.text(was, old), mine: kit.text(was, goal), theirs: kit.text(is, now) })
+    if (disputes.length) return false
+    const drafts = [now]
+    try {
+      for (const edit of next) drafts.push(kit.play(drafts.at(-1), edit))
+    } catch (error) {
+      if (!(error instanceof EditError)) throw error
+      return false
+    }
+    if (!isAlike(file, kit.text(is, drafts.at(-1)), text)) return false
+    list.forEach((e, i) => {
+      done.next.set(e, next[i])
+      if (drafts[i + 1].code === drafts[i].code) done.moot.add(e)
+    })
+    old = goal
+    now = drafts.at(-1)
+    return true
+  }
+  const each = (list) => {
+    if (list.length < 2) return list.forEach(alone)
+    if (together(list)) return
+    const half = list.length >> 1
+    each(list.slice(0, half))
+    each(list.slice(half))
+  }
+  if (!together(live, whole)) {
+    let row = []
+    for (const edit of live) {
+      if (moved.get(edit)) {
+        row.push(edit)
+        continue
+      }
+      each(row)
+      alone(edit)
+      row = []
+    }
+    each(row)
   }
   const left = kit.text(is, now)
   // Whatever happens on the way, the person gets what they have chosen.

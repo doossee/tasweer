@@ -560,12 +560,13 @@ export class Project {
   /**
    * What becomes of the edits when files get other contents, null for one that goes away. Nothing changes yet.
    * @param {Map<string, string | Buffer | null>} files pictures as they are, and the others as texts
-   * @param {{ pick(key: string): string | undefined, isBack?(edit: object): boolean, nameOf?(file: string): string, moved?: import('./renames.js').Moved | null }} how what the person has said about a dispute,
-   *   which edits come with the new contents and will be dropped, what the file is called in the repository, and which files have other names there: `files` go by these
+   * @param {{ pick(key: string): string | undefined, isBack?(edit: object): boolean, nameOf?(file: string): string, moved?: import('./renames.js').Moved | null, isLook?: boolean, read?: typeof parseModule }} how what the person has said about a dispute,
+   *   which edits come with the new contents and will be dropped, what the file is called in the repository, and which files have other names there: `files` go by these.
+   *   `isLook` asks only for the disputes and the texts, and `read` may keep the versions of a file between two looks
    * @returns {{ disputes: object[], edits: object[], sources: Record<string, string>, texts: Map<string, string | Buffer | null>, refused: Set<object> }}
    *   `texts` are the files with the edits, and `refused` the edits that the person has let go
    */
-  forecast(files, { pick, isBack = () => false, nameOf = (file) => file, moved = null }) {
+  forecast(files, { pick, isBack = () => false, nameOf = (file) => file, moved = null, isLook = false, read = parseModule }) {
     const disputes = []
     const texts = new Map()
     const refused = new Set()
@@ -583,36 +584,41 @@ export class Project {
       const all = edits.filter((e) => e.file === file && (!isModule || e.rev === (mod?.rev ?? hash(''))))
       const [own, under] = [all.filter((e) => !isBack(e)), all.filter(isBack)]
       if (!own.length || after === before) continue
-      const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : this.taken(file, { own, under, before, after }, pick, nameOf(file))
+      const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : this.taken(file, { own, under, before, after }, pick, nameOf(file), { isLook, read })
       disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
       texts.set(file, done.text)
+      if (isLook) continue
       for (const e of done.refused) refused.add(first.get(e))
       const rev = isModule && after !== null ? hash(after) : ''
       if (rev) sources[rev] = after
       // What the code has already is not an edit any more.
       edits = [...instead(edits, new Map([...done.next].map(([e, to]) => [e, done.moot.has(e) ? null : to]))), ...jointOf(file, rev, done)]
     }
-    return { disputes, edits: tidied(whole(edits, refused)), sources, texts, refused }
+    return { disputes, edits: isLook ? null : tidied(whole(edits, refused)), sources, texts, refused }
   }
 
   /**
    * Edits wait when the code has other things in their places. What there is to decide then, and what becomes of them. Nothing changes yet.
-   * @param {{ pick?(key: string): string | undefined, nameOf?(file: string): string }} [how] as for `forecast`, and so is the answer
+   * @param {{ pick?(key: string): string | undefined, nameOf?(file: string): string, isLook?: boolean, read?: typeof parseModule }} [how] as for `forecast`, and so is the answer
    */
-  decide({ pick = () => undefined, nameOf = (file) => file } = {}) {
+  decide({ pick = () => undefined, nameOf = (file) => file, isLook = false, read = parseModule } = {}) {
     const next = this.as(this.state())
     const disputes = []
     const texts = new Map()
     const refused = new Set()
     for (const file of new Set(this.edits.map((e) => e.file))) {
       const { mod, waiting } = next.waitingIn(file)
-      for (const rev of new Set(waiting.map((e) => e.rev))) {
+      const revs = [...new Set(waiting.map((e) => e.rev))]
+      for (const rev of revs) {
+        // Those that stand on another version go over these.
+        const how = { isLook: isLook && rev === revs.at(-1), read }
         const own = waiting.filter((e) => e.rev === rev)
         const [{ created }] = own
         const onto = mod ? next.editsFor(mod) : []
-        const done = this.asset(file) ? this.hung(own, this.raw(file), pick, nameOf(file)) : mod && !created ? askIn(nameOf(file), pick, (ask) => next.carried(mod, rev, ask)) : this.taken(file, { own, under: [], before: created ? null : next.sources[rev], after: mod?.code ?? null }, pick, nameOf(file))
+        const done = this.asset(file) ? this.hung(own, this.raw(file), pick, nameOf(file)) : mod && !created ? askIn(nameOf(file), pick, (ask) => next.carried(mod, rev, ask, how)) : this.taken(file, { own, under: [], before: created ? null : next.sources[rev], after: mod?.code ?? null }, pick, nameOf(file), how)
         disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
         texts.set(file, done.text)
+        if (how.isLook) continue
         for (const e of done.refused) refused.add(e)
         // What the code has got in some other way stays the way it was made: in another branch it may be needed again.
         const moved = new Map([...done.next].filter(([e]) => done.refused.has(e) || !done.moot.has(e)).map(([e, to]) => [e, done.refused.has(e) ? null : to]))
@@ -620,7 +626,7 @@ export class Project {
         if (mod) next.sources[mod.rev] = mod.code
       }
     }
-    return { disputes, edits: whole(next.edits, refused), sources: next.sources, texts, refused }
+    return { disputes, edits: isLook ? null : whole(next.edits, refused), sources: next.sources, texts, refused }
   }
 
   /** The same for a picture that somebody else has brought another one for. */
@@ -642,12 +648,12 @@ export class Project {
   }
 
   /** The same for one file. */
-  taken(file, { own, under, before, after }, pick, name) {
+  taken(file, { own, under, before, after }, pick, name, { isLook = false, read = parseModule } = {}) {
     const isModule = this.isModule(file)
     const isDrawing = isPicture(file)
     // The file is there on one side only, or both have made it, or it is a drawing: half of one and half of another make none.
     if ((before === null && !under.length) || after === null || isDrawing) {
-      const was = isModule && parseModule(file, before ?? '')
+      const was = isModule && read(file, before ?? '')
       const textWith = (edits) => (isModule ? output(was, fold(was, edits).draft) : foldText(file, before ?? '', edits).code)
       const texts = { base: before, mine: textWith([...under, ...own]), theirs: after }
       const nothing = { next: new Map(), moot: new Set(), refused: new Set(), texts, disputes: [] }
@@ -658,7 +664,8 @@ export class Project {
       const side = pick(key) ?? null
       const bytes = isDrawing && { bytes: { mine: Buffer.from(texts.mine), theirs: after === null ? null : Buffer.from(after) } }
       const done = { ...nothing, text: side === 'mine' ? texts.mine : after, disputes: [{ key, kind: 'file', side, ...(after === null && { by: 'theirs' }), base: null, mine: null, theirs: null, ...bytes }] }
-      if (side !== 'mine') return side ? { ...done, next: new Map(own.map((e) => [e, null])), refused: new Set(own) } : done
+      if (isLook || !side) return done
+      if (side !== 'mine') return { ...done, next: new Map(own.map((e) => [e, null])), refused: new Set(own) }
       // Each of them stays what it was for the person, and goes over the version of the others.
       let code = after ?? ''
       own.forEach((e, i) => {
@@ -669,17 +676,17 @@ export class Project {
       })
       return done
     }
-    return askIn(name, pick, (ask) => carry(own, { file, before: before ?? '', after, under }, { isModule, rev: isModule ? hash(after) : '', parse: (code) => parseModule(file, code), pick: ask }))
+    return askIn(name, pick, (ask) => carry(own, { file, before: before ?? '', after, under }, { isModule, rev: isModule ? hash(after) : '', parse: (code) => read(file, code), pick: ask, isLook }))
   }
 
   /** What becomes of the edits that stand on an older version of a file. Those that the new code disputes wait there. */
-  carried(mod, rev, pick = null) {
+  carried(mod, rev, pick = null, { isLook = false, read = parseModule } = {}) {
     const old = this.edits.filter((e) => e.file === mod.file && e.rev === rev)
     const onto = this.editsFor(mod)
     const key = JSON.stringify([rev, old, onto])
     if (pick || mod.carried?.key !== key) {
-      const parse = (code) => (code === mod.code ? mod : parseModule(mod.file, code))
-      const done = carry(old, { file: mod.file, before: this.sources[rev], after: mod.code, onto }, { isModule: true, rev: mod.rev, parse, pick: pick ?? (() => undefined) })
+      const parse = (code) => (code === mod.code ? mod : read(mod.file, code))
+      const done = carry(old, { file: mod.file, before: this.sources[rev], after: mod.code, onto }, { isModule: true, rev: mod.rev, parse, pick: pick ?? (() => undefined), isLook })
       if (pick) return done
       mod.carried = { key, old, done }
     }

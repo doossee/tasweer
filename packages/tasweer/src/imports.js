@@ -103,9 +103,12 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
   else s.appendRight(group.at(-1).end, `\n${line}`)
 }
 
+const usedIn = new WeakMap()
 /** Names used anywhere outside the import lines. */
 function used(ast) {
+  if (usedIn.has(ast)) return usedIn.get(ast)
   const names = new Set()
+  usedIn.set(ast, names)
   const visit = (node) => {
     if (node.type === 'ImportDeclaration') return
     // <time> is a tag, and <time.Zone> begins with a name of the code.

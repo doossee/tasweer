@@ -28,6 +28,7 @@ import { isPicture } from './sources.js'
 import { stageModule } from './stage.js'
 import { withDrafts } from './styles.js'
 import { FAILED, states } from './states.js'
+import { parseModule } from './parse.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { translate } from './translate.js'
 import { answered, DIRECTIONS, didChange, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
@@ -575,9 +576,19 @@ export default function tasweer(given = {}, chosen = false) {
     const insideOf = (prefix) => (file) => (file.startsWith(prefix) ? file.slice(prefix.length) : null)
     /** Names of files by their paths from the project. Those that have come into it, or have left it, are not among them. */
     const namesIn = (inside, names) => new Map([...names].map(([old, file]) => [inside(old), inside(file)]).filter((pair) => !pair.includes(null)))
+    /** Reads versions of files. While the person chooses it is always the same ones, and what has been made of them is kept with them. */
+    const reader = () => {
+      if (choice) return choice.look.read
+      const known = new Map()
+      return (file, code) => {
+        const key = `${file}\n${code}`
+        if (!known.has(key)) known.set(key, parseModule(file, code))
+        return known.get(key)
+      }
+    }
     /**
      * What an update would make of the folder and of the edits. Nothing changes yet.
-     * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing
+     * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing, and only the last one has to tell what becomes of the edits
      */
     const foresee = async (branch) => {
       const { prefix } = await repo.place()
@@ -601,7 +612,8 @@ export default function tasweer(given = {}, chosen = false) {
         const text = sentAs.get(file)
         return moved && typeof text === 'string' ? codeAt(text, now(file), file, moved) : text
       }
-      return async (pick) => {
+      const read = reader()
+      const look = async (pick, isLast = false) => {
         const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
         const after = async (file) => wordsFor(file, await plan.after(prefix + file))
         const files = new Map()
@@ -609,8 +621,9 @@ export default function tasweer(given = {}, chosen = false) {
         // What the person has sent is no version of somebody else: whatever they have made of it since then stays.
         const before = new Map()
         if (isBack) for (const file of files.keys()) if ((await asSent(file)) !== null) before.set(file, await asSent(file))
-        const own = new Set(project.forecast(before, { pick: () => undefined, isBack: isTheSame, nameOf, moved }).disputes.map((d) => d.key))
-        const drafts = project.forecast(files, { pick: (key) => (own.has(key) ? 'mine' : pick(key)), isBack: isTheSame, nameOf, moved })
+        const how = { isBack: isTheSame, nameOf, moved, read }
+        const own = new Set(project.forecast(before, { ...how, pick: () => undefined, isLook: true }).disputes.map((d) => d.key))
+        const drafts = project.forecast(files, { ...how, pick: (key) => (own.has(key) ? 'mine' : pick(key)), isLook: !isLast })
         // One place is one question, however many versions of their own the person has there. They see the last one.
         const disputes = [...plan.disputes]
         for (const d of drafts.disputes.filter((d) => !own.has(d.key)).map((d) => ({ ...d, file: prefix + d.file }))) {
@@ -631,14 +644,17 @@ export default function tasweer(given = {}, chosen = false) {
           authors: () => repo.authorsOf([...new Set(disputes.map((d) => d.file))], plan.head, plan.tip, plan.moved),
         }
       }
+      return Object.assign(look, { read })
     }
     /** The same for edits that wait because the code has other things in their places by now. */
     const reconsider = async () => {
       const { prefix } = await repo.place().catch(() => ({ prefix: '' }))
-      return async (pick) => {
-        const drafts = project.decide({ pick, nameOf: (file) => prefix + file })
+      const read = reader()
+      const look = async (pick, isLast = false) => {
+        const drafts = project.decide({ pick, nameOf: (file) => prefix + file, isLook: !isLast, read })
         return { drafts, disputes: drafts.disputes.map((d) => ({ ...d, file: prefix + d.file })), inside: insideOf(prefix), textOf: async (file) => drafts.texts.get(file), authors: async () => new Map() }
       }
+      return Object.assign(look, { read })
     }
     /** What there is to decide about: whose version the page has there now, and how to see the outcome. */
     const MATTERS = { update: { now: 'mine', begin: foresee }, edits: { now: 'theirs', begin: reconsider } }
@@ -736,12 +752,14 @@ export default function tasweer(given = {}, chosen = false) {
     let undoable = null
     const printNow = () => JSON.stringify([sessions.current?.id, project.edits])
     const KEPT = ['edits', 'sources', 'past', 'future', 'written', 'sent', 'applied']
-    /** Brings the branch up to date. As long as there is something to ask about, nothing changes at all. */
+    /** Brings the branch up to date. As long as there is something to ask about, nothing changes at all: `ask` is the look that has shown it. */
     const update = async (choices = {}, branch) => {
       const look = await foresee(branch)
       if (!look) return { clash: [], dependencies: false }
-      const { plan, drafts, disputes, moved } = await look((key) => choices[key])
-      if (plan.clash.length || disputes.some(isOpen)) return { clash: plan.clash, dependencies: false, isAsking: !plan.clash.length }
+      const pick = (key) => choices[key]
+      const { plan: { clash }, disputes } = await look(pick)
+      if (clash.length || disputes.some(isOpen)) return { clash, dependencies: false, ask: clash.length ? null : look }
+      const { plan, drafts, moved } = await look(pick, true)
       const { edits, sources } = project
       if (sessions.current) Object.assign(sessions.current, project.state(), { written: [...written] })
       const before = { sets: structuredClone(sessions.list.map((s) => ({ id: s.id, ...Object.fromEntries(KEPT.map((name) => [name, s[name]])) }))), dependencies: news.dependencies }
@@ -846,9 +864,9 @@ export default function tasweer(given = {}, chosen = false) {
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
       try {
-        const { clash, dependencies, isAsking } = await run()
+        const { clash, dependencies, ask } = await run()
         news.dependencies ||= dependencies
-        if (!clash.length && !isAsking) {
+        if (!clash.length && !ask) {
           await seek()
           await reopen()
           await accept()
@@ -868,7 +886,7 @@ export default function tasweer(given = {}, chosen = false) {
       return move('Обновить не получилось.', async () => {
         try {
           const done = await update(answers)
-          if (done.isAsking) await weigh('update', known)
+          if (done.ask) await weigh('update', known, done.ask)
           return done
         } catch (error) {
           // Nobody should have to choose twice.
@@ -1277,7 +1295,7 @@ export default function tasweer(given = {}, chosen = false) {
         if (!choice) return state()
         const { about, answers } = choice
         if (about === 'update') return bringUp(answers)
-        const { drafts, disputes } = await (await reconsider())((key) => answers[key])
+        const { drafts, disputes } = await (await reconsider())((key) => answers[key], true)
         if (disputes.some(isOpen)) {
           await weigh(about, answers)
           return state()

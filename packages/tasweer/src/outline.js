@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { parseExpression } from '@babel/parser'
 import { classKey } from './classes.js'
 import { isComment, parseSource, renderedText, tagName } from './parse.js'
+import { recent } from './recent.js'
 
 /**
  * A thing that is changed on its own. `own` is what it says itself, without what stands in its rows, and `sum` is all of
@@ -228,9 +229,9 @@ function summed(unit) {
 
 /**
  * The outline of a file, or null when it is not code that can be read.
- * @returns {Unit | null}
+ * @type {(file: string, code: string) => Unit | null}
  */
-export function outline(file, code) {
+export const outline = recent((file, code) => {
   try {
     const reader = new Reader(code)
     let root
@@ -245,7 +246,7 @@ export function outline(file, code) {
   } catch {
     return null // Somebody is in the middle of changing it, or it is in another language.
   }
-}
+}, (file) => file.match(/\.\w+$/)?.[0].toLowerCase() ?? '')
 
 /** Every unit of an outline, those that hold others first. */
 export function* unitsOf(unit) {
