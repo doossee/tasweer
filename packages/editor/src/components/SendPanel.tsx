@@ -86,14 +86,18 @@ type Props = { delivery: Delivery; busy: boolean; send: Send; /** Back to the li
 
 /** The way of the edits to a review: what is checked, the words of the request, and the button that sends them. */
 export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
-  const { status, steps, findings, target, passed, refused, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
+  const { status, steps, findings, target, passed, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
+  /** What the server does not have yet. */
   const [typed, setTyped] = useState<Partial<Words>>({})
+  const fresh = Object.keys(typed).length > 0
   /** The server has the words from then on, for the next try too. */
-  const keep = async () => {
-    if (Object.keys(typed).length && (await send("send-words", { words: typed }))) setTyped((now) => (now === typed ? {} : now))
+  const keep = async (name = "send-words") => {
+    if (await send(name, { words: typed })) setTyped((now) => (now === typed ? {} : now))
   }
   // The checks may start over while somebody is still typing.
-  useEffect(() => void keep(), [delivery.key])
+  useEffect(() => void (fresh && keep()), [delivery.key])
+  // Another title may be let through.
+  const refused = delivery.refused && !fresh
   const going = status === "preparing" || status === "sending"
   const over = status === "failed"
   const value = (name: keyof Words) => typed[name] ?? delivery[name] ?? ""
@@ -101,7 +105,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
     value: value(name),
     disabled: status === "sending",
     onChange: (e: { target: { value: string } }) => setTyped((t) => ({ ...t, [name]: e.target.value })),
-    onBlur: keep,
+    onBlur: () => fresh && keep(),
   })
   const failed = steps.some((s) => s.status === "failed" && !s.old)
   const restart = () => send("send-start", { auto })
@@ -164,7 +168,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
         )}
         {mixed.length > 0 && <Note>В файлах с правками есть и ваши незаконченные изменения, они тоже уйдут: {mixed.join(", ")}</Note>}
         {extra > 0 && <Note>Вместе с правками уйдут и ваши коммиты, которых ещё нет на сервере: {extra}</Note>}
-        {!over && (delivery.title || Object.keys(typed).length > 0) && (
+        {!over && (delivery.title || fresh) && (
           <div className="flex flex-col gap-2.5 px-3.5">
             <label className="flex flex-col gap-1 text-xs text-subtle">
               {again || task ? "Название коммита" : "Название"}
@@ -185,7 +189,8 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
           </div>
         )}
       </div>
-      <footer className="flex shrink-0 flex-col gap-2 p-2.5">
+      {/* The words would leave the field first, and the button would be off for that moment. */}
+      <footer className="flex shrink-0 flex-col gap-2 p-2.5" onMouseDown={(e) => e.preventDefault()}>
         {/* What else goes along has to be seen first. */}
         {status === "preparing" && !failed && !mixed.length && !extra && (
           <label className="flex items-center gap-2 px-1 text-xs text-subtle">
@@ -199,8 +204,8 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
             {fixing ? "Claude исправляет" : "Исправить с Claude"}
           </Button>
         )}
-        <div className="flex gap-2">
-          <Button variant="secondary" className={cn(over && "flex-1")} onClick={() => send("send-stop")}>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" className={cn((over || refused) && "flex-1")} onClick={() => send("send-stop")}>
             {going ? "Остановить" : "Не отправлять"}
           </Button>
           {over ? (
@@ -209,7 +214,7 @@ export function SendPanel({ delivery, busy, send, onBack, onFix }: Props) {
               Попробовать ещё раз
             </Button>
           ) : (
-            <Button variant={passed && !refused ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || !value("title").trim()} onClick={() => send("send-go", { words: typed })}>
+            <Button variant={passed && !refused ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || !value("title").trim()} onClick={() => keep("send-go")}>
               {status === "sending" ? <LoaderCircle className="animate-spin" /> : <SendIcon />}
               {status === "sending" ? "Отправляю" : refused ? "Отправить без проверки" : passed ? "Отправить" : "Отправить как есть"}
             </Button>
@@ -268,11 +273,11 @@ export function SentNote({ sent, model, send, say }: { sent: Sent; model: Model;
 }
 
 /** One line about a delivery, for places that have no room for more. */
-export function gistOf({ status, steps, passed, fixing, outdated }: Delivery) {
+export function gistOf({ status, steps, passed, problem, fixing, outdated }: Delivery) {
   if (status === "sending") return "Отправляю"
   if (status === "failed") return "Не вышло отправить"
   if (fixing) return "Claude исправляет"
-  if (status === "ready") return outdated ? "Правки изменились" : passed ? "Можно отправлять" : "Есть ошибки"
+  if (status === "ready") return problem ? "Не вышло отправить" : outdated ? "Правки изменились" : passed ? "Можно отправлять" : "Есть ошибки"
   const all = steps.filter((s) => s.status !== "off")
   return `Проверки ${all.filter((s) => ["ok", "failed"].includes(s.status)).length} из ${all.length}`
 }
