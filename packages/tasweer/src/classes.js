@@ -90,6 +90,15 @@ export function classKey(cls) {
   return prop ? `${mod}/${prop}` : null
 }
 
+/** Properties that are a part of another one. */
+const PART_OF = Object.fromEntries([
+  ...['x', 'y', ...SIDES].flatMap((side) => [[`p${side}`, 'p'], [`m${side}`, 'm']]),
+  ...SIDES.map((side) => [`border${side.toUpperCase()}`, 'borderWidth']),
+  ['gapX', 'gap'], ['gapY', 'gap'], ['w', 'size'], ['h', 'size'],
+])
+/** What a key is about as a whole: "md/px" and "md/pt" are both about "md/p". */
+export const kinOf = (key) => key?.replace(/\w+$/, (property) => PART_OF[property] ?? property)
+
 /** "primary/90" and "primary/[0.04]" are the token "primary" with some transparency. */
 export const colorName = (value) => value.replace(/\/(\d+(\.\d+)?|\[[\d.]+%?\])$/, '')
 

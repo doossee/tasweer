@@ -2,6 +2,7 @@
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { ComponentInfo, ElementInfo, Model, Slot } from "@/lib/api"
+import { wornBy } from "@/lib/ways"
 
 /** What a place decides for a component that stands in it. */
 export const PLACING = ["display", "m", "w", "maxW", "minW", "h", "stretch", "grow", "shrink", "span", "self", "position", "top", "right", "bottom", "left", "z", "items", "justify"]
@@ -13,8 +14,15 @@ export const isAfloat = (dom: Element | undefined) => [dom, dom?.firstElementChi
 
 /** It is a component that does nothing with the classes it is given. */
 export const isDeaf = (model: Model, el: ElementInfo) => !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
-/** Where the classes of an element are, or can be. Nothing when code puts them together. */
-export const slotOf = (model: Model, el: ElementInfo): Slot | null => el.className ?? (el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" })
+/** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else. */
+export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined): Slot | null {
+  if (el.className) return wornBy(el.className, dom, Boolean(el.component))
+  return el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" }
+}
+
+/** The names that the code asks for the texts of an element by. A component that is told none in its tag has its own. */
+export const keysOf = (model: Model, el: ElementInfo) =>
+  el.phrases.length || !el.component ? el.phrases : [...new Set(Object.values(model.elements).flatMap((e) => (e.owner === el.component ? e.phrases : [])))]
 
 /** The block that a component starts with. */
 export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)

@@ -83,10 +83,10 @@ const Note = ({ children, act }: { children: ReactNode; act?: ReactNode }) => (
   </div>
 )
 
-type Props = { model: Model; delivery: Delivery; busy: boolean; send: Send; /** Back to the list of edits: everything goes on by itself. */ onBack(): void; onFix(): void }
+type Props = { model: Model; delivery: Delivery; busy: boolean; send: Send; say: Say; /** Back to the list of edits: everything goes on by itself. */ onBack(): void; onFix(): void }
 
 /** The way of the edits to a review: what is checked, the words of the request, and the button that sends them. */
-export function SendPanel({ model, delivery, busy, send, onBack, onFix }: Props) {
+export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: Props) {
   const { status, steps, findings, target, passed, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
   /** What the server does not have yet. */
   const [typed, setTyped] = useState<Partial<Words>>({})
@@ -109,6 +109,9 @@ export function SendPanel({ model, delivery, busy, send, onBack, onFix }: Props)
     onBlur: () => fresh && keep(),
   })
   const failed = steps.some((s) => s.status === "failed" && !s.old)
+  // What there is to choose takes the place of this panel by itself.
+  const { moving, move } = useBranch({ model, send, say, onChanges: () => {} })
+  const isBehind = clash.length > 0 && model.git.behind > 0
   const restart = () => send("send-start", { auto })
   return (
     <>
@@ -210,7 +213,12 @@ export function SendPanel({ model, delivery, busy, send, onBack, onFix }: Props)
           <Button variant="secondary" className={cn((over || refused) && "flex-1")} onClick={() => send("send-stop")}>
             {going ? "Остановить" : "Не отправлять"}
           </Button>
-          {over ? (
+          {over && isBehind ? (
+            <Button className="flex-1" disabled={busy || moving} onClick={() => move()}>
+              {moving && <LoaderCircle className="animate-spin" />}
+              Обновить ветку
+            </Button>
+          ) : over ? (
             <Button className="flex-1" disabled={busy} onClick={restart}>
               <RotateCw />
               Попробовать ещё раз
@@ -229,7 +237,7 @@ export function SendPanel({ model, delivery, busy, send, onBack, onFix }: Props)
 
 /** Over the list of edits: where they were sent. */
 export function SentNote({ sent, model, send, say }: { sent: Sent; model: Model; send: Send; say: Say }) {
-  const { moving, clash, move } = useBranch({ model, send, say })
+  const { moving, clash, move } = useBranch({ model, send, say, onChanges: () => {} })
   const { behind } = model.git
   const time = new Date(sent.at)
   const day = time.toDateString() === new Date().toDateString() ? "" : `${time.toLocaleDateString("ru", { day: "numeric", month: "long" })} `

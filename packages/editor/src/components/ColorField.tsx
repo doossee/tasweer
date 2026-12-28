@@ -8,7 +8,7 @@ import { colorWords, inCode } from "@/lib/names"
 import { cn } from "@/lib/utils"
 import { colorName } from "tasweer/classes"
 
-function Swatch({ color }: { color: string }) {
+export function Swatch({ color }: { color: string }) {
   return <i className="size-4 shrink-0 rounded-sm border" style={{ background: color }} />
 }
 

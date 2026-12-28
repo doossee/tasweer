@@ -65,6 +65,7 @@ type Props = {
   talking: number
   pictures: Pictures
   onShoot?(): void
+  onSite?(files: File[]): void
   /** What has been read of each talk. */
   read: string[]
   onRead(news: string): void
@@ -76,7 +77,7 @@ type Props = {
 }
 
 /** Everything said to Claude about this site, next to the site itself. */
-export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, asked, onAsked, talking, pictures, onShoot, read, onRead, onLift, send, say, onOpen }: Props) {
+export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, opened, focus, asked, onAsked, talking, pictures, onShoot, onSite, read, onRead, onLift, send, say, onOpen }: Props) {
   const { place, wide } = chat
   const nameOf = useKeyName()
   const [claude, setClaude] = useModel()
@@ -215,7 +216,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
     return Boolean(next)
   }
   const field = (className: string) => {
-    const common = { className, row: place !== "left", text, onText: setText, focus: call, voice, pictures, onShoot }
+    const common = { className, row: place !== "left", text, onText: setText, focus: call, voice, pictures, onShoot, onSite }
     // An open talk goes on. Selecting something else closes it, and then the words are about that.
     if (task)
       return (

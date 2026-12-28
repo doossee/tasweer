@@ -1,5 +1,5 @@
 // Which names a piece of markup needs from the code around it.
-import { children, parseSource } from './parse.js'
+import { children, parseSource } from './nodes.js'
 
 function bind(pattern, into) {
   if (!pattern) return

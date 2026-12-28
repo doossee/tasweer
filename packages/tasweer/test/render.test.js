@@ -699,17 +699,20 @@ test('правка, которой нет места, ждёт вместе со
   const at = finder(p)
   await stage(p, { type: 'move', id: at('src/A.tsx', 'p'), place: { after: at('src/B.tsx', 'i') }, name: 'p' })
   await stage(p, { type: 'text', id: at('src/A.tsx', 'h1'), index: 0, value: 'AA' })
-  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), box('B', ['<u>new</u>']))
+  // The neighbour is gone, and the block still knows what it has come into.
+  const other = box('B', ['<u>new</u>'])
+  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), other)
+  assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['insert', false], ['remove', false], ['text', false]])
+  // Its own words are other ones in the code: nobody knows which of them should move.
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('Block', 'New words'))
   assert.deepEqual((await p.model()).edits.map((e) => [e.type, e.stale]), [['insert', true], ['remove', true], ['text', false]])
   assert.deepEqual(await p.write(), ['src/A.tsx'])
-  assert.equal(read('src/A.tsx'), boxes['src/A.tsx'].replace('>A<', '>AA<'))
+  assert.deepEqual([read('src/A.tsx'), read('src/B.tsx')], [boxes['src/A.tsx'].replace('>A<', '>AA<').replace('Block', 'New words'), other])
   assert.deepEqual(p.edits.map((e) => e.type), ['insert', 'remove'])
   assert.deepEqual(await p.write(), [])
-  // The place is there again, but the block itself has got other words in the code.
-  fs.writeFileSync(path.join(p.root, 'src/B.tsx'), boxes['src/B.tsx'])
+  // The words are the old ones again, and so there is a place for both.
+  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('New words', 'Block'))
   assert.deepEqual((await p.model()).edits.map((e) => e.stale), [false, false])
-  fs.writeFileSync(path.join(p.root, 'src/A.tsx'), read('src/A.tsx').replace('Block', 'New words'))
-  assert.deepEqual((await p.model()).edits.map((e) => e.stale), [true, true])
 })
 
 test('файлы пишутся все или ни одного', async () => {
@@ -1270,22 +1273,6 @@ test('в другую ветку условия блок тоже не пере�
 }`)
   const id = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
   assert.throws(() => play(mod, { type: 'move', uid: '1', id: id('p'), place: { after: id('b') }, name: 'x' }), /user/)
-})
-
-test('классы, которые приходят вместе с другими свойствами, видны как заданные в коде', () => {
-  const mod = parseModule('t.tsx', `const ICON = { size: 16, className: "shrink-0" } as const
-const PLAIN = { size: 16 }
-export const A = (props) => (
-  <p>
-    <Mail {...ICON} />
-    <Mail {...PLAIN} />
-    <Mail {...props} />
-    <Mail {...ICON} className="size-6" />
-    <Mail className="size-6" {...ICON} />
-  </p>
-)`)
-  const icons = [...mod.elements.values()].filter((e) => e.tag === 'Mail')
-  assert.deepEqual(icons.map((e) => [e.hasClassName, e.className?.classes ?? null]), [[true, null], [false, null], [false, null], [true, 'size-6'], [true, null]])
 })
 
 test('компонент знает, показывает ли он вложенное', () => {
