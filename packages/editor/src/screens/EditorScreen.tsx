@@ -50,7 +50,7 @@ import { canReplace } from "@/lib/drawings"
 import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
-import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
+import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
@@ -994,15 +994,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     e.preventDefault()
   }
 
-  /** While the site is in use the keyboard is its own, except for the few keys that lead back to the tools. */
-  const onSiteKey = (e: KeyboardEvent) => {
+  /** While the site is in use the keyboard is its own, except for the few keys that lead back to the tools. `first`: the site has not had the press yet. */
+  const onSiteKey = (e: KeyboardEvent, first: boolean) => {
     if (e.type === "keyup") return onCompareKey(e)
     if (e.defaultPrevented || tool !== "view") return
     const press = pressOf(e)
-    const at = (e.composedPath()[0] ?? e.target) as HTMLElement
-    const own = at.isContentEditable || at.closest?.("input, textarea, select, iframe, [role=textbox], [role=menu], [role=listbox], [role=combobox]")
-    if (own && !/^(Shift\+Escape|F\d+)$/.test(press ?? "")) return
     const command = commandOf(e, keys)
+    const taken = lettersFor(e)
+    // An open menu takes any letter. The way back goes before it, or nobody could change what the menu says.
+    const back = taken === "rows" && command?.id === "edit"
+    if (first !== back || (taken && !back && !/^(Shift\+Escape|F\d+)$/.test(press ?? ""))) return
+    if (back) e.stopPropagation()
     if (command && "anywhere" in command) onCommand(e, command)
     else if (choice && /^Digit[0-3]$/.test(press ?? "")) {
       tryVariant(Number(press!.at(-1)))

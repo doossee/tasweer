@@ -28,7 +28,7 @@ import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { seenAt } from "@/lib/seen"
-import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -104,8 +104,8 @@ type Props = {
   onFields(id: string, message: string): void
   /** Words were double-clicked while the site is in use. After `write` they are written as soon as the site is edited. */
   onWish(write: () => void): void
-  /** Keys pressed while the site itself has the keyboard. */
-  onKey(e: KeyboardEvent): void
+  /** Keys pressed while the site itself has the keyboard. With `first` it has not had the press yet. */
+  onKey(e: KeyboardEvent, first: boolean): void
   /** The site has been pressed while it is in use. */
   onTouch(): void
   /** Something is dropped or pasted on the site, and the site has left it alone. */
@@ -229,6 +229,15 @@ export function DeviceFrame(props: Props) {
   const outlined = useRef(false)
   const read = useRef<Tree | null>(null)
   const typing = useRef(false)
+  /** The keyboard is on its way back from the site. */
+  const returning = useRef(false)
+  const takeKeys = () => {
+    const was = returning.current
+    returning.current = true
+    if (document.activeElement === iframe.current) iframe.current!.blur()
+    window.focus()
+    returning.current = was
+  }
   /** Words to write once the site is not in use any more. */
   const wished = useRef<Words | null>(null)
 
@@ -324,12 +333,14 @@ export function DeviceFrame(props: Props) {
     const keepKeys = () => void setTimeout(() => {
       const field = d.activeElement as HTMLElement | null
       if (latest.current.interactive || !field || field === d.body || field.isContentEditable) return
-      field.blur()
-      window.focus()
+      takeKeys()
     })
     d.addEventListener('focusin', keepKeys)
     // The site goes first: a key that it uses is not a shortcut.
-    for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e))
+    for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e, false))
+    d.defaultView.addEventListener('keydown', (e) => latest.current.onKey(e, true), true)
+    // It does not learn that someone has gone to the tools beside it: the menu or the list that they are about to change would close.
+    for (const type of ['blur', 'focusout'] as const) d.defaultView.addEventListener(type, (e) => returning.current && !typing.current && e.stopImmediatePropagation(), true)
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
     // The site stays in its frame: a link to another one would open it here, or in place of the whole editor.
@@ -406,12 +417,20 @@ export function DeviceFrame(props: Props) {
     d.head?.append(style)
   }, [interactive, tree])
 
+  // A press on the tools takes the keyboard from the site right after it, before anything else happens.
+  useEffect(() => {
+    const onPress = () => {
+      returning.current = true
+      setTimeout(() => (returning.current = false))
+    }
+    window.addEventListener('mousedown', onPress, true)
+    return () => window.removeEventListener('mousedown', onPress, true)
+  }, [])
+
   // The keyboard comes back from the site together with the tools. What was carried stays where it was.
   useEffect(() => {
     if (interactive) return letGo()
-    ;(doc()?.activeElement as HTMLElement | null)?.blur()
-    if (document.activeElement === iframe.current) iframe.current!.blur()
-    window.focus()
+    takeKeys()
     const [place] = wished.current ? rangeOf(wished.current).getClientRects() : []
     wished.current = null
     if (!place) return
@@ -693,17 +712,19 @@ export function DeviceFrame(props: Props) {
       typing.current = false
       setEditing(false)
       // Otherwise the keyboard stays with the site, and ⌘Z right after typing does nothing.
-      if (document.activeElement === iframe.current) iframe.current!.blur()
-      window.focus()
+      takeKeys()
       if (next !== null) onSave(next)
       if (press) pick(aimedAt(nodeOn(press)))
     })
   }
 
+  /** The blocks that words come through on their way to the page, the nearest first. */
+  const wayOf = (said: Words, hit: TreeNode | null) => [...sentFrom(said), ...chainOf(hit).map((n) => n.id)]
+
   /** Words that the markup itself holds, that of a closed component too: like its phrases, they change right where they are read. */
   const editText = (said: Words, hit: TreeNode | null) => {
     const value = saidBy(said)
-    for (const { id } of chainOf(hit)) {
+    for (const id of wayOf(said, hit)) {
       const el = model.elements[id]
       const text = said.nodeType === 3 && el?.texts.find((t) => line(t.value) === value)
       if (!text && (said.nodeType === 3 || el?.props.placeholder !== value)) continue
@@ -726,8 +747,8 @@ export function DeviceFrame(props: Props) {
   /** Words that the code keeps apart from the markup: a phrase of a translation file, or a string of a list. */
   const editWords = async (said: Words, hit: TreeNode | null, open: (() => void) | null = null, part: TreeNode | null = null) => {
     const value = saidBy(said)
-    const chain = chainOf(hit).flatMap((n) => model.elements[n.id] ?? [])
-    // What the words come through on their way to the page: closed components, and the block that hands the words to them.
+    const chain = wayOf(said, hit).flatMap((id) => model.elements[id] ?? [])
+    // Closed components, and the block that hands the words to them.
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, null)) + 1)
     const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument), prose: isProse(model, tree!, said), ...besides(said) }
     const { activeElement } = document

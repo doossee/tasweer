@@ -115,6 +115,8 @@ function standFor(words: Text, box: HTMLElement) {
 }
 
 const PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
+const KEYS = ['keydown', 'keypress', 'keyup']
+const LOST = ['blur', 'focusout']
 
 /**
  * Puts a box to type in in place of the words. The page goes back to what React rendered before the new ones arrive,
@@ -143,25 +145,23 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   const said = () => line([...box.childNodes].map((n) => (n as HTMLElement).dataset?.code ?? n.textContent).join(''))
   const was = said()
   const back = isField(words) ? layOver(words, box) : isDrawn(words) ? layOverDrawn(words, box) : standFor(words, box)
-  box.focus()
-  const selection = d.getSelection()
-  selection?.selectAllChildren(box)
-  // The parts of the code would be gone with the first letter.
-  if (parts.length > 1) selection?.collapseToEnd()
   let done = false
   let release = () => {}
   const over = new Promise<void>((done) => (release = done))
   // Vite waits for these: with a reload from the start, with a change of the code from the first letter. See packages/tasweer/src/phrases.js.
   Object.assign(win, { tasweerTyping: over })
   box.addEventListener('input', () => Object.assign(win, { tasweerTyped: over }), { once: true })
-  const finish = (save: boolean, press?: MouseEvent) => {
+  const finish = (save: boolean, press?: MouseEvent, byKey = false) => {
     if (done) return
     done = true
     const next = said()
     gone.disconnect()
     win.removeEventListener('pagehide', leave)
     if (!press) free()
+    // The key that ends the typing is still down, and it is not for the site either.
+    if (!byKey) KEYS.forEach((type) => win.removeEventListener(type, onKey, true))
     back()
+    LOST.forEach((type) => win.removeEventListener(type, onLost, true))
     onDone(save && next !== was ? next : null, press)
     release()
   }
@@ -183,14 +183,28 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   // The site has closed the window that the words are in.
   const gone = new MutationObserver(() => box.isConnected || leave())
   gone.observe(d, { childList: true, subtree: true })
-  box.addEventListener('blur', leave)
-  box.addEventListener('keydown', (e) => {
-    e.stopPropagation()
+  /** Nor does it hear the keys: a window of the site would close with Escape, and a button would take the space key and submit its form. */
+  function onKey(event: Event) {
+    const e = event as KeyboardEvent
+    if (done) KEYS.forEach((type) => win.removeEventListener(type, onKey, true))
+    if (done && e.type !== 'keyup') return
+    e.stopImmediatePropagation()
+    if (e.type === 'keyup' && e.key === ' ') e.preventDefault()
     // These keys belong to a word that is still being put together from several.
-    if (e.isComposing) return
-    if (e.key === 'Enter') finish(true)
-    if (e.key === 'Escape') finish(false)
-  })
-  // A button would otherwise swallow the space key and submit its form.
-  box.addEventListener('keyup', (e) => e.key === ' ' && e.preventDefault())
+    if (e.type !== 'keydown' || e.isComposing) return
+    if (e.key === 'Enter') finish(true, undefined, true)
+    if (e.key === 'Escape') finish(false, undefined, true)
+  }
+  for (const type of KEYS) win.addEventListener(type, onKey, true)
+  /** Nor that a field of its own has lost the keyboard: its list would close, and the words may be one of the rows. */
+  function onLost(e: Event) {
+    e.stopImmediatePropagation()
+    if (e.target === box) leave()
+  }
+  for (const type of LOST) win.addEventListener(type, onLost, true)
+  box.focus()
+  const selection = d.getSelection()
+  selection?.selectAllChildren(box)
+  // The parts of the code would be gone with the first letter.
+  if (parts.length > 1) selection?.collapseToEnd()
 }

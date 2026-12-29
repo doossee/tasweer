@@ -5,7 +5,7 @@ import { splitClass, tokens } from "tasweer/classes"
 import { findIcon, SITE, type Changes, type EditInput, type ElementInfo, type IconLook, type IconPlace, type Model } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import { given, stepBy, stepFor } from "@/lib/properties"
-import { blockOf, chainOf, HOST_TAGS, isOpen, isOpenNode, line, lookOf, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf, chainOf, fiberOf, HOST_TAGS, isOpen, isOpenNode, line, lookOf, type Fiber, type Tree, type TreeNode } from "@/lib/tree"
 
 /** A set as the page has it. An icon may go by several names, and the plainest is the first. */
 export type IconSet = {
@@ -60,9 +60,6 @@ export function setOn(doc: Document, source: string): Promise<IconSet | null> {
     }))
   return open.get(source)!
 }
-
-type Fiber = { tag: number; key: string | null; type: unknown; elementType: unknown; memoizedProps: Record<string, unknown> | null; return: Fiber | null }
-const fiberOf = (dom: Element) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith("__reactFiber$")) ?? ""]
 
 /** The icon behind a drawing. A set may build its icons of a general one, so the farthest is meant. */
 async function madeBy(svg: Element, sources: string[]) {
