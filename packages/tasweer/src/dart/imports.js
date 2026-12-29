@@ -54,11 +54,17 @@ function addLine(s, mod, uri, tail = '') {
   s.appendRight(head, `${head ? '\n' : ''}${line}\n${head ? '' : '\n'}`)
 }
 
+/** The same name, or one like it that means nothing in the file yet. */
+const freeName = (mod, name) => {
+  const taken = new Set([...mod.names, ...freeNames(mod.ast)])
+  for (let n = 0; ; n++) if (!taken.has(n ? `${name}_${n}` : name)) return n ? `${name}_${n}` : name
+}
+
 const isSame = (a, b) => a && b && a.name === b.name && a.unit.path === b.unit.path
 
 /**
  * Makes names of other libraries known in this file.
- * @param {{ component: string, importPath: string | null }[]} wanted `importPath` is the address of the library, and null is this very file
+ * @param {{ component: string, importPath: string | null, isPrefix?: boolean }[]} wanted `importPath` is the address of the library, and null is this very file. `isPrefix` is there for the name that a library as a whole goes by
  * @returns {Map<string, string>} what each of them is called here
  */
 export function addImports(s, mod, wanted = []) {
@@ -66,9 +72,17 @@ export function addImports(s, mod, wanted = []) {
   const { unit } = mod
   const locals = new Map()
   const lines = new Map()
-  for (const { component: name, importPath: uri } of wanted) {
+  for (const { component: name, importPath: uri, isPrefix } of wanted) {
     locals.set(name, name)
-    if (!uri || locals.has(`${uri} ${name}`)) continue
+    if (!uri) continue
+    if (isPrefix) {
+      const file = libraries.where(uri, unit.path)
+      const known = unit.imports.find((line) => line.as && libraries.fileOf(line, unit.path) === file)
+      const as = known?.as ?? freeName(mod, name)
+      locals.set(name, as)
+      if (!known) addLine(s, mod, uri, ` as ${as}`)
+      continue
+    }
     const thing = libraries.named(libraries.where(uri, unit.path), name)
     const there = libraries.find(unit, name)
     if (isSame(there, thing) || (there && !thing)) continue
@@ -93,8 +107,7 @@ export function addImports(s, mod, wanted = []) {
       addLine(s, mod, uri)
       continue
     }
-    const base = path.posix.basename(uri, '.dart').replace(/\W+/g, '_')
-    const as = [base, `${base}_1`, `${base}_2`].find((one) => !mod.names.has(one) && !freeNames(mod.ast).includes(one))
+    const as = freeName(mod, path.posix.basename(uri, '.dart').replace(/\W+/g, '_'))
     addLine(s, mod, uri, ` as ${as}`)
     for (const name of names) locals.set(name, `${as}.${name}`)
   }

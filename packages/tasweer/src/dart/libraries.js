@@ -4,7 +4,8 @@ import { membersOf } from './names.js'
 import { read } from './syntax.js'
 
 /**
- * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives
+ * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: (string | null)[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
+ *   `gives` tells whether that may be nothing, and `takes` holds the names of what the function is told, with null for what is told by its place
  * @typedef {{ name: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told
  * @typedef {{ name: string, isConst: boolean, told: Told[] }} Way one way to make a thing. The usual one has the name ''
  * @typedef {{
@@ -19,7 +20,7 @@ import { read } from './syntax.js'
 /** @returns {Kind | null} */
 function kindOf(type) {
   if (!type) return null
-  if (type.type === 'Shape') return { ...(kindOf(type.returns) ?? { name: 'dynamic', prefix: null, args: [] }), maybe: type.maybe, makes: true }
+  if (type.type === 'Shape') return { ...(kindOf(type.returns) ?? { name: 'dynamic', prefix: null, args: [] }), maybe: type.maybe, makes: true, gives: type.returns?.maybe ?? false, takes: (type.params?.list ?? []).map((p) => (p.named ? p.name : null)) }
   if (type.type !== 'Type') return null
   return { name: type.name, prefix: type.prefix, args: type.args?.list.map(kindOf).filter(Boolean) ?? [], maybe: type.maybe }
 }
@@ -90,6 +91,9 @@ export function unitOf(file, code, tree = read(code).file) {
   return unit
 }
 
+/** What a file has for others, and what it takes from them. What its functions do is no part of it. */
+const faceOf = ({ imports, exports, parts, of, things }) => JSON.stringify([imports, exports, parts, of, [...things.values()]], (key, value) => (key === 'unit' ? undefined : value instanceof Map ? [...value] : value))
+
 const isLet = ({ only, but }, name) => (!only || only.includes(name)) && !but.includes(name)
 
 /** All the libraries that a project can see. */
@@ -105,14 +109,20 @@ export class Libraries {
     this.units = new Map()
     this.given = new Map()
     this.sorts = new Map()
+    /** Goes up whenever a file of the project has something else for others, or takes something else from them. */
+    this.version = 0
   }
 
   /** @returns {Unit | null} */
   unit(file) {
     const known = this.units.get(file)
-    if (known && this.host.isFixed(file)) return known
+    const isFixed = this.host.isFixed(file)
+    if (known && isFixed) return known
     const code = this.host.read(file)
-    if (code === null) return null
+    if (code === null) {
+      if (known) this.forget(file)
+      return null
+    }
     if (known?.code === code) return known
     let unit
     try {
@@ -120,15 +130,24 @@ export class Libraries {
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
       // Somebody is in the middle of changing it. What it had before is most likely there still.
-      unit = known ? { ...known, code } : { path: file, code, imports: [], exports: [], parts: [], of: null, things: new Map() }
+      if (known) return Object.assign(known, { code })
+      unit = { path: file, code, imports: [], exports: [], parts: [], of: null, things: new Map() }
     }
-    this.units.set(file, unit)
-    // Nobody but the project itself depends on its files.
-    if (known) this.forget()
+    if (isFixed) {
+      this.units.set(file, unit)
+      return unit
+    }
+    const face = faceOf(unit)
+    // Most changes are about how a widget is built, and nobody else has to know.
+    if (known?.face === face) return Object.assign(known, { code })
+    this.forget(file)
+    this.units.set(file, Object.assign(unit, { face }))
     return unit
   }
-  /** Something in the files of the project has changed. */
-  forget() {
+  /** A file of the project is another one now, or is gone. Nobody but the project itself depends on it. */
+  forget(file) {
+    this.units.delete(file)
+    this.version++
     for (const kept of [this.given, this.sorts]) for (const [key, { isFixed }] of kept) if (!isFixed) kept.delete(key)
   }
 

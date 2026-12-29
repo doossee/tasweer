@@ -593,7 +593,7 @@ export class Project {
 
   /** The same project with the drafts of a session that is not open. */
   as({ edits, sources, past, future }) {
-    return Object.assign(Object.create(Project.prototype), this, { edits, sources: { ...sources }, past, future, showOriginal: false, trial: new Map() })
+    return Object.assign(Object.create(Object.getPrototypeOf(this)), this, { edits, sources: { ...sources }, past, future, showOriginal: false, trial: new Map() })
   }
 
   /** Follow files that changed on disk: move drafts along with the code they belong to. */
@@ -788,14 +788,7 @@ export class Project {
     this.importedAs = new Map()
     for (const mod of lives.values()) {
       for (const el of mod.elements.values()) {
-        const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
-        info.component = await this.componentKey(el.tag, mod, lives)
-        info.icon = iconOf(mod, el.tag)?.source
-        // A drawing that another one can take the place of.
-        info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
-        info.owner = el.owner ? `${mod.file}#${el.owner}` : null
-        info.className = className && plainSlot(className)
-        info.line = lineOnDisk(el)
+        const info = await this.infoOf(el, mod, lives)
         elements[el.id] = info
         if (info.component) {
           components[info.component]?.usages.push(el.id)
@@ -821,18 +814,8 @@ export class Project {
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
-    const insertable = [...lives.values()].flatMap((mod) =>
-      [...new Set(mod.exports.values())].flatMap((name) => {
-        const key = `${mod.file}#${name}`
-        const system = mod.file.startsWith(`${this.uiDir}/`)
-        if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
-        const family = this.familyOf(mod, lives)
-        const made = template(name, family, this.buttonFor(lives))
-        return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${family.home?.get(p) ?? mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
-      })
-    )
     return {
-      insertable,
+      insertable: this.insertableIn(lives, components),
       root: path.basename(this.root),
       elements, components, broken,
       custom: findHandWritten(elements, components),
@@ -852,6 +835,33 @@ export class Project {
         return { ...e, stale: stale.has(e), ...(present.has(e) && { present: true }), ...(waits.has(e) && { waits: true }), ...(left && { left }) }
       }),
     }
+  }
+
+  /** What the editor is told about an element. */
+  async infoOf(el, mod, mods) {
+    const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
+    info.component = await this.componentKey(el.tag, mod, mods)
+    info.icon = iconOf(mod, el.tag)?.source
+    // A drawing that another one can take the place of.
+    info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
+    info.owner = el.owner ? `${mod.file}#${el.owner}` : null
+    info.className = className && plainSlot(className)
+    info.line = lineOnDisk(el)
+    return info
+  }
+
+  /** Components that can be put on a page as they are. Pages and one-off sections are no building blocks. */
+  insertableIn(lives, components) {
+    return [...lives.values()].flatMap((mod) =>
+      [...new Set(mod.exports.values())].flatMap((name) => {
+        const key = `${mod.file}#${name}`
+        const system = mod.file.startsWith(`${this.uiDir}/`)
+        if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
+        const family = this.familyOf(mod, lives)
+        const made = template(name, family, this.buttonFor(lives))
+        return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${family.home?.get(p) ?? mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
+      })
+    )
   }
 
   /** The looks of a component of Vue that stand in a file beside it. */
@@ -1161,7 +1171,8 @@ export class Project {
     let left
     for (const { id, live } of this.clip.blocks) {
       const { mods } = this.scan()
-      const asks = live.elements.get(id)?.whole?.expression
+      const { whole } = live.elements.get(id) ?? {}
+      const asks = whole?.expression ?? (whole?.test ? whole : undefined)
       const ready = await this.packed(live, id, place, mods).catch((error) => {
         const { start, end } = asks?.test ?? asks?.left ?? {}
         if (!asks || !(error instanceof EditError)) throw error
@@ -1680,11 +1691,16 @@ export class Project {
     return this.drafted().find((d) => d.file === file)?.code ?? this.disk(file)
   }
 
+  /** Whether people write the code of the site in this file. */
+  isCode(file) {
+    return /\.([jt]sx?|vue)$/.test(file) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(file)
+  }
+
   /** The project's own code by file, with drafts included and translations left out. */
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const files = [...walk(this.src)].filter((f) => /\.([jt]sx?|vue)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
-    const created = this.created().filter((file) => /\.([jt]sx?|vue)$/.test(file))
+    const files = [...walk(this.src)].map((f) => this.rel(f)).filter((file) => this.isCode(file))
+    const created = this.created().filter((file) => this.isCode(file))
     return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 

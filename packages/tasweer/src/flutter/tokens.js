@@ -1,0 +1,79 @@
+// Colours, sizes and styles of text that a project of Flutter has names for: those of its theme, and the constants of its code.
+import { madeIn, numberOf, solid, valueOf } from '../dart/values.js'
+
+/** Colours of the theme of Material, the ones that are used most first. */
+const ROLES = [
+  'primary', 'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'secondary', 'onSecondary', 'secondaryContainer', 'onSecondaryContainer', 'tertiary', 'onTertiary', 'tertiaryContainer', 'onTertiaryContainer',
+  'surface', 'onSurface', 'onSurfaceVariant', 'surfaceContainerLowest', 'surfaceContainerLow', 'surfaceContainer', 'surfaceContainerHigh', 'surfaceContainerHighest', 'outline', 'outlineVariant',
+  'error', 'onError', 'errorContainer', 'onErrorContainer', 'inverseSurface', 'onInverseSurface', 'inversePrimary',
+]
+/** Styles of text of the same theme, with the sizes that they have unless the app says something else. */
+const STYLES = {
+  displayLarge: 57, displayMedium: 45, displaySmall: 36, headlineLarge: 32, headlineMedium: 28, headlineSmall: 24, titleLarge: 22, titleMedium: 16, titleSmall: 14,
+  bodyLarge: 16, bodyMedium: 14, bodySmall: 12, labelLarge: 14, labelMedium: 12, labelSmall: 11,
+}
+
+/** What a constant is the size of, by its name or by that of the class around it. `Sizes.p16` is a padding too. */
+const KINDS = [['radius', /radius|round|corner/i], ['text', /font|text|typo/i], ['spacing', /spac|gap|pad|inset|margin|indent/i]]
+const kindOf = (home, key) => KINDS.find(([, name]) => name.test(key))?.[0] ?? KINDS.find(([, name]) => name.test(home))?.[0] ?? (/siz|dimen/i.test(home) && /^[a-z]{1,3}\d+$/.test(key) ? 'spacing' : null)
+
+/**
+ * @param {Iterable<import('../dart/libraries.js').Unit>} units files of the project
+ * @param {import('../dart/libraries.js').Libraries} libraries
+ * @returns {{ colors: Record<string, string>, sizes: Record<'spacing' | 'text' | 'radius', Record<string, number>>, styles: string[] }} by the names that the code has for them
+ */
+export function constantsOf(units, libraries) {
+  const colors = {}
+  const sizes = { spacing: {}, text: {}, radius: {} }
+  const styles = []
+  for (const unit of units) for (const { name: home, fixed, sort } of unit.things.values()) {
+    if (sort !== 'class' || home.startsWith('_')) continue
+    for (const [key, { value, kind }] of fixed) {
+      if (key.startsWith('_') || !value) continue
+      const name = `${home}.${key}`
+      const { code, node } = valueOf(value)
+      const made = madeIn(node)
+      if (kind?.name === 'TextStyle' || (!kind && made?.name === 'TextStyle')) {
+        styles.push(name)
+        continue
+      }
+      const at = { code, libraries, scope: unit, way: [] }
+      const color = kind && !/^(Color|MaterialColor|MaterialAccentColor|dynamic)$/.test(kind.name) ? null : solid(name, at)
+      if (color) colors[name] = color
+      const of = kind && !/^(double|int|num)$/.test(kind.name) ? null : kindOf(home, key)
+      const size = of && numberOf(valueOf(name).node, at)
+      if (Number.isFinite(size) && size >= 0) sizes[of][name] = size
+    }
+  }
+  return { colors, sizes, styles }
+}
+
+/** The colours of the theme that this version of Flutter knows. What each of them is only the app can tell, and it says so on its page. */
+export const rolesOf = (scheme) => ROLES.filter((name) => new RegExp(`\\b${name}\\b`).test(scheme?.unit.code ?? '')).map((name) => [name, `var(--color-${name})`])
+
+const SPACE = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96, 112, 128, 160, 192, 224, 256, 320, 400, 480, 560, 640]
+const LETTERS = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64]
+const ROUND = [0, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32]
+
+/** Plain steps, and names of the project where it has one for such a size. */
+function steps(plain, own) {
+  const named = new Set(Object.values(own))
+  return { ...Object.fromEntries(plain.filter((n) => !named.has(n)).map((n) => [n, n])), ...own }
+}
+const table = (list, value = (name) => name) => Object.fromEntries(list.map((name) => [name, value(name)]))
+
+/**
+ * The steps of a look, the way the editor has them for a site. Numbers are what Flutter counts in, and there are no other looks for wider screens.
+ * @param {ReturnType<typeof constantsOf>} constants
+ */
+export function themeOf({ sizes, styles }, { hasMaterial }) {
+  return {
+    any: true, max: false, pair: false, on: true, plain: true,
+    // A plain number is a step of one.
+    spacing: { ...steps(SPACE, sizes.spacing), 1: 1 }, text: steps(LETTERS, sizes.text), radius: steps(ROUND, sizes.radius),
+    leading: table([1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 2]), tracking: table(['[-0.5px]', '[-0.25px]', '[0px]', '[0.25px]', '[0.5px]', '[1px]', '[1.5px]', '[2px]'], (name) => name.slice(1, -1)),
+    weight: { thin: 100, extralight: 200, light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, black: 900 },
+    maxW: {}, screens: {}, font: {}, shadow: table([1, 2, 3, 4, 6, 8, 12, 16, 24], () => ''),
+    typo: { ...table(styles, () => ''), ...(hasMaterial ? STYLES : {}) },
+  }
+}

@@ -16,7 +16,8 @@ export function configOf(root) {
 
 /**
  * @param {string} root
- * @returns {{ file: string, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string }>, resolve(uri: string): string | null } | null} null when nobody has brought them yet
+ * @returns {{ file: string, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string, isNear: boolean }>, resolve(uri: string): string | null } | null} null when nobody has brought them yet.
+ *   One that `isNear` is not brought from anywhere: it stands beside the project, and its files may change too
  */
 export function packagesOf(root) {
   const file = configOf(root)
@@ -26,7 +27,7 @@ export function packagesOf(root) {
   const at = (uri, from) => (uri.startsWith('file:') ? fileURLToPath(uri) : path.resolve(from, decodeURIComponent(uri)))
   const dirs = new Map(config.packages.map(({ name, rootUri, packageUri = 'lib/' }) => {
     const dir = at(rootUri, base).replace(/[\\/]$/, '')
-    return [name, { root: dir, lib: path.join(dir, decodeURIComponent(packageUri)).replace(/[\\/]$/, '') }]
+    return [name, { root: dir, lib: path.join(dir, decodeURIComponent(packageUri)).replace(/[\\/]$/, ''), isNear: !rootUri.startsWith('file:') }]
   }))
   /** The libraries of Dart itself come with one more package. */
   const core = dirs.get('sky_engine')?.lib

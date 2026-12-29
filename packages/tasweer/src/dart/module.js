@@ -205,14 +205,16 @@ export function parseDart(file, code, draft = false) {
       marked: true, node, mark, listNode: ctx.list, unitNode, whole, slot,
       thing, how, told, around: ctx.around, words, pieces, nameAt: found.nameAt, way, holds: ctx.holds ?? null,
     }
-    if (isFlutter && isDressed(tag)) {
+    const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
+    // Any widget stands somehow among others, also one that draws itself in its own way.
+    if ((isFlutter && isDressed(tag)) || inFlex) {
       element.look = {
-        call: node, tag, told: new Set(told.map((t) => t.name)), needs: new Set(told.filter((t) => t.required).map((t) => t.name)), around: ctx.around,
-        inFlex: Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag))), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
+        call: node, tag: isFlutter ? tag : '', told: new Set(told.map((t) => t.name)), needs: new Set(told.filter((t) => t.required).map((t) => t.name)), around: ctx.around,
+        inFlex, isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
         at: { code, scope: unit, libraries, way }, sizes: mod.sizes, colors: mod.colors,
       }
       const { classes, can } = lookOf(element.look)
-      Object.assign(element, { className: { target: id, classes }, can })
+      Object.assign(element, { className: { target: id, classes, parts: [{ classes }] }, can })
     }
     mod.elements.set(id, element)
     const inside = { ...ctx, way: { node: node.args, up: { node, up: ctx.way } } }
