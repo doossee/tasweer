@@ -11,6 +11,8 @@ import { fileKey, isHarmless, keyIn, settle } from './settle.js'
 /** Written by tools and not by people. The next install makes it right. */
 const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
 const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+/** Branches that live on and that nobody works in directly. Any other one is somebody's task. */
+const LASTING = /^(develop|development|dev|main|master|trunk|next|stage|staging|prod|production|release)$|^release\//
 
 const isSame = (a, b) => (a === null || b === null ? a === b : a.equals(b))
 /** Words of a file, or null when it is a picture or the like. A pointer of Git LFS only stands for one. */
@@ -38,6 +40,8 @@ export function git(root) {
   /** From the top of the repository, which may hold more than this project. */
   let top = null
   const whole = async (args, options) => call(args, { ...options, cwd: (top ??= await call(['rev-parse', '--show-toplevel'])) })
+  /** What the branches were like the last time. In a long history it takes git a while to count. */
+  let stood = { out: null }
   let place = null
   /** Where the project is in it, as the beginning of a path. */
   const prefixOf = async () => (place ??= await call(['rev-parse', '--show-prefix']))
@@ -78,9 +82,10 @@ export function git(root) {
   }
   const upstreamOf = async (branch) => {
     if (!branch) return null
-    const set = await call(['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`])
-    if (set) return (await ref(`refs/remotes/${set}`)) ? set : null
-    return (await ref(`refs/remotes/origin/${branch}`)) ? `origin/${branch}` : null
+    const [set, there] = await Promise.all([call(['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`]), ref(`refs/remotes/origin/${branch}`)])
+    // A task follows the branch that it was made from, but only until it has a place of its own on the server.
+    if (set && !(there && LASTING.test(set.slice(set.indexOf('/') + 1)))) return (await ref(`refs/remotes/${set}`)) ? set : null
+    return there ? `origin/${branch}` : null
   }
   /** The server that a branch lives on, or the one the repository came from. */
   const serverOf = async (upstream) => {
@@ -333,6 +338,29 @@ export function git(root) {
       if (!upstream) return { repo: true, ...nothing, branch }
       const [ahead, behind] = (await call(['rev-list', '--left-right', '--count', `HEAD...refs/remotes/${upstream}`]).catch(() => '0 0')).split(/\s+/).map(Number)
       return { repo: true, branch, upstream, ahead, behind }
+    },
+    /**
+     * The branches of a server that live on, its main one first. When this one is somebody's task, it is for one of them: the one that has the most of it already.
+     * `behind` tells how many changes of that one it does not have yet.
+     * @returns {Promise<{ lasting: string[], isTask: boolean, base: string | null, behind: number }>}
+     */
+    async standing(branch, server) {
+      const at = `refs/remotes/${server}/`
+      const out = await call(['for-each-ref', '--format=%(refname) %(objectname) %(symref)', ...['HEAD', 'develop', 'dev', 'main', 'master'].map((name) => at + name), ...(branch ? [`refs/heads/${branch}`] : [])])
+      if (stood.out === out) return stood
+      const refs = out.split('\n').map((line) => line.split(' '))
+      const main = refs.find(([ref]) => ref === `${at}HEAD`)?.[2].slice(at.length)
+      const lasting = [...new Set([main, 'develop', 'dev', 'main', 'master'])].filter((name) => name && (name === main || refs.some(([ref]) => ref === at + name)))
+      const isTask = Boolean(branch) && branch !== main && !LASTING.test(branch)
+      const count = async (...commits) => Number(await call(['rev-list', '--count', ...commits]))
+      let [base, least] = [null, Infinity]
+      // After a release both have all of it, and a task goes on to where others work.
+      for (const name of isTask ? lasting.toSorted((a, b) => /^dev/.test(b) - /^dev/.test(a)) : []) {
+        const far = await count(`${at}${name}..refs/heads/${branch}`)
+        if (far < least) [base, least] = [name, far]
+      }
+      // What only joins others is no change of its own.
+      return (stood = { out, lasting, isTask, base, behind: base ? await count('--no-merges', `refs/heads/${branch}..${at}${base}`) : 0 })
     },
     /** Learns what is new. Nothing in the folder or in the developer's branches changes. */
     async fetch() {

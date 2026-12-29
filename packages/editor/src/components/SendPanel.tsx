@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { ArrowLeft, Check, Circle, CircleMinus, ExternalLink, LoaderCircle, Play, RotateCw, Send as SendIcon, Sparkles, SquareX, TriangleAlert, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
-import { ClashNote, useBranch } from "@/components/BranchHead"
+import { ClashNote, useBranch, type To } from "@/components/BranchHead"
 import { RestNote } from "@/components/RestNote"
 import { Answer } from "@/components/Talk"
 import { Button } from "@/components/ui/button"
@@ -124,7 +124,7 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
           </Button>
           <div className="min-w-0 flex-1 pt-1">
             <h3 className="font-medium">Отправка на проверку</h3>
-            <PanelNote>{task ? "Коммит в ветку, в которой вы работаете" : renewed ? `Добавится к открытому запросу вместе с новым из ${target}, чтобы он снова сливался` : again ? "Добавится к запросу, который уже открыт" : `Своя ветка и запрос на слияние${target ? ` в ${target}` : ""}`}</PanelNote>
+            <PanelNote>{task ? (named ? "Коммит в ветку, в которой вы работаете" : `Ваша ветка вместе с новым из ${target}`) : renewed ? `Добавится к открытому запросу вместе с новым из ${target}, чтобы он снова сливался` : again ? "Добавится к запросу, который уже открыт" : `Своя ветка и запрос на слияние${target ? ` в ${target}` : ""}`}</PanelNote>
           </div>
         </div>
         <div className="flex flex-col px-1.5">
@@ -217,13 +217,13 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
             {going ? "Остановить" : "Не отправлять"}
           </Button>
           {over && isBehind ? (
-            <Button className="flex-1" disabled={busy || moving} onClick={() => move()}>
+            <Button className="flex-1" disabled={busy || Boolean(moving)} onClick={() => move()}>
               {moving && <LoaderCircle className="animate-spin" />}
               Обновить ветку
             </Button>
           ) : over && elsewhere ? (
             // What waits there is told in the list of edits, which takes the place of this panel.
-            <Button className="flex-1" title={elsewhere} disabled={busy || moving} onClick={() => move(elsewhere)}>
+            <Button className="flex-1" title={elsewhere} disabled={busy || Boolean(moving)} onClick={() => move({ branch: elsewhere })}>
               {moving && <LoaderCircle className="animate-spin" />}
               Открыть ветку
             </Button>
@@ -244,25 +244,38 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
   )
 }
 
+type Step = { label: string; to: To }
+const UPDATE: Step = { label: "Обновить ветку", to: {} }
+const opening = (branch: string): Step => ({ label: `Открыть ${branch}`, to: { branch } })
+
+/** What there is to know about edits that were sent, and the step that brings the folder to the new code when that is what is missing. */
+function newsOf({ branch, target, made, merged, held, needs, task }: Sent, { git }: Model, isGone: boolean): [string, Step?] {
+  // The edits of a task are in its own branch, and it is brought in order there.
+  const isHere = git.branch === (task ? branch : target)
+  if (merged && task && isHere) return [`Эта ветка своё отслужила: новые правки лучше делать в ${target}.`, opening(target)]
+  if (merged) return git.behind > 0 ? ["Обновите ветку, и эти правки будут уже в коде.", UPDATE] : ["Правки уже в коде."]
+  if (isGone) return [`Этих правок у вас больше нет, а ${made ? "в запросе" : "в ветке на сервере"} они остались.`]
+  if (!held) return [made ? "Ваших правок в запросе больше нет, его можно закрыть." : "Ваших правок в этой ветке больше нет, её можно удалить."]
+  if (needs) {
+    const trouble = `В ${target} изменили те же места, и ${made ? "запрос сам" : "ветка сама"} уже не сольётся.`
+    if (task && !isHere) return [`${trouble} Откройте ветку ${branch}, там это можно поправить.`, opening(branch)]
+    if (needs === "sending") return [`${trouble} Отправьте ${task ? "ветку" : "правки"} ещё раз: туда попадёт и свежий код, и ваш выбор.`]
+    if (task) return [`${trouble} Возьмите новое из ${target}, а потом отправьте ветку ещё раз.`, { label: `Взять новое из ${target}`, to: { from: target } }]
+    return isHere ? [`${trouble} Обновите ветку, а потом отправьте правки ещё раз.`, UPDATE] : [`${trouble} Откройте ветку ${target}, а потом отправьте правки ещё раз.`, opening(target)]
+  }
+  if (!made) return ["Осталось создать запрос на слияние на странице сервера."]
+  return [task ? `Они уже в ветке ${branch}. Новые добавятся к тому же запросу.` : "Когда запрос примут и вы обновите ветку, правки сами уйдут из этого набора. Новые добавятся к тому же запросу."]
+}
+
 /** Over the list of edits, which may be empty: where they were sent. */
 export function SentNote({ sent, model, isEmpty, busy, onSend, send, say }: { sent: Sent; model: Model; isEmpty: boolean; busy: boolean; onSend(): void; send: Send; say: Say }) {
   const { moving, clash, move } = useBranch({ model, send, say, onChanges: () => {} })
-  const { behind, branch } = model.git
-  const { target, made, merged, held, url } = sent
+  const { target, made, merged, held, needs, task, url } = sent
   /** All of them have been given up since then, and the request does not know. */
   const isGone = isEmpty && !merged && held > 0 && model.sessions.find((s) => s.id === model.session)?.status !== "sent"
-  const isHere = merged || branch === target
-  const isOld = merged ? behind > 0 : held > 0 && sent.needs === "update"
-  const words = () => {
-    if (merged) return behind > 0 ? "Обновите ветку, и эти правки будут уже в коде." : "Правки уже в коде."
-    if (isGone) return `Этих правок у вас больше нет, а ${made ? "в запросе" : "в ветке на сервере"} они остались.`
-    if (!held) return made ? "Ваших правок в запросе больше нет, его можно закрыть." : "Ваших правок в этой ветке больше нет, её можно удалить."
-    if (sent.needs) {
-      const how = isOld ? `${isHere ? "Обновите ветку" : `Откройте ветку ${target}`}, а потом отправьте правки ещё раз.` : "Отправьте правки ещё раз: туда попадёт и свежий код, и ваш выбор."
-      return `В ${target} изменили те же места, и ${made ? "запрос сам" : "ветка сама"} уже не сольётся. ${how}`
-    }
-    return made ? "Когда запрос примут и вы обновите ветку, правки сами уйдут из этого набора. Новые добавятся к тому же запросу." : "Осталось создать запрос на слияние на странице сервера."
-  }
+  const [news, step] = newsOf(sent, model, isGone)
+  /** The list of edits has a button of its own for that, but in the branch of a task there may be none. */
+  const again = isGone ? (made ? "Убрать из запроса" : "Убрать и там") : isEmpty && task && needs === "sending" && !step && "Отправить ещё раз"
   const time = new Date(sent.at)
   const day = time.toDateString() === new Date().toDateString() ? "" : `${time.toLocaleDateString("ru", { day: "numeric", month: "long" })} `
   return (
@@ -274,21 +287,21 @@ export function SentNote({ sent, model, isEmpty, busy, onSend, send, say }: { se
           {time.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" })} · {sent.title}
         </p>
       </div>
-      {clash ? <ClashNote clash={clash} /> : <PanelNote>{words()}</PanelNote>}
+      {clash ? <ClashNote clash={clash} /> : <PanelNote className="wrap-break-word">{news}</PanelNote>}
       <div className="flex flex-wrap gap-2 empty:hidden">
-        {isGone && (
+        {again && (
           <Button size="sm" disabled={busy} onClick={onSend}>
-            {made ? "Убрать из запроса" : "Убрать и там"}
+            {again}
           </Button>
         )}
-        {isOld && !isGone && (
-          <Button size="sm" className="min-w-0" disabled={moving} onClick={() => move(isHere ? undefined : target)}>
+        {step && (
+          <Button size="sm" className="min-w-0" disabled={Boolean(moving)} onClick={() => move(step.to)}>
             {moving && <LoaderCircle className="animate-spin" />}
-            <span className="truncate">{isHere ? "Обновить ветку" : `Открыть ${target}`}</span>
+            <span className="truncate">{step.label}</span>
           </Button>
         )}
-        {url && !(merged && isOld) && (
-          <Button asChild size="sm" variant={made || isOld || !held ? "secondary" : "default"}>
+        {url && !(merged && step) && (
+          <Button asChild size="sm" variant={made || step || !held ? "secondary" : "default"}>
             <a href={url} target="_blank" rel="noreferrer">
               <ExternalLink />
               {made ? "Открыть запрос" : "Создать запрос"}

@@ -109,15 +109,16 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
 }
 
 /** Whose the other version is. The person may have made it too, on another computer. A first name will do where nobody else has the same. */
-function theirs({ about, disputes }: Choice, { who }: Dispute): string {
+function theirs({ about, from, disputes }: Choice, { who }: Dispute): string {
   if (about === "edits") return "сейчас в коде"
   if (!who) return "от коллег"
-  if (!who.name) return "с сервера"
+  if (!who.name) return from ? `из ${from}` : "с сервера"
   const [first] = who.name.split(" ")
   return disputes.some((d) => d.who?.name && d.who.name !== who.name && d.who.name.split(" ")[0] === first) ? who.name : first
 }
+const onServer = (from: string | null) => (from ? `в ${from}` : "на сервере")
 /** The same after "а" and "и у вас, и". */
-const there = ({ about }: Choice, { who }: Dispute) => (about === "edits" ? "в коде" : who && !who.name ? "на сервере" : "у коллег")
+const there = ({ about, from }: Choice, { who }: Dispute) => (about === "edits" ? "в коде" : who && !who.name ? onServer(from) : "у коллег")
 
 /** What has happened, where the versions themselves do not tell. */
 export function storyOf(choice: Choice, d: Dispute): string | null {
@@ -143,16 +144,16 @@ export function optionsOf(model: Model, choice: Choice, d: Dispute): { side: Sid
 }
 
 /** Who has made what the person's version argues with. */
-export function headOf({ about, disputes }: Choice): string {
+export function headOf({ about, from, disputes }: Choice): string {
   if (about === "edits") return "Правки ждут вашего решения"
   const names = new Set(disputes.map((d) => (d.who ? d.who.name : "")))
   const [name] = names
-  if (names.size === 1 && name === null) return "Одно и то же изменилось здесь и на сервере"
+  if (names.size === 1 && name === null) return `Одно и то же изменилось здесь и ${onServer(from)}`
   return `Вы и ${names.size === 1 && name ? name : "коллеги"} меняли одно и то же`
 }
 
 /** All that the others have made, in two words. */
-export const allTheirs = ({ about, disputes }: Choice) => (about === "edits" ? "Везде как в коде" : disputes.every((d) => d.who && !d.who.name) ? "Везде с сервера" : "Везде от коллег")
+export const allTheirs = ({ about, from, disputes }: Choice) => (about === "edits" ? "Везде как в коде" : disputes.every((d) => d.who && !d.who.name) ? (from ? `Везде из ${from}` : "Везде с сервера") : "Везде от коллег")
 
 /** So much of a text has to be as it was for the rest of it to be worth looking for. */
 const ALIKE = 0.4

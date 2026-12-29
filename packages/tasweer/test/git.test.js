@@ -233,6 +233,46 @@ test('ветку можно сменить, незаконченное едет 
   await assert.rejects(repo.switch('--detach'), /нет/)
 })
 
+test('ветка задачи знает, для какой она и сколько там нового', async () => {
+  const { colleague, mine, push, repo } = pair()
+  const standing = async () => {
+    const { branch, upstream, behind } = await repo.status()
+    const at = await repo.standing(branch, 'origin')
+    return [upstream, behind, at.isTask, at.base, at.behind]
+  }
+  assert.deepEqual(await standing(), ['origin/develop', 0, false, null, 0])
+  // Right after a release main has all of develop, and one commit more that has only joined them.
+  colleague.git('checkout', '-qb', 'main')
+  colleague.git('commit', '-q', '--allow-empty', '-m', 'release')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  mine.git('checkout', '-qb', 'feat/cards', 'origin/develop')
+  mine.put('app/b.tsx', text({ 5: 'задача\n' }))
+  mine.git('commit', '-qam', 'task')
+  colleague.git('checkout', '-q', 'develop')
+  colleague.git('checkout', '-qb', 'feat/other')
+  push({ 'app/страница.tsx': text({ 1: 'их\n' }) })
+  colleague.git('checkout', '-q', 'develop')
+  colleague.git('merge', '-q', '--no-ff', '-m', 'join', 'feat/other')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  await repo.fetch()
+  // It follows develop until it has a place of its own on the server.
+  assert.deepEqual(await standing(), ['origin/develop', 2, true, 'develop', 1])
+  mine.git('push', '-q', 'origin', 'HEAD:feat/cards')
+  assert.deepEqual(await standing(), ['origin/feat/cards', 0, true, 'develop', 1])
+  assert.deepEqual(await repo.update([], 'origin/develop'), { clash: [], dependencies: false })
+  assert.deepEqual([mine.get('app/страница.tsx'), mine.get('app/b.tsx')], [text({ 1: 'их\n' }), text({ 5: 'задача\n' })])
+  assert.deepEqual([mine.git('log', '-1', '--format=%s'), await standing()], ["Merge remote-tracking branch 'origin/develop' into feat/cards", ['origin/feat/cards', 0, true, 'develop', 0]])
+  // It goes to develop, and there is one more commit in it that only joins. That is nothing new.
+  mine.git('push', '-q', 'origin', 'HEAD:feat/cards')
+  colleague.git('fetch', '-q')
+  colleague.git('merge', '-q', '--no-ff', '-m', 'join', 'origin/feat/cards')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  await repo.fetch()
+  assert.deepEqual(await standing(), ['origin/feat/cards', 0, true, 'develop', 0])
+  mine.git('checkout', '-q', '--detach')
+  assert.deepEqual((await standing()).slice(2), [false, null, 0])
+})
+
 const CODE = `import { Card } from './Card'
 
 export const Page = () => (
