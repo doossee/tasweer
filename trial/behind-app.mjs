@@ -287,20 +287,16 @@ try {
   if (CASE === '5') {
   const header = () => editor.evaluate(() => (document.querySelector('header')?.innerText ?? '').replace(/\n+/g, ' / '))
   await step('пока окно не впереди, коллега отправил новое; вернулись, и об этом уже сказано', async () => {
-    // Playwright keeps every page as if it had the focus.
-    const cdp = await editor.context().newCDPSession(editor)
-    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false })
     const before = await header()
     if (mac) run('osascript', '-e', 'tell application "Finder" to activate')
     else await app.evaluate(({ BrowserWindow }) => { globalThis.firstOne = BrowserWindow.getAllWindows()[0]; globalThis.lastOne = new BrowserWindow({ width: 300, height: 200, x: 0, y: 0 }); globalThis.lastOne.loadURL('data:text/html,<input autofocus>'); globalThis.lastOne.focus() })
-    await until('не впереди', async () => !(await editor.evaluate(() => document.hasFocus())), 6000)
+    await until('не впереди', async () => !(await app.evaluate(({ BrowserWindow }) => (globalThis.firstOne ?? BrowserWindow.getAllWindows()[0]).isFocused())), 6000)
     theirs(PAGE('Payments', 'All payments of this week'), 'Weekly payments')
     await wait(3000)
     const away = await header()
     if (mac) run('osascript', '-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${app.process().pid}) to true`)
-    else { await app.evaluate(() => { globalThis.lastOne.destroy(); globalThis.firstOne.focus() }); await wait(300); run('xdotool', 'mousemove', 800, 650, 'click', 1) }
+    else { await app.evaluate(() => { globalThis.lastOne.destroy(); globalThis.firstOne.focus() }); }
     const start = Date.now()
-    for (let i = 0; i < 6; i++) { await wait(700); console.log('  ', i, 'впереди:', await editor.evaluate(() => document.hasFocus()), JSON.stringify(await editor.evaluate(async () => { const { git } = await (await fetch('/__tasweer/model')).json(); return { server: git.server, fresh: git.fresh, upstream: git.upstream } })), await header()) }
     await until('новое видно', async () => (await header()) !== away, 10_000)
     const took = Date.now() - start
     await wait(500)
