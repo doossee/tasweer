@@ -166,9 +166,12 @@ test('импорт встаёт между чертами, а файл без н
   assert.equal(edited('---\nconst a = 1\n---\n<b>1</b>\n<ul>{a}</ul>\n', gem), "---\nimport { Gem } from '@lucide/astro'\n\nconst a = 1\n---\n<b>1</b>\n<Gem />\n<ul>{a}</ul>\n")
   const bare = '<ul>1</ul>\n<b>2</b>\n'
   assert.equal(edited(bare, gem), `---\nimport { Gem } from '@lucide/astro'\n---\n\n<Gem />\n${bare}`)
+  // A picture that was brought and taken away again leaves nothing behind.
+  const photo = { component: 'photo', imported: 'default', importPath: '../assets/photo.jpg' }
   const mod = parseModule('a.astro', bare)
   let { draft } = fold(mod, [])
-  draft = play(draft, { ...gem, uid: 'a', place: { before: only(mod, 'ul').id } })
+  draft = play(draft, { ...gem, uid: 'a', place: { before: only(mod, 'ul').id }, code: '<img src={photo.src} alt="" />', needs: [photo] })
+  assert.equal(output(mod, draft), `---\nimport photo from '../assets/photo.jpg'\n---\n\n<img src={photo.src} alt="" />\n${bare}`)
   draft = play(draft, { type: 'remove', uid: 'b', id: 'a.astro:+a:0' })
   assert.equal(output(mod, draft), bare)
 })
