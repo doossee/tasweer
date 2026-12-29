@@ -219,7 +219,7 @@ test('спорные места решаются одним обновление
   let model = await site.update()
   const [title, size, tone, section, phrase] = ['Приходы', 'text-2xl', 'bright', 'section', 'Предложения'].map((word) => model.choice.disputes.find((d) => JSON.stringify([d.theirs, d.changes]).includes(word)))
   assert.deepEqual([title, size, tone, section, phrase].map((d) => d.kind), ['text', 'class', 'value', 'gone', 'value'])
-  assert.ok(model.choice.disputes.length === 5 && model.choice.disputes.every((d) => d.side === 'mine' && d.who.name === 'Мария Петрова'))
+  assert.ok(model.choice.disputes.length === 5 && model.choice.disputes.every((d) => d.side === 'mine' && d.who.name === 'Мария Петрова' && d.who.title === 'feat: other words'))
   assert.deepEqual([title.base.said, title.mine.said, title.theirs.said, title.id], ['Платежи', 'Выплаты', 'Приходы', site.by('h1')])
   assert.deepEqual([size.changes.mine, size.changes.theirs], [{ '/fontSize': 'text-3xl' }, { '/fontSize': 'text-2xl' }])
   assert.deepEqual([phrase.phrase, phrase.mine.said, phrase.theirs.said], [{ key: 'title', locale: 'ru' }, 'Акции', 'Предложения'])

@@ -431,7 +431,7 @@ export class Images {
    * The pictures of the project to choose from, the likeliest first: drawings in the place of a drawing and photos in any other, those of the same folder before the rest.
    * @param {string | null} [src] the address on the page of the one that is to be replaced
    * @param {boolean} [drawn] it is a drawing that the code holds itself
-   * @returns {{ file: string, version: string, bytes: number, now?: true }[]} `now` is the one that is there
+   * @returns {(ReturnType<Images['about']> & { now?: true })[]} `now` is the one that is there
    */
   choice(src = null, drawn = false) {
     const { shared } = this.project
@@ -445,10 +445,16 @@ export class Images {
       .map((file) => ({ file, far: far(file) }))
       .sort((a, b) => a.far[0] - b.far[0] || a.far[1] - b.far[1] || byName(a.file, b.file))
       .flatMap(({ file }) => {
-        const kept = this.project.drawing(file)
-        const there = fs.statSync(kept ? this.project.assets.file(kept) : path.join(this.project.root, file), { throwIfNoEntry: false })
-        return there ? [{ file, version: kept ? kept.slice(0, 8) : Math.round(there.mtimeMs).toString(36), bytes: there.size, ...(file === now && { now: true }) }] : []
+        const about = this.about(file)
+        return about ? [{ ...about, ...(file === now && { now: true }) }] : []
       })
+  }
+
+  /** A picture of the project, for somebody who is going to look at it. `version` tells it from any other that has been under this name. */
+  about(file) {
+    const kept = this.project.drawing(file)
+    const there = fs.statSync(kept ? this.project.assets.file(kept) : path.join(this.project.root, file), { throwIfNoEntry: false })
+    return there ? { file, version: kept ? kept.slice(0, 8) : Math.round(there.mtimeMs).toString(36), bytes: there.size } : null
   }
 
   /** The picture may be in the project already: then nothing new is put there. The one that the person has `chosen` there goes before another that is the same. */

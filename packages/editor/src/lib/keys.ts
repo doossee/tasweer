@@ -38,6 +38,7 @@ export const COMMANDS = [
   { id: "voice", label: "Сказать Claude голосом", group: "Панели", key: "KeyM", anywhere: true, words: "микрофон записать надиктовать" },
   { id: "changes", label: "Изменения", group: "Панели", key: "", words: "правки код файлы коммит diff" },
   { id: "skin", label: "Цвета сайта", group: "Панели", key: "", words: "тема палитра скругление оформление стиль бренд дизайн-система токены" },
+  { id: "about", label: "Название и значок", group: "Панели", key: "", words: "сайт вкладка браузер заголовок описание иконка фавикон favicon title ссылка превью картинка telegram телеграм поделиться og seo поиск google" },
   { id: "check", label: "Проверка", group: "Панели", key: "KeyX", anywhere: true, words: "самописное цвета токены ошибки" },
   { id: "system", label: "Компоненты", group: "Панели", key: "", words: "дизайн-система кнопки" },
   { id: "keys", label: "Клавиши", group: "Панели", key: "Mod+Slash", anywhere: true, words: "горячие сочетания шорткаты" },

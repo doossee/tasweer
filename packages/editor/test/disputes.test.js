@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { allTheirs, colorIn, compared, headOf, optionsOf, saidIn, storyOf, titleOf } = await import('../src/lib/disputes.ts')
+const { aimOf, allTheirs, colorIn, compared, headOf, optionsOf, saidIn, sharedAim, storyOf, titleOf } = await import('../src/lib/disputes.ts')
 
 const H1 = 'src/Page.tsx:4:7'
 const model = {
@@ -93,6 +93,16 @@ test('the other side has a name when it is one person', () => {
   assert.deepEqual([headOf(by(null)), whose(by(null)), allTheirs(by(null))], ['Одно и то же изменилось здесь и на сервере', ['с сервера'], 'Везде с сервера'])
   const waiting = { about: 'edits', disputes: [about({ ...text, who: null })] }
   assert.deepEqual([headOf(waiting), whose(waiting), allTheirs(waiting)], ['Правки ждут вашего решения', ['сейчас в коде'], 'Везде как в коде'])
+})
+
+test('what the others changed it for is told once when that was one change, and in each place when it was not', () => {
+  const now = new Date(2026, 11, 29, 9, 0)
+  const by = (title, hour = 14) => about({ kind: 'text', mine: said('а'), theirs: said('б'), who: { name: 'Мария Петрова', at: new Date(2026, 11, 28, hour, 20).toISOString(), title } })
+  const [hero, prices] = [by('feat(home): новый заголовок (#12)'), by('fix: Цены как в магазине', 11)]
+  assert.deepEqual([sharedAim(update(hero, hero), now), sharedAim(update(hero, prices), now)], ['«Новый заголовок», вчера в 14:20', null])
+  assert.deepEqual([hero, prices].map(aimOf), ['«Новый заголовок»', '«Цены как в магазине»'])
+  // Somebody has worked on the file alone, and nobody knows what this very line was for.
+  assert.deepEqual([sharedAim(update(hero, by(null)), now), aimOf(by(null)), sharedAim(update(about({ who: null })), now)], [null, null, null])
 })
 
 test('in a long text only the new words stand out', () => {

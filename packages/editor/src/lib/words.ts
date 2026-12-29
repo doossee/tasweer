@@ -2,6 +2,7 @@ import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/li
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
+import { TONGUES } from "@/lib/tongues"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
@@ -221,6 +222,11 @@ function describe(model: Model, e: Edit): string {
       return `Claude: ${quote(e.name ?? "")}`
     case "variant":
       return `Новый вариант ${e.name}`
+    case "head":
+      if (e.name === "icon") return "Значок сайта"
+      if (e.name === "image") return "value" in e && e.value ? (e.value === e.was ? "Адрес сайта в ссылке" : "Картинка для ссылки") : "Ссылка без картинки"
+      if (e.name === "lang") return `Язык сайта: ${TONGUES[e.value] ?? e.value}`
+      return `${{ title: "Название сайта", description: "Описание сайта", linkTitle: "Название в ссылке", linkDescription: "Описание в ссылке" }[e.name]}: ${e.value ? quote(e.value) : "убрано"}`
     case "token": {
       const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)
       if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} на всём сайте`
