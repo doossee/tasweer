@@ -339,7 +339,8 @@ export type Git = {
   stuck: { here: boolean; from: string | null } | null
   /** Asking the server right now. */
   checking: boolean
-  failed: string | null
+  /** The server could not be asked: why, in plain words when they are known, and what git has said to that. */
+  failed: { why: string; said: string } | null
   /** The new version needs other packages than those installed. */
   dependencies: boolean
   /** The repository has a server, so edits can be sent to others. */
