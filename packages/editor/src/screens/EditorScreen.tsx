@@ -261,6 +261,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => setRead((r) => [...new Set([...r, ...model.tasks.map(newsOf)])]), [model.session])
   /** What the page has stumbled over. While nothing has been done since an update, it is the update that has broken it, maybe only because it needs packages that are not here yet. */
   const [broken, setBroken] = useState<string | null>(null)
+  /** The same, on a page that was asked to show itself without its data. */
+  const [helpless, setHelpless] = useState<string | null>(null)
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
@@ -1772,7 +1774,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onWriting={() => setWriting(null)}
                     onNavigate={goTo}
                     onReady={onReady}
-                    onHealth={device === devices[0] ? setBroken : ignore}
+                    onHealth={device === devices[0] ? (problem, posed) => (setBroken(posed ? null : problem), setHelpless(posed ? problem : null)) : ignore}
                     onLocked={locked}
                     onFields={(id, message) => {
                       setSelected(id)
@@ -1882,7 +1884,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 onClose={() => setChoosing(null)}
               />
             )}
-            {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
+            {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} problem={helpless} onBack={() => pickState("usual")} />}
             <HeldSign
               pictures={pictures}
               viewing={!free}

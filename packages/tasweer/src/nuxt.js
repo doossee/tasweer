@@ -16,7 +16,7 @@ const LEAVE = `export default Object.assign((event) => {
 }, { __is_handler__: true })
 `
 /** Nuxt Image makes a picture as large as the page wants it. */
-const SIZED = /^\/_ipx\/[^/]+(?=\/)/
+const SIZED = /^_ipx\/[^/]+\//
 const posix = (file) => file.split(path.sep).join('/')
 
 /** Pages one by one, with the files of those that they stand in: `[{ path: '/shop', file, children: [{ path: ':id()' }] }]`. */
@@ -115,7 +115,7 @@ export function moduleFor(root) {
       // Many versions keep the modules that pages are made of in another process, and tell it only of what the watcher has seen.
       stale: (server, file) => server.watcher.emit('all', 'change', file),
       opened: front.opened,
-      known: { tailwind: () => isTold, names: namesNow, pages: pagesNow, plain: (route) => route.replace(SIZED, ''), addressed: /^Nuxt(Img|Picture)$/, folders: { '~/': options.srcDir === root ? '' : `${rel(options.srcDir)}/` } },
+      known: { tailwind: () => isTold, names: namesNow, pages: pagesNow, plain: (address) => (address.startsWith(base) ? base + address.slice(base.length).replace(SIZED, '') : address), addressed: /^Nuxt(Img|Picture)$/, folders: { '~/': options.srcDir === root ? '' : `${rel(options.srcDir)}/` } },
     })]
   }
   return Object.assign(module, { address: null, failure: null })

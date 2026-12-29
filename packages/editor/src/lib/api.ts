@@ -605,9 +605,15 @@ export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
 
-/** That of a picture from elsewhere is unknown. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
-export type Weight = { bytes: number | null; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
-export const weighPictures = (all: string[]) => call<{ weights: Weight[] }>('picture-weigh', { all }).then(({ weights }) => weights)
+/** That of a picture from elsewhere is unknown, and it has no file. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
+export type Weight = { bytes: number | null; file?: string; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
+export const weighPictures = (all: string[]) =>
+  call<{ weights: Weight[] }>('picture-weigh', { all }).then(({ weights }) => {
+    for (const [i, { file }] of weights.entries()) if (file) pictureFiles.set(all[i], file)
+    return weights
+  })
+/** The files of the project behind addresses of its pictures, as far as the server has been asked. A framework may give them others than their own. */
+export const pictureFiles = new Map<string, string>()
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

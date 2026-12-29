@@ -1,0 +1,327 @@
+// A site on Next. Next runs in a process of its own, and this one stands in front of it: what is asked of the editor goes to the desk, and
+// the rest to Next. Files that have drafts in them lie beside the site, where Next finds them by a loader of ours.
+import { createRequire } from 'node:module'
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import MagicString from 'magic-string'
+import { aside } from './aside.js'
+import { readConfig } from './config.js'
+import { openDesk } from './desk.js'
+import { preview } from './draft.js'
+import { StartError } from './errors.js'
+import { frontOf, isForPage, launcher, scriptsOf, stateOf } from './front.js'
+import { launch } from './next/child.js'
+import { addedAt, changedAt, Copies, revOf } from './next/copies.js'
+import { Media, withoutService } from './next/media.js'
+import { askElsewhere } from './next/moved.js'
+import { LINE, notePage, pageScript } from './next/page.js'
+import { pagesIn } from './next/pages.js'
+import { TOLD, toldOf } from './next/requests.js'
+import { parseSource } from './nodes.js'
+import { srcOf } from './platforms/next.js'
+import { proxyTo } from './proxy.js'
+import { shim } from './remote.js'
+import { resolver } from './resolve.js'
+import { linesTo } from './socket.js'
+import { isPicture, names } from './sources.js'
+import { states } from './states.js'
+import { watch } from './watch.js'
+
+const LOADER = fileURLToPath(new URL('./next/loader.cjs', import.meta.url))
+const { version } = createRequire(import.meta.url)('../package.json')
+/** Next goes on to the next number when somebody else is at this one, and so does this. */
+const [FIRST, TRIED] = [3000, 50]
+/** Settings are often saved several times in a row. */
+const SETTLED = 300
+/** A page that has not begun so long after its data were asked for is not going to. */
+const STILL = 2500
+/** What has failed to start gets another try only after a while. */
+const REST = 10_000
+/** What an import of a picture is to Next, and what takes it. */
+const PICTURES = { address: 'src', tag: 'Image', from: 'next/image', takes: /^next\/(legacy\/)?image$/ }
+const isStyle = (file) => /\.(css|scss|sass|less)$/.test(file)
+const isCode = (file) => /\.[cm]?[jt]sx?$/.test(file)
+
+/** Takes the first port that is free. */
+async function listen(server, wanted, isOnly) {
+  for (let port = wanted; ; port++) {
+    try {
+      await new Promise((done, fail) => server.once('error', fail).listen(port, 'localhost', () => (server.off('error', fail), done())))
+      return port
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE' || isOnly || port >= wanted + TRIED) throw error.code === 'EADDRINUSE' ? new StartError(`порт ${port} занят другой программой.`) : error
+    }
+  }
+}
+
+/** What the page is to be made of in place of the files on the disk, by the names that those files have beside the site. */
+function copiesOf(project, resolve) {
+  const { root } = project
+  const wanted = new Map()
+  const edited = [...new Set([...project.edits.map((e) => e.file), ...project.trial.keys()])]
+  const pictures = edited.filter((file) => isPicture(file) && project.drawing(file))
+  for (const file of pictures) wanted.set(addedAt(file), project.assets.read(project.drawing(file)))
+  const files = edited.filter((file) => !isPicture(file))
+  const added = files.filter((file) => !project.exists(file))
+  const moved = new Set([...pictures, ...added])
+
+  const make = (file) => {
+    const isNew = added.includes(file)
+    const home = path.posix.dirname(isNew ? addedAt(file) : file)
+    let isOther = isNew
+    /** Where the file behind an import lies for the page. One that lies elsewhere itself has to name all of the project from there. */
+    const nameOf = (source) => {
+      const full = /^(https?:)?\/\//.test(source) ? null : resolve(source, path.join(root, file))
+      const to = full && !full.includes('/node_modules/') ? project.rel(full) : null
+      if (!to || !(moved.has(to) || isNew)) return null
+      isOther = true
+      return moved.has(to) ? addedAt(to) : to
+    }
+    if (project.isModule(file)) {
+      const mod = isNew ? project.read(file) : project.readOrNull(file)
+      // Next says better what is wrong with the file.
+      if (!mod) return
+      project.follow(new Map([[file, mod]]))
+      const shown = project.shown(mod)
+      const { code, map } = preview(shown, null, (s) => (moved.size ? askElsewhere(s, shown.ast, nameOf, home) : null))
+      if (isNew) return void wanted.set(addedAt(file), code)
+      const full = path.join(root, file)
+      if (isOther || shown !== mod) wanted.set(changedAt(file), JSON.stringify({ rev: revOf(project.disk(file)), code, map: { ...map, file: full, sources: [full] } }))
+      return
+    }
+    const was = project.disk(file)
+    let text = project.shownText(file) ?? was
+    if (moved.size && isCode(file)) {
+      const s = new MagicString(text)
+      try {
+        askElsewhere(s, parseSource(text, file), nameOf, home)
+        text = s.toString()
+      } catch {} // It cannot be read, and Next says so.
+    }
+    if (moved.size && isStyle(file)) {
+      text = text.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (all, quote, address) => {
+        const to = /^(data:|https?:|\/)/.test(address) ? null : nameOf(/^\.{1,2}\//.test(address) ? address : `./${address}`)
+        return to ? `url(${quote}${path.posix.relative(home, to).replace(/^(?!\.\.?\/)/, './')}${quote})` : all
+      })
+    }
+    if (isNew) wanted.set(addedAt(file), text)
+    else if (text !== was) wanted.set(changedAt(file), JSON.stringify({ rev: revOf(was), code: text }))
+  }
+  for (const file of files) make(file)
+  // Whoever shows a picture that another one takes the place of has to ask for that one.
+  const replaced = pictures.filter((file) => project.exists(file))
+  if (replaced.length) for (const file of project.filesLike(/\.([cm]?[jt]sx?|css|scss|sass|less)$/)) if (!edited.includes(file) && replaced.some((picture) => names(project.disk(file), picture))) make(file)
+  return wanted
+}
+
+/**
+ * Starts the site with the editor in front of it.
+ * @param {string} root
+ * @param {{ bundler: 'turbopack' | 'webpack', port?: number, isOnly?: boolean, env: NodeJS.ProcessEnv }} how
+ * @returns {Promise<{ url: string, close(): void }>}
+ */
+export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = false, env }) {
+  const home = aside(root)
+  fs.writeFileSync(path.join(home, 'next-loader.cjs'), `module.exports = require(${JSON.stringify(LOADER)})\n`)
+  const [classFile, touchFile] = ['tasweer-classes.txt', 'tasweer-touch.css'].map((name) => path.join(home, name))
+  if (!fs.existsSync(touchFile)) fs.writeFileSync(touchFile, '')
+  const copies = new Copies(root)
+
+  /** The Next that runs, or is about to, with what it says of its settings. */
+  let running = null
+  let config = null
+  /** The way to it, once it answers. */
+  let proxy = null
+  let nextPort = null
+  /** Somebody waits for it, and why it has not come the last time. */
+  let coming = null
+  let failure = null
+  /** @type {Awaited<ReturnType<typeof openDesk>> | null} */
+  let desk = null
+  let watcher = null
+
+  const front = frontOf({ base: () => `${config?.basePath ?? ''}/` })
+  /** The last time that a request on the server was answered as a state of the page asks. */
+  let caughtAt = 0
+  const lines = linesTo((event, { since } = {}) => {
+    // What the server has made of the page was there before the page could listen.
+    if (event === 'here' && caughtAt >= since) lines.send('caught')
+  })
+  const reload = () => lines.send('reload')
+  /** Texts that the code of the site has read from the disk by itself. */
+  const read = new Set()
+  /** Requests that are being answered, by their numbers: what to do when the server waits for data that never come. */
+  const waiting = new Map()
+  let count = 0
+  const heard = (what, about) => {
+    if (what === 'read') read.add(about)
+    if (what === 'blocked') desk?.blocked(about)
+    if (what !== 'caught') return
+    caughtAt = Date.now()
+    lines.send('caught')
+    waiting.get(about)?.()
+  }
+
+  const server = http.createServer((req, res) => {
+    if (desk) void media.meet(plain(req.url))
+    front.handle(req, res, async () => {
+      await there()
+      if (res.destroyed) return
+      if (!proxy) {
+        res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        return void res.end(notePage('Сайт не запустился', failure?.why ?? ''))
+      }
+      tell(req, res)
+      proxy.request(req, res)
+    })
+  })
+  server.requestTimeout = 0
+  server.on('upgrade', async (req, socket, head) => {
+    if (req.url === (config?.basePath ?? '') + LINE) return lines.accept(req, socket, head)
+    await there()
+    proxy ? proxy.upgrade(req, socket, head) : socket.destroy()
+  })
+  const port = await listen(server, wanted, isOnly)
+
+  /** Tells Next what the page is to be like: with the data of another server, or without any. */
+  const tell = (req, res) => {
+    if (/\/_next\/(?!data\/)/.test(req.url)) return
+    const [state, source] = [stateOf(req), desk.dataSource()]
+    const id = ++count
+    const others = (desk.options.data ?? []).filter((one) => one !== source).map(({ url }) => new URL(url).origin)
+    req.headers[TOLD] = toldOf({ id, ...(state && { state }), ...(source && { source, writes: desk.sessions.data.writes, others, own: ['localhost', '127.0.0.1'].map((host) => `http://${host}:${port}`) }) })
+    // What Next has kept of an earlier page is not what is asked for now.
+    if (state || source || read.size) req.headers['cache-control'] = 'no-cache'
+    if (state !== 'loading' || !isForPage(req)) return
+    let timer
+    waiting.set(id, () => {
+      timer ??= setTimeout(() => {
+        // Where a part of the page waits by itself, the rest of it is there by now.
+        if (res.headersSent || res.writableEnded) return
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(notePage('Пока данные не придут, сервер не показывает ничего', 'У этой страницы нет своего вида загрузки. Попросите Claude добавить его.'))
+      }, STILL)
+    })
+    res.on('close', () => (clearTimeout(timer), waiting.delete(id)))
+  }
+
+  /** What is in the project, with what the drafts add to it. */
+  const filesNow = () => {
+    const { page: project } = desk
+    return [...new Set([...(watcher?.files().map((file) => project.rel(file)) ?? []), ...project.edits.map((e) => e.file)])]
+  }
+  const plain = (address) => withoutService(address, config.images.path)
+  const media = new Media({ files: filesNow, bytes: (file) => desk.page.bytes(file), ask: async (address) => Buffer.from(await (await fetch(`http://127.0.0.1:${nextPort}${address}`)).arrayBuffer()) })
+  const resolve = resolver(root, {
+    isThere: (file) => desk?.page.created().includes(desk.page.rel(file)) ?? false,
+    names: () => Object.fromEntries(Object.entries(config.names).map(([name, at]) => [name, path.resolve(root, at)])),
+  })
+  const lay = () => {
+    const { page: project } = desk
+    const classes = project.draftClasses().join('\n')
+    if (!fs.existsSync(classFile) || fs.readFileSync(classFile, 'utf8') !== classes) fs.writeFileSync(classFile, classes)
+    copies.keep(copiesOf(project, resolve))
+  }
+  /** Data and articles that the page may be made of: those that the code has read, and those that it asks for by name. */
+  const loaded = () => {
+    const { project } = desk
+    const named = new Set(project.codes(project.phrases()).flatMap(([, code]) => code.match(/[^\s/"'`()]+\.(md|json)\b/g) ?? []))
+    return [...new Set([...read, ...filesNow().filter((file) => /\.mdx$/.test(file) || named.has(path.basename(file)))])].map((file) => path.join(root, file))
+  }
+
+  const openHere = async (src, listening) => {
+    const base = `${config.basePath}/`
+    desk = await openDesk({
+      platform: 'next',
+      title: 'Next.js',
+      root,
+      base,
+      publicDir: path.join(root, 'public'),
+      src,
+      known: { loose: true, based: true, pictures: PICTURES, plain, behind: (address) => media.fileAt(address), pages: () => pagesIn(filesNow(), { src, ends: config.pageExtensions }) },
+      logger: { info: console.log, error: console.error },
+      listening,
+      resolve: async (source, importer) => resolve(source, importer),
+      async refresh(files, said) {
+        if (files.some(isStyle)) fs.writeFileSync(touchFile, '')
+        lay()
+        const isShared = (file) => file.startsWith('public/') && !said.has(file)
+        if (files.some((file) => (isPicture(file) ? desk.isOld(file) : isShared(file)))) reload()
+        else if (files.some((file) => read.has(file))) lines.send('again')
+      },
+      reload,
+      send: lines.send,
+      modules: () => [],
+      loaded,
+    })
+    lay()
+    watcher ??= watch(root, (event, file) => {
+      const rel = desk.project.rel(file)
+      if (/^next\.config\.\w+$/.test(rel)) return again()
+      if (/^[tj]sconfig\b.*\.json$/.test(rel)) resolve.renew()
+      desk.seen(event, file)
+      if (isPicture(rel)) desk.renew([rel])
+      // With the last draft written down nothing has to lie beside the site any more.
+      if (desk.project.edits.length || copies.there.size) lay()
+      if (read.has(rel)) lines.send('again')
+    })
+  }
+
+  /** Starts Next, in the place of the one that runs. */
+  const begin = async () => {
+    const { src = 'src' } = readConfig(root, {}, srcOf(root))
+    running?.stop()
+    proxy = null
+    const mine = (running = launch({ root, src, port, bundler, dist: '.tasweer/next', loader: path.join(home, 'next-loader.cjs'), options: { version, classFile, touchFile }, hosts: [] }, { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) }, heard))
+    mine.gone.then((isLost) => {
+      if (running === mine && isLost) [running, proxy] = [null, null]
+    })
+    const was = config?.basePath
+    config = await mine.config
+    const url = `http://localhost:${port}${config.basePath}/`
+    if (desk && was !== config.basePath) front.closed(), (desk = null)
+    if (!desk) await openHere(src, mine.ready.then(() => url))
+    nextPort = await mine.ready
+    proxy = proxyTo(nextPort, (error) => `Next.js не отвечает. ${error.message}`)
+    const head = () => scriptsOf([{ children: pageScript(`${config.basePath}/`) }, ...(desk.dataSource() ? [{ children: shim(`${config.basePath}/`, desk.dataSource(), desk.sessions.data.writes) }] : []), { children: states(`${config.basePath}/`) }, { children: launcher(`${config.basePath}/`) }])
+    front.opened({ desk, head, stage: head })
+    return url
+  }
+  /** The same while somebody may be waiting for a page. */
+  const start = () => {
+    failure = null
+    const mine = begin()
+    const done = (coming = mine.then(() => {}, (error) => (failure = { why: error.message, at: Date.now() })).then(() => {
+      if (coming === done) coming = null
+    }))
+    return mine
+  }
+  /** Next may have ended by itself. Whoever wants to see a page then gets another one, unless it has just failed to start. */
+  const there = async () => {
+    if (!proxy && !coming && !(failure && Date.now() - failure.at < REST)) start().catch(() => {})
+    while (coming) await coming
+  }
+  let timer
+  /** Its settings are read only when it starts. */
+  const again = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => start().catch((error) => console.error(`\n  Tasweer: ${error.message}\n`)).then(reload), SETTLED)
+  }
+  process.on('exit', () => running?.stop())
+  const url = await start()
+  return {
+    url,
+    close() {
+      clearTimeout(timer)
+      front.closed()
+      watcher?.close()
+      const last = running
+      running = proxy = null
+      last?.stop()
+      lines.close()
+      server.close()
+    },
+  }
+}

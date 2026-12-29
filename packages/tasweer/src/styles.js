@@ -48,7 +48,16 @@ async function rulesFor({ require, config }, classes) {
   return (await postcss([plugin({ ...config, content: [{ raw: classes.join(' '), extension: 'html' }], safelist: [] })]).process('@tailwind utilities;', { from: undefined })).css
 }
 
+/** Which version of Tailwind makes something of a style sheet. Null when none does. */
+export const tailwindIn = (code) => (/@import\s+["']tailwindcss/.test(code) ? 4 : /@tailwind\s+utilities/.test(code) ? 3 : null)
+
 const posix = (file) => file.split(path.sep).join('/')
+/**
+ * Lets Tailwind 4 generate classes that exist only in drafts so far. It reads a style sheet anew only when a file that the sheet is made of has
+ * become newer on the disk, and drafts are not there: `touchFile` is a part of it that is empty, and is touched instead.
+ */
+export const withSource = (code, file, { classFile, touchFile }) => `${code}\n@source ${JSON.stringify(posix(classFile))};\n@import ${JSON.stringify(posix(path.relative(path.dirname(file), touchFile)))};\n`
+
 /** How one file names another. Both kinds of modules, and Tailwind, take what starts with a dot for a file. */
 const nameFrom = (dir, file) => posix(path.relative(dir, file)).replace(/^(?!\.\.?\/)/, './')
 

@@ -126,16 +126,15 @@ function pagePhrases(hot, base, load, news, lost) {
   })
 }
 
-/** When the page is loaded anew all the same, it stays where it was scrolled to. */
-function pageScroll(hot) {
+/** When the page is loaded anew all the same, it stays where it was scrolled to. `leaving` is given what to do before that. */
+export function pageScroll(leaving) {
   const KEY = `tasweer-scroll-${window.innerWidth}`
   const wayTo = (el) => {
     const way = []
     for (; el.parentElement; el = el.parentElement) way.unshift([...el.parentElement.children].indexOf(el))
     return way
   }
-  hot.on('vite:beforeFullReload', async () => {
-    await window.tasweerTyping
+  leaving(() => {
     const places = [document.documentElement, ...document.body.querySelectorAll('*')].filter((el) => el.scrollTop > 0).map((el) => ({ way: wayTo(el), top: el.scrollTop }))
     sessionStorage.setItem(KEY, JSON.stringify({ href: location.href, places }))
   })
@@ -161,7 +160,7 @@ function pageScroll(hot) {
 export const pageModule = (base) => `
 if (import.meta.hot) {
   (${pagePhrases})(import.meta.hot, ${JSON.stringify(base)}, (url) => import(/* @vite-ignore */ url), ${JSON.stringify(NEWS)}, ${JSON.stringify(LOST)});
-  (${pageScroll})(import.meta.hot);
+  (${pageScroll})((save) => import.meta.hot.on('vite:beforeFullReload', async () => (await window.tasweerTyping, save())));
   // Nothing changes under the hands of somebody who types right on the page. The editor says when it is over.
   import.meta.hot.on('vite:beforeUpdate', () => window.tasweerTyped);
   import.meta.hot.accept()

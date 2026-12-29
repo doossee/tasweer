@@ -847,17 +847,20 @@ test('легче предлагают сделать только ту карт�
     'src/Page.tsx': `import hero from './assets/hero.jpg'\n\nexport function Page() {\n  return (\n    <main>\n      <img src={hero} alt="" />\n      <img src="/tea.jpg" alt="" />\n    </main>\n  )\n}\n`,
     'src/assets/hero.jpg': heavy(jpg(1)), 'public/tea.jpg': jpg(2), 'public/unknown.jpg': heavy(jpg(3)), 'public/steam.webp': moving[1],
   })
-  const weigh = async (src) => Object.values((await site.call('picture-weigh', { all: [src] })).weights[0])
+  const weigh = async (src) => {
+    const [{ bytes, heavy }] = (await site.call('picture-weigh', { all: [src] })).weights
+    return [bytes, heavy]
+  }
   assert.deepEqual(await weigh('/src/assets/hero.jpg?t=1'), [mega.length + 8, true])
   assert.deepEqual(await weigh('/tea.jpg'), [8, false])
   // The code does not name it, and a lighter one can only come under the same name.
-  assert.deepEqual((await site.call('picture-weigh', { all: ['/unknown.jpg'] })).weights, [{ bytes: mega.length + 8, heavy: true, itself: true }])
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/unknown.jpg'] })).weights, [{ bytes: mega.length + 8, file: 'public/unknown.jpg', heavy: true, itself: true }])
   const [edit] = (await site.lighten(['/unknown.jpg', jpg(5)])).edits
   assert.deepEqual([edit.type, edit.file, edit.picture.light, await weigh('/unknown.jpg')], ['asset', 'public/unknown.jpg', true, [8, false]])
   await assert.rejects(site.lighten(['/unknown.jpg', webp(5)]), /ждёт здесь файл \.jpg/)
   assert.deepEqual(await weigh('https://example.com/hero.jpg'), [null, false])
   const { weights } = await site.call('picture-weigh', { all: ['/steam.webp', '/tea.jpg'] })
-  assert.deepEqual(weights, [{ bytes: moving[1].length, heavy: false, moves: true }, { bytes: 8, heavy: false }])
+  assert.deepEqual(weights, [{ bytes: moving[1].length, file: 'public/steam.webp', heavy: false, moves: true }, { bytes: 8, file: 'public/tea.jpg', heavy: false }])
   // One that is only going to be there weighs too.
   await site.add({ after: site.by('img') }, [['Гора.jpg', heavy(jpg(4))]])
   assert.deepEqual(await weigh('/src/assets/gora.jpg'), [mega.length + 8, true])
@@ -1044,7 +1047,7 @@ test('тяжёлая картинка статьи становится легч
     'public/more.md': '![](/help/pot.jpg)\n',
     'public/help/pot.jpg': Buffer.concat([jpg(1), Buffer.alloc(1 << 20)]),
   })
-  assert.deepEqual((await site.call('picture-weigh', { all: ['/help/pot.jpg'] })).weights, [{ bytes: (1 << 20) + 8, heavy: true }])
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/help/pot.jpg'] })).weights, [{ bytes: (1 << 20) + 8, file: 'public/help/pot.jpg', heavy: true }])
   await site.lighten(['/help/pot.jpg', webp(2)])
   const asked = { src: far, ids: [site.by('article')], beside: { before: ['Чай'], after: [] } }
   assert.deepEqual((await site.call('picture-named', { all: [asked] })).named, [true])

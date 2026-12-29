@@ -51,7 +51,8 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
     flex,
     // What comes from code may be words as well as blocks, and only the page knows.
     text: el.texts.length > 0 || el.phrases.length > 0 || (el.dynamicText && !!dom && speaks(dom)),
-    picture: ["img", "video", "canvas"].includes(el.tag),
+    // The component of a framework that shows a picture: `Image` of Next.
+    picture: ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
     box: ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius"),
     has,
   }

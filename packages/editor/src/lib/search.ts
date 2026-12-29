@@ -108,15 +108,20 @@ export function learnPages(doc: Document) {
 const seen = () => [...new Set(Object.values(names).flatMap((found) => [...found.keys()]))]
 
 const isOpenPart = (part: string) => /^[:$]/.test(part)
+/** ":slug*" at the end of a route stands for as many parts as there are, and ":slug+" for one at least. */
+const OPEN_END = /\/:[^/]*([*+])$/
 const partsOf = (path: string) => path.replace(/[?#].*$/, "").split("/").filter(Boolean)
 /** "/tenants/:id" is the address of "/tenants/42". */
 function isAt(route: string, path: string) {
-  const [asked, given] = [partsOf(route), partsOf(path)]
-  return asked.length === given.length && asked.every((part, i) => isOpenPart(part) || part === given[i])
+  const [, end] = route.match(OPEN_END) ?? []
+  const [asked, given] = [partsOf(route.replace(OPEN_END, "")), partsOf(path)]
+  const isLong = end ? given.length >= asked.length + Number(end === "+") : given.length === asked.length
+  return isLong && asked.every((part, i) => isOpenPart(part) || part === given[i])
 }
 /** Where a page of the router can be opened. One of many like it needs an address that has been seen. */
 function addressOfPage(route: string): string | null {
-  if (!partsOf(route).some(isOpenPart)) return route
+  const least = route.endsWith("*") ? route.replace(OPEN_END, "") || "/" : route
+  if (!partsOf(least).some(isOpenPart)) return least
   return seen().find((path) => isAt(route, path)) ?? null
 }
 /** The page that leads to one of many: "/tenants" for "/tenants/:id". */

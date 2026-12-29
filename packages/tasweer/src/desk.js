@@ -28,7 +28,7 @@ import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
-import { isPicture } from './sources.js'
+import { decoded, isPicture } from './sources.js'
 import { FAILED } from './states.js'
 import { parseModule } from './parse.js'
 import { whyNot } from './refusal.js'
@@ -1360,11 +1360,13 @@ export async function openDesk(host, settings = {}) {
         }
       }
       const { behind, plain = (same) => same } = project.known
-      const shared = publicDir && project.rel(path.join(publicDir, plain(decodeURIComponent(route))))
+      const [way] = plain(url.pathname + url.search).split(/[?#]/)
+      const at = decoded(way.replace(base, ''))
+      const shared = publicDir && project.rel(path.join(publicDir, at))
       /** By its place in the code. */
-      const own = behind ? behind(url.pathname) : decodeURIComponent(route).slice(1)
+      const own = behind ? behind(way) : at.slice(1)
       // A picture of the drafts. One that has just been written the site may not know yet.
-      const shown = isPicture(route) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
+      const shown = isPicture(at) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
         if (!url.searchParams.has('v')) given.set(shown, digest(bytes))
@@ -1499,6 +1501,8 @@ export async function openDesk(host, settings = {}) {
     seen,
     renew,
     isOld,
+    /** Says that a request of the site was not let through: it would have changed something where the data come from. */
+    blocked: (request) => tell('blocked', request),
     /** The page cannot change these words by itself, so it gets them in the usual way. */
     lost: ({ id }) => refresh(phrases.lost(id), false),
     close: () => ends.forEach((end) => end()),

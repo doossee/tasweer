@@ -118,8 +118,8 @@ export function dress(req, res, head, { instead = () => null } = {}) {
   }
 }
 
-/** The editor says so in a cookie: whoever makes the pages has to know that the data of this one are to be other than they are. In a window of its own the site is as always. */
-const inState = ({ headers }) => headers['sec-fetch-dest'] !== 'document' && /(?:^|;\s*)tasweer-state=\w/.test(headers.cookie ?? '')
+/** The editor says in a cookie that the data of a page are to be other than they are: "empty", "error" or "loading". Whoever makes the pages has to know that. In a window of its own the site is as always. */
+export const stateOf = ({ headers }) => (headers['sec-fetch-dest'] === 'document' ? null : (headers.cookie?.match(/(?:^|;\s*)tasweer-state=(\w+)/)?.[1] ?? null))
 
 const later = () => {
   let done
@@ -156,7 +156,7 @@ export function frontOf({ base, bare = () => {} }) {
       }
       if (isForPage(req)) {
         // The words of a language the framework may take from the disk itself, while the browser gets them from the desk.
-        if (told.desk.dataSource() || inState(req) || told.desk.project.edits.some(({ file }) => mayHold(file))) bare(req)
+        if (told.desk.dataSource() || stateOf(req) || told.desk.project.edits.some(({ file }) => mayHold(file))) bare(req)
         dress(req, res, told.head)
       }
       rest()
@@ -175,3 +175,17 @@ export function frontOf({ base, bare = () => {} }) {
     },
   }
 }
+
+/** A button on the site itself that leads to the editor. */
+export const launcher = (base) => `
+if (window.top === window) {
+  const a = document.createElement('a')
+  a.textContent = 'Редактировать'
+  a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search)
+  a.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 16px;border-radius:8px;background:#1e1e1e;color:#fff;font:500 14px/20px system-ui;text-decoration:none'
+  a.onclick = () => { a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search) }
+  document.readyState === 'loading' ? addEventListener('DOMContentLoaded', () => document.body.append(a)) : document.body.append(a)
+}`
+
+/** Scripts as text, for a page that Vite does not see. */
+export const scriptsOf = (scripts) => scripts.map(({ attrs = {}, children = '' }) => `<script${Object.entries(attrs).map(([name, value]) => ` ${name}="${value}"`).join('')}>${children.replace(/<\/(?=script)/gi, '<\\/')}</script>`).join('')

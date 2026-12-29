@@ -26,6 +26,7 @@ import { markupIn } from './dialect.js'
 import { isVue } from './config.js'
 import { isSfc, pascal } from './sfc.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
+import { hasMarkup, isMarkup } from './react.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
@@ -134,9 +135,12 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {() => { path: string, own: string[], around: string[] }[]} [pages] the pages, with the files that each of them is made of and those of what it stands in
  * @property {() => boolean} [tailwind] whether the styles of Tailwind are there although no style sheet of the project says so
  * @property {Record<string, string>} [folders] what the code calls folders of the project from any place in it: `{ '~/': 'app/' }`
+ * @property {boolean} [loose] whether elements of React may stand in a plain .js too
  * @property {RegExp} [addressed] tags of components that take pictures by their address alone, and none that is imported
+ * @property {{ address: string, tag: string, from: string, takes: RegExp }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`
+ * @property {boolean} [based] whether the code itself writes the address of the site before those of the public folder, and nobody else puts it there
  * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
- * @property {(route: string) => string} [plain] a picture of the public folder may come through a service that makes it smaller: its address without that. Both without the base
+ * @property {(address: string) => string} [plain] a picture may come through a service that makes it smaller: its address without that
  */
 
 export class Project {
@@ -158,8 +162,7 @@ export class Project {
     this.loaded = () => []
     this.src = path.join(root, options.src ?? 'src')
     this.vue = isVue(root)
-    /** Files beside the components of Vue with the looks that those can have: `buttonVariants` in button/index.ts. */
-    this.styled = this.vue && fs.existsSync(this.src) ? this.findStyled([...walk(this.src)]) : new Set()
+    this.unnamed = fs.existsSync(this.src) ? this.findUnnamed([...walk(this.src)]) : new Set()
     this.resolve = resolve
     this.options = options
     this.uiDir = options.ui ?? 'src/components/ui'
@@ -185,12 +188,14 @@ export class Project {
 
   isSource(file) {
     if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
-    if (isSfc(file)) return true
-    return this.vue ? this.styled.has(file) : /\.[jt]sx$/.test(file) && !/\.(test|spec|stories)\.[jt]sx$/.test(file)
+    return isSfc(file) || this.unnamed.has(file) || (!this.vue && isMarkup(file))
   }
 
-  findStyled(files) {
-    return new Set(files.filter((file) => /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\bcva\s*\(/.test(fs.readFileSync(file, 'utf8'))))
+  /** Files that hold something to edit although their names do not tell: beside the components of Vue those with the looks that a component can have, `buttonVariants` in button/index.ts, and with some frameworks a plain .js with elements in it. */
+  findUnnamed(files) {
+    const among = (test, holds) => new Set(files.filter((file) => test.test(file) && holds(file, fs.readFileSync(file, 'utf8'))))
+    if (this.vue) return among(/(?<!\.(d|test|spec|stories))\.[jt]s$/, (_, code) => /\bcva\s*\(/.test(code))
+    return this.known.loose ? among(/\.[cm]?js$/, hasMarkup) : new Set()
   }
 
   /** Parse with a cache keyed by content. */
@@ -282,7 +287,7 @@ export class Project {
     const files = [...walk(this.src)]
     // With a file that has come or gone an import may lead elsewhere. What moves before the watcher is ready, it never tells about.
     const names = files.join('\n')
-    if (this.vue) this.styled = this.findStyled(files)
+    this.unnamed = this.findUnnamed(files)
     if (names !== this.names) Object.assign(this, { names, resolved: new Map() })
     for (const file of files) {
       if (!this.isSource(file)) continue
@@ -888,7 +893,7 @@ export class Project {
   /** The looks of a component of Vue that stand in a file beside it. */
   async stylesOf(mod, mods) {
     for (const i of mod.imports) {
-      if (i.typeOnly || !this.styled.size) continue
+      if (i.typeOnly || !this.unnamed.size) continue
       const [file, name] = (await this.keyOf(i, mod.file, mods))?.split('#') ?? []
       const cva = mods.get(file)?.cvas.get(name)
       if (cva) return cva

@@ -1,0 +1,40 @@
+// Every file of the project on its way to Next: the elements get the marks that the editor knows them by, and drafts take the place of what is on the disk.
+import path from 'node:path'
+import { preview } from '../draft.js'
+import { parseModule } from '../parse.js'
+import { holdsElements } from '../react.js'
+import { tailwindIn, withDrafts, withSource } from '../styles.js'
+import { changedAt, changedFor } from './copies.js'
+
+const posix = (file) => file.split(path.sep).join('/')
+
+/**
+ * @param {{ resourcePath: string, addDependency(file: string): void, getOptions(): { root: string, src: string, classFile: string, touchFile: string } }} loader
+ * @param {string} code
+ * @returns {Promise<{ code: string, map?: object }>}
+ */
+export async function forPage(loader, code) {
+  const { root, src, classFile, touchFile } = loader.getOptions()
+  const full = loader.resourcePath
+  const file = posix(path.relative(root, full))
+  // Packages are nobody's here, and what the drafts have added is what it has to be already.
+  if (/^\.\.\/|(^|\/)(node_modules|\.[^/]+)\//.test(file)) return { code }
+  // It may come at any time.
+  loader.addDependency(path.join(root, changedAt(file)))
+  const made = (await changedFor(root, file, code)) ?? (holdsElements(file, code, src) ? marked(file, code, full) : { code })
+  if (!file.endsWith('.css')) return made
+  const version = tailwindIn(made.code)
+  if (version === 4) return { code: withSource(made.code, full, { classFile, touchFile }) }
+  if (version !== 3) return made
+  loader.addDependency(classFile)
+  return { code: await withDrafts(made.code, full, { root, classFile, classes: () => [] }) }
+}
+
+function marked(file, code, full) {
+  try {
+    const { map, ...made } = preview(parseModule(file, code))
+    return { ...made, map: { ...map, file: full, sources: [full] } }
+  } catch {
+    return { code } // Next says better what is wrong with it.
+  }
+}

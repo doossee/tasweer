@@ -173,10 +173,14 @@ function partTexts(s, { sfc, code }, { tag, node: { children } }) {
   })
 }
 
-/** What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone. */
-export function preview(mod, gate = null) {
+/**
+ * What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone.
+ * @param {(s: MagicString) => void} [alter] what else is to be another in it
+ */
+export function preview(mod, gate = null, alter = () => {}) {
   const s = new MagicString(mod.code)
   openGate(s, mod, gate)
+  alter(s)
   for (const el of mod.elements.values()) {
     partTexts(s, mod, el)
     if (el.marked && el.node.isComponent) {

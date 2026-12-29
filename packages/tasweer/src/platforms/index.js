@@ -1,5 +1,6 @@
 // Kinds of projects that Tasweer opens. Each has a file here that tells how to know such a project and how to start it, and
 // asks for all the rest only when it is started: the app for the desktop reads this list too, and it is not to wait for that.
+import { next } from './next.js'
 import { nuxt } from './nuxt.js'
 import { vite } from './vite.js'
 
@@ -21,7 +22,7 @@ import { vite } from './vite.js'
  */
 
 /** Those that are told by more than others come first: a site of theirs may have the marks of others too. @type {Platform[]} */
-export const PLATFORMS = [nuxt, vite]
+export const PLATFORMS = [nuxt, next, vite]
 
 /** What can be opened, in a sentence. */
 export const FITS = PLATFORMS.toReversed().map(({ fits }) => fits).join(', ')
