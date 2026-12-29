@@ -410,6 +410,8 @@ export type Theme = { /** Every number is a step of spacing. */ any: boolean; /*
 export type Told = { text: string; mark?: string; about: string }
 
 export type Model = {
+  /** The kind of the project, from packages/tasweer/src/platforms. */
+  platform: string
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
   insertable: Insertable[]

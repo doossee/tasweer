@@ -58,13 +58,16 @@ export const forget = (root) => {
 const children = new Set()
 process.on('exit', () => children.forEach((c) => c.kill()))
 
+const BIN = fileURLToPath(new URL('../bin/tasweer.js', import.meta.url))
+const MINUTE = 60_000
+
 /**
  * Start a project's dev server with the editor in it.
- * @param {{ env?: object, execPath?: string, onLog?(text: string): void }} [options]
+ * @param {{ env?: object, execPath?: string, bin?: string, onLog?(text: string): void, onStep?(text: string): void }} [options] `onStep` is told what the start is at, when it takes long
  * @returns {{ child: import('node:child_process').ChildProcess, ready: Promise<string> }} ready gives its address
  */
-export function start(root, { env = process.env, execPath = process.execPath, onLog } = {}) {
-  const child = fork(fileURLToPath(new URL('../bin/tasweer.js', import.meta.url)), [root], { execPath, execArgv: [], env: { ...env, INIT_CWD: '', NODE_ENV: '' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
+export function start(root, { env = process.env, execPath = process.execPath, bin = BIN, onLog, onStep } = {}) {
+  const child = fork(bin, [root], { execPath, execArgv: [], env: { ...env, INIT_CWD: '', NODE_ENV: '' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
   children.add(child)
   let log = ''
   for (const out of [child.stdout, child.stderr]) {
@@ -74,11 +77,21 @@ export function start(root, { env = process.env, execPath = process.execPath, on
     })
   }
   const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill()
-      reject(new Error('Проект не запустился за минуту.'))
-    }, 60_000)
+    let timer
+    const wait = (patience = MINUTE) => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        child.kill()
+        const minutes = Math.round(patience / MINUTE)
+        reject(new Error(`Проект не запустился за ${minutes > 1 ? `${minutes} мин` : 'минуту'}.`))
+      }, patience)
+    }
+    wait()
     child.on('message', (m) => {
+      if (m.doing) {
+        wait(m.patience)
+        return onStep?.(m.doing)
+      }
       clearTimeout(timer)
       m.url ? resolve(m.url) : reject(Object.assign(new Error(m.error[0].toUpperCase() + m.error.slice(1)), { code: m.code }))
     })

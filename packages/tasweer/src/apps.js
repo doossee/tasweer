@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-
-const VITE = ['ts', 'mts', 'js', 'mjs', 'cts', 'cjs'].map((ext) => `vite.config.${ext}`)
+import { asked } from './packages.js'
+import { platformOf } from './platforms/index.js'
 
 const foldersIn = (dir) => {
   try {
@@ -11,7 +11,7 @@ const foldersIn = (dir) => {
   }
 }
 
-const isApp = (dir) => VITE.some((f) => fs.existsSync(path.join(dir, f)))
+const isApp = (dir) => Boolean(platformOf(dir))
 
 /** A monorepo may say in its tasweer.json which of its apps is meant: { "app": "packages/web" }. */
 function chosenApp(dir) {
@@ -23,7 +23,7 @@ function chosenApp(dir) {
   }
 }
 
-/** Folders that hold a Vite app: this one, or the ones below it in a monorepo. */
+/** Folders that hold a project that can be opened: this one, or the ones below it in a monorepo. */
 export function findApps(dir, depth = 0) {
   if (isApp(dir)) return [dir]
   const chosen = depth === 0 && chosenApp(dir)
@@ -35,15 +35,7 @@ export function findApps(dir, depth = 0) {
 /** What a folder holds when it is no app that can be opened: the person is told so by its name. Null when nothing of it is known. */
 export function otherIn(dir) {
   const has = (...names) => names.some((name) => fs.existsSync(path.join(dir, name)))
-  const deps = () => {
-    try {
-      const { dependencies, devDependencies } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
-      return { ...devDependencies, ...dependencies }
-    } catch {
-      return {}
-    }
-  }
-  const all = deps()
+  const all = asked(dir)
   const name =
     has('pubspec.yaml') ? 'Flutter'
     : 'nuxt' in all ? 'Nuxt'

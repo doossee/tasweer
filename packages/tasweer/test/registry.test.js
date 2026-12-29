@@ -13,7 +13,7 @@ const temp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'taswee
 // Tests that run at the same time write to the list they share.
 process.env.TASWEER_HOME = temp()
 const { default: tasweer } = await import('../src/plugin.js')
-const { register } = await import('../src/registry.js')
+const { register, start } = await import('../src/registry.js')
 
 test('проект, который уже открыт, второй раз не открывается', async () => {
   const root = temp()
@@ -44,4 +44,22 @@ test('проект, который уже открыт, второй раз не
   } finally {
     first.close()
   }
+})
+
+test('долгий запуск говорит, чем он занят, и ждёт столько, сколько сам попросил', async (t) => {
+  const root = temp()
+  // Stands in for the program that starts a project.
+  const bin = path.join(root, 'start.mjs')
+  fs.writeFileSync(bin, `
+    process.send({ doing: 'Собирается приложение', patience: 60000 })
+    setTimeout(() => process.send({ url: 'http://localhost:1/' }), 100)
+    setInterval(() => {}, 1000)
+  `)
+  const steps = []
+  const { child, ready } = start(root, { bin, onStep: (step) => steps.push(step) })
+  t.after(() => child.kill())
+  assert.equal(await ready, 'http://localhost:1/')
+  assert.deepEqual(steps, ['Собирается приложение'])
+  fs.writeFileSync(bin, "process.send({ doing: 'Собирается приложение', patience: 50 }); setInterval(() => {}, 1000)")
+  await assert.rejects(start(root, { bin }).ready, /не запустился за минуту/)
 })

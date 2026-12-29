@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { findApps } from 'tasweer/apps'
 import { adoptProject } from 'tasweer/legacy'
+import { platformOf } from 'tasweer/platforms'
 import { forget, isRunning, known, register, start } from 'tasweer/registry'
 import { Sessions } from 'tasweer/sessions'
 import { find, nodeFor } from './environment.js'
@@ -11,12 +12,15 @@ import { find, nodeFor } from './environment.js'
 const LOCKS = { 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'bun.lock': 'bun', 'bun.lockb': 'bun', 'package-lock.json': 'npm' }
 const plainText = (text) => text.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '')
 
-/** The package manager of a project and the folder it is run from: in a monorepo that is above the app. */
-function managerOf(root) {
+/** The command that brings what a project needs, and the folder it is run from. For a package manager that is above the app in a monorepo. */
+function installerOf(root) {
+  const own = platformOf(root)?.install?.(root)
+  if (own) return own
+  const args = ['install']
   for (let dir = root; ; dir = path.dirname(dir)) {
     const lock = Object.keys(LOCKS).find((f) => fs.existsSync(path.join(dir, f)))
-    if (lock) return { name: LOCKS[lock], dir }
-    if (fs.existsSync(path.join(dir, '.git')) || dir === path.dirname(dir)) return { name: 'npm', dir: root }
+    if (lock) return { name: LOCKS[lock], args, dir }
+    if (fs.existsSync(path.join(dir, '.git')) || dir === path.dirname(dir)) return { name: 'npm', args, dir: root }
   }
 }
 
@@ -34,7 +38,7 @@ export class Projects {
   }
 
   create(root, name = path.basename(root), url = null) {
-    const project = { root, name, url, status: 'stopped', error: '', needs: null, log: '', child: null, seen: 0, sessions: [], session: null }
+    const project = { root, name, url, status: 'stopped', error: '', needs: null, step: '', log: '', child: null, seen: 0, sessions: [], session: null }
     adoptProject(root)
     this.readSessions(project)
     return project
@@ -74,13 +78,13 @@ export class Projects {
     const project = this.map.get(root)
     if (!project || ['starting', 'installing', 'running'].includes(project.status)) return
     const attempt = (project.attempt = Symbol())
-    this.set(project, { status: 'starting', error: '', needs: null, log: '' })
+    this.set(project, { status: 'starting', error: '', needs: null, step: '', log: '' })
     // Already started from a terminal: two servers would fight over the same drafts.
     const url = known().find((p) => p.root === root)?.url
     if (url && (await isRunning({ root, url }))) return this.set(project, { url, status: 'running' })
     const { execPath, env } = await nodeFor(await this.host.env, root)
     if (project.attempt !== attempt || project.status !== 'starting') return
-    const { child, ready } = start(root, { execPath, env, onLog: (log) => (project.log = log) })
+    const { child, ready } = start(root, { execPath, env, onLog: (log) => (project.log = log), onStep: (step) => project.child === child && this.set(project, { step }) })
     project.child = child
     try {
       const url = await ready
@@ -97,11 +101,11 @@ export class Projects {
     const project = this.map.get(root)
     if (!project || project.status === 'installing') return
     const env = await this.host.env
-    const { name, dir } = managerOf(root)
+    const { name, args, dir } = installerOf(root)
     const file = find(name, env)
     if (!file) return this.set(project, { status: 'failed', needs: 'node', error: name === 'npm' ? 'На компьютере не найден Node.js. Без него зависимости не установить.' : `Проект ставит зависимости через ${name}, а он не найден на компьютере.` })
-    this.set(project, { status: 'installing', error: '', needs: null, log: `${name} install` })
-    const child = spawn(file, ['install'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    this.set(project, { status: 'installing', error: '', needs: null, log: [name, ...args].join(' ') })
+    const child = spawn(file, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
     project.child = child
     let shown = 0
     for (const out of [child.stdout, child.stderr]) {
