@@ -15,6 +15,7 @@ import { madeAround, references, topNames } from './names.js'
 import { parseModule, parseSource, tagName } from './parse.js'
 import { around, isText, picturesIn, seamIn, withoutPicture } from './prose.js'
 import { sourceOf } from './render.js'
+import { isSfc } from './sfc.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
 import { addressesIn, isBase, isPicture, names, partOf, placesIn, placesOf, renamed, swapped } from './sources.js'
@@ -65,8 +66,11 @@ const decoded = (text) => {
 }
 /** A name in an address. The words of a style would end at a bracket. */
 const coded = (text) => encodeURI(text).replace(/[()]/g, (sign) => (sign === '(' ? '%28' : '%29'))
+/** What a template names a picture of the code by, without an import: `src="@/assets/tea.png"`. The tags are those that Vue does this for. */
+const isPath = (address) => /^(\.{1,2}\/|[~@#])/.test(address)
+const TAKES = { img: 'src', source: 'src', video: 'poster' }
 /** `images/a.jpg`: the code puts something before it. */
-const isPiece = (address) => /^[\w%~-]/.test(address) && !isFar(address)
+const isPiece = (address, mod = null) => /^[\w%~-]/.test(address) && !isFar(address) && !(mod?.sfc && isPath(address))
 /** A class that puts a picture behind an element. The build finds only those that stand in the code as they are. */
 const isClass = (code) => /-\[[^\]]*\burl\(/.test(code)
 /** What stands between the quotes. */
@@ -135,11 +139,11 @@ export class Images {
   /** The picture of the project behind an address of the page. */
   fileAt(address) {
     if (isFar(address)) return null
-    const { base, shared } = this.project
+    const { base, shared, known } = this.project
     const route = decoded(address.split(/[?#]/)[0])
     if (route.startsWith('/@fs/')) return this.isHere(this.project.rel(route.slice(4)))
     const at = path.posix.join('/', base !== '/' && route.startsWith(base) ? route.slice(base.length) : route)
-    return (shared && this.isHere(shared + at)) || this.isHere(at.slice(1))
+    return (shared && this.isHere(shared + (known.plain?.(at) ?? at))) || this.isHere(known.behind?.(address) ?? at.slice(1))
   }
 
   isHere(file) {
@@ -232,14 +236,18 @@ export class Images {
       const found = await this.defined(mod, node.name)
       return found?.file ? [{ file: found.file }] : []
     }
-    const text = await this.textOf(mod, node)
-    return addressesIn(text).flatMap((address) => {
+    const found = []
+    for (const address of addressesIn(await this.textOf(mod, node))) {
       const varies = address.includes(VARIES)
       const at = Math.max(address.lastIndexOf(UNKNOWN), address.lastIndexOf(VARIES))
-      if (at >= 0) return isPicture(address.slice(at + 1).split(/[?#]/)[0]) ? [{ end: address.slice(at + 1), varies }] : []
-      const file = near && !address.startsWith('/') ? this.isHere(path.posix.join(dirOf(mod.file), decoded(address))) : this.fileAt(address)
-      return [file ? { file } : { address, full: normal(address) }]
-    })
+      if (at >= 0) {
+        if (isPicture(address.slice(at + 1).split(/[?#]/)[0])) found.push({ end: address.slice(at + 1), varies })
+        continue
+      }
+      const file = near && !address.startsWith('/') ? this.isHere(path.posix.join(dirOf(mod.file), decoded(address))) : mod.sfc && isPath(address) ? await this.importOf(address, mod.file) : this.fileAt(address)
+      found.push(file ? { file } : { address, full: normal(address) })
+    }
+    return found
   }
 
   /** What the page shows, by the address that it has there. */
@@ -458,7 +466,7 @@ export class Images {
       const isImport = /(\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*$/.test(before)
       const isNear = /\bnew URL\(\s*$/.test(before)
       const based = text.replace(/^.*\$\{import\.meta\.env\.BASE_URL\}/, '/')
-      const at = isImport ? await this.importOf(text, file) : isNear ? this.isHere(path.posix.join(dirOf(file), text)) : (this.fileAt(addressesIn(based)[0] ?? based) ?? this.byEnd(text))
+      const at = isImport || (isSfc(file) && isPath(text)) ? await this.importOf(text, file) : isNear ? this.isHere(path.posix.join(dirOf(file), text)) : (this.fileAt(addressesIn(based)[0] ?? based) ?? this.byEnd(text))
       if (at) found.push({ from: file, file: at, source: whole.slice(1, -1), start: index + 1, form: isImport || isNear || !this.isShared(at) ? 'import' : 'address' })
     }
     return found
@@ -623,7 +631,7 @@ export class Images {
       }
       if (sources === null && ++this.asked > 40) break
     }
-    return near
+    return near.startsWith('../') ? (this.project.shortest(file) ?? near) : near
   }
 
   /** `@/ui/button` for src/ui/button.tsx says that `@/` stands for src/. */
@@ -669,23 +677,24 @@ export class Images {
   async srcOf(file, mod, known = []) {
     const address = this.isShared(file) && this.addressOf(file)
     if (address) return { src: this.project.base === '/' ? `"${address}"` : `{\`\${import.meta.env.BASE_URL}${address.slice(1)}\`}`, need: null }
+    if (mod.sfc) return { src: `"${await this.sourceOf(file, mod.file)}"`, need: null }
     const need = known.find((n) => n.file === file) ?? { ...(await this.importFor(file, { ...mod, code: `${mod.code}\n${known.map((n) => n.component).join('\n')}` })), file }
     return { src: `{${need.component}}`, need }
   }
 
   /** Nothing but an address will do in classes, in data that cannot import anything, and where the code makes something of the address first. */
-  takesAddress({ mod, node, near, name, given, text }) {
-    if (text !== undefined) return true
+  takesAddress({ mod, node, near, name, given, text, element }) {
+    if (text !== undefined || this.project.known.addressed?.test(element?.tag)) return true
     if (!mod || near || node.type === 'Identifier') return false
     const inner = innerOf(mod, node)
-    return name === 'className' || Boolean(given) || /\.json$/.test(mod.file) || isClass(inner) || (!/\burl\(/.test(inner) && isPiece(inner))
+    return name === 'className' || Boolean(given) || /\.json$/.test(mod.file) || isClass(inner) || (!/\burl\(/.test(inner) && isPiece(inner, mod))
   }
 
   /**
    * Another picture for a place of the code, written the way it is written there.
    * @returns {Promise<{ node: object, code: string, needs: object[] }>} `node` is what gives way: the place itself, or the template around a name that is not needed any more
    */
-  async written({ mod, node, near, target, attr }, file) {
+  async written({ mod, node, near, target, attr, element }, file) {
     const text = mod.code.slice(node.start, node.end)
     const isName = node.type === 'Identifier'
     const [was, name] = [target.file, file].map((one) => one && path.posix.basename(one))
@@ -703,7 +712,7 @@ export class Images {
     const dressed = (address) => (!isStyle ? address : old ? `${inner.slice(0, old.index)}url(${address})${inner.slice(old.index + old[0].length)}` : `url(${address})`)
     if (this.isShared(file)) {
       const address = this.addressOf(file)
-      if (isPiece(old?.[2] ?? (isStyle ? '' : inner))) return { node, code: quoted(dressed(address.slice(1))), needs: [] }
+      if (isPiece(old?.[2] ?? (isStyle ? '' : inner), mod)) return { node, code: quoted(dressed(address.slice(1))), needs: [] }
       if (isStyle && (attr?.value === node || isClass(text))) return { node, code: quote + dressed(address) + quote, needs: [] }
       const based = this.project.base === '/' && !/\bBASE_URL\b/.test(text) ? address : `\${import.meta.env.BASE_URL}${address.slice(1)}`
       const around = isName && [...placesIn(mod.ast)].find((place) => place.node.expressions?.includes(node))?.node
@@ -715,6 +724,7 @@ export class Images {
       const relative = path.posix.relative(dirOf(mod.file), file)
       return { node, code: `${quote}${relative.startsWith('.') ? relative : `./${relative}`}${quote}`, needs: [] }
     }
+    if (mod.sfc && attr?.value === node && TAKES[element?.tag] === tagName(attr.name)) return { node, code: `${quote}${await this.sourceOf(file, mod.file, was && { source: inner, file: target.file })}${quote}`, needs: [] }
     const like = isName && mod.imports.find((i) => i.local === node.name)
     const need = await this.importFor(file, mod, like && target.file && { ...like, file: target.file })
     return { node, code: isStyle ? quoted(dressed(`\${${need.component}}`)) : need.component, needs: [need] }
@@ -1124,7 +1134,7 @@ export class Images {
       if (need && !needs.includes(need)) needs.push(need)
       const classes = [look.stretch && 'self-start', look.fluid === false && 'h-auto max-w-full'].filter(Boolean).join(' ')
       const style = [look.stretch && "alignSelf: 'flex-start'", look.fluid === false && "maxWidth: '100%', height: 'auto'"].filter(Boolean).join(', ')
-      const shape = !classes ? null : project.cssFile() ? `className="${classes}"` : `style={{ ${style} }}`
+      const shape = !classes ? null : project.hasTailwind() ? `className="${classes}"` : `style={{ ${style} }}`
       lines.push(['<img', `src=${src}`, 'alt=""', w && h && `width={${w}} height={${h}}`, habits.lazy && 'loading="lazy"', habits.async && 'decoding="async"', shape, '/>'].filter(Boolean).join(' '))
       if (!fresh || brought.includes(file)) continue
       brought.push(file)

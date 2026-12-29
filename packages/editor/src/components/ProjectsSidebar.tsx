@@ -85,7 +85,7 @@ export function ProjectsSidebar({ model, list, send, say }: { model: Model; list
                   Открыть
                 </Button>
               </div>
-              <PanelNote>React или Vue 3 и Vite 5 или новее, зависимости установлены. Компоненты, стили и порт найдутся сами.</PanelNote>
+              <PanelNote>Сайт на React, Vue или Nuxt, зависимости установлены. Компоненты, стили и порт найдутся сами.</PanelNote>
             </form>
           </PopoverContent>
         </Popover>

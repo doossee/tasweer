@@ -4,12 +4,12 @@
 const PATIENCE = 5000
 
 /** Source of the page with system components. `inside` is set when the app itself is on it too: they get its plugins, its styles and its global components. */
-export function stageOfVue(model, { css, inside }) {
+export function stageOfVue(model, { css, inside, fileAt = (file) => `/${file}` }) {
   const components = Object.values(model.components).filter((c) => c.system && c.exported)
   return `
 import { h, onErrorCaptured, ref, render, shallowRef } from 'vue'
 ${css.endsWith('.css') ? `import ${JSON.stringify(css)}` : ''}
-${components.map((c, i) => `import * as m${i} from ${JSON.stringify(`/${c.file}`)}`).join('\n')}
+${components.map((c, i) => `import * as m${i} from ${JSON.stringify(fileAt(c.file))}`).join('\n')}
 
 const store = (window.tasweerStage ??= {})
 const components = {
@@ -54,7 +54,8 @@ const show = (context) => {
 store.render = (next) => void (spec.value = next)
 ${inside ? `const since = Date.now()
 const look = () => {
-  const app = document.querySelector('[data-v-app]')?.__vue_app__
+  // One that was there before its script has no mark of its own.
+  const app = [...document.querySelectorAll('[data-v-app], body > *')].find((el) => el.__vue_app__)?.__vue_app__
   if (app) show(app._context)
   else if (Date.now() - since > ${PATIENCE}) location.replace('?plain')
   else setTimeout(look, 30)

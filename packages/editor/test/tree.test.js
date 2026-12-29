@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isFrame, isProse, meant, partAt, reachable, readTree, sentFrom } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, meant, partAt, reachable, readTree, sentFrom } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -237,4 +237,15 @@ test('the chosen option in a field is known by the option that it comes from', (
   assert.deepEqual(sentFrom(words([text], [tag], [portal], [component, 'window'])), [], 'a window of the site holds words of its own')
   assert.deepEqual(sentFrom(words([text], [component, 'button'], [tag, 'button'])), [])
   assert.deepEqual(sentFrom({}), [], 'not made by React')
+})
+
+test('a page that has come from the server is asleep until its app knows every block of it', () => {
+  const [main, title] = [{}, {}]
+  const fiber = (stateNode, id, child = null) => ({ tag: 5, type: 'p', memoizedProps: { 'data-tsv': id }, stateNode, child, sibling: null })
+  const doc = (...known) => {
+    const own = known.reduceRight((inside, [dom, id]) => fiber(dom, id, inside), null)
+    return { querySelectorAll: (which) => (which === '[data-tsv]' ? [main, title] : own ? [{ __reactContainer$1: { stateNode: { current: { child: own } } } }] : [{}]) }
+  }
+  const asleep = (page) => isAsleep(page, readTree(page))
+  assert.deepEqual([doc(), doc([main, 'main']), doc([main, 'main'], [title, 'title'])].map(asleep), [true, true, false])
 })

@@ -4,16 +4,16 @@
 /** An app that never gets to its pages, say without a sign-in, gives way to the bare stage. */
 const PATIENCE = 5000
 
-export function stageModule(model, { css, wrap = [], gate }) {
+export function stageModule(model, { css, wrap = [], gate, fileAt = (file) => `/${file}` }) {
   const components = Object.values(model.components).filter((c) => c.system && c.exported)
   const files = [...new Set(components.map((c) => c.file))]
   return `
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 ${css.endsWith('.css') ? `import ${JSON.stringify(css)}` : ''}
-${files.map((file, i) => `import * as m${i} from ${JSON.stringify(`/${file}`)}`).join('\n')}
+${files.map((file, i) => `import * as m${i} from ${JSON.stringify(fileAt(file))}`).join('\n')}
 ${gate?.router ? `import { MemoryRouter } from ${JSON.stringify(gate.router)}` : ''}
-${wrap.map((w, i) => `import { ${w.split('#')[1]} as Wrap${i} } from ${JSON.stringify(`/${w.split('#')[0]}`)}`).join('\n')}
+${wrap.map((w, i) => `import { ${w.split('#')[1]} as Wrap${i} } from ${JSON.stringify(fileAt(w.split('#')[0]))}`).join('\n')}
 
 const wrappers = [${[...(gate?.router ? ['MemoryRouter'] : []), ...wrap.map((_, i) => `Wrap${i}`)].join(', ')}]
 const store = (window.tasweerStage ??= { spec: { sections: [] }, listeners: new Set() })

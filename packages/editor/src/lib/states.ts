@@ -1,4 +1,4 @@
-/** The page's code reads this key before the site starts, see packages/tasweer/src/states.js. */
+/** The page's code reads this key before the site starts, see packages/tasweer/src/states.js. Where the pages are made on a server, that one knows it by a cookie, see front.js. */
 const KEY = "tasweer-state"
 
 export type PageState = "usual" | "empty" | "error" | "loading"
@@ -14,6 +14,7 @@ export const ORDER = Object.keys(STATES) as PageState[]
 export function keepState(state: PageState) {
   if (state === "usual") sessionStorage.removeItem(KEY)
   else sessionStorage.setItem(KEY, state)
+  document.cookie = `${KEY}=${state === "usual" ? "" : state}; path=/; SameSite=Strict${state === "usual" ? "; max-age=0" : ""}`
 }
 
 /** How many requests of the page were answered this way. Null while the page is still in another state. */

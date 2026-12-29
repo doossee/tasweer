@@ -1,5 +1,5 @@
 // Opens the page out of sight and looks how it holds at every common width.
-import { readTree } from './tree'
+import { isAsleep, readTree } from './tree'
 
 export type Problem = { width: number; kind: 'wide' | 'cut'; id: string | null; text: string }
 
@@ -87,7 +87,7 @@ export async function checkWidths(path: string, open?: Document): Promise<Proble
     const most = open ? sizeOf(open) * 0.9 : 0
     for (let i = 0, size = -1; i < 15; i++) {
       const next = sizeOf(doc)
-      if (next === size && i > 2 && next >= most) break
+      if (next === size && i > 2 && next >= most && !isAsleep(doc, readTree(doc))) break
       size = next
       await wait(150)
     }

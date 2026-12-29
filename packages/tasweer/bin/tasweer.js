@@ -35,7 +35,7 @@ const fail = (text, code = null) => {
 const asked = path.resolve(process.env.INIT_CWD || process.cwd(), folder.replace(/^~(?=\/|$)/, process.env.HOME ?? '~'))
 if (!fs.existsSync(asked)) fail(`папки ${asked} нет.`)
 const apps = findApps(asked)
-if (!apps.length) fail(`в ${asked} ${otherIn(asked) ?? 'не найден проект на Vite. Другие сборщики пока не поддерживаются.'}`)
+if (!apps.length) fail(`в ${asked} ${otherIn(asked)}`)
 if (apps.length > 1) fail(`в ${asked} несколько проектов, укажите один:\n${apps.map((a) => `    ${a}`).join('\n')}`)
 const [root] = apps
 const open = onlyInit ? null : await editorOf(root)

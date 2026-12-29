@@ -29,7 +29,7 @@ import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -291,6 +291,8 @@ export function DeviceFrame(props: Props) {
     let texts = false
     /** The page is not read again before this moment, however often it changes. */
     let rest = 0
+    let waking = 0
+    let patience = 100
     const refresh = () => {
       if (queued) return
       queued = true
@@ -311,6 +313,9 @@ export function DeviceFrame(props: Props) {
           follow()
           const now = performance.now()
           rest = now + Math.max(200, (now - start) * 10)
+          // An app that takes over a page of the server changes nothing on it, so nothing tells of that.
+          clearTimeout(waking)
+          if (isAsleep(d, tree)) waking = window.setTimeout(refresh, (patience = Math.min(patience * 1.5, 5000)))
         })
       const wait = rest - performance.now()
       if (wait > 0) setTimeout(run, wait)
@@ -331,6 +336,7 @@ export function DeviceFrame(props: Props) {
       // While someone types, the page is not what it will be. The end of typing counts as a change.
       if (typing.current || records.every((r) => r.attributeName === 'style')) return follow()
       texts ||= records.some((r) => r.type === 'characterData' || r.type === 'childList')
+      patience = 100
       refresh()
     }
     new MutationObserver(changed).observe(d, {
