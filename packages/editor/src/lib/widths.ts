@@ -68,11 +68,14 @@ function look(doc: Document, width: number): Problem[] {
 
 export const problemKey = (p: Problem) => `${p.width} ${p.kind} ${p.id ?? p.text}`
 
-export async function checkWidths(path: string): Promise<Problem[]> {
+const sizeOf = (doc: Document) => doc.body.querySelectorAll('*').length
+
+/** `open` is the same page the way it is on the screen, with its data. */
+export async function checkWidths(path: string, open?: Document): Promise<Problem[]> {
   const frame = document.createElement('iframe')
   frame.setAttribute('aria-hidden', 'true')
   frame.tabIndex = -1
-  frame.style.cssText = `position:fixed;left:-10000px;top:0;border:0;height:900px;width:${WIDTHS[0]}px;visibility:hidden`
+  frame.style.cssText = `position:fixed;left:-10000px;top:0;border:0;height:900px;width:${open?.documentElement.clientWidth || WIDTHS[0]}px;visibility:hidden`
   const loaded = new Promise((done) => frame.addEventListener('load', done, { once: true }))
   frame.src = path
   document.body.append(frame)
@@ -80,10 +83,11 @@ export async function checkWidths(path: string): Promise<Problem[]> {
     // A picture or a font may never come.
     await Promise.race([loaded.then(() => frame.contentDocument!.fonts.ready), wait(8000)])
     const doc = frame.contentDocument!
-    // The app draws after the page has loaded, and its data comes later still: wait for it to calm down.
+    // The app draws after the page has loaded, and its data comes later still: wait until there is as much as on the screen, and for it to calm down.
+    const most = open ? sizeOf(open) * 0.9 : 0
     for (let i = 0, size = -1; i < 15; i++) {
-      const next = doc.body.querySelectorAll('*').length
-      if (next === size && i > 2) break
+      const next = sizeOf(doc)
+      if (next === size && i > 2 && next >= most) break
       size = next
       await wait(150)
     }

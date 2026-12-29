@@ -1,0 +1,196 @@
+// The skin of a site: how its colours and corners are read from the code, and how an edit of them gets back there.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { nameFor, sameColor } from '../src/hues.js'
+import { Project } from '../src/project.js'
+import { changeOf, readSkin, valuesIn } from '../src/skin.js'
+import { temp } from './site.js'
+
+const CSS = `@import "tailwindcss";
+@theme inline {
+  --color-background: var(--background);
+  --color-primary: var(--primary);
+  --color-ring: var(--ring);
+  --radius-lg: var(--radius);
+}
+:root {
+  --radius: 0.5rem;
+  --blue-700: oklch(0.42 0.13 265);
+  --background: #fff;
+  --primary: var(--blue-700); /* --primary: green; */
+  --ring: var(--primary);
+}
+.dark { --background: #000; --primary: #89f; }
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) { --background: #000; --primary: #89f }
+}
+`
+const PAGE = 'export default function App() { return <p className="bg-primary">Кофе</p> }\n'
+const TOKENS = `export const palette = {
+  white: "#ffffff",
+  "yellow-500": "#edba00", // the brand
+  "ink-900": "#161b22"
+}
+export const radii = { card: 12, control: 8 }
+const dark = {
+  background: "ink-900",
+  primary: "yellow-500",
+  ring: "yellow-500",
+}
+const light = { ...dark, background: "white" }
+export const themes = { dark, light }
+`
+const CONFIG = 'export default { theme: { colors: { background: "rgb(var(--background) / <alpha-value>)", primary: "rgb(var(--primary) / <alpha-value>)", ring: "rgb(var(--ring) / <alpha-value>)" } } }'
+const NAMES = { background: 'rgb(var(--background) / 1)', primary: 'rgb(var(--primary) / 1)', ring: 'rgb(var(--ring) / 1)' }
+
+async function projectWith(files) {
+  const root = temp('skin')
+  for (const [name, text] of Object.entries({ 'package.json': '{}', 'src/App.tsx': PAGE, ...files })) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+  const project = new Project({ root, resolve: async () => null })
+  await project.loadPalette()
+  // A small project has no Tailwind 3 to ask what its settings are.
+  if ('tailwind.config.js' in files) project.colors = () => NAMES
+  const colorOf = (name) => project.skin().colors.find((color) => color.name === name)
+  return {
+    project,
+    root,
+    colorOf,
+    textOf: (file) => project.text(file),
+    /** Changes a colour the way the panel does. */
+    paint(name, theme, value) {
+      const [place, ...also] = colorOf(name).values[theme].at
+      return project.stage({ type: 'token', file: place.file, way: place.way, also: also.map(({ file, way }) => ({ file, way })), value, name, ...(theme && { theme }) })
+    },
+  }
+}
+
+test('цвета сайта читаются из стилей: обычная тема, тёмная и та, что стоит в двух местах', async () => {
+  const { project, colorOf } = await projectWith({ 'src/index.css': CSS })
+  const { themes, colors, raw, corners } = project.skin()
+  assert.deepEqual(themes, [{ id: '', name: 'Светлая' }, { id: 'dark', name: 'Тёмная' }])
+  assert.deepEqual(colors.map(({ name, prop }) => [name, prop]), [['background', '--background'], ['primary', '--primary'], ['ring', '--ring']])
+  const { values } = colorOf('primary')
+  assert.equal(values[''].color, 'oklch(0.42 0.13 265)')
+  assert.equal(values[''].of, '--blue-700')
+  assert.deepEqual(values.dark.at.map(({ way }) => way), [['.dark', '--primary'], ['@media (prefers-color-scheme: dark)', ':root:not(.light)', '--primary']])
+  // What stands behind a colour in the end is told, and one that has a name of its own in the site is no colour of the palette.
+  assert.deepEqual([colorOf('ring').values[''].of, raw.map(({ name }) => name)], ['--blue-700', ['--blue-700']])
+  assert.deepEqual(corners.map(({ name, value }) => [name, value]), [['', '0.5rem']])
+})
+
+test('цвета, записанные одними числами, и адрес картинки внутри стилей', () => {
+  const css = '.a { background: url("data:image/svg+xml;utf8,<svg>{}</svg>") } :root { --card: 210 40% 98%; --line: 0 0 0 }'
+  const { colors } = readSkin({ card: 'hsl(var(--card))', line: 'rgb(var(--line) / 0.2)' }, { files: ['a.css'], text: () => css })
+  assert.deepEqual(colors.map(({ name, within, values }) => [name, within, values[''].color]), [['card', 'hsl', '210 40% 98%'], ['line', 'rgb', '0 0 0']])
+})
+
+test('цвета сайта читаются из кода: темы называют цвета палитры по именам', async () => {
+  const { project, colorOf } = await projectWith({ 'tailwind.config.js': CONFIG, 'src/theme.ts': TOKENS })
+  const { themes, raw, corners } = project.skin()
+  assert.deepEqual(themes.map(({ id }) => id), ['dark', 'light'])
+  assert.deepEqual([colorOf('primary').values.dark.color, colorOf('primary').values.dark.of], ['#edba00', 'yellow-500'])
+  // A theme that takes the rest from another one has only what is its own.
+  assert.deepEqual([colorOf('background').values.light.color, colorOf('ring').values.light], ['#ffffff', undefined])
+  assert.deepEqual(raw.map(({ name }) => name), ['white', 'yellow-500', 'ink-900'])
+  assert.deepEqual(corners.map(({ name, value }) => [name, value]), [['card', '12'], ['control', '8']])
+})
+
+test('цвет темы меняется сразу во всех её местах, идёт одной правкой и пропадает, когда вернулся', async () => {
+  const { project, paint, textOf, colorOf } = await projectWith({ 'src/index.css': CSS })
+  await paint('primary', 'dark', '#f00')
+  assert.equal(textOf('src/index.css').match(/--primary: #f00/g).length, 2)
+  assert.deepEqual(project.edits.map(({ quiet, was }) => [Boolean(quiet), was]), [[false, '#89f'], [true, '#89f']])
+  const { uid } = project.edits[0]
+  await paint('primary', 'dark', '#0f0')
+  assert.deepEqual(project.edits.map(({ value }) => value), ['#0f0', '#0f0'])
+  assert.deepEqual([project.edits[0].uid, colorOf('primary').values.dark.was], [uid, '#89f'])
+  assert.match(textOf('src/index.css'), /--primary: var\(--blue-700\); \/\* --primary: green; \*\//)
+  await paint('primary', 'dark', '#89f')
+  assert.equal(project.edits.length, 0)
+  await paint('primary', 'dark', '#f00')
+  project.unstage(project.edits[0].uid)
+  assert.equal(project.edits.length, 0)
+})
+
+test('тема с палитрой берёт из неё такой же цвет, а нового добавляет рядом со старым', async () => {
+  const { project, paint, textOf, colorOf } = await projectWith({ 'tailwind.config.js': CONFIG, 'src/theme.ts': TOKENS })
+  const file = 'src/theme.ts'
+  await paint('primary', 'dark', '#fff')
+  assert.match(textOf(file), /primary: "white"/)
+  await paint('primary', 'dark', '#2563eb')
+  assert.match(textOf(file), /"yellow-500": "#edba00", \/\/ the brand\n  "blue-600": "#2563eb",\n  "ink-900"/)
+  assert.match(textOf(file), /primary: "blue-600",\n  ring: "yellow-500"/)
+  assert.deepEqual(project.edits.map(({ value, quiet }) => [value, Boolean(quiet)]), [['blue-600', false], ['#2563eb', true]])
+  // Another one is chosen a moment later: the first one leaves no trace.
+  await paint('primary', 'dark', '#16a34a')
+  assert.doesNotMatch(textOf(file), /blue/)
+  assert.equal(project.edits.length, 2)
+  // Once something else has taken the new one, it stays.
+  await paint('ring', 'dark', '#16a34a')
+  const name = colorOf('ring').values.dark.of
+  assert.equal(colorOf('primary').values.dark.of, name)
+  await paint('primary', 'dark', '#ffffff')
+  assert.deepEqual([colorOf('primary').values.dark.of, colorOf('ring').values.dark.color], ['white', '#16a34a'])
+  await paint('ring', 'dark', 'yellow-500')
+  await paint('primary', 'dark', 'yellow-500')
+  assert.equal(textOf(file), TOKENS)
+})
+
+test('цвет палитры и скругление меняются там, где записаны, и доходят до файлов', async () => {
+  const { project, root, colorOf } = await projectWith({ 'tailwind.config.js': CONFIG, 'src/theme.ts': TOKENS })
+  const [corner] = project.skin().corners
+  await project.stage({ type: 'token', file: corner.file, way: corner.way, value: '20', name: 'card' })
+  const yellow = project.skin().raw.find(({ name }) => name === 'yellow-500')
+  await project.stage({ type: 'token', file: yellow.file, way: yellow.way, value: '#ff0000', name: 'yellow-500' })
+  assert.deepEqual([colorOf('primary').values.dark.color, colorOf('primary').values.dark.was], ['#ff0000', '#edba00'])
+  assert.deepEqual(project.skin().corners.map(({ value, was }) => [value, was]), [['20', '12'], ['8', undefined]])
+  assert.deepEqual(await project.write(), ['src/theme.ts'])
+  assert.equal(fs.readFileSync(path.join(root, 'src/theme.ts'), 'utf8'), TOKENS.replace('#edba00', '#ff0000').replace('card: 12', 'card: 20'))
+  assert.equal(project.edits.length, 0)
+  assert.equal(project.skin().corners[0].was, undefined)
+})
+
+test('тема в файле с разметкой меняется вместе с другими правками этого файла', async () => {
+  const code = `const themes = { dark: { background: '#000', primary: '#111', ring: '#222' } }\n${PAGE}`
+  const { project, paint } = await projectWith({ 'tailwind.config.js': CONFIG, 'src/App.tsx': code })
+  await project.stage({ type: 'class', target: Object.keys((await project.model()).elements)[0], changes: { color: 'text-ring' } })
+  await paint('primary', 'dark', '#333')
+  assert.equal(project.edits.length, 2)
+  const [{ after }] = await project.output()
+  assert.match(after, /primary: '#333'/)
+  assert.match(after, /className="text-ring bg-primary"|className="bg-primary text-ring"/)
+})
+
+test('правка цвета, которого в коде больше нет, остаётся видна как устаревшая и не портит файл', async () => {
+  const { project, root, paint } = await projectWith({ 'src/index.css': CSS })
+  await paint('primary', '', '#f00')
+  const changed = CSS.replace('  --primary: var(--blue-700); /* --primary: green; */\n', '')
+  fs.writeFileSync(path.join(root, 'src/index.css'), changed)
+  assert.equal(project.stale().size, 1)
+  assert.equal(project.text('src/index.css'), changed)
+  await assert.rejects(project.stage({ type: 'token', file: 'src/index.css', way: [':root', '--nothing'], value: '#f00', name: 'nothing' }), /больше нет/)
+})
+
+test('новое имя в палитре пишется так, как пишут остальные', () => {
+  const put = (code) => {
+    const { start, end, text } = changeOf('a.ts', code, { way: ['p', 'blue-600'], value: '#00f', beside: 'red' })
+    return code.slice(0, start) + text + code.slice(end)
+  }
+  assert.equal(put("const p = { red: '#f00' }"), "const p = { red: '#f00', 'blue-600': '#00f' }")
+  assert.equal(put('const p = {\n  red: "#f00", // brand\n  green: "#0f0",\n}'), 'const p = {\n  red: "#f00", // brand\n  "blue-600": "#00f",\n  green: "#0f0",\n}')
+  assert.equal(put('const p = {\n  red: "#f00" // brand\n}'), 'const p = {\n  red: "#f00", // brand\n  "blue-600": "#00f"\n}')
+  // Nobody sees where a property ends in a file that cannot be read.
+  assert.deepEqual(valuesIn('b.ts', 'const p = {').all, [])
+})
+
+test('цвет называется по оттенку и яркости, а занятое имя остаётся за своим', () => {
+  assert.deepEqual(['#2563eb', '#1d4ed8', '#eab308', '#16a34a', '#ffffff', '#1f2937', '#fee2e2'].map((hex) => nameFor(hex, [])), ['blue-600', 'blue-700', 'yellow-500', 'green-600', 'gray-50', 'gray-800', 'red-100'])
+  assert.equal(nameFor('#2563eb', ['blue-600']), 'blue-610')
+  assert.equal(nameFor('#2563eb', ['red500', 'red600']), 'blue600')
+  assert.ok(sameColor('#FFF', '#ffffff') && !sameColor('#fff', '#fffffe'))
+})

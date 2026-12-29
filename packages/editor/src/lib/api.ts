@@ -28,8 +28,11 @@ export type Session = {
   status: 'draft' | 'saved' | 'applied' | 'empty' | 'sent' | 'merged'
 }
 
-/** `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken. */
-export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean }
+/**
+ * `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken.
+ * `held`: how many edits of the set are in it. `needs`: others have changed the same places in the branch that it is for, so no server can merge it. Either the folder has to get the new code first, or the edits only have to be sent once more.
+ */
+export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean; held: number; needs: 'update' | 'sending' | null }
 
 /** `old`: it fails without the edits too. `said`: there is something to read. */
 export type SendStep = { id: string; label: string; command?: string; status: 'waiting' | 'running' | 'ok' | 'failed' | 'off'; seconds?: number; note?: string; old?: boolean; said?: boolean }
@@ -58,9 +61,15 @@ export type Delivery = {
   task: boolean
   /** They join a request that is open already. */
   again: boolean
+  /** It has had to get what is new in the target. */
+  renewed: boolean
+  /** There is a new commit to name, or a new request. */
+  named: boolean
   problem: string
   /** Files that have other code on the server in the same places. */
   clash: string[]
+  /** The branch where the person can say what stays in them, when it is not the one that the folder is on. */
+  elsewhere: string | null
   /** Files with unfinished changes of the person's own, which come along. */
   mixed: string[]
   /** The person's own commits that come along. */
@@ -102,6 +111,8 @@ export type ElementInfo = {
   component: string | null
   /** The set of icons that it comes from. */
   icon?: string
+  /** It draws something that a file can take the place of. */
+  drawing?: true
 }
 
 export type Cva = {
@@ -206,13 +217,18 @@ export type Place = { before: string } | { after: string } | { into: string; fir
 export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
 /** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back, and `file` is where the project has it already. */
-export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string }
+export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string; /** A drawing that may stand in a row of words. */ icon?: true; /** The person has it as code, and not as a file. */ written?: true }
 /** A picture that the project has. `now`: the page shows it in the place that another one is looked for. */
 export type OwnPicture = { file: string; version: string; bytes: number; now?: true }
 /** The picture that another one was cut from, so that its frame shows this part of it: shares of what is cut off, in per cent, on the left and at the top. */
 export type Whole = Pick<Photo, 'kept' | 'name' | 'width' | 'height'> & { at: { x: number; y: number } }
-/** Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element. In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. */
-export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string }
+/**
+ * Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element.
+ * In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. A drawing of the code has no address, and has `lines`: what they say.
+ */
+export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string; lines?: string }
+/** How a drawing of the code is seen on the page: how large it is, what the styles of the site say of its colours and lines, and whether it takes all the room only because nothing says its size. */
+export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string; strokeWidth?: string }; loose: boolean }
 /** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
 export type IconLook = Record<string, string | number | boolean>
 /** Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set. */
@@ -240,13 +256,17 @@ export type EditInput =
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
   | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
-  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean }; block?: undefined; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean; /** How high an icon is in a row of words. */ side?: number }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
-  | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole })
+  | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; drawn?: undefined })
+  /** A file in the place of a drawing that the code holds itself. */
+  | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
   /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
   | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
+  /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
+  | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -257,10 +277,24 @@ type ServerEdit =
   | { type: 'phrase'; id: string; was: string; value: string }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
+export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
+
+/** Where a value of the skin is written: the names that lead to it there, and what stands there. */
+export type SkinPlace = { file: string; way: string[]; value: string }
+/** A colour of the site in one of its themes: the CSS of it, or only the numbers. `of` is the name of the colour in the palette that it points at, and `was` is what it was before the edits. */
+export type SkinValue = { color: string; of?: string; was?: string; at: SkinPlace[] }
+/** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. */
+export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue> }
+/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. */
+export type Skin = {
+  themes: { id: string; name: string }[]
+  colors: SkinColor[]
+  raw: (SkinPlace & { name: string; was?: string })[]
+  corners: (SkinPlace & { name: string; prop: string | null; theme: string; was?: string })[]
+}
 
 export type Git = {
   repo: boolean
@@ -348,6 +382,7 @@ export type Model = {
   colors: string[]
   /** The CSS behind each colour token. */
   colorValues: Record<string, string>
+  skin: Skin
   theme: Theme
   /** The sets that the project takes its icons from, the one that is used most first. */
   icons: string[]
@@ -402,12 +437,22 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
 
 const SILENT = "Сервер проекта не отвечает. Возможно, он ещё запускается или остановился."
 
+/** How long the server may be away: it starts anew when a file that its settings are made of has been written. */
+const AWAY = 8000
+
+async function ask(name: string, init: RequestInit) {
+  for (const start = Date.now(); Date.now() - start < AWAY; await new Promise((done) => setTimeout(done, 250))) {
+    const res = await fetch(API + name, init).catch(() => null)
+    if (res && (res.status < 502 || res.status > 504)) return res
+  }
+  throw new Error(SILENT)
+}
+
 async function call<T>(name: string, body?: object): Promise<T> {
-  const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json' }) }
-  const res = await fetch(API + name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).catch(() => {
-    throw new Error(SILENT)
-  })
-  const data = await res.json().catch(() => ({ error: res.status >= 502 && res.status <= 504 ? SILENT : `Сервер ответил ${res.status}` }))
+  // Asked once more, a change goes by the same number, so it is not made twice.
+  const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json', 'x-tasweer-id': `${Date.now()} ${Math.random()}` }) }
+  const res = await ask(name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) })
+  const data = await res.json().catch(() => ({ error: `Сервер ответил ${res.status}` }))
   if (!res.ok || data.error) throw new Error(data.error)
   if (!data.delta) return data
   const model = unpack(data)
@@ -465,6 +510,12 @@ type Listeners = {
 }
 export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Listeners) => {
   const events = new EventSource(`${API}events`)
+  let isBack = false
+  events.onopen = () => {
+    // Nobody has told what happened while the line was down.
+    if (isBack) onChange()
+    isBack = true
+  }
   events.onmessage = onChange
   events.addEventListener('interface', onInterface)
   events.addEventListener('blocked', (e) => onBlocked(JSON.parse(e.data)))
@@ -478,15 +529,17 @@ export const pictureUrl = (name: string) => `${API}picture/${name}`
 /** One of two pictures that the person is choosing between. */
 export const versionUrl = (key: string, side: 'mine' | 'theirs') => `${API}version/${key}/${side}`
 /** Gives the server a picture for the site, in base64. It comes back in a kind that browsers show. */
-export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy'>>('picture-keep', { data })
+export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy' | 'icon'>>('picture-keep', { data })
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** The pictures that the project has, the likeliest first. `src` is the address of the one that is to be replaced. */
-export const listPictures = (src?: string) => call<{ pictures: OwnPicture[] }>('picture-list', { src })
+export const listPictures = (over?: Shown | null) => call<{ pictures: OwnPicture[] }>('picture-list', over?.lines === undefined ? { src: over?.src } : { drawn: true })
 /** Where the page finds one of them. */
 export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
-export const findPicture = ({ src, ids, sheet, nth, words }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', { src, ids, sheet, nth, words })
+export const findPicture = ({ src, ids, sheet, nth, words, lines }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', lines === undefined ? { src, ids, sheet, nth, words } : { ids, lines, drawn: true })
+/** Why this file cannot take the place of a drawing, if it cannot. */
+export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }) => call<{ why: string | null }>('image', edit)
 
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)

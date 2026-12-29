@@ -92,7 +92,7 @@ export class Sessions {
       return {
         id, name, branch, updated, edits: new Set(edits.flatMap((e) => (e.quiet ? [] : e.type === 'locale' ? [e.space, ...e.path].join() : e.uid))).size, commit: saved?.commit ?? null, status: statusOf(session),
         tasks: tasks.filter((t) => t.status !== 'done').length, working: tasks.some((t) => ['running', 'waiting'].includes(t.status)),
-        sent: sent ? { branch: sent.branch, target: sent.target, title: sent.title, url: sent.url, made: sent.made, at: sent.at, merged: Boolean(sent.merged) } : null,
+        sent: sent ? { branch: sent.branch, target: sent.target, title: sent.title, url: sent.url, made: sent.made, at: sent.at, merged: Boolean(sent.merged), needs: sent.needs ?? null, held: Object.keys(sent.marks).length } : null,
       }
     })
   }
@@ -103,10 +103,19 @@ export const writtenIn = (past = []) => past.flatMap(({ edits, files, said }) =>
 
 export const fingerprint = (edits) => JSON.stringify(edits.map(({ rev, uid, v, ...e }) => e))
 
-function statusOf({ edits, saved, sent, applied, past }) {
-  const now = fingerprint(edits)
+/** Whether the open request has what the set has: nothing has been edited since then, and nothing given up. An update may have put the edits into other places. */
+function isThere({ edits, sent, past }) {
+  const written = writtenIn(past)
+  const isSent = (e) => sent.marks[e.uid] === (e.v ?? 0)
   // What was written into the files after the sending has not gone with it.
-  if (sent && (!edits.length || sent.edits === now) && !writtenIn(past).some((e) => sent.marks[e.uid] !== (e.v ?? 0))) return sent.merged ? 'merged' : 'sent'
-  if (edits.length) return saved?.edits === now ? 'saved' : 'draft'
+  if (!written.every(isSent)) return false
+  if (sent.edits === fingerprint(edits)) return true
+  const left = new Set([...edits, ...written].map((e) => e.uid))
+  return edits.every(isSent) && (sent.merged || sent.taken || Object.keys(sent.marks).every((uid) => left.has(uid)))
+}
+
+function statusOf({ edits, saved, sent, applied, past }) {
+  if (sent && isThere({ edits, sent, past }) && (edits.length || Object.keys(sent.marks).length)) return sent.merged ? 'merged' : 'sent'
+  if (edits.length) return saved?.edits === fingerprint(edits) ? 'saved' : 'draft'
   return applied ? 'applied' : 'empty'
 }

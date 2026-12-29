@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { getLog, openInEditor, type Delivery, type Model, type Sent, type SendStep, type Words } from "@/lib/api"
 import { useLive } from "@/lib/live"
 import { cn } from "@/lib/utils"
+import { madeIn, plural } from "@/lib/words"
 
 const ICONS = {
   waiting: <Circle className="text-muted-foreground/60" />,
@@ -87,7 +88,7 @@ type Props = { model: Model; delivery: Delivery; busy: boolean; send: Send; say:
 
 /** The way of the edits to a review: what is checked, the words of the request, and the button that sends them. */
 export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: Props) {
-  const { status, steps, findings, target, passed, task, again, problem, clash, mixed, extra, auto, outdated, fixing } = delivery
+  const { status, steps, findings, target, passed, task, again, renewed, named, problem, clash, elsewhere, mixed, extra, auto, outdated, fixing } = delivery
   /** What the server does not have yet. */
   const [typed, setTyped] = useState<Partial<Words>>({})
   const fresh = Object.keys(typed).length > 0
@@ -111,7 +112,8 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
   const failed = steps.some((s) => s.status === "failed" && !s.old)
   // What there is to choose takes the place of this panel by itself.
   const { moving, move } = useBranch({ model, send, say, onChanges: () => {} })
-  const isBehind = clash.length > 0 && model.git.behind > 0
+  const isBehind = clash.length > 0 && !elsewhere && model.git.behind > 0
+  const waiting = madeIn(model).filter(([e]) => e.stale && !e.present).length
   const restart = () => send("send-start", { auto })
   return (
     <>
@@ -122,7 +124,7 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
           </Button>
           <div className="min-w-0 flex-1 pt-1">
             <h3 className="font-medium">Отправка на проверку</h3>
-            <PanelNote>{task ? "Коммит в ветку, в которой вы работаете" : again ? "Добавится к запросу, который уже открыт" : `Своя ветка и запрос на слияние${target ? ` в ${target}` : ""}`}</PanelNote>
+            <PanelNote>{task ? "Коммит в ветку, в которой вы работаете" : renewed ? `Добавится к открытому запросу вместе с новым из ${target}, чтобы он снова сливался` : again ? "Добавится к запросу, который уже открыт" : `Своя ветка и запрос на слияние${target ? ` в ${target}` : ""}`}</PanelNote>
           </div>
         </div>
         <div className="flex flex-col px-1.5">
@@ -171,9 +173,10 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
           </Note>
         )}
         {mixed.length > 0 && <Note>В файлах с правками есть и ваши незаконченные изменения, они тоже уйдут: {mixed.join(", ")}</Note>}
+        {!over && waiting > 0 && <Note>{plural(waiting, "правка ждёт вашего решения и пока не уйдёт", "правки ждут вашего решения и пока не уйдут", "правок ждут вашего решения и пока не уйдут")}</Note>}
         {!over && <RestNote model={model} send={send} className="px-3.5" />}
         {extra > 0 && <Note>Вместе с правками уйдут и ваши коммиты, которых ещё нет на сервере: {extra}</Note>}
-        {!over && (delivery.title || fresh) && (
+        {!over && named && (delivery.title || fresh) && (
           <div className="flex flex-col gap-2.5 px-3.5">
             <label className="flex flex-col gap-1 text-xs text-subtle">
               {again || task ? "Название коммита" : "Название"}
@@ -218,13 +221,19 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
               {moving && <LoaderCircle className="animate-spin" />}
               Обновить ветку
             </Button>
+          ) : over && elsewhere ? (
+            // What waits there is told in the list of edits, which takes the place of this panel.
+            <Button className="flex-1" title={elsewhere} disabled={busy || moving} onClick={() => move(elsewhere)}>
+              {moving && <LoaderCircle className="animate-spin" />}
+              Открыть ветку
+            </Button>
           ) : over ? (
             <Button className="flex-1" disabled={busy} onClick={restart}>
               <RotateCw />
               Попробовать ещё раз
             </Button>
           ) : (
-            <Button variant={passed && !refused ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || !value("title").trim()} onClick={() => keep("send-go", { anyway: refused })}>
+            <Button variant={passed && !refused ? "default" : "secondary"} className="flex-1" disabled={busy || status !== "ready" || (named && !value("title").trim())} onClick={() => keep("send-go", { anyway: refused })}>
               {status === "sending" ? <LoaderCircle className="animate-spin" /> : <SendIcon />}
               {status === "sending" ? "Отправляю" : refused ? "Отправить без проверки" : passed ? "Отправить" : "Отправить как есть"}
             </Button>
@@ -235,49 +244,58 @@ export function SendPanel({ model, delivery, busy, send, say, onBack, onFix }: P
   )
 }
 
-/** Over the list of edits: where they were sent. */
-export function SentNote({ sent, model, send, say }: { sent: Sent; model: Model; send: Send; say: Say }) {
+/** Over the list of edits, which may be empty: where they were sent. */
+export function SentNote({ sent, model, isEmpty, busy, onSend, send, say }: { sent: Sent; model: Model; isEmpty: boolean; busy: boolean; onSend(): void; send: Send; say: Say }) {
   const { moving, clash, move } = useBranch({ model, send, say, onChanges: () => {} })
-  const { behind } = model.git
+  const { behind, branch } = model.git
+  const { target, made, merged, held, url } = sent
+  /** All of them have been given up since then, and the request does not know. */
+  const isGone = isEmpty && !merged && held > 0 && model.sessions.find((s) => s.id === model.session)?.status !== "sent"
+  const isHere = merged || branch === target
+  const isOld = merged ? behind > 0 : held > 0 && sent.needs === "update"
+  const words = () => {
+    if (merged) return behind > 0 ? "Обновите ветку, и эти правки будут уже в коде." : "Правки уже в коде."
+    if (isGone) return `Этих правок у вас больше нет, а ${made ? "в запросе" : "в ветке на сервере"} они остались.`
+    if (!held) return made ? "Ваших правок в запросе больше нет, его можно закрыть." : "Ваших правок в этой ветке больше нет, её можно удалить."
+    if (sent.needs) {
+      const how = isOld ? `${isHere ? "Обновите ветку" : `Откройте ветку ${target}`}, а потом отправьте правки ещё раз.` : "Отправьте правки ещё раз: туда попадёт и свежий код, и ваш выбор."
+      return `В ${target} изменили те же места, и ${made ? "запрос сам" : "ветка сама"} уже не сольётся. ${how}`
+    }
+    return made ? "Когда запрос примут и вы обновите ветку, правки сами уйдут из этого набора. Новые добавятся к тому же запросу." : "Осталось создать запрос на слияние на странице сервера."
+  }
   const time = new Date(sent.at)
   const day = time.toDateString() === new Date().toDateString() ? "" : `${time.toLocaleDateString("ru", { day: "numeric", month: "long" })} `
   return (
     <div data-sent="" className="mx-2 mb-2 flex flex-col gap-2 rounded-lg border px-3 py-2.5">
       <div>
-        <p className="font-medium text-pretty">{sent.merged ? `Приняты в ${sent.target}` : sent.made ? "Отправлены на проверку" : "Ветка на сервере"}</p>
+        <p className="font-medium text-pretty">{merged ? `Приняты в ${target}` : made ? "Отправлены на проверку" : "Ветка на сервере"}</p>
         <p className="truncate text-xs text-muted-foreground" title={sent.title}>
           {day}
           {time.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" })} · {sent.title}
         </p>
       </div>
-      {clash ? (
-        <ClashNote clash={clash} />
-      ) : (
-        <PanelNote>
-          {sent.merged
-            ? behind > 0
-              ? "Обновите ветку, и эти правки будут уже в коде."
-              : "Правки уже в коде."
-            : sent.made
-              ? "Когда запрос примут и вы обновите ветку, правки сами уйдут из этого набора. Новые добавятся к тому же запросу."
-              : "Осталось создать запрос на слияние на странице сервера."}
-        </PanelNote>
-      )}
-      {sent.merged && behind > 0 ? (
-        <Button size="sm" className="self-start" disabled={moving} onClick={() => move()}>
-          {moving && <LoaderCircle className="animate-spin" />}
-          Обновить ветку
-        </Button>
-      ) : (
-        sent.url && (
-          <Button asChild size="sm" variant={sent.made ? "secondary" : "default"} className="self-start">
-            <a href={sent.url} target="_blank" rel="noreferrer">
+      {clash ? <ClashNote clash={clash} /> : <PanelNote>{words()}</PanelNote>}
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {isGone && (
+          <Button size="sm" disabled={busy} onClick={onSend}>
+            {made ? "Убрать из запроса" : "Убрать и там"}
+          </Button>
+        )}
+        {isOld && !isGone && (
+          <Button size="sm" className="min-w-0" disabled={moving} onClick={() => move(isHere ? undefined : target)}>
+            {moving && <LoaderCircle className="animate-spin" />}
+            <span className="truncate">{isHere ? "Обновить ветку" : `Открыть ${target}`}</span>
+          </Button>
+        )}
+        {url && !(merged && isOld) && (
+          <Button asChild size="sm" variant={made || isOld || !held ? "secondary" : "default"}>
+            <a href={url} target="_blank" rel="noreferrer">
               <ExternalLink />
-              {sent.made ? "Открыть запрос" : "Создать запрос"}
+              {made ? "Открыть запрос" : "Создать запрос"}
             </a>
           </Button>
-        )
-      )}
+        )}
+      </div>
     </div>
   )
 }

@@ -12,7 +12,7 @@ export const indentAt = (code, at) => code.slice(lineStart(code, at)).match(/^[ 
 export const sameEnds = (code, before) => (/\r\n/.test(before) && !/(^|[^\r])\n/.test(before) ? code.replace(/(^|[^\r])(?=\n)/g, '$1\r') : code)
 
 /** One level of indentation, as this file has it. */
-const step = (code) => (/^\t/m.test(code) ? '\t' : /^ {2}\S/m.test(code) ? '  ' : /^ {4}\S/m.test(code) ? '    ' : '  ')
+export const step = (code) => (/^\t/m.test(code) ? '\t' : /^ {2}\S/m.test(code) ? '  ' : /^ {4}\S/m.test(code) ? '    ' : '  ')
 
 /** True when nothing else shares the lines this range is on. */
 const ownLines = (code, start, end) => !code.slice(lineStart(code, start), start).trim() && !code.slice(end, lineEnd(code, end)).trim()
@@ -63,7 +63,12 @@ export function remove(s, mod, list, node) {
   const rest = list.children.filter((c) => c !== node && !(c.start >= start && c.end <= node.start) && !(c.type === 'JSXText' && !c.value.trim()))
   const [open, close] = [list.openingElement ?? list.openingFragment, list.closingElement ?? list.closingFragment]
   if (!rest.length) return void s.remove(open.end, close.start)
-  if (!ownLines(code, start, node.end)) return void s.remove(start, node.end)
+  if (!ownLines(code, start, node.end)) {
+    // The blank that set it apart from the rest of the line would be at the edge of the line.
+    const [before, after] = [code.slice(lineStart(code, start), start), code.slice(node.end, lineEnd(code, node.end))]
+    const [lead, tail] = [after.trim() ? 0 : before.match(/[ \t]*$/)[0].length, before.trim() ? 0 : after.match(/^[ \t]*/)[0].length]
+    return void s.remove(start - lead, node.end + tail)
+  }
   let from = lineStart(code, start)
   let to = Math.min(lineEnd(code, node.end) + 1, code.length)
   // Of two blank lines that would meet, one stays; none stays at the edge of the parent.
@@ -77,13 +82,39 @@ export function remove(s, mod, list, node) {
 /** Blocks of this list are set apart by blank lines. */
 const spaced = (list) => list?.children.some((c) => c.type === 'JSXText' && /\n[ \t]*\n/.test(c.value)) ?? false
 
+/** Where a node begins and ends for the page: a line break at the edge of a text is there for the code only. */
+function edges(code, { type, start, end }) {
+  if (type !== 'JSXText') return [start, end]
+  const raw = code.slice(start, end)
+  const [lead, tail] = [/^[ \t\r\n]*\n[ \t]*/, /[ \t\r]*\n[ \t\r\n]*$/].map((blank) => raw.match(blank)?.[0].length ?? 0)
+  return [start + lead, end - tail]
+}
+
+/** Put `text` next to something that shares its lines. A piece of several lines gets lines of its own where the page loses no space with that. */
+function among(s, mod, list, node, side, text) {
+  const { code } = mod
+  const isBefore = side === 'before'
+  const at = edges(code, node)[isBefore ? 0 : 1]
+  const put = (piece) => void (isBefore ? s.appendLeft(at, piece) : s.appendRight(at, piece))
+  const isLong = text.includes('\n')
+  const indent = indentAt(code, at)
+  const isEdge = !(isBefore ? code.slice(lineStart(code, at), at) : code.slice(at, lineEnd(code, at))).trim()
+  if (isEdge && (isLong || node.type === 'JSXText')) return put(isBefore ? `${indented(text, indent)}\n${indent}` : `\n${indent}${indented(text, indent)}`)
+  const [{ end: from }, { start: to }] = [list.openingElement ?? list.openingFragment, list.closingElement ?? list.closingFragment]
+  if (!isLong || at !== (isBefore ? from : to) || !/^\S(.*\S)?$/.test(code.slice(from, to))) return put(indented(text, indent))
+  // The parent is all in one line, and opens up.
+  const inner = indent + step(code)
+  const parts = [indented(text, inner), '']
+  if (!isBefore) parts.reverse()
+  s.appendLeft(from, `\n${inner}${parts[0] && `${parts[0]}\n${inner}`}`)
+  s.appendRight(to, `${parts[1] && `\n${inner}${parts[1]}`}\n${indent}`)
+}
+
 /** Put `text` (first line at the margin) next to a block. */
 export function beside(s, mod, list, node, side, text) {
   const { code } = mod
   const start = startOf(mod, list, node)
-  if (!ownLines(code, start, node.end)) {
-    return void (side === 'before' ? s.appendLeft(node.start, text) : s.appendRight(node.end, text))
-  }
+  if (!ownLines(code, start, node.end)) return among(s, mod, list, node, side, text)
   const indent = indentAt(code, start)
   const gap = spaced(list) ? '\n\n' : '\n'
   const block = indent + indented(text, indent)

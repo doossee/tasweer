@@ -13,3 +13,14 @@ test('a picture in a frame is found, also while its page is being loaded anew', 
     assert.equal(pictureIn({ doms: [frame] }), photo)
   }
 })
+
+test('a drawing of the code is one thing, however many lines it has', () => {
+  const ownerDocument = { defaultView: { getComputedStyle: () => ({ backgroundImage: 'none' }) } }
+  const svg = { localName: 'svg', textContent: 'Чашка', ownerDocument }
+  // Its name is for those who cannot see it, and is no word of the link around it.
+  const link = (more = '') => ({ localName: 'a', textContent: `Чашка ${more}`, ownerDocument, querySelectorAll: () => [svg] })
+  const isIt = (dom) => dom === svg
+  for (const dom of [svg, link()]) assert.equal(pictureIn({ doms: [dom] }, isIt), svg)
+  assert.equal(pictureIn({ doms: [link('кофе')] }, isIt), null)
+  assert.equal(pictureIn({ doms: [svg] }), null)
+})

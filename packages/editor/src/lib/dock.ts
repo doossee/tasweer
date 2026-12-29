@@ -1,5 +1,5 @@
 // The panel on the right. Two things are always at hand in it, the rest comes for a while and goes.
-export type Tab = "props" | "layers" | "changes" | "check" | "system" | "keys"
+export type Tab = "props" | "layers" | "changes" | "skin" | "check" | "system" | "keys"
 
 export const MAIN: Tab[] = ["props", "layers"]
 const isMain = (tab: Tab) => MAIN.includes(tab)

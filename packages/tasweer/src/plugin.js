@@ -46,6 +46,15 @@ const STAGE = 'virtual:tasweer-stage'
 const ICONS = 'virtual:tasweer-icons/'
 /** The stage that stands inside the app itself. */
 const INSIDE = '-inside'
+/**
+ * What the server of each project is at. Vite starts one anew when a file that its settings are made of has been written,
+ * and the new one takes over only once the files are written, and goes on after what the old one has been asked for.
+ * @type {Map<string, { writing?: Promise<unknown>, queue(): Promise<unknown> }>}
+ */
+const servers = new Map()
+/** Answers by the numbers of their requests, for as long as somebody who has lost the connection may ask once more. Nothing is done twice. */
+const answers = new Map()
+const REMEMBERED = 10_000
 
 const posix = (full) => full.split(path.sep).join('/')
 /**
@@ -111,14 +120,16 @@ export default function tasweer(given = {}, chosen = false) {
       const env = clientOf(server)
       adoptProject(config.root)
       options = readConfig(config.root, given)
-      project = new Project({
+      const next = new Project({
         root: config.root,
         options,
         base: config.base,
         publicDir: config.publicDir,
         resolve: async (source, importer) => (await env.pluginContainer.resolveId(source, importer))?.id ?? null,
       })
-      await project.loadPalette()
+      await next.loadPalette()
+      await servers.get(config.root)?.writing
+      project = next
       sessions = new Sessions(config.root)
       project.load(sessions.current)
       phrases = new Phrases({ project: () => arriving ?? project, modules: () => env.moduleGraph.idToModuleMap.values(), send: (event, data) => server.ws.send(event, data) })
@@ -540,6 +551,12 @@ export default function tasweer(given = {}, chosen = false) {
         heard: (step, line) => heardStep(session.id, step, line),
         // What is not an edit goes only when the person has seen that it does.
         ready: () => delivery.auto && delivery.passed && !delivery.mixed.length && !delivery.extra && dispatch(session, delivery).catch(report),
+        same() {
+          if (deliveries.get(session.id) === delivery) deliveries.delete(session.id)
+          Object.assign(session.sent, { marks: delivery.marks, edits: delivery.edits })
+          sessions.save()
+          tell('message')
+        },
       })
       Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries([...writtenIn(project.past), ...edits.filter((e) => !e.stale)].map((e) => [e.uid, e.v ?? 0])) })
       deliveries.set(session.id, delivery)
@@ -554,7 +571,7 @@ export default function tasweer(given = {}, chosen = false) {
     const plainDelivery = () => {
       const { current } = sessions
       const delivery = current && deliveries.get(current.id)
-      if (!delivery) return null
+      if (!delivery || delivery.status === 'stopped') return null
       // Claude may also answer that there is nothing to change.
       const fixing = current.tasks.some((task) => task.id === delivery.fixing && (working(task) || task.status === 'review'))
       return { ...delivery.plain(), id: current.id, auto: delivery.auto, outdated: delivery.print !== printOf(), fixing }
@@ -616,11 +633,10 @@ export default function tasweer(given = {}, chosen = false) {
       const look = async (pick, isLast = false) => {
         const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
         const after = async (file) => wordsFor(file, await plan.after(prefix + file))
-        const files = new Map()
-        for (const file of new Set(project.edits.map((e) => then(e.file)))) if (plan.files.includes(prefix + file)) files.set(file, await after(file))
+        const edited = [...new Set(project.edits.map((e) => then(e.file)))].filter((file) => plan.files.includes(prefix + file))
+        const files = new Map(await Promise.all(edited.map(async (file) => [file, await after(file)])))
         // What the person has sent is no version of somebody else: whatever they have made of it since then stays.
-        const before = new Map()
-        if (isBack) for (const file of files.keys()) if ((await asSent(file)) !== null) before.set(file, await asSent(file))
+        const before = new Map((await Promise.all((isBack ? edited : []).map(async (file) => [file, await asSent(file)]))).filter(([, text]) => text !== null))
         const how = { isBack: isTheSame, nameOf, moved, read }
         const own = new Set(project.forecast(before, { ...how, pick: () => undefined, isLook: true }).disputes.map((d) => d.key))
         const drafts = project.forecast(files, { ...how, pick: (key) => (own.has(key) ? 'mine' : pick(key)), isLook: !isLast })
@@ -788,15 +804,27 @@ export default function tasweer(given = {}, chosen = false) {
       }
       return { live: mod && project.tried(mod), words: all?.files.has(file) ? words : null }
     }
+    /**
+     * What an open request needs when no server can merge it any more: an update of the folder, or only to be sent once more.
+     * Others go on in both branches, so with every look at the server it may be something else.
+     */
+    const needsOf = async ({ server, branch, target, seen, needs }) => {
+      const [last, fresh] = await Promise.all([branch, target].map((name) => repo.ref(`refs/remotes/${server}/${name}`)))
+      if (!last || !fresh) return { needs: null }
+      const now = `${last} ${fresh}`
+      const isFine = seen === now ? !needs : await repo.goTogether(last, fresh).catch(() => true)
+      return { seen: now, needs: isFine ? null : (await repo.isIn(fresh, 'HEAD')) ? 'sending' : 'update' }
+    }
     /** Edits that came back with the code of the branch are not edits any more. */
     async function accept() {
       for (const session of sessions.list) {
         const { sent } = session
         if (!sent || sent.taken) continue
         sent.merged ||= await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent)
+        Object.assign(sent, sent.merged ? { needs: null } : await needsOf(sent))
         // On the branch that was sent the folder has them too, but only for as long as the person looks at it.
         if (!(sent.merged || sent.task) || !(await repo.holds('HEAD', sent))) continue
-        sent.taken = true
+        Object.assign(sent, { taken: true, needs: null })
         const own = session === sessions.current ? project : session
         const left = own.edits.filter((e) => sent.marks[e.uid] !== (e.v ?? 0))
         const gone = own.edits.filter((e) => !left.includes(e))
@@ -816,7 +844,6 @@ export default function tasweer(given = {}, chosen = false) {
       // Files committed meanwhile by hand are no longer ours to commit.
       for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
     }
-    reopen()
     sweepCopies(repo)
     project.assets.sweep(needed())
     server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
@@ -871,6 +898,9 @@ export default function tasweer(given = {}, chosen = false) {
           await reopen()
           await accept()
           if (undoable) undoable.print ??= printNow()
+          // Why something could not be sent is another matter by now, and what was typed for it stays.
+          const last = deliveries.get(sessions.current?.id)
+          if (last?.status === 'failed') last.stop()
         }
         await stand(true)
         const next = await state()
@@ -901,7 +931,18 @@ export default function tasweer(given = {}, chosen = false) {
     const urls = (options.urls ?? []).filter((u) => u.mode === 'code').map((u) => new URL(u.url).host)
     const allowed = (host) => /^(localhost|[\w-]+\.localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) || urls.includes(host)
     // Requests change shared drafts, so they run one after another.
-    let queue = Promise.resolve()
+    const before = servers.get(config.root)
+    const now = { writing: null, queue: () => queue }
+    let queue = reopen()
+    if (before) {
+      const listening = new Promise((done) => (server.httpServer ? server.httpServer.once('listening', done) : done()))
+      queue = listening.then(before.queue).then(() => {
+        sessions = new Sessions(config.root)
+        project.load(sessions.current)
+        return reopen()
+      })
+    }
+    servers.set(config.root, now)
 
     /** Pictures that the page has got by an address that does not tell one version from another, by what was in them. */
     const given = new Map()
@@ -1056,9 +1097,9 @@ export default function tasweer(given = {}, chosen = false) {
       },
       paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
       /** A picture for the site. It waits until an edit puts it somewhere. */
-      'picture-keep': ({ data }) => project.assets.keep(data),
+      'picture-keep': ({ data }) => new Images(project).keep(data),
       /** Those that the project has, to choose one of them. */
-      'picture-list': ({ src }) => ({ pictures: new Images(project).choice(src) }),
+      'picture-list': ({ src, drawn }) => ({ pictures: new Images(project).choice(src, drawn) }),
       /** Whether another picture can take the place of this one, and where the code names it. */
       image: (asked) => project.findImage(asked),
       icon: (asked) => project.findIcon(asked),
@@ -1401,7 +1442,12 @@ export default function tasweer(given = {}, chosen = false) {
       server.httpServer?.once('listening', look)
       server.httpServer?.once('close', () => clearInterval(timer))
     }
-    const write = async (said) => {
+    const write = (said) => {
+      const done = writeAll(said)
+      now.writing = done.catch(() => {})
+      return done
+    }
+    const writeAll = async (said) => {
       project.showOriginal = false
       const before = project.edits
       const count = before.length
@@ -1415,7 +1461,11 @@ export default function tasweer(given = {}, chosen = false) {
         project.past.at(-1).files[file].first = !written.has(file)
         written.add(file)
       }
-      if (sessions.current) sessions.current.applied += count - project.edits.length
+      if (sessions.current) {
+        Object.assign(sessions.current, project.state(), { written: [...written], applied: sessions.current.applied + count - project.edits.length })
+        // A server that is started anew because of these files has to know that they are written.
+        sessions.save()
+      }
       return files
     }
 
@@ -1559,7 +1609,13 @@ export default function tasweer(given = {}, chosen = false) {
           if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')
           return handler(body)
         }
-        const result = apart ? run() : queue.then(run)
+        const id = req.headers['x-tasweer-id']
+        const result = answers.get(id) ?? (apart ? run() : queue.then(run))
+        if (id && !answers.has(id)) {
+          answers.set(id, result)
+          const forget = () => setTimeout(() => answers.delete(id), REMEMBERED).unref()
+          Promise.resolve(result).then(forget, forget)
+        }
         if (!apart) queue = result.catch(() => {})
         const answer = await result
         const have = req.headers['x-tasweer-have']

@@ -1,6 +1,7 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
+import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
@@ -10,6 +11,7 @@ import { classesNow, redress } from './looks.js'
 import { renamed } from './names.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
+import { changeOf } from './skin.js'
 import { placesOf } from './sources.js'
 
 export { EditError }
@@ -135,11 +137,18 @@ const change = {
   },
   list: (s, mod, edit) => changeList(s, mod.file, mod.code, mod.ast, edit),
   icon: changeIcon,
+  /** Another colour of the whole site, or how round its corners are. */
+  token(s, mod, edit) {
+    const { start, end, text } = changeOf(mod.file, mod.code, edit)
+    if (start < end) s.overwrite(start, end, text)
+    else s.appendLeft(start, text)
+  },
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
   },
   /** An attribute shows another picture. Whatever else named the old one, for other screens or in other kinds, goes. */
   picture(s, mod, edit) {
+    if (edit.drawn) return changeDrawing(s, mod, edit)
     const element = need(mod.elements, edit.id)
     const { value } = attrNode(element, edit.name) ?? {}
     const node = placesOf(value)[edit.at]?.node

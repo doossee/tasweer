@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { ApplyButton } from "@/components/ApplyButton"
@@ -25,6 +25,7 @@ import { gistOf } from "@/components/SendPanel"
 import { SessionMenu } from "@/components/SessionMenu"
 import { ChatPanel } from "@/components/ChatPanel"
 import { SidePanel, type TabInfo } from "@/components/SidePanel"
+import { SkinPanel } from "@/components/SkinPanel"
 import { SiteEdge } from "@/components/SiteEdge"
 import { SiteSearch } from "@/components/SiteSearch"
 import { StateMenu, StateNote } from "@/components/StateMenu"
@@ -35,17 +36,19 @@ import { WidthsDialog } from "@/components/WidthsDialog"
 import { Button } from "@/components/ui/button"
 import { Menu, MenuContent, MenuTrigger } from "@/components/ui/menu"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
+import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Task, type Where } from "@/lib/api"
+import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Skin, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
+import { canReplace } from "@/lib/drawings"
 import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
-import { faceOf, hasWordsInRow, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
+import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -55,11 +58,13 @@ import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { aroundAll, blockOf, chainOf, homeIn, homeOf, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { holderOf, pictureIn, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
-import { usePictures } from "@/lib/pictures"
+import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
+import { keep, usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
 import { isAmong, learnPages, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
+import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
 import { itemOf, nameOfThing, stepsOf, useThings } from "@/lib/things"
@@ -112,7 +117,7 @@ const NONE: string[] = []
 const USEFUL = ["Правка", "Панели", "Режимы", "Области"]
 const ICONS: Partial<Record<CommandId, LucideIcon>> = {
   list: PanelLeft, panel: PanelRight, edit: MousePointer2, view: Eye, layers: LayersIcon, props: SlidersHorizontal, claude: MessageSquare,
-  changes: FileDiff, check: ScanSearch, system: Component, keys: Keyboard, insert: Plus, undo: Undo2, redo: Redo2, state: CircleDashed,
+  changes: FileDiff, skin: SwatchBook, check: ScanSearch, system: Component, keys: Keyboard, insert: Plus, undo: Undo2, redo: Redo2, state: CircleDashed,
 }
 
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say: Say }
@@ -283,6 +288,24 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const devices = useMemo<Device[]>(() => (view === "desktop" ? [{ ...DESKTOP, width: wide }] : (VIEWS[view] ?? [{ id: "main", name: "Своя ширина", width: Number(view) }])), [view, wide])
   /** A device that left the screen leaves an empty document behind. */
   const frames = useMemo(() => Object.fromEntries(devices.flatMap(({ id }) => (allFrames[id] ? [[id, allFrames[id]]] : []))), [allFrames, devices])
+  /** A colour of the whole site that is being tried on. With every move of the pointer it is another one, so it goes past the state, or the whole window would be drawn anew. */
+  const skin = useRef<{ now: Skin; trial: Trial | null }>({ now: model.skin, trial: null })
+  skin.current.now = model.skin
+  const paintPages = useCallback(() => {
+    const { now, trial } = skin.current
+    for (const { contentDocument } of document.querySelectorAll("iframe")) if (contentDocument) paintSkin(contentDocument, now, trial)
+  }, [])
+  useLayoutEffect(paintPages, [model.skin, frames])
+  const trySkin = useCallback((trial: Trial | null) => {
+    skin.current.trial = trial
+    paintPages()
+  }, [])
+  /** The colour that the panel with all of them has to open. */
+  const [tone, setTone] = useState<{ name: string } | null>(null)
+  const openSkin = (name?: string) => {
+    setTone(name ? { name } : null)
+    showTab("skin")
+  }
   const [matches, setMatches] = useState<Record<string, Match>>({})
   const frame: { doc: Document; tree: Tree } | undefined = Object.values(frames)[0]
   const canvas = useRef<HTMLDivElement>(null)
@@ -296,9 +319,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const chosen = copies[copy] ?? copies[0]
   /** The picture that is selected, or that what is selected only frames. */
   const picture = useMemo(() => {
-    const dom = chosen && !more.length ? pictureIn(chosen) : null
+    // A small drawing is an icon where the project has a set to take another one from.
+    const draws = (svg: Element) => canReplace(model, frame!.tree, svg, entered) && !(model.icons.length && iconIn([svg]))
+    const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
-  }, [chosen, more, model])
+  }, [chosen, more, model, entered])
   knowPage(frame?.tree, [chosen, ...more.map((id) => frame?.tree.byId.get(id)?.[moreAt?.[id] ?? 0])].filter((n) => n !== undefined))
   /** The component whose insides are worked with: the one that is open, or else the one that the selected block is a part of. */
   const home = current ? homeOf(model, current, entered) : entered
@@ -337,13 +362,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const session = model.sessions.find((s) => s.id === model.session)
   const sent = session?.sent
   const underway = delivery && (delivery.fixing || ["preparing", "sending"].includes(delivery.status))
-  const way = useRef({ status: delivery?.status, key: delivery?.key, at: sent?.at, session: model.session })
+  const way = useRef({ status: delivery?.status, key: delivery?.key, at: sent?.at, needs: sent?.needs, session: model.session })
   // The same with the checks and the sending: they go on while the person is busy with something else.
   useEffect(() => {
     const was = way.current
-    way.current = { status: delivery?.status, key: delivery?.key, at: sent?.at, session: model.session }
+    way.current = { status: delivery?.status, key: delivery?.key, at: sent?.at, needs: sent?.needs, session: model.session }
     if (was.session !== model.session) return
     const look = { label: "Посмотреть", run: () => showTab("changes") }
+    // Others have gone on meanwhile, and nobody else here would tell.
+    if (sent?.needs === "update" && !was.needs && sent.at === was.at && !inSight(dock, "changes")) return say(`В ${sent.target} изменили те же места, что и в ваших правках на проверке`, false, look)
     if (sent && sent.at !== was.at) {
       const { url } = sent
       say(sent.made ? "Правки отправлены на проверку" : `Ветка ${sent.branch} отправлена`, false, url ? { label: sent.made ? "Открыть запрос" : "Создать запрос", run: () => window.open(url) } : undefined)
@@ -352,7 +379,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (delivery.status === "failed") say("Отправить не получилось", true, look)
     } else return
     if (inDesktop) tell("ready")
-  }, [delivery?.key, delivery?.status, sent?.at, model.session])
+  }, [delivery?.key, delivery?.status, sent?.at, sent?.needs, model.session])
   const { translation } = model
   const translating = useRef(translation.busy)
   useEffect(() => {
@@ -626,8 +653,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** On another page it would go where nobody sees it. */
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
   const insert = (piece: Piece) => {
-    const row = "icon" in piece && target && hasWordsInRow(target, chosen?.doms[0]) ? chosen!.doms[0] : null
-    if (row && "icon" in piece) return void putInto({ into: target!.id, first: true }, sizesIcons(row) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
+    const row = "icon" in piece && target ? rowOf(model, chosen) : null
+    if (row && "icon" in piece) return void putInto({ into: row, first: true }, sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
     void (place ? putInto(place, piece) : setCarried(piece))
   }
 
@@ -689,8 +716,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     say(text, bad)
   }
   /** Before the files change, the page is tried at every common width. */
-  const check = () => checkWidths(path).catch(() => [])
+  const check = () => checkWidths(path, frame?.doc).catch(() => [])
   const tryApply = async (then: "apply" | "send" = "apply") => {
+    // Colours and corners take no room, so a page is as wide with them as it was.
+    if (model.edits.every((e) => e.stale || e.type === "token")) return finishers[then]()
     setChecking(true)
     let found = (await check()).filter((p) => !accepted.current.has(problemKey(p)))
     // The page may have been broken before: only what these edits have caused is worth a stop.
@@ -858,6 +887,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return toggleCheck()
       case "layers":
       case "changes":
+      case "skin":
       case "system":
       case "keys":
         return toggleTab(id)
@@ -1127,7 +1157,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setAsking((n) => n + 1)
     if (text) setAsked(text)
   }
-  const pictures = usePictures(say, () => askClaude())
+  const pictures = usePictures({ say, onAdded: () => askClaude(), onPaste: (files) => pastePictures(files) })
   const photos = usePhotos({
     tree: frame?.tree,
     say,
@@ -1170,8 +1200,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Where another icon is being chosen, and for which block. */
   const [picking, setPicking] = useState<{ id: string | null; at: "bar" | "panel" } | null>(null)
   useEffect(() => void (picking && picking.id !== current && setPicking(null)), [current])
+  const drawn = icon && frame?.tree ? spotOf(icon.svg, frame.tree) : null
   const iconDoing: IconDoing | null = icon && {
     icon,
+    own: drawn && { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) },
     at: picking?.id === current ? picking.at : null,
     onOpen: (at) => setPicking(at && { id: current, at }),
     async put(choice, places) {
@@ -1219,6 +1251,39 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     void photos.put(files, null)
   }
   const takesPictures = !staged && !model.showOriginal
+  /** A picture that comes without a place goes where it is meant: over the selected picture or icon, before the words of a button, and otherwise beside the selected block. One that is `added` leaves the others as they are. */
+  const putHere = async (file: File, added = false) => {
+    const tree = frame?.tree
+    if (tool !== "select" || !tree) return bringPictures([file])
+    const photo = await keep(file).catch((error) => void say(error.message, true))
+    if (!photo) return
+    const doms = thing?.inner ? [itemOf(thing) ?? []].flat() : more.length ? [] : (chosen?.doms ?? [])
+    const svg = photo.icon ? iconIn(doms) : null
+    const dom = picture ?? (svg && canReplace(model, tree, svg, entered) ? svg : null)
+    const over = dom && !added ? spotOf(dom, tree) : null
+    const row = photo.icon && target ? rowOf(model, chosen) : null
+    const to: Place | null = thing?.inner ? null : row ? { into: row, first: true } : place
+    if (over || to) void putPictures([file], over ? { over } : { place: to! }, tree)
+    else setCarried({ files: [file] })
+  }
+  /** What a menu puts on the site: a picture that has been copied elsewhere, or a block. Of blocks it is known without asking the browser, which may ask the person in turn. */
+  const pasteAny = async () => {
+    if (clip && !(await isClipboardOpen())) return paste(clip)
+    const file = await askClipboard().catch((error) => clip ? null : void say(error.message, true))
+    if (file) takesPictures ? void putHere(file) : pictures.add([file])
+    else if (clip) paste(clip)
+    else if (file === null) say("В буфере нет ни блока, ни картинки")
+  }
+  /** Figma and sites of icons give drawings, and these are parts of a page. Anything else may be a shot of something that Claude is to look at, and the person says when it is not. */
+  const pastePictures = (files: File[]) => {
+    if (!takesPictures || files.length > 1) return false
+    const [file] = files
+    if (file.type === SVG) return void putHere(file), true
+    if (picture) say("Картинка в чате, и Claude её увидит", false, { label: "Поставить вместо выбранной", run: () => void latestPut.current(file) })
+    return false
+  }
+  const latestPut = useRef(putHere)
+  latestPut.current = putHere
   const shoot = async () => {
     const shot = await shootPage(canvas.current!, where().width)
     shot ? pictures.add([shot], true) : say("Снимок не получился", true)
@@ -1265,6 +1330,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
+    skin: { label: "Цвета сайта", icon: SwatchBook },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },
     keys: { label: "Клавиши", icon: Keyboard },
@@ -1277,10 +1343,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       alike={twins}
       thing={thing}
       onThing={onThing}
-      clip={Boolean(clip)}
+      clip={Boolean(clip) || canAsk()}
       look={Boolean(look)}
       actions={actions}
-      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: () => askClaude(), whole: onThing.leave, reload }}
+      doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload }}
       onSelect={pick}
       onSelectAll={selectAll}
     />
@@ -1300,17 +1366,27 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         )
       case "props":
         return (
-          <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            {staged ? (
-              <ComponentInspector model={model} component={staged} look={cell} actions={actions} />
-            ) : picks.length > 1 ? (
-              <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
-            ) : current ? (
-              <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
-            ) : (
-              <PanelNote className="p-4">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
-            )}
-          </div>
+          <SkinContext value={openSkin}>
+            <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+              {staged ? (
+                <ComponentInspector model={model} component={staged} look={cell} actions={actions} />
+              ) : picks.length > 1 ? (
+                <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
+              ) : current ? (
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
+              ) : (
+                <div className="flex flex-col gap-2 p-2">
+                  <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
+                  {model.skin.colors.length > 0 && (
+                    <RowButton onClick={() => openSkin()}>
+                      <SwatchBook className="text-muted-foreground" />
+                      Цвета всего сайта
+                    </RowButton>
+                  )}
+                </div>
+              )}
+            </div>
+          </SkinContext>
         )
       case "changes":
         return (
@@ -1335,6 +1411,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             say={say}
           />
         )
+      case "skin":
+        return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: "Цвета сайта" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
       case "check":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -1420,6 +1498,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           onOpenChange={setInserting}
           onInsert={insert}
           onPicture={() => photos.pick(place)}
+          onPaste={(file) => void putHere(file, true)}
           ref={plus}
         />
       )}
@@ -1503,11 +1582,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   <PanelRight />
                 </Button>
               </Tooltip>
-              {(model.edits.length > 0 || model.written.length > 0 || delivery || model.choice) && (
+              {(model.edits.length > 0 || model.written.length > 0 || delivery || model.choice || (sent && !sent.merged)) && (
                 <Tooltip label="Изменения" command="changes">
-                  <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", model.choice ? "text-component" : delivery && !underway && (delivery.passed ? "text-component" : "text-destructive"))} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
+                  <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", model.choice ? "text-component" : delivery ? !underway && (delivery.passed ? "text-component" : "text-destructive") : sent?.needs && "text-custom")} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
                     {underway && !model.choice && <LoaderCircle className="animate-spin text-component" />}
-                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : "Записано"}
+                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : model.written.length ? "Записано" : "На проверке"}
                   </Button>
                 </Tooltip>
               )}
@@ -1517,7 +1596,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               )}
               {model.edits.length > 0 && (
-                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking || Boolean(model.choice)} sent={session?.status === "sent"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
+                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking || Boolean(model.choice)} sent={session?.status === "sent" && sent?.needs !== "sending"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
               )}
             </div>
           </div>
@@ -1561,7 +1640,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                        <SkinContext value={openSkin}>
+                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                        </SkinContext>
                       ))
                     }
                     handles={
@@ -1625,7 +1706,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   />
                 ))}
             </div>
-            {staged && <ComponentStage key={staged.key} component={staged} look={cell} onPick={setCell} />}
+            {staged && <ComponentStage key={staged.key} component={staged} look={cell} onPick={setCell} onReady={paintPages} />}
             {comparing && (
               <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
             )}
@@ -1752,6 +1833,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           trees={devices.flatMap((d) => frames[d.id]?.tree ?? [])}
           plus={plus}
           note={photos.choice.over ? "Наведите на картинку, чтобы примерить её" : (goesTo ?? "Выберите картинку, потом место на сайте")}
+          say={say}
         />
       )}
       {problems && (

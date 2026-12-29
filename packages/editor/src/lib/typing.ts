@@ -55,20 +55,50 @@ export function partsOf(phrase: string, shown: string): Part[] | null {
   return found && words.flatMap((word, i): Part[] => [...(i ? [{ code: codes[i - 1], shown: found[i] }] : []), ...(word ? [word] : [])])
 }
 
-/** A hint is no text of the page, so the box is laid over its field, and looks like it. In a window it has to be inside: many of them take the keyboard back. */
+/** Lays the box over the page. In a window it has to be inside: many of them take the keyboard back. */
+function layAt({ left, top }: { left: number; top: number }, box: HTMLElement, by: Element) {
+  Object.assign(box.style, { position: 'absolute', left: 0, top: 0, zIndex: 9999 })
+  ;(by.closest('dialog, [role=dialog]') ?? by.ownerDocument.body).append(box)
+  const at = box.getBoundingClientRect()
+  Object.assign(box.style, { left: `${left - at.left}px`, top: `${top - at.top}px` })
+}
+
+/** A hint is no text of the page, so the box is laid over its field, and looks like it. Returns how the hint comes back. */
 function layOver(field: Field, box: HTMLElement) {
   const d = field.ownerDocument
   const view = d.defaultView!
   const look = view.getComputedStyle(field)
-  const { left, top, width, height } = field.getBoundingClientRect()
+  const place = field.getBoundingClientRect()
   const { padding, borderWidth, font, letterSpacing, textAlign } = look
-  Object.assign(box.style, { position: 'absolute', left: 0, top: 0, zIndex: 9999, boxSizing: 'border-box', width: `${width}px`, height: `${height}px`, overflow: 'hidden', border: 'solid transparent', padding, borderWidth, font, letterSpacing, textAlign })
+  Object.assign(box.style, { boxSizing: 'border-box', width: `${place.width}px`, height: `${place.height}px`, overflow: 'hidden', border: 'solid transparent', padding, borderWidth, font, letterSpacing, textAlign })
   box.style.color = view.getComputedStyle(field, '::placeholder').color
   // One line stands in the middle of its field.
   if (field.matches('input')) Object.assign(box.style, { whiteSpace: 'pre', lineHeight: `${field.clientHeight - Number.parseFloat(look.paddingTop) - Number.parseFloat(look.paddingBottom)}px` })
-  ;(field.closest('dialog, [role=dialog]') ?? d.body).append(box)
-  const at = box.getBoundingClientRect()
-  Object.assign(box.style, { left: `${left - at.left}px`, top: `${top - at.top}px` })
+  layAt(place, box, field)
+  const hint = field.placeholder
+  field.placeholder = ''
+  return () => (box.remove(), (field.placeholder = hint))
+}
+
+/** Words of a drawing have no room for a box among them. */
+const isDrawn = (words: Text) => words.parentElement?.closest('svg, foreignObject')?.localName === 'svg'
+/** It is laid over them too, and they are out of sight meanwhile. */
+function layOverDrawn(words: Text, box: HTMLElement) {
+  const by = words.parentElement as Element as SVGTextContentElement
+  const { fontFamily, fontWeight, fontStyle, fontSize, fill, textAnchor } = words.ownerDocument.defaultView!.getComputedStyle(by)
+  const place = rangeOf(words).getBoundingClientRect()
+  const { a, b } = by.getScreenCTM()!
+  Object.assign(box.style, { fontFamily, fontWeight, fontStyle, fontSize: `${Number.parseFloat(fontSize) * Math.hypot(a, b)}px`, lineHeight: `${place.height}px`, width: 'max-content', whiteSpace: 'pre' })
+  if (!fill.startsWith('url')) box.style.color = fill
+  // They grow to where they would grow in the drawing.
+  box.style.transform = { middle: 'translateX(-50%)', end: 'translateX(-100%)' }[textAnchor] ?? ''
+  layAt(place, box, by)
+  by.style.visibility = 'hidden'
+  return () => {
+    box.remove()
+    by.style.visibility = ''
+    if (!by.getAttribute('style')) by.removeAttribute('style')
+  }
 }
 
 const PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
@@ -99,11 +129,7 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   }
   const said = () => line([...box.childNodes].map((n) => (n as HTMLElement).dataset?.code ?? n.textContent).join(''))
   const was = said()
-  const hint = isField(words) ? words.placeholder : ''
-  if (isField(words)) {
-    layOver(words, box)
-    words.placeholder = ''
-  } else words.replaceWith(box)
+  const back = isField(words) ? layOver(words, box) : isDrawn(words) ? layOverDrawn(words, box) : (words.replaceWith(box), () => box.replaceWith(words))
   box.focus()
   const selection = d.getSelection()
   selection?.selectAllChildren(box)
@@ -122,10 +148,7 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
     gone.disconnect()
     win.removeEventListener('pagehide', leave)
     if (!press) free()
-    if (isField(words)) {
-      box.remove()
-      words.placeholder = hint
-    } else box.replaceWith(words)
+    back()
     onDone(save && next !== was ? next : null, press)
     release()
   }

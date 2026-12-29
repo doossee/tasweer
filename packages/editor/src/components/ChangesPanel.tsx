@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2, X } from "lucide-react"
+import { ArrowRight, Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
 import { ChoicePanel } from "@/components/ChoicePanel"
+import { Swatch } from "@/components/ColorField"
 import { DiffFile } from "@/components/DiffFile"
 import { stayed, TranslateButton } from "@/components/RestNote"
 import { gistOf, SendPanel, SentNote } from "@/components/SendPanel"
@@ -16,6 +17,7 @@ import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Mo
 import type { IconChoice } from "@/lib/icons"
 import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
+import { turnOf } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 import { blockOf, isHeldUp, leftIn, linesOf, madeIn, plural, seenAt } from "@/lib/words"
 
@@ -73,6 +75,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
   const [edit] = edits
   const lines = edits.flatMap((e) => linesOf(model, e).map((line) => ({ ...line, uid: e.uid })))
   const about = aboutOf(model, edit, page)
+  const turn = turnOf(model.skin, edit)
   const drop = (label: string, icon: ReactNode, uid: string | string[], changes?: Changes) => (
     <Button variant="ghost" size="icon-sm" className="pointer-events-auto text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100" aria-label={label} title={label} onClick={() => onDrop(uid, changes)}>
       {icon}
@@ -88,6 +91,13 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
               {text}
               <Mark>{mark}</Mark>
             </p>
+            {turn && (
+              <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                <Swatch color={turn[0]} />
+                <ArrowRight className="size-3" />
+                <Swatch color={turn[1]} />
+              </span>
+            )}
             {/* Without the first words there is nothing that the others would be a translation of. */}
             {lines.length > 1 && (back || uid !== edit.uid) && drop("Убрать только это", <X />, uid, back)}
           </div>
@@ -127,8 +137,11 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
 
   if (model.choice) return <ChoicePanel key={model.choice.about} model={model} choice={model.choice} page={page} isHere={isHere} onShow={onBlock} resolveColor={resolveColor} drawIcon={drawIcon} send={send} say={say} />
   if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} say={say} onBack={() => setAside(delivery.key)} onFix={onFix} />
-  const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
-  if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
+  const isEmpty = !model.edits.length && !model.written.length
+  /** Nothing has been edited since then, but the request cannot be merged without the new code. */
+  const isLate = session?.status === "sent" && sent?.needs === "sending"
+  const note = sent && <SentNote sent={sent} model={model} isEmpty={isEmpty} busy={busy} onSend={onSend} send={send} say={say} />
+  if (isEmpty) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
     <>
       {note}
@@ -170,7 +183,7 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
         </div>
       </div>
       {/* When all of it has been sent, there is nothing left to do here. */}
-      <footer hidden={session?.status === "sent" && !live} className="flex shrink-0 flex-col gap-2 p-2.5">
+      <footer hidden={session?.status === "sent" && !live && !isLate} className="flex shrink-0 flex-col gap-2 p-2.5">
         {model.git.repo ? (
           <>
             <Button variant="ghost" size="sm" className="self-start px-1.5 text-muted-foreground" aria-expanded={committing} onClick={() => setCommitting(!committing)}>
@@ -218,10 +231,10 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
           </Button>
         ) : (
           model.git.server &&
-          session?.status !== "sent" && (
+          (session?.status !== "sent" || isLate) && (
             <Button disabled={busy || (!live && !model.written.length)} onClick={onSend}>
               <SendIcon />
-              {sent && !sent.merged ? "Отправить новые правки" : "Отправить на проверку"}
+              {isLate ? "Отправить ещё раз" : sent && !sent.merged ? "Отправить новые правки" : "Отправить на проверку"}
             </Button>
           )
         )}

@@ -77,7 +77,7 @@ export const otherName = (name) => `${name.replace(/Icon$/, '')}Icon`
 const wanted = ({ name, source }) => [{ component: name, imported: name, importPath: source, other: otherName(name) }]
 
 /** Attributes that say how a drawing behaves where it stands, and not how it is drawn. */
-const STAYS = /^(key|ref|className|style|id|role|title|slot|tabIndex|on[A-Z]\w*|aria-.*|data-.*)$/
+export const STAYS = /^(key|ref|className|style|id|role|title|slot|tabIndex|on[A-Z]\w*|aria-.*|data-.*)$/
 
 const attrOf = (name, value) => (value === true ? name : typeof value === 'string' && !/["\\\n]/.test(value) ? `${name}="${value}"` : `${name}={${JSON.stringify(value)}}`)
 /** The markup of an icon. */

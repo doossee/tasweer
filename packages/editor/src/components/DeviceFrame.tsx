@@ -14,14 +14,15 @@ import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
 import { distances } from "@/lib/distances"
+import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
-import { iconIn } from "@/lib/icons"
+import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
-import { holderOf, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
+import { holderOf, isImage, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { blockOf, chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -438,19 +439,22 @@ export function DeviceFrame(props: Props) {
   const seen = props.thing?.inner && chosen.length ? itemOf(props.thing) : null
   const part = seen?.ownerDocument === doc() ? rectOfThing(seen!) : null
 
-  /** The lines of a small drawing are not picked one by one: it is the icon that is meant. */
-  const wholeIcon = (hit: TreeNode | null) => {
-    const svg = hit?.doms[0]?.parentElement?.closest("svg")
-    return (svg && iconIn([svg]) && nodeOf(svg)) || hit
+  const draws = (svg: Element) => canReplace(model, tree!, svg, entered)
+  /** The lines of a drawing are not picked one by one: it is the whole that is meant. In a large one they are, once one of them is picked already. */
+  const wholeDrawing = (hit: TreeNode | null) => {
+    const svg = hit?.doms[0] && drawingAround(hit.doms[0])
+    if (!svg || svg === hit.doms[0]) return hit
+    const isInside = chosen[0]?.doms.some((dom) => dom !== svg && svg.contains(dom))
+    return ((iconIn([svg]) || (!isInside && draws(svg))) && nodeOf(svg)) || hit
   }
-  const aimedAt = (hit: TreeNode | null) => meant(model, tree!, wholeIcon(hit), entered, chosen[0])
+  const aimedAt = (hit: TreeNode | null) => meant(model, tree!, wholeDrawing(hit), entered, chosen[0])
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
     const hit = nodeAt(e)
     if (!isDeep(e)) return aimedAt(hit)
-    // Only in an icon that is picked already a press goes on to its lines.
-    const icon = wholeIcon(hit)
-    return icon && !chosen.includes(icon) ? icon : hit
+    // Only in a drawing that is picked already a press goes on to its lines.
+    const drawing = wholeDrawing(hit)
+    return drawing && !chosen.includes(drawing) ? drawing : hit
   }
 
   /** Where the pointer is over the site, and where in the window it was pressed last. */
@@ -611,9 +615,10 @@ export function DeviceFrame(props: Props) {
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
-    const picture = pictureAt(doc()!, x, y, true)
-    setPhoto(picture && spotOf(picture, tree!))
-    setIcon(iconAt(point(e)))
+    const icon = iconAt({ x, y })
+    const picture = pictureAt(doc()!, x, y, draws, true)
+    setPhoto(picture && picture !== icon ? spotOf(picture, tree!) : null)
+    setIcon(icon)
     setButton(isPressable(doc()!.elementFromPoint(x, y)) ? { x, y } : null)
   }
   const ownText = ({ doms }: TreeNode) => (doms.flatMap((dom) => [...dom.childNodes]).find((n) => n.nodeType === 3 && n.nodeValue!.trim()) as Text | undefined) ?? null
@@ -633,10 +638,12 @@ export function DeviceFrame(props: Props) {
     if (!picked) return
     const icon = iconAt({ x, y })
     if (icon) return props.onIcon(icon, tree!)
-    const picture = pictureAt(doc()!, x, y)
-    const spot = picture && spotOf(picture, tree!)
-    const said = spot ? null : wordsAt(doc()!, x, y)
-    const isAimed = said && isOn(said, x, y)
+    const picture = pictureAt(doc()!, x, y, draws)
+    const words = wordsAt(doc()!, x, y)
+    const isAimed = words && isOn(words, x, y)
+    // The words of a drawing are words of the page too.
+    const spot = picture && !(isAimed && isDrawing(picture) && picture.contains(words)) ? spotOf(picture, tree!) : null
+    const said = spot ? null : words
     // Something see-through may lie over the words, and then the press has got to another block.
     const from = isAimed ? nodeOf(said) : hit
     if (said && editText(said, from)) return
@@ -647,7 +654,7 @@ export function DeviceFrame(props: Props) {
     const open = own && own.kind !== 'single' && (!part || (own.system && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
     const deeper = () => (open ? open() : part && pick(part))
     if (spot) {
-      pick(holderOf(model, tree!, picture, entered))
+      pick(holderOf(model, tree!, spot.dom, entered))
       return props.onSwap(spot, open)
     }
     // Words under the pointer are what a double click is about, and so is the whole of what holds only them, like a cell of a table.
@@ -820,7 +827,7 @@ export function DeviceFrame(props: Props) {
   })
 
   const page = doc()
-  const view: PageView | null = tree && page && { doc: page, tree, shown, height, point, place, dropsAt, scrollAt }
+  const view: PageView | null = tree && page && { doc: page, tree, shown, height, point, place, dropsAt, scrollAt, draws }
   const aimed = view && props.aim?.(view)
   const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
   const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
@@ -904,10 +911,10 @@ export function DeviceFrame(props: Props) {
                 )}
                 {photo && (
                   <MenuItem keys={words ? undefined : "двойной щелчок"} onSelect={() => props.onSwap(photo)}>
-                    {photo.dom.localName === "img" ? "Заменить картинку…" : "Заменить фон…"}
+                    {isImage(photo.dom) ? "Заменить картинку…" : isDrawing(photo.dom) ? "Заменить рисунок…" : "Заменить фон…"}
                   </MenuItem>
                 )}
-                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{photo.dom.localName === "img" ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
+                {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{isImage(photo.dom) ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>

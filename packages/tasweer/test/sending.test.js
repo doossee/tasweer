@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { open } from './site.js'
+import { colleague, open } from './site.js'
 
 Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
 
@@ -154,6 +154,44 @@ test('вместе с чем-то ещё правки ждут нажатия, �
     model = await site.call('git-update', {})
     assert.deepEqual([model.clash, model.edits.length], [[], 0])
     assert.match(fs.readFileSync(page, 'utf8'), /Приходы[\s\S]*не для коллег/)
+  } finally {
+    await site.close()
+  }
+})
+
+test('запрос, который уже не сольётся, оживает: обновить ветку, выбрать и отправить ещё раз', async () => {
+  const site = await open(CLAUDE, { files, shared: true })
+  const maria = colleague(site)
+  const word = async (value) => site.call('edit', { edit: { type: 'text', id: Object.values((await site.call('model')).elements).find((e) => e.tag === 'h1').id, index: 0, value } })
+  const send = async () => {
+    await site.call('send-start', { auto: true })
+    return site.until((m) => !m.delivery)
+  }
+  const told = ({ sessions: [{ status, sent }], edits }) => [status, sent.needs, edits.map((e) => e.value)]
+  const there = () => site.git('show', 'refs/remotes/origin/fix/title:src/Page.tsx').match(/<h1[^>]*>(.*)<\/h1>/)[1]
+  try {
+    await word('Приходы')
+    assert.deepEqual(told(await send()), ['sent', null, ['Приходы']])
+    // What others do elsewhere moves the edits, and there is nothing new to send because of that.
+    maria.push({ 'src/Page.tsx': [['export function', '// О странице\nexport function']] })
+    site.git('fetch', '-q')
+    assert.deepEqual(told(await site.call('git-update', {})), ['sent', null, ['Приходы']])
+    maria.push({ 'src/Page.tsx': [['Платежи', 'Сводка']] })
+    site.git('fetch', '-q')
+    let model = await site.call('git-update', {})
+    assert.deepEqual([told(model), model.choice.disputes.length], [['sent', null, ['Приходы']], 1])
+    model = await site.call('decide', {})
+    assert.deepEqual(told(model), ['sent', 'sending', ['Приходы']])
+    assert.deepEqual([told(await send()), there()], [['sent', null, ['Приходы']], 'Приходы'])
+    assert.equal(site.git('merge-base', 'refs/remotes/origin/main', 'refs/remotes/origin/fix/title'), site.git('rev-parse', 'refs/remotes/origin/main'))
+    // Now the word of the colleague is better, and nothing is left to send but that.
+    maria.push({ 'src/Page.tsx': [['Сводка', 'Обзор']] })
+    site.git('fetch', '-q')
+    model = await site.call('git-update', {})
+    await site.call('choose', { choices: { [model.choice.disputes[0].key]: 'theirs' } })
+    assert.deepEqual(told(await site.call('decide', {})), ['empty', 'sending', []])
+    model = await send()
+    assert.deepEqual([told(model), model.sessions[0].sent.held, there()], [['empty', null, []], 0, 'Сводка'])
   } finally {
     await site.close()
   }

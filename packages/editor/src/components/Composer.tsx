@@ -89,6 +89,7 @@ export function Composer({ label, placeholder, text, onText, about, copies = 1, 
           value={text}
           aria-label={label}
           data-given={(given && !text) || undefined}
+          data-message=""
           placeholder={hint}
           className={cn("border-0 bg-transparent px-3 pt-2.5", row ? "min-h-10" : "min-h-14")}
           onChange={(e) => {

@@ -30,14 +30,21 @@ const sizes = (steps = {}, values = new Map()) => Object.fromEntries(Object.entr
 /** Every custom property of a stylesheet. The last one with a name wins. */
 const variables = (css) => new Map([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(--[\w-]*\*?)\s*:\s*([^;}]+)/g)].map((m) => [m[1], m[2].trim()]))
 
-function fromCss(root, css) {
-  const stock = (() => {
+const stocks = new Map()
+/** The custom properties that Tailwind 4 brings along. */
+export function stockOf(root) {
+  if (!stocks.has(root)) {
+    let found = new Map()
     try {
-      return variables(fs.readFileSync(createRequire(path.join(root, 'package.json')).resolve('tailwindcss/theme.css'), 'utf8'))
-    } catch {
-      return new Map()
-    }
-  })()
+      found = variables(fs.readFileSync(createRequire(path.join(root, 'package.json')).resolve('tailwindcss/theme.css'), 'utf8'))
+    } catch {} // An older one has none.
+    stocks.set(root, found)
+  }
+  return stocks.get(root)
+}
+
+function fromCss(root, css) {
+  const stock = stockOf(root)
   const own = variables(css)
   // Of two names of one size the project's own goes first.
   const all = new Map([...own, ...stock, ...own])
