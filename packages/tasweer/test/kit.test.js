@@ -13,6 +13,7 @@ import { pluginsFor } from '../src/kit.js'
 import { parseSource } from '../src/nodes.js'
 import { kit } from '../src/platforms/kit.js'
 import { platformOf } from '../src/platforms/index.js'
+import { addressOf } from '../src/plugin.js'
 import { FAILED, rulesOf } from '../src/states.js'
 import { readWith } from '../src/sveltefile.js'
 import { open, temp } from './site.js'
@@ -43,6 +44,11 @@ test('сайт на SvelteKit узнаётся по пакетам и настр
   await assert.rejects(check({ '@sveltejs/kit': '1.30.4', svelte: '4.2.0', vite: '4.5.0' }), /нужен SvelteKit 2 или новее, а в проекте 1\.30\.4/)
   await assert.rejects(check({ '@sveltejs/kit': '2.8.0', svelte: '4.2.0', vite: '5.4.0' }), /нужен Svelte 5, а в проекте 4\.2\.0/)
   assert.equal((await check({ '@sveltejs/kit': '3.7.0', svelte: '5.63.0', vite: '8.4.6' })).madeWith, 'SvelteKit 3.7.0, Svelte 5.63.0')
+})
+
+test('адрес сайта кончается чертой, даже если в его настройках её нет', () => {
+  const at = (address) => addressOf({ resolvedUrls: address && { local: [address] } })
+  assert.deepEqual([at('http://localhost:5173/shop'), at('http://localhost:5173/'), at(null)], ['http://localhost:5173/shop/', 'http://localhost:5173/', null])
 })
 
 test('страницы SvelteKit известны по папкам, а вместе с ними и рамки вокруг', () => {
@@ -188,6 +194,7 @@ function small(root) {
       if (!id.split('?')[0].endsWith('.svelte')) return
       return compiler.compile(code, { filename: id, dev: true, css: 'injected', generate: options?.ssr ? 'server' : 'client' }).js
     },
+    config: () => ({ resolve: { alias: { $lib: at('lib') } } }),
     configureServer: (server) => () => server.middlewares.use(async (req, res, next) => {
       const { pathname } = new URL(req.originalUrl, 'http://localhost')
       const [folder, isData] = [pathname.replace(/\/__data\.json$|\/$/, ''), pathname.endsWith('/__data.json')]
@@ -209,12 +216,22 @@ function small(root) {
 }
 
 async function site(t, files = {}) {
+  /** What the server does when a page says something. */
+  const heard = {}
+  const ear = {
+    name: 'ear',
+    enforce: 'pre',
+    configureServer({ ws }) {
+      const { on } = ws
+      ws.on = (event, run) => ((heard[event] = run), on.call(ws, event, run))
+    },
+  }
   const made = await open('', {
     files: { 'package.json': SAYS, 'src/Page.tsx': '', 'src/routes/+layout.svelte': LAYOUT, 'src/routes/+page.svelte': PAGE, 'src/routes/+page.server.js': DATA, 'src/render.js': "export { render } from 'svelte/server'", ...files },
     pluginsFor(root) {
       fs.mkdirSync(path.join(root, 'node_modules'), { recursive: true })
       fs.symlinkSync(path.join(import.meta.dirname, '../../../node_modules/svelte'), path.join(root, 'node_modules/svelte'))
-      return [...pluginsFor(root), small(root)]
+      return [ear, ...pluginsFor(root), small(root)]
     },
   })
   t.after(() => made.close())
@@ -223,7 +240,7 @@ async function site(t, files = {}) {
   made.server.ws.send = (...args) => (sent.push(args[0]), send.apply(made.server.ws, args))
   const page = async (at = '/', headers = {}) => (await fetch(made.url + at, { headers: { accept: 'text/html', 'sec-fetch-dest': 'iframe', ...headers } })).text()
   const state = (value) => ({ cookie: `tasweer-state-${new URL(made.url).port}=${value}` })
-  return { ...made, page, state, sent, reloads: () => sent.filter((one) => one?.type === 'full-reload').length }
+  return { ...made, page, state, heard, reloads: () => sent.filter((one) => one?.type === 'full-reload').length }
 }
 
 test('страница SvelteKit приходит с редактором, с метками и с черновиками', async (t) => {
@@ -266,4 +283,36 @@ test('страница SvelteKit показывается без данных и
   const data = async (headers) => (await fetch(`${url}/__data.json`, { headers })).json()
   assert.deepEqual((await data({ 'x-tasweer-state': 'empty' })).items, [])
   assert.deepEqual((await data({})).items, ['Чашка', 'Чайник'])
+})
+
+test('компонент приходит на страницу так, как его подключил бы сам проект', async (t) => {
+  const files = {
+    'src/routes/about/+page.svelte': '<h1>О нас</h1>\n<p>Чай</p>\n', 'src/routes/about/+page.server.js': 'export const load = async () => ({})\n',
+    'src/lib/ui/badge/badge.svelte': '<script lang="ts">\n  let { children } = $props()\n</script>\n\n<span class="rounded px-2">{@render children?.()}</span>\n',
+    'src/lib/ui/badge/index.ts': "export { default as Badge } from './badge.svelte'\n",
+    'src/routes/+page.svelte': PAGE.replace('<script>', '<script lang="ts">'), 'src/routes/+layout.svelte': LAYOUT.replace('<script>', '<script lang="ts">'),
+  }
+  const { page, call } = await site(t, files)
+  const { elements } = await call('model')
+  const heading = Object.values(elements).find((e) => e.tag === 'h1' && e.file.includes('about')).id
+  await call('edit', { edit: { type: 'insert', componentKey: 'src/lib/ui/badge/badge.svelte#Badge', place: { after: heading } } })
+  const { files: changed } = await call('diff')
+  const [code] = changed.map(({ patch }) => patch.split('\n').filter((line) => /^\+/.test(line)).map((line) => line.slice(1)).join('\n'))
+  assert.match(code, /^<script lang="ts">\n {2}import \{ Badge \} from '\$lib\/ui\/badge\/index\.js'\n<\/script>\n\n<Badge>.*<\/Badge>$/)
+  assert.match(await page('/about'), /<span[^>]*rounded px-2/)
+})
+
+test('страница, собранная до последней правки, берётся заново', async (t) => {
+  const { page, call, id, heard } = await site(t)
+  /** The page says which edits it was made with, as soon as it can hear of the next ones. */
+  const says = async (html) => {
+    const got = []
+    await heard['tasweer:here']({ turn: Number(html.match(/tasweerTurn = (\d+)/)[1]) }, { send: ({ type }) => got.push(type) })
+    return got
+  }
+  const old = await page()
+  assert.deepEqual(await says(old), [])
+  await call('edit', { edit: { type: 'text', id: id('h1'), index: 0, value: 'Весь чай' } })
+  assert.deepEqual(await says(old), ['full-reload'])
+  assert.deepEqual(await says(await page()), [])
 })

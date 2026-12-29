@@ -152,3 +152,20 @@ test('редактор ждёт, пока сайт запустится зано
   front.opened({ desk: deskOf('second'), head: () => '', stage: () => '' })
   assert.equal(await (await again).text(), 'second')
 })
+
+test('сайт, который уступил место другому, уходит один, и второй остаётся открытым', async (t) => {
+  const closed = []
+  const told = (name) => ({ desk: { handle: (req, res, next) => (req.url.startsWith('/__tasweer/') ? res.end(name) : next()), dataSource: () => null, project: { edits: [] }, close: () => closed.push(name) }, head: () => '' })
+  const front = frontOf({ base: () => '/' })
+  const site = await serve(t, (req, res) => res.end('site'), front.handle)
+  const [first, second] = [told('первый'), told('второй')]
+  front.opened(first)
+  // The framework starts itself anew and lets the old one go only after that.
+  front.opened(second)
+  front.closed(first)
+  assert.deepEqual(closed, ['первый'])
+  assert.equal(await (await site.get('/__tasweer/model')).text(), 'второй')
+  front.closed(second)
+  assert.deepEqual(closed, ['первый', 'второй'])
+  assert.equal(await (await site.get('/')).text(), 'site')
+})

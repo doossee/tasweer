@@ -73,6 +73,12 @@ test('данные приходят с другого сервера, а мен�
   assert.deepEqual(await goes({}, 'http://localhost:3000/other', { method: 'POST', body: '{}' }), ['POST http://localhost:3000/other'], 'сайт у себя может всё')
   assert.deepEqual(await goes({}, 'https://api.tea.ru/graphql', { method: 'POST', body: '{"query":"{ teas }"}' }), ['POST https://stage.tea.ru/graphql'])
   assert.deepEqual(await goes({ writes: true }, 'http://localhost:3000/api/teas', { method: 'POST', body: '{}' }), ['POST https://stage.tea.ru/api/teas'])
+  // The other server knows nothing of the place that the site has here.
+  const base = { base: '/shop' }
+  assert.deepEqual(await goes(base, 'http://localhost:3000/shop/api/teas?page=2'), ['GET https://stage.tea.ru/api/teas?page=2'])
+  assert.deepEqual(await goes(base, 'http://localhost:3000/shopping/api/teas'), ['GET http://localhost:3000/shopping/api/teas'])
+  assert.deepEqual(await goes(base, 'https://api.tea.ru/shop/api/teas'), ['GET https://stage.tea.ru/shop/api/teas'], 'у другого сервера это часть его адреса')
+  assert.deepEqual(await goes(base, 'http://localhost:3000/shop/api/teas', { method: 'POST', body: '{}' }), blocked)
 })
 
 test('то, что код вокруг страниц спрашивает о компонентах, известно по запросу', async () => {

@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { Assets, isHeavy, nameFor, sizeOfSvg } from '../src/assets.js'
+import * as compiler from 'svelte/compiler'
+import { readWith } from '../src/sveltefile.js'
 import { open, temp } from './site.js'
 
 Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
@@ -1204,4 +1206,54 @@ import leaf from './assets/leaf.jpg'
 +    <img src="@/assets/novyy.png" alt="" />`,
     pictures: ['public/images/chashka.png', 'src/assets/belyy.png', 'src/assets/chernyy.png', 'src/assets/krasnyy.png', 'src/assets/novyy.png', 'src/assets/zelenyy.png'],
   })
+})
+
+test('картинка, из которой SvelteKit делает несколько, находится по тегу, а новая ложится туда же', async (t) => {
+  readWith(compiler)
+  const page = `<script lang="ts">
+  import leaf from './leaf.jpg?enhanced'
+  import plain from './leaf.jpg'
+  import far from '$lib/far.jpg?enhanced'
+</script>
+
+<main>
+  <enhanced:img src="./tea.jpg" alt="Чай" />
+  <enhanced:img src={leaf} alt="Лист" />
+  <img src={plain} alt="Тоже лист" />
+  <enhanced:img src={far} alt="Издалека" />
+  <enhanced:img src={data.photo} alt="Из данных" />
+</main>
+`
+  const svelte = {
+    name: 'svelte',
+    config: ({ root }) => ({ resolve: { alias: { $lib: path.join(root, 'src/lib') } } }),
+    transform: (code, id) => (id.endsWith('.svelte') ? { code: 'export default {}', map: null } : undefined),
+  }
+  const site = await gallery(t, {
+    'package.json': '{ "type": "module", "devDependencies": { "svelte": "^5" } }',
+    'src/pages/Page.svelte': page, 'src/pages/tea.jpg': jpg(1), 'src/pages/leaf.jpg': jpg(2), 'src/lib/far.jpg': jpg(3), 'src/lib/ready.png': png(9), 'public/shown.png': png(8),
+  }, { plugins: [svelte] })
+  const made = '/@imagetools/0123'
+  assert.deepEqual(await site.call('image', { ids: [site.by('enhanced:img')], src: made }), { why: null, places: [{ file: 'src/pages/Page.svelte', line: 8, name: 'src', about: null }] })
+  assert.match((await site.call('image', { ids: [site.by('enhanced:img', 3)], src: made })).why, /приходит из данных/)
+  await site.replace(made, site.by('enhanced:img'), 'Зелёный.png', png(1))
+  await site.replace(made, site.by('enhanced:img', 1), 'Белый.png', png(2))
+  // One of the public folder cannot be made smaller by the build, so it comes to the others as a file of its own.
+  await site.replace(made, site.by('enhanced:img', 2), 'Показанный.png', png(8))
+  const { code, pictures } = await site.changes()
+  assert.equal(code, `-  import leaf from './leaf.jpg?enhanced'
++  import belyy from './belyy.png?enhanced'
+-  import far from '$lib/far.jpg?enhanced'
++  import pokazannyy from '$lib/pokazannyy.png?enhanced'
+-  <enhanced:img src="./tea.jpg" alt="Чай" />
+-  <enhanced:img src={leaf} alt="Лист" />
++  <enhanced:img src="./zelenyy.png" alt="Чай" />
++  <enhanced:img src={belyy} alt="Лист" />
+-  <enhanced:img src={far} alt="Издалека" />
++  <enhanced:img src={pokazannyy} alt="Издалека" />`)
+  assert.deepEqual(pictures, ['src/lib/pokazannyy.png', 'src/pages/belyy.png', 'src/pages/zelenyy.png'])
+  // An import of the same file that is for something else is no good here, and one from another folder says that too what it is for.
+  await site.call('clear', {})
+  await site.replace(made, site.by('enhanced:img', 1), 'ready.png', png(9), { file: 'src/lib/ready.png' })
+  assert.match((await site.changes()).code, /\+ {2}import ready from '(\$lib|\.\.\/lib)\/ready\.png\?enhanced'/)
 })

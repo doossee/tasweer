@@ -166,6 +166,31 @@ test('на странице метка компонента Svelte стоит в
   for (const generate of ['client', 'server']) compiler.compile(code, { filename: 'Page.svelte', generate, dev: true })
 })
 
+test('на странице старого Svelte за пустым значением в конце тега что-то стоит, иначе он его не найдёт', () => {
+  const code = '<p>Всего: {total}</p>\n<p>\n  Всего: {total}\n  <!-- note -->\n</p>\n<p>{total} штук</p>\n<p>Всего {total} штук</p>\n<p>{total}</p>\n'
+  const shown = () => preview(parseModule('src/lib/Page.svelte', code)).code.replace(/ data-tsv="[^"]*"/g, '')
+  const parted = "<p>Всего: {@html ''}{total}</p>\n<p>\n  Всего: {@html ''}{total}\n  <!-- note -->\n</p>\n<p>{total}{@html ''} штук</p>\n<p>Всего {@html ''}{total}{@html ''} штук</p>\n<p>{total}</p>\n"
+  assert.equal(shown(), parted)
+  readWith({ ...compiler, VERSION: '5.2.12' })
+  try {
+    assert.equal(shown(), parted.replace(/(Всего: \{@html ''\}\{total\})/g, "$1{@html ''}"))
+  } finally {
+    readWith(compiler)
+  }
+})
+
+test('первый скрипт файла такой же, как в остальных: на TypeScript, если они на нём', () => {
+  const block = { type: 'insert', code: '<Badge />', needs: [{ component: 'Badge', imported: 'default', importPath: './Badge.svelte' }], place: { after: 'h1' }, typed: true }
+  const PLAIN = '<h1>Hi</h1>\n<p>1</p>\n'
+  assert.equal(edited(PLAIN, block), `<script lang="ts">\n  import Badge from './Badge.svelte'\n</script>\n\n${PLAIN.replace('<p>', '<Badge />\n<p>')}`)
+  // It goes with the picture that it came for.
+  const mod = parseModule('src/lib/Page.svelte', PLAIN)
+  const picture = { type: 'insert', code: '<img src={tea} alt="" />', needs: [{ component: 'tea', imported: 'default', importPath: './tea.png' }], place: { after: only(mod, 'h1').id }, typed: true, uid: 'u1' }
+  const { draft } = fold(mod, [picture])
+  assert.match(output(mod, draft), /^<script lang="ts">\n  import tea from '\.\/tea\.png'\n<\/script>\n\n/)
+  assert.equal(output(mod, play(draft, { type: 'remove', id: [...draft.elements].find(([, e]) => e.tag === 'img')[0], uid: 'u2' })), PLAIN)
+})
+
 test('разметка из JSX становится разметкой Svelte', () => {
   const { markup } = dialects.svelte
   assert.equal(markup('<label className="a" htmlFor="b" tabIndex={0}>{"{x}"} {/* note */}<Icon strokeWidth={2} size="1" {...rest} /></label>'), '<label class="a" for="b" tabindex={0}>&#123;x&#125; <!-- note --><Icon strokeWidth={2} size="1" {...rest} /></label>')
