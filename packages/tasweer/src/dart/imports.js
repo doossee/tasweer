@@ -13,7 +13,7 @@ const lineEnd = (code, at) => {
   const end = code.indexOf('\n', at)
   return end < 0 ? code.length : end + 1
 }
-const uriOf = (node) => node.address.value
+export const uriOf = (node) => node.address.value
 
 /** The quotes that a file is written with: those of its imports, or of its first string. */
 export const quoteOf = (code) => code.match(/\b(?:import|export|part)\s+(["'])/)?.[1] ?? code.match(/(["'])/)?.[1] ?? "'"
@@ -33,12 +33,14 @@ function addressFor(mod, uri) {
   return uri
 }
 
-/** Puts a line where it belongs among the others. */
 function addLine(s, mod, uri, tail = '') {
-  const { code, importNodes: nodes } = mod
   if (mod.unit.of) throw new EditError(`Этот файл – часть другого, ${mod.unit.of}, и импорты хранятся там. Попросите Claude.`)
   const address = addressFor(mod, uri)
-  const line = `import ${stringOf(address, code)}${tail};`
+  putLine(s, mod, address, `import ${stringOf(address, mod.code)}${tail};`)
+}
+/** Puts a line of imports where it belongs among the others. */
+export function putLine(s, mod, address, line) {
+  const { code, importNodes: nodes } = mod
   const kin = nodes.filter((node) => rank(uriOf(node)) === rank(address))
   const next = kin.find((node) => uriOf(node) > address)
   if (next) return void s.appendLeft(lineStart(code, next.start), `${line}\n`)
@@ -129,7 +131,7 @@ export function lackOf(mod, text) {
 }
 
 /** A library whose things are used without a name: `list.firstOrNull` comes with `package:collection`. */
-function isUsedInside(libraries, file, code) {
+export function isUsedInside(libraries, file, code) {
   for (const thing of libraries.all(file)) {
     if (thing.members?.some((name) => new RegExp(`\\.\\s*${name}\\b`).test(code))) return true
   }
@@ -151,15 +153,15 @@ export function dropImports(s, mod, before) {
     if (gives(now) || !file || isUsedInside(libraries, file, mod.code)) continue
     if (!isNew && !gives(was) && !isUsedInside(libraries, file, before.code)) continue
     // Another line may give the same names, and then this one was not needed before either.
-    const from = lineStart(mod.code, node.start)
-    const end = lineEnd(mod.code, node.end)
-    const isAlone = !mod.code.slice(from, node.start).trim() && !mod.code.slice(node.end, end).trim()
-    if (!isAlone) {
-      s.remove(node.start, node.end)
-      continue
-    }
-    // Of two blank lines that would meet, one stays.
-    const isApart = /(^|\n)[ \t]*\r?\n$/.test(mod.code.slice(0, from)) && /^[ \t]*\r?\n/.test(mod.code.slice(end))
-    s.remove(from, isApart ? lineEnd(mod.code, end) : end)
+    takeLine(s, mod, node)
   }
+}
+/** Takes a line of imports out. */
+export function takeLine(s, { code }, node) {
+  const from = lineStart(code, node.start)
+  const end = lineEnd(code, node.end)
+  if (code.slice(from, node.start).trim() || code.slice(node.end, end).trim()) return void s.remove(node.start, node.end)
+  // Of two blank lines that would meet, one stays.
+  const isApart = /(^|\n)[ \t]*\r?\n$/.test(code.slice(0, from)) && /^[ \t]*\r?\n/.test(code.slice(end))
+  s.remove(from, isApart ? lineEnd(code, end) : end)
 }

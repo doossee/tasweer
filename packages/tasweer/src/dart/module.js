@@ -84,6 +84,17 @@ export function piecesOf(code, node) {
   return pieces
 }
 
+/** A value that is written out: words, a number, yes or no. Nothing when the code makes it. */
+export function plainOf(code, node) {
+  const e = bare(node)
+  if (e?.type === 'Bool') return e.value
+  if (e?.type === 'Number') return Number(e.value.replace(/_/g, ''))
+  if (e?.type === 'Unary' && e.sign === '-' && e.value.type === 'Number') return -Number(e.value.value)
+  if (e?.type !== 'String') return undefined
+  const pieces = piecesOf(code, e)
+  return !pieces.length ? '' : pieces.length === 1 && pieces[0].at ? pieces[0].words : undefined
+}
+
 /** @param {boolean} [draft] every known widget carries a mark, so one without it is new */
 export function parseDart(file, code, draft = false) {
   const { libraries, root } = known
@@ -158,15 +169,9 @@ export function parseDart(file, code, draft = false) {
 
   /** Values that are written out go to the props, and those of a list by their names. */
   const propOf = (value, told, thing) => {
-    const e = bare(value)
-    if (e.type === 'Bool') return e.value
-    if (e.type === 'Number') return Number(e.value.replace(/_/g, ''))
-    if (e.type === 'Unary' && e.sign === '-' && e.value.type === 'Number') return -Number(e.value.value)
-    if (e.type === 'String') {
-      const pieces = piecesOf(code, e)
-      return !pieces.length ? '' : pieces.length === 1 && pieces[0].at ? pieces[0].words : undefined
-    }
-    const name = told?.kind && chosenIn(e)
+    const plain = plainOf(code, value)
+    if (plain !== undefined) return plain
+    const name = told?.kind && chosenIn(bare(value))
     return name && libraries.choicesOf(thing, told.kind)?.values.includes(name) ? name : undefined
   }
 

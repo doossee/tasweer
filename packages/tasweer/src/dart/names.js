@@ -16,6 +16,21 @@ function madeIn(making, into) {
   for (const { name } of making.list) if (name) into.add(name)
 }
 
+/** Names that one line of a file, of a class or of a block makes for those around it. */
+export function madeByLine(line) {
+  switch (line.type) {
+    case 'Making': {
+      const names = new Set()
+      madeIn(line, names)
+      return [...names]
+    }
+    case 'Field': return line.list.map(({ name }) => name)
+    case 'Import': return line.as ? [line.as] : []
+    case 'Class': case 'Alias': case 'NamedFunction': case 'Method': case 'Getter': case 'Setter': return line.name ? [line.name] : []
+  }
+  return []
+}
+
 /** What a member of a class is called. A constructor has the name of its class. */
 export const membersOf = ({ list, constants = [], params }) => [
   ...constants.map(({ name }) => name),

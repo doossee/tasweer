@@ -29,6 +29,10 @@ const PROPS: Record<string, string> = {
   inline: "В строке", vertical: "В колонку", horizontal: "В ряд", reverse: "В обратном порядке", reversed: "В обратном порядке", inCard: "Внутри карточки", animated: "С движением",
   collapsible: "Сворачивается", closable: "Можно закрыть", dismissible: "Можно закрыть", clearable: "Можно очистить", allowClear: "Можно очистить", searchable: "С поиском", multiple: "Можно несколько", editable: "Можно править", removable: "Можно убрать",
   defaultOpen: "Сразу открыто", defaultValue: "Значение сначала", defaultChecked: "Сразу отмечено", autoFocus: "Сразу готово к вводу", autoPlay: "Начинается само", loop: "По кругу",
+  onClick: "Что делает нажатие", onPressed: "Что делает нажатие", onTap: "Что делает нажатие", onLongPress: "Что делает долгое нажатие", onChange: "Что делает изменение", onChanged: "Что делает изменение", onSubmit: "Что делает отправка", onSubmitted: "Что делает отправка",
+  // Widgets are told these.
+  style: "Вид", textStyle: "Вид текста", decoration: "Вид", backgroundColor: "Фон", foregroundColor: "Цвет текста", borderRadius: "Скругление", elevation: "Высота тени", opacity: "Непрозрачность", alignment: "Выравнивание", textAlign: "Выравнивание",
+  spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись",
 }
 /** A switch that puts one of them in: `showIcon`, `withTime`. */
 const PUTS = /^(?:show|with|has)(?=[A-Z])/

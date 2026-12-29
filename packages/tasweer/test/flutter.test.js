@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import http from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
-import { openDesk } from '../src/desk.js'
 import { EditError } from '../src/errors.js'
 import { answerTo, greetingIn } from '../src/flutter/keeper.js'
-import { FlutterProject } from '../src/flutter/project.js'
 import { placesOf, Shadow, usedOn } from '../src/flutter/shadow.js'
-import { pageWith, shop } from './flutter.js'
+import { watchTree } from '../src/flutter/watch.js'
+import { deskFor, pageWith, shop } from './flutter.js'
 
 process.env.TASWEER_OFFLINE = '1'
 const [HOME, CART, CARD, BADGE] = ['lib/pages/home_page.dart', 'lib/pages/cart_page.dart', 'lib/widgets/product_card.dart', 'lib/widgets/app_badge.dart']
@@ -348,47 +346,61 @@ test('пока приложение запущено, до Flutter 3.47 у не�
   assert.equal(answerTo('{"id":1}'), null)
 })
 
-test('стол редактора работает с проектом Flutter так же, как с сайтом', async () => {
+test('изменения в файлах замечаются и после того, как git положил новый файл на место старого', async (t) => {
+  const { root, put, onDisk } = await shop()
+  const seen = new Set()
+  t.after(watchTree(path.join(root, 'lib'), (file) => seen.add(file)))
+  const step = async (act, file) => {
+    // The one before may still be told of.
+    await new Promise((done) => setTimeout(done, 80))
+    seen.clear()
+    act()
+    for (let i = 0; i < 100 && !seen.has(file); i++) await new Promise((done) => setTimeout(done, 20))
+    assert.ok(seen.has(file), `${file}: ${[...seen]}`)
+  }
+  const page = HOME.replace('lib/', '')
+  const code = onDisk(HOME)
+  await step(() => put(HOME, `${code}\n`), page)
+  await step(() => {
+    put('page.tmp', code)
+    fs.renameSync(path.join(root, 'page.tmp'), path.join(root, HOME))
+  }, page)
+  await step(() => put(HOME, `${code}\n`), page)
+  await step(() => {
+    fs.rmSync(path.join(root, HOME))
+    put(HOME, code)
+  }, page)
+  await step(() => put(HOME, `${code}\n`), page)
+  // A folder that has just come, with what is in it.
+  await step(() => put('lib/pages/about/about_page.dart', code), 'pages/about/about_page.dart')
+  await step(() => put('lib/pages/about/about_page.dart', `${code}\n`), 'pages/about/about_page.dart')
+  await step(() => fs.rmSync(path.join(root, 'lib/pages/about'), { recursive: true }), 'pages/about/about_page.dart')
+})
+
+test('стол редактора работает с проектом Flutter так же, как с сайтом', async (t) => {
   const { root, onDisk } = await shop()
-  let listen
-  /** @type {import('../src/desk.js').Host} */
-  const host = {
-    platform: 'flutter', title: 'Flutter', root, base: '/', logger: { info() {}, error: console.error },
-    listening: new Promise((done) => (listen = done)), resolve: async () => null, makeProject: (about) => new FlutterProject(about),
-    refresh: async () => {}, reload() {}, send() {}, modules: () => [], loaded: () => [],
+  const { desk, call } = await deskFor(t, root)
+  const model = await call('model')
+  assert.deepEqual([model.platform, model.onPhone, model.broken], ['flutter', true, []])
+  const find = (test) => Object.values(model.elements).find(test)
+  const badge = find((e) => e.file === CARD && e.tag === 'AppBadge')
+  const line = find((e) => e.file === CART && e.tag === 'Divider')
+  await call('edit', { edit: { type: 'text', id: find((e) => e.texts[0]?.value === 'Корзина').id, index: 0, value: 'Ваша корзина' } })
+  // An edit that the app cannot be made with leaves nothing behind.
+  desk.project.compile = async () => {
+    throw new EditError('С этой правкой приложение не собирается')
   }
-  const desk = await openDesk(host)
-  const server = http.createServer((req, res) => desk.handle(req, res, () => res.writeHead(404).end('app')))
-  await new Promise((done) => server.listen(0, '127.0.0.1', done))
-  const url = `http://127.0.0.1:${server.address().port}`
-  listen(`${url}/`)
-  const call = async (name, body) => (await fetch(`${url}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: JSON.stringify(body) })).json()
-  try {
-    const model = await call('model')
-    assert.deepEqual([model.platform, model.onPhone, model.broken], ['flutter', true, []])
-    const find = (test) => Object.values(model.elements).find(test)
-    const badge = find((e) => e.file === CARD && e.tag === 'AppBadge')
-    const line = find((e) => e.file === CART && e.tag === 'Divider')
-    await call('edit', { edit: { type: 'text', id: find((e) => e.texts[0]?.value === 'Корзина').id, index: 0, value: 'Ваша корзина' } })
-    // An edit that the app cannot be made with leaves nothing behind.
-    desk.project.compile = async () => {
-      throw new EditError('С этой правкой приложение не собирается')
-    }
-    const refused = await call('edit', { edit: { type: 'remove', id: line.id } })
-    desk.project.compile = undefined
-    assert.deepEqual([refused.error, (await call('model')).edits.length], ['С этой правкой приложение не собирается', 1])
-    await call('copy', { ids: [badge.id] })
-    const pasted = await call('paste', { place: { after: line.id } })
-    assert.equal(pasted.error, undefined)
-    assert.equal(pasted.edits.length, 2)
-    await call('apply', {})
-    assert.match(onDisk(CART), /import '\.\.\/widgets\/app_badge\.dart';\n/)
-    assert.match(onDisk(CART), /const Text\('Ваша корзина'\)/)
-    assert.match(onDisk(CART), /const Divider\(\),\n {12}const AppBadge\(text: 'Новое'\),\n/)
-    await call('undo', {})
-    assert.doesNotMatch(onDisk(CART), /AppBadge|Ваша/)
-  } finally {
-    desk.close()
-    server.close()
-  }
+  const refused = await call('edit', { edit: { type: 'remove', id: line.id } })
+  desk.project.compile = undefined
+  assert.deepEqual([refused.error, (await call('model')).edits.length], ['С этой правкой приложение не собирается', 1])
+  await call('copy', { ids: [badge.id] })
+  const pasted = await call('paste', { place: { after: line.id } })
+  assert.equal(pasted.error, undefined)
+  assert.equal(pasted.edits.length, 2)
+  await call('apply', {})
+  assert.match(onDisk(CART), /import '\.\.\/widgets\/app_badge\.dart';\n/)
+  assert.match(onDisk(CART), /const Text\('Ваша корзина'\)/)
+  assert.match(onDisk(CART), /const Divider\(\),\n {12}const AppBadge\(text: 'Новое'\),\n/)
+  await call('undo', {})
+  assert.doesNotMatch(onDisk(CART), /AppBadge|Ваша/)
 })

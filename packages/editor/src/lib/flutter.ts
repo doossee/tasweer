@@ -71,7 +71,7 @@ const WIDGETS: Record<string, string> = {
   MaterialApp: 'Приложение', CupertinoApp: 'Приложение', WidgetsApp: 'Приложение', Theme: 'Тема', SliverToBoxAdapter: 'Часть страницы', SliverFillRemaining: 'Часть страницы',
 }
 /** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. */
-export function widgetName({ tag, hasElements }: ElementInfo) {
+export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasElements'>) {
   const [name] = tag.split('.')
   // Many apps have it between blocks instead of a gap.
   if (name === 'SizedBox' && !hasElements) return 'Промежуток'

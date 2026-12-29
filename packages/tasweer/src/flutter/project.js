@@ -115,6 +115,8 @@ export class FlutterProject extends Project {
     }
     const used = [...uses].sort((a, b) => b[1] - a[1]).map(([uri]) => uri)
     this.takes = { version: libraries.version, isRelative: near > whole, draws: [...new Set([...used.filter((uri) => DRAWS.test(uri)), ...USUAL])].filter((uri) => libraries.host.resolve(uri)), used: used.filter((uri) => !DRAWS.test(uri)), homes: new Map() }
+    // Versions of a file from git may have to be joined before any page has been read.
+    this.introduce()
   }
 
   /** A file that the drafts have rewritten as a whole, by Claude for one. Any other edit changes nothing that the rest of the project knows of. */
@@ -140,9 +142,12 @@ export class FlutterProject extends Project {
     return `package:${this.name}/${path.posix.relative('lib', file)}`
   }
 
-  parse(rel, code) {
-    // The parser asks what is known of the project that it reads for.
+  /** The parser asks what is known of the project that it reads for. */
+  introduce() {
     knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
+  }
+  parse(rel, code) {
+    this.introduce()
     const rev = hash(code)
     const hit = this.cache.get(rel)
     const { version } = this.libraries

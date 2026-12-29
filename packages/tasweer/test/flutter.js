@@ -1,8 +1,10 @@
 // A small project of Flutter, with a made-up Flutter that only tells what its widgets take: code is read and written without the real one.
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
+import { openDesk } from '../src/desk.js'
 import { FlutterProject } from '../src/flutter/project.js'
 
 const HERE = fileURLToPath(new URL('./flutter/', import.meta.url))
@@ -36,6 +38,28 @@ export async function shop(files = {}) {
     code: (file) => project.drafted().find((d) => d.file === file)?.code ?? fs.readFileSync(path.join(root, file), 'utf8'),
     onDisk: (file) => fs.readFileSync(path.join(root, file), 'utf8'),
   }
+}
+
+/** The editor's server for a project of Flutter, with nothing in the place of the running app. */
+export async function deskFor(t, root) {
+  let listen
+  /** @type {import('../src/desk.js').Host} */
+  const host = {
+    platform: 'flutter', title: 'Flutter', root, base: '/', logger: { info() {}, error: console.error },
+    listening: new Promise((done) => (listen = done)), resolve: async () => null, makeProject: (about) => new FlutterProject(about),
+    refresh: async () => {}, reload() {}, send() {}, modules: () => [], loaded: () => [],
+  }
+  const desk = await openDesk(host)
+  const server = http.createServer((req, res) => desk.handle(req, res, () => res.writeHead(404).end('app')))
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  t.after(() => {
+    desk.close()
+    server.close()
+  })
+  const url = `http://127.0.0.1:${server.address().port}`
+  listen(`${url}/`)
+  const call = async (name, body) => (await fetch(`${url}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: JSON.stringify(body) })).json()
+  return { desk, call }
 }
 
 /** One widget in a page of its own, and all that is needed to speak of it. */

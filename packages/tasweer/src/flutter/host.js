@@ -14,6 +14,7 @@ import { Gone, onceIn } from './once.js'
 import { FlutterProject, SCREEN } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow } from './shadow.js'
+import { watchTree } from './watch.js'
 import { isWords } from './words.js'
 
 const MIRROR = fileURLToPath(new URL('./app/mirror.js', import.meta.url))
@@ -79,6 +80,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const shownIn = (project, file) => {
     const mod = project.isModule(file) ? project.readOrNull(file) : null
     if (!mod) return { text: project.isCode(file) || isText(file) ? project.shownText(file) : null, places: [] }
+    // The file may have changed on the disk, and the drafts go on in it.
+    project.follow(new Map([[file, mod]]))
     const live = project.shown(mod)
     return { text: unmarked(live.code), places: placesOf(live) }
   }
@@ -103,7 +106,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
    * @returns {Promise<string | null>} what is wrong with them, when the app cannot be made with that code
    */
   const show = async (files) => {
-    const { project } = desk
+    // While other files come into the folder, the edits for them are not those of the project yet.
+    const { page: project } = desk
     const texts = new Map()
     const told = {}
     let hasOther = false
@@ -114,7 +118,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       else texts.set(file, now.text)
       if (isDart(file)) told[file.slice(4)] = now.places
     }
-    if (!hasOther && ![...texts].some(([file, text]) => shadow.texts.get(file) !== text)) return project.problem
+    if (!hasOther && ![...texts].some(([file, text]) => shadow.texts.get(file) !== text)) return desk.project.problem
     const version = places.version + 1
     const changes = [...texts].filter(([file]) => isDart(file)).map(([file, text]) => [file, shadow.texts.get(file) ?? null, text])
     shadow.put(texts)
@@ -258,10 +262,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
 
   let timer
   const changed = new Set()
-  const watcher = fs.watch(path.join(root, 'lib'), { recursive: true }, (_, name) => {
-    if (!name) return
-    const file = `lib/${name.split(path.sep).join('/')}`
-    changed.add(file)
+  const unwatch = watchTree(path.join(root, 'lib'), (file) => {
+    changed.add(`lib/${file}`)
     clearTimeout(timer)
     timer = setTimeout(async () => {
       const files = [...changed]
@@ -271,7 +273,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     }, 60)
   })
   server.once('close', () => {
-    watcher.close()
+    unwatch()
     runner.close()
     desk.close()
   })

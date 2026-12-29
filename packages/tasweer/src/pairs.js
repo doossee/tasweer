@@ -1,19 +1,23 @@
 // Finds out which things of one version of a file are which of another, wherever they have gone meanwhile.
-import { holdersOf, isNamed, unitsOf } from './outline.js'
+import { holdersOf, unitsOf } from './outline.js'
+import { isNamed } from './tree.js'
 
 /** What may be found in quite another place. A title or a width says too little by itself. */
 const TRAVELS = new Set(['element', 'line', 'item', 'value'])
 /** Words and what stands for them may take the place of each other: `Orders` and `{t("orders")}`. */
 const isInline = ({ kind }) => kind === 'text' || kind === 'value'
 const isKin = (x, y) => x.kind === y.kind || (isInline(x) && isInline(y)) || [x, y].every((u) => ['element', 'item'].includes(u.kind))
+/** What a unit is called: a row that has been made a column is still the same one. */
+const nameOf = (u) => u.kin ?? u.own
 /** A function is not what it returns, however much of it that is. */
 const sortOf = ({ node }) => (node.declaration ?? node).type
 /** What the code does at some moment, such as `track('open')` or `if (isNew) return null`. Such a line has no name. */
-const stepOf = (u) => (u.kind === 'line' && u.key === null && !/Declaration$/.test(sortOf(u)) ? sortOf(u) : null)
+const stepOf = (u) => (u.kind === 'line' && u.key === null && !u.makes?.length && !/Declaration$/.test(sortOf(u)) ? sortOf(u) : null)
 /** Whom it calls. */
 const callOf = (u) => {
-  const call = stepOf(u) === 'ExpressionStatement' && (u.node.expression.argument ?? u.node.expression)
-  return call?.callee?.name ?? call?.callee?.property?.name ?? null
+  const { [stepOf(u)]: act } = { ExpressionStatement: u.node.expression, Do: u.node.value }
+  const { callee } = act?.argument ?? (act?.type === 'Await' ? act.value : act) ?? {}
+  return callee?.name ?? callee?.property?.name ?? null
 }
 
 const bags = new WeakMap()
@@ -21,7 +25,7 @@ const bags = new WeakMap()
 function bagOf(unit) {
   let bag = bags.get(unit)
   if (bag) return bag
-  bag = new Map([[unit.own, 1]])
+  bag = new Map([[nameOf(unit), 1]])
   for (const row of unit.rows) for (const u of row.units) for (const [piece, n] of u.kind === 'class' ? [[u.own, 1]] : bagOf(u)) bag.set(piece, (bag.get(piece) ?? 0) + n)
   bags.set(unit, bag)
   return bag
@@ -34,16 +38,16 @@ export function likeness(x, y) {
   let common = 0
   for (const [piece, n] of a) common += Math.min(n, b.get(piece) ?? 0)
   const share = (2 * common) / (x.size + y.size)
-  // Another tag is another thing, unless nearly all the rest is the same.
-  return x.kind === 'element' && x.own !== y.own ? share * 0.7 : share
+  // Another tag is another thing, unless nearly all the rest is the same. Another one of its kind may be it too, but not before one with the same tag.
+  return x.kind !== 'element' || x.own === y.own ? share : share * (nameOf(x) === nameOf(y) ? 0.85 : 0.7)
 }
 const ALIKE = 0.45
 /** The same for what does not stand between the same neighbours any more. */
 const SURE = 0.6
 /** How much two blocks are the same in themselves, whatever is in them: that tells a block from the one around it. */
 function face(x, y) {
-  if (x.own !== y.own) return 0
-  const [a, b] = [x, y].map((u) => new Set(u.kind === 'element' ? u.rows[0].units.map((attribute) => attribute.sum) : []))
+  if (nameOf(x) !== nameOf(y)) return 0
+  const [a, b] = [x, y].map((u) => new Set(u.kind === 'element' ? u.rows[0].units.flatMap(({ sum, isContent }) => (isContent ? [] : sum)) : []))
   return a.size || b.size ? [...a].filter((sum) => b.has(sum)).length / Math.max(a.size, b.size) : 1
 }
 /** Which block around or inside of `y` is `x` most of all: another one may have come around it. */
@@ -55,7 +59,7 @@ function core(y, x) {
       if (row.kind === 'classes') continue
       for (const u of row.units) {
         if (u.size < x.size * 0.3) continue
-        if (u.kind === 'element' && u.own === x.own && worth(u) > best.worth) best = { unit: u, worth: worth(u) }
+        if (u.kind === 'element' && nameOf(u) === nameOf(x) && worth(u) > best.worth) best = { unit: u, worth: worth(u) }
         visit(u)
       }
     }
@@ -66,9 +70,21 @@ function core(y, x) {
 /** Two long rows are not compared each with each. */
 const MANY = 60_000
 
+/** Units of two rows that say the same. In some rows they do so in any order, and what follows from the rest of the file is not counted. */
+function twins(row, other) {
+  if (![row, other].some((r) => r.isLoose || r.units.some((u) => u.isAside))) return row.units.map((u, i) => [u, other.units[i]])
+  const left = new Set(other.units)
+  return row.units.flatMap((u) => {
+    const twin = [...left].find((o) => o.sum === u.sum || (u.isAside && o.isAside && u.key !== null && o.key === u.key))
+    left.delete(twin)
+    return twin ? [[u, twin]] : []
+  })
+}
+
+const isSameRow = (r, s) => r.kind === s.kind && r.of === s.of
 /** Rows of two units that stand for each other. */
 export function rowsBetween(x, y, to) {
-  const same = x.rows.length === y.rows.length && x.rows.every((r, i) => r.kind === y.rows[i].kind)
+  const same = x.rows.length === y.rows.length && x.rows.every((r, i) => isSameRow(r, y.rows[i]))
   if (same) return x.rows.map((r, i) => [r, y.rows[i]])
   const free = new Set(y.rows)
   return x.rows.flatMap((row) => {
@@ -76,9 +92,10 @@ export function rowsBetween(x, y, to) {
       if (row.kind === 'classes') return row.units.filter((u) => other.units.some((o) => o.own === u.own)).length
       return row.units.filter((u) => to.get(u)?.row === other).length
     }
-    const fit = [...free].filter((r) => r.kind === row.kind).map((r) => ({ r, near: near(r) })).sort((p, q) => q.near - p.near)[0]
+    const like = [...free].filter((r) => isSameRow(r, row))
+    const fit = like.map((r) => ({ r, near: near(r) })).sort((p, q) => q.near - p.near)[0]
     // An empty row says nothing about where it has gone.
-    if (!fit || (!fit.near && [...free].filter((r) => r.kind === row.kind).length > 1)) return []
+    if (!fit || (!fit.near && like.length > 1)) return []
     free.delete(fit.r)
     return [[row, fit.r]]
   })
@@ -86,8 +103,8 @@ export function rowsBetween(x, y, to) {
 
 const met = new WeakMap()
 /**
- * @param {import('./outline.js').Unit} a
- * @param {import('./outline.js').Unit} b
+ * @param {import('./tree.js').Unit} a
+ * @param {import('./tree.js').Unit} b
  * @returns {{ to: Map, from: Map }} units of the one by those of the other, both ways
  */
 export function pairs(a, b) {
@@ -108,7 +125,7 @@ function compared(a, b) {
   /** Two of the same, down to the last piece. */
   const linkAll = (x, y) => {
     if (isFree(x, y)) link(x, y)
-    x.rows.forEach((row, i) => row.kind !== 'classes' && row.units.forEach((u, j) => linkAll(u, y.rows[i].units[j])))
+    x.rows.forEach((row, i) => row.kind !== 'classes' && twins(row, y.rows[i]).forEach(([u, o]) => linkAll(u, o)))
   }
   const bySum = (root) => {
     const found = new Map()
@@ -146,7 +163,7 @@ function compared(a, b) {
         count(x)
         let near = null
         for (const [y, common] of votes) {
-          const isLike = y.own === x.own && y.key === x.key
+          const isLike = nameOf(y) === nameOf(x) && y.key === x.key
           if (from.has(y) || y.kind !== x.kind || sortOf(y) !== sortOf(x) || (isStrict && !isLike)) continue
           const share = ((2 * common) / (x.size + y.size)) * (isLike ? 1 : 0.6)
           const worth = share + face(x, y) / 4
@@ -194,7 +211,7 @@ function compared(a, b) {
         const x = nearest(y, gap[0], (o) => isFree(o, y))
         if (x) link(x, y)
       }
-      const looks = [(u) => u.kind === 'text', (u) => (u.kind === 'element' ? u.own : null), (u) => u.kind === 'item' || u.kind === 'case', isInline, callOf, stepOf]
+      const looks = [(u) => u.kind === 'text', (u) => (u.kind === 'element' ? nameOf(u) : null), (u) => u.kind === 'item' || u.kind === 'case', isInline, callOf, stepOf]
       for (const look of looks) {
         const [p, q] = [gap[0].filter((x) => !to.has(x) && look(x)), gap[1].filter((y) => !from.has(y) && look(y))]
         for (const x of p) if (p.filter((o) => look(o) === look(x)).length === 1 && q.filter((y) => look(y) === look(x)).length === 1) link(x, q.find((y) => look(y) === look(x)))
@@ -234,7 +251,7 @@ function compared(a, b) {
   }
   for (const x of gone) {
     if (x.size < 4 || to.has(x)) continue
-    const [near] = fresh.filter((y) => y.size >= 4 && y.own === x.own && y.kind === x.kind && !from.has(y)).map((y) => ({ y, share: likeness(x, y) })).sort((p, q) => q.share - p.share)
+    const [near] = fresh.filter((y) => y.size >= 4 && nameOf(y) === nameOf(x) && y.kind === x.kind && !from.has(y)).map((y) => ({ y, share: likeness(x, y) })).sort((p, q) => q.share - p.share)
     if (!near || near.share < 0.7) continue
     link(x, near.y)
     settle(x)

@@ -24,25 +24,16 @@ const calledBy = (callee) => {
   return node.type === 'Member' ? { name: node.name, of: bare(node.value)?.name ?? null } : { name: node.name ?? null, of: null }
 }
 
+/** @typedef {{ value: string, start: number, end: number, name: string | null, attribute: false, own: boolean, aside: boolean, markup: boolean, dart: object }} Said */
+
 /**
- * Every string of the code that a person may read, in order, told in the same way as those of other languages: see `stringsIn` in literals.js.
- * One that values are put into is not among them.
+ * Every string that a person may read in a piece of code, in order. One that values are put into is not among them.
+ * @param {string} code
+ * @param {object[]} nodes
+ * @returns {Said[]}
  */
-export function stringsInDart(code) {
-  let tree
-  try {
-    const { file, errors } = read(code)
-    if (errors.length) return []
-    tree = file
-  } catch {
-    return [] // The page shows what is wrong with the file.
-  }
+export function stringsIn(code, nodes) {
   const found = []
-  let [line, at] = [1, 0]
-  const lineAt = (start) => {
-    for (; at < start; at++) if (code[at] === '\n') line++
-    return line
-  }
   const add = (node, name, { own, aside = false, markup = false }) => {
     const parts = node.pieces.flatMap((piece) => piece.parts.map((part) => ({ part, piece })))
     if (parts.some(({ part }) => part.type !== 'Text')) return
@@ -86,6 +77,10 @@ export function stringsInDart(code) {
         for (const child of children(node)) visit(child, { name: own, own: true })
         return
       }
+      // `(id: 'tea', name: 'Чай')` has names for what is in it.
+      case 'Record':
+        for (const { name, value } of node.list) if (name === null || !TECHNICAL.test(name)) visit(value, { name: name ?? at.name, own: true })
+        return
       // `week('Неделя')` of an enum is told its words the way a call is.
       case 'Constant':
         for (const { name = null, value } of node.args?.list ?? []) if (!TECHNICAL.test(name)) visit(value, { name, own: true })
@@ -93,8 +88,26 @@ export function stringsInDart(code) {
     }
     for (const child of children(node)) visit(child, { ...at, own: at.own && HANDS_ON.has(node.type), markup: at.markup && node.type === 'Brackets' })
   }
-  for (const node of tree.list) visit(node, { name: null, own: false })
-  return found.sort((a, b) => a.start - b.start).map((one) => ({ ...one, line: lineAt(one.start) }))
+  for (const node of nodes) visit(node, { name: null, own: false })
+  return found.sort((a, b) => a.start - b.start)
+}
+
+/** The same for a whole file, told in the way of other languages: see `stringsIn` in literals.js. */
+export function stringsInDart(code) {
+  let tree
+  try {
+    const { file, errors } = read(code)
+    if (errors.length) return []
+    tree = file
+  } catch {
+    return [] // The page shows what is wrong with the file.
+  }
+  let [line, at] = [1, 0]
+  const lineAt = (start) => {
+    for (; at < start; at++) if (code[at] === '\n') line++
+    return line
+  }
+  return stringsIn(code, tree.list).map((one) => ({ ...one, line: lineAt(one.start) }))
 }
 
 /** Other words in a string, between the quotes and with the blanks at both ends that were there. */

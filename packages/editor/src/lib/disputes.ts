@@ -1,6 +1,7 @@
 // What two sides have made of one thing, in the words of a person who looks at the site and not at its code.
-import type { Choice, Dispute, Model, Side } from "@/lib/api"
+import type { Choice, Dispute, Model, Side, VersionBlock } from "@/lib/api"
 import { titleOf as calledSo, whenOf } from "@/lib/changes"
+import { widgetName } from "@/lib/flutter"
 import { colorWords, propName, valueName } from "@/lib/names"
 import { classLabel, colorOf, describeChange, propertyLabel } from "@/lib/properties"
 import { blockOf, quote, TAGS } from "@/lib/words"
@@ -13,12 +14,13 @@ export const isHarmless = ({ kind, base }: Dispute) => kind === "added" && !base
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
 const fileOf = ({ file }: Dispute) => file.slice(file.lastIndexOf("/") + 1)
-const tagName = (tag: string) => TAGS[tag] ?? tag
-const nameIn = ({ tag, text }: { tag: string; text: string }) => [tagName(tag), text && quote(text)].filter(Boolean).join(" ")
+/** What a block is called, whether it is a tag of the page or a widget. */
+const tagName = ({ tag, hasElements }: VersionBlock) => (hasElements === undefined ? (TAGS[tag] ?? tag) : widgetName({ tag, hasElements }))
+const nameIn = (block: VersionBlock) => [tagName(block), block.text && quote(block.text)].filter(Boolean).join(" ")
 
 /** The part of a row that the two sides have put in different orders. */
 function orderIn(d: Dispute, side: One) {
-  const [mine, theirs, own] = [d.mine, d.theirs, d[side]].map((version) => (version?.blocks ?? []).map(({ tag, text }) => text || tagName(tag)))
+  const [mine, theirs, own] = [d.mine, d.theirs, d[side]].map((version) => (version?.blocks ?? []).map((block) => block.text || tagName(block)))
   const start = mine.findIndex((name, i) => name !== theirs[i])
   const end = mine.toReversed().findIndex((name, i) => name !== theirs.at(-1 - i))
   return own.slice(Math.max(start, 0), own.length - Math.max(end, 0)).join(", ")
@@ -58,7 +60,7 @@ export function saidIn(model: Model, d: Dispute, side: One): string | null {
   const { said, blocks } = version
   if (d.kind === "order") return orderIn(d, side)
   if (version.icon) return version.icon.name
-  if (d.kind === "tag" && blocks) return tagName(blocks[0].tag)
+  if (d.kind === "tag" && blocks) return tagName(blocks[0])
   if (d.kind === "added" && blocks) return blocks.map(nameIn).join(", ")
   if (typeof said === "boolean") return said ? "Да" : "Нет"
   // A piece of an article that one of them has taken out.
@@ -77,7 +79,9 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
   // An icon is told from others by what it stands in.
   const id = [d.kind === "tag" ? model.elements[d.id ?? ""]?.parent : d.id, d.near].find((id) => id && model.elements[id])
   const thing = d.thing ?? (isIcon && name && !/icon/i.test(name) ? name : null)
-  const of = (what: string) => (id ? `${blockOf(model, id, d.kind === "text")}: ${lower(what)}` : thing ? `${quote(thing)}: ${lower(what)}` : what)
+  const block = id ? blockOf(model, id, d.kind === "text") : thing && quote(thing)
+  // The text of a text is said once.
+  const of = (what: string) => (block && block !== what ? `${block}: ${lower(what)}` : what)
   if (d.phrase) return { text: "Текст", mark: d.phrase.locale }
   switch (d.kind) {
     case "file":
@@ -106,7 +110,8 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
       return { text: of(rest.length ? "Вид" : propertyLabel(first, model.theme)) }
     }
     case "value":
-      return { text: isIcon ? of("Иконка") : name ? of(name === "to" && !isWay(d) ? "Значение" : propName(name)) : code }
+      // A thing of a list is called by its name, and that of a component may be only for the code.
+      return { text: isIcon ? of("Иконка") : name ? of(name === "to" && !isWay(d) ? "Значение" : name === "name" && d.thing ? "Название" : propName(name)) : code }
     case "code":
       return { text: id ? of("Код") : code }
   }

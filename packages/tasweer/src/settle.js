@@ -2,15 +2,18 @@
 // changed the same thing in different ways, there is a dispute, and it is for the person to say what stays.
 import { createHash } from 'node:crypto'
 import MagicString from 'magic-string'
+import { looksOf, mendDart } from './dart/merge.js'
+import { isDart } from './dart/module.js'
 import { addImports, dropImports } from './imports.js'
 import { indentAt, sameEnds } from './layout.js'
 import { joinLines } from './lines.js'
 import { freeNames, namesOf, topNames } from './names.js'
-import { hasCommas, holdersOf, isNamed, notesOf, outline, unitsOf } from './outline.js'
+import { holdersOf, isData, outline, unitsOf } from './outline.js'
 import { pairs, rowsBetween } from './pairs.js'
 import { parseSource } from './parse.js'
 import { isText, sentencesOf } from './prose.js'
 import { recent } from './recent.js'
+import { hasCommas, isNamed, notesOf } from './tree.js'
 
 /**
  * `mine`, `theirs` and `base` are units of the three versions, or runs of them for what both have added or put in order. Nothing stands for what one of them does not have.
@@ -33,12 +36,14 @@ const familyOf = (key) => {
 }
 
 /** The same lines at another margin. Those of a text that is written over several lines stay. */
-const shift = (text, from, to) => (from === to || !text.includes('\n') || /`[^`]*\n[^`]*`/.test(text) ? text : text.split('\n').map((line, i) => (i && line.startsWith(from) ? to + line.slice(from.length) : line)).join('\n'))
+const shift = (text, from, to) => (from === to || !text.includes('\n') || /`[^`]*\n[^`]*`|'''|"""/.test(text) ? text : text.split('\n').map((line, i) => (i && line.startsWith(from) ? to + line.slice(from.length) : line)).join('\n'))
 
 /** A place in the code where something has to be one thing, and is none or two. */
 const TANGLE = Symbol('tangle')
 /** Something would be lost with the version that is not taken: the question has to be about more. */
 const WIDER = Symbol('wider')
+/** There would be a question where nobody has to be asked. */
+const LOUD = Symbol('loud')
 
 /** Units of a row that stand in another order than before: as few of them as possible, and the smaller ones. */
 function strayIn(row, other, from) {
@@ -76,9 +81,9 @@ function inOrder(row, first, second) {
 
 /**
  * One try to join three versions. `keep` are units of the base that stay although one of the sides has dropped them,
- * and `whole` are those that can only be taken as one side has left them.
+ * `whole` are those that can only be taken as one side has left them, and `bound` are units of the person's own that go together with what they stand in.
  */
-function weave({ texts, trees, M, T, keep, whole, pick }) {
+function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
   const [B] = trees
   const MINE = { code: texts.mine, ...M }
   const THEIRS = { code: texts.theirs, ...T }
@@ -96,8 +101,11 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
   })
   const disputes = []
   const asked = new Map()
+  let isQuiet = false
   const ask = (kind, { base = null, mine = null, theirs = null, ...more }) => {
-    const said = [theirs ?? base].flat().map((u) => u?.sum).join()
+    if (isQuiet) throw LOUD
+    // A look is that of a whole widget in Dart, and a question about it stays the same whatever becomes of the rest of it.
+    const said = more.changes && theirs?.kind === 'element' ? JSON.stringify(more.changes.theirs) : [theirs ?? base].flat().map((u) => u?.sum).join()
     const about = `${kind}|${more.by ?? ''}|${Object.keys(more.changes?.mine ?? {})}|${said}`
     const n = asked.get(about) ?? 0
     asked.set(about, n + 1)
@@ -112,9 +120,14 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
   const holding = (units, m = null, t = null) => [...holdersOf(units[0])].find((h) => [[M, m], [T, t]].every(([{ to }, x]) => to.has(h) && (!x || isIn(x, to.get(h))) && units.every((b) => isIn(b, h) && (!to.has(b) || isIn(to.get(b), to.get(h)))))) ?? B
   /** Both have rebuilt a block so that no part of the one fits into the other. */
   const tangle = (b) => whole.add(holding([b]))
+  /** Each side has put them elsewhere. */
+  const torn = new Set()
   for (const b of movedMine) {
     const home = ofMine.get(M.to.get(b).row)
-    if (movedTheirs.has(b) && (!home || home !== ofTheirs.get(T.to.get(b).row))) tangle(b)
+    if (movedTheirs.has(b) && (!home || home !== ofTheirs.get(T.to.get(b).row))) {
+      torn.add(b)
+      tangle(b)
+    }
   }
 
   /** Units of the others in the order that the person has given to them, by their row. */
@@ -179,32 +192,40 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     const b = M.from.get(m)
     let t = (b && !movedMine.has(b) && T.to.get(b)) || null
     // An expression has room for one block only: the others stand next to all of it.
-    while (t?.row?.kind === 'slot') t = t.row.holder
+    while (t?.row?.kind === 'slot' || (t?.isContent && t.row.kind !== m.row.kind)) t = t.row.holder
     return t?.row?.kind === m.row.kind ? t : null
   }
-  /** Next to the neighbours it has, wherever those are now. */
-  const placeFor = (row, i, goal) => {
+  /** Whether a block has come around another one, or out of it, without going anywhere: it has a neighbour that the other one had. */
+  const isInPlace = (row, i, b) => [-1, 1].some((step) => {
+    const [own, was] = [row.units[i + step], b.row.units[b.row.units.indexOf(b) + step]]
+    return own ? Boolean(was) && M.from.get(own) === was : !was
+  })
+  /** Next to the neighbours it has, wherever those are now. `last` is the place of the one that stands before it. */
+  const placeFor = (row, i, goal, last) => {
     const before = row.units.slice(0, i).reverse().map(alive).find(Boolean)
     const after = row.units.slice(i + 1).map(alive).find(Boolean)
     const near = [before && { row: before.row, after: before }, after && { row: after.row, before: after }].filter(Boolean)
     const here = near.find((place) => place.row === goal)
-    if (here) return here
-    // What has come around a block stands where that block is.
-    const core = goal && [...unitsOf(row.units[i])].map((u) => T.to.get(M.from.get(u))).find((t) => t?.row === goal)
-    return (core ? { row: goal, before: core } : near[0]) ?? (goal ? { row: goal } : null)
+    // What has come around a block stands where that block is, and what has been taken out of one stands where that one was.
+    const own = M.from.get(row.units[i])
+    const core = goal && [...[...unitsOf(row.units[i])].map((u) => M.from.get(u)), ...(own ? holdersOf(own) : [])].map((b) => T.to.get(b)).find((t) => t?.row === goal)
+    if (here && !(core && isInPlace(row, i, T.from.get(core)))) return here
+    return (core ? { row: goal, before: core } : near[0]) ?? (goal ? (last?.row === goal ? last : { row: goal }) : null)
   }
   for (const [row, own] of [...inMine].reverse()) {
     if (!isFlow(row)) continue
+    let place = null
     own.units.forEach((m, i) => {
-      if (m.kind === 'import') return
+      if (m.kind === 'import' || bound.has(m)) return
       const b = M.from.get(m) ?? null
       const isHere = b && !movedMine.has(b)
       if (isHere && T.to.has(b)) return
       const isGone = Boolean(b) && !T.to.has(b) && !keep.has(b)
       if (isHere && isGone && !isTouched(b, m, M, T, inMine)) return
       if (isGone && survives(b, T)) return tangle(b)
-      const { row: home, after = null, before = null } = placeFor(own, i, inTheirs.get(row)) ?? {}
-      if (!home) return
+      place = placeFor(own, i, inTheirs.get(row), place)
+      if (!place) return
+      const { row: home, after = null, before = null } = place
       const last = home.units.findLast((t) => t.kind === 'import')
       guests.set(home, [...(guests.get(home) ?? []), { m, b, isGone, after: after?.kind === 'import' ? last : after, before }])
       housed.add(m)
@@ -227,6 +248,13 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
   const wentFrom = (b, x, { to }) => (b ? [...unitsOf(b)].filter((c) => c !== b && to.has(c) && !isIn(to.get(c), x)) : [])
   /** One of the versions is to be taken as it is. What the other one has moved over its border would be gone with it, or there twice: then the question is about all of that. */
   const enclose = (b, m, t) => {
+    if (isQuiet) throw LOUD
+    // What the person has put into it has got a place outside of it, because the others have none for it here.
+    const outside = m && t ? [...guests].flatMap(([home, came]) => (home.holder === t || isIn(home.holder, t) ? [] : came.filter((g) => (!g.b || g.isGone) && isIn(g.m, m)))) : []
+    if (outside.length) {
+      for (const g of outside) bound.add(g.m)
+      throw WIDER
+    }
     const strangers = [[M, m], [T, t]].flatMap(([side, x]) => [...(x ? cameInto(b, x, side) : []), ...(!x || (m && t) ? wentFrom(b, x, side) : [])])
     if (!strangers.length) return
     const more = holding([...(b ? [b] : []), ...strangers], m, t)
@@ -237,7 +265,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
   const compose = (u, side, rows, open) => {
     const { code } = side
     const head = open ?? code.slice(u.start, u.rows[0]?.start ?? u.end)
-    if (u.kind === 'element') {
+    if (u.kind === 'element' && u.rows.length > 1) {
       const tag = head.match(/^<([^\s<>/]*)/)[1]
       const [attributes, children] = u.rows
       // `<Icon />` gets something to hold.
@@ -263,12 +291,13 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
   const lay = (row, items, tail, comma, at) => {
     let out = ''
     items.forEach(({ lead, text, after }, i) => {
-      let blank = i ? lead : lead.replace(/^[^\S\n]*\n(?:[^\S\n]*\r?\n)+/, '\n')
+      // An empty line above it belonged to what stood there before.
+      let blank = i || lead === row.units[0]?.lead ? lead : lead.replace(/^[^\S\n]*\n(?:[^\S\n]*\r?\n)+/, '\n')
       if (i && !blank) blank = row.kind === 'attributes' ? ' ' : hasCommas(row) ? ' ' : row.kind === 'children' || row.kind === 'slot' ? '' : `\n${at}`
       if (isNoteAtEnd(out) && !/^[^\S\n]*\r?\n/.test(blank)) blank = `\n${at}${blank.trimStart()}`
       // `{ a: string; b: number }` and `{ open(); close() }` stand in one line.
       const ends = { members: /[;,}]$/, lines: /;$/ }[row.kind]
-      if (ends && i && !blank.includes('\n') && !ends.test(items[i - 1].text)) out += ';'
+      if (ends && !row.isEnded && i && !blank.includes('\n') && !ends.test(items[i - 1].text)) out += ';'
       out += blank + text + (hasCommas(row) && (i < items.length - 1 || comma) ? ',' : '') + after
     })
     return out + (isNoteAtEnd(out) && !/^[^\S\n]*\r?\n/.test(tail) ? `\n${tail}` : tail)
@@ -303,12 +332,14 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
   /** There is one block in an expression, or `null` in its place. */
   const only = (row, items) => {
     if (row.kind !== 'slot' || items.length === 1) return
-    if (items.length) throw TANGLE
+    if (items.length || row.isNeeded) throw TANGLE
     empty.add(row)
     return 'null'
   }
   /** `{isNew && null}` is not worth keeping. */
-  const isEmpty = (u) => u.row?.kind === 'children' && u.kind === 'value' && u.rows.some((row) => empty.has(row)) && u.rows.every((row) => row.kind !== 'slot' || empty.has(row))
+  const isEmpty = (u) => (u.isShell || (u.row?.kind === 'children' && u.kind === 'value')) && u.rows.some((row) => empty.has(row)) && u.rows.every((row) => row.kind !== 'slot' || empty.has(row))
+  /** Neither is `child: null`, whoever has taken out what was there. */
+  const isHollow = (...units) => units.some((u) => u?.isShell && isEmpty(u))
 
   /** A block together with the condition that has come around it. */
   const around = (u) => (u.row.kind === 'slot' && u.row.holder.kind === 'value' && u.row.holder.rows.length === 1 ? u.row.holder : u)
@@ -324,7 +355,10 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
       const b = side.from.get(u)
       const other = side === MINE && b ? T.to.get(b) : null
       const item = { lead: u.lead, after: u.after }
-      if (other) return { ...item, text: shift(join(b, u, other), indentOf(other, THEIRS), indentOf(u, side)) }
+      if (other) {
+        const text = shift(join(b, u, other), indentOf(other, THEIRS), indentOf(u, side))
+        return isHollow(u, other) ? [] : { ...item, text }
+      }
       if (side === MINE && b && !keep.has(b) && !wentWith(b, u, T, M) && !stays(b, { mine: u })) return []
       const text = fresh(u, side)
       return isEmpty(u) ? [] : { ...item, text }
@@ -364,7 +398,10 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
 
     const items = []
     const itemOf = ({ by, b = null, m, t, isGone }) => {
-      if (!by) return { lead: leadOf(b, m, t), after: noteOf(b, m, t), text: join(b, m, t) }
+      if (!by) {
+        const text = join(b, m, t)
+        return isHollow(m, t) ? null : { lead: leadOf(b, m, t), after: noteOf(b, m, t), text }
+      }
       if (by === 'theirs') {
         if (isGone && !stays(b, { theirs: t })) return null
         const text = fresh(t, THEIRS)
@@ -375,7 +412,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
       const text = there ? shift(join(b, m, there), indentOf(there, THEIRS), margin) : shift(fresh(m, MINE), from, margin)
       return !there && isEmpty(m) ? null : { lead: shift(m.lead, from, margin), after: m.after, text }
     }
-    const isThing = (u) => row.kind === 'children' || (row.kind === 'items' && u.size > 1)
+    const isThing = (u) => row.kind === 'children' || (row.kind === 'items' && (u.kind === 'element' || u.size > 1))
     /** What stood in a place of the row before both have put something else there. */
     const goneFrom = (line, start, end) => {
       const [before, after] = [line.slice(0, start).findLast((e) => e.b), line.slice(end).find((e) => e.b)].map((e) => e?.b)
@@ -402,9 +439,13 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     return only(row, kept) ?? lay(row, kept, tailOf(base, own, row, kept), row.comma || Boolean(own?.comma && !row.units.length), margin)
   }
 
-  /** Attributes, properties and the like: each has a name, and there is no more than one of it. */
-  const namedRow = (base, own, row) => {
+  /**
+   * Attributes, properties and the like: each has a name, and there is no more than one of it.
+   * Of those that are in `skip` the others have the last word, and `takes` tells which of them can be there at all.
+   */
+  const namedRow = (base, own, row, { skip, takes } = {}) => {
     const line = row.units.flatMap((t) => {
+      if (skip?.has(t.key)) return { t }
       const b = T.from.get(t) ?? null
       if (b) {
         const m = M.to.get(b)
@@ -416,68 +457,127 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     })
     own?.units.forEach((m, i) => {
       const b = M.from.get(m) ?? null
-      if (line.some((e) => e.m === m) || (b && T.to.has(b))) return
+      if (skip?.has(m.key) || line.some((e) => e.m === m) || (b && T.to.has(b))) return
       const isGone = Boolean(b) && !keep.has(b)
       if (isGone && !isTouched(b, m, M, T, inMine)) return
       const before = own.units.slice(0, i).reverse().map((u) => line.findIndex((e) => e.m === u)).find((at) => at >= 0) ?? -1
       line.splice(before + 1, 0, { b, m, isGone })
     })
+    if (takes && !line.every(({ m, t }) => takes((m ?? t).key))) throw TANGLE
     const margin = marginOf(row, THEIRS, own && { row: own, side: MINE })
     const items = line.flatMap(({ b = null, m, t, isGone }) => {
-      if (m && t) return { lead: leadOf(b, m, t), after: noteOf(b, m, t), text: join(b, m, t) }
       if (isGone && !stays(b, m ? { mine: m } : { theirs: t })) return []
-      if (t) return { lead: t.lead, after: t.after, text: fresh(t, THEIRS) }
+      const text = m && t ? join(b, m, t) : t ? fresh(t, THEIRS) : shift(fresh(m, MINE), indentOf(m, MINE), margin)
+      if (isHollow(m, t)) return []
+      if (m && t) return { lead: leadOf(b, m, t), after: noteOf(b, m, t), text }
+      if (t) return { lead: t.lead, after: t.after, text }
       const lead = row.units.some((u) => u.lead.includes('\n')) || !row.units.length ? shift(m.lead, indentOf(m, MINE), margin) : m.lead.trim() ? m.lead : ' '
-      return { lead, after: m.after, text: shift(fresh(m, MINE), indentOf(m, MINE), margin) }
+      return { lead, after: m.after, text }
     })
     return lay(row, items, tailOf(base, own, row, items), row.comma || Boolean(own?.comma && !row.units.length), margin)
   }
 
-  /** Classes are compared by what they are about: two may set the same margin, but not two margins. */
-  const classRow = (base, own, row) => {
-    const raw = rawOf(row, THEIRS)
-    if (!own || own.sum === (base ?? row).sum) return raw
-    const [was, mine, now] = [base, own, row].map((r) => new Map(r?.units.map((u) => [u.key, u.own])))
+  /**
+   * What the person's side brings to the classes of the others, by what they are about: two may set the same margin, but not two margins.
+   * @param {Map<string, string>[]} versions classes by their keys: those before both sides, those of the person and those of the others
+   */
+  const bringing = ([was, mine, now], about) => {
     const change = (list, key) => (list.get(key) === was.get(key) ? undefined : (list.get(key) ?? null))
-    const keys = new Set([...was.keys(), ...mine.keys(), ...now.keys()])
-    let list = row.units.map((u) => ({ key: u.key, cls: u.own }))
-    const put = (key, cls) => {
-      const at = list.findLastIndex((c) => c.key === key)
-      if (cls === null) list = list.filter((c) => c.key !== key)
-      else if (at >= 0) list[at] = { key, cls }
-      else list.push({ key, cls })
-    }
+    const brought = new Map()
     const done = new Set()
-    for (const key of keys) {
+    for (const key of new Set([...was.keys(), ...mine.keys(), ...now.keys()])) {
       const [ours, others] = [change(mine, key), change(now, key)]
       if (done.has(key) || ours === undefined) continue
       if (others === undefined) {
-        put(key, ours)
+        brought.set(key, ours)
         continue
       }
       if (ours === others) continue
       const family = familyOf(key).filter((k) => change(mine, k) !== undefined || change(now, k) !== undefined)
       family.forEach((k) => done.add(k))
       const told = (from) => Object.fromEntries(family.map((k) => [k, from.get(k) ?? null]))
-      const unit = (r) => r?.holder
-      if (ask('class', { base: unit(base), mine: unit(own), theirs: unit(row), changes: { base: told(was), mine: told(mine), theirs: told(now) } }) === 'mine') for (const k of family) put(k, mine.get(k) ?? null)
+      if (ask('class', { ...about, changes: { base: told(was), mine: told(mine), theirs: told(now) } }) === 'mine') for (const k of family) brought.set(k, mine.get(k) ?? null)
       else for (const k of family) if (change(now, k) === undefined && change(mine, k) !== undefined) done.add(k)
+    }
+    return brought
+  }
+  const classRow = (base, own, row) => {
+    const raw = rawOf(row, THEIRS)
+    if (!own || own.sum === (base ?? row).sum) return raw
+    let list = row.units.map((u) => ({ key: u.key, cls: u.own }))
+    const unit = (r) => r?.holder
+    for (const [key, cls] of bringing([base, own, row].map((r) => new Map(r?.units.map((u) => [u.key, u.own]))), { base: unit(base), mine: unit(own), theirs: unit(row) })) {
+      const at = list.findLastIndex((c) => c.key === key)
+      if (cls === null) list = list.filter((c) => c.key !== key)
+      else if (at >= 0) list[at] = { key, cls }
+      else list.push({ key, cls })
     }
     const next = list.map((c) => c.cls).join(' ')
     return next === row.units.map((u) => u.own).join(' ') ? raw : raw.match(/^\s*/)[0] + next + (raw.trim() ? raw.match(/\s*$/)[0] : '')
   }
 
-  const rowText = (base, own, row) => (row.kind === 'classes' ? classRow(base, own, row) : isFlow(row) ? flowRow(row) : namedRow(base, own, row))
+  const rowText = (base, own, row, how) => (row.kind === 'classes' ? classRow(base, own, row) : isFlow(row) ? flowRow(row) : namedRow(base, own, row, how))
 
+  /** Whether lines of both sides together have something twice, or make no code. */
+  const isDoubled = (b, m, t, text) => {
+    const tree = outline(file, texts.theirs.slice(0, t.start) + text + texts.theirs.slice(t.end))
+    if (!tree) return true
+    const inside = [...unitsOf(tree)].filter((u) => u.start >= t.start && u.end <= t.start + text.length)
+    return [...unitsOf(b)].some((c) => {
+      if (!(torn.has(c) || ['element', 'item'].includes(c.kind)) || c === b || !M.to.has(c) || !T.to.has(c)) return false
+      const sums = new Set([M, T].map(({ to }) => to.get(c).sum))
+      const [now, ...own] = [inside, [...unitsOf(m)], [...unitsOf(t)]].map((units) => units.filter((u) => sums.has(u.sum)).length)
+      return now > Math.max(...own)
+    })
+  }
   /** The same thing changed in two ways, and nothing smaller to choose from. */
   const clash = (b, m, t) => {
+    // `max(a, b)`: by itself the second of them says nothing to a person.
+    if (t.isNameless) throw TANGLE
     enclose(b, m, t)
     const lines = [b && codeOf(b, { code: texts.base }), codeOf(m, MINE), codeOf(t, THEIRS)]
     // Code in several lines may have been changed in different ones.
-    const joined = b && !['text', 'attribute'].includes(t.kind) && lines.every((text) => text.includes('\n')) ? joinLines(lines[1], lines[0], lines[2]) : null
-    if (joined !== null) return joined
-    const kind = [m, t].some((u) => u.kind === 'text') ? 'text' : ['attribute', 'property'].includes(t.kind) ? 'value' : 'code'
+    const isText = [m, t].some((u) => u.kind === 'text' || u.isWords)
+    const joined = b && !isText && t.kind !== 'attribute' && lines.every((text) => text.includes('\n')) ? joinLines(lines[1], lines[0], lines[2]) : null
+    if (joined !== null && !isDoubled(b, m, t, joined)) return joined
+    const kind = isText ? 'text' : ['attribute', 'property'].includes(t.kind) && !t.isContent ? 'value' : 'code'
     return ask(kind, { base: b, mine: m, theirs: t }) === 'mine' ? shift(lines[1], indentOf(m, MINE), indentOf(t, THEIRS)) : lines[2]
+  }
+
+  /** A widget of Flutter. What it holds is told to it like all the rest. */
+  const widget = (b, m, t, isApart) => {
+    if (isApart) return another(b, m, t)
+    const side = !b || m.own === b.own || m.own === t.own ? THEIRS : MINE
+    const open = side === MINE ? MINE.code.slice(m.start, m.rows[0].start) : THEIRS.code.slice(t.start, t.rows[0].start)
+    const before = disputes.length
+    try {
+      const look = b && looks?.between(b, m, t)
+      const brought = look && bringing([look.was, look.mine, look.now], { base: b, mine: m, theirs: t })
+      const row = rowText(b?.rows[0], m.rows[0], t.rows[0], { skip: look?.skip, takes: m.own === t.own ? undefined : (side === MINE ? m : t).takes })
+      return compose(t, THEIRS, [row], brought?.size ? looks.note(open, brought) : open)
+    } catch (error) {
+      if (error !== TANGLE) throw error
+      disputes.length = before
+      return clash(b, m, t)
+    }
+  }
+  /** Both have made another widget of it. What these two are told has nothing in common, and only what they hold is that of both. */
+  const another = (b, m, t) => {
+    const heldBy = (u) => u.rows[0].units.filter((arg) => arg.isContent)
+    const [was, own, now] = [b, m, t].map(heldBy)
+    const isMine = () => ask('tag', { base: b, mine: m, theirs: t }) === 'mine'
+    if (!was.length || ![own, now].every((held) => held.length === was.length && held.every(({ key }) => was.some((arg) => arg.key === key)))) {
+      enclose(b, m, t)
+      return isMine() ? shift(codeOf(m, MINE), indentOf(m, MINE), indentOf(t, THEIRS)) : codeOf(t, THEIRS)
+    }
+    const [unit, side] = isMine() ? [m, MINE] : [t, THEIRS]
+    const holds = (arg) => {
+      const [one, other, last] = [was, own, now].map((held) => held.find(({ key }) => key === arg.key))
+      return shift(join(one, other, last), indentOf(last, THEIRS), indentOf(arg, side))
+    }
+    const [row] = unit.rows
+    const text = lay(row, row.units.map((arg) => ({ lead: arg.lead, after: arg.after, text: arg.isContent ? holds(arg) : codeOf(arg, side) })), row.tail, row.comma, marginOf(row, side))
+    return shift(compose(unit, side, [text]), indentOf(unit, side), indentOf(t, THEIRS))
   }
 
   /** One unit of the three versions. The base is not there for what both have added. */
@@ -485,12 +585,30 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
     if (m.sum === t.sum && !stirred.has(m) && !stirred.has(t)) return codeOf(t, THEIRS)
     if (b && whole.has(b)) return clash(b, m, t)
     if (b && m.sum === b.sum && !stirred.has(t)) return codeOf(t, THEIRS)
-    if (b && t.sum === b.sum && !stirred.has(m) && !hasLost(t)) return shift(codeOf(m, MINE), indentOf(m, MINE), indentOf(t, THEIRS))
+    if (b && t.sum === b.sum && !stirred.has(m) && !hasLost(t)) return rewritten(b, m, t) ?? shift(codeOf(m, MINE), indentOf(m, MINE), indentOf(t, THEIRS))
+    return merged(b, m, t)
+  }
+  /** The others have only written it in another way: with a `const`, or in shorter lines. That stays wherever the person has changed nothing. */
+  const rewritten = (b, m, t) => {
+    if (m.kind !== b.kind || shift(codeOf(t, THEIRS), indentOf(t, THEIRS), indentAt(texts.base, b.start)) === texts.base.slice(b.start, b.end)) return null
+    const was = isQuiet
+    isQuiet = true
+    try {
+      return merged(b, m, t)
+    } catch (error) {
+      if (error !== LOUD && error !== TANGLE) throw error
+      return null
+    } finally {
+      isQuiet = was
+    }
+  }
+  const merged = (b, m, t) => {
     if (m.kind !== t.kind || (b && b.kind !== t.kind)) return clash(b, m, t)
     // Without a version before them nobody can say what in a list of the one stands for what in that of the other.
     if (!b && (m.own !== t.own || t.rows.some((row, i) => isFlow(row) && row.sum !== m.rows[i].sum))) return clash(b, m, t)
     if (t.kind === 'element') {
       const isApart = b && m.own !== b.own && t.own !== b.own && m.own !== t.own
+      if (t.rows.length === 1) return widget(b, m, t, isApart)
       const side = !b || m.own === b.own || m.own === t.own ? THEIRS : !isApart || ask('tag', { base: b, mine: m, theirs: t }) === 'mine' ? MINE : THEIRS
       const head = side === MINE ? MINE.code.slice(m.start, m.rows[0].start) : undefined
       // Two other components have nothing in common in what they are told. Tags of the page have, and icons too.
@@ -533,7 +651,7 @@ function weave({ texts, trees, M, T, keep, whole, pick }) {
   // What stands around all of it, such as the break at the end of a dictionary, is that of the others.
   const [, , root] = trees
   const text = texts.theirs.slice(0, root.start) + join(...trees) + texts.theirs.slice(root.end)
-  return { text, disputes: disputes.filter((d) => !d.within || laid.has(d.within)) }
+  return { text: looks ? looks.put(text) : text, disputes: disputes.filter((d) => !d.within || laid.has(d.within)) }
 }
 
 /** What a file is made of at its top, for work on its imports. */
@@ -548,6 +666,21 @@ export const moduleOf = recent((file, code) => {
   return { file, code, ast, importNodes, imports, names, missing: new Set(freeNames(ast.program).filter((name) => !names.has(name))) }
 })
 const same = (a, b) => a?.source === b?.source && a?.imported === b?.imported
+
+/**
+ * Whether a file that two sides have been joined in line by line is still good, when it was so on both of them: half of a tag may be left,
+ * or a `const` of Dart around what is not the same for the whole app any more.
+ * @param {{ base: string, mine: string, theirs: string }} texts
+ */
+export function isSound(file, text, { base, mine, theirs }) {
+  const sides = [mine, theirs].map((code) => outline(file, code))
+  if (sides.includes(null)) return true
+  if (!outline(file, text)) return false
+  const was = isDart(file) ? outline(file, base) : null
+  if (!was) return true
+  const mended = mendDart(file, text, [was, ...sides].map(({ mod }) => mod))
+  return mended.text === text && !mended.missing.length
+}
 
 /** The lines of imports follow from what the code uses. Returns the names that nobody makes any more, too. */
 function mend(file, text, [base, mine, theirs]) {
@@ -600,7 +733,8 @@ function withImports(mod, wanted, sources = []) {
 }
 
 /** Lines of the base that make a name and that one of the sides has dropped. */
-const makersOf = (name, [B], M, T) => [...unitsOf(B)].filter((b) => b.kind === 'line' && !(M.to.has(b) && T.to.has(b)) && (() => {
+const makersOf = (name, [B], M, T) => [...unitsOf(B)].filter((b) => !(M.to.has(b) && T.to.has(b)) && (() => {
+  if (b.kind !== 'line' || b.makes) return b.makes?.includes(name)
   const made = b.node.declaration ?? b.node
   return made.id?.name === name || made.declarations?.some((d) => namesOf(d.id).has(name))
 })())
@@ -615,26 +749,31 @@ export function settle(file, texts, pick = () => undefined) {
   const { base, mine, theirs } = texts
   if (mine === theirs || mine === base) return { text: theirs, disputes: [] }
   if (theirs === base) return { text: mine, disputes: [] }
-  const isJson = /\.json$/i.test(file)
+  const isJson = isData(file)
   const trees = [base, mine, theirs].map((code) => outline(file, code))
   if (!trees.includes(null)) {
     const [M, T] = [pairs(trees[0], trees[1]), pairs(trees[0], trees[2])]
-    const keep = new Set()
-    const whole = new Set()
+    const [keep, whole, bound] = [new Set(), new Set(), new Set()]
+    let isPlain = !isDart(file)
     const tried = () => {
       try {
-        return weave({ texts, trees, M, T, keep, whole, pick })
+        return weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks: isPlain ? null : looksOf(file, trees[0]) })
       } catch (error) {
         if (error !== WIDER) throw error
         return tried()
       }
     }
     try {
-      const mods = isJson ? null : [base, mine, theirs].map((code) => moduleOf(file, code))
+      const mods = isJson ? null : isDart(file) ? trees.map((tree) => tree.mod) : [base, mine, theirs].map((code) => moduleOf(file, code))
       for (let round = 0; round < 6; round++) {
         const woven = tried()
         if (woven.disputes.some((d) => d.base === trees[0])) break
-        const { text, missing } = isJson ? { ...woven, missing: [] } : mend(file, woven.text, mods)
+        if (woven.text === null) {
+          // A look that cannot be put on is left to the code that says it.
+          isPlain = true
+          continue
+        }
+        const { text, missing } = isJson ? { ...woven, missing: [] } : isDart(file) ? mendDart(file, woven.text, mods) : mend(file, woven.text, mods)
         if (!missing.length && outline(file, text)) return { text: sameEnds(text, theirs), disputes: woven.disputes }
         const makers = missing.flatMap((name) => makersOf(name, trees, M, T)).filter((b) => !keep.has(b))
         if (!makers.length) break

@@ -8,6 +8,8 @@ test('settings of a component are called by words, and what nobody but its devel
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
   assert.deepEqual(['tenantId', 'island', 'shown'].map(propName), ['tenantId', 'island', 'shown'])
   assert.equal(propWords('tenantId'), null)
+  // What a widget of Flutter is told.
+  assert.deepEqual(['onPressed', 'hintText', 'runSpacing', 'crossAxisAlignment'].map(propName), ['Что делает нажатие', 'Подсказка в поле', 'Промежуток между рядами', 'crossAxisAlignment'])
 })
 
 test('a switch that puts something in says so', () => {

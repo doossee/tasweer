@@ -402,7 +402,7 @@ export function colorIn(value, at) {
 export const fixedBy = (way) => way.find((n) => saysConst(n) || ((n.type === 'Making' || n.type === 'Field') && n.words.has('const'))) ?? null
 
 /** Whether `const` may stand before it. */
-const takesConst = (node) => (node.type === 'Call' && madeIn(node) && !node.word) || ((node.type === 'List' || node.type === 'Table') && !node.fixed)
+export const takesConst = (node) => (node.type === 'Call' && madeIn(node) && !node.word) || ((node.type === 'List' || node.type === 'Table') && !node.fixed)
 
 /** Places where `const` has to say what something around has said until now. */
 export function fixPoints(node) {

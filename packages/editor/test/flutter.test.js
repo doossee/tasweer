@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { plainDisputes } from '../../tasweer/src/disputes.js'
+import { settle } from '../../tasweer/src/settle.js'
 import { shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
+const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
 const { isDeaf, isStaged, onlyInAll, quickOf, usualOf } = await import('../src/lib/kinds.ts')
 const { propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, typeWords } = await import('../src/lib/names.ts')
@@ -99,4 +102,35 @@ test('what stands for the widgets is read as the tree of any page', () => {
 test('a widget floats only when the app says so', () => {
   const { root } = page([['a'], ''], [['b'], 'absolute'])
   assert.deepEqual(root.children.map((dom) => [lookOf(dom).position, lookOf(dom).color]), [['static', 'red'], ['absolute', 'red']])
+})
+
+test('what two sides have made of a widget is asked about in the words of a person', async () => {
+  const lab = await shop()
+  const asked = async (mine, theirs) => {
+    const base = lab.onDisk(HOME)
+    const [m, t] = [mine, theirs].map((pieces) => pieces.reduce((code, [from, to]) => (assert.ok(code.includes(from), from), code.replace(from, () => to)), base))
+    const texts = { base, mine: m, theirs: t }
+    lab.project.parse(HOME, base)
+    const { disputes } = settle(HOME, texts)
+    // The page has the version of the others.
+    lab.put(HOME, t)
+    lab.project.learn()
+    const live = lab.project.live(lab.project.read(HOME))
+    const told = plainDisputes(disputes.map((d) => ({ ...d, file: HOME, texts })), () => ({ live, words: null }), new Map(), () => false, lab.project.speaker())
+    const here = { ...(await lab.project.model()), platform: 'flutter' }
+    lab.put(HOME, base)
+    lab.project.learn()
+    const choice = { about: 'edits', from: null, disputes: told }
+    return told.map((d) => [titleOf(here, d).text, storyOf(choice, d), ...optionsOf(here, choice, d).map((o) => o.text)])
+  }
+  const ROW = lab.onDisk(HOME).match(/ {10}Row\([^]*?\n {10}\),\n/)[0]
+  assert.deepEqual(await asked([['24', '32']], [['24', '16']]), [['Список: отступ внутри', null, '32', '16']])
+  assert.deepEqual(await asked([["'Лавка'", "'Наша лавка'"]], [["'Лавка'", "'Лавка у дома'"]]), [['Текст', null, 'Наша лавка', 'Лавка у дома']])
+  assert.deepEqual(await asked([["'В корзину'", "'Купить'"]], [["'В корзину'", "'Беру'"]]), [['AppButton: подпись', null, 'Купить', 'Беру']])
+  assert.deepEqual(await asked([['height: 8', 'height: 12']], [['height: 8', 'height: 20']]), [['Промежуток: высота', null, '12', '20']])
+  assert.deepEqual(await asked([[ROW, '']], [["'В корзину'", "'Беру'"]]), [['Ряд «В корзину»', 'Вы убрали этот блок, а в коде он изменился.', 'Убрать', 'Оставить']])
+  assert.deepEqual(await asked([[ROW, ROW.replace('Row', 'Column')]], [[ROW, ROW.replace('Row', 'Wrap')]]), [['Вид блока «В корзину»', null, 'Колонка', 'Ряд с переносом']])
+  assert.deepEqual(await asked([[ROW, `${ROW}          const SizedBox(height: 4),\n`]], [[ROW, `${ROW}          const Divider(),\n`]]), [['Новое в одном месте', 'Здесь новое и у вас, и в коде.', 'Оставить всё', 'Промежуток', 'Линия']])
+  const press = await asked([['_count++', '_count += 2']], [['_count++', '_count += 3']])
+  assert.deepEqual(press, [['AppButton: что делает нажатие', null, null, null]])
 })
