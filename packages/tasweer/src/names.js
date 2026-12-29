@@ -34,6 +34,19 @@ export function madeBy(node) {
   return names
 }
 
+/** What the functions and blocks around a piece of the code make for it: each name with what it is there, or null when only the page that runs knows that. */
+export function madeAround(ast, { start, end }) {
+  const found = new Map()
+  const visit = (node) => {
+    for (const name of madeBy(node)) found.set(name, null)
+    const lines = node.type === 'BlockStatement' ? node.body.filter((line) => line.kind === 'const') : []
+    for (const { id, init } of lines.flatMap((line) => line.declarations)) if (id.type === 'Identifier') found.set(id.name, init)
+    for (const child of children(node)) if (child.start <= start && child.end >= end) return visit(child)
+  }
+  visit(ast.program)
+  return found
+}
+
 /** Names that stand for nothing by themselves: `price` in `x.price`, `{ price: 1 }` or `<Row price="1">`. */
 const LABELS = {
   MemberExpression: 'property', OptionalMemberExpression: 'property', JSXMemberExpression: 'property', JSXAttribute: 'name',

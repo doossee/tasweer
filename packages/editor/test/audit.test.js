@@ -10,7 +10,8 @@ const { audit } = await import('../src/lib/audit.ts')
 const { bentTo } = await import('../src/lib/photos.ts')
 
 const ownerDocument = { baseURI: SITE, defaultView: { getComputedStyle: look } }
-const FILES = { '/hero.jpg': [4000, 3000, 4 << 20], '/steam.gif': [900, 700, 5 << 20], '/logo.svg': [40, 40, 300], '/anna.jpg': [400, 400, 7000], '/orders.png': [2880, 1800, 900000] }
+const FAR = 'https://example.com'
+const FILES = { [`${FAR}/cup?w=1200`]: [1200, 900, 0], [`${FAR}/sent.jpg`]: [1200, 900, 0], '/hero.jpg': [4000, 3000, 4 << 20], '/steam.gif': [900, 700, 5 << 20], '/logo.svg': [40, 40, 300], '/anna.jpg': [400, 400, 7000], '/orders.png': [2880, 1800, 900000] }
 const img = (src, width, height, { alt = 'Слова', css, set } = {}) => ({
   localName: 'img', textContent: '', ownerDocument, look: css, width, height, complete: true, naturalWidth: 1,
   getAttribute: (name) => (name === 'src' ? src : null), hasAttribute: (name) => name === 'srcset' && Boolean(set), matches: () => alt !== null,
@@ -31,7 +32,10 @@ const page = (blocks) => {
 async function flawsOf(blocks) {
   let [again, asked] = [() => {}, []]
   globalThis.fetch = async (url, { body }) => {
-    asked = JSON.parse(body).all
+    const { all } = JSON.parse(body)
+    // What a server sends the code does not name.
+    if (/named/.test(url)) return Response.json({ named: all.map(({ src }) => !/sent/.test(src)) })
+    asked = all
     return Response.json({ weights: asked.map((src) => (FILES[src] ? { bytes: FILES[src][2], heavy: FILES[src][2] > 1 << 20 && !/gif/.test(src), ...(/gif/.test(src) && { moves: true }) } : { bytes: null, heavy: false })) })
   }
   globalThis.Image = class {
@@ -53,17 +57,18 @@ test('each picture of a page is told of for what is wrong with it, and one that 
   const [anna, twin, orders] = [img('/anna.jpg', 1200, 1200, { alt: null }), img('/anna.jpg', 1200, 1200, { alt: null }), img('/orders.png', 352, 160)]
   const { flaws, total, asked } = await flawsOf({
     hero: [img('/hero.jpg', 1000, 750)], steam: [img('/steam.gif', 450, 350)], logo: [img('/logo.svg', 200, 40)], anna: [anna, twin], orders: [orders],
-    gone: [img('/gone.jpg', 300, 200)], far: [img('https://example.com/far.jpg', 300, 200)], many: [img('/anna.jpg', 1200, 300, { set: true })],
+    gone: [img('/gone.jpg', 300, 200)], far: [img(`${FAR}/far.jpg`, 300, 200)], cup: [img(`${FAR}/cup?w=1200`, 600, 450)], sent: [img(`${FAR}/sent.jpg`, 600, 450)], many: [img('/anna.jpg', 1200, 300, { set: true })],
   })
   const told = Object.fromEntries(Object.entries(flaws).map(([flaw, all]) => [flaw, all.map((one) => [one.src, one.doms.length])]))
   assert.deepEqual(told, {
-    closed: [['/gone.jpg', 1], ['https://example.com/far.jpg', 1]],
+    closed: [['/gone.jpg', 1], [`${FAR}/far.jpg`, 1]],
     heavy: [['/steam.gif', 1], ['/hero.jpg', 1]],
     blurred: [['/anna.jpg', 2]],
     bent: [['/orders.png', 1]],
+    far: [[`${FAR}/cup?w=1200`, 1]],
     silent: [['/anna.jpg', 2]],
   })
-  assert.equal(total, 9)
+  assert.equal(total, 11)
   assert.deepEqual(asked, ['/hero.jpg', '/steam.gif', '/logo.svg', '/anna.jpg', '/orders.png', '/gone.jpg'], 'files of others are not in the project')
   assert.deepEqual(flaws.heavy.map(({ light, moves }) => [light, moves]), [[false, true], [true, undefined]])
   assert.deepEqual([flaws.blurred[0].shown, flaws.bent[0].shown], [{ width: 1200, height: 1200 }, { width: 352, height: 160 }])

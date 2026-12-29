@@ -857,6 +857,77 @@ test('легче предлагают сделать только ту карт�
   assert.deepEqual(await weigh('/src/assets/gora.jpg'), [mega.length + 8, true])
 })
 
+test('адрес, который код собирает из данных, у других картинок тот же, и одной из них его не отдать', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import { cdn } from './cdn'
+
+const pies = ['apple', 'cherry']
+const season = 'autumn'
+
+export function Page({ slug, isDark }) {
+  const host = import.meta.env.VITE_HOST
+  const folder = \`/posts/\${slug}\`
+  return (
+    <main style={{ backgroundImage: \`url(/images/\${isDark ? 'night' : 'day'}.jpg)\` }}>
+      {pies.map((pie) => <img key={pie} src={\`/pies/\${pie}.jpg\`} alt="" />)}
+      <img src={folder + '/cover.jpg'} alt="" />
+      <img src={\`\${cdn}/pies/apple.jpg\`} alt="" />
+      <img src={\`\${host}/pies/cherry.jpg\`} alt="" />
+      <img src={\`/pies/\${season}.jpg\`} alt="" />
+    </main>
+  )
+}
+`,
+    'src/cdn.ts': 'export const cdn = import.meta.env.VITE_CDN\n',
+    ...Object.fromEntries(['pies/apple', 'pies/cherry', 'pies/autumn', 'posts/tea/cover', 'images/day'].map((name, i) => [`public/${name}.jpg`, jpg(i)])),
+  })
+  const ask = async (src, tag, n) => {
+    const { why, places } = await site.call('image', { src, ids: [site.by(tag, n)] })
+    return why ?? places.map(({ name, line }) => `${name} ${line}`).join()
+  }
+  const refused = /собирает из данных, и вместе с ней сменились бы другие/
+  for (const [src, tag, n] of [['/pies/apple.jpg', 'img', 0], ['/pies/cherry.jpg', 'img', 0], ['/posts/tea/cover.jpg', 'img', 1], ['/images/day.jpg', 'main', 0]]) {
+    assert.match(await ask(src, tag, n), refused)
+    await assert.rejects(site.replace(src, site.by(tag, n), 'tea.jpg', jpg(9)), refused)
+  }
+  // Where the site has its pictures the code may leave to the settings.
+  assert.deepEqual([await ask('/pies/apple.jpg', 'img', 2), await ask('/pies/cherry.jpg', 'img', 3), await ask('/pies/autumn.jpg', 'img', 4)], ['src 13', 'src 14', 'src 15'])
+  await site.replace('/pies/apple.jpg', site.by('img', 2), 'tea.jpg', jpg(9))
+  assert.match((await site.changes()).code, /-.*\$\{cdn\}\/pies\/apple\.jpg.*\n\+ *<img src="\/images\/tea\.jpg" alt="" \/>$/)
+})
+
+test('картинки с других сайтов становятся файлами проекта все сразу', async (t) => {
+  const far = 'https://photos.example.com'
+  const site = await gallery(t, {
+    'src/Page.tsx': `import { guests } from './guests'\n\nexport function Page() {\n  return (\n    <main style={{ backgroundImage: 'url(${far}/sky?w=2400)' }}>\n      <img src="${far}/cup?w=1200&q=80" alt="Чашка" />\n      {guests.map((guest) => <img key={guest.name} src={guest.photo} alt={guest.name} />)}\n      {[1, 2].map((n) => <img key={n} src={\`${far}/pie-\${n}.jpg\`} alt="" />)}\n    </main>\n  )\n}\n`,
+    'src/guests.ts': `export const guests = [\n  { name: 'Анна', photo: '${far}/face.jpg' },\n  { name: 'Тимур', photo: '${far}/face.jpg' },\n]\n`,
+    'src/index.css': `.strip {\n  background: linear-gradient(#0003, #0003), url("${far}/strip.jpg?w=2400") center;\n}\n`,
+    'src/assets/hero.jpg': jpg(1),
+  })
+  const [cup, guest, pie] = [0, 1, 2].map((n) => site.by('img', n))
+  const shown = [
+    { src: `${far}/cup?w=1200&q=80`, ids: [cup] }, { src: `${far}/sky?w=2400`, ids: [site.by('main')] },
+    ...['Анна', 'Тимур'].map((words, i) => ({ src: `${far}/face.jpg`, ids: [guest], nth: [[i, 2]], words })),
+    { src: `${far}/strip.jpg?w=2400`, ids: [cup], sheet: true },
+    { src: `${far}/pie-1.jpg`, ids: [pie], nth: [[0, 2]] }, { src: `${far}/from-a-server.jpg`, ids: [cup] },
+  ]
+  assert.deepEqual((await site.call('picture-named', { all: shown })).named, [true, true, true, true, true, false, false])
+  const files = { cup: jpg(2), sky: jpg(3), face: jpg(4), strip: jpg(5) }
+  const take = async (list) => site.call('picture-take', { pictures: await Promise.all(list.map(async (one) => {
+    const [name] = Object.keys(files).filter((key) => one.src.includes(key))
+    return { ...one, kept: await site.keep(files[name] ?? jpg(6)), name: `${name}.jpg`, width: 800, height: 600 }
+  })) })
+  const { edits } = await take(shown)
+  const { code, pictures } = await site.changes()
+  assert.deepEqual(pictures, ['src/assets/cup.jpg', 'src/assets/face.jpg', 'src/assets/sky.jpg', 'src/assets/strip.jpg'])
+  for (const line of ['<main style={{ backgroundImage: `url(${skyImg})` }}>', '<img src={cupImg} alt="Чашка" />', "{ name: 'Анна', photo: faceImg },", "{ name: 'Тимур', photo: faceImg },", 'background: linear-gradient(#0003, #0003), url("./assets/strip.jpg") center;']) assert.match(code, new RegExp(`\\+ *${line.replace(/[$(){}[\]]/g, '\\$&')}`))
+  assert.doesNotMatch(code, /pie/, 'адрес собирает код')
+  assert.ok(edits.length > 3)
+  // One step takes all of it back.
+  assert.deepEqual((await site.call('undo', {})).edits, [])
+  await assert.rejects(take(shown.slice(-2)), /приходит из данных/)
+})
+
 test('что это за картинка, видно по содержимому, а не по имени', async () => {
   const root = temp('assets')
   const assets = new Assets(root)

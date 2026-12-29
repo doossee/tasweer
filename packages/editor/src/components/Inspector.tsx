@@ -28,7 +28,7 @@ import { inCode, propName, valueName } from "@/lib/names"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
-import { neighbours, type TreeNode } from "@/lib/tree"
+import { neighbours, type Tree, type TreeNode } from "@/lib/tree"
 import type { ThingDoing, Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
@@ -139,8 +139,9 @@ type ElementProps = {
   page: string[]
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
-  /** The picture that it is, or only frames. */
+  /** The picture that it is, or only frames, on this page. */
   picture: Element | null
+  tree: Tree | undefined
   /** The icon that it is, or has. */
   icon: IconDoing | null
   /** The list of the code that it shows, or that it is in. */
@@ -154,9 +155,10 @@ type ElementProps = {
   onMove(): void
   onUnbend(): void
   onLighten(src: string, file: File): void
+  onTake(): Promise<unknown>
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, tree, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -266,7 +268,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       {(el.texts.length > 0 || content.length > 0 || picture || icon) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
-          {picture && <PictureField model={model} dom={picture} onSwap={onSwap} onMove={onMove} onUnbend={onUnbend} onLighten={onLighten} />}
+          {picture && <PictureField model={model} tree={tree} dom={picture} onSwap={onSwap} onMove={onMove} onUnbend={onUnbend} onLighten={onLighten} onTake={onTake} />}
           {icon && <IconField model={model} id={id} doing={icon} onStage={(edit) => void stage(edit)} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
