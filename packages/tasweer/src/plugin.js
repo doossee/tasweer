@@ -1593,9 +1593,12 @@ export default function tasweer(given = {}, chosen = false) {
           }
         }
         if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
-        if (shared && !isPicture(shared) && !project.isModule(shared) && (project.trial.has(shared) || project.edits.some((e) => e.file === shared))) {
-          res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-          return res.end(project.shownText(shared))
+        // The page may also have asked for the address of a text in the code, and then for the text.
+        const own = decodeURIComponent(route).slice(1)
+        const text = [shared, isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
+        if (text) {
+          res.writeHead(200, { 'content-type': text.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+          return res.end(project.shownText(text))
         }
         return next()
       }

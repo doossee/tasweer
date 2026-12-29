@@ -105,6 +105,7 @@ test('текст из файла правится на сайте, виден с
     const edit = (at, was, value) => call('edit', { edit: { type: 'literal', ...at, was, value }, title: 'Справка' })
     await edit({ file: 'src/help.md', index: 1 }, 'Войти', 'Вход')
     assert.match(await text('/src/help.md?import&raw'), /Нажмите \[Вход\]/)
+    assert.match(await text('/src/help.md'), /^---\ntitle: [^]*Нажмите \[Вход\]/, 'и по своему адресу')
     // The same words once more are the same edit.
     const again = await edit({ file: 'src/help.md', index: 0 }, 'Вход', 'Вход в кабинет')
     assert.deepEqual(again.edits.map((e) => e.literal.value), ['Вход в кабинет'])
