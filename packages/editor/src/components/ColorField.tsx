@@ -9,7 +9,7 @@ import { paint } from "@/lib/colors"
 import { colorWords, inCode } from "@/lib/names"
 import { SkinContext } from "@/lib/skin"
 import { cn } from "@/lib/utils"
-import { colorName } from "tasweer/classes"
+import { colorName, isToken } from "tasweer/classes"
 
 export function Swatch({ color, className }: { color: string; className?: string }) {
   return <i className={cn("size-4 shrink-0 rounded-sm border", className)} style={{ background: color }} />
@@ -21,7 +21,7 @@ type Props = {
   look?: "field" | "bare"
   /** Token name, possibly with opacity: "primary/90". Anything else is off the system. */
   value: string
-  /** The colour on the page while no token is set. */
+  /** The colour on the page: all that can be seen of one that is off the system, or comes from the blocks around. */
   now?: string
   /** Said instead of its name. */
   shown?: string
@@ -47,17 +47,18 @@ export function ColorField({ label, title, look = "field", value, now, shown, ke
   const seen = !value && now ? paint(now) : NOTHING
   const same = seen === NOTHING ? undefined : colors.find((c) => paint(resolveColor(c)) === seen)
   const chosen = known ? token : same
+  const color = known ? resolveColor(token) : now || "transparent"
   const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : "не из дизайн-системы"
   return (
     <Popover defaultOpen={fresh} onOpenChange={(open) => open || onPreview?.(null)}>
       <PopoverTrigger asChild>
         {look === "bare" ? (
           <Button variant="ghost" size="icon-sm" aria-label={label} title={title}>
-            {value ? <Swatch color={known ? resolveColor(token) : "transparent"} /> : seen === NOTHING ? <Palette /> : <Swatch color={now!} />}
+            {value || seen !== NOTHING ? <Swatch color={color} /> : <Palette />}
           </Button>
         ) : (
-          <RowButton aria-label={label} title={inCode(value ? colorWords(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && !known && "border-custom")}>
-            <Swatch color={known ? resolveColor(token) : (!value && now) || "transparent"} />
+          <RowButton aria-label={label} title={inCode(value ? colorWords(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && !isToken(value, colors) && "border-custom")}>
+            <Swatch color={color} />
             <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? colorWords(value) : shown || taken}</span>
             <ChevronDown className="text-muted-foreground" />
           </RowButton>
