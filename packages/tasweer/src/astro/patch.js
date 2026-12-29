@@ -71,16 +71,18 @@ export function compare(from, to, isClosed = () => false) {
   /** What the code calls by its own name may stand elsewhere now, or have come from there. */
   const mayBe = (was, now) => !after.has(nameOf(was)) && !before.has(nameOf(now))
 
+  // What has been found in another place already is not here any more.
+  const isHere = (was) => !used.has(was)
   const same = (was, now) => {
     pair(was, now)
     const others = childrenOf(was)
-    childrenOf(now).forEach((one, i) => same(others[i], one))
+    childrenOf(now).forEach((one, i) => (isHere(others[i]) ? same(others[i], one) : fresh.push(one)))
   }
   const meet = (was, now) => {
     if (look(was) === look(now)) return same(was, now)
     pair(was, now)
     if (isClosed(was)) return
-    let [olds, news] = [childrenOf(was), childrenOf(now)]
+    let [olds, news] = [childrenOf(was).filter(isHere), childrenOf(now)]
     const isIt = (one, other) => look(one) === look(other) && nameOf(one) === nameOf(other)
     while (olds.length && news.length && isIt(olds[0], news[0])) same(olds.shift(), news.shift())
     while (olds.length && news.length && isIt(olds.at(-1), news.at(-1))) same(olds.pop(), news.pop())
@@ -118,7 +120,7 @@ export function compare(from, to, isClosed = () => false) {
     push(named, nameOf(node), node)
   }
   const free = (row) => {
-    while (row?.length) if (!used.has(row[0])) return row.shift()
+    while (row?.length) if (isHere(row[0])) return row.shift()
       else row.shift()
     return null
   }
@@ -128,7 +130,7 @@ export function compare(from, to, isClosed = () => false) {
     else childrenOf(now).forEach(find)
   }
   while (fresh.length) find(fresh.shift())
-  return { pairs, gone: left.filter((node) => !used.has(node)) }
+  return { pairs, gone: left.filter(isHere) }
 }
 
 /** Which of these may keep their places when the rest is put between them: the longest row of places that go up. */
@@ -192,8 +194,8 @@ export function change(from, to, live) {
     const [own, any] = [(one) => one.parentNode === box, (one) => one.parentNode]
     const behind = before.findLast(own) ?? (after.some(own) ? null : before.findLast(any))
     const next = behind ? behind.nextSibling : (after.find(own) ?? after.find(any) ?? null)
-    if (next === node) return
     const parent = (behind ?? next)?.parentNode ?? box
+    if (next === node || node.contains(parent)) return
     // What moves like this goes on with what it does: a film plays on, and an island does not start anew.
     if (parent.moveBefore && node.isConnected && parent.isConnected) parent.moveBefore(node, next)
     else parent.insertBefore(node, next)
@@ -274,24 +276,34 @@ export function change(from, to, live) {
       if (own.childNodes.length === 1) now.set(news[0], own.firstChild)
       return own
     }
+    fill(own, olds, news)
+    return own
+  }
+  const make = (own, next) => {
+    now.set(next, own)
+    fill(own, [], childrenOf(next))
+    return own
+  }
+  /** Lays out what stands in an element, from the outside to the inside: then nothing has to go into what it holds itself. */
+  const fill = (box, olds, news) => {
     const places = new Map(olds.map((one, i) => [one, i]))
     const stay = staying(news.map((one) => places.get(pairs.get(one)) ?? -1))
-    const made = news.map(make)
-    made.forEach((dom, i) => {
-      if (dom && !stay.has(i)) put(dom, own, made.slice(0, i).filter(Boolean), made.slice(i + 1).filter((one, j) => one && stay.has(i + 1 + j)))
+    const later = news.map((one, i) => (stay.has(i) ? live.get(pairs.get(one)) : null))
+    const laid = []
+    news.forEach((one, i) => {
+      const was = pairs.get(one)
+      const own = was ? live.get(was) : page.importNode(one, isWhole(one))
+      // A script has taken it away.
+      if (!own) return
+      const set = () => stay.has(i) || put(own, box, laid, later.slice(i + 1).filter(Boolean))
+      // An element with a mind of its own looks into itself as soon as it is on the page.
+      const isLate = !was && isElement(own) && own.localName.includes('-')
+      if (!isLate) set()
+      laid.push(was ? renew(own, was, one) : make(own, one))
+      if (isLate) set()
     })
-    return own
   }
-  /** What the code has here on the page. Null when a script has taken it away. */
-  const make = (next) => {
-    const was = pairs.get(next)
-    if (was) return live.has(was) ? renew(live.get(was), was, next) : null
-    const own = page.importNode(next, isWhole(next))
-    now.set(next, own)
-    for (const one of childrenOf(next)) own.append(make(one) ?? '')
-    return own
-  }
-  make(to)
+  renew(live.get(from), from, to)
 
   for (const node of gone) {
     const own = live.get(node)
