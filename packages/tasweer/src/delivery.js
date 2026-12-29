@@ -129,14 +129,14 @@ export class Delivery {
    *   tools?: string[],
    *   off: string[],
    *   requests: string[],
-   *   files: { file: string, mine: string | Buffer, base: string | Buffer | null, head: string | Buffer | null, disk?: string | Buffer | null, mixed?: boolean }[],
+   *   files: { file: string, mine: string | Buffer | null, base: string | Buffer | null, head: string | Buffer | null, disk?: string | Buffer | null, mixed?: boolean }[],
    *   waiting?: string[],
    *   typed?: { branch?: string, title?: string, body?: string },
    *   changed(): void,
    *   heard(step: string, line: string): void,
    *   ready(): void,
    *   same?(): void,
-   * }} host `tools` are folders with programs of the project, for its checks. `files` are the edits: `mine` is what they come to, for a picture its bytes, `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `same`: the open request has it all already. `typed`: words from the try before this one
+   * }} host `tools` are folders with programs of the project, for its checks. `files` are the edits: `mine` is what they come to, for a picture its bytes or null when it goes, `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `same`: the open request has it all already. `typed`: words from the try before this one
    */
   constructor(host) {
     this.host = host
@@ -479,7 +479,7 @@ export class Delivery {
 
   /** An edited file over another version of it. Undefined when it does not lie there. */
   async asWanted(theirs, { file, ...texts }) {
-    if (Buffer.isBuffer(texts.mine)) return isSame(theirs, texts.head) || isSame(theirs, texts.mine) ? texts.mine : undefined
+    if (typeof texts.mine !== 'string') return isSame(theirs, texts.head) || isSame(theirs, texts.mine) ? texts.mine : undefined
     const next = await this.over(theirs === null ? null : wordsOf(theirs), texts, file)
     return next === null ? undefined : Buffer.from(next)
   }
@@ -505,7 +505,7 @@ export class Delivery {
     const open = this.joined ? this.open : null
     for (const { file, ...texts } of files) {
       const full = path.join(this.dir, this.prefix, file)
-      if (Buffer.isBuffer(texts.mine)) {
+      if (typeof texts.mine !== 'string') {
         await this.layPicture(file, full, texts, open)
         continue
       }
@@ -524,12 +524,12 @@ export class Delivery {
     if (open) await this.takeBack(open, [...files.map((f) => f.file), ...(this.host.waiting ?? [])])
   }
 
-  /** A picture goes as it is: there is nothing in it to put together. It takes the place of the one that the person has seen, or of the one that came from here before. */
+  /** A picture goes as it is: there is nothing in it to put together. It takes the place of the one that the person has seen, or of the one that came from here before. Without anything in it that one is taken away. */
   async layPicture(file, full, { mine, head }, open) {
     if (open) this.wanted.push({ file, content: mine })
     const now = fs.existsSync(full) ? fs.readFileSync(full) : null
-    if (now?.equals(mine)) return
-    if (now ? head?.equals(now) || (open && (await this.isAsSent(open, file, full))) : !head) put(full, mine)
+    if (isSame(now, mine)) return
+    if (now ? head?.equals(now) || (open && (await this.isAsSent(open, file, full))) : !head) mine ? put(full, mine) : fs.rmSync(full)
     else this.clash.push(file)
   }
 

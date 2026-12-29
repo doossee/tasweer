@@ -4,6 +4,10 @@
 import type { ElementInfo, Model } from './api'
 
 export const isFlutter = ({ platform }: Pick<Model, 'platform'>) => platform === 'flutter'
+/** A page of the editor has one project, and says from the start of which kind that is. */
+export const isApp = globalThis.document?.documentElement?.dataset.platform === 'flutter'
+/** The address by which the page asks for a file of the project. All those of an app are in one folder there. */
+export const fileUrl = (file: string) => `${isApp ? '/assets' : ''}/${file}`
 
 /** An element that stands for something on the canvas, and the widgets that it is, the outer ones first. */
 type Stand = Element & { tasweer?: string[] }
@@ -58,7 +62,7 @@ const WIDGETS: Record<string, string> = {
   Padding: 'Блок с отступом', AnimatedPadding: 'Блок с отступом', SliverPadding: 'Блок с отступом', SafeArea: 'Блок с отступом', Center: 'Блок по центру', Align: 'Блок у края', AnimatedAlign: 'Блок у края',
   ClipRRect: 'Скруглённая рамка', ClipOval: 'Круглая рамка', ClipRect: 'Рамка', Opacity: 'Полупрозрачный блок', AnimatedOpacity: 'Полупрозрачный блок',
   Spacer: 'Пустое место', Gap: 'Промежуток', Divider: 'Линия', VerticalDivider: 'Линия',
-  Text: 'Текст', SelectableText: 'Текст', RichText: 'Текст', Icon: 'Иконка', ImageIcon: 'Иконка', Image: 'Картинка', FadeInImage: 'Картинка', CircleAvatar: 'Аватар', Placeholder: 'Место под картинку', CustomPaint: 'Рисунок',
+  Text: 'Текст', SelectableText: 'Текст', RichText: 'Текст', Icon: 'Иконка', ImageIcon: 'Иконка', Image: 'Картинка', FadeInImage: 'Картинка', SvgPicture: 'Картинка', CachedNetworkImage: 'Картинка', ExtendedImage: 'Картинка', CircleAvatar: 'Аватар', Placeholder: 'Место под картинку', CustomPaint: 'Рисунок',
   ListView: 'Список', ReorderableListView: 'Список', AnimatedList: 'Список', SliverList: 'Список', PageView: 'Страницы', GridView: 'Сетка', SliverGrid: 'Сетка', SingleChildScrollView: 'Прокрутка', CustomScrollView: 'Прокрутка', NestedScrollView: 'Прокрутка', Scrollbar: 'Прокрутка', RefreshIndicator: 'Прокрутка',
   Scaffold: 'Страница', CupertinoPageScaffold: 'Страница', CupertinoTabScaffold: 'Страница', AppBar: 'Шапка', SliverAppBar: 'Шапка', CupertinoNavigationBar: 'Шапка', CupertinoSliverNavigationBar: 'Шапка', BottomAppBar: 'Нижняя панель',
   BottomNavigationBar: 'Нижнее меню', NavigationBar: 'Нижнее меню', CupertinoTabBar: 'Нижнее меню', NavigationRail: 'Боковое меню', Drawer: 'Боковая панель', NavigationDrawer: 'Боковая панель', NavigationDestination: 'Пункт меню', TabBar: 'Вкладки', Tab: 'Вкладка', TabBarView: 'Страницы вкладок', DefaultTabController: 'Вкладки',

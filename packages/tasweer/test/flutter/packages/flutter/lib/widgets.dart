@@ -51,7 +51,8 @@ enum CrossAxisAlignment { start, end, center, stretch, baseline }
 enum MainAxisSize { min, max }
 enum WrapAlignment { start, end, center, spaceBetween, spaceAround, spaceEvenly }
 enum FlexFit { tight, loose }
-enum BoxFit { fill, contain, cover, none }
+enum BoxFit { fill, contain, cover, fitWidth, fitHeight, none, scaleDown }
+enum BlendMode { clear, src, srcOver, srcIn, modulate }
 enum BoxShape { rectangle, circle }
 enum FontStyle { normal, italic }
 enum TextAlign { left, right, center, justify, start, end }
@@ -85,11 +86,60 @@ class EdgeInsets {
   final double bottom;
 }
 
-class Alignment {
+abstract class AlignmentGeometry {
+  const AlignmentGeometry();
+}
+
+class Alignment extends AlignmentGeometry {
   const Alignment(this.x, this.y);
+  static const Alignment topLeft = Alignment(-1.0, -1.0);
+  static const Alignment topCenter = Alignment(0.0, -1.0);
+  static const Alignment topRight = Alignment(1.0, -1.0);
+  static const Alignment centerLeft = Alignment(-1.0, 0.0);
   static const Alignment center = Alignment(0.0, 0.0);
+  static const Alignment centerRight = Alignment(1.0, 0.0);
+  static const Alignment bottomLeft = Alignment(-1.0, 1.0);
+  static const Alignment bottomCenter = Alignment(0.0, 1.0);
+  static const Alignment bottomRight = Alignment(1.0, 1.0);
   final double x;
   final double y;
+}
+
+class AlignmentDirectional extends AlignmentGeometry {
+  const AlignmentDirectional(this.start, this.y);
+  static const AlignmentDirectional topStart = AlignmentDirectional(-1.0, -1.0);
+  static const AlignmentDirectional bottomEnd = AlignmentDirectional(1.0, 1.0);
+  final double start;
+  final double y;
+}
+
+class ColorFilter {
+  const factory ColorFilter.mode(Color color, BlendMode blendMode) = ColorFilter._mode;
+  const ColorFilter._mode(Color color, BlendMode blendMode);
+}
+
+abstract class ImageProvider {
+  const ImageProvider();
+}
+
+class AssetImage extends ImageProvider {
+  const AssetImage(this.assetName, {this.package});
+  final String assetName;
+  final String? package;
+}
+
+class NetworkImage extends ImageProvider {
+  const NetworkImage(this.url, {this.scale = 1.0});
+  final String url;
+  final double scale;
+}
+
+class DecorationImage {
+  const DecorationImage({required this.image, this.colorFilter, this.fit, this.alignment = Alignment.center});
+  final ImageProvider image;
+  final ColorFilter? colorFilter;
+  final BoxFit? fit;
+  final AlignmentGeometry alignment;
 }
 
 class Offset {
@@ -120,12 +170,13 @@ class BoxShadow {
 }
 
 class BoxDecoration {
-  const BoxDecoration({this.color, this.border, this.borderRadius, this.boxShadow, this.shape = BoxShape.rectangle});
+  const BoxDecoration({this.color, this.image, this.border, this.borderRadius, this.boxShadow, this.shape = BoxShape.rectangle});
   final Color? color;
   final Border? border;
   final BorderRadius? borderRadius;
   final List<BoxShadow>? boxShadow;
   final BoxShape shape;
+  final DecorationImage? image;
 }
 
 class TextStyle {
@@ -157,6 +208,12 @@ class Container extends StatelessWidget {
   final Color? color;
   final BoxDecoration? decoration;
   final EdgeInsets? margin;
+  final Widget? child;
+}
+
+class Align extends StatelessWidget {
+  const Align({super.key, this.alignment = Alignment.center, this.child});
+  final AlignmentGeometry alignment;
   final Widget? child;
 }
 
@@ -251,9 +308,14 @@ class Icon extends StatelessWidget {
 }
 
 class Image extends StatefulWidget {
-  Image.asset(String name, {super.key, this.semanticLabel, this.width, this.height, this.fit});
+  const Image({super.key, required this.image, this.semanticLabel, this.width, this.height, this.color, this.fit, this.alignment = Alignment.center});
+  Image.network(String src, {super.key, this.semanticLabel, this.width, this.height, this.color, this.fit, this.alignment = Alignment.center}) : image = NetworkImage(src);
+  Image.asset(String name, {super.key, this.semanticLabel, this.width, this.height, this.color, this.fit, this.alignment = Alignment.center, String? package}) : image = AssetImage(name, package: package);
+  final ImageProvider image;
   final String? semanticLabel;
   final double? width;
   final double? height;
+  final Color? color;
   final BoxFit? fit;
+  final AlignmentGeometry alignment;
 }

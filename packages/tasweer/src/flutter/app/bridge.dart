@@ -37,6 +37,7 @@ class _App {
   String room(int key) => _look.room(key);
   String leave(int key) => _look.leave(key).name;
   void close(int key) => _look.close(key);
+  void forget() => _look.forget();
 }
 
 /// What becomes of a menu when a person goes on beside it.
@@ -48,14 +49,19 @@ final _address = _Address();
 /// How to read the colours and styles that an app adds to its theme, by the names of the classes.
 typedef Added = Map<String, Map<String, Object? Function(dynamic)>>;
 
+/// Makes the widget of a drawing anew, with the one at another address.
+typedef Drawn = Widget Function(dynamic was, String address);
+
 /// Begins before the app does. [version] tells which code runs, [home] is the folder that it is in, and [phone] is what the app is used on.
 /// An app may count its sizes in something that grows with the screen, and [units] tell how many pixels one of each is. What it adds to its theme is read by [added].
-void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added}) {
+/// Drawings of lines come with a package, and [drawn] is there when the app has that.
+void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added, Drawn? drawn}) {
   _look
     ..version = version
     ..home = home
     ..units = units
-    ..added = added;
+    ..added = added
+    ..drawn = drawn;
   WidgetsApp.debugAllowBannerOverride = false;
   // An app that has an opinion about its addresses goes on with that.
   ui_web.debugDefaultUrlStrategyOverride = _address;
@@ -207,6 +213,10 @@ class _Box {
 
   /// Which letter an icon is, and of which font: `59470 MaterialIcons`.
   String? glyph;
+
+  /// Where the app has a picture from, `/assets/assets/images/honey.png`, and the widget that shows it.
+  String? picture;
+  Element? shown;
   List<num>? scroll;
 
   /// The room outside of it, and what keeps that.
@@ -241,12 +251,13 @@ class _Box {
     _fixed,
     over,
     glyph,
+    picture,
   ];
 }
 
 /// Where the walk is.
 class _Way {
-  const _Way({this.box, this.render, this.matrix, this.waiting = const [], this.holder, this.keeper, this.isField = false, this.isIcon = false, this.isVeil = false, this.over = 0, this.isAlone = false, this.container});
+  const _Way({this.box, this.render, this.matrix, this.waiting = const [], this.holder, this.keeper, this.isField = false, this.isIcon = false, this.picture, this.shown, this.isVeil = false, this.over = 0, this.isAlone = false, this.container});
   final _Box? box;
   final RenderObject? render;
   final Matrix4? matrix;
@@ -259,6 +270,12 @@ class _Way {
   final RenderObjectElement? keeper;
   final bool isField;
   final bool isIcon;
+
+  /// The address of a picture that a package draws in a way of its own, or nothing when it has none.
+  final String? picture;
+
+  /// The widget of a picture that this is in.
+  final Element? shown;
 
   /// What a window over the page darkens it with. A press there is not one on the page.
   final bool isVeil;
@@ -279,13 +296,15 @@ class _Way {
     keeper: keeper ?? this.keeper,
     isField: isField,
     isIcon: isIcon,
+    picture: picture,
+    shown: shown,
     isVeil: isVeil,
     over: over,
     isAlone: isAlone && _holdsOne(render),
     container: waiting.isEmpty ? null : container,
   );
-  _Way into(_Box box, RenderObject? render, Matrix4? matrix) => _Way(box: box, render: render, matrix: matrix, isField: isField, over: over, isAlone: render != null && _holdsOne(render));
-  _Way with_({String? place, Element? holder, bool? isField, bool? isIcon, bool? isVeil, int? over, Element? container}) => _Way(
+  _Way into(_Box box, RenderObject? render, Matrix4? matrix) => _Way(box: box, render: render, matrix: matrix, isField: isField, shown: shown, over: over, isAlone: render != null && _holdsOne(render));
+  _Way with_({String? place, Element? holder, bool? isField, bool? isIcon, String? picture, Element? shown, bool? isVeil, int? over, Element? container}) => _Way(
     box: box,
     render: render,
     matrix: matrix,
@@ -294,6 +313,8 @@ class _Way {
     keeper: keeper,
     isField: isField ?? this.isField,
     isIcon: isIcon ?? this.isIcon,
+    picture: picture ?? this.picture,
+    shown: shown ?? this.shown,
     isVeil: isVeil ?? this.isVeil,
     over: over ?? this.over,
     isAlone: isAlone,
@@ -305,20 +326,37 @@ class _Way {
 
 /// A look that is tried on, and what the box was like before.
 class _Tried {
-  _Tried(_Box box) : css = {...box.css}, margin = box.margin, parts = [...box.parts], outer = box.outer, keeper = box.keeper, room = box.room, container = box.container, isIcon = box.kind == 'svg';
+  _Tried(_Box box)
+    : css = {...box.css},
+      margin = box.margin,
+      picture = box.picture,
+      parts = [...box.parts],
+      outer = box.outer,
+      keeper = box.keeper,
+      room = box.room,
+      container = box.container,
+      shown = box.shown,
+      isIcon = box.kind == 'svg';
   final Map<String, String> css;
   final EdgeInsets? margin;
+  final String? picture;
   final List<RenderObjectElement> parts;
   final RenderObjectElement? outer;
   final RenderObjectElement? keeper;
   final RenderObjectElement? room;
   final Element? container;
+  final Element? shown;
   final bool isIcon;
   Map<String, Object?> look = const {};
 
   /// The container as the code has it, and the one that stands there for it now.
   Container? own;
   Container? worn;
+
+  /// The same for the widget of a picture, with the address of the one that it shows for now.
+  Widget? ownPicture;
+  Widget? wornPicture;
+  String? address;
 }
 
 /// What is taken out of a look, piece by piece.
@@ -330,6 +368,16 @@ class _Rest {
   bool has(Iterable<String> names) => names.any(_left.containsKey);
   double? size(String name) => _left[name] is num ? (_left.remove(name)! as num).toDouble() : null;
   String? word(String name) => _left.remove(name)?.toString();
+
+  /// `url("/a.png")`
+  String? url(String name) => RegExp(r'url\("((?:[^"\\]|\\.)*)"\)').firstMatch(word(name) ?? '')?[1]?.replaceAllMapped(RegExp(r'\\(.)'), (Match m) => m[1]!);
+
+  /// Where a picture is held, `50% 20%`.
+  Alignment? spot(String name) {
+    final List<double> at = [for (final RegExpMatch m in RegExp(r'(-?[\d.]+)%').allMatches(word(name) ?? '')) double.parse(m[1]!)];
+    return at.length == 2 ? Alignment(at[0] / 50 - 1, at[1] / 50 - 1) : null;
+  }
+
   Color? color(String name) => _colorOf(_left.remove(name));
 
   /// The four sides of something, each of them with what it was.
@@ -381,6 +429,7 @@ class _Look {
   late String home;
   Map<String, num Function()> units = const {};
   Added Function()? added;
+  Drawn? drawn;
   String _measured = '{}';
   Timer? _resized;
 
@@ -394,6 +443,9 @@ class _Look {
   final Stopwatch _clock = Stopwatch()..start();
   Map<int, _Box> _boxes = {};
   int _count = 0;
+
+  /// What Material paints for others, on its own ground: `Ink`, and the waves of a press.
+  final List<RenderObject> _inks = [];
 
   /// What lies under an open menu, and how many boxes are under it. A menu that hangs on a button has a panel instead.
   (Element, int)? _menu;
@@ -448,8 +500,10 @@ class _Look {
     _hasTheme = false;
     _menu = _panel = null;
     _over.clear();
+    _inks.clear();
     try {
       _visit(root, const _Way());
+      _followInk(last);
       _said.removeWhere((int key, String text) => !_boxes.containsKey(key));
       page.show(jsonEncode([..._boxes.values]).toJS, code.toJS);
     } catch (error, stack) {
@@ -461,6 +515,15 @@ class _Look {
     _measure(page);
     final int now = _clock.elapsedMilliseconds;
     _rest = now + math.max(40, (now - from) * 4);
+  }
+
+  /// Flutter paints the ink again where something has been scrolled. When a picture has come and moved all that is under it, the ink stays where that was.
+  void _followInk(Map<int, _Box> last) {
+    final bool hasMoved = _boxes.values.any((_Box box) => last[box.key] != null && last[box.key]!.rect != box.rect);
+    if (!hasMoved) return;
+    for (final RenderObject ro in _inks) {
+      if (ro.attached) ro.markNeedsPaint();
+    }
   }
 
   /// Another screen makes other sizes of the same numbers.
@@ -512,6 +575,7 @@ class _Look {
     if (place != null) next = next.with_(place: place, holder: e);
     if (widget is Container) next = next.with_(container: e);
     if (widget is Icon) next = next.with_(isIcon: true);
+    if (widget is Image) next = next.with_(shown: e);
     if (widget is ModalBarrier) {
       if (widget.color != null) next = next.with_(isVeil: true);
       _menu = widget.dismissible && widget.color == null ? (e, _boxes.length) : null;
@@ -530,6 +594,9 @@ class _Look {
       next = next.with_(over: key);
     }
     if (!_hasTheme && name == 'Theme') _paint(widget);
+    if (name == '_InkFeatures' && e is RenderObjectElement) _inks.add(e.renderObject);
+    if (name == 'SvgPicture') next = next.with_(picture: _addressOf((widget as dynamic).bytesLoader) ?? '', shown: e);
+    if (name == 'VectorGraphic') next = next.with_(picture: next.picture ?? _addressOf((widget as dynamic).loader) ?? '');
     if (name == '_MenuPanel') _panel = e;
     e.debugVisitOnstageChildren((Element child) => _visit(child, next));
   }
@@ -578,7 +645,8 @@ class _Look {
     final Rect rect = MatrixUtils.transformRect(matrix, room);
     final bool isText = ro is RenderParagraph || ro is RenderEditable;
     final _Box? last = way.box;
-    if (way.waiting.isEmpty && last != null && way.isAlone && last.isBare && (ro is RenderParagraph || _isGround(e, ro))) {
+    if (way.waiting.isEmpty && last != null && way.isAlone && last.isBare && (ro is RenderParagraph || ro is RenderImage || _isGround(e, ro))) {
+      if (ro is RenderImage) last.shown = way.shown;
       _settle(last, e, ro, rect);
       return way.at(ro, matrix);
     }
@@ -590,11 +658,14 @@ class _Look {
     if (way.keeper == null && ro is RenderPadding && e.widget is Padding && way.container?.widget is Container) {
       if (identical((way.container!.widget as Container).margin, (e.widget as Padding).padding)) return way.at(ro, matrix, keeper: e);
     }
-    final _Box box = _Box(_freeKey(way.holder ?? e, e), last?.key ?? 0, way.isIcon ? 'svg' : _kindOf(ro), _isGap(ro) ? _across(ro as RenderBox, rect) : rect, e, way.keeper ?? e)
+    final String? picture = way.picture;
+    final _Box box = _Box(_freeKey(way.holder ?? e, e), last?.key ?? 0, way.isIcon ? 'svg' : (picture != null ? 'img' : _kindOf(ro)), _isGap(ro) ? _across(ro as RenderBox, rect) : rect, e, way.keeper ?? e)
       ..made.addAll(way.waiting)
       ..container = way.container
       ..over = way.over
-      ..isBare = !way.isIcon && !isText && _placeOf(e.widget) == null;
+      ..picture = picture == '' ? null : picture
+      ..shown = picture != null || ro is RenderImage ? way.shown : null
+      ..isBare = !way.isIcon && picture == null && !isText && _placeOf(e.widget) == null;
     if (way.keeper?.renderObject case final RenderPadding keeper) {
       box
         ..margin = keeper.padding.resolve(keeper.textDirection ?? TextDirection.ltr)
@@ -619,7 +690,7 @@ class _Look {
 
   /// Whether something can be seen of it all over its place.
   bool _isGround(RenderObjectElement e, RenderObject ro) => switch (ro) {
-    RenderDecoratedBox(decoration: BoxDecoration(:final Color? color, :final Gradient? gradient, :final BoxBorder? border, :final List<BoxShadow>? boxShadow)) => (color?.a ?? 0) > 0 || gradient != null || border != null || (boxShadow?.isNotEmpty ?? false),
+    RenderDecoratedBox(decoration: BoxDecoration(:final Color? color, :final DecorationImage? image, :final Gradient? gradient, :final BoxBorder? border, :final List<BoxShadow>? boxShadow)) => (color?.a ?? 0) > 0 || image != null || gradient != null || border != null || (boxShadow?.isNotEmpty ?? false),
     RenderDecoratedBox() => true,
     RenderPhysicalModel(:final Color color) || RenderPhysicalShape(:final Color color) => color.a > 0,
     _ => e.widget is ColoredBox && (e.widget as ColoredBox).color.a > 0,
@@ -643,7 +714,7 @@ class _Look {
     box
       ..rect = rect
       ..isBare = false;
-    if (ro is RenderParagraph) {
+    if (ro is RenderParagraph || ro is RenderImage) {
       box
         ..kind = _kindOf(ro)
         ..element = e;
@@ -779,25 +850,73 @@ class _Look {
       case RenderStack():
         if (isOwn) say('--tasweer-place', 'relative');
       case RenderImage():
-        say('object-fit', switch (ro.fit) {
-          BoxFit.cover => 'cover',
-          BoxFit.fill => 'fill',
-          BoxFit.none => 'none',
-          BoxFit.scaleDown || null => 'scale-down',
-          _ => 'contain',
-        });
+        say('object-fit', _fitOf(ro.fit));
+        say('object-position', _spotOf(ro.alignment.resolve(ro.textDirection ?? TextDirection.ltr)));
+        if (ro.color case final Color color) say('color', _css(color));
+        if (box.shown?.widget case Image(:final ImageProvider image)) box.picture ??= _addressOf(image);
+      case RenderFittedBox() when box.kind == 'img':
+        say('object-fit', _fitOf(ro.fit));
+        say('object-position', _spotOf(ro.alignment.resolve(ro.textDirection ?? TextDirection.ltr)));
       case RenderParagraph():
         _letters(box, e, ro, say);
       default:
         if (e.widget case ColoredBox(:final Color color)) say('background-color', _css(color));
+        if (box.kind == 'img' && _inkOf(ro) != null) say('color', _css(_inkOf(ro)!));
     }
     // Its own look comes back as soon as the other one is off.
     if (_tried[box.key] case final _Tried tried) {
       box
         ..css = {...tried.css}
-        ..margin = tried.margin;
+        ..margin = tried.margin
+        ..picture = tried.picture;
     }
   }
+
+  static const Map<String, BoxFit> _fits = {'cover': BoxFit.cover, 'contain': BoxFit.contain, 'fill': BoxFit.fill, 'none': BoxFit.none, 'scale-down': BoxFit.scaleDown};
+  static String _fitOf(BoxFit? fit) => switch (fit) {
+    BoxFit.cover => 'cover',
+    BoxFit.fill => 'fill',
+    BoxFit.none => 'none',
+    BoxFit.scaleDown || null => 'scale-down',
+    _ => 'contain',
+  };
+
+  /// The one colour that a drawing is painted in. What draws it comes from a package, and a filter only tells its colour in words.
+  static Color? _inkOf(RenderObject ro) {
+    try {
+      final RegExpMatch? said = RegExp(r'^ColorFilter\.mode\(Color\(alpha: ([\d.]+), red: ([\d.]+), green: ([\d.]+), blue: ([\d.]+)').firstMatch('${(ro as dynamic).colorFilter}');
+      final List<double>? of = said?.groups(const [1, 2, 3, 4]).map((String? n) => double.parse(n!)).toList();
+      return of == null ? null : Color.from(alpha: of[0], red: of[1], green: of[2], blue: of[3]);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Where a picture is held, in shares of the room that is left.
+  static String _spotOf(Alignment at) => '${_short((at.x + 1) * 50)}% ${_short((at.y + 1) * 50)}%';
+
+  /// The address of a picture for the page. What only the app has got in its memory has none.
+  String? _addressOf(Object? from) {
+    if (from is ResizeImage) return _addressOf(from.imageProvider);
+    if (from is AssetImage) return _assetAt(from.keyName);
+    if (from is ExactAssetImage) return _assetAt(from.keyName);
+    if (from is NetworkImage) return from.url;
+    // Packages have classes of their own for this, and most of them use the same words.
+    String? ask(Object? Function(dynamic it) read) {
+      try {
+        return read(from)?.toString();
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final String? asset = ask((dynamic it) => it.assetName);
+    if (asset == null) return ask((dynamic it) => it.url);
+    final String? home = ask((dynamic it) => it.packageName);
+    return _assetAt(home == null ? asset : 'packages/$home/$asset');
+  }
+
+  static String _assetAt(String key) => '/assets/${Uri.encodeFull(key).replaceAll('#', '%23').replaceAll('?', '%3F')}';
 
   /// How it stands among the others: with a share of the room that is left, or over them.
   void _stand(_Box box) {
@@ -808,7 +927,8 @@ class _Look {
 
   /// What is drawn inside of a box, but not all over it, is a look of its own: the switch in a row of settings.
   bool _isOfAnother(_Box box, RenderObject ro) {
-    if (ro is RenderPadding || ro is RenderParagraph || ro is! RenderBox || !ro.hasSize) return false;
+    // The lines of a drawing are laid out in its own size, whatever that comes to in the end.
+    if (ro is RenderPadding || ro is RenderParagraph || ro is! RenderBox || !ro.hasSize || box.kind == 'img') return false;
     return ro.size.width < box.rect.width * 0.6 || ro.size.height < box.rect.height * 0.6;
   }
 
@@ -840,7 +960,7 @@ class _Look {
   void _decorate(Decoration decoration, void Function(String, String) say) {
     if (decoration is BoxDecoration) {
       if (decoration.color != null) say('background-color', _css(decoration.color!));
-      if (decoration.gradient != null || decoration.image != null) say('background-image', 'linear-gradient(#0000,#0000)');
+      _back(decoration.image, decoration.gradient, say);
       if (decoration.shape == BoxShape.circle) say('border-radius', '50%');
       if (decoration.borderRadius != null) say('border-radius', _round(decoration.borderRadius!.resolve(TextDirection.ltr)));
       if (decoration.border case final Border border) {
@@ -853,9 +973,29 @@ class _Look {
     }
     if (decoration is ShapeDecoration) {
       if (decoration.color != null) say('background-color', _css(decoration.color!));
-      if (decoration.gradient != null || decoration.image != null) say('background-image', 'linear-gradient(#0000,#0000)');
+      _back(decoration.image, decoration.gradient, say);
       if (decoration.shadows != null) _shade(decoration.shadows!, say);
       _shape(decoration.shape, say);
+    }
+  }
+
+  /// What is painted behind the things in a box. A picture lies over the colours that go into each other.
+  void _back(DecorationImage? image, Gradient? gradient, void Function(String, String) say) {
+    final String? address = image == null ? null : _addressOf(image.image);
+    if (address != null) {
+      say('background-image', 'url("${address.replaceAll(r'\', '%5C').replaceAll('"', '%22')}")');
+      say('background-size', switch (image!.fit ?? (image.centerSlice == null ? BoxFit.scaleDown : BoxFit.fill)) {
+        BoxFit.cover => 'cover',
+        BoxFit.contain => 'contain',
+        BoxFit.fill => '100% 100%',
+        BoxFit.fitWidth => '100% auto',
+        BoxFit.fitHeight => 'auto 100%',
+        _ => 'auto',
+      });
+      say('background-position', _spotOf(image.alignment.resolve(TextDirection.ltr)));
+      if (image.repeat == ImageRepeat.noRepeat) say('background-repeat', 'no-repeat');
+    } else if (image != null || gradient != null) {
+      say('background-image', 'linear-gradient(#0000,#0000)');
     }
   }
 
@@ -1067,6 +1207,13 @@ class _Look {
     _takeOff(tried);
     final Element? c = tried.container;
     if (c != null && c.mounted && identical(c.widget, tried.worn)) _swap(c, tried.own!);
+    _showOwn(tried);
+  }
+
+  void _showOwn(_Tried tried) {
+    final Element? e = tried.shown;
+    if (e != null && e.mounted && identical(e.widget, tried.wornPicture)) _swap(e, tried.ownPicture!);
+    tried.wornPicture = null;
   }
 
   /// Everything as the widgets say it. A container stays as it is, for another look to take the place of this one.
@@ -1091,6 +1238,20 @@ class _Look {
       final Container next = _remade(tried.own!, left);
       if (!_isAlike(now, next)) _swap(c, tried.worn = next);
     }
+    if (tried.shown case final Element e when e.mounted) {
+      final String? address = left.url('content');
+      if (address == null) {
+        _showOwn(tried);
+      } else if (!identical(e.widget, tried.wornPicture) || tried.address != address) {
+        if (!identical(e.widget, tried.wornPicture)) tried.ownPicture = e.widget;
+        final Widget? next = _picturedBy(tried.ownPicture!, address);
+        if (next != null) {
+          tried.address = address;
+          _made[next] = _made[tried.ownPicture!];
+          _swap(e, tried.wornPicture = next);
+        }
+      }
+    }
     if (tried.outer case final RenderObjectElement e when e.mounted) _place(e.renderObject, left);
     if (tried.keeper case final RenderObjectElement e when e.mounted && left.has(_sidesOf('margin'))) {
       final RenderPadding ro = e.renderObject as RenderPadding;
@@ -1104,8 +1265,97 @@ class _Look {
     }
   }
 
+  // --- Pictures that are tried on -------------------------------------------------------------------------------------------------
+
+  /// The widget of a picture with another one in it. Null when this one cannot show it: a drawing of lines is another widget than a photo.
+  Widget? _picturedBy(Widget was, String address) {
+    final bool isDrawing = RegExp(r'\.svg(\?|$)', caseSensitive: false).hasMatch(address);
+    if (was is! Image) return isDrawing ? drawn?.call(was, address) : null;
+    if (isDrawing) return null;
+    return Image(
+      key: was.key,
+      image: NetworkImage(address),
+      frameBuilder: was.frameBuilder,
+      loadingBuilder: was.loadingBuilder,
+      errorBuilder: was.errorBuilder,
+      semanticLabel: was.semanticLabel,
+      excludeFromSemantics: was.excludeFromSemantics,
+      width: was.width,
+      height: was.height,
+      color: was.color,
+      opacity: was.opacity,
+      colorBlendMode: was.colorBlendMode,
+      fit: was.fit,
+      alignment: was.alignment,
+      repeat: was.repeat,
+      centerSlice: was.centerSlice,
+      matchTextDirection: was.matchTextDirection,
+      // The one before stays until this one has come.
+      gaplessPlayback: true,
+      isAntiAlias: was.isAntiAlias,
+      filterQuality: was.filterQuality,
+    );
+  }
+
+  /// Another picture behind the things in a box, held the way the one before was.
+  DecorationImage? _behind(DecorationImage? was, _Rest left) {
+    if (was == null || !left.has(const ['background-image', 'background-size', 'background-position'])) return was;
+    final String? address = left.url('background-image');
+    final ImageProvider? next = address == null || address.endsWith('.svg') ? null : _loaded(address);
+    final String? size = left.word('background-size');
+    return DecorationImage(
+      image: next ?? was.image,
+      onError: was.onError,
+      colorFilter: was.colorFilter,
+      fit: _fits[size] ?? was.fit,
+      alignment: left.spot('background-position') ?? was.alignment,
+      centerSlice: was.centerSlice,
+      repeat: was.repeat,
+      matchTextDirection: was.matchTextDirection,
+      scale: was.scale,
+      opacity: was.opacity,
+      filterQuality: was.filterQuality,
+      invertColors: was.invertColors,
+      isAntiAlias: was.isAntiAlias,
+    );
+  }
+
+  final Map<String, ImageProvider?> _pictures = {};
+
+  /// A picture once it has come, and null until then: with one that is still on its way there would be nothing behind the box.
+  ImageProvider? _loaded(String address) {
+    if (_pictures.containsKey(address)) return _pictures[address];
+    _pictures[address] = null;
+    final NetworkImage next = NetworkImage(address);
+    final ImageStream stream = next.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener((ImageInfo info, bool _) {
+      info.dispose();
+      stream.removeListener(listener);
+      _pictures[address] = next;
+      SchedulerBinding.instance.ensureVisualUpdate();
+    }, onError: (Object _, StackTrace? _) => stream.removeListener(listener));
+    stream.addListener(listener);
+    return null;
+  }
+
+  /// Files have something else in them by now, and the app would go on with what it has.
+  void forget() {
+    imageCache
+      ..clear()
+      ..clearLiveImages();
+    WidgetsBinding.instance.reassembleApplication();
+  }
+
+  /// Others that wait to be made anew are made with it, so all of them have to be inside of what is given here.
   void _swap(Element e, Widget widget) {
-    WidgetsBinding.instance.buildOwner!.buildScope(e, () => e.update(widget));
+    Element top = e;
+    e.visitAncestorElements((Element up) {
+      if (!identical(up.buildScope, e.buildScope)) return false;
+      top = up;
+      return true;
+    });
+    WidgetsBinding.instance.buildOwner!.buildScope(top, () => e.update(widget));
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
@@ -1120,12 +1370,13 @@ class _Look {
       final Color? back = left.color('background-color') ?? before.color;
       final BorderRadius? round = left.has(_corners) ? left.corners(before.borderRadius?.resolve(TextDirection.ltr) ?? BorderRadius.zero) : null;
       final BoxBorder? border = _border(before.border, left);
+      final DecorationImage? image = _behind(before.image, left);
       final List<BoxShadow>? shadows = left.shadows();
       if (plain != null || round != null || border != null || shadows != null) {
         color = null;
         decoration = BoxDecoration(
           color: back,
-          image: before.image,
+          image: image,
           border: border ?? before.border,
           borderRadius: before.shape == BoxShape.circle ? null : round ?? before.borderRadius,
           boxShadow: shadows ?? before.boxShadow,
@@ -1254,9 +1505,10 @@ class _Look {
           mainAxisExtent: grid.mainAxisExtent,
         );
       case RenderDecoratedBox(decoration: final BoxDecoration d):
-        if (!left.has(['background-color', 'box-shadow', ..._corners, for (final String side in _sidesOf('border')) ...['$side-width', '$side-color']])) break;
+        if (!left.has(['background-color', 'background-image', 'background-size', 'background-position', 'box-shadow', ..._corners, for (final String side in _sidesOf('border')) ...['$side-width', '$side-color']])) break;
         ro.decoration = d.copyWith(
           color: left.color('background-color'),
+          image: _behind(d.image, left),
           borderRadius: d.shape == BoxShape.circle || !left.has(_corners) ? null : left.corners(d.borderRadius?.resolve(TextDirection.ltr) ?? BorderRadius.zero),
           border: _border(d.border, left),
           boxShadow: left.shadows(),
@@ -1283,8 +1535,12 @@ class _Look {
       case RenderImage():
         ro.width = left.size('width') ?? ro.width;
         ro.height = left.size('height') ?? ro.height;
-        final String? fit = left.word('object-fit');
-        ro.fit = BoxFit.values.asNameMap()[fit] ?? ro.fit;
+        ro.fit = _fits[left.word('object-fit')] ?? ro.fit;
+        ro.alignment = left.spot('object-position') ?? ro.alignment;
+        ro.color = left.color('color') ?? ro.color;
+      case RenderFittedBox() when left.has(const ['object-fit', 'object-position']):
+        ro.fit = _fits[left.word('object-fit')] ?? ro.fit;
+        ro.alignment = left.spot('object-position') ?? ro.alignment;
       case RenderParagraph():
         final TextStyle was = _styleOf(ro.text) ?? const TextStyle();
         final double letters = left.size('font-size') ?? was.fontSize ?? 14;
@@ -1318,8 +1574,15 @@ class _Look {
           final Color? back = left.color('background-color');
           if (back != null) (ro as dynamic).color = back;
         }
+        if (_isDrawing(ro)) {
+          final Color? ink = left.color('color');
+          if (ink != null) (ro as dynamic).colorFilter = ColorFilter.mode(ink, BlendMode.srcIn);
+        }
     }
   }
+
+  /// Whether it is painted from the lines of a file, in one colour or in its own ones.
+  static bool _isDrawing(RenderObject ro) => ro.runtimeType.toString().endsWith('VectorGraphic');
 
   /// The text of a widget may lie in others that have no words themselves.
   InlineSpan _styled(InlineSpan span, TextStyle style) {

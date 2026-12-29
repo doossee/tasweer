@@ -993,12 +993,12 @@ export class Project {
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
     if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'head') return stageAbout(this, input)
-    if (input.type === 'picture' && !input.code) return new Images(this).replace(input)
-    if (isAdding(input)) return new Images(this).add(input)
+    if (input.type === 'picture' && !input.code) return this.images().replace(input)
+    if (isAdding(input)) return this.images().add(input)
     const { mods } = this.scan()
     const place = input.place && addressOf(input.place)
     const address = input.id ?? input.target ?? input.cva ?? place
-    // An icon that stands in the data of a file has no address but the file.
+    // An icon or a picture that stands in the data of a file has no address but the file.
     const mod = mods.get(address ? fileOf(address) : input.file)
     if (!mod) throw new EditError('Файл не найден в проекте.')
     this.writable(mod.file)
@@ -1075,6 +1075,11 @@ export class Project {
   /** Pictures that no edit needs any more go. */
   tidy() {
     this.edits = tidied(this.edits)
+  }
+
+  /** What finds the pictures of this project and puts others there. */
+  images() {
+    return new Images(this)
   }
 
   /** Whether another picture can take the place of one on the page, and where the code names it. */
@@ -1882,7 +1887,7 @@ export class Project {
       (edit.type === 'text' ? e.id === edit.id && e.index === edit.index
       : edit.type === 'prop' ? e.id === edit.id && e.name === edit.name
       : edit.type === 'class' ? e.target === edit.target
-      : edit.type === 'picture' ? e.id === edit.id && e.name === edit.name && e.at === edit.at
+      : edit.type === 'picture' ? e.id === edit.id && e.name === edit.name && e.at === edit.at && e.way === edit.way
       : edit.type === 'icon' ? e.id === edit.id && e.way === edit.way
       : false)
     const at = edits.findLastIndex(same)

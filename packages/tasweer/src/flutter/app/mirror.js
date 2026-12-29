@@ -194,12 +194,19 @@
       ...(box.scroll ? ['overflow:auto'] : []), box.css, ...(one.kept ? [one.kept.css] : []),
     ].join(';')
   }
+  /** Pictures that have got others in their files, and how many times. By the address alone the browser would go on with the one that it has. */
+  const renewed = new Map()
+  const fresh = (address) => {
+    const times = renewed.size && address.startsWith('/assets/') && renewed.get(decodeURIComponent(address))
+    return times ? `${address}?v=${times}` : address
+  }
+  const freshIn = (css) => (renewed.size ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
   let moves = 0
   function show(json, version) {
     const isNew = version !== last[1] || isOther
     if (isOther) leaveAll()
     last = [json, version]
-    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll, margin, fixed, over, glyph }))
+    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture) }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
     let hasMoved = false
     const seen = new Set()
@@ -238,11 +245,13 @@
         one.css = css
       }
       // How a thing looks is told apart from where it is: the editor waits for the first.
-      const look = `${own};${one.kept?.css};${box.glyph}`
+      const look = `${own};${one.kept?.css};${box.glyph};${box.picture}`
       if (one.look !== look) {
         if (one.look !== undefined) dom.setAttribute('class', `tw${box.key} v${++one.version}`)
         if (box.glyph) dom.dataset.glyph = box.glyph
         else delete dom.dataset.glyph
+        if (box.picture && box.kind === 'img') dom.getAttribute('src') === box.picture || dom.setAttribute('src', box.picture)
+        else dom.removeAttribute('src')
         one.look = look
       }
       dom.tasweer = one.widgets.map(({ id }) => id)
@@ -570,6 +579,11 @@
     flag('code', JSON.parse(e.data).text)
   })
   news.addEventListener('reload', () => location.reload())
+  news.addEventListener('pictures', (e) => {
+    for (const name of JSON.parse(e.data).names) renewed.set(`/assets/${name}`, (renewed.get(`/assets/${name}`) ?? 0) + 1)
+    app?.forget()
+    show(...last)
+  })
   news.addEventListener('starts', hide)
   /** The newest code that is known to run. A page that has lost the tool, after a long sleep of the computer for instance, hears nothing of it and has to begin anew. */
   let newest = 0

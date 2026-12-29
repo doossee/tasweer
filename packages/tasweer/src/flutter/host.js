@@ -5,14 +5,17 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { aside } from '../aside.js'
+import { digest, typeOf } from '../assets.js'
+import { isAddress } from '../dart/pictures.js'
 import { isDart } from '../dart/module.js'
 import { openDesk } from '../desk.js'
 import { BuildError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
+import { isPicture } from '../sources.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { Gone, onceIn } from './once.js'
-import { FlutterProject, SCREEN } from './project.js'
+import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow } from './shadow.js'
 import { watchTree } from './watch.js'
@@ -22,6 +25,8 @@ const MIRROR = fileURLToPath(new URL('./app/mirror.js', import.meta.url))
 const NEWS = '/__tasweer/flutter/news'
 const SCRIPT = '/__tasweer/flutter/mirror.js'
 const AGAIN = '/__tasweer/flutter/again'
+/** The app asks for its files here, by their places in the project. */
+const ASSETS = '/assets/'
 /** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
 const NAMES = /^\/(main_module\.bootstrap\.js|reloaded_sources\.json)(\?|$)/
 
@@ -47,6 +52,7 @@ const RULES = [
   '- Вид должен работать на экране любой ширины: порядок, выравнивание и промежутки задавай через Row, Column, Wrap и Expanded, без Positioned и сдвигов там, где хватает их.',
   '- Размеры, цвета и стили текста пиши так, как в соседнем коде: через тему, константы и расширения проекта.',
   '- Классы, которые Flutter делает из файлов перевода (.arb), обновятся сами. А *.g.dart и *.freezed.dart никто не обновит, поэтому не меняй ни их, ни то, из чего их делают.',
+  '- Картинки, которые называет код, попадут в список assets файла pubspec.yaml сами, править его ради них не нужно.',
   '- Запустить приложение ты не можешь, а правку, с которой оно не собирается, человек не увидит. Поэтому проверь сам, что все имена импортированы и что const стоит только там, где всё внутри неизменно.',
 ]
 
@@ -97,11 +103,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     return { text: unmarked(live.code), places: placesOf(live) }
   }
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
+  /** Words of the code that stand for a picture: `honey`, when the app shows `assets/$name.png`. They are remembered, because an edit of one may be taken back. */
+  const pictured = new Set()
+  const isShown = (word) => isAddress(word) || pictured.has(word)
   /** Whether some code that has run once is another one now. */
   const isOther = ({ libraries }, file, before, after) => {
     if (before === null || after === null) return false
     const { things } = libraries.unit(path.join(root, file)) ?? {}
-    const [was, is] = [before, after].map((code) => onceIn(code, (name) => libraries.sortOf(things?.get(name))))
+    const [was, is] = [before, after].map((code) => onceIn(code, (name) => libraries.sortOf(things?.get(name)), isShown))
     return was !== null && is !== null && was !== is
   }
   /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
@@ -134,6 +143,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const changes = [...texts].filter(([file]) => isDart(file)).map(([file, text]) => [file, shadow.texts.get(file) ?? null, text])
     shadow.put(texts)
     shadow.number(version, project.constants().added)
+    for (const edit of project.edits) if (edit.type === 'picture' && edit.piece) for (const word of [edit.was, edit.code]) pictured.add(word)
     gone = gone.after(changes.map(([, ...codes]) => codes), (words) => shadow.says(words))
     tell('places', { version, files: told, gone: [...gone.words] })
     places = { version, files: { ...places.files, ...told } }
@@ -158,6 +168,17 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (first?.phrase) throw new BuildError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.', said)
     throw new BuildError(`С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: ${first?.message ?? problem.split('\n')[0]}`, said)
   }
+  /** The pictures that the app has asked for, by what was in them then. */
+  const given = new Map()
+  /** Lets the app forget those that are others by now. It keeps a drawing of lines for as long as it runs. */
+  const renew = async (files) => {
+    const { project } = desk
+    const others = files.filter((file) => given.has(file) && project.bytes(file) && digest(project.bytes(file)) !== given.get(file))
+    if (!others.length || !runner.isOpen) return
+    for (const file of others) given.delete(file)
+    tell('pictures', { names: others.map((file) => project.images().addressOf(file)) })
+    if (others.some((file) => /\.svg$/i.test(file))) await run(places.version, true)
+  }
   /** What is written down for the app and what is read of it go one after another. */
   let turn = Promise.resolve()
   const inTurn = (run) => {
@@ -180,7 +201,11 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     async refresh(files) {
       if (!runner?.isOpen) return
       const { project } = desk
-      const problem = await inTurn(() => show(files))
+      const problem = await inTurn(async () => {
+        const said = await show(files)
+        await renew(files)
+        return said
+      })
       if (problem !== project.problem) tell('problem', { text: problem && saidOf(problem) })
       project.problem = problem
     },
@@ -195,7 +220,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, script: SCRIPT })
-  shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.constants().added })
+  shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.constants().added, drawings: project.drawings(), drawn: SVG })
   const files = [...new Set([...filesIn(root), ...[...project.phrases().files].filter(isWords), ...project.created()])]
   shadow.tidy(files)
   const told = {}
@@ -225,10 +250,12 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     throw new StartError(first ? `приложение не собирается: ${saidOf(error.message)}.` : `приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)
   }
 
-  const pass = (req, res, address = req.url) => {
+  /** Gives what the tool of Flutter has at an address, or what `otherwise` does when it has nothing there. */
+  const pass = (req, res, address = req.url, otherwise = null) => {
     const names = NAMES.test(address)
     const headers = { ...req.headers, host: `127.0.0.1:${runner.port}`, ...(names && { 'accept-encoding': 'identity' }) }
     const upstream = http.request({ host: '127.0.0.1', port: runner.port, method: req.method, path: address, headers }, (answer) => {
+      if (otherwise && answer.statusCode === 404) return void answer.resume().once('end', otherwise)
       if (!names || answer.statusCode !== 200) return void answer.pipe(res.writeHead(answer.statusCode, answer.headers))
       answer.toArray().then((parts) => {
         const said = Buffer.concat(parts).toString().replaceAll(`${runner.address}/`, '/')
@@ -253,8 +280,22 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (route === AGAIN && req.method === 'POST' && req.headers.origin === `http://${req.headers.host}`) {
       return void again(Number(new URL(req.url, 'http://localhost').searchParams.get('version'))).then(() => res.writeHead(204).end(), () => res.writeHead(500).end())
     }
+    const failed = (error) => void res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end(String(error.stack))
+    const { url } = req
+    const picture = route.startsWith(ASSETS) && isPicture(route) ? desk.project.images().fileAt(route) : null
+    if (picture) {
+      const { project } = desk
+      given.set(picture, digest(project.bytes(picture)))
+      // The drafts may have another picture there. One that the app does not take along yet the tool has never heard of.
+      req.url = `/${picture.split('/').map(encodeURIComponent).join('/')}`
+      return void desk.handle(req, res, (error) => {
+        req.url = url
+        if (error) return failed(error)
+        pass(req, res, url, () => res.writeHead(200, { 'content-type': typeOf(picture) ?? 'application/octet-stream', 'cache-control': 'no-store' }).end(project.bytes(picture)))
+      })
+    }
     void desk.handle(req, res, (error) => {
-      if (error) return void res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end(String(error.stack))
+      if (error) return failed(error)
       // A page of the app is always the same file, whatever its address is.
       pass(req, res, req.method === 'GET' && /text\/html/.test(req.headers.accept ?? '') && !/\.\w+$/.test(route) ? '/' : req.url)
     })

@@ -793,15 +793,20 @@ export function git(root) {
       return files.filter((f) => changed.has(prefix + f))
     },
     async commit(files, message) {
-      await call(['add', '--', ...files])
+      // What is gone and has never been in a commit leaves nothing to tell.
+      const known = new Set((await call(['ls-files', '-z', '--', ...files], { raw: true })).split('\0'))
+      const all = files.filter((file) => known.has(file) || fs.existsSync(path.join(root, file)))
+      // Without names it would take what the developer has staged.
+      if (!all.length) throw new Error('В коммит нечего положить.')
+      await call(['add', '--', ...all])
       // Only these paths: anything else the developer has staged stays staged.
-      await call(['commit', '-m', message, '--', ...files])
+      await call(['commit', '-m', message, '--', ...all])
       return call(['rev-parse', '--short', 'HEAD'])
     },
     /**
      * Commit to another branch without switching to it: neither the working copy nor the
      * developer's index is touched.
-     * @param {{ file: string, content: string }[]} files
+     * @param {{ file: string, content: string | Buffer | null }[]} files
      */
     async commitTo(branch, files, message) {
       const head = await ref('HEAD')

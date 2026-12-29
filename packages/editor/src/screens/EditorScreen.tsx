@@ -1319,7 +1319,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     pickTool("select")
     void photos.put(coming, null)
   }
-  const takesPictures = !staged && !model.showOriginal && !isFlutter(model)
+  const takesPictures = !staged && !model.showOriginal
   /** A picture that comes without a place goes where it is meant: over the selected picture or icon, before the words of a button, and otherwise beside the selected block. One that is `added` leaves the others as they are. */
   const putHere = async (file: File, added = false) => {
     const tree = frame?.tree
@@ -1531,21 +1531,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 {checking ? "Проверяю ширины" : "Проверить на всех ширинах"}
               </Button>
             )}
-            {!isFlutter(model) && (
-              <PictureCheck
-                model={model}
-                page={frame}
-                picture={picture}
-                onReveal={revealPicture}
-                onLighten={photos.lighten}
-                onUnbend={unbend}
-                onTake={photos.take}
-                onAsk={(text) => {
-                  leave()
-                  askClaude(text)
-                }}
-              />
-            )}
+            <PictureCheck
+              model={model}
+              page={frame}
+              picture={picture}
+              onReveal={revealPicture}
+              onLighten={photos.lighten}
+              onUnbend={unbend}
+              onTake={photos.take}
+              onAsk={(text) => {
+                leave()
+                askClaude(text)
+              }}
+            />
             <Findings model={model} doc={frame?.doc} matches={matches} selected={current} onReveal={reveal} onAbout={() => showTab("about")} />
           </div>
         )

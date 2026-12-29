@@ -2,9 +2,9 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Seam, type Shown, type Whole } from "@/lib/api"
+import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type PlaceLook, type Seam, type Shown, type Whole } from "@/lib/api"
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
-import { isMirrored, mirrorRoot } from "@/lib/flutter"
+import { fileUrl, isApp, isMirrored } from "@/lib/flutter"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter, recast } from "@/lib/lighter"
 import { fileFrom, keep, ownFile } from "@/lib/pictures"
@@ -37,8 +37,6 @@ const none: Draws = () => false
 
 /** The picture under a point of the page, also through a veil that lies over it. A box with nothing in it but a picture behind is one too, and with `any` so is every other box that has one. */
 export function pictureAt(doc: Document, x: number, y: number, draws = none, any = false): Element | null {
-  // What stands for a picture of Flutter has no address, and another one cannot take its place yet.
-  if (mirrorRoot(doc)) return null
   const seen = seenAt(doc, x, y)
   for (const dom of [...(seen?.matches("img, svg") ? [seen] : []), ...doc.elementsFromPoint(x, y)]) {
     const svg = drawingAround(dom)
@@ -53,7 +51,7 @@ export function pictureAt(doc: Document, x: number, y: number, draws = none, any
 const FRAME = 12
 /** The picture that a block is, or only frames: a link around it, or an avatar. */
 export function pictureIn({ doms }: TreeNode, draws = none): Element | null {
-  if (doms.some((dom) => isMirrored(dom) || hasWords(dom))) return null
+  if (doms.some(hasWords)) return null
   // However many lines a drawing has, it is one thing.
   const all = doms.flatMap((dom) => (isDrawing(dom) ? [dom] : [dom, ...dom.querySelectorAll(":not(svg *)")]))
   const found = all.length > FRAME ? [] : all.filter((dom) => (isDrawing(dom) ? draws(dom) : isImage(dom) || (behind(dom) && isEmpty(dom))))
@@ -204,10 +202,28 @@ const roomIn = (box: Element) => {
   return box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
 }
 
+/** So little height says nothing of a row: one that is empty has none. */
+const LOW = 16
+/** In a row a picture takes no more than a part of it. */
+const PART = 0.5
+/** The same for an app, which keeps a picture within its place, but in a row knows no end to that. */
+function standsAt(box: Element, photos: Photo[]): PlaceLook | undefined {
+  const { display, flexDirection, alignItems } = lookOf(box)
+  if (display.includes("grid")) return { fills: true }
+  if (!display.includes("flex")) return undefined
+  const room = Math.round(roomIn(box))
+  if (flexDirection.startsWith("row")) {
+    const { height } = box.getBoundingClientRect()
+    return { room: Math.round(room * PART), ...(height > LOW && { side: Math.round(height) }) }
+  }
+  return /^(normal|stretch)$/.test(alignItems) && photos.some((p) => p.width < room) ? { stretch: true, room } : undefined
+}
+
 /** What the page does to a picture that is put at a place. */
-export function lookAt(tree: Tree, place: Place, photos: Photo[]) {
+export function lookAt(tree: Tree, place: Place, photos: Photo[]): PlaceLook | undefined {
   const box = boxAt(tree, place)
   if (!box) return undefined
+  if (isMirrored(box)) return standsAt(box, photos)
   const probe = box.ownerDocument.createElement("img")
   box.append(probe)
   const fluid = lookOf(probe).maxWidth !== "none"
@@ -370,12 +386,12 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
     const places = new Map(heavy.map((one) => [edits.findLast((e) => e.type === "asset" && e.kept === one.photo.kept)?.file ?? one.photo.file, one]))
     const found = await Promise.all([...places].map(async ([at, { photo, shown }]) => {
       const file = at ? await lighter({ ...photo, url: keptUrl(photo.kept) }, shown).catch(() => null) : null
-      return file && { src: `/${at}`, file, was: photo.bytes }
+      return file && { src: fileUrl(at!), file, was: photo.bytes }
     }))
     const all = found.filter((one) => one !== null)
     if (!all.length) return
     const [was, now] = [all.reduce((sum, one) => sum + one.was, 0), all.reduce((sum, { file }) => sum + file.size, 0)]
-    say(`${all.length > 1 ? "Картинки весят" : "Картинка весит"} ${weightOf(was)}, страница будет открываться дольше`, false, { label: `Уменьшить до ${weightOf(now)}`, run: () => void lighten(all) })
+    say(`${all.length > 1 ? "Картинки весят" : "Картинка весит"} ${weightOf(was)}, ${isApp ? "и приложение станет тяжелее" : "страница будет открываться дольше"}`, false, { label: `Уменьшить до ${weightOf(now)}`, run: () => void lighten(all) })
   }
   /** Without a place they wait for one. Returns what came of it, and whether the person is told more about them. Some are still on their way here, and may not come. */
   const put = async (coming: File[] | Promise<File[]>, goal: Goal | null) => {

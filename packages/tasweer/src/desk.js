@@ -15,7 +15,6 @@ import { pictureFrom } from './elsewhere.js'
 import { BuildError } from './errors.js'
 import { git } from './git.js'
 import { HEAD } from './head.js'
-import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
@@ -170,7 +169,7 @@ export async function openDesk(host, settings = {}) {
   const places = new WeakMap()
   const filesFor = async (task) => {
     const from = baseOf(task)
-    const images = new Images(from)
+    const images = from.images()
     const about = { from: task.file ?? '', owner: task.element && from.find(task.element).element?.owner }
     const given = []
     places.set(task, given)
@@ -364,17 +363,18 @@ export async function openDesk(host, settings = {}) {
     const files = new Map()
     const at = (file) => repo.at('HEAD', file)
     for (const file of written) {
-      if (!project.exists(file)) continue
       if (isPicture(file)) {
-        const [mine, head] = [project.raw(file), await repo.bytes('HEAD', file)]
-        files.set(file, { file, mine, base: head, head, disk: mine, mixed: false })
+        // One that a lighter picture stands for may be gone.
+        const [mine, head] = [project.exists(file) ? project.raw(file) : null, await repo.bytes('HEAD', file)]
+        if (mine || head) files.set(file, { file, mine, base: head, head, disk: mine, mixed: false })
         continue
       }
+      if (!project.exists(file)) continue
       const head = await at(file)
       files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
     }
     for (const { file, before, after, kept } of await project.output()) {
-      const head = await (kept ? repo.bytes('HEAD', file) : at(file))
+      const head = await (kept || after === null ? repo.bytes('HEAD', file) : at(file))
       const base = written.has(file) ? head : before
       if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
     }
@@ -957,11 +957,11 @@ export async function openDesk(host, settings = {}) {
     },
     paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
     /** A picture for the site. It waits until an edit puts it somewhere. */
-    'picture-keep': ({ data }) => new Images(project).keep(data),
+    'picture-keep': ({ data }) => project.images().keep(data),
     /** One that is dragged out of a browser: it comes with its address only. */
     'picture-from': pictureFrom,
     /** Those that the project has, to choose one of them. */
-    'picture-list': ({ src, drawn }) => ({ pictures: new Images(project).choice(src, drawn) }),
+    'picture-list': ({ src, drawn }) => ({ pictures: project.images().choice(src, drawn) }),
     /** Whether another picture can take the place of this one, and where the code names it. */
     image: (asked) => project.findImage(asked),
     icon: (asked) => project.findIcon(asked),
@@ -969,17 +969,17 @@ export async function openDesk(host, settings = {}) {
     'icon-set': async ({ source }) => (hasSet(source) ? { all: await host.icons.all(source), used: host.icons.used?.(source) } : { all: null }),
     'icon-draw': async ({ source, names, look }) => ({ drawn: hasSet(source) ? await host.icons.draw(source, names, look) : null }),
     'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers })) ?? [] }),
-    'picture-weigh': ({ all }) => new Images(project).weigh(all),
+    'picture-weigh': ({ all }) => project.images().weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>
       together(async () => {
         const files = []
-        for (const one of pictures) files.push(...(await new Images(project).lighten(one)).files)
+        for (const one of pictures) files.push(...(await project.images().lighten(one)).files)
         return files
       }, title, page),
-    'picture-named': ({ all }) => new Images(project).named(all),
+    'picture-named': ({ all }) => project.images().named(all),
     /** Pictures of other sites become files of the project. */
-    'picture-take': ({ pictures, title, page }) => together(() => new Images(project).take(pictures), title, page),
+    'picture-take': ({ pictures, title, page }) => together(() => project.images().take(pictures), title, page),
     /** Whether something that is being carried can go to a place. */
     fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
     clear: () =>
@@ -1162,7 +1162,9 @@ export async function openDesk(host, settings = {}) {
       return {
         files: output.map(({ file, before, after, kept }) => ({
           file,
-          ...(kept
+          ...(after === null
+            ? { gone: true }
+            : kept
             ? { picture: { kept, bytes: after.length } }
             : { patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 2 }).split('\n').slice(4).join('\n') }),
         })),
@@ -1291,7 +1293,7 @@ export async function openDesk(host, settings = {}) {
       if (!text) throw new EditError('Нужно сообщение коммита.')
       if (target === 'session') {
         const { current } = sessions
-        const files = new Map([...written].map((file) => [file, fs.readFileSync(path.join(root, file))]))
+        const files = new Map([...written].map((file) => [file, project.exists(file) ? fs.readFileSync(path.join(root, file)) : null]))
         for (const { file, after } of await project.output()) files.set(file, after)
         try {
           const commit = await repo.commitTo(current.branch, [...files].map(([file, content]) => ({ file, content })), text)
@@ -1456,7 +1458,7 @@ export async function openDesk(host, settings = {}) {
       // One that the project has, by its place there: on the site it may have no address, or one that Vite cannot read.
       const own = name.match(/^own\/(.+)$/)?.[1]
       if (own) {
-        const file = new Images(project).isHere(path.posix.join('/', decodeURIComponent(own)).slice(1))
+        const file = project.images().isHere(path.posix.join('/', decodeURIComponent(own)).slice(1))
         if (!file) return send(404, 'text/plain', 'Not found')
         res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'max-age=31536000, immutable', ...ALONE })
         return res.end(project.bytes(file))

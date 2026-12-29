@@ -9,6 +9,7 @@ import { markOf, written } from './lex.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart, ways } from './module.js'
 import { freeNames, renames } from './names.js'
+import { repicture } from './pictures.js'
 import { reach } from './reach.js'
 import { insert, isTall, indented, noteOf, outdented, remove, rowOf, startOf } from './rows.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
@@ -366,6 +367,11 @@ const change = {
       s.overwrite(start, end, `${locals.get(set.name)}.${edit.name}${set.gives?.has(edit.name) ? '()' : ''}`)
       if (other) s.overwrite(widget.call.callee.start, widget.call.callee.end, locals.get(other.name))
     })
+  },
+  /** Another picture where one stands. */
+  picture(mod, edit) {
+    if (edit.id) need(mod, edit.id)
+    return inSteps(mod, (s) => repicture(s, mod, edit))
   },
   class(mod, edit) {
     let now = mod

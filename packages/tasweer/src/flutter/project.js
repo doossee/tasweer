@@ -8,6 +8,7 @@ import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, styles
 import { Libraries } from '../dart/libraries.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
+import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
 import { reach } from '../dart/reach.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { contextAt, themed, UNITS } from '../dart/values.js'
@@ -21,6 +22,9 @@ import { parseModule } from '../parse.js'
 import { hash, Project } from '../project.js'
 import { fileOf } from '../renames.js'
 import { readSkin } from '../skin.js'
+import { isPicture } from '../sources.js'
+import { assetsIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
+import { FlutterImages } from './images.js'
 import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { usedOn } from './shadow.js'
@@ -39,6 +43,12 @@ const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material
 /** Sizes that grow with the screen come from here. */
 export const SCREEN = 'package:flutter_screenutil/flutter_screenutil.dart'
 
+/** Drawings of lines come from here. */
+export const SVG = 'package:flutter_svg/flutter_svg.dart'
+/** What a drawing may be told, in all versions of that library together. */
+const OF_SVG = new Set(['key', 'width', 'height', 'fit', 'alignment', 'matchTextDirection', 'allowDrawingOutsideViewBox', 'placeholderBuilder', 'colorFilter', 'semanticsLabel', 'excludeFromSemantics', 'clipBehavior', 'errorBuilder', 'imageBuilder', 'renderingStrategy'])
+/** What an app may have among its packages and not use yet. */
+const MORE = { SvgPicture: SVG }
 /** Parts that almost every design system has, whatever stands before their names: `app_button.dart`. */
 const PRIMITIVES = /(^|_)(button|input|text_?field|badge|card|chip|select|dropdown|checkbox|switch|dialog|modal|bottom_?sheet|tooltip|tabs?|avatar|label|radio|loader|spinner|app_?bar|divider|tile|snack_?bar|toast)$/
 
@@ -125,9 +135,9 @@ export class FlutterProject extends Project {
     this.introduce()
   }
 
-  /** A file that the drafts have rewritten as a whole, by Claude for one. Any other edit changes nothing that the rest of the project knows of. */
+  /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
   drafts(file) {
-    if (!this.edits.some((e) => e.type === 'patch' && e.file === file)) return null
+    if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || (e.type === 'picture' && !e.id)))) return null
     const mod = this.isModule(file) ? this.readOrNull(file) : null
     return mod ? unmarked(this.live(mod).code) : null
   }
@@ -139,7 +149,8 @@ export class FlutterProject extends Project {
       const { libraries } = this
       const has = (uri) => libraries.named(libraries.host.resolve(uri), name)
       const own = () => [...libraries.units.values()].filter((unit) => this.isInside(unit.path) && unit.things.has(name) && !unit.of).map((unit) => this.uriOf(this.rel(unit.path)))
-      homes.set(name, draws.find(has) ?? own()[0] ?? used.find(has) ?? null)
+      const taken = () => (Object.hasOwn(MORE, name) && new RegExp(`^\\s+${MORE[name].match(/:(\w+)/)[1]}\\s*:`, 'm').test(this.pubspec()) && has(MORE[name]) ? MORE[name] : null)
+      homes.set(name, draws.find(has) ?? own()[0] ?? used.find(has) ?? taken())
     }
     return homes.get(name)
   }
@@ -209,7 +220,11 @@ export class FlutterProject extends Project {
     const info = await super.infoOf(el, mod, mods)
     const { can, busy } = el.className ?? {}
     const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
-    return { ...info, className: info.className && { ...info.className, can, busy, units: unitsIn(mod) ?? undefined }, component: this.keyOfThing(thing), icon: (set && this.addressOfSet(set)) || undefined }
+    const component = this.keyOfThing(thing)
+    // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
+    const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
+    const props = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
+    return { ...info, props, className: info.className && { ...info.className, can, busy, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
   }
 
   /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */
@@ -260,6 +275,34 @@ export class FlutterProject extends Project {
     return [...this.cache.values()].flatMap((mod) => (mod.dart ? placesIn(mod, this.libraries).flatMap(({ thing, name }) => (thing === set ? [name] : [])) : []))
   }
 
+  images() {
+    return new FlutterImages(this)
+  }
+  /** What a drawing of lines can be told here. Nothing when the app does not know such ones. */
+  drawings() {
+    const { libraries } = this
+    const [drawing, loader] = ['SvgPicture', 'SvgNetworkLoader'].map((name) => libraries.named(libraries.host.resolve(SVG), name))
+    return drawing?.ways?.has('') && loader ? libraries.toldBy(drawing).flatMap(({ name }) => (OF_SVG.has(name) ? [name] : [])) : []
+  }
+  /** `pubspec.yaml` with the drafts. */
+  pubspec() {
+    return this.text(PUBSPEC) ?? ''
+  }
+  /**
+   * Files of the code level by level: these themselves, then those that they take things from, and so on, but not far.
+   * @param {boolean} [isAll] at last all the others too
+   */
+  *around(files, isAll = false) {
+    const seen = new Set()
+    const fresh = (all) => [...new Set(all)].filter((file) => !seen.has(file) && this.isModule(file) && seen.add(file))
+    let near = fresh(files)
+    for (let level = 0; level <= LEVELS && near.length; level++) {
+      yield near
+      near = fresh(near.flatMap((file) => this.takenBy(file)))
+    }
+    if (isAll) yield fresh(this.filesLike(/\.dart$/))
+  }
+
   /** The widgets that an icon comes through are asked first, and then the data in the files near by. The one that says it nearest has the last word, whatever set it names. */
   async findIcon({ ids, source, names, said = [] }) {
     const { libraries } = this
@@ -284,19 +327,12 @@ export class FlutterProject extends Project {
       const own = listed(file, live, (place) => place.holder === element)
       if (own.length) return tell(own)
     }
-    const seen = new Set()
-    let near = files
-    for (let level = 0; level <= LEVELS && near.length; level++) {
-      const next = []
-      const found = [...new Set(near)].flatMap((file) => {
-        const live = seen.has(file) || !this.isModule(file) ? null : this.readable(file)
-        seen.add(file)
-        if (!live) return []
-        next.push(...this.takenBy(file))
-        return listed(file, live, (place) => !place.holder)
+    for (const near of this.around(files)) {
+      const found = near.flatMap((file) => {
+        const live = this.readable(file)
+        return live ? listed(file, live, (place) => !place.holder) : []
       })
       if (found.length) return tell(found)
-      near = next
     }
     return { places: [] }
   }
@@ -567,9 +603,49 @@ export class FlutterProject extends Project {
     return isDart(file) && !MADE.test(file)
   }
 
+  /** A part of an address says nothing of the kind of the file. */
+  isNamed(file) {
+    return super.isNamed(file) || this.edits.some((e) => e.piece && e.picture?.file === file)
+  }
+
+  /** Pictures that lighter ones stand for by now. All that lies in the folders of an app goes along with it, so one that nobody asks for any more would only make it heavier. */
+  spared() {
+    const images = this.images()
+    const all = new Map(this.edits.flatMap(({ picture }) => (picture?.light && picture.was !== picture.file && this.exists(picture.was) ? [[picture.was, picture.file]] : [])))
+    return [...all].filter(([file]) => !images.isAsked(file)).map(([file, instead]) => ({ file, before: this.raw(file), after: null, instead }))
+  }
+
+  /** Pictures that code of Claude names for the first time. */
+  namedByClaude() {
+    const files = new Set(this.edits.flatMap((e) => (e.type === 'patch' && isDart(e.file) ? [e.file] : [])))
+    const said = (mod) => (mod?.dart ? picturesIn(mod, this.libraries).filter((place) => place.value && !packageOf(place, mod, this.libraries)).map((place) => place.value) : [])
+    return [...files].flatMap((file) => {
+      const mod = this.readOrNull(file)
+      const known = new Set(this.exists(file) ? said(mod) : [])
+      return mod ? said(this.live(mod)).filter((name) => !known.has(name)).map((name) => this.images().fileOf(name)) : []
+    })
+  }
+
+  /** The files that the drafts show are to go along with the app. */
+  withAssets(out) {
+    const images = this.images()
+    const ofEdits = this.edits.flatMap((e) => (e.type === 'asset' ? (this.exists(e.file) ? [] : [e.file]) : e.picture ? [e.picture.file, ...(e.picture.files ?? [])] : []))
+    const shown = [...ofEdits, ...this.namedByClaude()].filter((file) => file && isPicture(file) && (out.some((one) => one.file === file && one.after !== null) || (this.exists(file) && !out.some((one) => one.file === file))))
+    const of = out.find((one) => one.file === PUBSPEC)
+    const was = of?.after ?? this.pubspec()
+    const text = out.reduce((text, { file, instead }) => (instead ? withOther(text, images.addressOf(file), images.addressOf(instead)) : text), was)
+    const listed = assetsIn(text)
+    const wanted = [...new Set(shown)].map((file) => images.addressOf(file)).filter((name) => !isTaken(listed, name))
+    if ((!wanted.length && text === was) || !text) return out
+    // Where the project names its files one by one, or has others in that folder that it leaves at home, one more is named by itself.
+    const isWhole = (folder) => !listed.some((one) => path.posix.dirname(one) === folder && !one.endsWith('/')) && !fs.existsSync(path.join(this.root, images.fileOf(`${folder}/`)))
+    const after = wanted.length ? withAssets(text, wanted, isWhole) : text
+    return of ? out.map((one) => (one === of ? { ...one, after } : one)) : [...out, { file: PUBSPEC, before: this.disk(PUBSPEC), after }]
+  }
+
   /** With other words in a translation file the code that Flutter has made of it changes too. */
   async output() {
-    const out = await super.output()
+    const out = this.withAssets([...(await super.output()), ...this.spared()])
     const words = new Map(out.filter(({ file }) => isWords(file)).map(({ file, after }) => [file, after]))
     if (!words.size) return out
     for (const [file, after] of await codeOf(this.root, this.lib.packages?.sdk, words)) {

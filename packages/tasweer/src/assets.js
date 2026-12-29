@@ -99,14 +99,14 @@ export class Assets {
   /** Takes in what came from the editor. Returns the name it is kept under. */
   async keep(data) {
     let bytes = Buffer.from(String(data ?? ''), 'base64')
-    if (bytes.length > LIMIT) throw new EditError('Картинка больше 40 МБ. Для сайта это слишком много, уменьшите её.')
+    if (bytes.length > LIMIT) throw new EditError('Картинка больше 40 МБ. Это слишком много, уменьшите её.')
     let [kind, alien] = kindOf(bytes)
     if (alien) {
       kind = alien === 'HEIC' ? 'jpg' : 'png'
       bytes = await converted(bytes, kind)
       if (!bytes) throw new EditError(`Браузеры не показывают картинки ${alien}. Сохраните её как JPEG или PNG.`)
     }
-    if (!kind) throw new EditError('На сайт можно поставить картинку PNG, JPEG, WebP, AVIF, GIF или SVG.')
+    if (!kind) throw new EditError('Здесь подойдёт картинка PNG, JPEG, WebP, AVIF, GIF или SVG.')
     bytes = placeless(bytes)
     return { kept: this.put(bytes, kind), bytes: bytes.length, heavy: isHeavy(bytes) }
   }
@@ -155,21 +155,22 @@ const STYLES = {
   pascal: (words) => words.map((word) => word[0].toUpperCase() + word.slice(1)).join(''),
 }
 const styleOf = (stem) => (/[a-z\d]-[a-z\d]/i.test(stem) ? 'kebab' : /[a-z\d]_[a-z\d]/i.test(stem) ? 'snake' : /^[a-z\d]+[A-Z]/.test(stem) ? 'camel' : /^[A-Z][a-z]/.test(stem) ? 'pascal' : null)
-/** How the names in a folder are written. */
-function usual(names) {
+/** How the names in a folder are written, or how they are written `first` of all. */
+function usual(names, first) {
   const styles = names.map((name) => styleOf(stemOf(name))).filter(Boolean)
-  return ['kebab', 'snake', 'camel', 'pascal'].sort((a, b) => styles.filter((s) => s === b).length - styles.filter((s) => s === a).length)[0]
+  return [...new Set([first, 'kebab', 'snake', 'camel', 'pascal'])].sort((a, b) => styles.filter((s) => s === b).length - styles.filter((s) => s === a).length)[0]
 }
 
 /**
  * What a new picture is called in its folder, the way the others there are.
- * @param {{ given?: string, was?: string | null, owner?: string | null, kind: string, beside: string[], taken?: (name: string) => boolean }} about
- *   `given` is the name of the person's file. When it says nothing, the new one goes by the picture it takes the place of, or by the component it stands in. `beside` are the pictures of the folder
+ * @param {{ given?: string, was?: string | null, owner?: string | null, kind: string, beside: string[], taken?: (name: string) => boolean, style?: keyof typeof STYLES }} about
+ *   `given` is the name of the person's file. When it says nothing, the new one goes by the picture it takes the place of, or by the component it stands in. `beside` are the pictures of the folder,
+ *   and `style` is how names are written where those do not tell
  */
-export function nameFor({ given = '', was, owner, kind, beside, taken = () => false }) {
+export function nameFor({ given = '', was, owner, kind, beside, taken = () => false, style: plain = 'kebab' }) {
   const old = was && bare(stemOf(was))
   const stem = [bare(stemOf(given)), old && first(old), owner].find((name) => name && speaks(name)) ?? 'picture'
-  const style = usual(beside)
+  const style = usual(beside, plain)
   const words = wordsOf(stem)
   while (words.length > 1 && words.join('-').length > 48) words.pop()
   const own = path.extname(given).slice(1).toLowerCase()

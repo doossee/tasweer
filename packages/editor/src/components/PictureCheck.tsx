@@ -7,6 +7,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
 import { FLAWS, lightenAll, useAudit, type Flaw, type Flawed, type Light } from "@/lib/audit"
+import { isApp } from "@/lib/flutter"
 import { fileName, hostOf, seenUrl } from "@/lib/photos"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -116,7 +117,7 @@ export function PictureCheck({ model, page, picture, onReveal, onLighten, onUnbe
         variant="secondary"
         size="sm"
         disabled={busy !== null}
-        title="На глаз они останутся прежними, а страница откроется быстрее"
+        title={`На глаз они останутся прежними, а ${isApp ? "приложение будет весить меньше" : "страница откроется быстрее"}`}
         onClick={work("heavy", async () => onLighten(await coming.current!))}
       >
         <Feather />

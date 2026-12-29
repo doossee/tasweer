@@ -67,8 +67,11 @@ export class Shadow {
     return false
   }
 
-  /** Makes all that the app needs beside its own code. `units` are those that it counts its sizes in, `counted` is the library that has them, and `added` is what it adds to its theme. */
-  make({ takesArgs, units = [], counted = '', added = {} }) {
+  /**
+   * Makes all that the app needs beside its own code. `units` are those that it counts its sizes in, `counted` is the library that has them, `added` is what it adds to its theme, and
+   * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`.
+   */
+  make({ takesArgs, units = [], counted = '', added = {}, drawings = [], drawn = '' }) {
     const { root, dir, name } = this
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
     for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
@@ -83,16 +86,20 @@ export class Shadow {
     put('place.dart', fs.readFileSync(path.join(PARTS, tells ? 'place.dart' : 'place_before.dart'), 'utf8'))
     this.number(0, added)
     const args = takesArgs ? ['List<String> args', 'args'] : ['', '']
+    const more = [
+      units.length && `units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}`,
+      drawings.length && `drawn: (dynamic was, String address) => drawings.SvgPicture(drawings.SvgNetworkLoader(address), ${drawings.map((one) => `${one}: was.${one}`).join(', ')})`,
+    ].filter(Boolean)
     const { phone, isOnlyThere } = usedOn(root)
     // An extension works whatever name its library goes by.
     write(this.start, `import 'package:flutter/foundation.dart';
-${units.length ? `import '${counted}' as sizes;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
+${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
 import 'bridge.dart';
 import 'version.dart';
 
 void main(${args[0]}) {
-  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}, added: added${units.length ? `, units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}` : ''});
+  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}, ${['added: added', ...more].join(', ')});
   app.main(${args[1]});
 }
 `)

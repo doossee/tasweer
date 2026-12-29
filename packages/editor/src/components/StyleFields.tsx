@@ -159,8 +159,10 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
       </PopoverContent>
     </Popover>
   )
+  /** What has a colour but no letters is a drawing. */
+  const groupOf = (property: string) => (property === "color" && only && !only.includes("fontSize") ? "look" : PROPERTIES[property].group)
   const parts = (Object.keys(GROUPS) as Group[]).map((name) => {
-    const all = (name === "space" ? [...SPACE] : propertiesOf(theme).filter((p) => PROPERTIES[p].group === name)).filter(allowed)
+    const all = (name === "space" ? [...SPACE] : propertiesOf(theme).filter((p) => groupOf(p) === name)).filter(allowed)
     const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p) || (!isBox(p) && elsewhere(p)))
     return { name, visible, missing: all.filter((p) => !visible.includes(p)) }
   })

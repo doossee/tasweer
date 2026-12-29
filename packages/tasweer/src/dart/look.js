@@ -253,6 +253,61 @@ const pick = (property, path, type, words) => ({
   },
 })
 
+/** The names that a place in a frame has, in the words of the look and in those of Flutter. */
+const SPOTS = { center: 'center', top: 'topCenter', bottom: 'bottomCenter', left: 'centerLeft', right: 'centerRight', 'left-top': 'topLeft', 'right-top': 'topRight', 'left-bottom': 'bottomLeft', 'right-bottom': 'bottomRight' }
+const spotIn = ([x, y]) => [{ 0: 'left', 100: 'right' }[x], { 0: 'top', 100: 'bottom' }[y]].filter(Boolean).join('-') || 'center'
+/** Which part of a picture is seen in a frame that cuts it. Flutter counts from -1 to 1 what the look has in shares of all that is cut off. */
+const spot = (property, prefix, path) => ({
+  props: [property],
+  read(d) {
+    const { arg, isStuck, missing } = follow(d.call, path)
+    // Without a picture there is nothing to hold.
+    if (missing) return missing.length > 1 ? { classes: [], can: [] } : unsaid([property], d, path, missing)
+    // Where it is read from the left, the start is there too.
+    const chosen = isStuck ? null : chosenIn(arg.value)?.replace('Start', 'Left').replace('End', 'Right')
+    const word = Object.keys(SPOTS).find((key) => SPOTS[key] === chosen)
+    const made = isStuck ? null : madeIn(arg.value)
+    const at = made && !made.way && /^Alignment(Directional)?$/.test(made.name ?? 'Alignment') ? placesOf(made.call).map((a) => numberOf(a.value, d.at)) : []
+    const [x, y] = at.map((n) => (n === null ? null : Math.round((n + 1) * 5000) / 100))
+    const isTold = at.length === 2 && x !== null && y !== null
+    const said = word ?? (!isTold ? null : [0, 50, 100].includes(x) && [0, 50, 100].includes(y) ? spotIn([x, y]) : `[${prefix === 'bg' ? 'position:' : ''}${x}%_${y}%]`)
+    return saidBy([property], said ? [`${prefix}-${said}`] : [], !isStuck && isPlain(arg.value))
+  },
+  write(pen, d, look) {
+    const util = look.get(property)
+    if (!util) return pen.clear(d.call, path)
+    const said = util.slice(prefix.length + 1).replace(/^(top|bottom)-(left|right)$/, '$2-$1')
+    const [, ...shares] = said.match(/^\[(?:position:)?(-?[\d.]+)%_(-?[\d.]+)%\]$/) ?? []
+    if (!SPOTS[said] && !shares.length) throw alien()
+    const [x, y] = shares.map((n) => String(Math.round((Number(n) / 50 - 1) * 10000) / 10000))
+    pen.put(d.call, path, { text: SPOTS[said] ? `Alignment.${SPOTS[said]}` : `Alignment(${x}, ${y})`, isConst: true })
+  },
+})
+/** The one colour that a drawing is painted in, whatever colours it has of its own. */
+const tint = {
+  props: ['color'],
+  read(d) {
+    const arg = argOf(d.call, 'colorFilter')
+    if (!arg) return unsaid(['color'], d, ['colorFilter'], ['colorFilter'])
+    const [value, how] = tintIn(arg.value)
+    const said = value && /^src(In|ATop)$/.test(chosenIn(how?.value)) ? colorOf(value.value, d.at, d.colors) : null
+    return saidBy(['color'], said === null ? [] : [`text-${said}`], said !== null || isPlain(value ? value.value : arg.value))
+  },
+  write(pen, d, look) {
+    const util = look.get('color')
+    if (!util) return pen.clear(d.call, ['colorFilter'])
+    const written = color.write(util.slice(5), d)
+    const arg = argOf(d.call, 'colorFilter')
+    const [value, how] = arg ? tintIn(arg.value) : []
+    if (value && /^src(In|ATop)$/.test(chosenIn(how?.value))) return pen.swap(value.value, written)
+    pen.put(d.call, ['colorFilter'], { text: `ColorFilter.mode(${written.text}, BlendMode.srcIn)`, isConst: written.isConst })
+  },
+}
+const tintIn = (node) => {
+  const made = madeIn(node)
+  return made?.way === 'mode' && (made.name ?? 'ColorFilter') === 'ColorFilter' ? placesOf(made.call) : []
+}
+
 // Paddings.
 
 const SIDES = ['l', 't', 'r', 'b']
@@ -572,7 +627,7 @@ const long = {
 /** A box that is painted: its colour stands right in the widget until something else has to be painted too. */
 const painted = (() => {
   const inner = ['decoration', 'BoxDecoration']
-  const parts = { bg: one('bg', 'bg', [...inner, 'color'], color), radius: radius([...inner, 'borderRadius']), frame: frame([...inner, 'border']), shadow: cast([...inner, 'boxShadow']) }
+  const parts = { bg: one('bg', 'bg', [...inner, 'color'], color), at: spot('bgAt', 'bg', [...inner, 'image', 'DecorationImage', 'alignment']), radius: radius([...inner, 'borderRadius']), frame: frame([...inner, 'border']), shadow: cast([...inner, 'boxShadow']) }
   const alone = one('bg', 'bg', ['color'], color)
   const all = Object.values(parts)
   const isRound = (d) => {
@@ -583,7 +638,7 @@ const painted = (() => {
     props: all.flatMap((part) => part.props),
     read(d) {
       const hasBox = argOf(d.call, 'decoration')
-      const read = [hasBox || !d.told.has('color') ? parts.bg : alone, parts.radius, parts.frame, parts.shadow].map((part) => part.read(d))
+      const read = [hasBox || !d.told.has('color') ? parts.bg : alone, ...all.slice(1)].map((part) => part.read(d))
       const classes = read.flatMap((r) => r.classes)
       return { classes: isRound(d) ? [...classes, 'rounded-full'] : classes, can: read.flatMap((r) => r.can), busy: read.flatMap((r) => r.busy ?? []) }
     },
@@ -652,7 +707,10 @@ const button = [
   insets('p', ['style', '*.styleFrom', 'padding']), shape(['style', '*.styleFrom', 'shape']), height(['style', '*.styleFrom', 'elevation']),
 ]
 const icon = [one('size', 'size', ['size'], size), one('color', 'text', ['color'], color)]
-const picture = [width, tall, pick('fit', ['fit'], 'BoxFit', FIT)]
+const picture = [width, tall, pick('fit', ['fit'], 'BoxFit', FIT), spot('fitAt', 'object', ['alignment'])]
+/** A photo has its own colours, so nobody is offered another one for it. An icon that is kept in a file is told one. */
+const ink = one('color', 'text', ['color'], color)
+const photo = [...picture, { ...ink, read: (d) => (argOf(d.call, 'color') ? ink.read(d) : { classes: [], can: [] }) }]
 const text = [letters(['style']), align, long]
 const box = [insets('p', ['padding']), insets('m', ['margin']), painted, width, tall, ...bounds(['constraints'])]
 const grid = (path) => [always('grid'), one('cols', 'grid-cols', [...path, 'crossAxisCount'], number()), one('gapX', 'gap-x', [...path, 'crossAxisSpacing'], size), one('gapY', 'gap-y', [...path, 'mainAxisSpacing'], size)]
@@ -670,7 +728,7 @@ const apart = (part, name, other) => ({ ...part, read: (d) => (argOf(d.call, 'ch
 const PARTS = {
   Text: text, SelectableText: text, RichText: [align],
   Icon: icon, ImageIcon: icon,
-  Image: picture, FadeInImage: picture,
+  Image: photo, FadeInImage: picture, SvgPicture: [...picture, tint], CachedNetworkImage: photo, ExtendedImage: photo,
   Container: box, AnimatedContainer: box, Ink: box, DecoratedBox: [painted], ColoredBox: [one('bg', 'bg', ['color'], color, 'Colors.transparent')],
   Padding: padded, AnimatedPadding: padded, SliverPadding: padded,
   Row: flex, Column: flex,

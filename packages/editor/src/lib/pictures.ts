@@ -5,6 +5,8 @@ import { fetchPicture, keepPicture, keptUrl, ownUrl, type OwnPicture, type Photo
 import { TYPE } from "@/lib/clip"
 import { GIVEN, tell } from "@/lib/desktop"
 import { awayIn, type Away } from "@/lib/dragged"
+import { isApp } from "@/lib/flutter"
+import { recast } from "@/lib/lighter"
 import { FROM_FIGMA, isOfFigma, isWritten, picturesIn, SVG } from "@/lib/pasted"
 
 /** `url` is what Claude looks at, a data: address, and `photo` the file itself: the person may ask to put it on the site, or do that without Claude. */
@@ -66,8 +68,12 @@ export function keep(file: File): Promise<Photo> {
   kept.catch(() => known.delete(file))
   return kept
 }
+/** A place of this width gets all that a picture may be worth. */
+const WIDE = 1280
+/** Many sites give AVIF, which not every phone shows in an app. There the same picture is of another kind. */
 async function bring(file: File): Promise<Photo> {
-  const about = await keepPicture(bytesOf(await urlOf(file)))
+  const shown = isApp && file.type === "image/avif" ? await recast(file, file.name.replace(/(\.[^.]*)?$/, ".webp"), WIDE) : null
+  const about = await keepPicture(bytesOf(await urlOf(shown ?? file)))
   const { naturalWidth, naturalHeight } = await imageAt(keptUrl(about.kept))
   return { ...about, name: file.name, width: naturalWidth, height: naturalHeight, file: homes.get(file), written: isWritten(file) }
 }

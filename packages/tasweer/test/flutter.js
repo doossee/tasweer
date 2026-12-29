@@ -11,7 +11,7 @@ const HERE = fileURLToPath(new URL('./flutter/', import.meta.url))
 
 /**
  * A copy of the shop, with other files put into it.
- * @param {Record<string, string | null>} [files] by their names in the project, and null for one that is not there
+ * @param {Record<string, string | Buffer | null>} [files] by their names in the project, and null for one that is not there
  */
 export async function shop(files = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-flutter-')))

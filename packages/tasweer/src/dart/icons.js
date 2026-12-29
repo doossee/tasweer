@@ -1,16 +1,16 @@
 // Icons of an app. Flutter paints them as letters of fonts that have nothing else, so an icon is a number and the name of a font, whatever the code
 // calls it: `Icons.home`, `LucideIcons.house`, `AppIcons.cart`. Here is what such names come to, and which places of a file have one.
-import { children } from '../nodes.js'
 import { librariesNow, piecesOf } from './module.js'
-import { bare, madeIn, placesOf, readValue } from './values.js'
+import { placeOf, standing } from './places.js'
 import { read } from './syntax.js'
+import { bare, madeIn, madeOnce, placesOf, readValue } from './values.js'
 
 /**
  * @typedef {import('./libraries.js').Thing} Thing
  * @typedef {import('./libraries.js').Libraries} Libraries
  * @typedef {import('../glyphs.js').Letter} Letter
  * @typedef {Letter & { kind: string, under?: Letter }} Glyph `kind` is the class that the code has for it, because not every widget takes each of them. `under` is painted below it, and only faintly
- * @typedef {{ code: string, libraries: Libraries, scope: object, home?: Thing | null, told?: Map<string, unknown> | null }} At where a piece of code stands: in a file, maybe in a class, and maybe where something has been `told`
+ * @typedef {{ code: string, libraries: Libraries, scope: object, home?: Thing | null, told?: Map<string, unknown> | null, way?: object[] }} At where a piece of code stands: in a file, maybe in a class, and maybe where something has been `told`. The `way` to it has what the code around has made
  */
 
 /** So many names may lead from one to another. More of them is one that leads to itself. */
@@ -29,7 +29,7 @@ function classAt(node, { libraries, scope }) {
 }
 
 /** A constant by its name: the text that stands for it, and where that is. */
-function constantAt(e, at) {
+export function constantAt(e, at) {
   const { libraries, scope, home } = at
   const written = (text, unit, home) => (text ? { text, scope: unit, home } : null)
   if (e.type === 'Name') {
@@ -71,7 +71,7 @@ function readOnce(unit, text) {
 }
 
 /** What a value of the code comes to: words, a number, an icon, or undefined when only the app knows. */
-function worth(node, at, deep = 0) {
+export function worth(node, at, deep = 0) {
   const e = bare(node)
   if (!e || deep > DEEP) return undefined
   switch (e.type) {
@@ -83,6 +83,8 @@ function worth(node, at, deep = 0) {
     }
     case 'Name': case 'Member': {
       if (e.type === 'Name' && at.told?.has(e.name)) return at.told.get(e.name)
+      const made = e.type === 'Name' && at.way ? madeOnce(e.name, at) : null
+      if (made) return worth(made.node, { ...at, way: made.way }, deep + 1)
       const found = constantAt(e, at)
       return found ? worthOf(found, at.libraries, deep + 1) : undefined
     }
@@ -94,7 +96,7 @@ function worth(node, at, deep = 0) {
   }
   return undefined
 }
-function worthOf({ text, scope, home, told }, libraries, deep = 0) {
+export function worthOf({ text, scope, home, told }, libraries, deep = 0) {
   const { code, node } = readValue(text)
   return worth(node, { code, libraries, scope, home, told }, deep)
 }
@@ -264,52 +266,10 @@ export function widgetFor(kind, uri, libraries, home) {
 // --- Places of a file -----------------------------------------------------------------------------------------------------------------------
 
 /**
- * @typedef {object} Place a piece of code that says which icon is shown
- * @property {number} start
- * @property {number} end
- * @property {{ start: number, end: number }} [at] the name in the set
- * @property {Thing | null} thing the set, or null for an icon that is made on the spot, `IconData(0xe800, fontFamily: 'Shop')`
- * @property {string | null} name
- * @property {string | null} [style]
- * @property {Glyph} glyph
- * @property {object[]} path all that it stands in, from the file down to itself
- * @property {object | null} holder the widget of the page that is told it, or null when it is said in the data
- * @property {string} way the names around it: `Shell/tabs/0/icon`, or those in the widget, where it is one of its own
- * @property {string[]} words what the code says beside it, the nearest first
- * @property {number} line
+ * @typedef {import('./places.js').Place & {
+ *   at?: { start: number, end: number }, thing: Thing | null, style?: string | null, glyph: Glyph
+ * }} Place a piece of code that says which icon is shown. `at` is the name in the set, which is its `name`, and `thing` that set, or null for an icon that is made on the spot, `IconData(0xe800, fontFamily: 'Shop')`
  */
-
-/** The text of a key, or of a text on the page: `'Мёд'` and `Text('Мёд')`. */
-function saysIn(node, code) {
-  const e = bare(node)
-  if (e?.type === 'String') return piecesOf(code, e).every(({ slot }) => !slot) ? [piecesOf(code, e).map(({ words }) => words).join('')] : []
-  if (e?.type === 'Pattern') return e.parts.flatMap((part) => saysIn(part, code))
-  return e?.type === 'Call' && /^(Selectable|AutoSize)?Text$/.test(madeIn(e)?.name) ? e.args.list.slice(0, 1).flatMap((arg) => saysIn(arg.value, code)) : []
-}
-/** So far from an icon the words are about something else. */
-const LEVELS = 3
-function wordsAround(path, code) {
-  const words = new Set()
-  for (let i = path.length - 2, levels = 0; i >= 0 && levels < LEVELS; i--) {
-    const [node, next] = [path[i], path[i + 1]]
-    const beside =
-      node.type === 'Args' || node.type === 'Record' ? node.list.filter((arg) => arg !== next).map((arg) => arg.value)
-      : node.type === 'Entry' ? [node.key]
-      : node.type === 'Case' ? [node.shape]
-      : node.type === 'CaseLines' ? node.shapes
-      : null
-    if (!beside) continue
-    levels++
-    for (const one of beside) for (const text of saysIn(one, code)) if (text.trim()) words.add(text.trim())
-  }
-  return [...words]
-}
-/** The names around a place outlive changes of the code beside it. */
-const namesAround = (path, code) => path.flatMap((node, i) => {
-  if (node.type === 'List') return Math.max(0, node.list.indexOf(path[i + 1]))
-  if (node.type === 'Entry') return saysIn(node.key, code)
-  return ['Class', 'Made', 'Method', 'Getter', 'NamedFunction', 'Constant', 'Arg'].includes(node.type) ? (node.name ?? []) : []
-})
 
 const found = new WeakMap()
 /**
@@ -320,11 +280,8 @@ const found = new WeakMap()
 export function placesIn(mod, libraries) {
   const known = found.get(mod)
   if (known?.version === libraries.version) return known.places
-  const places = []
   const at = { code: mod.code, libraries, scope: mod.unit }
-  const widgets = new Map([...mod.elements.values()].map((element) => [element.node, element]))
-  const path = []
-  const iconAt = (node) => {
+  const places = standing(mod, (node, path, isWidget) => {
     if (node.type === 'Member') {
       const thing = classAt(node.value, at)
       const glyph = thing && iconNamed(thing, node.name, libraries)
@@ -340,32 +297,9 @@ export function placesIn(mod, libraries) {
       return glyph ? { thing, name: way, at: node.callee.at, style, glyph } : null
     }
     // Only a class of this kind is worth to be looked into.
-    const glyph = /Icon/.test(name) && !widgets.has(node) ? made(node, at, 0) : undefined
+    const glyph = /Icon/.test(name) && !isWidget(node) ? made(node, at, 0) : undefined
     return isGlyph(glyph) ? { thing: null, name: null, glyph } : null
-  }
-  const visit = (node, isCalled = false) => {
-    if (node.type === 'Import' || node.type === 'Type') return
-    path.push(node)
-    // What is called gives something else than it is: `GoogleFonts.inter()`.
-    const icon = isCalled ? null : iconAt(node)
-    if (icon) places.push({ start: node.start, end: node.end, ...icon, path: [...path] })
-    else for (const child of children(node)) visit(child, child === node.callee)
-    path.pop()
-  }
-  visit(mod.ast)
-  let [line, from] = [1, 0]
-  const taken = new Map()
-  for (const place of places) {
-    for (; from < place.start; from++) if (mod.code[from] === '\n') line++
-    // What happens when something is pressed is no part of its look.
-    const top = place.path.findLastIndex((node) => widgets.has(node) || /^on[A-Z]/.test(node.type === 'Arg' ? node.name : ''))
-    const holder = widgets.get(place.path[top]) ?? null
-    const names = namesAround(holder ? place.path.slice(top) : place.path, mod.code).join('/')
-    const key = `${holder?.id ?? ''} ${names} ${place.name}`
-    const n = taken.get(key) ?? 0
-    taken.set(key, n + 1)
-    Object.assign(place, { holder, way: n ? `${names}#${n}` : names, words: wordsAround(place.path, mod.code), line })
-  }
+  })
   found.set(mod, { version: libraries.version, places })
   return places
 }
@@ -394,10 +328,7 @@ export function widgetOf({ path, holder }, libraries) {
 export const takesFrom = (place, set, libraries) => Boolean(widgetOf(place, libraries)) || kindOfSet(set, libraries) === place.glyph.kind
 
 /** The place that an edit is about, wherever it stands by now. */
-export function placeFor(mod, { id, way, was, from, source }, libraries) {
-  const set = setBy(from ?? source, libraries)
-  const all = placesIn(mod, libraries).filter((place) => (id ? place.holder?.id === id : !place.holder) && place.name === was && (was === null || place.thing === set))
-  const same = all.filter((place) => place.way === way)
-  const [place, ...others] = same.length ? same : all
-  return others.length ? null : (place ?? null)
+export function placeFor(mod, edit, libraries) {
+  const set = setBy(edit.from ?? edit.source, libraries)
+  return placeOf(placesIn(mod, libraries), edit, ({ name, thing }) => name === edit.was && (name === null || thing === set))
 }

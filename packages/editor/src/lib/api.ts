@@ -171,6 +171,8 @@ export type Phrase = { key: string; uses: number; values: Record<string, string>
 export type FilePatch = { file: string; patch: string }
 /** A picture that comes to the project together with the code. */
 export type FilePicture = { file: string; picture: { kept: string; bytes: number } }
+/** A picture that nothing asks for any more, now that a lighter one stands in its place. */
+export type FileGone = { file: string; gone: true }
 
 /** A message to Claude and what came of it. */
 export type Turn = {
@@ -235,6 +237,8 @@ export type Seam = { prev?: { words?: string; src?: string }; next?: { words?: s
 
 /** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back, and `file` is where the project has it already. */
 export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string; /** A drawing that may stand in a row of words. */ icon?: true; /** The person has it as code, and not as a file. */ written?: true }
+/** What the page would do to a picture at a place: `stretch` it as wide as the others there, or keep it within its place, where it is `fluid`. `side` is how high an icon is in a row of words, or a picture in a row of an app, and `room` how wide one may get there. In a grid of an app it `fills` a cell. */
+export type PlaceLook = { stretch?: boolean; fluid?: boolean; side?: number; room?: number; fills?: boolean }
 /** A picture that the project has. `now`: the page shows it in the place that another one is looked for. */
 export type OwnPicture = { file: string; version: string; bytes: number; now?: true }
 /** The picture that another one was cut from, so that its frame shows this part of it: shares of what is cut off, in per cent, on the left and at the top. */
@@ -280,7 +284,7 @@ export type EditInput =
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
   | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string; way?: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
-  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean; /** How high an icon is in a row of words. */ side?: number }; block?: undefined; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; pictures: Photo[]; look?: PlaceLook; block?: undefined; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; seam: Seam; pictures: Photo[]; place?: undefined; look?: undefined; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
   | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; /** The file that gets it and keeps its name. */ itself?: string; drawn?: undefined })
@@ -487,7 +491,7 @@ export type Model = {
 
 export type CommitTarget = 'session' | 'current'
 
-export type Diff = { files: (FilePatch | FilePicture)[]; dirty: string[] }
+export type Diff = { files: (FilePatch | FilePicture | FileGone)[]; dirty: string[] }
 
 type Delta = { number: number; base: number; gone: string[]; files: Record<string, Model['elements']>; components: Model['components'] }
 

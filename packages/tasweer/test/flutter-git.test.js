@@ -170,3 +170,49 @@ class ListPage extends StatelessWidget {
   assert.match(read(CART), /import '\.\.\/design\/cards\/product_card\.dart';/)
   assert.deepEqual(git('ls-files', '--modified', '--others', '--exclude-standard').split('\n').sort(), ['lib/design/cards/product_card.dart', 'lib/own.dart', CART])
 })
+
+test('тяжёлая картинка, вместо которой встала лёгкая, уходит и из коммита, и из запроса на проверку', async (t) => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]), Buffer.alloc(1 << 20)])
+  const webp = Buffer.concat([Buffer.from('RIFF\x10\0\0\0WEBPVP8 ', 'latin1'), Buffer.alloc(8, 3)])
+  const CARD = 'lib/widgets/photo.dart'
+  const list = (name) => `name: shop\n\nflutter:\n  assets:\n    - assets/${name}\n`
+  const files = { 'assets/tea.png': png, 'pubspec.yaml': list('tea.png'), [CARD]: `import 'package:flutter/material.dart';\n\nclass Photo extends StatelessWidget {\n  const Photo({super.key});\n\n  @override\n  Widget build(BuildContext context) => Image.asset('assets/tea.png');\n}\n` }
+  const lighten = async (call) => call('picture-lighten', { pictures: [{ src: '/assets/assets/tea.png', kept: (await call('picture-keep', { data: webp.toString('base64') })).kept }], title: 'Картинка легче' })
+  const namesIn = (git, commit) => git('show', '--name-status', '--format=', '--no-renames', commit).split('\n').sort()
+  const wanted = ['A\tapp/assets/tea.webp', 'D\tapp/assets/tea.png', `M\tapp/${CARD}`, 'M\tapp/pubspec.yaml']
+
+  // A commit in the branch that the person works in.
+  const mine = await shared(t, files)
+  await lighten(mine.call)
+  const { commit, commitError } = await mine.call('commit', { target: 'current', message: 'perf: лёгкая картинка' })
+  assert.equal(commitError, undefined)
+  assert.deepEqual([namesIn(mine.git, commit), mine.git('status', '--short')], [wanted, ''])
+
+  // A commit in the branch of the set of edits: the files stay as they are.
+  const apart = await shared(t, files)
+  await lighten(apart.call)
+  const { branch } = await apart.call('commit', { target: 'session', message: 'perf: лёгкая картинка' })
+  assert.deepEqual([namesIn(apart.git, branch), apart.git('status', '--short')], [wanted, ''])
+
+  // And a request for a review.
+  const sent = await shared(t, files)
+  await lighten(sent.call)
+  const until = async (test) => {
+    for (let i = 0; i < 400; i++) {
+      const model = await sent.call('model')
+      if (test(model)) return model
+      await new Promise((done) => setTimeout(done, 40))
+    }
+    throw new Error(`Не дождались: ${JSON.stringify((await sent.call('model')).delivery)}`)
+  }
+  await sent.call('send-start', {})
+  const { delivery } = await until((m) => m.delivery && ['ready', 'failed'].includes(m.delivery.status))
+  assert.equal(delivery.status, 'ready', delivery.problem)
+  await sent.call('send-go', { words: { branch: 'light', title: 'perf: лёгкая картинка' } })
+  await until((m) => !m.delivery && m.sessions[0].status === 'sent')
+  assert.deepEqual(namesIn(sent.git, 'refs/remotes/origin/light'), wanted)
+  // It comes to the main branch, and with it to the folder of the person.
+  sent.git('push', '-q', 'origin', 'refs/remotes/origin/light:main')
+  await sent.update()
+  assert.deepEqual([fs.existsSync(path.join(sent.root, 'assets/tea.png')), fs.existsSync(path.join(sent.root, 'assets/tea.webp')), (await sent.call('model')).edits.length], [false, true, 0])
+})
