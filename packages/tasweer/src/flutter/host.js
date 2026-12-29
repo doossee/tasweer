@@ -204,7 +204,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     resolve: async () => null,
     makeProject: (about) => new FlutterProject(about),
     icons: new FlutterIcons(() => desk.project, () => runner.address),
-    stuck: (start) => stuck(start, usedOn(root).isOnlyThere, [...shadow.stands.mute]),
+    stuck: (start) => stuck(start, usedOn(root).isOnlyThere, shadow.stands.unbuilt),
     async refresh(files) {
       if (!runner?.isOpen) return
       const { project } = desk

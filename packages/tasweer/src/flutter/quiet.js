@@ -101,6 +101,9 @@ function unready({ returns, body }, about) {
   return text.replace(NOT_YET, () => `return ${nothing};`)
 }
 
+/** What begins a part of a plugin does it with this in the place of its body: one that cannot leaves the app without that part, and not without all others too. */
+export const tried = (body) => (body.startsWith('async') ? body : `{ try ${body.startsWith('{') ? body : `{ ${body.replace(/^=>\s*/, '')} }`} catch (error) { print(error); } }`)
+
 /** Code with other pieces in the place of some. */
 function patched(code, pieces) {
   let [out, at] = ['', 0]
@@ -113,14 +116,14 @@ function patched(code, pieces) {
 
 /**
  * @param {string} was
- * @param {{ isPlugin?: boolean, own?: Record<string, Record<string, string | null>>, enums?: Set<string> }} [how] `isPlugin`: the package stands between an app and a phone. `own`: what functions of a class
- *   do here, by their names. Null is nothing. `enums`: names of types that are lists of what something can be
+ * @param {{ isPlugin?: boolean, own?: Record<string, Record<string, string | null | ((body: string) => string)>>, enums?: Set<string> }} [how] `isPlugin`: the package stands between an app and a phone.
+ *   `own`: what functions of a class do here, by their names. Null is nothing. `enums`: names of types that are lists of what something can be
  * @returns {string} the same code when there is nothing in it to change
  */
 export function quieted(was, { isPlugin = false, own = {}, enums } = {}) {
   const isCall = isPigeon(was)
   const code = isCall ? was.replace(WIDE, '$1.putUint8(6);$2$1.putFloat64($3.toDouble());') : was
-  if (!isCall && !Object.keys(own).length && !/\b(UnimplementedError|UnsupportedError|PlatformException|_?invoke\w*)\b/.test(code)) return code
+  if (!isCall && !Object.keys(own).some((name) => code.includes(name)) && !/\b(UnimplementedError|UnsupportedError|PlatformException|_?invoke\w*)\b/.test(code)) return code
   const { file } = read(code)
   const about = { code, enums }
   const pieces = []
@@ -129,7 +132,7 @@ export function quieted(was, { isPlugin = false, own = {}, enums } = {}) {
     if (body.type === 'NoBody' || made.words?.has('external')) continue
     const told = own[home]?.[name]
     const isQuiet = told !== undefined || isRefusal(thrownBy(made), code, isPlugin) || (isCall && isUnheard(made, about))
-    const text = told ?? (isQuiet ? idle(made, about) : isPlugin ? patient(made, about) ?? unready(made, about) : null)
+    const text = (typeof told === 'function' ? told(code.slice(body.start, body.end)) : told) ?? (isQuiet ? idle(made, about) : isPlugin ? patient(made, about) ?? unready(made, about) : null)
     if (text !== null) pieces.push({ start: body.start, end: body.end, text })
   }
   return pieces.length ? patched(code, pieces) : code
@@ -148,7 +151,7 @@ export function withoutNative(code) {
   const { file } = read(near)
   const pieces = []
   const all = file.list.flatMap((one) => (one.type === 'Class' ? one.list : [one]))
-  for (const { type, words, notes = [], start, end, body, of, list } of all) {
+  for (const { type, words, notes = [], start, end, body, params, of, list } of all) {
     if (!words?.has('external')) continue
     const from = notes.at(-1)?.end ?? start
     const [upTo, before] = /^([^]*?)\bexternal\s+/.exec(near.slice(from, end)) ?? []
@@ -160,6 +163,8 @@ export function withoutNative(code) {
     } else if (body?.type === 'NoBody') {
       const isPlain = type === 'Constructor' && !words.has('factory')
       pieces.push(head, ...(isPlain ? [] : [{ start: body.start, end: body.end, text: ` ${GONE}` }]))
+      // What may be left out has to say what it is then, now that there is a body.
+      for (const { optional, value, of: kind } of params?.list ?? []) if (optional && !value && kind && !kind.maybe && kind.name !== 'dynamic') pieces.push({ start: kind.end, end: kind.end, text: '?' })
     }
   }
   return patched(near, pieces)
@@ -169,5 +174,8 @@ export function withoutNative(code) {
 export function ffiOf(files) {
   return new Map([...files].map(([name, code]) => [name, withoutNative(code
     .replace(/^part of ["']dart:ffi["'];/m, "part of 'ffi.dart';")
+    // These two are finished by the machine that runs Dart on a phone.
+    .replace('external _Compound._();', '_Compound._() : _typedDataBase = 0, _offsetInBytes = 0;')
+    .replace(/^(final )?class _ArraySize<[^{]*\{/m, (head) => `${head}\n  @override\n  dynamic noSuchMethod(Invocation invocation) ${GONE}\n`)
     .replace(/^import ["']dart:_internal["'] show Since;\n/m, '')) + (name === 'ffi.dart' ? '\nclass Since {\n  const Since(String version);\n}\n' : '')]))
 }

@@ -88,6 +88,12 @@ void standIn({required TargetPlatform phone, required Town town, bool isOnlyTher
     'anyIPv4': () => Address('0.0.0.0'),
     'anyIPv6': () => Address('::'),
   });
+  // What the code wants to know of its build is put in when that is made, where it says `const`. Without that word it asks as it runs, and a phone only knows what libraries it has.
+  final RegExp ofBrowsers = RegExp(r'^dart\.library\.(js|html|web|svg|indexed)');
+  bool has(String name) => name.startsWith('dart.library.') && !ofBrowsers.hasMatch(name);
+  put('dart:core', 'bool', <String, Object>{'fromEnvironment': (String name, {bool defaultValue = false}) => has(name) || defaultValue, 'hasEnvironment': has});
+  put('dart:core', 'int', <String, Object>{'fromEnvironment': (String name, {int defaultValue = 0}) => defaultValue});
+  put('dart:core', 'String', <String, Object>{'fromEnvironment': (String name, {String defaultValue = ''}) => has(name) ? 'true' : defaultValue});
   openLines((String owner, Map<String, Object> all, {bool isRead = false}) => put('dart:io', owner, all, how: isRead ? 'read' : ''));
   openThreads(put);
   openViews(put);

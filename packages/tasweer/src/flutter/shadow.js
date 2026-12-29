@@ -196,7 +196,7 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
         fs.copyFileSync(from, path.join(dir, 'web', file))
       }
     }
-    const page = fs.existsSync(index) ? fs.readFileSync(index, 'utf8') : PAGE
+    const page = (fs.existsSync(index) ? fs.readFileSync(index, 'utf8') : PAGE).replace(/(?=<\/body>)/i, () => this.stands.tags)
     const tags = scripts.map((script) => `<script src="${script}" data-app="${name}"></script>`)
     write(path.join(dir, 'web', 'index.html'), /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (head) => [head, ...tags].join('\n  ')) : tags.join('') + page)
   }

@@ -8,10 +8,10 @@ import { pathToFileURL } from 'node:url'
 import { forBrowser } from '../src/flutter/browser.js'
 import { isForWeb, optionsIn } from '../src/flutter/firebase.js'
 import { packagesOf } from '../src/flutter/packages.js'
-import { pluginIn } from '../src/flutter/plugins.js'
-import { ffiOf, isNative, quieted, withoutNative } from '../src/flutter/quiet.js'
+import { pluginIn, Plugins } from '../src/flutter/plugins.js'
+import { ffiOf, isNative, quieted, tried, withoutNative } from '../src/flutter/quiet.js'
 import { isForBrowsers, Shadow } from '../src/flutter/shadow.js'
-import { Stands } from '../src/flutter/stands.js'
+import { forPhone, Stands } from '../src/flutter/stands.js'
 import { townOf } from '../src/flutter/town.js'
 import { shop } from './flutter.js'
 
@@ -70,6 +70,40 @@ test('плагин, который уверен в ответе телефона
   same("Future<void> tell() => channel.invokeMethod<void>('tell');")
   assert.equal(quieted(asks('int', 'told!')), asks('int', 'told!'))
   assert.equal(inPlugin("Future<dynamic> handle(MethodCall call) async {\n    switch (call.method) {\n      case 'a':\n        return 1;\n      default:\n        throw PlatformException(\n          code: 'Unimplemented',\n          details: \"plugin for web doesn't implement '${call.method}'\",\n        );\n    }\n  }"), "class A {\n  Future<dynamic> handle(MethodCall call) async {\n    switch (call.method) {\n      case 'a':\n        return 1;\n      default:\n        return null;\n    }\n  }\n}\n")
+  // What is not ready says nothing of the type that it is asked for.
+  const later = "{ throw PlatformException(code: 'Unimplemented', details: 'Not for the web'); }"
+  assert.equal(inPlugin(`Future<int> count() ${later}`), 'class A {\n  Future<int> count() { return Future<int>.value(0); }\n}\n')
+  same(`Future<Page> open() ${later}`)
+  // The first of all that something can be is as good as nothing, when it is known to be a list of such.
+  const level = "class A {\n  Future<Level> level() async => Level.of(await channel.invokeMethod('level') as int);\n}\n"
+  assert.equal(quieted(level, { isPlugin: true }), level)
+  assert.match(quieted(level, { isPlugin: true, enums: new Set(['Level']) }), /on TypeError \{ return Level\.values\.first; \}/)
+})
+
+test('код приложения, сделанного только для телефона, не считает, что он в браузере', () => {
+  const code = (no) => `import 'package:flutter/foundation.dart' as f show kIsWeb;\nfinal a = ${no} ? 1 : 2;\nfinal b = !${no === 'kIsWeb' ? 'f.kIsWeb' : no};\n`
+  assert.equal(forPhone(code('kIsWeb')), code('(1 > 2)'))
+  assert.equal(forPhone("final c = 'web: $kIsWeb, ${kIsWeb}';\n"), "final c = 'web: ${(1 > 2)}, ${(1 > 2)}';\n")
+  assert.equal(forPhone("const d = bool.fromEnvironment('dart.library.js_interop');\nconst e = bool.fromEnvironment('dart.library.io');\n"), "const d = (1 > 2);\nconst e = bool.fromEnvironment('dart.library.io');\n")
+  // Some say it by themselves, and the rest of their code goes by that.
+  assert.equal(forPhone('const bool kIsWeb = identical(0, 0.0);\nfinal a = kIsWeb;\n'), 'const bool kIsWeb = (1 > 2);\nfinal a = kIsWeb;\n')
+})
+
+test('плагин, у которого здесь ничего нет для браузера, живёт как на телефоне', (t) => {
+  const plugin = (name, platforms, more = '') => [`${name}/pubspec.yaml`, `name: ${name}\n${more}flutter:\n  plugin:\n${platforms}`]
+  const { at } = folder(t, Object.fromEntries([
+    plugin('shot', '    platforms:\n      ios:\n        default_package: shot_ios\n      web:\n        default_package: shot_web\n'),
+    plugin('shot_ios', '    implements: shot\n    platforms:\n      ios:\n        dartPluginClass: ShotIos\n'),
+    plugin('shot_web', '    implements: shot\n    platforms:\n      web:\n        pluginClass: ShotWeb\n        fileName: shot_web.dart\n', 'dependencies:\n  shot_platform_interface: ^1.0.0\n  money: ^1.0.0\n'),
+    ['shot_platform_interface/pubspec.yaml', 'name: shot_platform_interface\n'],
+    plugin('steps', '    platforms:\n      ios:\n        pluginClass: Steps\n'),
+    ['steps_platform_interface/pubspec.yaml', 'name: steps_platform_interface\n'],
+    ['money/pubspec.yaml', 'name: money\n'],
+  ]))
+  const names = ['shot', 'shot_ios', 'shot_web', 'shot_platform_interface', 'steps', 'steps_platform_interface', 'money']
+  const all = new Plugins(new Map(names.map((name) => [name, { root: at(name) }])), { skip: () => false, phone: 'ios' })
+  assert.deepEqual(names.filter(all.alone(() => false)), ['steps', 'steps_platform_interface'])
+  assert.deepEqual(names.filter(all.alone((name) => name === 'shot_web')), ['shot', 'shot_ios', 'shot_web', 'shot_platform_interface', 'steps', 'steps_platform_interface'])
 })
 
 test('в pubspec.yaml плагина видно, что у него есть для каждого устройства', () => {
@@ -170,6 +204,11 @@ final class Row extends ffi.Struct {
   assert.match(own.get('ffi.dart'), /class Since \{/)
   assert.doesNotMatch(own.get('ffi.dart'), /_internal/)
   assert.match(own.get('native_type.dart'), /^part of 'ffi\.dart';/)
+  // What may be left out is nothing then, and two of its classes are finished by the machine that runs Dart on a phone.
+  assert.equal(withoutNative("import 'dart:ffi';\nexternal void open({int at, String? name, int by = 1});\n"), "import 'package:tasweer_ffi/ffi.dart';\nvoid open({int? at, String? name, int by = 1}) => throw UnsupportedError('dart:ffi');\n")
+  const more = ffiOf(new Map([['ffi.dart', 'final class _ArraySize<T extends NativeType> implements Array<T> {\n  final int size;\n}\nabstract final class _Compound {\n  final Object _typedDataBase;\n  final int _offsetInBytes;\n  external _Compound._();\n}\n']])).get('ffi.dart')
+  assert.match(more, /_ArraySize<T extends NativeType> implements Array<T> \{\n {2}@override\n {2}dynamic noSuchMethod\(Invocation invocation\) => throw/)
+  assert.match(more, /_Compound\._\(\) : _typedDataBase = 0, _offsetInBytes = 0;/)
 })
 
 const GOOGLE = (id, key) => ({ client_info: { mobilesdk_app_id: id, android_client_info: { package_name: `com.shop.${key}` } }, api_key: [{ current_key: `key-${key}` }] })
@@ -250,11 +289,13 @@ const configOf = (root) => ({
   packages: [['app', '../'], ['store', pathToFileURL(path.join(root, 'store')).href], ['bridge', pathToFileURL(path.join(root, 'bridge')).href], ['flutter', pathToFileURL(path.join(root, 'sdk/packages/flutter')).href]].map(([name, rootUri]) => ({ name, rootUri, packageUri: 'lib/', languageVersion: '3.8' })),
   flutterRoot: pathToFileURL(path.join(root, 'sdk')).href,
 })
-function stands(t, more = {}) {
+function stands(t, more = {}, { phone = null, others = [] } = {}) {
   const it = folder(t, { ...PROJECT, ...more })
-  it.put({ 'app/.dart_tool/package_config.json': JSON.stringify(configOf(it.root)) })
+  const config = configOf(it.root)
+  for (const name of others) config.packages.push({ name, rootUri: pathToFileURL(it.at(name)).href, packageUri: 'lib/', languageVersion: '3.8' })
+  it.put({ 'app/.dart_tool/package_config.json': JSON.stringify(config) })
   const to = it.at('copy/.dart_tool/tasweer')
-  const all = new Stands(to, { packages: packagesOf(it.at('app')), start: it.at('app/lib/main.dart'), own: 'app', firebase: { options: null, isOnlyThere: true } })
+  const all = new Stands(to, { packages: packagesOf(it.at('app')), start: it.at('app/lib/main.dart'), own: 'app', phone, firebase: { options: null, isOnlyThere: true } })
   return { ...it, to, all }
 }
 
@@ -283,12 +324,60 @@ test('то, что не собирается, уступает место сам
   assert.deepEqual(fs.readdirSync(to), [])
   // It is the plugin that needs that other package, and only for browsers.
   assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:15: Error: Type 'PromiseJsImpl' not found.\n`), true)
-  assert.deepEqual([...all.mute], ['store'])
+  assert.deepEqual([[...all.mute], all.unbuilt], [['store'], ['store']])
   assert.deepEqual([...all.put().keys()], ['store'])
   assert.equal(read('copy/.dart_tool/tasweer/store/lib/src/store_web.dart'), 'class StoreWeb {\n  static void registerWith(Object registrar) {}\n}\n')
   assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:15: Error: Type 'PromiseJsImpl' not found.\n`), false)
   // The app cannot go without what it asks for itself.
   assert.equal(all.learn(`${at('store/lib/src/browser.dart')}:1:1: Error: Type 'X' not found.`), false)
+})
+
+test('сбой одного плагина не останавливает приложение, сделанное только для телефона', (t) => {
+  const { all, read } = stands(t, {}, { phone: 'ios' })
+  all.put()
+  assert.match(read('copy/.dart_tool/tasweer/store/lib/src/store_web.dart'), /registerWith\(Registrar registrar\) \{ try \{ connect\(\); \} catch \(error\) \{ print\(error\); \} \}/)
+  assert.equal(tried('{\n    a();\n  }'), '{ try {\n    a();\n  } catch (error) { print(error); } }')
+  assert.equal(tried('async { await a(); }'), 'async { await a(); }')
+})
+
+test('часть плагина для браузера, о которой говорит сам плагин, остаётся, но не начинает работать', (t) => {
+  const scanner = (begin) => ({
+    'app/lib/main.dart': "import 'package:mobile_scanner/scanner.dart';\nvoid main() => scan();\n",
+    'mobile_scanner/pubspec.yaml': 'name: mobile_scanner\nflutter:\n  plugin:\n    platforms:\n      ios:\n        pluginClass: Scanner\n      web:\n        pluginClass: ScannerWeb\n        fileName: scanner.dart\n',
+    'mobile_scanner/lib/scanner.dart': `class ScannerWeb extends Scanner {\n${begin}  void scan() => look();\n}\n`,
+  })
+  const madeOf = (begin) => {
+    const { all, read } = stands(t, scanner(begin), { phone: 'ios', others: ['mobile_scanner'] })
+    all.put()
+    assert.deepEqual([[...all.mute], all.unbuilt], [['mobile_scanner'], []])
+    return read('copy/.dart_tool/tasweer/mobile_scanner/lib/scanner.dart')
+  }
+  assert.equal(madeOf('  static void registerWith(Registrar registrar) => begin();\n'), 'class ScannerWeb extends Scanner {\n  static void registerWith(Registrar registrar) {}\n  void scan() => look();\n}\n')
+  // A few have a class with nothing in it there, and what Flutter writes for the start would not find its way.
+  assert.equal(madeOf(''), 'class ScannerWeb extends Scanner {\n  static void registerWith(Object registrar) {}\n  void scan() => look();\n}\n')
+})
+
+test('слишком длинные для браузера числа в пакетах заменяются ближайшими, и тогда, когда остальное не меняется', (t) => {
+  const { all, read, at } = stands(t, { 'app/lib/main.dart': "import 'package:bridge/bridge.dart';\nvoid main() {}\n", 'bridge/lib/bridge.dart': 'const mask = 0xFFFFFFFFFFFFFFFF;\nconst small = 0xFF;\n' })
+  const is = 'const mask = 9223372036854774784;\nconst small = 0xFF;\n'
+  all.put()
+  assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), is)
+  assert.equal(all.learn('.dart_tool/tasweer/bridge/lib/bridge.dart:2:1: Error: x'), true)
+  assert.deepEqual([...all.put().keys()], ['bridge'])
+  assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), is)
+  assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:1: Error: x`), false)
+})
+
+test('на страницу попадает то, что плагин просит туда вставить', (t) => {
+  const pdf = {
+    'pdfx/pubspec.yaml': 'name: pdfx\nflutter:\n  plugin:\n    platforms:\n      ios:\n        pluginClass: Pdf\n      web:\n        pluginClass: PdfxWeb\n        fileName: pdfx.dart\n',
+    'pdfx/lib/pdfx.dart': 'class PdfxWeb {}\n',
+    'pdfx/bin/install_web.dart': "const String findString = '<body>';\nconst String _template = \"\"\"$findString\n  <script src='https://pdf.example/pdf.js'></script>\"\"\";\n",
+  }
+  assert.equal(stands(t, pdf, { phone: 'ios', others: ['pdfx'] }).all.tags, "\n  <script src='https://pdf.example/pdf.js'></script>")
+  // An app that is for browsers too has them there already.
+  assert.equal(stands(t, pdf, { others: ['pdfx'] }).all.tags, '')
+  assert.equal(stands(t, {}, { phone: 'ios' }).all.tags, '')
 })
 
 test('библиотека телефона становится пакетом рядом с остальными', (t) => {
@@ -334,12 +423,12 @@ test('в приложении только для телефона запрос�
   put({ 'app/.dart_tool/package_config.json': JSON.stringify(config) })
   const made = (phone) => new Stands(at('copy'), { packages: packagesOf(at('app')), start: at('app/lib/main.dart'), own: 'app', phone, firebase: { options: null, isOnlyThere: true } })
   const all = made('ios')
-  assert.deepEqual([...all.put().keys()], ['dio'])
+  assert.deepEqual([...all.put().keys()], ['store', 'dio'])
   // What needs another thread stays as it is in a browser.
   assert.equal(read('copy/dio/lib/dio.dart'), "import 'src/io.dart' as impl;\nimport 'compute_io.dart'\n    if (dart.library.js_interop) 'compute_web.dart' as other;\nimport 'package:flutter/foundation.dart' show kIsWeb;\nconst isWeb = (1 > 2) || (1 > 2);\nfinal kind = (1 > 2) ? 1 : impl.kind;\n")
   // Some version of it may not go with that, and then it is the way it is for all browsers.
   assert.equal(all.learn(`${at('dio/lib/src/io.dart')}:2:1: Error: Type 'X' not found.`), true)
-  assert.equal(all.put().size, 0)
+  assert.deepEqual([...all.put().keys()], ['store'])
   assert.equal(made(null).put().size, 0)
 })
 

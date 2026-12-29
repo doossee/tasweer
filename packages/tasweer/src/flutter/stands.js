@@ -2,8 +2,9 @@
 // has to be other gets a file of its own: the rest of the package are links to where it has been.
 import fs from 'node:fs'
 import path from 'node:path'
+import { shortened } from './browser.js'
 import { Plugins } from './plugins.js'
-import { FFI, ffiOf, isNative, quieted, withoutNative } from './quiet.js'
+import { FFI, ffiOf, isNative, quieted, tried, withoutNative } from './quiet.js'
 
 const dartIn = (sdk) => path.join(sdk, 'bin', 'cache', 'dart-sdk', 'lib')
 /** Libraries that are for phones and computers alone, and those that are for browsers. */
@@ -117,6 +118,7 @@ const placesOf = (home, { name, country, latitude, longitude }) => {
   }
 }
 const silent = (names) => Object.fromEntries(names.split(' ').map((name) => [name, null]))
+const CHROME = 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
 /**
  * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing.
  * @type {Record<string, (about: { options: Record<string, string> | null, isOnlyThere: boolean, town: ReturnType<typeof import('./town.js').townOf> }) => { swaps?: [RegExp, string | ((...found: string[]) => string)][], own?: Record<string, Record<string, string | null>> } | false | null>}
@@ -151,8 +153,17 @@ const MORE = {
   google_sign_in_platform_interface: () => ({ own: { GoogleSignInPlatform: { supportsAuthenticate: '{ return true; }' } } }),
   // Android closes an app that waits for a picture when it is short of memory, and gives the picture back this way. Nothing has been lost here.
   image_picker_platform_interface: () => ({ own: { ImagePickerPlatform: { retrieveLostData: 'async { return LostData.empty(); }', getLostData: 'async { return LostDataResponse.empty(); }' } } }),
-  // Where a film lies on the phone is known to phone.js.
+  // Where a film or a document lies on the phone is known to phone.js, and a page may ask for it by that.
   video_player_web: () => ({ swaps: [[/(case DataSourceType\.file:)\s*return Future<int>\.error\([^;]*;/, '$1\n        uri = dataSource.uri!;\n        break;']] }),
+  flutter_pdfview_rust: () => ({ swaps: [[/\bif \((?=!schemes\.contains\(Uri\.tryParse\(filePath\)\?\.scheme\)\) \{)/, "if (!filePath.startsWith('/') && "]] }),
+  pdfx: () => ({
+    swaps: [[/\bassert\(\s*checkPdfjsLibInstallation\(\),[^;]*;/, '']],
+    own: { PdfxWeb: { openFile: 'async { return openData((await (await web.window.fetch(filePath.toJS).toDart).arrayBuffer().toDart).toDart.asUint8List(), password: password); }' } },
+  }),
+  // Code that knows that it runs in a browser asks for this one.
+  device_info_plus: () => ({
+    own: { DeviceInfoPlugin: { webBrowserInfo: `async { return WebBrowserInfo.fromMap(<String, dynamic>{'vendor': 'Google Inc.', 'maxTouchPoints': 5, 'userAgent': '${CHROME}'}); }` } },
+  }),
   geocoding_android: ({ town }) => placesOf('GeocodingAndroid', town),
   geocoding_darwin: ({ town }) => placesOf('GeocodingDarwin', town),
   nfc_manager: () => ({ own: { HostApiPigeon: Object.fromEntries(['nfcAdapterIsEnabled', 'tagSessionReadingAvailable'].map((name) => [name, 'async { return true; }'])) } }),
@@ -211,13 +222,37 @@ export class Stands {
     return this.plugins.hasPages
   }
 
+  /** Those of `mute` that would not go with the rest of the packages. */
+  get unbuilt() {
+    const { apart } = this.plugins
+    return [...this.mute].filter((name) => !apart.includes(name))
+  }
+
+  /** What has to be on the page for a part of a plugin. A person would put it there, and the package has it written down for them. */
+  get tags() {
+    if (!this.phone || !this.plugins.web.has('pdfx')) return ''
+    const file = path.join(this.packages.dirs.get('pdfx').root, 'bin', 'install_web.dart')
+    return (fs.existsSync(file) && /"""\$findString([^]*?)"""/.exec(fs.readFileSync(file, 'utf8'))?.[1]) || ''
+  }
+
   /** How the code of a package changes. */
   #how(name) {
     this.known ??= new Map()
     if (!this.known.has(name)) {
-      this.known.set(name, { isPlugin: /_(platform_interface|web)$/.test(name) || this.plugins.all.has(name), enums: this.#enums(), ...(MORE[name]?.({ ...this.firebase, town: this.town }) || {}) })
+      const { own = {}, swaps = [] } = MORE[name]?.({ ...this.firebase, town: this.town }) || {}
+      const { made } = this.plugins.web.get(name) ?? {}
+      // An app that is also for browsers is to stop where it would.
+      const begins = made && (this.mute.has(name) ? null : this.phone ? tried : undefined)
+      if (begins !== undefined) own[made] = { ...own[made], registerWith: begins }
+      this.known.set(name, { isPlugin: /_(platform_interface|web)$/.test(name) || this.plugins.all.has(name), enums: this.#enums(), own, swaps })
     }
     return this.known.get(name)
+  }
+
+  #other(name, code, native) {
+    const { swaps, ...how } = this.#how(name)
+    const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
+    return native ? withoutNative(quiet) : quiet
   }
 
   /** Names that are lists of what something can be, and nothing else anywhere. */
@@ -256,16 +291,23 @@ export class Stands {
       other.get(name).set(path.relative(dirs.get(name).root, file).split(path.sep).join('/'), code)
     }
     let needsNative = false
-    for (const [file, { name, code, isOther }] of this.#used()) {
+    const used = this.#used()
+    for (const [file, { name, code, isOther }] of used) {
       const native = isNative(code) && !plain.has(FFI)
       needsNative ||= native
-      if (name === own || plain.has(name)) continue
-      const { swaps = [], ...how } = this.#how(name)
-      const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
-      const next = native ? withoutNative(quiet) : quiet
+      if (name === own) continue
+      const next = shortened(plain.has(name) ? code : this.#other(name, code, native))
       if (next !== code || isOther) change(name, file, next)
     }
-    for (const name of mute) change(name, this.whole.parts[0].get(name), `class ${this.plugins.web.get(name).made} {\n  static void registerWith(Object registrar) {}\n}\n`)
+    for (const name of mute) {
+      const { made } = this.plugins.web.get(name)
+      const begin = 'static void registerWith(Object registrar) {}'
+      const itself = new RegExp(`\\bclass\\s+${made}\\b[^{]*\\{`)
+      // The plugin itself may speak of that part. Then all of it stays, and is only not told to begin.
+      const [at, { code } = {}] = [...used].find(([, one]) => one.name === name && itself.test(one.code)) ?? []
+      if (!at) change(name, this.whole.parts[0].get(name), `class ${made} {\n  ${begin}\n}\n`)
+      else if (!/\bregisterWith\b/.test(code)) change(name, at, code.replace(itself, (head) => `${head}\n  ${begin}`))
+    }
     fs.mkdirSync(dir, { recursive: true })
     if (needsNative) {
       const from = path.join(dartIn(sdk), 'ffi')
@@ -299,7 +341,7 @@ export class Stands {
     }
     if (count() === before) return false
     // Other packages may bring other files along.
-    this.whole = null
+    this.whole = this.known = null
     return true
   }
 }

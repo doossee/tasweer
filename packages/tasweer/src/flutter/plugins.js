@@ -41,7 +41,8 @@ export function pluginIn(text) {
  */
 const NOT_THESE = new Set([
   'app_links_web', 'uni_links_web', 'permission_handler_html', 'geolocator_web', 'location_web', 'device_info_plus', 'camera_web', 'mobile_scanner', 'qr_code_scanner', 'google_sign_in_web',
-  'flutter_local_notifications_web', 'image_cropper_for_web', 'flutter_image_compress_web', 'record_web', 'flutter_sound_web', 'google_maps_flutter_web', 'flutter_inappwebview_web', 'flutter_native_splash', 'mixpanel_flutter', 'purchases_flutter', 'amplitude_flutter', 'posthog_flutter', 'flutter_branch_sdk',
+  'google_maps_flutter_web', 'mapbox_maps_flutter_web', 'maplibre_gl_web', 'flutter_inappwebview_web', 'flutter_local_notifications_web', 'image_cropper_for_web', 'flutter_image_compress_web',
+  'record_web', 'flutter_sound_web', 'flutter_native_splash', 'mixpanel_flutter', 'purchases_flutter', 'amplitude_flutter', 'posthog_flutter', 'flutter_branch_sdk',
 ])
 /** What these do is done here another way: see phone.dart, and pages.dart. */
 const DONE = /^(path_provider|webview_flutter)_/

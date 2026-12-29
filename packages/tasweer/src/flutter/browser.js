@@ -7,7 +7,7 @@ const LAST = BigInt(2 ** 63 - 1024)
 const LONG = /\b(\d[\d_]{15,}|0[xX][\da-fA-F_]{14,})\b/
 
 /** A browser has no exact number for many of the long ones, and code with such a number is refused. Programs that write code like to put them there, as the names of things, and there the nearest one does. */
-function shortened(code) {
+export function shortened(code) {
   if (!LONG.test(code)) return code
   let words
   try {
