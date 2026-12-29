@@ -1,4 +1,4 @@
-import { Download, ExternalLink, Folder, FolderOpen, LoaderCircle, Play, RotateCw } from "lucide-react"
+import { Download, ExternalLink, Folder, FolderOpen, Hammer, LoaderCircle, Play, RotateCw } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
@@ -57,7 +57,7 @@ export function ProjectStatus({ project }: { project: DesktopProject }) {
     return (
       <div className="my-auto flex w-full max-w-lg flex-col items-center gap-4">
         <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
-        <p>{status === "installing" ? "Ставятся зависимости" : step || `Запускается ${name}`}</p>
+        <p>{step || `Запускается ${name}`}</p>
         {status === "installing" && <Log text={log} />}
       </div>
     )
@@ -66,10 +66,10 @@ export function ProjectStatus({ project }: { project: DesktopProject }) {
     <div className="my-auto flex w-full max-w-lg flex-col items-center gap-4 text-center">
       <h1 className="text-xl font-medium">{status === "failed" ? `${name} не запустился` : name}</h1>
       {error ? <p className="max-h-64 max-w-full overflow-y-auto wrap-break-word whitespace-pre-wrap text-subtle select-text">{error}</p> : <p className="text-muted-foreground">Проект остановлен</p>}
-      {needs === "install" ? (
-        <Button onClick={() => desktop.call("install", { root })}>
-          <Download />
-          Установить зависимости
+      {needs === "install" || needs === "generate" ? (
+        <Button onClick={() => desktop.call(needs, { root })}>
+          {needs === "install" ? <Download /> : <Hammer />}
+          {needs === "install" ? "Установить зависимости" : "Сделать недостающий код"}
         </Button>
       ) : needs ? (
         <Button onClick={() => desktop.call(needs)}>

@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
 import { openDesk } from '../src/desk.js'
 import { FlutterProject } from '../src/flutter/project.js'
+import { stuck } from '../src/flutter/troubles.js'
 
 const HERE = fileURLToPath(new URL('./flutter/', import.meta.url))
 
@@ -47,7 +48,7 @@ export async function deskFor(t, root) {
   const host = {
     platform: 'flutter', title: 'Flutter', root, base: '/', logger: { info() {}, error: console.error },
     listening: new Promise((done) => (listen = done)), resolve: async () => null, makeProject: (about) => new FlutterProject(about),
-    refresh: async () => {}, reload() {}, send() {}, modules: () => [], loaded: () => [],
+    refresh: async () => {}, reload() {}, send() {}, modules: () => [], loaded: () => [], stuck: (start) => stuck(start, true),
   }
   const desk = await openDesk(host)
   const server = http.createServer((req, res) => desk.handle(req, res, () => res.writeHead(404).end('app')))

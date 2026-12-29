@@ -24,6 +24,8 @@ extension type _Mirror._(JSObject _) implements JSObject {
   external void theme(JSString colors);
   external void address(JSString path);
   external void fault(JSString? message);
+  external void failed(String text, String stack, bool isEnd);
+  external void said(String line);
   external set app(JSObject app);
 }
 
@@ -85,6 +87,57 @@ void begin(int Function() version, String home, {required TargetPlatform phone, 
     binding.addPersistentFrameCallback((_) => _look.later());
     _look.later();
   });
+}
+
+/// Runs the app. Until there is something of it to see, the page hears of what it stumbles over and what it writes down: many an app keeps its errors to itself.
+void run(dynamic Function() main) {
+  final _Mirror? page = _mirror;
+  void tell(Object error, StackTrace stack, {bool isEnd = false}) {
+    String said;
+    try {
+      said = '$error';
+    } catch (_) {
+      said = '${error.runtimeType}';
+    }
+    page?.failed(said, '$stack', isEnd);
+  }
+
+  runZoned<void>(
+    () {
+      try {
+        final dynamic done = main();
+        if (done is! Future) return;
+        done.then<void>((_) {}, onError: (Object error, StackTrace stack) {
+          tell(error, stack, isEnd: true);
+          Error.throwWithStackTrace(error, stack);
+        });
+      } catch (error, stack) {
+        tell(error, stack, isEnd: true);
+        rethrow;
+      }
+    },
+    zoneSpecification: ZoneSpecification(
+      fork: (Zone self, ZoneDelegate parent, Zone zone, ZoneSpecification? how, Map<Object?, Object?>? values) {
+        final HandleUncaughtErrorHandler? keeps = how?.handleUncaughtError;
+        if (keeps == null) return parent.fork(zone, how, values);
+        return parent.fork(
+          zone,
+          ZoneSpecification.from(
+            how!,
+            handleUncaughtError: (Zone self, ZoneDelegate parent, Zone zone, Object error, StackTrace stack) {
+              tell(error, stack);
+              keeps(self, parent, zone, error, stack);
+            },
+          ),
+          values,
+        );
+      },
+      print: (Zone self, ZoneDelegate parent, Zone zone, String line) {
+        page?.said(line);
+        parent.print(zone, line);
+      },
+    ),
+  );
 }
 
 /// What is as narrow as a phone or a tablet shows the app the way it is there: larger buttons, no scrollbars, other ways from page to page.

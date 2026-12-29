@@ -358,8 +358,9 @@ const calls = {
     await projects.stop(root)
     return calls.install({ root })
   },
-  async install({ root }) {
-    await projects.install(root)
+  generate: ({ root }) => calls.install({ root, what: 'generate' }),
+  async install({ root, what }) {
+    await projects.install(root, what)
     if (projects.map.get(root)?.status === 'running' && settings.active === root) return open(root)
   },
   cancel() {

@@ -51,6 +51,8 @@ const servers = new Map()
 /** Answers by the numbers of their requests, for as long as somebody who has lost the connection may ask once more. Nothing is done twice. */
 const answers = new Map()
 const REMEMBERED = 10_000
+/** What a set of edits is called that only has to let an app start. */
+const STARTING = 'Запуск приложения'
 
 /**
  * What the desk asks of the server that shows a site.
@@ -76,6 +78,7 @@ const REMEMBERED = 10_000
  * @property {(about: ConstructorParameters<typeof Project>[0]) => Project} [makeProject] a project that is read and written in another way
  * @property {string[]} [tools] folders with the programs that the project is checked with, where they need not be known to the whole computer
  * @property {string[]} [rules] what Claude has to know about such code
+ * @property {(start: import('./flutter/troubles.js').Start) => { text: string, again: string, details: string }} [stuck] what to ask of Claude when the app does not come to its first page. A site always has one
  */
 
 /**
@@ -280,7 +283,7 @@ export async function openDesk(host, settings = {}) {
     }
     try {
       if (session === sessions.current) {
-        if (unchanged(task.turns[i])) sessions.entitle(task.turns[i].text)
+        if (unchanged(task.turns[i])) sessions.entitle(task.about === 'start' ? STARTING : task.turns[i].text)
         await together(() => project.made(putOn(task, i)), undefined, task.where?.page)
       } else {
         const other = projectOf(task)
@@ -1280,6 +1283,22 @@ export async function openDesk(host, settings = {}) {
       sessions.save()
       return state()
     },
+    /** An app that has nothing to show cannot be pointed at, so Claude hears what is known of its start. When it was not enough, the same talk goes on. */
+    'start-fix'({ start, where, model }) {
+      const { text, again, details } = host.stuck(start)
+      if (!sessions.current) sessions.create()
+      const { current } = sessions
+      const known = current.tasks.find((task) => task.about === 'start')
+      if (known) tasks.say(known, again, { details })
+      else {
+        if (unchanged() && !current.tasks.length) sessions.entitle(STARTING)
+        const task = tasks.create({ element: null, about: 'start', label: 'Запуск', text, details, where, model: MODELS.includes(model) ? model : null })
+        current.tasks.unshift(task)
+        tasks.start(task)
+      }
+      sessions.save()
+      return state()
+    },
     /** `said`: what each edit does and to what, in words. */
     async apply({ said }) {
       const files = await write(said)
@@ -1530,6 +1549,7 @@ export async function openDesk(host, settings = {}) {
     },
     dataSource,
     handle,
+    allowed,
     seen,
     renew,
     isOld,

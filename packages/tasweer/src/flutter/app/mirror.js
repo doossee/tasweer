@@ -1,6 +1,8 @@
 // Runs in the page of a Flutter app that is open in Tasweer. Flutter paints on one canvas, and this keeps an element over it for each
 // widget of the project: in the same place, with the same words and look, and out of sight. The editor works with those as with any other page.
 (() => {
+  /** The name of its package. */
+  const { app: OWN } = document.currentScript.dataset
   const APART = 'http://www.w3.org/2000/svg'
   const root = document.createElement('div')
   root.id = 'tasweer-mirror'
@@ -197,14 +199,13 @@
   /** Pictures that have got others in their files, and how many times. By the address alone the browser would go on with the one that it has. */
   const renewed = new Map()
   const fresh = (address) => {
-    const times = renewed.size && address.startsWith('/assets/') && renewed.get(decodeURIComponent(address))
+    if (!address.startsWith('/assets/')) return tasweerPhone.home(address)
+    const times = renewed.size && renewed.get(decodeURIComponent(address))
     return times ? `${address}?v=${times}` : address
   }
-  const freshIn = (css) => (renewed.size ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
+  const freshIn = (css) => (css.includes('url(') ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
   let moves = 0
-  function show(json, version) {
-    const isNew = version !== last[1] || isOther
-    if (isOther) leaveAll()
+  function show(json, version, isNew = version !== last[1]) {
     last = [json, version]
     const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture) }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
@@ -337,8 +338,10 @@
     }).filter((what) => what && !asked.has(what))
     if (!found.length) return
     for (const what of found) asked.add(what)
-    fetch(`/__tasweer/flutter/again?version=${last[1]}`, { method: 'POST' }).catch(() => {}) // The words stay as they are then, and the code has them.
+    again(last[1])
   }
+  /** Asks for the app to begin anew with that code. Without an answer it stays as it is, and the code has what was wanted. */
+  const again = (version) => void fetch(`/__tasweer/flutter/again?version=${version}`, { method: 'POST' }).catch(() => {})
   /** What was there before lies over the page while the app starts again. */
   let cover = null
   let covered = 0
@@ -559,9 +562,47 @@
   const wrong = { code: null, app: null, old: null }
   const flag = (what, text) => {
     wrong[what] = text ?? null
+    if (!root.isConnected) document.body?.append(root)
     // The editor looks again when a class has changed.
-    root.className = wrong.code || wrong.app || wrong.old ? `wrong${Date.now()}` : ''
+    root.className = wrong.code || wrong.app || wrong.old || start?.state === 'waits' ? `wrong${Date.now()}` : ''
   }
+
+  /** So long the first page of an app may take once its code runs. After that the app rather waits for something that does not come. */
+  const LONG = 20_000
+  /** An error before the first page does not have to be the end: many an app goes on without what has failed. */
+  const STILL = 3000
+  const MANY_LINES = 20
+  /** How the start of the app goes, until there is something of it to see. `files` are those of the project that have led to the `problem`, and `said` is what the app has written down so far. */
+  let start = null
+  let still = 0
+  const begin = (isThere) => {
+    clearTimeout(still)
+    start = { state: 'comes', problem: null, files: [], said: [] }
+    if (isThere) still = setTimeout(stop, LONG, 'waits')
+    flag('app')
+  }
+  const stop = (state) => {
+    start = { ...start, state }
+    bare()
+    // What is left of an earlier start is not there any more.
+    show('[]', last[1])
+    flag('app', start.problem)
+  }
+  /** `packages/shop/pages/home.dart 12:7`, or with the lines of the script that was made of it. */
+  const filesIn = (stack) => {
+    const read = window.$dartStackTraceUtility?.mapper?.(stack) ?? stack
+    return [...new Set([...read.matchAll(/\bpackages?[:/]([^/\s]+)\/(\S+?\.dart)(?: (\d+))?/g)].flatMap(([, name, file, line]) => (name === OWN && !file.startsWith('tasweer_bridge/') ? [`lib/${file}${line ? `:${line}` : ''}`] : [])))]
+  }
+  /** Something has gone wrong before the first page of the app, and with `isEnd` nothing comes after that. What the app stumbles over later it tells by itself. */
+  const failed = (text, stack = '', isEnd = false) => {
+    if (!start || (start.problem && !isEnd)) return
+    Object.assign(start, { problem: text.split('\n\nDart stack trace')[0].trim() || 'неизвестная ошибка', files: filesIn(stack) })
+    clearTimeout(still)
+    still = setTimeout(stop, isEnd ? 0 : STILL, 'failed')
+  }
+  addEventListener('error', ({ error, message }) => failed(String(error?.message ?? message), error?.stack))
+  addEventListener('unhandledrejection', ({ reason }) => failed(String(reason?.message ?? reason), reason?.stack))
+  begin(false)
 
   /** The page hears of every code that is going to run a moment before it does. */
   const learn = ({ version, files, gone: words = [] }) => {
@@ -590,20 +631,32 @@
   let late = 0
   const follow = () => {
     clearTimeout(late)
-    if (document.hidden || last[1] >= newest) return
+    // One that is only beginning takes its time.
+    if (document.hidden || last[1] >= newest || start) return
     late = setTimeout(() => {
       if (last[1] < newest) app ? location.reload() : follow()
     }, LATE)
   }
   news.addEventListener('ran', (e) => {
     newest = JSON.parse(e.data).version
+    // An app that has never come to its first page has nothing to draw anew.
+    if (start && start.state !== 'comes') again(newest)
     follow()
   })
   document.addEventListener('visibilitychange', follow)
   addEventListener('pagehide', () => news.close())
 
   window.tasweerMirror = {
-    show,
+    show(json, version) {
+      if (start) {
+        clearTimeout(still)
+        start = null
+        flag('app')
+      }
+      if (!isOther) return show(json, version)
+      leaveAll()
+      show(json, version, true)
+    },
     theme(json) {
       for (const [name, value] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(name, value)
     },
@@ -612,6 +665,11 @@
     set app(next) {
       isOther = Boolean(app)
       app = next
+      begin(true)
+    },
+    failed,
+    said(line) {
+      if (start) start.said = [...start.said, line].slice(-MANY_LINES)
     },
     go: (path) => app?.go(path),
     lift,
@@ -621,6 +679,10 @@
     },
     get isUnbuilt() {
       return wrong.code !== null
+    },
+    /** An app that starts again has its last picture over it for so long. */
+    get start() {
+      return start?.state === 'comes' && isOther ? null : start
     },
     /** Whether a window over the page was opened before the last edit of it, and whether it is known how to open it again. */
     get behind() {

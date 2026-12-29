@@ -96,7 +96,7 @@ test('перевод вне lib пробуют в копии, а в проект
   const { root, onDisk } = await shop({ [names[0]]: '{"title":"Базар"}', [names[1]]: '{"title":"Bozor"}', 'l10n/note.txt': 'note' })
   const dir = path.join(root, '.tasweer', 'flutter')
   const make = () => {
-    const shadow = new Shadow({ root, dir, sdk: '/nowhere', name: 'shop', entry: 'lib/main.dart', script: '/mirror.js' })
+    const shadow = new Shadow({ root, dir, sdk: '/nowhere', name: 'shop', entry: 'lib/main.dart', scripts: ['/mirror.js'] })
     shadow.make({ takesArgs: false })
     return shadow
   }

@@ -158,7 +158,7 @@ test('блок, который уходит в другой файл, берёт
 test('сколько пикселей в такой единице, говорит само приложение', () => {
   const start = (units) => {
     const dir = path.join(lab.root, '.tasweer/flutter')
-    new Shadow({ root: lab.root, dir, sdk: '/nowhere', name: 'shop', entry: 'lib/main.dart', script: '/mirror.js' }).make({ takesArgs: false, units, counted: SCREEN })
+    new Shadow({ root: lab.root, dir, sdk: '/nowhere', name: 'shop', entry: 'lib/main.dart', scripts: ['/mirror.js'] }).make({ takesArgs: false, units, counted: SCREEN })
     return fs.readFileSync(path.join(dir, 'lib/tasweer_bridge/main.dart'), 'utf8')
   }
   assert.deepEqual(lab.project.units(), ['w', 'h', 'r', 'sp'])

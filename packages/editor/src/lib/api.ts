@@ -190,6 +190,8 @@ export type Task = {
   id: string
   /** Nothing when the talk is about the project itself. */
   element: string | null
+  /** Of an app that does not come to its first page. */
+  about?: 'start'
   file: string
   line: number
   label: string

@@ -23,11 +23,15 @@ type Mirror = {
   problem: string | null
   /** The app cannot be made with the code as it is now, so the page still shows the one before. No edit does that: one that would is refused. */
   isUnbuilt: boolean
+  /** How the app gets to its first page. Null once it is there, or while the last one before a new start is still to be seen. */
+  start: Start | null
   /** A window over the page was opened before the last edit of what is in it, and cannot show it. It can be opened again, or only be closed. */
   behind: Behind | null
   reopen(): void
 }
 export type Behind = 'opens' | 'closes'
+/** An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. `files` are the places of the project that have led to that, and `said` is what the app has written down so far. */
+export type Start = { state: 'comes' | 'failed' | 'waits'; problem: string | null; files: string[]; said: string[] }
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
 
 /** Where these elements are. */
@@ -53,6 +57,20 @@ export function placedLook(dom: Element, style: CSSStyleDeclaration): CSSStyleDe
     placed.set(dom, look)
   }
   return look
+}
+
+/** What an app has stumbled over at its start, in plain words, or null when its own words have to do. */
+export function plainTrouble(problem: string): string | null {
+  if (/DefaultFirebaseOptions have not been configured|FirebaseOptions cannot be null|\[core\/no-app\]/.test(problem)) return 'Firebase в этом проекте настроен только для телефона.'
+  const [, file] = /Unable to load asset: "?([^"\n]+?)"?(?:\.?\n|\.?$)/.exec(problem) ?? []
+  if (file) return `В проекте нет файла ${file}, а приложению он нужен.`
+  const [, lack] = /^Unsupported operation: (.+)/.exec(problem) ?? []
+  if (lack) return `Приложению нужно то, чего в браузере нет: ${lack}`
+  if (/Failed to fetch|SocketException|Connection (refused|timed out)|connection error/i.test(problem)) {
+    const [host] = /https?:\/\/[^/\s,]+/.exec(problem) ?? []
+    return `Приложение не дождалось ответа сервера${host ? ` ${host}` : ''}.`
+  }
+  return null
 }
 
 /** What a person would call a widget, by the class that makes it. */

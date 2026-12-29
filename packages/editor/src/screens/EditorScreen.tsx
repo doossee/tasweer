@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
@@ -54,7 +54,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Behind, isFlutter, mirrorOf } from "@/lib/flutter"
+import { type Behind, isFlutter, mirrorOf, plainTrouble, type Start } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -266,6 +266,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [broken, setBroken] = useState<string | null>(null)
   const [unbuilt, setUnbuilt] = useState(false)
   const [behind, setBehind] = useState<Behind | null>(null)
+  /** An app that does not come to its first page. */
+  const [stuckAt, setStuckAt] = useState<Start | null>(null)
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
@@ -794,6 +796,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const fixChecks = async () => {
     const next = await send("send-fix", { where: { page: path, width: devices[0].width, within: [] }, model: chosenModel() })
     if (next) openTask(next.tasks[0].id)
+  }
+  /** An app without a first page has nothing on it to talk about. */
+  const starter = model.tasks.find((t) => t.about === "start")
+  const fixStart = async () => {
+    const next = await send("start-fix", { start: stuckAt, where: { page: path, width: devices[0].width, within: [] }, model: chosenModel() })
+    if (next) openTask(next.tasks.find((t) => t.about === "start")!.id)
   }
   const commit = async (message: string, target: CommitTarget) => {
     const next = await send("commit", { message, target, said: retell(model) })
@@ -1788,7 +1796,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onWriting={() => setWriting(null)}
                     onNavigate={goTo}
                     onReady={onReady}
-                    onHealth={device === devices[0] ? (problem, unbuilt = false, behind = null) => (setBroken(problem), setUnbuilt(unbuilt), setBehind(behind)) : ignore}
+                    onHealth={device === devices[0] ? (problem, unbuilt = false, behind = null, start = null) => (setBroken(problem), setUnbuilt(unbuilt), setBehind(behind), setStuckAt(start)) : ignore}
                     onLocked={locked}
                     onFields={(id, message) => {
                       setSelected(id)
@@ -1870,7 +1878,25 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               </CanvasNote>
             )}
-            {broken && !unbuilt && !stuck && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
+            {stuckAt && !unbuilt && !stuck && !model.git.back && !model.showOriginal && !staged && !checking && (
+              <CanvasNote data-unstarted="" className="top-4 bottom-auto w-max gap-3 py-2 pr-2 whitespace-normal">
+                <CircleAlert className="size-4 shrink-0 text-destructive" />
+                <span className="max-w-104 min-w-0" title={broken ?? undefined}>
+                  {stuckAt.state === "waits" ? "Первого экрана приложения всё нет. Похоже, оно ждёт ответа сервера или того, что есть только на телефоне." : "Приложение останавливается до первого экрана. "}
+                  {broken && <span className="line-clamp-3 text-muted-foreground">{plainTrouble(broken) ?? broken}</span>}
+                </span>
+                {model.edits.length > 0 && (
+                  <Button size="sm" variant="secondary" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
+                    Вернуть как было
+                  </Button>
+                )}
+                <Button size="sm" disabled={busy || Boolean(starter && isWorking(starter))} onClick={fixStart}>
+                  {starter && isWorking(starter) ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
+                  {starter && isWorking(starter) ? "Claude исправляет" : "Исправить с Claude"}
+                </Button>
+              </CanvasNote>
+            )}
+            {broken && !unbuilt && !stuck && !(stuckAt && !model.git.back) && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
               // The word about the update is still up there, so the note leaves it its place.
               <CanvasNote data-broken="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
@@ -1921,7 +1947,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               onSite={takesPictures ? bringPictures : undefined}
               onStay={() => pickTool("select")}
             />
-            {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && frame && (
+            {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && !stuckAt && frame && (
               <CanvasNote>
                 <span>{tool === "view" ? keys.edit ? `Это просмотр: ${CALLED.it} работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : `Это просмотр: ${CALLED.it} работает как обычно. Правка включается рядом со строкой чата.` : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
                 <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>

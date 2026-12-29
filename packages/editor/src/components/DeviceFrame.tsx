@@ -16,7 +16,7 @@ import { findWords, type EditInput, type Git, type Model, type Place } from "@/l
 import { CALLED } from "@/lib/called"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
-import { type Behind, mirrorOf } from "@/lib/flutter"
+import { type Behind, isApp, mirrorOf, type Start } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -97,8 +97,8 @@ type Props = {
   writing: string | null
   onWriting(): void
   onNavigate(path: string): void
-  /** What the page has stumbled over, or null while it is all right. An app that cannot be made with the code of now is `unbuilt`: the page shows an older one. A window of it may be `behind` the code. */
-  onHealth(problem: string | null, unbuilt?: boolean, behind?: Behind | null): void
+  /** What the page has stumbled over, or null while it is all right. An app that cannot be made with the code of now is `unbuilt`: the page shows an older one. A window of it may be `behind` the code. One that does not come to its first page is stuck at its `start`. */
+  onHealth(problem: string | null, unbuilt?: boolean, behind?: Behind | null, start?: Start | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
@@ -271,8 +271,10 @@ export function DeviceFrame(props: Props) {
 
   const onLoad = useCallback(() => {
     moving.current = false
-    setComing(false)
     const d = doc()
+    // The page of an app is there long before the app has something to show on it.
+    const isComing = () => mirrorOf(d)?.start?.state === 'comes'
+    setComing(isComing())
     if (!d?.defaultView) return
     d.defaultView.addEventListener('pagehide', () => setComing(true))
     fault.current = null
@@ -283,7 +285,8 @@ export function DeviceFrame(props: Props) {
       // A click puts it away, and the page is as empty as before.
       if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
       const mirror = mirrorOf(d)
-      latest.current.onHealth(overlay || mirror?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null), mirror?.isUnbuilt, mirror?.behind)
+      setComing(isComing())
+      latest.current.onHealth(overlay || mirror?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null), mirror?.isUnbuilt, mirror?.behind, isComing() ? null : mirror?.start)
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -947,7 +950,7 @@ export function DeviceFrame(props: Props) {
             <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
               <Panel className="flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
                 <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
-                Страница загружается
+                {isApp ? "Приложение запускается" : "Страница загружается"}
               </Panel>
             </div>
           )}

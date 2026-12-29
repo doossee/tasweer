@@ -289,17 +289,25 @@ test('виджет узнаётся по своему коду и по тому,
 })
 
 test('копия для запуска не трогает сам проект', async () => {
-  const { root, put } = await shop({ 'assets/logo.txt': 'x', 'web/index.html': '<html><head></head><body></body></html>', 'ios/x': '' })
+  const settings = { '.env': 'API=1', '.env.prod': 'API=2', '.keys/a.pem': 'x', '.idea/x': 'x', 'pubspec.yaml': 'name: shop\nflutter:\n  assets:\n    - .env\n    - .keys/\n' }
+  const { root, put } = await shop({ ...settings, 'assets/logo.txt': 'x', 'web/index.html': '<html><head></head><body></body></html>', 'ios/x': '', 'lib/user.g.dart': 'const id = 6130210378454846384;' })
   const dir = path.join(root, '.tasweer', 'flutter')
-  const shadow = new Shadow({ root, dir, sdk: '/nowhere', name: 'shop', entry: 'lib/main.dart', script: '/mirror.js' })
+  const shadow = new Shadow({ root, dir, sdk: '/nowhere', name: 'shop', entry: 'lib/main.dart', scripts: ['/phone.js', '/mirror.js'] })
   shadow.make({ takesArgs: false })
   const read = (file) => fs.readFileSync(path.join(dir, file), 'utf8')
-  assert.match(read('lib/tasweer_bridge/main.dart'), /import 'package:shop\/main\.dart' as app;[^]*TargetPlatform\.iOS, isOnlyThere: false, added: added\);\n {2}app\.main\(\);/)
+  const begins = () => read('lib/tasweer_bridge/main.dart')
+  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added\);\n {2}run\(app\.main\);/)
+  assert.doesNotMatch(begins(), /plugins/)
+  assert.match(read('lib/tasweer_bridge/phone.dart'), /void standIn\(/)
   assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 0;[^]*added\(\) => \{\};/)
   shadow.number(3, { Palette: ['success', 'faint'] })
   assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 3;[^]*added\(\) => \{\n {2}'Palette': \{'success': \(dynamic one\) => one\.success, 'faint': \(dynamic one\) => one\.faint\},\n\};/)
-  assert.match(read('web/index.html'), /<head>\n {2}<script src="\/mirror\.js"><\/script>/)
+  assert.match(read('web/index.html'), /<head>\n {2}<script src="\/phone\.js" data-app="shop"><\/script>\n {2}<script src="\/mirror\.js" data-app="shop"><\/script>/)
   assert.equal(read('assets/logo.txt'), 'x')
+  // The app cannot be made without the files that it takes along, whatever they are called.
+  assert.deepEqual([read('.env'), read('.env.prod'), read('.keys/a.pem'), fs.existsSync(path.join(dir, '.idea'))], ['API=1', 'API=2', 'x', false])
+  assert.equal(shadow.copy('lib/user.g.dart'), true)
+  assert.deepEqual([read('lib/user.g.dart'), shadow.copy('lib/user.g.dart')], ['const id = 6130210378454846464;', false])
   const { packages } = JSON.parse(read('.dart_tool/package_config.json'))
   assert.equal(packages.find((p) => p.name === 'shop').rootUri, '../')
   assert.equal(shadow.put(new Map([['lib/a.dart', 'x']])), true)
@@ -307,6 +315,11 @@ test('копия для запуска не трогает сам проект',
   shadow.tidy(['lib/main.dart'])
   assert.equal(fs.existsSync(path.join(dir, 'lib/a.dart')), false)
   assert.equal(fs.existsSync(path.join(root, 'lib/tasweer_bridge')), false)
+  // An app with plugins for browsers gives them their messages, and one that is told something at its start hears it.
+  const config = JSON.parse(fs.readFileSync(path.join(root, '.dart_tool/package_config.json'), 'utf8'))
+  put('.dart_tool/package_config.json', JSON.stringify({ ...config, packages: [...config.packages, { name: 'flutter_web_plugins', rootUri: 'file:///nowhere', packageUri: 'lib/' }] }))
+  shadow.make({ takesArgs: true })
+  assert.match(begins(), /import 'package:flutter_web_plugins\/flutter_web_plugins\.dart' as plugins;[^]*void main\(List<String> args\) \{\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, pass: plugins\.webPluginRegistrar\.handleFrameworkMessage\);[^]*\n {2}run\(\(\) => \(app\.main as dynamic Function\(List<String>\)\)\(args\)\);/)
   put('ios/x', null)
   fs.rmSync(path.join(root, 'ios'), { recursive: true })
   fs.rmSync(path.join(root, 'web'), { recursive: true })
@@ -320,7 +333,7 @@ test('место виджета спрашивается у того, кто е�
   fs.mkdirSync(path.dirname(framework), { recursive: true })
   const placed = (code) => {
     fs.writeFileSync(framework, code)
-    new Shadow({ root, dir: path.join(root, 'copy'), sdk, name: 'shop', entry: 'lib/main.dart', script: '/mirror.js' }).make({ takesArgs: false })
+    new Shadow({ root, dir: path.join(root, 'copy'), sdk, name: 'shop', entry: 'lib/main.dart', scripts: ['/mirror.js'] }).make({ takesArgs: false })
     return fs.readFileSync(path.join(root, 'copy/lib/tasweer_bridge/place.dart'), 'utf8')
   }
   assert.match(placed('abstract class Widget {}'), /InspectorService|WidgetInspector/)

@@ -8,6 +8,8 @@ import { MARKED } from '../dart/lex.js'
 import { isDart } from '../dart/module.js'
 import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
+import { assetsIn, PUBSPEC } from './assets.js'
+import { forBrowser } from './browser.js'
 import { plainly } from './once.js'
 import { configOf } from './packages.js'
 
@@ -30,6 +32,7 @@ const PAGE = `<!DOCTYPE html>
 </html>
 `
 
+const textOf = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
 function write(file, text) {
   if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -46,7 +49,7 @@ export function usedOn(root) {
 
 export class Shadow {
   /**
-   * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, script: string }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, and `script` the address of what the page needs
+   * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, scripts: string[] }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, and `scripts` the addresses of what the page needs
    */
   constructor(about) {
     Object.assign(this, about)
@@ -76,31 +79,35 @@ export class Shadow {
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
     for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
     this.#link()
-    this.#packages()
+    const packages = this.#packages()
     this.#page()
     const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text)
-    put('bridge.dart', fs.readFileSync(path.join(PARTS, 'bridge.dart'), 'utf8'))
+    for (const file of ['bridge.dart', 'phone.dart']) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
     // Only the widgets of a newer Flutter tell Dart itself where they were made.
     const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
-    const tells = fs.existsSync(framework) && fs.readFileSync(framework, 'utf8').includes('track-creation-locations')
+    const tells = textOf(framework).includes('track-creation-locations')
     put('place.dart', fs.readFileSync(path.join(PARTS, tells ? 'place.dart' : 'place_before.dart'), 'utf8'))
     this.number(0, added)
-    const args = takesArgs ? ['List<String> args', 'args'] : ['', '']
     const more = [
       units.length && `units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}`,
       drawings.length && `drawn: (dynamic was, String address) => drawings.SvgPicture(drawings.SvgNetworkLoader(address), ${drawings.map((one) => `${one}: was.${one}`).join(', ')})`,
     ].filter(Boolean)
     const { phone, isOnlyThere } = usedOn(root)
+    const used = `phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}`
+    // It is there when some plugin of the app has something for browsers.
+    const hasPlugins = packages.some((one) => one.name === 'flutter_web_plugins')
     // An extension works whatever name its library goes by.
     write(this.start, `import 'package:flutter/foundation.dart';
-${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
+${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
 import 'bridge.dart';
+import 'phone.dart';
 import 'version.dart';
 
-void main(${args[0]}) {
-  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}, ${['added: added', ...more].join(', ')});
-  app.main(${args[1]});
+void main(${takesArgs ? 'List<String> args' : ''}) {
+  standIn(${[used, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
+  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', ...more].join(', ')});
+  run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }
 `)
   }
@@ -112,7 +119,9 @@ void main(${args[0]}) {
   /** Pictures, fonts and the rest stay where they are. */
   #link() {
     const { root, dir } = this
-    const wanted = new Set(fs.readdirSync(root).filter((file) => !file.startsWith('.') && !ASIDE.has(file)))
+    // Settings are often kept in `.env`, and the app takes that along like a picture.
+    const taken = new Set(assetsIn(textOf(path.join(root, PUBSPEC))).map((file) => file.split('/')[0]))
+    const wanted = new Set(fs.readdirSync(root).filter((file) => (!file.startsWith('.') || file.startsWith('.env') || taken.has(file)) && !ASIDE.has(file)))
     for (const file of fs.readdirSync(dir)) {
       const full = path.join(dir, file)
       const isLink = fs.lstatSync(full).isSymbolicLink()
@@ -133,14 +142,13 @@ void main(${args[0]}) {
     const packages = config.packages.map((one) => (one.name === name ? { ...one, rootUri: '../' } : { ...one, rootUri: one.rootUri.startsWith('file:') ? one.rootUri : pathToFileURL(path.resolve(base, decodeURIComponent(one.rootUri))).href }))
     write(path.join(dir, '.dart_tool', 'package_config.json'), JSON.stringify({ ...config, packages }, null, 2))
     const graph = path.join(base, 'package_graph.json')
-    if (!fs.existsSync(graph)) return
-    const known = JSON.parse(fs.readFileSync(graph, 'utf8'))
-    write(path.join(dir, '.dart_tool', 'package_graph.json'), JSON.stringify({ ...known, roots: [name] }, null, 2))
+    if (fs.existsSync(graph)) write(path.join(dir, '.dart_tool', 'package_graph.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(graph, 'utf8')), roots: [name] }, null, 2))
+    return packages
   }
 
-  /** The page that the app stands on: that of the project, when it has one, with the script that the editor sees the app by. */
+  /** The page that the app stands on: that of the project, when it has one, with the scripts that the app runs by here. */
   #page() {
-    const { root, dir, script } = this
+    const { root, dir, scripts, name } = this
     const own = path.join(root, 'web')
     const [has, index] = [fs.existsSync(own), path.join(own, 'index.html')]
     if (has) for (const file of fs.readdirSync(own, { recursive: true })) {
@@ -151,8 +159,8 @@ void main(${args[0]}) {
       }
     }
     const page = fs.existsSync(index) ? fs.readFileSync(index, 'utf8') : PAGE
-    const tag = `<script src="${script}"></script>`
-    write(path.join(dir, 'web', 'index.html'), /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (head) => `${head}\n  ${tag}`) : tag + page)
+    const tags = scripts.map((script) => `<script src="${script}" data-app="${name}"></script>`)
+    write(path.join(dir, 'web', 'index.html'), /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (head) => [head, ...tags].join('\n  ')) : tags.join('') + page)
   }
 
   /** A file outside of `lib` gets a place of its own among the links: what is written through one of them would come to the project. */
@@ -183,18 +191,19 @@ void main(${args[0]}) {
       const at = path.join(this.dir, file)
       if (!file.startsWith('lib/')) this.#apart(file)
       if (text === null) fs.rmSync(at, { force: true })
-      else write(at, text)
+      else write(at, isDart(file) ? forBrowser(text) : text)
       this.texts.set(file, text)
       isNew = true
     }
     return isNew
   }
 
-  /** The same for a file that is no text. @returns {boolean} whether it is another one now */
+  /** The same for a file that no draft is in: one that is no text, or code that a program writes. @returns {boolean} whether it is another one now */
   copy(file) {
     const [from, to] = [this.root, this.dir].map((dir) => path.join(dir, file))
     if (!fs.existsSync(from)) return false
-    const bytes = fs.readFileSync(from)
+    const own = fs.readFileSync(from)
+    const bytes = isDart(file) ? Buffer.from(forBrowser(own.toString())) : own
     if (fs.existsSync(to) && bytes.equals(fs.readFileSync(to))) return false
     fs.mkdirSync(path.dirname(to), { recursive: true })
     fs.writeFileSync(to, bytes)
@@ -203,7 +212,7 @@ void main(${args[0]}) {
 
   /** Takes away what an earlier copy has left. */
   tidy(files) {
-    const known = new Set([...files, ...['main', 'bridge', 'place', 'version'].map((name) => `lib/${OWN}/${name}.dart`)])
+    const known = new Set([...files, ...['main', 'bridge', 'phone', 'place', 'version'].map((name) => `lib/${OWN}/${name}.dart`)])
     const lib = path.join(this.dir, 'lib')
     for (const one of fs.readdirSync(lib, { recursive: true, withFileTypes: true })) {
       const full = path.join(one.parentPath ?? one.path, one.name)

@@ -45,4 +45,5 @@ export const flutter = {
   },
 
   install: (root) => ({ name: 'flutter', args: ['pub', 'get'], dir: root, near: ownOf(root) }),
+  generate: (root) => ({ name: 'dart', args: ['run', 'build_runner', 'build', '--delete-conflicting-outputs'], dir: root, near: ownOf(root) }),
 }

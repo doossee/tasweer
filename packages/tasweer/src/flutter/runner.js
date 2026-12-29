@@ -14,7 +14,7 @@ tool=$!
 exec 3<&- 4<&-
 wait $tool`
 /** Words of the tool that say nothing about the code. */
-const NOISE = /^(Waiting for|Launching|Performing|Recompile complete|Restarted|Reloaded|This app is linked|Debug service|lib[\\/]\S+ is being served|To hot|A Dart VM|The Flutter DevTools|For a more detailed|Flutter run key|Try again after|Failed to (re)?compile)/
+const NOISE = /^(Woah! You appear|We strongly recommend running the flutter|\/$|📎|App failed to start|Waiting for|Launching|Performing|Recompile complete|Restarted|Reloaded|This app is linked|Debug service|lib[\\/]\S+ is being served|To hot|A Dart VM|The Flutter DevTools|For a more detailed|Flutter run key|Try again after|Failed to (re)?compile)/
 
 /** A phrase that cannot be read, `[app_ru.arb:title] ICU Lexing Error: …`: the app goes on with the words that it had. */
 const PHRASE = /^\[(\S+\.arb):(\S+)\] (?:ICU )?(.+)$/gm

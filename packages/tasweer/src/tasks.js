@@ -41,7 +41,7 @@ const SETTINGS = /(^|\/)\.claude\/settings[\w.]*\.json$/
  *   how a page names the file, unless it is imported, and it is not `fresh` when the project has it already
  */
 
-const turn = (text, { pictures = [], originals = {} } = {}) => ({ text, pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
+const turn = (text, { pictures = [], originals = {}, details } = {}) => ({ text, ...(details && { details }), pictures, ...(Object.keys(originals).length && { originals }), answer: '', patches: [] })
 /** The messages after the last answer. */
 const unanswered = ({ turns }) => turns.slice(turns.findLastIndex((t) => t.answer) + 1)
 export const answered = ({ turns }) => turns.findLastIndex((t) => t.answer)
@@ -253,7 +253,7 @@ export class Tasks {
   }
 
   create({ text, details, pictures, originals, ...about }) {
-    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [{ ...turn(text, { pictures, originals }), ...(details && { details }) }], ...about }
+    return { id: randomBytes(4).toString('hex'), created: new Date().toISOString(), status: 'waiting', step: '', problem: '', turns: [turn(text, { pictures, originals, details })], ...about }
   }
 
   start(task) {
@@ -263,8 +263,8 @@ export class Tasks {
   }
 
   /** One more message. While Claude is at work it waits for the answer to the ones before it. */
-  say(task, text, shown) {
-    task.turns.push(turn(text, shown))
+  say(task, text, more) {
+    task.turns.push(turn(text, more))
     if (!['running', 'waiting'].includes(task.status)) this.start(task)
   }
 

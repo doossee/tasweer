@@ -123,6 +123,27 @@ test('новая фраза от Claude приходит вместе с фай�
   assert.match(onDisk(HOME), /AppLocalizations\.of\(context\)!\.bread/)
 })
 
+test('приложение без первого экрана Claude чинит в одном разговоре, пока оно не откроется', async (t) => {
+  const { call, told, until } = await talking(t, `
+    print({ type: 'system', subtype: 'init', session_id: 'talk' })
+    swap(text.includes('всё ещё') ? 'await second();' : 'await first();', '')
+    say('Убрал.')`, { [HOME]: 'Future<void> main() async {\n  await first();\n  await second();\n}\n' })
+  const where = { page: '/', width: 390, within: [] }
+  await call('start-fix', { start: { state: 'failed', problem: 'Bad state: first', files: [`${HOME}:2`], said: ['Начинаю'] }, where })
+  let model = await until(idle)
+  const [task] = model.tasks
+  assert.deepEqual([task.about, task.element, task.label, task.turns[0].text, task.turns[0].place], ['start', null, 'Запуск', 'Приложение останавливается до первого экрана. Найди причину и исправь.', 'page'])
+  // What Claude is told beside that the person does not have to read, and the set of edits has a name that says what it is for.
+  assert.equal(task.turns[0].details, undefined)
+  assert.equal(model.sessions.find((one) => one.id === model.session).name, 'Запуск приложения')
+  assert.match(told()[0].text, /Ошибка: Bad state: first\n\nМесто в коде, от ближнего к дальнему: lib\/pages\/home_page\.dart:2\n\n[^]*Начинаю/)
+  await call('start-fix', { start: { state: 'failed', problem: 'Bad state: second', files: [], said: [] }, where })
+  model = await until((m) => idle(m) && m.tasks[0].turns[1]?.answer)
+  assert.deepEqual([model.tasks.length, model.edits.length, model.tasks[0].turns[1].text], [1, 2, 'Приложение всё ещё останавливается до первого экрана.'])
+  assert.ok(told()[1].args.includes('--resume'))
+  assert.match(told()[1].text, /Ошибка: Bad state: second/)
+})
+
 test('страница редактора с самого начала знает, что в проекте приложение', { skip: !fs.existsSync(new URL('../dist/index.html', import.meta.url)) }, async (t) => {
   const { root } = await shop()
   const { url } = await deskFor(t, root)

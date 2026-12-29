@@ -74,5 +74,14 @@ test('зависимости приложения на Flutter ставит ег
   fs.mkdirSync(own, { recursive: true })
   fs.writeFileSync(path.join(own, 'flutter'), '#!/bin/sh\necho "$@" > asked.txt\nexit 1\n', { mode: 0o755 })
   await projects.install(root)
-  assert.deepEqual([projects.map.get(root).needs, fs.readFileSync(path.join(root, 'asked.txt'), 'utf8')], ['install', 'pub get\n'])
+  const asked = () => fs.readFileSync(path.join(root, 'asked.txt'), 'utf8')
+  assert.deepEqual([projects.map.get(root).needs, asked()], ['install', 'pub get\n'])
+
+  // Code that a program writes comes from there too.
+  fs.copyFileSync(path.join(own, 'flutter'), path.join(own, 'dart'))
+  const working = projects.install(root, 'generate')
+  await Promise.resolve()
+  assert.equal(projects.map.get(root).step, 'Делается код, которого не хватает')
+  await working
+  assert.deepEqual([projects.map.get(root).needs, projects.map.get(root).error, asked()], ['generate', 'Код сделать не получилось.', 'run build_runner build --delete-conflicting-outputs\n'])
 })

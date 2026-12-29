@@ -9,7 +9,7 @@ export class BuildError extends EditError {
   }
 }
 
-/** Why a project does not start. With the code "install" its dependencies would help, and the window offers that. */
+/** Why a project does not start. With the code "install" its dependencies would help, with "generate" the code that a program writes for it, and the window offers that. */
 export class StartError extends Error {
   constructor(text, code = null) {
     super(text)

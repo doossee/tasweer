@@ -14,16 +14,18 @@ import { unmarked } from '../ids.js'
 import { isPicture } from '../sources.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
+import { goOut, OUT } from './outside.js'
 import { Gone, onceIn } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
-import { filesIn, placesOf, Shadow } from './shadow.js'
+import { filesIn, placesOf, Shadow, usedOn } from './shadow.js'
+import { stuck, unmade } from './troubles.js'
 import { watchTree } from './watch.js'
 import { isWords } from './words.js'
 
-const MIRROR = fileURLToPath(new URL('./app/mirror.js', import.meta.url))
 const NEWS = '/__tasweer/flutter/news'
-const SCRIPT = '/__tasweer/flutter/mirror.js'
+/** What the page of the app begins with. */
+const SCRIPTS = new Map(['phone', 'mirror'].map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
 const AGAIN = '/__tasweer/flutter/again'
 /** The app asks for its files here, by their places in the project. */
 const ASSETS = '/assets/'
@@ -44,6 +46,8 @@ const freePort = (wanted = 0) =>
 /** What the app is made of. All else it asks for while it runs. */
 const isPart = (file) => file.startsWith('lib/') || isWords(file)
 const isText = (file) => /\.(arb|json|ya?ml|txt|md|html?|csv|css|js|xml|svg)$/.test(file)
+/** `3.12`, as an app says it of itself. */
+const dartIn = (sdk) => /^\d+\.\d+/.exec(fs.readFileSync(path.join(sdk, 'bin', 'cache', 'dart-sdk', 'version'), 'utf8'))?.[0] ?? '3.0'
 /** So much of what Flutter says about wrong code is enough to put it right. */
 const LONGEST = 4000
 
@@ -198,6 +202,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     resolve: async () => null,
     makeProject: (about) => new FlutterProject(about),
     icons: new FlutterIcons(() => desk.project, () => runner.address),
+    stuck: (start) => stuck(start, usedOn(root).isOnlyThere),
     async refresh(files) {
       if (!runner?.isOpen) return
       const { project } = desk
@@ -219,7 +224,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const entry = entryOf(root, desk.options)
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
-  shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, script: SCRIPT })
+  shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()] })
   shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.constants().added, drawings: project.drawings(), drawn: SVG })
   const files = [...new Set([...filesIn(root), ...[...project.phrases().files].filter(isWords), ...project.created()])]
   shadow.tidy(files)
@@ -246,6 +251,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     project.problem = runner.phraseProblem
     await keep(runner.address, () => runner.isOpen)
   } catch (error) {
+    const known = unmade(error.message)
+    if (known) throw new StartError(known.text, known.code)
     const [first] = problemsIn(error.message)
     throw new StartError(first ? `приложение не собирается: ${saidOf(error.message)}.` : `приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)
   }
@@ -266,9 +273,12 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     upstream.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end('Приложение сейчас не отвечает.')))
     req.pipe(upstream)
   }
-  const server = http.createServer((req, res) => {
+  const by = `Dart/${dartIn(sdk)} (dart:io)`
+  // An address with a long question in it is no trouble for a phone.
+  const server = http.createServer({ maxHeaderSize: 1 << 18 }, (req, res) => {
     const [route] = req.url.split('?')
-    if (route === SCRIPT) return void res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(fs.readFileSync(MIRROR))
+    if (SCRIPTS.has(route)) return void res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(fs.readFileSync(SCRIPTS.get(route)))
+    if (route.startsWith(OUT)) return void (desk.allowed(req.headers.host) ? goOut(req, res, { by }) : res.writeHead(403).end())
     if (route === NEWS) {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
       listeners.add(res)

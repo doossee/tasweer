@@ -6,6 +6,7 @@ import { shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
+const { plainTrouble } = await import('../src/lib/flutter.ts')
 const { isDeaf, isStaged, onlyInAll, quickOf, usualOf } = await import('../src/lib/kinds.ts')
 const { propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, typeWords } = await import('../src/lib/names.ts')
@@ -138,4 +139,16 @@ test('what two sides have made of a widget is asked about in the words of a pers
   assert.deepEqual(await asked([[ROW, `${ROW}          const SizedBox(height: 4),\n`]], [[ROW, `${ROW}          const Divider(),\n`]]), [['Новое в одном месте', 'Здесь новое и у вас, и в коде.', 'Оставить всё', 'Промежуток', 'Линия']])
   const press = await asked([['_count++', '_count += 2']], [['_count++', '_count += 3']])
   assert.deepEqual(press, [['AppButton: что делает нажатие', null, null, null]])
+})
+
+test('what stops an app at its start is told in plain words, where they are known', () => {
+  const told = [
+    ['Unsupported operation: DefaultFirebaseOptions have not been configured for web - you can reconfigure this by running the FlutterFire CLI again.', 'Firebase в этом проекте настроен только для телефона.'],
+    ["Assertion failed: file:///x.dart:207:11\noptions != null\n\"FirebaseOptions cannot be null when creating the default app.\"", 'Firebase в этом проекте настроен только для телефона.'],
+    ['Unable to load asset: "assets/config.json".\nThe asset does not exist or has empty data.', 'В проекте нет файла assets/config.json, а приложению он нужен.'],
+    ['Unsupported operation: Platform._version', 'Приложению нужно то, чего в браузере нет: Platform._version'],
+    ['ClientException: Failed to fetch, uri=https://api.example.com/config?v=1', 'Приложение не дождалось ответа сервера https://api.example.com.'],
+    ['Bad state: no key', null],
+  ]
+  for (const [problem, words] of told) assert.equal(plainTrouble(problem), words)
 })
