@@ -345,7 +345,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const picture = useMemo(() => {
     // A small drawing is an icon where the project has a set to take another one from.
     const draws = (svg: Element) => canReplace(model, frame!.tree, svg, entered) && !(model.icons.length && iconIn([svg]))
-    const dom = chosen && !more.length && !isFlutter(model) ? pictureIn(chosen, draws) : null
+    const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model, entered])
   knowPage(frame?.tree, [chosen, ...more.map((id) => frame?.tree.byId.get(id)?.[moreAt?.[id] ?? 0])].filter((n) => n !== undefined))

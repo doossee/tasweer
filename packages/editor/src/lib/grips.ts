@@ -207,7 +207,7 @@ function gaps(subject: Subject, way: Way): Grip[] {
   const { property: axis, css, spaced, edges } = GAPS[way]
   const lines = /flex|grid/.test(style.display)
   const apart = acting(classes, [spaced], width, theme)
-  if (!can("gap") || (!lines && !apart)) return []
+  if (!(can("gap") || can(axis)) || (!lines && !apart)) return []
   // Tailwind 3 gives the room to the later of two blocks, and Tailwind 4 to the one before it.
   const [first, second] = apart ? blocksIn(dom).map(lookOf) : []
   const late = Boolean(second) && number(second[edges[0]]) > 0
@@ -216,7 +216,9 @@ function gaps(subject: Subject, way: Way): Grip[] {
   const strips = stripsIn(dom, way).filter((r) => Math.abs((way === "x" ? r.right - r.left : r.bottom - r.top) - now) <= 1)
   if (!strips.length) return []
 
-  const property = apart ? spaced : (acting(classes, chainTo(axis), width, theme)?.property ?? "gap")
+  // Some rows have no room between lines, and some have one that is told apart in any case.
+  const usual = can("gap") ? "gap" : axis
+  const property = apart ? spaced : (acting(classes, chainTo(axis), width, theme)?.property ?? usual)
   const other = GAPS[way === "x" ? "y" : "x"]
   const names: string[] = property !== "gap" ? [css] : [css, ...((acting(classes, chainTo(other.property), width, theme)?.property ?? "gap") === "gap" ? [other.css] : [])]
   const within: Within | undefined = apart ? (at) => (late ? blocksIn(at).slice(1) : blocksIn(at).slice(0, -1)) : undefined

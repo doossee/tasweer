@@ -95,3 +95,11 @@ test('a picture that is given only its height gets its width from that', () => {
   const photo = subject(block({}, (style) => ({ width: (pixels(style.height) ?? 160) * 0.75, height: pixels(style.height) ?? 160 }), { tag: 'img' }), 'h-40 w-auto')
   assert.equal(pull(photo, 'edge-r', { x: 24 }), 'h-48 w-auto')
 })
+
+test('where only the gaps of each way can be told, the hand pulls the one of its way', () => {
+  const kids = [100, 160].map((left) => block({}, () => ({ width: 50, height: 40 }), { left }))
+  const row = (...known) => subject(block({ display: 'flex', columnGap: '10px', rowGap: '4px' }, () => ({ width: 300, height: 40 }), { kids }), 'flex', { can: (property) => known.includes(property) })
+  assert.equal(pull(row('gapX', 'gapY'), 'gapX0', { x: 6 }), 'flex gap-x-4')
+  assert.equal(pull(row('gap'), 'gapX0', { x: 6 }), 'flex gap-4')
+  assert.equal(pull(row('w'), 'gapX0', { x: 6 }), undefined)
+})

@@ -4,6 +4,7 @@ import { useState } from "react"
 import type { Say } from "@/App"
 import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Seam, type Shown, type Whole } from "@/lib/api"
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
+import { isMirrored, mirrorRoot } from "@/lib/flutter"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter, recast } from "@/lib/lighter"
 import { fileFrom, keep, ownFile } from "@/lib/pictures"
@@ -36,6 +37,8 @@ const none: Draws = () => false
 
 /** The picture under a point of the page, also through a veil that lies over it. A box with nothing in it but a picture behind is one too, and with `any` so is every other box that has one. */
 export function pictureAt(doc: Document, x: number, y: number, draws = none, any = false): Element | null {
+  // What stands for a picture of Flutter has no address, and another one cannot take its place yet.
+  if (mirrorRoot(doc)) return null
   const seen = seenAt(doc, x, y)
   for (const dom of [...(seen?.matches("img, svg") ? [seen] : []), ...doc.elementsFromPoint(x, y)]) {
     const svg = drawingAround(dom)
@@ -50,7 +53,7 @@ export function pictureAt(doc: Document, x: number, y: number, draws = none, any
 const FRAME = 12
 /** The picture that a block is, or only frames: a link around it, or an avatar. */
 export function pictureIn({ doms }: TreeNode, draws = none): Element | null {
-  if (doms.some(hasWords)) return null
+  if (doms.some((dom) => isMirrored(dom) || hasWords(dom))) return null
   // However many lines a drawing has, it is one thing.
   const all = doms.flatMap((dom) => (isDrawing(dom) ? [dom] : [dom, ...dom.querySelectorAll(":not(svg *)")]))
   const found = all.length > FRAME ? [] : all.filter((dom) => (isDrawing(dom) ? draws(dom) : isImage(dom) || (behind(dom) && isEmpty(dom))))
