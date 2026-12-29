@@ -92,7 +92,7 @@ export class Sessions {
       return {
         id, name, branch, updated, edits: new Set(edits.flatMap((e) => (e.quiet ? [] : e.type === 'locale' ? [e.space, ...e.path].join() : e.uid))).size, commit: saved?.commit ?? null, status: statusOf(session),
         tasks: tasks.filter((t) => t.status !== 'done').length, working: tasks.some((t) => ['running', 'waiting'].includes(t.status)),
-        sent: sent ? { branch: sent.branch, target: sent.target, title: sent.title, url: sent.url, made: sent.made, at: sent.at, merged: Boolean(sent.merged), needs: sent.needs ?? null, held: Object.keys(sent.marks).length } : null,
+        sent: sent ? { branch: sent.branch, target: sent.target, title: sent.title, url: sent.url, made: sent.made, at: sent.at, merged: Boolean(sent.merged), task: Boolean(sent.task), needs: sent.needs ?? null, held: Object.keys(sent.marks).length } : null,
       }
     })
   }

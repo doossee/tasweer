@@ -244,7 +244,11 @@ export class Project {
   scan() {
     const mods = new Map()
     const broken = []
-    for (const file of walk(this.src)) {
+    const files = [...walk(this.src)]
+    // With a file that has come or gone an import may lead elsewhere. What moves before the watcher is ready, it never tells about.
+    const names = files.join('\n')
+    if (names !== this.names) Object.assign(this, { names, resolved: new Map() })
+    for (const file of files) {
       if (!this.isSource(file)) continue
       const rel = this.rel(file)
       try {
@@ -390,12 +394,13 @@ export class Project {
   }
 
   async resolveFile(source, file) {
+    const { resolved } = this
     const key = `${source}\0${path.dirname(file)}`
-    if (this.resolved.has(key)) return this.resolved.get(key)
+    if (resolved.has(key)) return resolved.get(key)
     const id = await this.resolve(source, path.join(this.root, file)).catch(() => null)
     const found = id && !id.includes('/node_modules/') ? this.rel(id.split('?')[0]) : null
     // A file that is not there yet may appear later.
-    if (id) this.resolved.set(key, found)
+    if (id) resolved.set(key, found)
     return found
   }
 

@@ -9,6 +9,7 @@ import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { plainDisputes } from './disputes.js'
 import { preview } from './draft.js'
+import { pictureFrom } from './elsewhere.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
 import { iconsModule } from './iconset.js'
@@ -125,7 +126,16 @@ export default function tasweer(given = {}, chosen = false) {
         options,
         base: config.base,
         publicDir: config.publicDir,
-        resolve: async (source, importer) => (await env.pluginContainer.resolveId(source, importer))?.id ?? null,
+        resolve: async (source, importer) => {
+          const find = async () => (await env.pluginContainer.resolveId(source, importer))?.id ?? null
+          const id = await find()
+          const file = id?.split('?')[0]
+          if (!file?.startsWith(config.root + path.sep) || fs.existsSync(file) || next.created().includes(next.rel(file))) return id
+          // It has moved before the watcher was ready. That one never tells about it, and Vite goes on with the old place.
+          await env.pluginContainer.watchChange?.(file, { event: 'delete' })
+          server.watcher.emit('unlink', file)
+          return find()
+        },
       })
       await next.loadPalette()
       await servers.get(config.root)?.writing
@@ -581,11 +591,14 @@ export default function tasweer(given = {}, chosen = false) {
       const sent = await delivery.send(anyway)
       if (!sent) return
       if (deliveries.get(session.id) === delivery) deliveries.delete(session.id)
-      session.sent = { ...sent, marks: delivery.marks, edits: delivery.edits }
+      const { sent: last } = session
+      // What is in the branch of a task already is not among the edits any more, but its request still has it.
+      const more = sent.task && last?.branch === sent.branch && !last.merged ? last.marks : {}
+      session.sent = { ...sent, marks: { ...more, ...delivery.marks }, edits: delivery.edits }
       sessions.save()
       queue = queue.then(async () => {
         // In the branch of a task the folder gets the commit too: the person goes on from there.
-        if (delivery.task && delivery.task === (await repo.status()).branch) await update({}, `${sent.server}/${sent.branch}`).then(({ dependencies }) => (news.dependencies ||= dependencies))
+        if (delivery.task && delivery.task === (await repo.status()).branch) await update({}, sent.branch).then(({ dependencies }) => (news.dependencies ||= dependencies))
         await accept()
         await stand(true)
       }).catch(report)
@@ -604,15 +617,17 @@ export default function tasweer(given = {}, chosen = false) {
     /** Reads versions of files. While the person chooses it is always the same ones, and what has been made of them is kept with them. */
     const reader = () => choice?.look.read ?? recent(parseModule, { room: 1_500_000, pause: null })
     /**
-     * What an update would make of the folder and of the edits. Nothing changes yet.
+     * What an update would make of the folder and of the edits. Nothing changes yet. `from` is another branch of the server than the one that the folder's follows.
      * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing, and only the last one has to tell what becomes of the edits
      */
-    const foresee = async (branch) => {
+    const foresee = async (from) => {
+      const other = from ? `${await repo.serverOf((await repo.status()).upstream)}/${from}` : undefined
+      if (other && !(await repo.ref(`refs/remotes/${other}`))) throw new EditError(`Ветки ${from} на сервере нет.`)
       const { prefix } = await repo.place()
       const inside = insideOf(prefix)
       const aliasesOf = (names, takes) => project.aliases(namesIn(inside, names), takes.filter(([file]) => inside(file) !== null).map(([file, sources]) => [inside(file), sources]))
       // The sent sets are known to the update: their files on the disk are not a second version of the same thing.
-      const ground = await repo.ground(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), branch, aliasesOf)
+      const ground = await repo.ground(sessions.list.flatMap((s) => (s.sent && !s.sent.taken ? s.sent : [])), other, aliasesOf)
       if (!ground) return null
       const { sent } = sessions.current ?? {}
       const isBack = Boolean(sent && !sent.taken) && (sent.merged || sent.task || (await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent))) && (await repo.holds(ground.tree, sent))
@@ -676,15 +691,18 @@ export default function tasweer(given = {}, chosen = false) {
     const MATTERS = { update: { now: 'mine', begin: foresee }, edits: { now: 'theirs', begin: reconsider } }
     /**
      * What the person is choosing between right now, and what they have said so far.
-     * @type {{ about: 'update' | 'edits', look: Function, answers: Record<string, 'mine' | 'theirs' | 'both'>, bytes: Map<string, { mine: Buffer | null, theirs: Buffer | null } | undefined>, disputes: object[] } | null}
+     * @type {{ about: 'update' | 'edits', from: string | null, look: Function, answers: Record<string, 'mine' | 'theirs' | 'both'>, bytes: Map<string, { mine: Buffer | null, theirs: Buffer | null } | undefined>, disputes: object[] } | null}
      */
     let choice = null
-    /** Every question gets an answer: the one the person has given, or the usual one. The page shows what comes of them, and nothing else changes. */
-    const weigh = async (about, choices = {}, known = null) => {
+    /**
+     * Every question gets an answer: the one the person has given, or the usual one. The page shows what comes of them, and nothing else changes.
+     * `known` is a look at the outcome that is there already, and `from` the branch that an update is from when the folder's does not follow it.
+     */
+    const weigh = async (about, choices = {}, known = null, from = null) => {
       const { now, begin } = MATTERS[about]
       const answers = {}
       const asked = new Map()
-      const look = known ?? (await begin())
+      const look = known ?? (await begin(from))
       let found = null
       // One answer may bring up another question. A question is told as it stands without an answer: with one, the edits over that place have nothing left to argue with.
       for (let i = 0; look && i < 5; i++) {
@@ -706,7 +724,7 @@ export default function tasweer(given = {}, chosen = false) {
       renew(changed)
       /** Other parts of the repository are read from the disk only. */
       const isUnseen = ({ file, side }) => (found.inside(file) === null ? side !== now : unseen.includes(found.inside(file)))
-      choice = disputes.length ? { about, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), isUnseen, project.speaker()) } : null
+      choice = disputes.length ? { about, from, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), isUnseen, project.speaker()) } : null
     }
     /** The choice is made or put off: nothing is tried on any more. Returns the files that the page showed so. */
     const lookAway = () => {
@@ -715,7 +733,7 @@ export default function tasweer(given = {}, chosen = false) {
       choice = null
       return files
     }
-    const reweigh = (choices) => choice && weigh(choice.about, { ...choice.answers, ...choices }, choice.look)
+    const reweigh = (choices) => choice && weigh(choice.about, { ...choice.answers, ...choices }, choice.look, choice.from)
     /** What the person edits meanwhile is their version from now on, and the one that they want to see. */
     const edited = async () => {
       const mine = () => new Map(choice?.disputes.map((d) => [d.key, JSON.stringify([d.changes?.mine ?? d.mine, choice.bytes.get(d.key)?.mine && digest(choice.bytes.get(d.key).mine)])]))
@@ -769,8 +787,8 @@ export default function tasweer(given = {}, chosen = false) {
     const printNow = () => JSON.stringify([sessions.current?.id, project.edits])
     const KEPT = ['edits', 'sources', 'past', 'future', 'written', 'sent', 'applied']
     /** Brings the branch up to date. As long as there is something to ask about, nothing changes at all: `ask` is the look that has shown it. */
-    const update = async (choices = {}, branch) => {
-      const look = await foresee(branch)
+    const update = async (choices = {}, from) => {
+      const look = await foresee(from)
       if (!look) return { clash: [], dependencies: false }
       const pick = (key) => choices[key]
       const { plan: { clash }, disputes } = await look(pick)
@@ -808,23 +826,23 @@ export default function tasweer(given = {}, chosen = false) {
      * What an open request needs when no server can merge it any more: an update of the folder, or only to be sent once more.
      * Others go on in both branches, so with every look at the server it may be something else.
      */
-    const needsOf = async ({ server, branch, target, seen, needs }) => {
+    const needsOf = async ({ server, branch, target, task, seen, needs }) => {
       const [last, fresh] = await Promise.all([branch, target].map((name) => repo.ref(`refs/remotes/${server}/${name}`)))
       if (!last || !fresh) return { needs: null }
       const now = `${last} ${fresh}`
       const isFine = seen === now ? !needs : await repo.goTogether(last, fresh).catch(() => true)
-      return { seen: now, needs: isFine ? null : (await repo.isIn(fresh, 'HEAD')) ? 'sending' : 'update' }
+      return { seen: now, needs: isFine ? null : (await repo.isIn(fresh, task ? `refs/heads/${branch}` : 'HEAD')) ? 'sending' : 'update' }
     }
     /** Edits that came back with the code of the branch are not edits any more. */
     async function accept() {
       for (const session of sessions.list) {
         const { sent } = session
-        if (!sent || sent.taken) continue
+        if (!sent || (sent.taken && (sent.merged || !sent.task))) continue
         sent.merged ||= await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent)
         Object.assign(sent, sent.merged ? { needs: null } : await needsOf(sent))
         // On the branch that was sent the folder has them too, but only for as long as the person looks at it.
-        if (!(sent.merged || sent.task) || !(await repo.holds('HEAD', sent))) continue
-        Object.assign(sent, { taken: true, needs: null })
+        if (sent.taken || !(sent.merged || sent.task) || !(await repo.holds('HEAD', sent))) continue
+        sent.taken = true
         const own = session === sessions.current ? project : session
         const left = own.edits.filter((e) => sent.marks[e.uid] !== (e.v ?? 0))
         const gone = own.edits.filter((e) => !left.includes(e))
@@ -839,14 +857,22 @@ export default function tasweer(given = {}, chosen = false) {
       sessions.save()
     }
     const reopen = async () => {
-      written.clear()
       const files = sessions.current?.written ?? []
-      // Files committed meanwhile by hand are no longer ours to commit.
-      for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
+      written.clear()
+      for (const file of files) written.add(file)
+      // Files committed meanwhile by hand are no longer ours to commit. Whoever asks before git has answered hears of them all.
+      const dirty = await repo.dirty(files).catch(() => files)
+      for (const file of files) if (!dirty.includes(file)) written.delete(file)
     }
     sweepCopies(repo)
     project.assets.sweep(needed())
     server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
+    /** The branch that the folder's is for, when that is somebody's task, and how much there is new in it. One that it still follows it gets with every update. */
+    const aheadOf = async ({ branch, upstream }) => {
+      const server = branch && (await repo.serverOf(upstream))
+      const { base, behind } = server ? await repo.standing(branch, server) : {}
+      return base && upstream !== `${server}/${base}` ? { name: base, behind } : null
+    }
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
      * will do, and when it says something new the editor asks again.
@@ -858,7 +884,8 @@ export default function tasweer(given = {}, chosen = false) {
         await asking
         stands = null
       }
-      asking ??= repo.status().then((next) => {
+      asking ??= repo.status().then(async (now) => {
+        const next = { ...now, base: await aheadOf(now).catch(() => null) }
         const other = stands && JSON.stringify(stands) !== JSON.stringify(next)
         stands = next
         asking = null
@@ -876,7 +903,9 @@ export default function tasweer(given = {}, chosen = false) {
       if (news.checking || Date.now() - looked < 15_000) return
       looked = Date.now()
       news.checking = true
-      const before = JSON.stringify([await stand(true), news.failed])
+      // A request may be taken, or lose its way, while the branch of the folder stands where it stood.
+      const told = async () => JSON.stringify([await stand(true), news.failed, sessions.list.map(({ sent }) => sent && [sent.merged, sent.needs])])
+      const before = await told()
       await knowServer()
       try {
         await repo.fetch()
@@ -886,7 +915,7 @@ export default function tasweer(given = {}, chosen = false) {
       }
       news.checking = false
       await (queue = queue.then(accept).catch(() => {}))
-      if (JSON.stringify([await stand(true), news.failed]) !== before) tell('message')
+      if ((await told()) !== before) tell('message')
     }
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {
@@ -910,17 +939,17 @@ export default function tasweer(given = {}, chosen = false) {
         throw new EditError(`${what} ${(error.stderr || error.message).trim()}`)
       }
     }
-    /** Without answers nothing is decided yet, and those given before are kept. */
-    const bringUp = (answers) => {
-      const known = answers ?? (choice?.about === 'update' ? choice.answers : {})
+    /** Without answers nothing is decided yet, and those given before are kept. `from` is another branch of the server, one that the folder's does not follow. */
+    const bringUp = (answers, from = null) => {
+      const known = answers ?? (choice?.about === 'update' && choice.from === from ? choice.answers : {})
       return move('Обновить не получилось.', async () => {
         try {
-          const done = await update(answers)
-          if (done.ask) await weigh('update', known, done.ask)
+          const done = await update(answers, from)
+          if (done.ask) await weigh('update', known, done.ask, from)
           return done
         } catch (error) {
           // Nobody should have to choose twice.
-          if (answers) await weigh('update', answers).catch(() => {})
+          if (answers) await weigh('update', answers, null, from).catch(() => {})
           throw error
         }
       })
@@ -1014,7 +1043,7 @@ export default function tasweer(given = {}, chosen = false) {
         sessions: sessions.summary(),
         tasks: (current?.tasks ?? []).map((task) => plainTask(task, (i) => placeOf(task, i))),
         delivery: plainDelivery(),
-        choice: choice && { about: choice.about, disputes: choice.disputes },
+        choice: choice && { about: choice.about, from: choice.from, disputes: choice.disputes },
         translation,
         data: { ...sessions.data, sources: options.data ?? [] },
         keys: readKeys(),
@@ -1098,6 +1127,8 @@ export default function tasweer(given = {}, chosen = false) {
       paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
       /** A picture for the site. It waits until an edit puts it somewhere. */
       'picture-keep': ({ data }) => new Images(project).keep(data),
+      /** One that is dragged out of a browser: it comes with its address only. */
+      'picture-from': pictureFrom,
       /** Those that the project has, to choose one of them. */
       'picture-list': ({ src, drawn }) => ({ pictures: new Images(project).choice(src, drawn) }),
       /** Whether another picture can take the place of this one, and where the code names it. */
@@ -1299,8 +1330,8 @@ export default function tasweer(given = {}, chosen = false) {
         await look()
         return { branches: await repo.branches() }
       },
-      /** With something to decide first, the answer has the choice in it, and nothing else has changed. */
-      'git-update': () => bringUp(),
+      /** With something to decide first, the answer has the choice in it, and nothing else has changed. `from` brings what is new in another branch into this one. */
+      'git-update': ({ from }) => bringUp(undefined, from),
       'git-switch': ({ branch }) =>
         move('Сменить ветку не получилось.', async () => {
           const done = await repo.switch(branch)
@@ -1337,8 +1368,8 @@ export default function tasweer(given = {}, chosen = false) {
       /** All is chosen. The branch is brought up to date then, or edits that have waited find their places. */
       async decide() {
         if (!choice) return state()
-        const { about, answers } = choice
-        if (about === 'update') return bringUp(answers)
+        const { about, answers, from } = choice
+        if (about === 'update') return bringUp(answers, from)
         const { drafts, disputes } = await (await reconsider())((key) => answers[key], true)
         if (disputes.some(isOpen)) {
           await weigh(about, answers)
@@ -1603,7 +1634,7 @@ export default function tasweer(given = {}, chosen = false) {
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         // These take long and leave the drafts alone, or are not to wait for those that take long.
-        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping', 'picture-keep'].includes(name)
+        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping', 'picture-keep', 'picture-from'].includes(name)
         const run = () => {
           // The person may have opened another set of edits after the press.
           if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')

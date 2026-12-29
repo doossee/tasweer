@@ -11,8 +11,6 @@ import { ask, dataOf } from './claude.js'
 import { slug } from './slug.js'
 import { isPicture } from './sources.js'
 
-/** Branches that live on and that nobody works in directly. Any other one is somebody's task. */
-const LASTING = /^(develop|development|dev|main|master|trunk|next|stage|staging|prod|production|release)$|^release\//
 const TYPED = /^(\w+)(?:\(([^)]+)\))?!?: /
 /** Where the results of the checks go in the description. */
 const RESULTS = '{{checks}}'
@@ -164,6 +162,8 @@ export class Delivery {
     this.renewed = false
     /** Commits of the person's own that are not on the server yet. */
     this.extra = 0
+    /** The branch of a task has something that it does not have on the server, if only the newest code of others. */
+    this.ahead = false
     /** The branch that the folder is on. */
     this.here = null
     /** The last commit that the branch had on the server when the edits were laid. */
@@ -296,23 +296,19 @@ export class Delivery {
     const head = await repo.ref('HEAD')
     if (!head) throw new Error('В репозитории ещё нет ни одного коммита.')
     const there = (name) => repo.ref(`refs/remotes/${this.server}/${name}`)
-    const main = (await repo.call(['symbolic-ref', '--quiet', '--short', `refs/remotes/${this.server}/HEAD`]).catch(() => '')).slice(this.server.length + 1)
-    const lasting = []
-    for (const name of new Set([main, 'develop', 'dev', 'main', 'master'])) if (name && (await there(name))) lasting.push(name)
+    const { lasting, isTask, base } = await repo.standing(branch, this.server)
     const { sent } = session
     const last = sent && !sent.merged ? await this.bring(sent.branch) : null
     this.here = branch
     const open = last && !(await repo.holds(`refs/remotes/${this.server}/${sent.target}`, sent)) ? sent : null
-    if (branch && branch !== main && !LASTING.test(branch)) {
-      let least = Infinity
-      for (const name of lasting) {
-        const far = await this.count(`refs/remotes/${this.server}/${name}..HEAD`)
-        if (far < least) [least, this.target] = [far, name]
-      }
+    if (isTask) {
       // Its place on the server has the same name, whatever it follows: a branch made from develop follows develop at first.
       const extra = await this.count('--no-merges', 'HEAD', '--not', `--remotes=${this.server}`)
       const known = await this.bring(branch)
       Object.assign(this, { task: branch, from: head, join: known, known, extra, open: open?.branch === branch ? open : null })
+      // It may have got the newest code of others, which the server does not know of.
+      this.ahead = Boolean(known) && !(await repo.isIn(head, known))
+      this.target = this.open?.target ?? base
       this.words.branch = branch
     } else if (open) {
       // Sent already and not taken yet: new edits join the same request. Those that the folder has got stay in it as they are.
@@ -331,7 +327,7 @@ export class Delivery {
     const { repo, files } = this.host
     const { top, prefix } = await repo.place()
     // Of an open request all may be taken back.
-    if (!files.length && !this.extra && !this.joined) throw new Error('Отправлять пока нечего.')
+    if (!files.length && !this.extra && !this.ahead && !this.joined) throw new Error('Отправлять пока нечего.')
     if (this.stopped) throw new Stopped()
     Object.assign(this, { top, prefix, folder: prefix.replace(/\/$/, '') || '.' })
     // Some tools show the name of the folder, so it is the usual one.
@@ -349,7 +345,7 @@ export class Delivery {
     // This is all that goes into the commit: what is brought in later is only for the checks.
     await this.git(['add', '--all', '--', this.folder])
     this.files = await this.changed('--cached', this.base)
-    if (!this.files.length && !this.extra && !this.renewed) {
+    if (!this.files.length && !this.extra && !this.ahead && !this.renewed) {
       if (this.open) return false
       throw new Error(`Эти правки уже есть в ветке ${this.target}.`)
     }
@@ -928,8 +924,10 @@ export class Delivery {
       for (const [ref, at] of [[`${own}/commit`, commit], [`${own}/tip`, tip], [`${own}/disk`, disk], [`refs/remotes/${this.server}/${branch}`, tip]]) if (at) await repo.call(['update-ref', ref, at]).catch(() => {})
       this.status = 'sent'
       this.drop()
+      // Without new edits the request is all that the branch has.
+      const base = joined ? open.base : this.files.length ? this.base : ((await repo.call(['merge-base', tip, `refs/remotes/${this.server}/${this.target}`]).catch(() => null)) ?? this.base)
       return {
-        branch, server: this.server, target: this.target, task: Boolean(this.task), base: joined ? open.base : this.base, commit, tip, disk, title: open?.title ?? title,
+        branch, server: this.server, target: this.target, task: Boolean(this.task), base, commit, tip, disk, title: open?.title ?? title,
         url: made ?? open?.url ?? offered ?? null, made: Boolean(made ?? open?.made), at: new Date().toISOString(),
       }
     } catch (error) {

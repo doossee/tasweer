@@ -41,7 +41,7 @@ type Props = {
   /** They are on their way, and until they are there the page keeps showing where. */
   busy: boolean
   onTry(place: Place): Promise<string | null>
-  onPut(files: File[], goal: Goal): void
+  onPut(files: File[] | Promise<File[]>, goal: Goal): void
   /** Claude is to put them in the place of this one. */
   onAsk(files: File[], over: Spot): void
   onCancel(): void
@@ -121,14 +121,18 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, o
   cancel.current = onCancel
   useEffect(() => carry(() => roll.current(), () => cancel.current()), [])
 
-  const letGo = (all: File[], { goal, asks }: Landing) => (asks ? onAsk(all, asks) : onPut(all, goal))
+  const letGo = async (coming: File[] | Promise<File[]>, { goal, asks }: Landing) => {
+    if (!asks) return onPut(coming, goal)
+    const all = await coming
+    if (all.length) onAsk(all, asks)
+  }
   const press = {
     onPointerMove: (e: PointerEvent) => void aim(e),
     onPointerLeave: leave,
     onPointerDown(e: PointerEvent) {
       e.stopPropagation()
       const landing = !isRight(e) && aim(e)
-      if (landing) letGo(files!, landing)
+      if (landing) void letGo(files!, landing)
     },
   }
   const drag = {
@@ -142,7 +146,7 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, o
       // Where there is no place on the page, the picture is for Claude, as everywhere else.
       if (!landing) return
       setTo(landing)
-      letGo(pictures.take(e.nativeEvent), landing)
+      void letGo(pictures.take(e.nativeEvent), landing)
     },
   }
   const mark = to && place(to.line)

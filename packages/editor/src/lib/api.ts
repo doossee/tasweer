@@ -1,5 +1,7 @@
 import { knowSizes } from 'tasweer/classes'
 
+import type { Away } from './dragged'
+
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
  * it picks from, with null for one that comes from elsewhere. `picked` says which of them the page shows, and null is one that is not known.
@@ -30,9 +32,9 @@ export type Session = {
 
 /**
  * `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken.
- * `held`: how many edits of the set are in it. `needs`: others have changed the same places in the branch that it is for, so no server can merge it. Either the folder has to get the new code first, or the edits only have to be sent once more.
+ * `task`: it is the branch of a task that the person works in, and the edits are in its commits. `held`: how many edits of the set are in it. `needs`: others have changed the same places in the branch that it is for, so no server can merge it. Either the folder has to get the new code first, or the edits only have to be sent once more.
  */
-export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean; held: number; needs: 'update' | 'sending' | null }
+export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean; task: boolean; held: number; needs: 'update' | 'sending' | null }
 
 /** `old`: it fails without the edits too. `said`: there is something to read. */
 export type SendStep = { id: string; label: string; command?: string; status: 'waiting' | 'running' | 'ok' | 'failed' | 'off'; seconds?: number; note?: string; old?: boolean; said?: boolean }
@@ -303,6 +305,8 @@ export type Git = {
   upstream: string | null
   ahead: number
   behind: number
+  /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. */
+  base: { name: string; behind: number } | null
   /** Asking the server right now. */
   checking: boolean
   failed: string | null
@@ -349,8 +353,8 @@ export type Dispute = {
   /** Who has made the other version, without a name when it was the person. Null when there were several. */
   who: { name: string | null; at: string } | null
 }
-/** What the person has to choose before the branch is brought up to date, or before edits that wait find their places. */
-export type Choice = { about: 'update' | 'edits'; disputes: Dispute[] }
+/** What the person has to choose before the branch is brought up to date, or before edits that wait find their places. `from`: it gets what is new in that branch, and not in its own one on the server. */
+export type Choice = { about: 'update' | 'edits'; from: string | null; disputes: Dispute[] }
 /** `remote` is set for a branch that is not on this computer yet. */
 export type Branch = { name: string; remote: string | null }
 
@@ -530,6 +534,8 @@ export const pictureUrl = (name: string) => `${API}picture/${name}`
 export const versionUrl = (key: string, side: 'mine' | 'theirs') => `${API}version/${key}/${side}`
 /** Gives the server a picture for the site, in base64. It comes back in a kind that browsers show. */
 export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy' | 'icon'>>('picture-keep', { data })
+/** A picture of another site, from the first of the addresses that gives it. */
+export const fetchPicture = (away: Away) => call<{ name: string; type: string; data: string }>('picture-from', { ...away, agent: navigator.userAgent })
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** The pictures that the project has, the likeliest first. `src` is the address of the one that is to be replaced. */
