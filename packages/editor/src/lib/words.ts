@@ -173,6 +173,7 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
   const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? e.picture?.name ?? []].flat().map((file) => file.split("/").at(-1)!)
+  const added = others.length ? `Новые картинки: ${others.length + 1}` : `Новая картинка: ${shown}`
   const far = (way: string, file: string) => {
     const home = Object.values(model.components).find((c) => c.file === file && c.exported)
     return home ? ` ${way} ${home.name}` : ""
@@ -195,7 +196,7 @@ function describe(model: Model, e: Edit): string {
       return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
     case "insert":
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
-      if (shown) return others.length ? `Новые картинки: ${others.length + 1}` : `Новая картинка: ${shown}`
+      if (shown) return added
       if ("icon" in e) return `Новая иконка: ${e.icon.name}`
       return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
@@ -213,6 +214,7 @@ function describe(model: Model, e: Edit): string {
     case "picture":
       return `${e.picture?.moved ? "Картинка сдвинута" : "Другая картинка"}: ${shown}`
     case "patch":
+      if (e.picture?.files) return added
       if (shown) return `${e.picture!.light ? "Картинка легче" : e.picture!.moved ? "Картинка сдвинута" : "Другая картинка"}: ${shown}`
       if (e.literal) return `Текст: ${quote(e.literal.value)}`
       if (e.joint) return "Соединено с правками коллег"

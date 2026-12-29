@@ -23,10 +23,11 @@ import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
-import { holderOf, isImage, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
+import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
+import { seamAt } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
@@ -849,7 +850,7 @@ export function DeviceFrame(props: Props) {
   })
 
   const page = doc()
-  const view: PageView | null = tree && page && { doc: page, tree, shown, height, point, place, dropsAt, scrollAt, draws }
+  const view: PageView | null = tree && page && { doc: page, tree, shown, height, point, place, dropsAt, seamAt: (at) => seamAt(model, tree, page, at, sourceOf), scrollAt, draws }
   const aimed = view && props.aim?.(view)
   const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
   const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), opening: openingAt(held, openings), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })

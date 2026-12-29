@@ -218,6 +218,12 @@ export type Changes = Record<string, string | null>
 export type Place = { before: string } | { after: string } | { into: string; first?: boolean }
 export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
+/**
+ * A place between two pieces of a long text that no tag of the code draws, such as an article in Markdown. A piece is known by the words at its end or beginning, or by the address of its picture,
+ * and without one the text begins or ends there. `before` and `after` are read around the place, the nearest first.
+ */
+export type Seam = { prev?: { words?: string; src?: string }; next?: { words?: string; src?: string }; before: string[]; after: string[] }
+
 /** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back, and `file` is where the project has it already. */
 export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string; /** A drawing that may stand in a row of words. */ icon?: true; /** The person has it as code, and not as a file. */ written?: true }
 /** A picture that the project has. `now`: the page shows it in the place that another one is looked for. */
@@ -260,6 +266,7 @@ export type EditInput =
   | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
   | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean; /** How high an icon is in a row of words. */ side?: number }; block?: undefined; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; seam: Seam; pictures: Photo[]; place?: undefined; look?: undefined; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
   | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; /** The file that gets it and keeps its name. */ itself?: string; drawn?: undefined })
   /** A file in the place of a drawing that the code holds itself. */

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { findProse, picturesIn, proseAt, writeProse } from '../src/prose.js'
+import { findProse, picturesIn, piecesOf, proseAt, seamIn, writeProse } from '../src/prose.js'
 import { open } from './site.js'
 
 const HELP = `---
@@ -172,4 +172,63 @@ gallery:
     ['https://a.example/map?w=1&h=2', null], ['/images/shot.png', null], ['../map.png', null],
   ])
   assert.deepEqual(found.map((p) => text.slice(p.start, p.end)).filter((words, i) => words !== found[i].address), ['images/my\\_photo.jpg', 'https://a.example/map?w=1&amp;h=2'])
+})
+
+test('длинный текст делится на те же куски, что видны на странице', () => {
+  const text = `---
+title: Кофе
+---
+# Кофе
+Сразу под заголовком,
+в две строки.
+- зерно
+- вода
+  и соль
+
+1. Мелем.
+
+   Не спеша.
+
+Подзаголовок
+---
+> Цитата
+> дальше
+***
+<!-- заметка -->
+
+\`\`\`sh
+npm run
+
+кофе
+\`\`\`
+| а | б |
+| - | - |
+
+[map]: /map.png
+`
+  assert.deepEqual(piecesOf(text).map(({ start, end }) => text.slice(start, end)), [
+    '# Кофе', 'Сразу под заголовком,\nв две строки.', '- зерно\n- вода\n  и соль', '1. Мелем.', '   Не спеша.', 'Подзаголовок\n---', '> Цитата\n> дальше', '***', '\`\`\`sh\nnpm run\n\nкофе\n\`\`\`', '| а | б |\n| - | - |',
+  ])
+})
+
+test('место между кусками текста узнаётся по словам и картинкам вокруг', () => {
+  const isIt = (file, address, src) => address === src
+  const files = [['help.md', HELP], ['b.md', '# Меню\n\nНажмите [Войти](/login).\n\n![](/a.png)\n\n![](/b.png)\n\nГотово\n\nНажмите [Войти](/login).\n']]
+  const at = (seam) => {
+    const found = seamIn(files, seam, isIt)
+    return found && `${found.file} ${JSON.stringify(found.code.slice(Math.max(0, found.at - 8), found.at))} ${JSON.stringify(found.code.slice(found.at, found.at + 8))}${found.isFirst ? ' первое' : ''}`
+  }
+  const words = (words) => ({ words })
+  // Between a heading and a list, before a quote and after a block of code, which ends the text.
+  assert.deepEqual([at({ prev: words('Первые шаги'), next: words('Откройте адрес в браузере — появится страница (') }), at({ prev: words('рядом.'), next: words('Нажмите') }), at({ prev: words('npm run войти'), before: ['npm run войти', 'A | B'] })], ['help.md "вые шаги" "\\n\\n1. Отк"', 'help.md "* рядом." "\\n\\n> Нажм"', 'help.md "ойти\\n\`\`\`" "\\n"'])
+  // The page may show the title in another place.
+  assert.equal(at({ next: words('Первые шаги'), after: ['Первые шаги', 'Откройте адрес в браузере — появится страница ('] }), 'help.md "щь\\"\\n---\\n" "# Первые" первое')
+  assert.deepEqual([at({ prev: { src: '/a.png' }, next: { src: '/b.png' } }), at({ prev: { src: '/b.png' }, next: words('Готово') }), at({ prev: words('Войти'), next: { src: '/a.png' } })], ['b.md "(/a.png)" "\\n\\n![](/b"', 'b.md "(/b.png)" "\\n\\nГотово"', 'b.md "/login)." "\\n\\n![](/a"'])
+  // The words around tell which of two is meant, and without them nobody can.
+  assert.deepEqual([at({ prev: words('Войти'), before: ['Войти', 'Нажмите', 'Готово'] }), at({ prev: words('Войти') })], ['b.md "/login)." "\\n"', null])
+  // A few words may be the same by chance, and what shows the text may add some of its own to it.
+  const [title, button] = [words('Меню'), words('Скопировать')]
+  assert.deepEqual([at({ prev: title }), at({ prev: title, next: button }), at({ prev: words('рядом.'), next: button, before: ['рядом.', 'Войти', 'введите пароль. Кнопка'] })], [null, null, 'help.md "* рядом." "\\n\\n> Нажм"'])
+  // In the middle of a piece, and between pieces that do not stand side by side, there is no place.
+  assert.deepEqual([at({ prev: words('Почта'), next: words('введите выданную вам почту.') }), at({ prev: words('Меню'), next: words('Готово') }), at({}), at({ prev: {}, next: {} })], [null, null, null, null])
 })
