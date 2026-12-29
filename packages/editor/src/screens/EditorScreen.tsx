@@ -1069,7 +1069,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [compared, setCompared] = useState(false)
   const comparing = labCells.length > 0 && (compared || checkOn || model.custom.some((c) => c.id === current))
   useEffect(() => void (comparing && setCompared(true)), [comparing])
-  const labReady = useStage(lab, [{ title: "", cells: labCells }], comparing) === "ready"
+  const { staged: labStaged, drawn: labDrawn } = useStage(lab, [{ title: "", cells: labCells }], comparing)
+  const labReady = labStaged === "ready"
   useEffect(() => {
     const frame = Object.values(frames)[0]
     if (!labReady || !frame || !lab.current) return
@@ -1084,7 +1085,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       setMatches((old) => ({ ...old, ...found }))
     }, 350)
     return () => clearTimeout(timer)
-  }, [labReady, labKey, model, frames])
+  }, [labReady, labDrawn, labKey, model, frames])
 
   const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
   const selectAll = ([id, ...more]: string[]) => setPicked({ id, copy: id === selected ? copy : 0, more })

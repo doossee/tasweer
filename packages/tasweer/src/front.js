@@ -169,7 +169,7 @@ export function frontOf({ base, bare = () => {}, last }) {
     // Any page of the site will do, as long as its app starts: components are shown over it, with all that the app gives them.
     if (route === '/__tasweer/stage' && !searchParams.has('plain')) {
       bare(req)
-      dress(req, res, () => told.stage(turn), { instead: () => '?plain' })
+      dress(req, res, () => told.stage(turn), { instead: () => '?plain', last })
       return rest()
     }
     told.desk.handle(req, res, (error) => {

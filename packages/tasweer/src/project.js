@@ -862,14 +862,15 @@ export class Project {
 
     for (const mod of lives.values()) {
       const system = mod.file.startsWith(`${this.uiDir}/`)
-      const exported = new Set([...mod.exports.values()])
+      const names = new Map([...mod.exports].map(([given, local]) => [local, given]))
       for (const c of mod.components.values()) {
         const root = mod.elements.get(c.root)
         const cva = c.cva ? plainCva(mod.cvas.get(c.cva)) : c.options
         components[`${mod.file}#${c.name}`] = {
           key: `${mod.file}#${c.name}`,
           name: c.name, file: mod.file, line: c.line, system,
-          exported: exported.has(c.name),
+          exported: names.has(c.name),
+          exportedAs: names.get(c.name),
           usages: [], cva,
           slot: !cva && root?.className ? plainSlot(root.className) : null,
           empty: !c.takesChildren || isVoid.has(root?.tag),
@@ -924,14 +925,14 @@ export class Project {
     const waits = new Set([...waiting, ...this.pairedWith(waiting)].filter((e) => stale.has(e) && !present.has(e)))
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
-    this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
+    this.buttons = Object.values(components).filter((c) => c.system && c.exported && c.name === 'Button').map((c) => c.key)
     const insertable = [...lives.values()].flatMap((mod) =>
       [...new Set(mod.exports.values())].flatMap((name) => {
         const key = `${mod.file}#${name}`
         const system = mod.file.startsWith(`${this.uiDir}/`)
         if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
         const family = this.familyOf(mod, lives)
-        const made = template(name, family, this.buttonFor(lives), langOf(mod))
+        const made = template(name, family, this.buttonFor(mod.file, lives), langOf(mod))
         return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${family.home?.get(p) ?? mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
       })
     )
@@ -939,7 +940,7 @@ export class Project {
       insertable,
       root: path.basename(this.root),
       elements, components, broken,
-      custom: findHandWritten(elements, components),
+      custom: findHandWritten(elements, components, (file, component) => this.canHold(file, component)),
       strays: findStrays(elements, components, Object.keys(colors)),
       colors: Object.keys(colors),
       colorValues: colors,
@@ -1297,15 +1298,22 @@ export class Project {
     return { files: [...new Set(files)], select, left }
   }
 
-  /** The system's button as a trigger for dialogs and menus. */
-  buttonFor(lives) {
-    const [file, name] = this.button?.split('#') ?? []
+  /** Whether a component can stand in the markup of a file. Astro puts those of any framework on its pages, and each framework knows only its own. */
+  canHold(file, component) {
+    const [own, theirs] = [file, component].map((one) => one.match(/\.(astro|vue|svelte)$/)?.[1])
+    return this.lang !== 'astro' || own === 'astro' || own === theirs
+  }
+
+  /** The system's button as a trigger for the dialogs and menus of a file. */
+  buttonFor(home, lives) {
+    const key = this.buttons.find((one) => this.canHold(home, one.split('#')[0]))
+    const [file, name] = key?.split('#') ?? []
     const component = lives.get(file)?.components.get(name)
     if (!component) return null
-    if (langOf(lives.get(file)) !== 'svelte') return { name }
+    if (langOf(lives.get(file)) !== 'svelte') return { key, name }
     // There a trigger is no other element. It is given the looks of a button.
     const looks = component.cva && lives.get(file).exports.get(component.cva) === component.cva ? component.cva : null
-    return looks && { name, looks }
+    return looks && { key, name, looks }
   }
 
   phrases(read = (rel) => this.text(rel)) {
@@ -2050,14 +2058,14 @@ export class Project {
         const [file, name] = edit.componentKey.split('#')
         const home = mods.has(file) ? this.familyOf(mods.get(file), mods) : null
         if (!this.importedAs) await this.model()
-        const button = this.buttonFor(mods)
+        const button = this.buttonFor(file, mods)
         const made = home ? template(name, home, button, langOf(live)) : null
         edit.code = made?.code
         if (made && langOf(live) === 'astro' && langOf(home) === 'jsx') {
           edit.code = alive(name, made, home)
           for (const part of [...made.parts, 'Button']) theirs.add(part)
         }
-        if (made?.button) edit.needs.push({ ...(await this.wanted(this.button, live, mods)), ...(button.looks && { component: button.looks, imported: button.looks }) })
+        if (made?.button) edit.needs.push({ ...(await this.wanted(button.key, live, mods)), ...(button.looks && { component: button.looks, imported: button.looks }) })
         for (const part of made?.parts ?? []) edit.needs.push(await this.wanted(`${home.home?.get(part) ?? file}#${part}`, live, mods))
       }
       if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
@@ -2112,6 +2120,7 @@ export class Project {
   async wanted(key, live, mods) {
     const [file, name] = key.split('#')
     if (file === live.file) return { component: name, importPath: null }
+    if (!this.canHold(live.file, file)) throw new EditError(`${name} сюда не поставить: он и этот блок сделаны на разных фреймворках. Такие компоненты соединяет только страница или компонент Astro.`)
     if (!this.importedAs) await this.model()
     const said = this.importedAs.get(key)
     const whole = said && said.imported !== '*' ? null : await this.partOf(key, mods)
@@ -2402,8 +2411,8 @@ const about = (classes) => {
 const LOOKLESS = /(Trigger|Close|Cancel|Action|Anchor)$/
 
 /** Markup that does the job of a system component without using it. */
-function findHandWritten(elements, components) {
-  const system = (name) => Object.values(components).find((c) => c.system && c.name === name)?.key
+function findHandWritten(elements, components, canHold) {
+  const system = (name, file) => Object.values(components).find((c) => c.system && c.name === name && canHold(file, c.file))?.key
   const found = []
   for (const el of Object.values(elements)) {
     if (!el.owner || components[el.owner]?.system) continue
@@ -2421,7 +2430,7 @@ function findHandWritten(elements, components) {
     else if ((el.tag === 'span' || el.tag === 'div') && !clickable && !el.hasElements && has('radius') && has('px') && has('bg', 'borderWidth') && has('fontSize')) name = 'Badge'
     // A plain nested button inside a system one (asChild) is already styled by its parent.
     if (elements[el.parent]?.props.asChild && !elements[el.parent].bare) name = null
-    const key = name && system(name)
+    const key = name && system(name, el.owner.split('#')[0])
     if (key) found.push({ id: el.id, component: key })
   }
   return found

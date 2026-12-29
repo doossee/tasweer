@@ -4,7 +4,8 @@ import { STAGE } from "@/lib/api"
 import type { Cell } from "@/lib/match"
 
 export type Section = { title: string; cells: Cell[] }
-type StageWindow = Window & { tasweerStage?: { ready?: boolean; shown?: string; components?: Record<string, unknown>; render(spec: { sections: Section[] }): void } }
+/** `drawn` counts how often the stage has become another one, where that takes it some time. */
+type StageWindow = Window & { tasweerStage?: { ready?: boolean; shown?: string; drawn?: number; components?: Record<string, unknown>; render(spec: { sections: Section[] }): void } }
 /** "none": the server has said in the frame why it cannot show any. */
 export type Staged = "coming" | "ready" | "none"
 
@@ -14,9 +15,11 @@ export const hasOnStage = (frame: HTMLIFrameElement | null, key: string) => {
   return !all || key in all
 }
 
+
 /** Keeps a frame with components showing what it should. The frame is the app itself, so it may start again at any time. */
-export function useStage(frame: RefObject<HTMLIFrameElement | null>, sections: Section[], on = true): Staged {
+export function useStage(frame: RefObject<HTMLIFrameElement | null>, sections: Section[], on = true): { staged: Staged; drawn: number } {
   const [staged, setStaged] = useState<Staged>("coming")
+  const [drawn, setDrawn] = useState(0)
   const spec = JSON.stringify(sections)
   useEffect(() => {
     if (!on) return
@@ -24,6 +27,7 @@ export function useStage(frame: RefObject<HTMLIFrameElement | null>, sections: S
       const at = frame.current?.contentWindow as StageWindow | null
       const stage = at?.tasweerStage
       setStaged(stage?.ready ? "ready" : at?.document.body?.dataset.tasweerNote === undefined ? "coming" : "none")
+      setDrawn(stage?.drawn ?? 0)
       if (stage?.ready && stage.shown !== spec) {
         stage.shown = spec
         stage.render({ sections: JSON.parse(spec) })
@@ -35,5 +39,5 @@ export function useStage(frame: RefObject<HTMLIFrameElement | null>, sections: S
     const timer = setInterval(look, 60)
     return () => clearInterval(timer)
   }, [spec, on])
-  return staged
+  return { staged, drawn }
 }

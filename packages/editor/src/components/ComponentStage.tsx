@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { STAGE, type ComponentInfo } from "@/lib/api"
 import { PRESS } from "@/lib/keys"
-import type { Cell } from "@/lib/match"
+import { drawnIn, type Cell } from "@/lib/match"
 import { propName, valueName } from "@/lib/names"
 import { hasOnStage, useStage, type Section } from "@/lib/stage"
 
@@ -36,7 +36,7 @@ const SETTLED = 400
 /** Whether every sample has nothing but its caption: a window that is closed, say. */
 const isBlank = (doc: Document | null | undefined) => {
   const cells = [...(doc?.querySelectorAll("[data-cell]") ?? [])]
-  return cells.length > 0 && cells.every((cell) => cell.children.length < 2)
+  return cells.length > 0 && cells.every((cell) => drawnIn(cell).length < 2)
 }
 
 /** Said in the place of samples that cannot be seen. */
@@ -51,14 +51,14 @@ const missing = ({ name, exported }: ComponentInfo, platform: string) => (!expor
 
 export function ComponentStage({ component, platform, look, onPick, onReady }: { component: ComponentInfo; platform: string; look: Look; onPick(look: Look): void; onReady(): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
-  const staged = useStage(iframe, sections(component, look))
+  const { staged, drawn } = useStage(iframe, sections(component, look))
   const ready = staged === "ready"
   useEffect(() => void (ready && onReady()), [ready])
   const [blank, setBlank] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setBlank(ready && isBlank(iframe.current?.contentDocument)), SETTLED)
     return () => clearTimeout(timer)
-  }, [ready, component, look])
+  }, [ready, drawn, component, look])
 
   const pick = (e: React.MouseEvent) => {
     const box = iframe.current!.getBoundingClientRect()

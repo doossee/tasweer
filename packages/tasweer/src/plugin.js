@@ -78,6 +78,7 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {(client?: { send(event: string, data: object): void }) => void} [redraw] the pages can take over by themselves what the server makes otherwise now, and this tells them to. Without it they are loaded anew
  * @property {(context: import('vite').Rollup.PluginContext, kept: string, id: string) => Promise<string | undefined>} [imported] the code of a module for a picture that so far exists only in drafts, where an import gives more than its address. `kept` is what it is kept under
  * @property {RegExp} [reads] texts that the framework makes code of as it reads them, and so gets the drafts of them by itself
+ * @property {(model: object) => string} [staged] the code that a page with components on their own starts with, where the server draws them
  * @property {() => string[]} [loaded] articles and data that the pages are made of beside those that the browser has got
  * @property {string} [taken] code that tells in a page whether its scripts have taken over what the server has made of it. Until then a change makes it start anew
  * @property {(told: { desk: Awaited<ReturnType<typeof openDesk>>, server: import('vite').ViteDevServer, turn: () => number, head: (turn: number) => string, stage: (turn: number) => string }) => void} opened the desk is there: every request goes to `desk.handle`,
@@ -192,6 +193,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (id === `\0${PAGE}`) return pageModule(config.base, site?.taken)
         if (id === `\0${KEEP}`) return keepModule
         if (id.startsWith(`\0${STAGE}`)) {
+          if (site?.staged) return site.staged(await project.model())
           const inside = id.endsWith(INSIDE)
           const about = { inside, css: posix(project.cssFile() ?? ''), wrap: options.wrap, gate: inside ? await project.gate() : null, fileAt }
           if (project.lang === 'svelte') Object.assign(about, { compile: (code) => forBrowser(code, 'TasweerStage'), isGuarded: isSince(3) })

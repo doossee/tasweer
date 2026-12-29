@@ -68,11 +68,17 @@ export function samples(c: ComponentInfo): Cell[] {
   return combos.map((props) => ({ id: `${c.key} ${JSON.stringify(props)}`, component: c.key, props, children: c.empty ? null : 'Текст' }))
 }
 
+/** An island of Astro is only around its component. One that only a browser could make says so itself when that has failed too. */
+const isAround = (el: Element) => /^astro-(island|slot)$/.test(el.localName) && (el.childElementCount > 0 || el.getAttribute('client') !== 'only')
+/** What can be seen of a sample: its component and then the caption, if it has one. */
+export const drawnIn = (cell: Element): Element[] => [...cell.children].flatMap((one) => (/^(script|style|link|template)$/.test(one.localName) ? [] : isAround(one) ? drawnIn(one) : [one]))
+
 /** Best look of `component` for this element, measured against samples rendered in the lab frame. */
 export function bestMatch(el: Element, component: ComponentInfo, lab: Document): Match | null {
   const mine = look(el)
   const all = samples(component).flatMap((cell) => {
-    const dom = lab.querySelector(`[data-cell="${CSS.escape(cell.id)}"]`)?.firstElementChild
+    const sample = lab.querySelector(`[data-cell="${CSS.escape(cell.id)}"]`)
+    const [dom] = sample ? drawnIn(sample) : []
     return dom ? [{ props: cell.props as Record<string, string>, ...compare(mine, look(dom)) }] : []
   })
   const top = (list: typeof all) => list.reduce<(typeof all)[number] | null>((a, b) => (a && a.score >= b.score ? a : b), null)

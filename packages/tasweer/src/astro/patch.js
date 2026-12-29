@@ -346,6 +346,7 @@ export function isWanting(to, pairs, ran, isAlive = (name) => Boolean(customElem
  * Lets the page take over what has changed as soon as the server tells of it.
  * @param {{ on(event: string, heard: (data: any) => void): void }} hot
  * @param {{ news: string, texts: string, told: string }} names the event that the server tells by, the address for the texts of pages, and the header for the state that the page is shown in
+ * @returns {() => void} has the page look for itself what is new
  */
 export function start(hot, { news, texts, told }) {
   /** What the page was made of the last time. */
@@ -372,7 +373,8 @@ export function start(hot, { news, texts, told }) {
   const once = async () => {
     if (!made) await first()
     const { from, live, url } = made
-    const { pathname, search } = new URL(url)
+    // The page with components on their own goes to another address for each of them.
+    const { pathname, search } = new URL(window.tasweerStage ? location.href : url)
     const next = () => ask(`${pathname.slice(1)}${search}`)
     let to = await next()
     // The server may not have all of a change yet, such as the articles of a collection. Then it tells of the rest in a moment.
@@ -391,6 +393,7 @@ export function start(hot, { news, texts, told }) {
     document.querySelectorAll('vite-error-overlay').forEach((one) => one.remove())
     // An island takes its time, and puts there what its slots were when it has begun.
     if (told.length) await wait(100)
+    if (window.tasweerStage) tasweerStage.drawn = (tasweerStage.drawn ?? 0) + 1
   }
   let going = null
   let isMore = false
@@ -398,7 +401,7 @@ export function start(hot, { news, texts, told }) {
   let isLeft = false
   addEventListener('pagehide', () => (isLeft = true))
   addEventListener('pageshow', () => (isLeft = false))
-  const update = async () => {
+  const update = () => {
     isMore = true
     going ??= (async () => {
       while (isMore) {
@@ -420,4 +423,5 @@ export function start(hot, { news, texts, told }) {
     if (next) taken(next, bind(next, document), location.href)
     next = null
   })
+  return update
 }
