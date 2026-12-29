@@ -149,6 +149,10 @@
 [data-shooting] :is([data-quick], [data-slot="canvas-note"], [data-pin], [data-above], [role="status"]) {
   visibility: hidden !important;
 }
+/* The round corners belong to the editor, not to the site. */
+[data-shooting] :has(> iframe[data-device]) {
+  border-radius: 0;
+}
 
 /* The Mac app has no title bar of its own: the window is dragged by its top strip. */
 @utility app-drag {

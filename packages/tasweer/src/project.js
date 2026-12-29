@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { aboutOf, stageAbout } from './about.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
@@ -235,10 +236,10 @@ export class Project {
     return [...new Set([...there, ...this.created().filter((file) => path.join(this.root, file).startsWith(dir + path.sep) && !this.asset(file))])].filter((file) => test.test(file))
   }
 
-  /** Contents with drafts, for files that are not components. */
-  text(rel) {
+  /** Contents with drafts, for files that are not components. They may be put over what somebody else has made of the file. */
+  text(rel, code = this.disk(rel)) {
     if (!this.exists(rel) && !this.edits.some((e) => e.file === rel)) return null
-    return foldText(rel, this.disk(rel), this.showOriginal ? [] : this.edits.filter((e) => e.file === rel)).code
+    return foldText(rel, code, this.showOriginal ? [] : this.edits.filter((e) => e.file === rel)).code
   }
 
   scan() {
@@ -802,6 +803,7 @@ export class Project {
       colors: Object.keys(colors),
       colorValues: colors,
       skin: this.skin(),
+      about: aboutOf(this),
       theme,
       icons: setsOf(mods.values()),
       showOriginal: this.showOriginal,
@@ -910,6 +912,7 @@ export class Project {
     if (input.type === 'list') return this.stageList(input)
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
     if (input.type === 'token') return this.stageToken(input)
+    if (input.type === 'head') return stageAbout(this, input)
     if (input.type === 'picture' && !input.code) return new Images(this).replace(input)
     if (isAdding(input)) return new Images(this).add(input)
     const { mods } = this.scan()

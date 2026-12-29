@@ -269,6 +269,10 @@ export type EditInput =
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
   | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
+  /** Another name, description, icon or picture of a link for the whole site. A `photo` that is null leaves it without one, `touch` is the same icon for a phone, and `site` the address of the site. */
+  | { type: 'head'; name: 'title' | 'description' | 'linkTitle' | 'linkDescription' | 'lang'; value: string }
+  | { type: 'head'; name: 'icon'; photo: Photo; touch?: string }
+  | { type: 'head'; name: 'image'; photo?: Photo | null; site?: string }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -277,6 +281,8 @@ type ServerEdit =
   | { type: 'patch'; name: string; created?: boolean; literal?: { was: string; value: string }; like?: Edit; joint?: boolean }
   | { type: 'asset'; kept: string; name?: string }
   | { type: 'phrase'; id: string; was: string; value: string }
+  /** `value` is the address of the picture on the site. */
+  | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
 export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
@@ -296,6 +302,26 @@ export type Skin = {
   colors: SkinColor[]
   raw: (SkinPlace & { name: string; was?: string })[]
   corners: (SkinPlace & { name: string; prop: string | null; theme: string; was?: string })[]
+}
+
+/** A picture that stands for the site outside of its pages. `file` is null for one from elsewhere. */
+export type AboutPicture = { address: string } & (OwnPicture | { file: null })
+/** What the site says of itself in a tab of the browser and in a link. A link has words of its own only when they are other ones, `site` is its address if anything tells it, and those in `fixed` its build works out. */
+export type About = {
+  title: string
+  description: string
+  /** The language that its code says it is in. */
+  lang: string
+  /** Which of them are left from the beginning, and nobody has meant them. */
+  spare: string[]
+  link: { title: string | null; description: string | null }
+  icon: AboutPicture | null
+  /** `whole`: a message can find it. */
+  image: (AboutPicture & { whole: boolean }) | null
+  site: string | null
+  /** There is an icon for phones too. */
+  phone: boolean
+  fixed: ('title' | 'description' | 'icon' | 'image')[]
 }
 
 export type Git = {
@@ -385,6 +411,8 @@ export type Model = {
   /** The CSS behind each colour token. */
   colorValues: Record<string, string>
   skin: Skin
+  /** Null for a site without a page of its own to say it on. */
+  about: About | null
   theme: Theme
   /** The sets that the project takes its icons from, the one that is used most first. */
   icons: string[]
@@ -537,7 +565,7 @@ export const fetchPicture = (away: Away) => call<{ name: string; type: string; d
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** The pictures that the project has, the likeliest first. `src` is the address of the one that is to be replaced. */
-export const listPictures = (over?: Shown | null) => call<{ pictures: OwnPicture[] }>('picture-list', over?.lines === undefined ? { src: over?.src } : { drawn: true })
+export const listPictures = (over?: { src?: string; lines?: string; /** Drawings go first. */ drawn?: boolean } | null) => call<{ pictures: OwnPicture[] }>('picture-list', over?.lines === undefined ? { src: over?.src, drawn: over?.drawn } : { drawn: true })
 /** Where the page finds one of them. */
 export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
 /** Where the code says which picture this is, or why another one cannot take its place. */

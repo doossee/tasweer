@@ -6,6 +6,7 @@ import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
 import type { Match } from "@/lib/match"
 import { describeChange } from "@/lib/properties"
+import { misnamed } from "@/lib/tongues"
 import { nameOf } from "@/lib/words"
 import { classKey } from "tasweer/classes"
 
@@ -31,7 +32,9 @@ export function ComponentList({ model, entered, onOpen }: { model: Model; entere
   ))
 }
 
-export function Findings({ model, matches, selected, onReveal }: { model: Model; matches: Record<string, Match>; selected: string | null; onReveal(id: string): void }) {
+type Found = { model: Model; /** The page that is open. */ doc?: Document; matches: Record<string, Match>; selected: string | null; onReveal(id: string): void; /** To the name and the icon of the site. */ onAbout(): void }
+
+export function Findings({ model, doc, matches, selected, onReveal, onAbout }: Found) {
   const custom = model.custom
   const strays = model.strays.filter((s) => !custom.some((c) => c.id === s.id))
   const where = (id: string) => model.components[model.elements[id].owner ?? ""]?.name
@@ -39,7 +42,13 @@ export function Findings({ model, matches, selected, onReveal }: { model: Model;
     const el = model.elements[id]
     return el.texts[0]?.value ?? String(el.props.placeholder ?? nameOf(model, el))
   }
-  if (!custom.length && !strays.length) return <PanelNote className="p-3">Всё собрано из компонентов и цветов дизайн-системы.</PanelNote>
+  const { about } = model
+  const spare = !about ? [] : [
+    ...(about.spare.includes("title") ? [[about.title, "Название сайта"]] : []),
+    ...(about.spare.includes("icon") ? [["Значок", "Во вкладке браузера"]] : []),
+    ...(misnamed(doc, about) ? [[about.lang ? "Английский" : "Не указан", "Язык сайта в коде"]] : []),
+  ]
+  if (!custom.length && !strays.length && !spare.length) return <PanelNote className="p-3">Всё собрано из компонентов и цветов дизайн-системы.</PanelNote>
   return (
     <>
       {custom.length > 0 && <PanelNote className="px-2 py-1.5">Самописное вместо компонента</PanelNote>}
@@ -61,6 +70,15 @@ export function Findings({ model, matches, selected, onReveal }: { model: Model;
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-foreground">{title(s.id)}</span>
             <span className="truncate text-xs text-muted-foreground" title={s.classes.join(" ")}>{s.classes.map((cls) => (classKey(cls) ? describeChange(classKey(cls)!, cls, model.theme) : cls)).join(", ")}</span>
+          </span>
+        </RowButton>
+      ))}
+      {spare.length > 0 && <PanelNote className="px-2 pt-4 pb-1.5">Осталось из заготовки проекта</PanelNote>}
+      {spare.map(([title, what]) => (
+        <RowButton key={what} data-spare={what} size="lg" className="px-2" onClick={onAbout}>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-foreground">{title}</span>
+            <span className="truncate text-xs text-muted-foreground">{what}</span>
           </span>
         </RowButton>
       ))}

@@ -93,8 +93,8 @@ async function read(file: File, photo: Promise<Photo | null>): Promise<string> {
 
 let count = 0
 
-/** What becomes of a picture: Claude looks at it, or it goes on the site itself. */
-export type Use = "claude" | "site"
+/** What becomes of a picture: Claude looks at it, or it goes on the site itself, or to what others show of the site. */
+export type Use = "claude" | "site" | "about"
 
 export type Pictures = {
   list: Picture[]

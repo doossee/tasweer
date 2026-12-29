@@ -12,6 +12,7 @@ import { preview } from './draft.js'
 import { pictureFrom } from './elsewhere.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
+import { HEAD, restOf } from './head.js'
 import { iconsModule } from './iconset.js'
 import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
@@ -223,6 +224,25 @@ export default function tasweer(given = {}, chosen = false) {
       ]
     },
   }
+
+  /** The page itself with its drafts, before anybody makes something else of it. A plugin has only one place among the others, so this is another one. */
+  const page = {
+    name: 'tasweer:page',
+    apply: 'serve',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, { filename }) {
+        if (spare || !project || !filename || project.rel(path.normalize(filename)) !== HEAD) return
+        const from = arriving ?? project
+        const text = from.shownText(HEAD)
+        shownPage = restOf(text)
+        // A plugin of the project may have been here before: then the drafts go over what it has made of the page.
+        return html === project.disk(HEAD) ? text : from.text(HEAD, html)
+      },
+    },
+  }
+  /** What the site was loaded with, but for the words and pictures that it shows only outside of itself. */
+  let shownPage = null
 
   /** The project with the edits that it is going to have in a moment: the page asks for the files of an update as soon as they are on the disk, and hooks of the project may take their time after that. */
   let arriving = null
@@ -959,7 +979,7 @@ export default function tasweer(given = {}, chosen = false) {
       if (writeClasses() && project.cssFile()) targets.unshift(project.cssFile())
       if (files.some((file) => /\.(css|scss|sass|less)$/.test(file))) fs.writeFileSync(touchFile, '')
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
-      let whole = false
+      let whole = shownPage !== null && files.includes(HEAD) && restOf(project.shownText(HEAD) ?? '') !== shownPage
       for (const file of targets) {
         const rel = project.rel(file)
         const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
@@ -1473,7 +1493,7 @@ export default function tasweer(given = {}, chosen = false) {
     }
 
     server.watcher.on('all', (event, file) => {
-      if (!file.startsWith(project.src)) return
+      if (!file.startsWith(project.src) && project.rel(file) !== HEAD) return
       // With a file that has come or gone an import may lead elsewhere.
       if (event !== 'change') project.resolved.clear()
       tell('message')
@@ -1577,7 +1597,7 @@ export default function tasweer(given = {}, chosen = false) {
           return res.end(project.bytes(file))
         }
         if (name === 'stage') {
-          const own = project.disk('index.html')
+          const own = project.shownText(HEAD) ?? ''
           const entry = url.searchParams.has('plain') || !(await project.gate()) ? null : entryOf(own)
           const script = (inside) => `<script type="module" src="/@id/__x00__${STAGE}${inside}"></script>`
           // The page of the project as it is, with the component there before the app starts.
@@ -1639,7 +1659,7 @@ export default function tasweer(given = {}, chosen = false) {
     })
   }
 
-  return plugin
+  return [plugin, page]
 }
 
 /** Where a request goes. Null for `//` and `/50%.png`. */

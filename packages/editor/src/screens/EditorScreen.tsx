@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
+import { AboutPanel } from "@/components/AboutPanel"
 import { ApplyButton } from "@/components/ApplyButton"
 import { ChangesPanel, retell } from "@/components/ChangesPanel"
 import { ComponentStage, type Look } from "@/components/ComponentStage"
@@ -117,7 +118,7 @@ const NONE: string[] = []
 const USEFUL = ["Правка", "Панели", "Режимы", "Области"]
 const ICONS: Partial<Record<CommandId, LucideIcon>> = {
   list: PanelLeft, panel: PanelRight, edit: MousePointer2, view: Eye, layers: LayersIcon, props: SlidersHorizontal, claude: MessageSquare,
-  changes: FileDiff, skin: SwatchBook, check: ScanSearch, system: Component, keys: Keyboard, insert: Plus, undo: Undo2, redo: Redo2, state: CircleDashed,
+  changes: FileDiff, skin: SwatchBook, about: AppWindow, check: ScanSearch, system: Component, keys: Keyboard, insert: Plus, undo: Undo2, redo: Redo2, state: CircleDashed,
 }
 
 type Props = { model: Model; busy: boolean; start: string | null; list: List; keys: Keys; send: Send; say: Say }
@@ -306,6 +307,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setTone(name ? { name } : null)
     showTab("skin")
   }
+  /** The open pages go by the new name and language at once, unless their code has put others there. */
+  const named = useRef(model.about)
+  useEffect(() => {
+    const [was, now] = [named.current, model.about]
+    named.current = now
+    if (!was || !now) return
+    for (const { doc } of Object.values(frames)) {
+      if (now.title !== was.title && doc.title === was.title) doc.title = now.title
+      if (now.lang !== was.lang && doc.documentElement.lang === was.lang) doc.documentElement.lang = now.lang
+    }
+  }, [model.about])
   const [matches, setMatches] = useState<Record<string, Match>>({})
   const frame: { doc: Document; tree: Tree } | undefined = Object.values(frames)[0]
   const canvas = useRef<HTMLDivElement>(null)
@@ -640,6 +652,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** The block of an edit, on the page where it was made. */
   const showEdit = (e: Edit) => {
+    if (e.type === "head") return showTab("about")
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, look)
     if (id && frame?.tree.byId.has(id)) return reveal(id)
@@ -719,7 +732,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const check = () => checkWidths(path, frame?.doc).catch(() => [])
   const tryApply = async (then: "apply" | "send" = "apply") => {
     // Colours and corners take no room, so a page is as wide with them as it was.
-    if (model.edits.every((e) => e.stale || e.type === "token")) return finishers[then]()
+    if (model.edits.every((e) => e.stale || e.type === "token" || e.type === "head")) return finishers[then]()
     setChecking(true)
     let found = (await check()).filter((p) => !accepted.current.has(problemKey(p)))
     // The page may have been broken before: only what these edits have caused is worth a stop.
@@ -888,6 +901,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "layers":
       case "changes":
       case "skin":
+      case "about":
       case "system":
       case "keys":
         return toggleTab(id)
@@ -937,6 +951,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return model.edits.length > 0
       case "voice":
         return Boolean(model.speech)
+      case "about":
+        return Boolean(model.about)
       case "closer-selected":
       case "duplicate":
       case "remove":
@@ -1284,6 +1300,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const latestPut = useRef(putHere)
   latestPut.current = putHere
+  /** The site alone, without a sign of what is selected on it. */
+  const shootSite = async () => {
+    setSelected(null)
+    const shot = await shootPage(canvas.current!, where().width)
+    return shot ?? (say("Снимок не получился", true), null)
+  }
   const shoot = async () => {
     const shot = await shootPage(canvas.current!, where().width)
     shot ? pictures.add([shot], true) : say("Снимок не получился", true)
@@ -1331,6 +1353,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
     skin: { label: "Цвета сайта", icon: SwatchBook },
+    about: { label: "Название и значок", icon: AppWindow, hidden: !model.about },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },
     keys: { label: "Клавиши", icon: Keyboard },
@@ -1377,12 +1400,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
-                  {model.skin.colors.length > 0 && (
-                    <RowButton onClick={() => openSkin()}>
-                      <SwatchBook className="text-muted-foreground" />
-                      Цвета всего сайта
-                    </RowButton>
-                  )}
+                  <div>
+                    {model.skin.colors.length > 0 && (
+                      <RowButton onClick={() => openSkin()}>
+                        <SwatchBook className="text-muted-foreground" />
+                        Цвета всего сайта
+                      </RowButton>
+                    )}
+                    {model.about && (
+                      <RowButton onClick={() => showTab("about")}>
+                        <AppWindow className="text-muted-foreground" />
+                        Название и значок сайта
+                      </RowButton>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1413,6 +1444,20 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         )
       case "skin":
         return <SkinPanel model={model} page={frame} asked={tone} onTry={trySkin} onChange={(edit) => send("edit", { edit, title: "Цвета сайта" })} onDrop={(uid) => send("unstage", { uid })} onLeave={() => setTone(null)} />
+      case "about":
+        return (
+          <AboutPanel
+            model={model}
+            doc={frame?.doc}
+            pictures={pictures}
+            onPick={photos.one}
+            onShoot={inDesktop && !staged ? shootSite : undefined}
+            onChange={(edit) => send("edit", { edit, title: "Название и значок" })}
+            onDrop={(uid) => send("unstage", { uid })}
+            onAsk={askClaude}
+            say={say}
+          />
+        )
       case "check":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -1431,7 +1476,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             >
               {checking ? "Проверяю ширины" : "Проверить на всех ширинах"}
             </Button>
-            <Findings model={model} matches={matches} selected={current} onReveal={reveal} />
+            <Findings model={model} doc={frame?.doc} matches={matches} selected={current} onReveal={reveal} onAbout={() => showTab("about")} />
           </div>
         )
       case "system":
@@ -1832,7 +1877,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           choice={photos.choice}
           trees={devices.flatMap((d) => frames[d.id]?.tree ?? [])}
           plus={plus}
-          note={photos.choice.over ? "Наведите на картинку, чтобы примерить её" : (goesTo ?? "Выберите картинку, потом место на сайте")}
+          note={photos.choice.near ? "Картинки, которые уже есть в проекте" : photos.choice.over ? "Наведите на картинку, чтобы примерить её" : (goesTo ?? "Выберите картинку, потом место на сайте")}
           say={say}
         />
       )}
