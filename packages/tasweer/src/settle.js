@@ -9,6 +9,7 @@ import { freeNames, namesOf, topNames } from './names.js'
 import { hasCommas, holdersOf, isNamed, notesOf, outline, unitsOf } from './outline.js'
 import { pairs, rowsBetween } from './pairs.js'
 import { parseSource } from './parse.js'
+import { isText, sentencesOf } from './prose.js'
 import { recent } from './recent.js'
 
 /**
@@ -648,7 +649,7 @@ export function settle(file, texts, pick = () => undefined) {
     const side = pick(key) ?? null
     return { text: side === 'mine' ? mine : theirs, disputes: [{ key, kind: 'file', side, base: b, mine: m, theirs: t }] }
   }
-  return settleLines(texts, pick)
+  return settleLines(texts, pick, isText(file))
 }
 
 /** A file about which only one thing can be said: which of the versions stays. */
@@ -657,17 +658,48 @@ export const fileKey = (file, by, content) => createHash('sha1').update(`${file}
 /** The same change in two files is two questions. */
 export const keyIn = (file, key) => createHash('sha1').update(`${file}|${key}`).digest('base64url').slice(0, 12)
 
+/** What new lines bring, by name: properties, rules, headings. What stands in braces belongs to the thing before them. Null for half of a thing. */
+function broughtBy(text) {
+  let code = text
+  for (let next; (next = code.replace(/\{[^{}]*\}/g, '\0')) !== code; ) code = next
+  return /[{}]/.test(code) ? null : code.split('\n').map((line) => (line.includes('\0') ? line : line.split(/[:=]/)[0]).trim()).filter(Boolean)
+}
+/** Whether both have written something new in one place, and it is not about the same. */
+function isApart({ base, mine, theirs }) {
+  const [one, other] = [mine, theirs].map((text) => !base.trim() && broughtBy(text))
+  return Boolean(one?.length && other?.length && !one.some((name) => other.includes(name)))
+}
+
+/**
+ * A paragraph that both have changed. What they have done to different sentences goes together, and the question is only about one that both have changed.
+ * Null when one of them has left little of it: then it is taken as a whole.
+ */
+function bySentences(part, ask) {
+  const join = (say) => joinLines(part.mine, part.base, part.theirs, say, sentencesOf)
+  const found = []
+  const text = join((one) => (found.push(one), 'theirs'))
+  if (!found.length) return { text }
+  const [was, ...now] = [part.base, part.mine, part.theirs].map((text) => sentencesOf(text).flatMap((one) => (one.trim() ? [one.split(/\s+/)] : [])))
+  const isAlike = (one) => (other) => one.filter((word) => other.includes(word)).length * 2 >= Math.max(one.length, other.length)
+  const isSame = now.every((own) => was.filter((one) => own.some(isAlike(one))).length * 2 >= was.length)
+  const isOne = (text) => Boolean(text.trim()) && sentencesOf(text).length === 1
+  if (!isSame || !found.every((one) => isApart(one) || [one.base, one.mine, one.theirs].every(isOne))) return null
+  return { text: join((one) => ask({ ...one, line: part.line + one.line - 1 })) }
+}
+
 /** Styles, notes and whatever else is not read as code: line by line. */
-function settleLines({ base, mine, theirs }, pick) {
+function settleLines({ base, mine, theirs }, pick, isProse) {
   const disputes = []
   const asked = new Map()
-  const text = joinLines(mine, base, theirs, (part) => {
+  const ask = (part) => {
     const n = asked.get(part.theirs) ?? 0
     asked.set(part.theirs, n + 1)
     const key = createHash('sha1').update(`lines|${part.base}|${part.theirs}|${n}`).digest('base64url').slice(0, 12)
-    const side = pick(key) ?? null
-    disputes.push({ key, kind: 'lines', side, ...part })
-    return side ?? 'theirs'
-  })
+    const what = isApart(part) ? { kind: 'added', base: null } : { kind: 'lines' }
+    const side = pick(key, what.kind) ?? null
+    disputes.push({ key, side, ...part, ...what })
+    return side ?? (isHarmless(what) ? 'both' : 'theirs')
+  }
+  const text = joinLines(mine, base, theirs, (part) => (isProse && part.base.trim() && bySentences(part, ask)) || ask(part))
   return { text, disputes }
 }

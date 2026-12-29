@@ -31,6 +31,15 @@ test('a card tells what it is about in the words of the page', () => {
   assert.equal(card(about({ kind: 'lines', file: 'src/index.css', line: 12, mine: code('a {}'), theirs: code('b {}') })).title, 'index.css, строка 12')
 })
 
+test('a sentence of an article is told in words, under its heading', () => {
+  const words = (text) => ({ said: text, code: `**${text}**` })
+  const sentence = about({ kind: 'lines', file: 'src/help.md', line: 8, thing: 'Вход', base: words('Нажмите Войти.'), mine: words('Нажмите Вход.'), theirs: words('') })
+  assert.deepEqual([card(sentence), saidIn(model, sentence, 'base')], [{ title: '«Вход»: текст', story: null, options: [['mine', 'Нажмите Вход.', 'ваше'], ['theirs', 'Убрано', 'Мария']] }, 'Нажмите Войти.'])
+  assert.deepEqual([titleOf(model, { ...sentence, thing: undefined }).text, saidIn(model, { ...sentence, base: words('') }, 'base')], ['Текст в help.md', null])
+  // Only the marks are other ones.
+  assert.deepEqual(card(about({ kind: 'lines', file: 'src/help.md', line: 8, thing: 'Вход', mine: code('**Войти**'), theirs: code('_Войти_') })).title, 'help.md, строка 8')
+})
+
 test('what is gone, new or a file as a whole is told by what has happened', () => {
   const gone = { kind: 'gone', base: block('section', 'Скидки') }
   assert.deepEqual(card(about({ ...gone, by: 'mine', theirs: block('section', 'Скидки') })), { title: 'Секция «Скидки»', story: 'Вы убрали этот блок, а у коллег он изменился.', options: [['mine', 'Убрать', 'ваше'], ['theirs', 'Оставить', 'Мария']] })
