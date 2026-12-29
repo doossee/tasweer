@@ -544,7 +544,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     resolveColor(token) {
       const doc = Object.values(frames)[0]?.doc
       const style = doc?.defaultView?.getComputedStyle(doc.documentElement)
-      let value = model.colorValues[token] ?? ""
+      // One that is off the system is written out in the class, or the palette of Tailwind has it.
+      let value = model.colorValues[token] ?? token.match(/^\[(.+)\]$/)?.[1] ?? style?.getPropertyValue(`--color-${token}`).trim() ?? ""
       for (let i = 0; i < 4 && value.includes("var("); i++) value = value.replace(/var\((--[\w-]+)[^()]*\)/g, (_, name) => style?.getPropertyValue(name).trim() ?? "")
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },

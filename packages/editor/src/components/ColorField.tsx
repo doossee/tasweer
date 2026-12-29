@@ -47,7 +47,7 @@ export function ColorField({ label, title, look = "field", value, now, shown, ke
   const seen = !value && now ? paint(now) : NOTHING
   const same = seen === NOTHING ? undefined : colors.find((c) => paint(resolveColor(c)) === seen)
   const chosen = known ? token : same
-  const color = known ? resolveColor(token) : now || "transparent"
+  const color = (known ? "" : now) || resolveColor(token) || "transparent"
   const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : "не из дизайн-системы"
   return (
     <Popover defaultOpen={fresh} onOpenChange={(open) => open || onPreview?.(null)}>
