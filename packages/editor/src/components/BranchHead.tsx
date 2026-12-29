@@ -159,7 +159,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
               {news(git)}
             </Count>
           ) : (
-            <PanelNote title={git.failed ?? (git.ahead ? `На сервере ещё нет ${plural(git.ahead, "коммита", "коммитов", "коммитов")} этой ветки` : undefined)}>{news(git)}</PanelNote>
+            <PanelNote title={git.failed?.said ?? (git.ahead ? `На сервере ещё нет ${plural(git.ahead, "коммита", "коммитов", "коммитов")} этой ветки` : undefined)}>{news(git)}</PanelNote>
           )}
         </div>
         {(stuck ? stuck.here : git.behind > 0 || (moving && !moving.from)) && (
@@ -175,6 +175,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
       ) : (
         git.behind > 0 && !clash && <PanelNote className="px-2 pb-1.5">Ваши правки и незаконченные файлы останутся.</PanelNote>
       )}
+      {git.failed && !git.fresh && !stuck && <PanelNote className="px-2 pb-1.5 text-pretty wrap-break-word" title={git.failed.said}>{git.failed.why}</PanelNote>}
       {clash && <ClashNote clash={clash} />}
       {git.dependencies && (
         <div className="mx-0.5 mb-1 flex items-center gap-2 rounded-lg bg-component-muted px-3 py-2 text-xs text-component">
