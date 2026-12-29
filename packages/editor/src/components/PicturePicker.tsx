@@ -61,7 +61,7 @@ type Props = {
 }
 
 /** Pictures that the project has, to put one of them on the page. While one of them is pointed at, the page shows it. */
-export function PicturePicker({ choice: { own, over, answer }, trees, plus, note, say }: Props) {
+export function PicturePicker({ choice: { own, over, near, answer }, trees, plus, note, say }: Props) {
   const [typed, setTyped] = useState("")
   const [pointed, setPointed] = useState<OwnPicture | null>(null)
   const [size, setSize] = useState<Size | null>(null)
@@ -73,6 +73,7 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
   const { side, at } = useMemo(() => {
     // The page may have been loaded anew while the server was asked, and then the picture is not there any more.
     if (over && isSeen(over.dom)) return besides(over.dom)
+    if (near) return { side: "left" as const, at: near.getBoundingClientRect() }
     return { side: undefined, at: (!over && plus.current?.getBoundingClientRect()) || new DOMRect(innerWidth / 2, innerHeight / 2) }
   }, [])
   const anchor = useRef({ getBoundingClientRect: () => at })

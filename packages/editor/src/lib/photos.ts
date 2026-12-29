@@ -214,8 +214,11 @@ const pickFiles = (several = false) =>
 export type Goal = { place: Place; over?: undefined } | { over: Spot; index?: number; whole?: Whole }
 /** The code names a picture in several places, and only the person knows which one is meant. Nothing is an answer too. */
 export type Question = { over: Spot; places: PhotoPlace[]; answer(index: number | null): void }
-/** The project has pictures of its own. The answer is one of them, one from the clipboard, or `file` for one from the computer. `over` is the one that it takes the place of. */
-export type Choice = { own: OwnPicture[]; over: Spot | null; answer(picture: OwnPicture | File | "file" | null): void }
+/** The project has pictures of its own. The answer is one of them, one from the clipboard, or `file` for one from the computer. `over` is the one that it takes the place of, and `near` the button that asks for one that is not for the page. */
+export type Choice = { own: OwnPicture[]; over: Spot | null; near?: Element; answer(picture: OwnPicture | File | "file" | null): void }
+
+/** `src` is the address of the one that is there now, and with `drawn` a drawing is what suits best. */
+type Aside = { near: Element; src?: string; drawn?: boolean }
 
 type Options = {
   tree: Tree | undefined
@@ -246,10 +249,10 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
     return index === null ? null : { index, of }
   }
   /** The files that the person takes. When the project has nothing to offer they are asked for right away. */
-  const choose = async (over: Spot | null): Promise<File[]> => {
-    const { pictures: own } = await listPictures(over).catch(() => ({ pictures: [] }))
-    const chosen = own.every((one) => one.now) ? "file" : await new Promise<Parameters<Choice["answer"]>[0]>((answer) => setChoice({ own, over, answer })).finally(() => setChoice(null))
-    if (chosen === "file") return pickFiles(!over)
+  const choose = async (over: Spot | null, aside?: Aside): Promise<File[]> => {
+    const { pictures: own } = await listPictures(aside ?? over).catch(() => ({ pictures: [] }))
+    const chosen = own.every((one) => one.now) ? "file" : await new Promise<Parameters<Choice["answer"]>[0]>((answer) => setChoice({ own, over, near: aside?.near, answer })).finally(() => setChoice(null))
+    if (chosen === "file") return pickFiles(!over && !aside)
     return chosen instanceof File ? [chosen] : chosen ? [await ownFile(chosen)] : []
   }
   const editOf = async (goal: Goal, photos: Photo[], files: File[]): Promise<EditInput | null> => {
@@ -323,6 +326,8 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
     lighten,
     /** The same for a picture that is only going to be moved. */
     locate: (over: Spot, instead: (why: string) => void) => locate(over, [], instead).then((at) => at && at.index, (error) => (fail(error), null)),
+    /** Asks for one that is not for the page. */
+    one: (aside: Aside) => choose(null, aside).then(([file]) => file ?? null, (error) => (fail(error), null)),
     /** Asks for new ones. */
     async pick(place: Place | null) {
       const files = await choose(null).catch((error) => (fail(error), []))
