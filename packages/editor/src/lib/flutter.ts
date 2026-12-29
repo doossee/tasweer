@@ -17,6 +17,8 @@ type Mirror = {
   leave(dom: Element | null, at: { x: number; y: number }): void
   /** Why the page does not show the code as it is, or what has failed in it. */
   problem: string | null
+  /** The app cannot be made with the code as it is now, so the page still shows the one before. No edit does that: one that would is refused. */
+  isUnbuilt: boolean
 }
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
 

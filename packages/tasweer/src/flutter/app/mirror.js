@@ -339,5 +339,8 @@
     get problem() {
       return wrong.code ?? wrong.app
     },
+    get isUnbuilt() {
+      return wrong.code !== null
+    },
   }
 })()

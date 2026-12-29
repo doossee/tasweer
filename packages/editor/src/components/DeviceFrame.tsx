@@ -97,7 +97,8 @@ type Props = {
   onWriting(): void
   onNavigate(path: string): void
   /** What the page has stumbled over, or null while it is all right. */
-  onHealth(problem: string | null): void
+  /** What the page has stumbled over. An app that cannot be made with the code of now is `unbuilt`: the page shows an older one. */
+  onHealth(problem: string | null, unbuilt?: boolean): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
@@ -281,7 +282,8 @@ export function DeviceFrame(props: Props) {
       const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
       // A click puts it away, and the page is as empty as before.
       if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
-      latest.current.onHealth(overlay || mirrorOf(d)?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null))
+      const mirror = mirrorOf(d)
+      latest.current.onHealth(overlay || mirror?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null), mirror?.isUnbuilt)
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }

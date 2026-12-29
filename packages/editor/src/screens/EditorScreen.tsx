@@ -262,6 +262,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => setRead((r) => [...new Set([...r, ...model.tasks.map(newsOf)])]), [model.session])
   /** What the page has stumbled over. While nothing has been done since an update, it is the update that has broken it, maybe only because it needs packages that are not here yet. */
   const [broken, setBroken] = useState<string | null>(null)
+  const [unbuilt, setUnbuilt] = useState(false)
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
@@ -1783,7 +1784,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onWriting={() => setWriting(null)}
                     onNavigate={goTo}
                     onReady={onReady}
-                    onHealth={device === devices[0] ? setBroken : ignore}
+                    onHealth={device === devices[0] ? (problem, unbuilt = false) => (setBroken(problem), setUnbuilt(unbuilt)) : ignore}
                     onLocked={locked}
                     onFields={(id, message) => {
                       setSelected(id)
@@ -1849,7 +1850,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 )}
               </CanvasNote>
             )}
-            {broken && !stuck && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
+            {broken && unbuilt && !stuck && !staged && !checking && (
+              <CanvasNote data-unbuilt="" className={cn("bottom-auto w-max py-2 pr-4 whitespace-normal", model.git.back ? "top-18" : "top-4")}>
+                <CircleAlert className="size-4 shrink-0 text-destructive" />
+                <span className="max-w-120 min-w-0" title={broken}>
+                  Приложение не собирается, поэтому на экране прежний код. <span className="line-clamp-3 text-muted-foreground">{broken}</span>
+                </span>
+              </CanvasNote>
+            )}
+            {broken && !unbuilt && !stuck && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
               // The word about the update is still up there, so the note leaves it its place.
               <CanvasNote data-broken="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
