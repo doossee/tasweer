@@ -28,7 +28,7 @@ import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { seenAt } from "@/lib/seen"
-import { blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -728,7 +728,7 @@ export function DeviceFrame(props: Props) {
     const chain = chainOf(hit).flatMap((n) => model.elements[n.id] ?? [])
     // What the words come through on their way to the page: closed components, and the block that hands the words to them.
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, null)) + 1)
-    const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument), prose: isProse(model, tree!, said) }
+    const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument), prose: isProse(model, tree!, said), ...besides(said) }
     const { activeElement } = document
     const { locale, phrases, literals, joined } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [], joined: false }))
     // By now the person may be busy with something else, and the keyboard is theirs.
@@ -749,7 +749,7 @@ export function DeviceFrame(props: Props) {
     }
     for (const at of literals)
       found.push({
-        title: at.name ? propName(at.name) : 'Текст в коде',
+        title: at.name ? propName(at.name) : /\.(md|mdx|markdown)$/i.test(at.file) ? 'Текст страницы' : 'Текст в коде',
         note: `строка ${at.line}`,
         file: at.file,
         write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),
