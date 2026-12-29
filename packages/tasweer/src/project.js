@@ -26,14 +26,16 @@ import { freeNames, topNames } from './names.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
+import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
 import { isPicture, names } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
-import { themeOf } from './theme.js'
+import { stockOf, themeOf } from './theme.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 const newId = () => randomBytes(4).toString('hex')
 const posix = (p) => p.split(path.sep).join('/')
+const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
 
 function* walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -144,6 +146,8 @@ export class Project {
     this.cache = new Map()
     this.resolved = new Map()
     this.palette = {}
+    /** Which files of the code may tell the colours of the site. */
+    this.looked = new Map()
   }
 
   rel(file) {
@@ -797,6 +801,7 @@ export class Project {
       strays: findStrays(elements, components, Object.keys(colors)),
       colors: Object.keys(colors),
       colorValues: colors,
+      skin: this.skin(),
       theme,
       icons: setsOf(mods.values()),
       showOriginal: this.showOriginal,
@@ -840,6 +845,32 @@ export class Project {
     return found.length ? Object.fromEntries(found) : this.palette
   }
 
+  /** The colours of the whole site in each of its themes, and where the code says so. */
+  skin() {
+    const colors = this.colors()
+    const main = this.cssFile()
+    const says = saysColors(colors)
+    const key = Object.values(colors).join()
+    const homes = this.filesLike(CODE).filter((file) => {
+      // A file is looked through again only when it is another one.
+      const { mtimeMs, size } = fs.statSync(path.join(this.root, file), { throwIfNoEntry: false }) ?? {}
+      const stamp = `${mtimeMs} ${size} ${key}`
+      if (this.looked.get(file)?.stamp !== stamp) this.looked.set(file, { stamp, says: says(this.disk(file)) })
+      return this.looked.get(file).says
+    })
+    // The colours that a theme points at may stand in a file of their own.
+    const near = homes.flatMap((file) => [...this.disk(file).matchAll(/\bfrom\s+["'](\.{1,2}\/[^"']+)["']/g)].flatMap(([, to]) => {
+      const name = posix(path.join(path.dirname(file), to))
+      return ['', '.ts', '.js', '.tsx', '.jsx', '/index.ts', '/index.js'].map((end) => name + end).find((one) => CODE.test(one) && this.exists(one)) ?? []
+    }))
+    const files = [...new Set([...(main ? [this.rel(main)] : []), ...this.filesLike(STYLES), ...homes, ...near])]
+    const read = (text) => readSkin(colors, { files, text, stock: stockOf(this.root) })
+    const old = read((file) => this.disk(file))
+    if (this.showOriginal || !this.edits.some((e) => files.includes(e.file))) return old
+    const drafted = new Map(this.drafted().map(({ file, code }) => [file, code]))
+    return besideOld(read((file) => drafted.get(file) ?? this.disk(file)), old)
+  }
+
   /** What has to be known before the first edit is played: Tailwind 3 keeps its colours in a config file, and a size of text may have a name of its own. */
   async loadPalette() {
     this.palette = await tailwindColors(this.root).catch(() => ({}))
@@ -878,6 +909,7 @@ export class Project {
     if (input.type === 'literal') return this.stageLiteral(input)
     if (input.type === 'list') return this.stageList(input)
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
+    if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'picture' && !input.code) return new Images(this).replace(input)
     if (isAdding(input)) return new Images(this).add(input)
     const { mods } = this.scan()
@@ -1644,6 +1676,57 @@ export class Project {
     // The one that was there at first is back.
     this.edits = edit.was === edit.name && (edit.from ?? source) === source ? rest : [...rest, edit]
     return { files: [file], select: null }
+  }
+
+  /**
+   * Another value for a colour of the whole site, or for its corners. Changing the same one again goes on with the same edit.
+   * @param {{ type: 'token', file: string, way: string[], value: string, name: string, theme?: string, also?: { file: string, way: string[] }[] }} input
+   *   `also` are other places that say the same: a dark theme may stand there for those who choose it, and once more for those whose computer does
+   */
+  stageToken({ type, file, way, value, name, theme, also = [] }) {
+    const spots = [{ file, way }, ...also]
+    const isMine = (e) => e.type === 'token' && spots.some((one) => one.file === e.file && isSameWay(one.way, e.way))
+    const before = this.edits
+    // What has been written over it since stands on it.
+    const mine = before.filter((e, i) => isMine(e) && !before.slice(i).some((one) => one.file === e.file && one.type === 'patch'))
+    const [last] = mine
+    if (last?.beside) {
+      this.edits = before.with(before.indexOf(last), { ...last, value, v: (last.v ?? 0) + 1 })
+      return { files: [last.file], select: null }
+    }
+    const pair = last?.pair ?? newId()
+    /** The colour that has come to the palette for this one goes with it, unless another one has taken it since. */
+    const came = before.find((e) => e.beside && e.pair === pair && !before.some((one) => one.type === 'token' && !mine.includes(one) && one.value === e.way.at(-1)))
+    const gone = [...mine, came]
+    const made = []
+    const put = (at, more) => {
+      this.writable(at.file)
+      const mod = this.isModule(at.file) ? this.read(at.file) : null
+      if (mod) this.sources[mod.rev] = mod.code
+      const edit = { type, uid: newId(), rev: mod?.rev ?? '', pair, ...more, file: at.file, way: at.way, ...(made.length && { quiet: true }) }
+      this.edits = [...this.edits, edit]
+      if (this.stale().has(edit)) throw new EditError('Этого места в теме сайта больше нет.')
+      return edit
+    }
+    try {
+      this.edits = before.filter((e) => !gone.includes(e))
+      for (const spot of spots) {
+        const was = valueAt(spot.file, this.current(spot.file), spot.way)?.value
+        // A theme that goes by the names of a palette cannot have a colour of its own.
+        const raw = !STYLES.test(spot.file) && isColor(value) && !isColor(was ?? '') ? rawFor(this.skin().raw, was, value) : null
+        const next = raw?.name ?? value
+        if (next === was) continue
+        made.push(put(spot, { value: next, was, name, ...(theme && { theme }), ...(!made.length && last && { uid: last.uid, v: (last.v ?? 0) + 1 }) }))
+        if (raw?.beside) made.push(put(raw, { value, beside: raw.beside, name: raw.name, quiet: true }))
+      }
+      const rest = this.edits.filter((e) => !made.includes(e))
+      const at = last ? before.slice(0, before.indexOf(last)).filter((e) => !gone.includes(e)).length : rest.length
+      this.edits = rest.toSpliced(at, 0, ...made)
+      return { files: [...new Set([...gone.filter(Boolean), ...made].map((e) => e.file))], select: null }
+    } catch (error) {
+      this.edits = before
+      throw error
+    }
   }
 
   /** The copy of a thing has words of its own from the start: whoever calls it something else does not mean the other one. What many places say stays one phrase, unless it is the name of the thing. */

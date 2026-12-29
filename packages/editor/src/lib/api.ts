@@ -265,6 +265,8 @@ export type EditInput =
   | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
+  /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
+  | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -279,6 +281,20 @@ export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its late
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
+
+/** Where a value of the skin is written: the names that lead to it there, and what stands there. */
+export type SkinPlace = { file: string; way: string[]; value: string }
+/** A colour of the site in one of its themes: the CSS of it, or only the numbers. `of` is the name of the colour in the palette that it points at, and `was` is what it was before the edits. */
+export type SkinValue = { color: string; of?: string; was?: string; at: SkinPlace[] }
+/** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. */
+export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue> }
+/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. */
+export type Skin = {
+  themes: { id: string; name: string }[]
+  colors: SkinColor[]
+  raw: (SkinPlace & { name: string; was?: string })[]
+  corners: (SkinPlace & { name: string; prop: string | null; theme: string; was?: string })[]
+}
 
 export type Git = {
   repo: boolean
@@ -366,6 +382,7 @@ export type Model = {
   colors: string[]
   /** The CSS behind each colour token. */
   colorValues: Record<string, string>
+  skin: Skin
   theme: Theme
   /** The sets that the project takes its icons from, the one that is used most first. */
   icons: string[]
@@ -420,12 +437,22 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
 
 const SILENT = "Сервер проекта не отвечает. Возможно, он ещё запускается или остановился."
 
+/** How long the server may be away: it starts anew when a file that its settings are made of has been written. */
+const AWAY = 8000
+
+async function ask(name: string, init: RequestInit) {
+  for (const start = Date.now(); Date.now() - start < AWAY; await new Promise((done) => setTimeout(done, 250))) {
+    const res = await fetch(API + name, init).catch(() => null)
+    if (res && (res.status < 502 || res.status > 504)) return res
+  }
+  throw new Error(SILENT)
+}
+
 async function call<T>(name: string, body?: object): Promise<T> {
-  const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json' }) }
-  const res = await fetch(API + name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).catch(() => {
-    throw new Error(SILENT)
-  })
-  const data = await res.json().catch(() => ({ error: res.status >= 502 && res.status <= 504 ? SILENT : `Сервер ответил ${res.status}` }))
+  // Asked once more, a change goes by the same number, so it is not made twice.
+  const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json', 'x-tasweer-id': `${Date.now()} ${Math.random()}` }) }
+  const res = await ask(name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) })
+  const data = await res.json().catch(() => ({ error: `Сервер ответил ${res.status}` }))
   if (!res.ok || data.error) throw new Error(data.error)
   if (!data.delta) return data
   const model = unpack(data)
@@ -483,6 +510,12 @@ type Listeners = {
 }
 export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Listeners) => {
   const events = new EventSource(`${API}events`)
+  let isBack = false
+  events.onopen = () => {
+    // Nobody has told what happened while the line was down.
+    if (isBack) onChange()
+    isBack = true
+  }
   events.onmessage = onChange
   events.addEventListener('interface', onInterface)
   events.addEventListener('blocked', (e) => onBlocked(JSON.parse(e.data)))

@@ -1,6 +1,6 @@
-import type { Changes, Edit, ElementInfo, Model, Session } from "@/lib/api"
+import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
 import { isLarge } from "@/lib/icons"
-import { propName, valueName } from "@/lib/names"
+import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
@@ -218,6 +218,11 @@ function describe(model: Model, e: Edit): string {
       return `Claude: ${quote(e.name ?? "")}`
     case "variant":
       return `Новый вариант ${e.name}`
+    case "token": {
+      const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)
+      if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} на всём сайте`
+      return `${model.skin.raw.some(isIt) ? "Цвет палитры" : "Цвет сайта"} «${colorWords(rawName(e.name))}»${e.theme ? `, тема «${e.theme}»` : ""}`
+    }
   }
 }
 

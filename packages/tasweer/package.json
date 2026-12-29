@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/plugin.js",
     "./classes": "./src/classes.js",
+    "./hues": "./src/hues.js",
     "./apps": "./src/apps.js",
     "./legacy": "./src/legacy.js",
     "./keys": "./src/keys.js",

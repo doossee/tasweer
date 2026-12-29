@@ -30,6 +30,12 @@ const COLORS: Record<string, string> = {
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`. */
 const SHADES: Record<string, string> = { foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент" }
 
+/** Where such corners are, or how large they are. */
+const CORNERS: Record<string, string> = {
+  xs: "Очень маленькие", sm: "Маленькие", md: "Средние", lg: "Большие", xl: "Очень большие",
+  card: "Карточки", control: "Кнопки и поля", button: "Кнопки", input: "Поля", field: "Поля", badge: "Метки", dialog: "Окна", modal: "Окна", popover: "Всплывающие окна", image: "Картинки",
+}
+
 const known = (list: Record<string, string>, name: string) => (Object.hasOwn(list, name) ? list[name] : null)
 
 /** `isLoading` is the same as `loading`. */
@@ -48,6 +54,11 @@ export function colorWords(value: string) {
   const name = known(COLORS, token) ?? (known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
   return opacity ? `${name} ${opacity}%` : name
 }
+
+export const cornerName = (name: string) => known(CORNERS, name) ?? (name || "Обычные")
+
+/** A colour of the palette the way a person would call it: `--blue-600` is "blue-600". */
+export const rawName = (name: string) => name.replace(/^--(color-)?/, "")
 
 /** For the tooltip of such words: what the code calls it, and what the developers have written about it. */
 export const inCode = (said: string, code: string | number, note?: string) => [said !== String(code) && code, note].filter(Boolean).join(": ") || undefined

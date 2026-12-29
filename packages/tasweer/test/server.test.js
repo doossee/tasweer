@@ -268,3 +268,28 @@ test('картинки доходят до Claude и не считаются п�
   pictures.sweep([])
   assert.ok(!fs.existsSync(pictures.file(name)))
 })
+
+test('сервер, который запустился заново из-за записанного файла, помнит о ней, и повторённый запрос ничего не делает дважды', async () => {
+  const site = await open('')
+  try {
+    const { elements } = await site.call('model')
+    const title = Object.values(elements).find((el) => el.tag === 'h1')
+    await site.call('edit', { edit: { type: 'text', id: title.id, index: 0, value: 'Возвраты' }, title: 'Текст' })
+    const ask = (name, number) => {
+      const url = `http://127.0.0.1:${site.server.httpServer.address().port}`
+      return fetch(`${url}/__tasweer/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url, 'x-tasweer-id': number }, body: '{}' })
+    }
+    // The connection is lost before the answer has come.
+    const lost = ask('apply', 'one').catch(() => null)
+    await new Promise((done) => setTimeout(done, 5))
+    await site.server.restart()
+    await lost
+    const answer = await (await ask('apply', 'one')).json()
+    assert.deepEqual([answer.applied, answer.edits.length], [['src/Page.tsx'], 0])
+    const model = await (await fetch(`http://127.0.0.1:${site.server.httpServer.address().port}/__tasweer/model`)).json()
+    assert.deepEqual([model.edits.length, model.written], [0, ['src/Page.tsx']])
+    assert.match(fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8'), /Возвраты/)
+  } finally {
+    await site.close()
+  }
+})
