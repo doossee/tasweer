@@ -413,25 +413,52 @@ test('строки сошлись, а код нет: файл соединяет
   assert.deepEqual([code.match(/import \{ Row \}/g).length, /a = Row[^]*e = Row/.test(code)], [1, true])
 })
 
-test('автора чужой версии называют, когда он один, а себя не называют', async () => {
+test('о каждом спорном месте известно, кто его поменял, когда и для чего, даже когда файл правили все', async () => {
   const { colleague, mine, push, repo } = pair()
-  const as = (name) => (colleague.git('config', 'user.name', name), colleague.git('config', 'user.email', `${name}@localhost`))
-  const env = ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'].map((name) => [name, process.env[name]])
-  for (const [name] of env) delete process.env[name]
+  const PAGE = (words, extra = '') => `export function Page() {
+  return (
+    <main className="${words.box ?? 'p-4'}">
+      <h1>${words.title ?? 'Платежи'}</h1>
+      <p>${words.text ?? 'Сегодня'}</p>
+${words.link === null ? '' : `      <a href="/all" title="${words.link ?? 'Все'}">Показать</a>\n`}      <b>${words.sum ?? 'Итого'}</b>${extra}
+    </main>
+  )
+}
+`
+  push({ 'app/Page.tsx': PAGE({}), 'app/notes.css': 'a {}\n\n\nb {}\n' })
+  await repo.fetch()
+  await repo.update()
+  const as = (name) => Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })
   try {
+    colleague.git('checkout', '-qb', 'feat/title')
     as('maria')
-    push({ 'app/b.tsx': text({ 1: 'их\n' }), 'other.txt': 'y' })
+    push({ 'app/Page.tsx': PAGE({ title: 'Приходы' }) }, 'wip')
+    colleague.git('checkout', '-q', 'develop')
     as('timur')
-    push({ 'other.txt': 'z' })
+    push({ 'app/Page.tsx': PAGE({ sum: 'Всего' }), 'app/notes.css': 'a { top: 0 }\n\n\nb {}\n' }, 'feat: сумма')
+    as('server')
+    colleague.git('merge', '-q', '--no-ff', '-m', "Merge branch 'feat/title' into 'develop'\n\nfeat(home): новый заголовок\n\nSee merge request team/site!7", 'feat/title')
+    as('olga')
+    push({ 'app/Page.tsx': PAGE({ title: 'Приходы', sum: 'Всего', link: null }) }, 'убрала ссылку')
     as('me')
-    push({ 'app/страница.tsx': text({ 1: 'с другого компьютера\n' }) })
+    push({ 'app/Page.tsx': PAGE({ title: 'Приходы', sum: 'Всего', link: null, box: 'p-8' }) }, 'с другого компьютера')
   } finally {
-    for (const [name, value] of env) process.env[name] = value
+    Object.assign(process.env, ME)
   }
   mine.git('config', 'user.email', 'me@localhost')
+  mine.put('app/Page.tsx', PAGE({ title: 'Выплаты', sum: 'Сумма', link: 'Каждая', box: 'p-6' }, '\n      <i>Новое</i>'))
+  mine.put('app/notes.css', 'a { left: 0 }\n\n\nb {}\n')
   await repo.fetch()
-  const authors = await repo.authorsOf(['app/b.tsx', 'other.txt', 'app/страница.tsx'], 'HEAD', 'origin/develop')
-  assert.deepEqual([...authors].map(([file, { name }]) => [file, name]).sort(), [['app/b.tsx', 'maria'], ['app/страница.tsx', null]])
+  const ground = await repo.ground()
+  const { disputes } = await repo.plan(ground)
+  const authors = await repo.authorsOf(disputes, ground.head, ground.tip, ground.moved)
+  assert.deepEqual(Object.fromEntries(disputes.map((d) => [d.kind === 'text' ? d.theirs.own : d.kind, Object.values({ ...authors.get(d.key), at: undefined })])), {
+    'Приходы': ['maria', undefined, 'feat(home): новый заголовок'],
+    'Всего': ['timur', undefined, 'feat: сумма'],
+    gone: ['olga', undefined, 'убрала ссылку'],
+    class: [null, undefined, 'с другого компьютера'],
+    lines: ['timur', undefined, 'feat: сумма'],
+  })
 })
 
 test('файл, который коллеги назвали иначе, получает то, что в нём поменяли в своих коммитах', async () => {

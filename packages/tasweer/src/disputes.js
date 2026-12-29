@@ -83,7 +83,7 @@ function version(d, side, say) {
 /**
  * @param {(import('./settle.js').Dispute & { file: string, texts: Record<'base' | 'mine' | 'theirs', string | null> })[]} disputes
  * @param {(file: string) => { live: object | null, words: ((way: string[]) => { key: string, locale: string } | null) | null }} at what the page has made of a file: its module with the drafts, and its phrases when it holds translations
- * @param {Map<string, { name: string | null, at: string }>} authors who has made the other version of a file
+ * @param {Map<string, { name: string | null, at: string, title: string | null }>} authors who has made the other version, by the keys of the disputes
  * @param {(dispute: { file: string, side: string | null }) => boolean} isUnseen whether the page cannot show what is chosen
  * @param {(text: string) => string | null} say what a string of the code says to a person, if it says anything
  */
@@ -132,7 +132,7 @@ export function plainDisputes(disputes, at, authors, isUnseen, say) {
       ...(phrase && { phrase }),
       ...(d.changes && { changes: d.changes }),
       ...Object.fromEntries(SIDES.map((side) => [side, d.kind === 'file' ? null : version(d, side, say)])),
-      who: authors.get(d.file) ?? null,
+      who: authors.get(d.key) ?? null,
     }
   })
 }

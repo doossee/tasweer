@@ -1,5 +1,6 @@
 // What two sides have made of one thing, in the words of a person who looks at the site and not at its code.
 import type { Choice, Dispute, Model, Side } from "@/lib/api"
+import { titleOf as calledSo, whenOf } from "@/lib/changes"
 import { colorWords, propName, valueName } from "@/lib/names"
 import { classLabel, colorOf, describeChange, propertyLabel } from "@/lib/properties"
 import { blockOf, quote, TAGS } from "@/lib/words"
@@ -150,6 +151,14 @@ export function headOf({ about, from, disputes }: Choice): string {
   const [name] = names
   if (names.size === 1 && name === null) return `Одно и то же изменилось здесь и ${onServer(from)}`
   return `Вы и ${names.size === 1 && name ? name : "коллеги"} меняли одно и то же`
+}
+
+/** What the others were doing when they changed it, in their own words. */
+export const aimOf = ({ who }: Dispute): string | null => (who?.title ? `«${calledSo(who.title).text}»` : null)
+/** The same for all of the disputes, when it was one change that has brought them, and when that was. */
+export function sharedAim({ disputes }: Choice, now?: Date): string | null {
+  const [first] = disputes
+  return first.who?.title && disputes.every(({ who }) => who?.title === first.who!.title && who.at === first.who!.at) ? `${aimOf(first)}, ${whenOf(first.who.at, now)}` : null
 }
 
 /** All that the others have made, in two words. */

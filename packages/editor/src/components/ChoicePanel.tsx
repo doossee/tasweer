@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { getPages, versionUrl, type Choice, type Dispute, type Model, type Side } from "@/lib/api"
-import { allTheirs, colorIn, compared, headOf, isHarmless, optionsOf, saidIn, storyOf, titleOf } from "@/lib/disputes"
+import { aimOf, allTheirs, colorIn, compared, headOf, isHarmless, optionsOf, saidIn, sharedAim, storyOf, titleOf } from "@/lib/disputes"
 import type { IconChoice } from "@/lib/icons"
 import { point } from "@/lib/pointed"
 import { pageName, placeName } from "@/lib/search"
@@ -91,11 +91,13 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor,
   /** New things of both sides do no harm to each other: they stay, whatever is said about the rest. */
   const plain = disputes.filter((d) => !isHarmless(d))
   const all = (["mine", "theirs"] as const).find((side) => plain.every((d) => sideOf(d) === side))
+  const aim = sharedAim(choice)
   return (
     <>
       <div data-choice={about} className="@container min-h-0 flex-1 overflow-y-auto pb-2">
         <div className="flex flex-col gap-1 px-4 pt-1 pb-3">
           <h3 className="font-medium text-pretty">{headOf(choice)}</h3>
+          {aim && <p className="text-pretty text-subtle">{aim}</p>}
           <PanelNote>
             {!isUpdate && "Пока они ждали, код в этих местах поменялся. "}
             Выберите, что оставить: сайт сразу покажет, как будет.
@@ -110,7 +112,7 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor,
         )}
         <div className="grid items-start gap-2 px-2 @2xl:grid-cols-2">
           {sorted.map((d) => (
-            <Card key={d.key} model={model} choice={choice} dispute={d} title={titles.current.get(d.key)!} away={awayOf(d)} side={sideOf(d)} onChoose={(side) => choose({ [d.key]: side })} onShow={onShow} resolveColor={resolveColor} drawIcon={drawIcon} />
+            <Card key={d.key} model={model} choice={choice} dispute={d} title={titles.current.get(d.key)!} aim={aim ? null : aimOf(d)} away={awayOf(d)} side={sideOf(d)} onChoose={(side) => choose({ [d.key]: side })} onShow={onShow} resolveColor={resolveColor} drawIcon={drawIcon} />
           ))}
         </div>
       </div>
@@ -132,10 +134,10 @@ const Snippet = ({ children }: { children: string }) => <code className="block m
 /** A text in which only the words that are new stand out. */
 const Words = ({ children, was }: { children: string; was: string }) => compared(children, was).map(({ text, same }, i) => <span key={i} className={cn(same && "text-muted-foreground")}>{text}</span>)
 
-type CardProps = { model: Model; choice: Choice; dispute: Dispute; title: ReturnType<typeof titleOf>; /** The page it is on, when that is not the open one. */ away?: string; side: Side; onChoose(side: Side): void; onShow(id: string): void } & Pick<Props, "resolveColor" | "drawIcon">
+type CardProps = { model: Model; choice: Choice; dispute: Dispute; title: ReturnType<typeof titleOf>; /** What the others have changed it for, when that is not said for all. */ aim: string | null; /** The page it is on, when that is not the open one. */ away?: string; side: Side; onChoose(side: Side): void; onShow(id: string): void } & Pick<Props, "resolveColor" | "drawIcon">
 
 /** One thing in two versions. */
-function Card({ model, choice, dispute: d, title, away, side, onChoose, onShow, resolveColor, drawIcon }: CardProps) {
+function Card({ model, choice, dispute: d, title, aim, away, side, onChoose, onShow, resolveColor, drawIcon }: CardProps) {
   const [coded, setCoded] = useState(false)
   const shown = d.id && model.elements[d.id] ? d.id : null
   // The block that is pointed at may change under the pointer.
@@ -191,7 +193,7 @@ function Card({ model, choice, dispute: d, title, away, side, onChoose, onShow, 
           const color = o.side === "both" ? null : colorIn(d, o.side)
           const paint = color?.name ? resolveColor(color.name) : color?.value && CSS.supports("color", color.value) ? color.value : null
           return (
-            <Option key={o.side} value={o.side} whose={o.whose} title={(o.side === "theirs" && when) || undefined} picture={pictured && o.side !== "both" ? versionUrl(d.key, o.side) : undefined} color={paint || undefined} icon={o.side === "both" ? undefined : d[o.side]?.icon} drawIcon={drawIcon}>
+            <Option key={o.side} value={o.side} whose={o.whose} title={(o.side === "theirs" && when) || undefined} picture={pictured && o.side !== "both" ? versionUrl(d.key, o.side) : undefined} color={paint || undefined} icon={o.side === "both" ? undefined : d[o.side]?.icon} drawIcon={drawIcon} aim={o.side === "theirs" ? aim : null}>
               {o.text === null ? <Snippet>{code || "Ничего"}</Snippet> : <span className="line-clamp-6">{was === null ? o.text : <Words was={was}>{o.text}</Words>}</span>}
               {coded && o.text !== null && code && <span className="mt-1 block text-muted-foreground"><Snippet>{code}</Snippet></span>}
             </Option>
@@ -204,7 +206,7 @@ function Card({ model, choice, dispute: d, title, away, side, onChoose, onShow, 
 }
 
 /** One of the versions. A press puts it on the site at once. */
-function Option({ value, whose, title, picture, color, icon, drawIcon, children }: { value: Side; whose: string; title?: string; picture?: string; color?: string; icon?: IconChoice; children: ReactNode } & Pick<Props, "drawIcon">) {
+function Option({ value, whose, title, picture, color, icon, aim, drawIcon, children }: { value: Side; whose: string; title?: string; picture?: string; color?: string; icon?: IconChoice; aim: string | null; children: ReactNode } & Pick<Props, "drawIcon">) {
   const [face, setFace] = useState<string | null>(null)
   useEffect(() => {
     let on = true
@@ -217,12 +219,18 @@ function Option({ value, whose, title, picture, color, icon, drawIcon, children 
       title={title}
       className={cn(
         "group/option flex w-full min-w-0 gap-2 rounded-lg px-2 py-1.5 text-left text-subtle transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:bg-secondary data-[state=checked]:text-foreground",
-        picture ? "flex-col justify-between" : "items-start"
+        picture ? "flex-col" : "items-start"
       )}
     >
       {color && <span className="flex h-5 items-center"><Swatch color={color} /></span>}
       {face && <span className="flex h-5 shrink-0 items-center [&_svg]:size-4"><IconFace face={face} /></span>}
-      {picture ? <img src={picture} alt="" className="max-h-28 w-full rounded-md object-contain" /> : <span className="min-w-0 flex-1 wrap-anywhere">{children}</span>}
+      {picture && <img src={picture} alt="" className="max-h-28 w-full rounded-md object-contain" />}
+      {(!picture || aim) && (
+        <span className={cn("min-w-0 wrap-anywhere", picture ? "order-last" : "flex-1")}>
+          {!picture && children}
+          {aim && <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{aim}</span>}
+        </span>
+      )}
       <span className={cn("flex h-5 shrink-0 items-center gap-1 text-xs text-muted-foreground", picture ? "w-full justify-between" : "max-w-32")}>
         <span className="truncate">{whose}</span>
         <Check className="size-3.5 shrink-0 text-foreground opacity-0 group-data-[state=checked]/option:opacity-100" />
