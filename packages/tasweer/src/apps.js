@@ -37,8 +37,7 @@ export function otherIn(dir) {
   const has = (...names) => names.some((name) => fs.existsSync(path.join(dir, name)))
   const all = asked(dir)
   const name =
-    has('pubspec.yaml') ? 'Flutter'
-    : 'nuxt' in all ? 'Nuxt'
+    'nuxt' in all ? 'Nuxt'
     : 'next' in all ? 'Next.js'
     : 'react-native' in all ? 'React Native'
     : '@angular/core' in all ? 'Angular'

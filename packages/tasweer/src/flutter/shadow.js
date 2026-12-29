@@ -1,0 +1,174 @@
+// A copy of the project that the app is started from. The code in it has the drafts, and everything else is the project's own: nothing
+// is written into the project while the person only tries things.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { MARKED } from '../dart/lex.js'
+import { isDart } from '../dart/module.js'
+import { unmarked } from '../ids.js'
+import { configOf } from './packages.js'
+
+/** What belongs to other platforms, to tools, or to the copy itself. */
+const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'android', 'ios', 'macos', 'windows', 'linux', 'test', 'integration_test', 'test_driver', 'node_modules'])
+/** The folder in `lib` with what Tasweer adds. */
+export const OWN = 'tasweer_bridge'
+const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
+
+const PAGE = `<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <title>Flutter</title>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
+`
+
+function write(file, text) {
+  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+  return true
+}
+
+export class Shadow {
+  /**
+   * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, script: string }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, and `script` the address of what the page needs
+   */
+  constructor(about) {
+    Object.assign(this, about)
+    /** What was written last, by the names of files. */
+    this.texts = new Map()
+  }
+
+  /** Makes all that the app needs beside its own code. */
+  make({ takesArgs }) {
+    const { root, dir, name } = this
+    fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
+    for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
+    this.#link()
+    this.#packages()
+    this.#page()
+    const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text)
+    put('bridge.dart', fs.readFileSync(path.join(PARTS, 'bridge.dart'), 'utf8'))
+    // Only a newer Dart tells by itself where something was made.
+    const knows = fs.existsSync(path.join(this.sdk, 'bin', 'cache', 'dart-sdk', 'lib', 'developer', 'creation_tracking.dart'))
+    put('place.dart', fs.readFileSync(path.join(PARTS, knows ? 'place.dart' : 'place_before.dart'), 'utf8'))
+    put('version.dart', versionIn(0))
+    const args = takesArgs ? ['List<String> args', 'args'] : ['', '']
+    write(this.start, `import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;\n\nimport 'bridge.dart';\nimport 'version.dart';\n\nvoid main(${args[0]}) {\n  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href)});\n  app.main(${args[1]});\n}\n`)
+  }
+  /** The file that the app starts from here. */
+  get start() {
+    return path.join(this.dir, 'lib', OWN, 'main.dart')
+  }
+
+  /** Pictures, fonts and the rest stay where they are. */
+  #link() {
+    const { root, dir } = this
+    const wanted = new Set(fs.readdirSync(root).filter((file) => !file.startsWith('.') && !ASIDE.has(file)))
+    for (const file of fs.readdirSync(dir)) {
+      const full = path.join(dir, file)
+      const isLink = fs.lstatSync(full).isSymbolicLink()
+      if (isLink && (!wanted.has(file) || fs.readlinkSync(full) !== path.join(root, file))) fs.unlinkSync(full)
+      else if (isLink) wanted.delete(file)
+    }
+    for (const file of wanted) if (!fs.existsSync(path.join(dir, file))) fs.symlinkSync(path.join(root, file), path.join(dir, file))
+  }
+
+  /** The app takes its packages from where the project does, and its own code from here. */
+  #packages() {
+    const { root, dir, name } = this
+    const file = configOf(root)
+    const base = path.dirname(file)
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const packages = config.packages.map((one) => (one.name === name ? { ...one, rootUri: '../' } : { ...one, rootUri: one.rootUri.startsWith('file:') ? one.rootUri : pathToFileURL(path.resolve(base, decodeURIComponent(one.rootUri))).href }))
+    write(path.join(dir, '.dart_tool', 'package_config.json'), JSON.stringify({ ...config, packages }, null, 2))
+    const graph = path.join(base, 'package_graph.json')
+    if (!fs.existsSync(graph)) return
+    const known = JSON.parse(fs.readFileSync(graph, 'utf8'))
+    write(path.join(dir, '.dart_tool', 'package_graph.json'), JSON.stringify({ ...known, roots: [name] }, null, 2))
+  }
+
+  /** The page that the app stands on: that of the project, when it has one, with the script that the editor sees the app by. */
+  #page() {
+    const { root, dir, script } = this
+    const own = path.join(root, 'web')
+    const [has, index] = [fs.existsSync(own), path.join(own, 'index.html')]
+    if (has) for (const file of fs.readdirSync(own, { recursive: true })) {
+      const from = path.join(own, file)
+      if (file !== 'index.html' && fs.statSync(from).isFile()) {
+        fs.mkdirSync(path.dirname(path.join(dir, 'web', file)), { recursive: true })
+        fs.copyFileSync(from, path.join(dir, 'web', file))
+      }
+    }
+    const page = fs.existsSync(index) ? fs.readFileSync(index, 'utf8') : PAGE
+    const tag = `<script src="${script}"></script>`
+    write(path.join(dir, 'web', 'index.html'), /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (head) => `${head}\n  ${tag}`) : tag + page)
+  }
+
+  /**
+   * Puts the code there as the page is to show it.
+   * @param {Map<string, string | null>} files texts by their names in the project, and null for one that is gone
+   * @returns {boolean} whether anything has changed
+   */
+  put(files) {
+    let isNew = false
+    for (const [file, text] of files) {
+      if (this.texts.get(file) === text) continue
+      const at = path.join(this.dir, file)
+      if (text === null) fs.rmSync(at, { force: true })
+      else write(at, text)
+      this.texts.set(file, text)
+      isNew = true
+    }
+    return isNew
+  }
+
+  /** Takes away what an earlier copy has left. */
+  tidy(files) {
+    const known = new Set([...files, ...['main', 'bridge', 'place', 'version'].map((name) => `lib/${OWN}/${name}.dart`)])
+    const lib = path.join(this.dir, 'lib')
+    for (const one of fs.readdirSync(lib, { recursive: true, withFileTypes: true })) {
+      const full = path.join(one.parentPath ?? one.path, one.name)
+      if (one.isFile() && !known.has(path.relative(this.dir, full).split(path.sep).join('/'))) fs.rmSync(full)
+    }
+  }
+
+  /** From now on new widgets are known to be of this version of the code. */
+  number(version) {
+    write(path.join(this.dir, 'lib', OWN, 'version.dart'), versionIn(version))
+  }
+}
+const versionIn = (n) => `/// The number of the code that runs now: a widget is told by its place, and places change.\nint version() => ${n};\n`
+
+/**
+ * Where the widgets of a file stand in the code that runs, the way Flutter tells of them. That code has no marks.
+ * @param {object} mod a file with its drafts
+ * @returns {[number, number, string, string, (string | null)[]?][]} line and column, the id, the name of the widget, and the pieces of its words when the code puts some of them in
+ */
+export function placesOf(mod) {
+  const marks = [...mod.code.matchAll(new RegExp(MARKED.source, 'g'))].map((m) => ({ start: m.index, end: m.index + m[0].length }))
+  const plain = unmarked(mod.code)
+  const starts = [0]
+  for (let i = plain.indexOf('\n'); i >= 0; i = plain.indexOf('\n', i + 1)) starts.push(i + 1)
+  let [gone, next, line] = [0, 0, 0]
+  return [...mod.elements.values()].sort((a, b) => a.at - b.at).map(({ id, at, tag, pieces }) => {
+    while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
+    const place = at - gone
+    while (line + 1 < starts.length && starts[line + 1] <= place) line++
+    const said = pieces?.some((piece) => piece.slot) ? [pieces.map((piece) => piece.words ?? null)] : []
+    return [line + 1, place - starts[line] + 1, id, tag, ...said]
+  })
+}
+
+/** Files of `lib`, those too that are not code. */
+export function filesIn(root) {
+  const lib = path.join(root, 'lib')
+  if (!fs.existsSync(lib)) return []
+  return fs.readdirSync(lib, { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => path.relative(root, path.join(one.parentPath ?? one.path, one.name)).split(path.sep).join('/'))
+}
+export { isDart }

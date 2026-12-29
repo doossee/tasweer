@@ -55,7 +55,8 @@ export class FlutterProject extends Project {
       isFixed: (file) => !this.isInside(file) && !this.lib.near?.some((dir) => file.startsWith(dir)),
     })
     this.learn()
-    if (!about.options?.ui) this.uiDir = findUi(this.filesLike(/\.dart$/)) ?? 'lib/ui'
+    this.foundUi = about.options?.ui ?? findUi(this.filesLike(/\.dart$/))
+    this.uiDir = this.foundUi ?? 'lib/ui'
   }
 
   /** Whether a file is one of those that the person edits here, and not of a package. */
@@ -160,7 +161,7 @@ export class FlutterProject extends Project {
   }
 
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
-  async infoOf({ thing, how, told, around, words, pieces, nameAt, way, holds, look, ...el }, mod, mods) {
+  async infoOf({ thing, how, told, around, words, pieces, nameAt, at, way, holds, look, ...el }, mod, mods) {
     const info = await super.infoOf(el, mod, mods)
     return { ...info, component: this.keyOfThing(thing), icon: undefined }
   }
@@ -226,6 +227,27 @@ export class FlutterProject extends Project {
   /** Themes of an app are made in the code, and cannot be changed here yet. */
   skin() {
     return (this.noSkin ??= readSkin({}, { files: [], text: () => '' }))
+  }
+
+  /** An edit that the app cannot be made with is none: `compile` is there while the app runs, and throws. */
+  async stageAll(edits) {
+    return this.#made(await super.stageAll(edits))
+  }
+  async paste(...about) {
+    return this.#made(await super.paste(...about))
+  }
+  async #made(done) {
+    if (!this.isAsked) await this.compile?.(done.files)
+    return done
+  }
+  /** Asked while a block is carried over the page, and there the app has to stay as it is. */
+  async refusal(change) {
+    this.isAsked = true
+    try {
+      return await super.refusal(change)
+    } finally {
+      this.isAsked = false
+    }
   }
 
   /** What is behind the colours that the pages use, whether or not the project has a name for them. */

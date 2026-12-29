@@ -1,5 +1,6 @@
 // Kinds of projects that Tasweer opens. Each has a file here that tells how to know such a project and how to start it, and
 // asks for all the rest only when it is started: the app for the desktop reads this list too, and it is not to wait for that.
+import { flutter } from './flutter.js'
 import { vite } from './vite.js'
 
 /**
@@ -19,7 +20,7 @@ import { vite } from './vite.js'
  */
 
 /** Those that are told by more than others come first: a site of theirs may have the marks of others too. @type {Platform[]} */
-export const PLATFORMS = [vite]
+export const PLATFORMS = [flutter, vite]
 
 /** What kind of project a folder holds. */
 export const platformOf = (dir) => PLATFORMS.find((platform) => platform.isIn(dir)) ?? null

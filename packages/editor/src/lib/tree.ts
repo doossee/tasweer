@@ -1,5 +1,6 @@
-// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of Vue in the same shape.
+// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of Vue in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
+import { mirrorRoot, widgetsAt } from './flutter'
 import { vueFiberOf, vueRoots } from './vue'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
@@ -43,6 +44,14 @@ export function sentFrom(words: Node): string[] {
 
 export function readTree(doc: Document): Tree {
   const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
+  const add = (node: TreeNode) => {
+    ;(node.parent ? node.parent.children : tree.roots).push(node)
+    tree.all.push(node)
+    const same = tree.byId.get(node.id)
+    if (same) same.push(node)
+    else tree.byId.set(node.id, [node])
+    return node
+  }
   const standing = new Map<Fiber, TreeNode>()
   /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
   const handed = (id: string, { type, _debugOwner: by }: Fiber) => {
@@ -57,12 +66,7 @@ export function readTree(doc: Document): Tree {
       const id = fiber.memoizedProps?.['data-tsv']
       // A component hands its id down to its own root element: that is still the same node.
       if (typeof id === 'string' && parent?.id !== id) {
-        node = { id, parent, children: [], doms: [], ...handed(id, fiber) }
-        ;(parent ? parent.children : tree.roots).push(node)
-        tree.all.push(node)
-        const same = tree.byId.get(id)
-        if (same) same.push(node)
-        else tree.byId.set(id, [node])
+        node = add({ id, parent, children: [], doms: [], ...handed(id, fiber) })
         waiting = [...pending, node]
       }
       if (typeof id === 'string') standing.set(fiber, node!)
@@ -83,6 +87,17 @@ export function readTree(doc: Document): Tree {
     walk(container.stateNode.current.child, null, [])
   }
   for (const root of vueRoots(doc)) walk(root, null, [])
+
+  const plant = (holder: Element, parent: TreeNode | null) => {
+    for (const dom of holder.children) {
+      let node = parent
+      for (const id of widgetsAt(dom)) node = add({ id, parent: node, children: [], doms: [dom] })
+      if (node !== parent) tree.byDom.set(dom, node!)
+      plant(dom, node)
+    }
+  }
+  const mirror = mirrorRoot(doc)
+  if (mirror) plant(mirror, null)
   return tree
 }
 

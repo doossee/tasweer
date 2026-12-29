@@ -15,6 +15,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
+import { mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -280,7 +281,7 @@ export function DeviceFrame(props: Props) {
       const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
       // A click puts it away, and the page is as empty as before.
       if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
-      latest.current.onHealth(overlay || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null))
+      latest.current.onHealth(overlay || mirrorOf(d)?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null))
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -421,6 +422,9 @@ export function DeviceFrame(props: Props) {
     given.current = path
     const now = addressIn(iframe.current!)
     if (now === path) return
+    // An app of Flutter goes to its pages by itself, and would be loaded anew from the beginning.
+    const app = mirrorOf(doc())
+    if (app) return app.go(path)
     // Another place on the same page loads nothing.
     moving.current = now !== pageOf(path)
     iframe.current!.contentWindow!.location.replace(path)

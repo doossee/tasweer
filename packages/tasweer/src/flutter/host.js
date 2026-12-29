@@ -1,0 +1,227 @@
+// A Flutter app in the editor: it runs from a copy of the project that has the drafts, and everything that the browser asks goes through here.
+import fs from 'node:fs'
+import http from 'node:http'
+import net from 'node:net'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isDart } from '../dart/module.js'
+import { openDesk } from '../desk.js'
+import { EditError, StartError } from '../errors.js'
+import { unmarked } from '../ids.js'
+import { FlutterProject } from './project.js'
+import { problemsIn, Runner } from './runner.js'
+import { filesIn, placesOf, Shadow } from './shadow.js'
+
+const MIRROR = fileURLToPath(new URL('./app/mirror.js', import.meta.url))
+const NEWS = '/__tasweer/flutter/news'
+const SCRIPT = '/__tasweer/flutter/mirror.js'
+
+/** A port that nobody has, this one if it is free. */
+const freePort = (wanted = 0) =>
+  new Promise((done, failed) => {
+    const server = net.createServer()
+    server.once('error', (error) => (wanted ? freePort().then(done, failed) : failed(error)))
+    server.listen(wanted, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => done(port))
+    })
+  })
+
+/** The first thing that is wrong, in a line. */
+const saidOf = (problem) => {
+  const [first] = problemsIn(problem)
+  return first ? `${first.message} (${first.file}, строка ${first.line})` : problem.split('\n')[0]
+}
+
+/** The file that the app starts from: the usual one, or the first of those for different versions of it. */
+export function entryOf(root, options = {}) {
+  if (options.entry) return options.entry
+  if (fs.existsSync(path.join(root, 'lib', 'main.dart'))) return 'lib/main.dart'
+  const others = filesIn(root).filter((file) => /^lib\/main_\w+\.dart$/.test(file))
+  return others.find((file) => /dev|debug|local/.test(file)) ?? others[0] ?? null
+}
+
+/**
+ * @param {string} root
+ * @param {{ version: string, sdk: string }} found
+ * @param {import('../platforms/index.js').How} how
+ * @returns {Promise<string>} the address of the app
+ */
+export async function startFlutter(root, { version, sdk }, { base = '/', port, doing }) {
+  const logger = { info: (text) => console.log(text), error: (text) => console.error(text) }
+  const listeners = new Set()
+  /** What the page has to know when it is loaded, and what it hears later. */
+  let places = { version: 0, files: {} }
+  const tell = (event, data = {}, to = listeners) => {
+    for (const res of to) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
+  let answers
+  const listening = new Promise((done) => (answers = done))
+  let shadow, runner, desk
+
+  /** The code of a file as the page is to show it, and where its widgets are then. */
+  const shownIn = (project, file) => {
+    const mod = project.isModule(file) ? project.readOrNull(file) : null
+    if (!mod) return { text: project.isCode(file) ? project.shownText(file) : null, places: [] }
+    const live = project.shown(mod)
+    return { text: unmarked(live.code), places: placesOf(live) }
+  }
+  const isThere = (project, file) => project.exists(file) || project.created().includes(file)
+  /**
+   * Shows these files as they are now.
+   * @returns {Promise<string | null>} what is wrong with them, when the app cannot be made with that code
+   */
+  const show = async (files) => {
+    const { project } = desk
+    const texts = new Map()
+    const told = {}
+    for (const file of files) {
+      if (!file.startsWith('lib/')) continue
+      const now = isThere(project, file) ? shownIn(project, file) : { text: null, places: [] }
+      texts.set(file, now.text === null && isThere(project, file) ? project.text(file) : now.text)
+      if (isDart(file)) told[file.slice(4)] = now.places
+    }
+    if (![...texts].some(([file, text]) => shadow.texts.get(file) !== text)) return project.problem
+    const version = places.version + 1
+    shadow.put(texts)
+    shadow.number(version)
+    tell('places', { version, files: told })
+    places = { version, files: { ...places.files, ...told } }
+    return runner.reload()
+  }
+  /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
+  const compile = async (changed) => {
+    const { project } = desk
+    const files = changed.filter((file) => file.startsWith('lib/'))
+    // Code that was wrong before says nothing about this edit.
+    if (!runner.isOpen || project.showOriginal || project.problem) return
+    const before = new Map(files.map((file) => [file, shadow.texts.get(file) ?? null]))
+    const { files: at } = places
+    const problem = await show(files)
+    if (!problem) return
+    shadow.put(before)
+    places = { ...places, files: at }
+    tell('places', { version: places.version, files: Object.fromEntries(files.map((file) => [file.slice(4), at[file.slice(4)] ?? []])) })
+    const [first] = problemsIn(problem)
+    throw new EditError(`С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: ${first?.message ?? problem.split('\n')[0]}`)
+  }
+  /** What is written down for the app and what is read of it go one after another. */
+  let turn = Promise.resolve()
+  const inTurn = (run) => {
+    const mine = turn.then(run)
+    turn = mine.catch(() => {})
+    return mine
+  }
+
+  const host = {
+    platform: 'flutter', title: `Flutter ${version}`, root, base, logger, listening,
+    resolve: async () => null,
+    makeProject: (about) => new FlutterProject(about),
+    async refresh(files) {
+      if (!runner?.isOpen) return
+      const { project } = desk
+      const problem = await inTurn(() => show(files))
+      if (problem !== project.problem) tell('problem', { text: problem && saidOf(problem) })
+      project.problem = problem
+    },
+    reload: () => tell('reload'),
+    send: tell,
+    modules: () => [],
+    loaded: () => [],
+  }
+  desk = await openDesk(host)
+  const { project } = desk
+  const entry = entryOf(root, desk.options)
+  if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
+  const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
+  shadow = new Shadow({ root, sdk, dir: path.join(root, '.tasweer', 'flutter'), name: project.name, entry, script: SCRIPT })
+  shadow.make({ takesArgs: Boolean(main?.params?.list?.length) })
+  const files = [...new Set([...filesIn(root), ...project.created()])]
+  shadow.tidy(files)
+  const told = {}
+  for (const file of files) {
+    const { text, places: at } = shownIn(project, file)
+    if (text === null) {
+      fs.mkdirSync(path.dirname(path.join(shadow.dir, file)), { recursive: true })
+      fs.copyFileSync(path.join(root, file), path.join(shadow.dir, file))
+      continue
+    }
+    shadow.put(new Map([[file, text]]))
+    if (isDart(file)) told[file.slice(4)] = at
+  }
+  places = { version: 0, files: told }
+
+  project.compile = (files) => inTurn(() => compile(files))
+
+  const log = process.env.TASWEER_LOG ? (line) => fs.appendFileSync(process.env.TASWEER_LOG, `${line}\n`) : () => {}
+  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log })
+  process.once('exit', () => runner.close())
+  doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
+  try {
+    await runner.open((step) => log(step))
+  } catch (error) {
+    const [first] = problemsIn(error.message)
+    throw new StartError(first ? `приложение не собирается: ${saidOf(error.message)}.` : `приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)
+  }
+
+  const pass = (req, res, address = req.url) => {
+    const upstream = http.request({ host: '127.0.0.1', port: runner.port, method: req.method, path: address, headers: { ...req.headers, host: `127.0.0.1:${runner.port}` } }, (answer) => {
+      res.writeHead(answer.statusCode, answer.headers)
+      answer.pipe(res)
+    })
+    upstream.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end('Приложение сейчас не отвечает.')))
+    req.pipe(upstream)
+  }
+  const server = http.createServer((req, res) => {
+    const [route] = req.url.split('?')
+    if (route === SCRIPT) return void res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(fs.readFileSync(MIRROR))
+    if (route === NEWS) {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+      listeners.add(res)
+      res.on('close', () => listeners.delete(res))
+      tell('places', places, [res])
+      if (project.problem) tell('problem', { text: saidOf(project.problem) }, [res])
+      return
+    }
+    void desk.handle(req, res, (error) => {
+      if (error) return void res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end(String(error.stack))
+      // A page of the app is always the same file, whatever its address is.
+      pass(req, res, req.method === 'GET' && /text\/html/.test(req.headers.accept ?? '') && !/\.\w+$/.test(route) ? '/' : req.url)
+    })
+  })
+  // The app is told of new code through a socket of the tool.
+  server.on('upgrade', (req, socket, head) => {
+    const upstream = net.connect(runner.port, '127.0.0.1', () => {
+      const headers = Object.entries({ ...req.headers, host: `127.0.0.1:${runner.port}`, ...(req.headers.origin && { origin: runner.address }) }).map(([name, value]) => `${name}: ${value}`)
+      upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`)
+      upstream.write(head)
+      socket.pipe(upstream).pipe(socket)
+    })
+    for (const [one, other] of [[socket, upstream], [upstream, socket]]) one.on('error', () => other.destroy())
+  })
+  const open = await freePort(port || 5273)
+  await new Promise((done, failed) => server.once('error', failed).listen(open, '127.0.0.1', done))
+  const address = `http://localhost:${open}${base}`
+  answers(address)
+
+  let timer
+  const changed = new Set()
+  const watcher = fs.watch(path.join(root, 'lib'), { recursive: true }, (_, name) => {
+    if (!name) return
+    const file = `lib/${name.split(path.sep).join('/')}`
+    changed.add(file)
+    clearTimeout(timer)
+    timer = setTimeout(async () => {
+      const files = [...changed]
+      changed.clear()
+      for (const one of files) desk.seen(fs.existsSync(path.join(root, one)) ? 'change' : 'unlink', path.join(root, one))
+      await host.refresh(files)
+    }, 60)
+  })
+  server.once('close', () => {
+    watcher.close()
+    runner.close()
+    desk.close()
+  })
+  return address
+}

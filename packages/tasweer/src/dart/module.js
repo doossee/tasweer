@@ -203,7 +203,7 @@ export function parseDart(file, code, draft = false) {
       texts: (pieces ?? []).flatMap(({ words: text }, i) => (text?.trim() ? [{ index: i, value: text.trim() }] : [])),
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
       marked: true, node, mark, listNode: ctx.list, unitNode, whole, slot,
-      thing, how, told, around: ctx.around, words, pieces, nameAt: found.nameAt, way, holds: ctx.holds ?? null,
+      thing, how, told, around: ctx.around, words, pieces, nameAt: found.nameAt, at: at.start, way, holds: ctx.holds ?? null,
     }
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
     // Any widget stands somehow among others, also one that draws itself in its own way.

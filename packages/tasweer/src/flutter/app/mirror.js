@@ -1,0 +1,276 @@
+// Runs in the page of a Flutter app that is open in Tasweer. Flutter paints on one canvas, and this keeps an element over it for each
+// widget of the project: in the same place, with the same words and look, and out of sight. The editor works with those as with any other page.
+(() => {
+  const APART = 'http://www.w3.org/2000/svg'
+  const root = document.createElement('div')
+  root.id = 'tasweer-mirror'
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(`
+    #tasweer-mirror { position: fixed; inset: 0; opacity: 0; pointer-events: none; overflow: hidden; z-index: 2147483000 }
+    html:has(#tasweer-quiet) #tasweer-mirror { pointer-events: auto }
+    :where(#tasweer-mirror *) { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0 solid transparent; min-width: 0; min-height: 0; scrollbar-width: none; font-family: Roboto, sans-serif }
+    :where(#tasweer-mirror .tasweer-end) { width: 1px; height: 1px }
+    #tasweer-mirror :popover-open { position: fixed; right: auto; bottom: auto; width: max-content; height: auto; overflow: visible; background: none; color: transparent }
+    #tasweer-mirror :popover-open * { position: static }
+    #tasweer-mirror :popover-open ::selection { color: transparent; background: rgb(64 132 255 / 0.35) }
+  `)
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+
+  /** The numbers of the code, and where its widgets were then. */
+  const versions = new Map()
+  /** The elements by the keys of what they stand for. */
+  const known = new Map()
+  const oneOf = (dom) => [...known.values()].find((one) => one.dom === dom)
+  let last = ['[]', 0]
+  let app = null
+  /** The page has been told to scroll by the app, so the app is not told in return. */
+  const quiet = new WeakSet()
+
+  /** `12 pages/home.dart:4:7 Text` → what the project knows of the widget that is made there. */
+  const widgetAt = (made) => {
+    const [, version, file, place, name] = made.match(/^(\d+) (.+?\.dart):(\d+:\d+) (\S+)/) ?? []
+    const found = versions.get(Number(version))?.[file]?.get(place)
+    // Something that was kept from an older code may point at another widget by now.
+    return found && found.tag.split('.')[0] === name.replace(/<.*/, '') ? found : null
+  }
+
+  const make = ({ key, kind }) => {
+    const dom = kind === 'svg' ? document.createElementNS(APART, 'svg') : document.createElement(kind)
+    const index = sheet.insertRule(`.tw${key} {}`, sheet.cssRules.length)
+    const one = { key, kind, dom, rule: sheet.cssRules[index], css: '', text: null, version: 0, end: null }
+    dom.classList.add(`tw${key}`)
+    known.set(key, one)
+    return one
+  }
+  const drop = (one) => {
+    known.delete(one.key)
+    const index = [...sheet.cssRules].indexOf(one.rule)
+    if (index >= 0) sheet.deleteRule(index)
+    one.dom.remove()
+  }
+
+  /** Words that the code writes out and those that it puts in are apart, as they are on any other page. */
+  const piecesOf = (text, said) => {
+    if (!said) return text ? [text] : []
+    const escaped = said.map((words) => (words === null ? '([\\s\\S]*?)' : `(${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`))
+    const found = text.match(new RegExp(`^${escaped.join('')}$`))
+    return (found ? found.slice(1) : [text]).filter(Boolean)
+  }
+  const write = (one, text, said) => {
+    const pieces = piecesOf(text, said)
+    const now = [...one.dom.childNodes].filter((n) => n.nodeType === 3)
+    if (now.length === pieces.length && now.every((n, i) => n.nodeValue === pieces[i])) return
+    for (const n of now) n.remove()
+    one.dom.prepend(...pieces.map((words) => document.createTextNode(words)))
+  }
+
+  const n = (value) => `${Math.round(value * 100) / 100}px`
+  function show(json, version) {
+    const isNew = version !== last[1]
+    last = [json, version]
+    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll }))
+    const seen = new Set()
+    const places = new Map([[0, { x: 0, y: 0, left: 0, top: 0, dom: root }]])
+    const after = new Map()
+    for (const box of boxes) {
+      let one = known.get(box.key)
+      if (one && one.kind !== box.kind) drop(one), (one = null)
+      one ??= make(box)
+      seen.add(box.key)
+      const { dom } = one
+      const holder = places.get(box.parent) ?? places.get(0)
+      const [left, top] = box.scroll ? box.scroll : [0, 0]
+      places.set(box.key, { x: box.x, y: box.y, left, top, dom })
+      // The order of the page is the order in which things are painted.
+      const before = after.get(holder.dom)
+      const next = before ? before.nextSibling : [...holder.dom.childNodes].find((node) => node.nodeType === 1) ?? null
+      if (dom.parentNode !== holder.dom || (before ? dom.previousSibling !== before : dom !== next)) holder.dom.insertBefore(dom, next)
+      after.set(holder.dom, dom)
+      if (typed?.one === one) {
+        typed.box = box
+        lay()
+        continue
+      }
+      const css = `left:${n(box.x - holder.x + holder.left)};top:${n(box.y - holder.y + holder.top)};width:${n(box.width)};height:${n(box.height)};${box.scroll ? 'overflow:auto;' : ''}${box.css}`
+      if (one.css !== css) {
+        // How a thing looks is told apart from where it is: the editor waits for the first.
+        const look = box.css
+        one.rule.style.cssText = css
+        if (one.look !== undefined && one.look !== look) dom.setAttribute('class', `tw${box.key} v${++one.version}`)
+        Object.assign(one, { css, look })
+      }
+      const widgets = box.made.map(widgetAt).filter(Boolean)
+      dom.tasweer = widgets.map(({ id }) => id)
+      const said = dom.tasweer.join(' ')
+      if (dom.getAttribute('data-tsv') !== said) said ? dom.setAttribute('data-tsv', said) : dom.removeAttribute('data-tsv')
+      if (box.text !== null) write(one, box.text, widgets.at(-1)?.said)
+      if (box.scroll) {
+        const [x, y, right, bottom] = box.scroll
+        one.end ??= Object.assign(document.createElement('div'), { className: 'tasweer-end' })
+        if (one.end.parentNode !== dom) dom.append(one.end)
+        one.end.style.cssText = `left:${n(right + box.width - 1)};top:${n(bottom + box.height - 1)}`
+        if (Math.abs(dom.scrollLeft - x) > 0.5 || Math.abs(dom.scrollTop - y) > 0.5) {
+          quiet.add(dom)
+          dom.scrollTo({ left: x, top: y, behavior: 'instant' })
+        }
+      } else if (one.end) one.end = void one.end.remove()
+    }
+    for (const one of [...known.values()]) if (!seen.has(one.key)) drop(one)
+    if (!root.isConnected) document.body?.append(root)
+    if (!isNew) return
+    clearTimeout(said)
+    // What is tried on goes over the new code too, until the editor takes it off.
+    for (const one of known.values()) if (one.worn) wear(one, true)
+  }
+
+  root.addEventListener('scroll', ({ target }) => {
+    if (quiet.delete(target)) return
+    const one = oneOf(target)
+    if (one) app?.scroll(one.key, target.scrollLeft, target.scrollTop)
+  }, true)
+
+  // What presses something here means the app.
+  const PRESS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']
+  for (const type of PRESS) root.addEventListener(type, (e) => {
+    if (e.isTrusted) return
+    e.stopImmediatePropagation()
+    const { clientX, clientY, pointerId, pointerType, isPrimary, buttons } = e
+    const goal = document.querySelector('flutter-view')
+    goal?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX, clientY, pointerId, pointerType, isPrimary, buttons, button: type === 'pointermove' ? -1 : 0 }))
+  }, true)
+
+  // --- Looks that are tried on ------------------------------------------------------------------------------------------------------
+
+  const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
+  /** What the app can read: a number of pixels, a word, or a colour in four numbers. */
+  const valueOf = (value) => {
+    if (/^-?[\d.]+(px)?$/.test(value)) return Number.parseFloat(value)
+    if (!/^(rgb|color|ok|hsl|hwb|lab|lch|#)/.test(value)) return value
+    pen.clearRect(0, 0, 1, 1)
+    pen.fillStyle = value
+    pen.fillRect(0, 0, 1, 1)
+    return [...pen.getImageData(0, 0, 1, 1).data]
+  }
+  /** The editor writes a look that is not in the code yet straight on an element, and the app shows it on the canvas. */
+  function wear(one, isAgain = false) {
+    const names = [...one.dom.style].filter((name) => !name.startsWith('transition'))
+    const style = getComputedStyle(one.dom)
+    const worn = names.length ? JSON.stringify(Object.fromEntries(names.map((name) => [name, valueOf(style.getPropertyValue(name))]))) : null
+    if (one.worn === worn && !isAgain) return
+    one.worn = worn
+    app?.wear(one.key, worn)
+  }
+  new MutationObserver((records) => {
+    for (const dom of new Set(records.map(({ target }) => target))) {
+      const one = dom.className !== 'tasweer-end' && oneOf(dom)
+      if (one && one !== typed?.one) wear(one)
+    }
+  }).observe(root, { subtree: true, attributes: true, attributeFilter: ['style'] })
+
+  // --- Words while they are written -------------------------------------------------------------------------------------------------
+
+  /** The paragraph that is written in: it lies over the canvas, and all that is seen of it is where the next letter goes. */
+  let typed = null
+  /** Until the code has the words, or for as long. */
+  let said = 0
+  const LATE = 4000
+  const lay = () => {
+    const { one, box, least, most, color } = typed
+    one.rule.style.cssText = `${box.css};left:${n(box.x)};top:${n(box.y)};min-width:${n(least)};max-width:${most === null ? 'none' : n(most)};caret-color:${color}`
+  }
+  const tell = () => app?.say(typed.one.key, typed.one.dom.textContent)
+  /** @returns {(isSaved: boolean) => void} what ends it. Words that are saved stay until they come from the code */
+  const lift = (dom) => {
+    const one = oneOf(dom)
+    if (!one) return () => {}
+    const [least, most] = JSON.parse(app.room(one.key))
+    const box = JSON.parse(last[0]).map(([key, , , [x, y], , css]) => ({ key, x, y, css })).find(({ key }) => key === one.key)
+    clearTimeout(said)
+    typed = { one, box, least, most, color: getComputedStyle(dom).color }
+    one.dom.popover = 'manual'
+    lay()
+    one.dom.showPopover()
+    one.dom.addEventListener('input', tell)
+    return (isSaved) => {
+      one.dom.removeEventListener('input', tell)
+      one.dom.hidePopover()
+      one.dom.removeAttribute('popover')
+      one.css = ''
+      typed = null
+      if (isSaved) said = setTimeout(() => app.say(one.key, null), LATE)
+      else app.say(one.key, null)
+    }
+  }
+  /** The app hears nothing of the keys that words are written with. Functions of the editor come from another window. */
+  const KEYS = /^(key(down|up|press)|focus(in|out)?|blur)$/
+  const { addEventListener: listen, removeEventListener: forget } = window
+  const muted = new WeakMap()
+  window.addEventListener = function (type, run, ...how) {
+    if (!KEYS.test(type) || !(run instanceof Function)) return listen.call(this, type, run, ...how)
+    if (!muted.has(run)) muted.set(run, function (e) {
+      if (!typed) return run.call(this, e)
+    })
+    return listen.call(this, type, muted.get(run), ...how)
+  }
+  window.removeEventListener = function (type, run, ...how) {
+    return forget.call(this, type, muted.get(run) ?? run, ...how)
+  }
+  // Nor does it take the keyboard back meanwhile.
+  const { focus } = HTMLElement.prototype
+  HTMLElement.prototype.focus = function (...how) {
+    if (!typed || root.contains(this)) focus.apply(this, how)
+  }
+
+  /** The letters of the app, for the same words in the page to be as wide as they are on the canvas. */
+  async function bring() {
+    const found = await fetch('assets/FontManifest.json').then((res) => (res.ok ? res.json() : [])).catch(() => [])
+    for (const { family, fonts } of found) for (const { asset, weight, style } of fonts) document.fonts.add(new FontFace(family, `url("${new URL(`assets/${asset}`, document.baseURI)}")`, { weight: String(weight ?? 400), style: style ?? 'normal' }))
+  }
+  // The usual ones come from elsewhere, and the app has asked for them already.
+  new PerformanceObserver((list) => {
+    for (const { name } of list.getEntries()) if (/\/roboto\/[^?]+\.(woff2|ttf)/i.test(name)) document.fonts.add(new FontFace('Roboto', `url("${name}")`))
+  }).observe({ type: 'resource', buffered: true })
+  addEventListener('load', bring)
+
+  // --- What the server and the app tell ----------------------------------------------------------------------------------------------
+
+  /** Why the page does not show the code as it is, or shows something broken. */
+  const wrong = { code: null, app: null }
+  const flag = (what, text) => {
+    wrong[what] = text ?? null
+    // The editor looks again when a class has changed.
+    root.className = wrong.code || wrong.app ? `wrong${Date.now()}` : ''
+  }
+
+  /** The page hears of every code that is going to run a moment before it does. */
+  const learn = ({ version, files }) => {
+    const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map(([line, column, id, tag, said]) => [`${line}:${column}`, { id, tag, said }]))]))
+    const before = versions.get(Math.max(-1, ...versions.keys())) ?? {}
+    versions.set(version, { ...before, ...told })
+    // Widgets from long ago are gone.
+    for (const old of [...versions.keys()].sort((a, b) => a - b).slice(0, -40)) versions.delete(old)
+    show(...last)
+  }
+  const news = new EventSource('/__tasweer/flutter/news')
+  news.addEventListener('places', (e) => learn(JSON.parse(e.data)))
+  news.addEventListener('problem', (e) => flag('code', JSON.parse(e.data).text))
+  news.addEventListener('reload', () => location.reload())
+  addEventListener('pagehide', () => news.close())
+
+  window.tasweerMirror = {
+    show,
+    theme(json) {
+      for (const [name, color] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(`--color-${name}`, color)
+    },
+    fault: (text) => flag('app', text),
+    address: (path) => history.replaceState(history.state, '', path),
+    set app(next) {
+      app = next
+    },
+    go: (path) => app?.go(path),
+    lift,
+    get problem() {
+      return wrong.code ?? wrong.app
+    },
+  }
+})()

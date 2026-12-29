@@ -1,5 +1,6 @@
 // Typing right on the page, over the words that are there.
 import { painted } from './corners'
+import { isMirrored, mirrorOf } from './flutter'
 import { isOnText, seenAt, textAt } from './seen'
 import { line } from './tree'
 
@@ -114,6 +115,13 @@ function standFor(words: Text, box: HTMLElement) {
   }
 }
 
+/** Words that stand for those on a canvas are out of sight, and only where the next letter goes is to be seen. */
+function standOver(words: Text, box: HTMLElement) {
+  const back = standFor(words, box)
+  const end = mirrorOf(words.ownerDocument)!.lift(box.parentElement!)
+  return (isSaved: boolean) => (back(), end(isSaved))
+}
+
 const PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
 const KEYS = ['keydown', 'keypress', 'keyup']
 const LOST = ['blur', 'focusout']
@@ -144,7 +152,7 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   }
   const said = () => line([...box.childNodes].map((n) => (n as HTMLElement).dataset?.code ?? n.textContent).join(''))
   const was = said()
-  const back = isField(words) ? layOver(words, box) : isDrawn(words) ? layOverDrawn(words, box) : standFor(words, box)
+  const back = isField(words) ? layOver(words, box) : isDrawn(words) ? layOverDrawn(words, box) : isMirrored(words.parentElement!) ? standOver(words, box) : standFor(words, box)
   let done = false
   let release = () => {}
   const over = new Promise<void>((done) => (release = done))
@@ -160,7 +168,7 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
     if (!press) free()
     // The key that ends the typing is still down, and it is not for the site either.
     if (!byKey) KEYS.forEach((type) => win.removeEventListener(type, onKey, true))
-    back()
+    back(save && next !== was)
     LOST.forEach((type) => win.removeEventListener(type, onLost, true))
     onDone(save && next !== was ? next : null, press)
     release()
