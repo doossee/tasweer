@@ -9,7 +9,7 @@ import { freeKeyboard } from "@/lib/focus"
 import { KeysContext, keysWith } from "@/lib/keys"
 import { useList } from "@/lib/list"
 import { useSlide } from "@/lib/slide"
-import { getModel, post, watch, type Model } from "@/lib/api"
+import { getModel, lookAtGit, post, watch, type Model } from "@/lib/api"
 import { hear } from "@/lib/live"
 import { preview } from "@/lib/preview"
 import { EditorScreen } from "@/screens/EditorScreen"
@@ -101,6 +101,19 @@ export function App() {
       stop()
     }
   }, [])
+
+  // Whoever comes back to the window may have merged a request meanwhile. A press on the site takes the focus into its frame, and no event tells that from leaving.
+  const hasServer = Boolean(model?.git.server)
+  useEffect(() => {
+    if (!hasServer) return
+    let away = false
+    const timer = setInterval(() => {
+      const isHere = document.hasFocus()
+      if (away && isHere) lookAtGit().catch(() => {})
+      away = !isHere
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [hasServer])
 
   useEffect(freeKeyboard, [])
 
