@@ -878,6 +878,8 @@ test('слова столбцов таблицы находятся по име�
   assert.deepEqual(await words(el.phrases), ['users.name'])
   // The words that are named right here are others, but these can still be told by the file.
   assert.deepEqual(await words(['users.empty']), ['users.name'])
+  const inText = async (keys) => (await p.findWords({ text: 'Название', keys, files: ['src/T.tsx'], prose: true })).phrases.map((f) => f.key)
+  assert.deepEqual([await inText([]), await inText(['users.name'])], [[], ['users.name']], 'слово внутри длинного текста совпадает с фразой случайно, если её здесь никто не называет')
 })
 
 test('у фразы с числом несколько форм, но для человека она одна', async () => {

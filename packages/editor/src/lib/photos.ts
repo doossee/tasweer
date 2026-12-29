@@ -164,13 +164,28 @@ export function widthOn(dom: Element, { width, height }: Size): number {
   return /^(none|scale-down|auto)/.test(fit) ? Math.min(width, shown) : shown
 }
 
+/** A drawing of lines, which is sharp in any size. */
+const isVector = (file: string) => /^data:image\/svg|\.svg([?#]|$)/i.test(file)
 /** A picture that is drawn so many times larger than it is looks blurred. */
 const BLURRED = 1.2
 /** How wide the page draws a picture that has too few pixels for that. Null for one that is sharp, as a drawing always is. */
 export function tooWide(dom: Element, file: string, size: Size): number | null {
   const shown = widthOn(dom, size)
-  return shown > size.width * BLURRED && !/^data:image\/svg|\.svg([?#]|$)/i.test(file) ? Math.round(shown) : null
+  return shown > size.width * BLURRED && !isVector(file) ? Math.round(shown) : null
 }
+
+/** So much is only a matter of rounding, in shares and in pixels. */
+const [ROUGHLY, PIXELS] = [0.04, 2]
+/** The box of the page that a picture is pulled to, when it has another shape than the picture. A drawing keeps its shape in any box. */
+export function bentTo(dom: Element, file: string, { width, height }: Size): Size | null {
+  if (!isImage(dom) || isVector(file) || lookOf(dom).objectFit !== "fill") return null
+  const box = { width: (dom as HTMLImageElement).width, height: (dom as HTMLImageElement).height }
+  const off = Math.abs(box.width - (box.height * width) / height)
+  return box.width && box.height && off > Math.max(PIXELS, box.width * ROUGHLY) ? box : null
+}
+
+/** The page takes one of several files for its screen, so the one that is seen says little of the others. */
+export const isOneOfMany = (dom: Element) => dom.hasAttribute("srcset") || dom.parentElement?.localName === "picture"
 
 /** The block that something put at a place is going to be in. */
 const boxAt = (tree: Tree, place: Place) => {
@@ -228,12 +243,14 @@ type Options = {
   onLighten(pictures: { src: string; kept: string }[]): Promise<Model | null>
   /** Pictures that do not know their place yet. */
   onCarry(files: File[]): void
+  /** Gives a picture that the page has pulled out of shape its own one back. */
+  onUnbend(dom: Element): void
   /** This picture cannot be changed by hand. `files` are those that were to take its place, if they have been chosen already. */
   onStuck(why: string, over: Spot, files: File[]): void
 }
 
 /** Puts pictures of the person on the site. */
-export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Options) {
+export function usePhotos({ tree, say, stage, onLighten, onCarry, onUnbend, onStuck }: Options) {
   /** They are on their way. */
   const [busy, setBusy] = useState(false)
   const [question, setQuestion] = useState<Question | null>(null)
@@ -304,14 +321,19 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
       const box = !goal.over && tree ? boxAt(tree, goal.place) : null
       const heavy = photos.filter((p) => p.heavy).map((photo) => ({ photo, shown: goal.over ? widthOn(goal.over.dom, photo) : box ? roomIn(box) : photo.width }))
       const edit = await editOf(goal, photos, files)
-      // Whether it is blurred shows only when the page has it: its place may follow the size of the picture.
-      const dom = goal.over && photos[0].width < goal.over.dom.getBoundingClientRect().width ? goal.over.dom : null
+      // Whether it is blurred or out of shape shows only when the page has it: its place may follow the size of the picture.
+      const [first] = photos
+      const isBent = (dom: Element) => bentTo(dom, first.kept, first) !== null
+      const dom = goal.over && (first.width < goal.over.dom.getBoundingClientRect().width || isBent(goal.over.dom)) ? goal.over.dom : null
       const model = edit && (await stage(edit))
-      if (model && heavy.length) void offer(heavy, model)
-      if (model && dom) await arrived(dom, goal.over!.src)
-      const wide = model && dom && isSeen(dom) && tooWide(dom, photos[0].kept, photos[0])
-      if (wide) say(`Картинка мала для этого места и выглядит размыто: ${photos[0].width} в ширину вместо ${wide}`)
-      return model && { model, files, told: heavy.length > 0 || Boolean(wide) }
+      if (!model) return null
+      if (dom) await arrived(dom, goal.over!.src)
+      const bent = dom && isSeen(dom) && isBent(dom)
+      const wide = dom && isSeen(dom) && tooWide(dom, first.kept, first)
+      if (bent) say("Место здесь другой формы, и картинка исказилась", false, { label: "Вернуть пропорции", run: () => onUnbend(dom) })
+      else if (heavy.length) void offer(heavy, model)
+      else if (wide) say(`Картинка мала для этого места и выглядит размыто: ${first.width} в ширину вместо ${wide}`)
+      return { model, files, told: heavy.length > 0 || Boolean(bent || wide) }
     } catch (error) {
       return fail(error as Error), null
     } finally {
