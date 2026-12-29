@@ -1029,7 +1029,7 @@ test('картинку можно убрать из статьи, а тольк�
   const [kept] = [await site.call('picture-keep', { data: jpg(2).toString('base64') })]
   await site.call('edit', { edit: [{ type: 'insert', seam: { prev: { words: 'И ждём.' }, before: ['И ждём.', 'Греем чашку.'], after: [] }, pictures: [{ name: 'Часы.jpg', ...kept, width: 400, height: 300 }] }], title: 'Картинка', page: '/' })
   assert.deepEqual((await take({ before: ['И ждём.', 'Греем чашку.'], after: [] }, '/images/chasy.jpg')).edits.map((e) => e.uid), edits.map((e) => e.uid))
-  await assert.rejects(take(null, '/images/cup.jpg', [img, main]), /стоит не в самой статье/)
+  await assert.rejects(take(null, '/images/cup.jpg', [img, main]), /приходит не из файлов проекта/)
   await site.call('apply', {})
   assert.deepEqual([site.read('src/help/tea.md').toString(), site.has('public/images/cup.jpg'), site.has('public/images/chasy.jpg')], ['# Чай\n\n![Чашка](/images/cup.jpg)\n\nГреем чашку.\n\nИ ждём.\n', true, false])
   await site.call('undo', {})

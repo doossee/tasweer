@@ -759,8 +759,9 @@ export class Images {
   async takeOut(asked) {
     const { project } = this
     const [{ file, text, target, ...place }] = await this.chosen(asked)
-    const next = text === undefined ? null : withoutPicture(text, place)
-    if (next === null) throw new EditError('Эта картинка стоит не в самой статье, и убрать её отсюда нельзя.')
+    if (text === undefined) throw new EditError('Этот текст приходит не из файлов проекта, и убрать картинку отсюда нельзя.')
+    const next = withoutPicture(text, place)
+    if (next === null) throw new EditError('Эта картинка записана в статье необычно, и убрать её может только Claude.')
     // One that this draft has only just put there goes without a trace.
     const last = project.edits.findLast((e) => e.file === file)
     const isNew = last?.picture?.files?.length === 1 && last.picture.files[0] === target.file && this.inText(file, text, target).length === 1
