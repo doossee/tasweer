@@ -11,7 +11,33 @@ const demo = path.join(desktop, '../../apps/demo')
 const site_ = path.join(desktop, '../../apps/trial-site-menu')
 fs.rmSync(site_, { recursive: true, force: true })
 fs.cpSync(demo, site_, { recursive: true, filter: (from) => !/node_modules|\.tasweer/.test(from) })
-fs.writeFileSync(site_ + '/src/pages/HomePage.tsx', `import { DropdownMenu, Select } from "radix-ui"
+fs.writeFileSync(site_ + '/src/pages/HomePage.tsx', `import { useState } from "react"
+import { DropdownMenu, Select } from "radix-ui"
+
+function Mail() {
+  const [isLeft, setLeft] = useState(false)
+  return (
+    <div className="flex flex-col gap-2">
+      <input aria-label="Mail" className="rounded-lg border p-2" onFocus={() => setLeft(false)} onBlur={() => setLeft(true)} />
+      {isLeft && <span>Mail is needed</span>}
+    </div>
+  )
+}
+
+function City() {
+  const [isOpen, setOpen] = useState(false)
+  return (
+    <div className="flex flex-col gap-2">
+      <input aria-label="City" role="combobox" aria-expanded={isOpen} aria-controls="cities" className="rounded-lg border p-2" onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} />
+      {isOpen && (
+        <ul id="cities" role="listbox" className="rounded-lg border p-2">
+          <li role="option" aria-selected={false} className="p-1">Tashkent</li>
+          <li role="option" aria-selected={false} className="p-1">Samarkand</li>
+        </ul>
+      )}
+    </div>
+  )
+}
 
 export function HomePage() {
   return (
@@ -51,11 +77,15 @@ export function HomePage() {
         <input type="checkbox" className="size-6" />
         By mail
       </label>
+      <div className="absolute top-24 right-8 flex w-48 flex-col gap-6">
+        <Mail />
+        <City />
+      </div>
     </main>
   )
 }
 `)
-const LIMIT = setTimeout(() => { console.log('FAIL слишком долго'); process.exit(2) }, 80_000)
+const LIMIT = setTimeout(() => { console.log('FAIL слишком долго'); process.exit(2) }, 110_000)
 const { _electron } = createRequire(path.join(desktop, 'package.json'))('playwright-core')
 const mac = process.platform === 'darwin'
 fs.mkdirSync(out, { recursive: true })
@@ -211,7 +241,7 @@ try {
     click(await place(editor, site.locator('main h1')))
     await until('меню закрыто', async () => !(await words('Export all').isVisible()), 5000)
     await wait_(700)
-    click(await place(editor, site.getByRole('combobox')))
+    click(await place(editor, site.getByRole('combobox').first()))
     await until('список', () => words('Once a week').isVisible(), 5000)
     await wait_(400)
     click(await place(editor, editor.locator('button[aria-label="Правка"]').first()))
@@ -235,10 +265,39 @@ try {
     await until('правка', editing, 5000)
     await wait_(500)
   })
+  const edit = async () => {
+    click(await place(editor, editor.locator('button[aria-label="Правка"]').first()))
+    await until('правка', editing, 5000)
+    await wait_(700)
+  }
+  await step('поле, из которого ушли, узнаёт об этом', async () => {
+    await preview()
+    click(await place(editor, site.getByLabel('Mail', { exact: true })))
+    await wait_(500)
+    if (await words('Mail is needed').isVisible().catch(() => false)) throw new Error('поле не взяло клавиатуру')
+    await edit()
+    await until('проверка поля', () => words('Mail is needed').isVisible(), 5000)
+  })
+  await step('список на самой странице остаётся открытым, и щелчок рядом его закрывает', async () => {
+    await preview()
+    click(await place(editor, site.getByLabel('City', { exact: true })))
+    await until('список', () => words('Samarkand').isVisible(), 5000)
+    await wait_(400)
+    await edit()
+    picture('5-in-page')
+    if (!(await words('Samarkand').isVisible())) throw new Error('список закрылся')
+    click(await place(editor, words('Samarkand')))
+    await wait_(700)
+    if (!(await words('Samarkand').isVisible())) throw new Error('список закрылся от щелчка по пункту')
+    const row = await bar()
+    click(await place(editor, site.locator('main h1')))
+    await until('список закрыт', async () => !(await words('Samarkand').isVisible().catch(() => false)), 5000)
+    return row
+  })
   await step('выбранный вариант пишется прямо в поле', async () => {
-    await over(site.getByRole('combobox').locator('span').first(), 'Every day')
+    await over(site.getByRole('combobox').first().locator('span').first(), 'Every day')
     press('return')
-    await until('видно', async () => (await site.getByRole('combobox').innerText()).includes('Every day'), 8000)
+    await until('видно', async () => (await site.getByRole('combobox').first().innerText()).includes('Every day'), 8000)
     picture('4-end')
     return JSON.stringify((await edits()).at(-1))
   })
