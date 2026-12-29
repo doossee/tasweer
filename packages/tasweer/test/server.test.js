@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -296,4 +297,26 @@ test('сервер, который запустился заново из-за �
   } finally {
     await site.close()
   }
+})
+
+test('стили на SCSS тоже узнают классы, которые пока есть только в черновиках', async () => {
+  const says = (text) => `module.exports = ${text}`
+  const site = await open('', {
+    files: {
+      'src/site.scss': "@use 'vars';\n@tailwind utilities;\n",
+      'tailwind.config.js': says('{ content: ["./src/**/*.tsx"] }'),
+      'package.json': '{}',
+      'node_modules/tailwindcss/package.json': '{ "name": "tailwindcss", "version": "3.4.19", "main": "index.js" }',
+      'node_modules/tailwindcss/index.js': says('(config) => config'),
+      'node_modules/tailwindcss/loadConfig.js': says('(file) => require(file)'),
+    },
+  })
+  await site.call('edit', { edit: { type: 'class', id: site.id('h1'), target: Object.values((await site.call('model')).elements).find((el) => el.tag === 'h1').className.target, changes: { '/size': 'text-[31px]' } } })
+  const { transform } = site.server.config.plugins.find(({ name }) => name === 'tasweer')
+  const { code } = await transform.handler(fs.readFileSync(path.join(site.root, 'src/site.scss'), 'utf8'), path.join(site.root, 'src/site.scss'))
+  const [, config] = code.match(/^@use 'vars';\n@tailwind utilities;\n\n@config "(.+)";\n$/)
+  const { content } = createRequire(import.meta.url)(path.resolve(site.root, 'src', config))
+  assert.equal(content.files[0], './src/**/*.tsx')
+  assert.match(fs.readFileSync(path.resolve(process.cwd(), content.files[1]), 'utf8'), /text-\[31px\]/)
+  await site.close()
 })

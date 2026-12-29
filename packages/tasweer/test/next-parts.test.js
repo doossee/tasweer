@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { createTwoFilesPatch } from 'diff'
 import MagicString from 'magic-string'
 import { digest } from '../src/assets.js'
 import { addedAt, changedAt, changedFor, changedIn, Copies, revOf } from '../src/next/copies.js'
@@ -28,11 +29,13 @@ test('страницы сайта это файлы в app и pages, с тем, 
   )
   const at = Object.fromEntries(pages.map((page) => [page.path, page]))
   // The page of "app" and that of "pages" share an address: Next does not start with both, and here the last one stays.
-  assert.deepEqual(Object.keys(at).sort(), ['/', '/about', '/blog/:slug+', '/docs/:slug*', '/products/:id', '/team', '/users/:name'])
+  assert.deepEqual(Object.keys(at), ['/', '/about', '/blog/:slug+', '/docs/:slug*', '/products/:id', '/team', '/users/:name'])
   assert.deepEqual(at['/products/:id'], { path: '/products/:id', own: ['src/app/(shop)/products/[id]/page.tsx'], around: ['src/app/(shop)/products/loading.tsx', 'src/app/(shop)/layout.tsx', 'src/app/layout.tsx'] })
   assert.deepEqual(at['/users/:name'].around, ['src/pages/_app.tsx', 'src/pages/_document.tsx'])
   assert.deepEqual(at['/team'].own.sort(), ['src/app/team/@list/page.tsx', 'src/app/team/page.tsx'])
   assert.deepEqual(pagesIn(['app/page.tsx', 'src/app/page.tsx'], { src: '.' }).map((page) => page.own), [['app/page.tsx']])
+  const listed = ['[lang]', 'tea/[id]', 'tea/[id]/edit', 'tea/new', 'tea-old', 'tea', '100%', '%D1%87%D0%B0%D0%B9', '.'].map((dir) => path.posix.join('app', dir, 'page.tsx'))
+  assert.deepEqual(pagesIn(listed, { src: '.' }).map((page) => page.path), ['/', '/100%', '/tea', '/tea/new', '/tea/:id', '/tea/:id/edit', '/tea-old', '/чай', '/:lang'])
 })
 
 test('рядом с сайтом лежат только нужные файлы, а лишние уходят', async () => {
@@ -207,4 +210,29 @@ export function Panel() {
   await move('p', 'src/page.tsx')
   await move('button', 'src/other.tsx')
   assert.equal(project.edits.length, 4, 'два блока ушли, и каждый это уход и приход')
+})
+
+test('блоки в новом файле .js правятся ещё до записи, а файл без блоков остаётся просто текстом', async () => {
+  const root = temp('born')
+  fs.mkdirSync(path.join(root, 'src'))
+  const page = 'export default function Page() {\n  return (\n    <main>\n      <h1>Чай</h1>\n    </main>\n  )\n}\n'
+  fs.writeFileSync(path.join(root, 'src/page.js'), page)
+  const project = new Project({ root, resolve: async () => null, known: { loose: true } })
+  const added = createTwoFilesPatch('src/Note.js', 'src/Note.js', '', 'export const Note = () => <aside>Скидка</aside>\n')
+  await project.track(() => project.stagePatches([
+    { file: 'src/page.js', before: page, after: `import { Note } from './Note'\n${page.replace('</h1>', '</h1>\n      <Note />')}` },
+    { file: 'src/Note.js', created: true, patch: added },
+    { file: 'src/prices.js', before: null, after: 'export const prices = [1, 2]\n' },
+  ], 'task', 'Скидка'))
+  assert.deepEqual(['page', 'Note', 'prices'].map((name) => project.isModule(`src/${name}.js`)), [true, true, false])
+  const { elements } = await project.model()
+  const aside = Object.values(elements).find((el) => el.tag === 'aside')
+  await project.track(() => project.stage({ type: 'text', id: aside.id, index: 0, value: 'Скидка 10%' }))
+  // The drafts of a session that is opened again are taken the same way.
+  const again = new Project({ root, resolve: async () => null, known: { loose: true } })
+  Object.assign(again, { edits: project.edits, sources: project.sources })
+  assert.equal(again.isModule('src/Note.js'), true)
+  await project.write()
+  assert.match(fs.readFileSync(path.join(root, 'src/Note.js'), 'utf8'), /<aside>Скидка 10%<\/aside>/)
+  assert.equal(fs.readFileSync(path.join(root, 'src/prices.js'), 'utf8'), 'export const prices = [1, 2]\n')
 })

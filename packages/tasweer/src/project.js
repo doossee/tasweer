@@ -10,7 +10,7 @@ import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
 import { isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
-import { createTwoFilesPatch } from 'diff'
+import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
@@ -187,16 +187,22 @@ export class Project {
     return posix(path.relative(this.root, file))
   }
 
-  isSource(file) {
+  /** @param {() => string} [codeOf] the code of a file that is about to be there */
+  isSource(file, codeOf) {
     if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
-    return isSfc(file) || this.unnamed.has(file) || (!this.vue && isMarkup(file))
+    if (isSfc(file) || this.unnamed.has(file) || (!this.vue && isMarkup(file))) return true
+    // What the drafts have added is what it was taken for when it came.
+    return this.edits.some((e) => e.created && e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
   }
 
-  /** Files that hold something to edit although their names do not tell: beside the components of Vue those with the looks that a component can have, `buttonVariants` in button/index.ts, and with some frameworks a plain .js with elements in it. */
+  /** Whether a file holds something to edit although its name does not tell: beside the components of Vue those with the looks that a component can have, `buttonVariants` in button/index.ts, and with some frameworks a plain .js with elements in it. */
+  isUnnamed(file, codeOf) {
+    if (this.vue) return /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\bcva\s*\(/.test(codeOf())
+    return Boolean(this.known.loose) && /\.[cm]?js$/.test(file) && hasMarkup(file, codeOf())
+  }
+
   findUnnamed(files) {
-    const among = (test, holds) => new Set(files.filter((file) => test.test(file) && holds(file, fs.readFileSync(file, 'utf8'))))
-    if (this.vue) return among(/(?<!\.(d|test|spec|stories))\.[jt]s$/, (_, code) => /\bcva\s*\(/.test(code))
-    return this.known.loose ? among(/\.[cm]?js$/, hasMarkup) : new Set()
+    return new Set(files.filter((file) => this.isUnnamed(file, () => fs.readFileSync(file, 'utf8'))))
   }
 
   /** Parse with a cache keyed by content. */
@@ -240,8 +246,8 @@ export class Project {
     return this.parse(rel, this.disk(rel))
   }
 
-  isModule(rel) {
-    return this.isSource(path.join(this.root, rel))
+  isModule(rel, codeOf) {
+    return this.isSource(path.join(this.root, rel), codeOf)
   }
 
   /** Files that drafts add to the project. */
@@ -1710,13 +1716,13 @@ export class Project {
     for (const { file } of changes) this.writable(file)
     const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
       type: 'patch', uid: newId(), pair, name, file,
-      rev: this.isModule(file) ? this.read(file).rev : '',
+      rev: this.isModule(file, created && (() => after ?? (applyPatch('', patch) || ''))) ? this.read(file).rev : '',
       ...(created && { created: true }),
       patch: patch ?? createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
     }))
     const next = [...this.edits, ...edits]
     for (const edit of edits) {
-      if (this.isModule(edit.file)) {
+      if (edit.rev) {
         const mod = this.read(edit.file)
         this.sources[mod.rev] = mod.code
         play(fold(mod, this.editsFor(mod)).draft, edit)

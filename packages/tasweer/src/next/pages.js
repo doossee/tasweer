@@ -6,12 +6,28 @@ const AROUND = ['layout', 'template', 'loading', 'error', 'not-found', 'default'
 /** Files of "pages" that are no page of their own. */
 const NOT_PAGES = /^(_app|_document|_error|404|500|api|api\/.*)$/
 
+/** A folder may be called by the letters as they are in an address. */
+const plainName = (name) => {
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
+  }
+}
 /** `[id]` is `:id` in the address of a page, `[...slug]` stands for one part and more, and `[[...slug]]` for none too. */
 const partOf = (name) => {
   const [, many, one] = name.match(/^\[\[?\.\.\.(.+?)\]\]?$|^\[(.+)\]$/) ?? []
-  return many ? `:${many}${name.startsWith('[[') ? '*' : '+'}` : one ? `:${one}` : decodeURIComponent(name)
+  return many ? `:${many}${name.startsWith('[[') ? '*' : '+'}` : one ? `:${one}` : plainName(name)
 }
 const joined = (parts) => `/${parts.map(partOf).join('/')}`
+
+/** The home page comes first, a page before what stands deeper, and one with a name of its own before those that any name leads to. */
+const inOrder = (a, b) => {
+  const [mine, other] = [a, b].map(({ path: at }) => at.split('/').filter(Boolean))
+  const i = mine.findIndex((part, i) => part !== other[i])
+  if (i < 0 || other[i] === undefined) return mine.length - other.length
+  return mine[i].startsWith(':') - other[i].startsWith(':') || mine[i].localeCompare(other[i])
+}
 
 /**
  * @param {string[]} files all files of the project
@@ -45,5 +61,5 @@ export function pagesIn(files, { src, ends = ['tsx', 'ts', 'jsx', 'js'] }) {
     const [own, frames] = parts.some((part) => part.startsWith('@')) ? [[...(known?.own ?? []), file], [...(known?.around ?? []), ...around]] : [[file, ...(known?.own ?? [])], [...around, ...(known?.around ?? [])]]
     pages.set(at, { own, around: [...new Set(frames)] })
   }
-  return [...pages].map(([at, page]) => ({ path: at, ...page }))
+  return [...pages].map(([at, page]) => ({ path: at, ...page })).sort(inOrder)
 }

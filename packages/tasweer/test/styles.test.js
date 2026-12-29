@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { forPage } from '../src/next/marks.js'
 import { withDrafts } from '../src/styles.js'
 
 const STYLES = '@tailwind base;\n@tailwind utilities;\n'
@@ -24,7 +25,7 @@ function project(config, version = '3.4.17') {
   write('node_modules/.vite/tasweer-classes.txt', '')
   const classFile = path.join(root, 'node_modules/.vite/tasweer-classes.txt')
   return {
-    root, write,
+    root, write, classFile,
     drafts: (code = STYLES, file = 'src/styles.css') => withDrafts(code, path.join(root, file), { root, classFile, classes: () => ['p-40', 'mt-2'] }),
     /** The config that a stylesheet names, and what it says. */
     named(code, from = 'src/styles.css') {
@@ -70,4 +71,15 @@ test('старому Tailwind 3 правила черновика дописыв
     assert.equal(await drafts(), `${STYLES}\n.p-40{}\n.mt-2{}`)
     remove()
   }
+})
+
+test('Next собирает стили в другой программе и узнаёт классы черновика из файла', async () => {
+  const asked = []
+  const { root, classFile, write, remove } = project('{ purge: [], content: [] }')
+  const css = () => forPage({ resourcePath: path.join(root, 'src/globals.css'), addDependency: (file) => asked.push(file), getOptions: () => ({ root, src: 'src', classFile }) }, STYLES)
+  assert.equal((await css()).code, `${STYLES}\n`)
+  write(path.relative(root, classFile), 'p-40\nmt-2')
+  assert.equal((await css()).code, `${STYLES}\n.p-40{}\n.mt-2{}`)
+  assert.ok(asked.includes(classFile))
+  remove()
 })

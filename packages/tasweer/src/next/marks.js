@@ -1,4 +1,5 @@
 // Every file of the project on its way to Next: the elements get the marks that the editor knows them by, and drafts take the place of what is on the disk.
+import fs from 'node:fs'
 import path from 'node:path'
 import { preview } from '../draft.js'
 import { parseModule } from '../parse.js'
@@ -27,7 +28,7 @@ export async function forPage(loader, code) {
   if (version === 4) return { code: withSource(made.code, full, { classFile, touchFile }) }
   if (version !== 3) return made
   loader.addDependency(classFile)
-  return { code: await withDrafts(made.code, full, { root, classFile, classes: () => [] }) }
+  return { code: await withDrafts(made.code, full, { root, classFile, classes: () => fs.readFileSync(classFile, 'utf8').split('\n').filter(Boolean) }) }
 }
 
 function marked(file, code, full) {
