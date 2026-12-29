@@ -362,15 +362,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const session = model.sessions.find((s) => s.id === model.session)
   const sent = session?.sent
   const underway = delivery && (delivery.fixing || ["preparing", "sending"].includes(delivery.status))
-  const way = useRef({ status: delivery?.status, key: delivery?.key, at: sent?.at, needs: sent?.needs, session: model.session })
+  /** The task is done, but the person is still in its branch. */
+  const isFinished = Boolean(sent?.merged && sent.task && sent.branch === model.git.branch)
+  const way = useRef({ status: delivery?.status, key: delivery?.key, at: sent?.at, needs: sent?.needs, merged: sent?.merged, session: model.session })
   // The same with the checks and the sending: they go on while the person is busy with something else.
   useEffect(() => {
     const was = way.current
-    way.current = { status: delivery?.status, key: delivery?.key, at: sent?.at, needs: sent?.needs, session: model.session }
+    way.current = { status: delivery?.status, key: delivery?.key, at: sent?.at, needs: sent?.needs, merged: sent?.merged, session: model.session }
     if (was.session !== model.session) return
     const look = { label: "Посмотреть", run: () => showTab("changes") }
     // Others have gone on meanwhile, and nobody else here would tell.
-    if (sent?.needs === "update" && !was.needs && sent.at === was.at && !inSight(dock, "changes")) return say(`В ${sent.target} изменили те же места, что и в ваших правках на проверке`, false, look)
+    if (sent && sent.at === was.at && !inSight(dock, "changes")) {
+      if (sent.needs === "update" && !was.needs) return say(`В ${sent.target} изменили те же места, что и в ваших правках на проверке`, false, look)
+      // An update that has brought them tells about itself.
+      if (sent.merged && !was.merged && !model.git.back) return say(`Правки приняты в ${sent.target}`, false, look)
+    }
     if (sent && sent.at !== was.at) {
       const { url } = sent
       say(sent.made ? "Правки отправлены на проверку" : `Ветка ${sent.branch} отправлена`, false, url ? { label: sent.made ? "Открыть запрос" : "Создать запрос", run: () => window.open(url) } : undefined)
@@ -379,7 +385,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (delivery.status === "failed") say("Отправить не получилось", true, look)
     } else return
     if (inDesktop) tell("ready")
-  }, [delivery?.key, delivery?.status, sent?.at, sent?.needs, model.session])
+  }, [delivery?.key, delivery?.status, sent?.at, sent?.needs, sent?.merged, model.session])
   const { translation } = model
   const translating = useRef(translation.busy)
   useEffect(() => {
@@ -1582,11 +1588,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   <PanelRight />
                 </Button>
               </Tooltip>
-              {(model.edits.length > 0 || model.written.length > 0 || delivery || model.choice || (sent && !sent.merged)) && (
+              {(model.edits.length > 0 || model.written.length > 0 || delivery || model.choice || (sent && !sent.merged) || isFinished) && (
                 <Tooltip label="Изменения" command="changes">
                   <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", model.choice ? "text-component" : delivery ? !underway && (delivery.passed ? "text-component" : "text-destructive") : sent?.needs && "text-custom")} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
                     {underway && !model.choice && <LoaderCircle className="animate-spin text-component" />}
-                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : model.written.length ? "Записано" : "На проверке"}
+                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : model.written.length ? "Записано" : isFinished ? "Приняты" : "На проверке"}
                   </Button>
                 </Tooltip>
               )}

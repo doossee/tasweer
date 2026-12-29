@@ -3,6 +3,7 @@ import { Check, Code, LoaderCircle } from "lucide-react"
 import { RadioGroup } from "radix-ui"
 
 import type { Say, Send } from "@/App"
+import { updated } from "@/components/BranchHead"
 import { Swatch } from "@/components/ColorField"
 import { IconFace } from "@/components/IconSwap"
 import { Button } from "@/components/ui/button"
@@ -35,7 +36,7 @@ type Props = {
 
 /** What both sides have changed, each in its own way. The site shows what is chosen, and nothing else changes until all of it is. */
 export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor, drawIcon, send, say }: Props) {
-  const { about, disputes } = choice
+  const { about, from, disputes } = choice
   const isUpdate = about === "update"
   /** Pressed, but the server has not said yet what comes of it. */
   const [pressed, setPressed] = useState<Record<string, Side>>({})
@@ -85,7 +86,7 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor,
     if (!next) return
     if (next.clash?.length) return say(`Эти файлы придётся соединить в редакторе кода: ${next.clash.join(", ")}`)
     if (next.choice) return say("Пока вы выбирали, появилось ещё что-то новое. Посмотрите, что осталось")
-    say(isUpdate ? `Ветка ${next.git.branch} обновлена` : "Готово, правки на своих местах", false, isUpdate && next.git.back ? { label: "Вернуть как было", run: () => void send("git-back") } : undefined)
+    say(isUpdate ? updated(next.git, from) : "Готово, правки на своих местах", false, isUpdate && next.git.back ? { label: "Вернуть как было", run: () => void send("git-back") } : undefined)
   }
   /** New things of both sides do no harm to each other: they stay, whatever is said about the rest. */
   const plain = disputes.filter((d) => !isHarmless(d))
@@ -119,7 +120,7 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor,
         </Button>
         <Button className="flex-1" disabled={deciding} onClick={decide}>
           {deciding && <LoaderCircle className="animate-spin" />}
-          {isUpdate ? "Обновить ветку" : "Готово"}
+          {from ? <span className="truncate">Взять новое из {from}</span> : isUpdate ? "Обновить ветку" : "Готово"}
         </Button>
       </footer>
     </>

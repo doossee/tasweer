@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ChevronDown, ChevronRight, GitBranch, LoaderCircle, Undo2 } from "lucide-react"
+import { ArrowDown, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Undo2 } from "lucide-react"
 
 import type { Say, Send } from "@/App"
 import { Button } from "@/components/ui/button"
@@ -22,18 +22,24 @@ function news({ behind, ahead, upstream, branch, failed }: Git) {
   return ahead ? `Новее, чем на сервере, на ${plural(ahead, "коммит", "коммита", "коммитов")}` : "Самая свежая версия"
 }
 
+/** Where the folder goes: to another `branch`, or nowhere, and it gets what is new in the branch `from` which its own one is for. With neither of them it gets the newest version of its branch. */
+export type To = { branch?: string; from?: string }
 type Clash = { files: string[]; branch?: string }
 
-/** Moving the folder to other commits: a newer version of its branch, or another branch. */
+/** What an update has come to. */
+export const updated = ({ branch }: Git, from?: string | null) => (from ? `Новое из ${from} теперь и в вашей ветке` : `Ветка ${branch} обновлена`)
+
+/** Moving the folder to other commits. */
 export function useBranch({ model, send, say, onChanges }: Props) {
-  const [moving, setMoving] = useState(false)
+  const [moving, setMoving] = useState<To | null>(null)
   const [clash, setClash] = useState<Clash | null>(null)
   /** Whether the folder is there now. */
-  const move = async (branch?: string) => {
-    setMoving(true)
+  const move = async (to: To = {}) => {
+    const { branch, from } = to
+    setMoving(to)
     setClash(null)
-    const next = await send(branch ? "git-switch" : "git-update", { branch })
-    setMoving(false)
+    const next = await send(branch ? "git-switch" : "git-update", to)
+    setMoving(null)
     if (!next) return false
     if (next.clash?.length) {
       setClash({ files: next.clash, branch })
@@ -47,7 +53,7 @@ export function useBranch({ model, send, say, onChanges }: Props) {
     const waitIn = (at: Model) => madeIn(at).filter(([e]) => e.stale && !e.present)
     const waiting = waitIn(next).length - waitIn(model).length
     const why = waitIn(next).every(([e]) => isHeldUp(next, e)) ? "в файле ошибка" : `код на ${waiting > 1 ? "их местах" : "её месте"} здесь другой`
-    const done = branch ? `Открыта ветка ${branch}` : `Ветка ${next.git.branch} обновлена`
+    const done = branch ? `Открыта ветка ${branch}` : updated(next.git, from)
     if (waiting > 0) say(`${done}. ${plural(waiting, "правка ждёт", "правки ждут", "правок ждут")}: ${why}`, false, { label: "Посмотреть", run: onChanges })
     else say(done, false, next.git.back ? { label: "Вернуть как было", run: () => void back() } : undefined)
     return true
@@ -82,6 +88,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
 
   const others = (branches ?? []).filter((b) => b.name !== git.branch)
   const found = others.filter((b) => b.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const { base } = git
   return (
     <div data-branch="" className="mb-1.5 border-b pb-1.5">
       <div className="flex items-center gap-2 px-2 py-1.5">
@@ -92,10 +99,10 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           </p>
           <PanelNote title={git.failed ?? undefined}>{news(git)}</PanelNote>
         </div>
-        {(git.behind > 0 || moving) && (
-          <Button size="sm" disabled={moving} onClick={() => move()}>
-            {moving && <LoaderCircle className="animate-spin" />}
-            {model.choice?.about === "update" ? "Выбрать" : "Обновить"}
+        {(git.behind > 0 || (moving && !moving.from)) && (
+          <Button size="sm" disabled={Boolean(moving)} onClick={() => move()}>
+            {moving && !moving.from && <LoaderCircle className="animate-spin" />}
+            {model.choice?.about === "update" && !model.choice.from ? "Выбрать" : "Обновить"}
           </Button>
         )}
       </div>
@@ -112,9 +119,16 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
         </div>
       )}
       {git.back && (
-        <RowButton disabled={moving} title="Ветка, файлы и правки станут такими, какими были до обновления" onClick={back}>
+        <RowButton disabled={Boolean(moving)} title="Ветка, файлы и правки станут такими, какими были до обновления" onClick={back}>
           <Undo2 />
           Вернуть как было до обновления
+        </RowButton>
+      )}
+      {base && base.behind > 0 && (
+        <RowButton data-from={base.name} disabled={Boolean(moving)} title={`Ваша ветка получит свежий код из ${base.name}. Ваши правки и незаконченные файлы останутся.`} onClick={() => move({ from: base.name })}>
+          {moving?.from ? <LoaderCircle className="animate-spin" /> : <ArrowDown />}
+          <span className="flex-1 truncate">Взять новое из {base.name}</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{plural(base.behind, "изменение", "изменения", "изменений")}</span>
         </RowButton>
       )}
       <RowButton aria-expanded={choosing} disabled={!others.length} className="disabled:opacity-40" onClick={() => setChoosing(!choosing)}>
@@ -126,7 +140,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           {others.length > MANY && <Input autoFocus className="my-1" aria-label="Найти ветку" placeholder="Найти ветку" value={query} onChange={(e) => setQuery(e.target.value)} />}
           <div className="max-h-52 overflow-y-auto">
             {found.map((b) => (
-              <RowButton key={b.name} data-to={b.name} disabled={moving} title={b.remote ? `${b.name}: пока только на сервере` : b.name} onClick={async () => (await move(b.name)) && setChoosing(false)}>
+              <RowButton key={b.name} data-to={b.name} disabled={Boolean(moving)} title={b.remote ? `${b.name}: пока только на сервере` : b.name} onClick={async () => (await move({ branch: b.name })) && setChoosing(false)}>
                 <span className="flex-1 truncate pl-6">{b.name}</span>
                 {b.remote && <span className="text-xs text-muted-foreground">с сервера</span>}
               </RowButton>
