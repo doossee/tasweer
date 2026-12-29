@@ -49,3 +49,18 @@ test('о каждом файле сайта известно, когда он п
   watcher.close()
   assert.deepEqual(await said(() => put('src/page.tsx', 'ещё другое')), [])
 })
+
+test('то, о чём система промолчала, пока готовилась следить за папками, находится само', async (t) => {
+  const root = temp('watch-late')
+  for (const name of ['a.txt', 'b.txt', 'c.txt']) fs.writeFileSync(path.join(root, name), name)
+  t.mock.method(fs, 'watch', () => ({ on() {}, close() {} }))
+  const seen = []
+  const watcher = watch(root, (event, file) => seen.push(`${event} ${path.relative(root, file)}`))
+  t.after(() => watcher.close())
+  fs.writeFileSync(path.join(root, 'a.txt'), 'другое')
+  fs.rmSync(path.join(root, 'b.txt'))
+  fs.writeFileSync(path.join(root, 'd.txt'), 'новый')
+  for (let i = 0; i < 40 && !seen.length; i++) await wait(25)
+  assert.deepEqual(seen.toSorted(), ['add d.txt', 'change a.txt', 'unlink b.txt'])
+  assert.deepEqual(watcher.files().map((file) => path.basename(file)).sort(), ['a.txt', 'c.txt', 'd.txt'])
+})
