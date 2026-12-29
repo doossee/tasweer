@@ -841,6 +841,8 @@ export function DeviceFrame(props: Props) {
   /** All copies of an element, of which one may be meant. */
   const outline = (id: string, kind: OutlineKind, label?: string, one?: TreeNode) =>
     tree?.byId.get(id)?.map((n, i) => {
+        // The block and the part of it that has the same id are one thing.
+        if (n !== one && (n.of || n === one?.of)) return null
         const r = partOf([n], openings)
         return r && <Outline key={`${kind}${id}${i}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={(one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />
       })
@@ -922,7 +924,7 @@ export function DeviceFrame(props: Props) {
                   {!editing && !aimed && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
                   {!editing && !aimed && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
-                    const r = rectOf([n])
+                    const r = n.of ? null : rectOf([n])
                     return r && (
                       <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: onCanvas(r).right, top: onCanvas(r).top }}>
                         <MessageSquare className="size-3" />
