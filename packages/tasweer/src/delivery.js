@@ -399,7 +399,7 @@ export class Delivery {
     const both = 'В этих файлах вы и коллеги изменили одно и то же.'
     if (clash.some((file) => host.waiting?.includes(file))) return 'В этих файлах правки ждут вашего решения: код на их месте уже другой. Решите, что оставить, и отправьте ещё раз.'
     if (!news || !(await host.repo.isIn(news, 'HEAD'))) {
-      if (!open || this.here === target) return `${both} Обновите ветку: по дороге можно будет выбрать, что оставить.`
+      if (!open || this.task || this.here === target) return `${both} Обновите ветку: по дороге можно будет выбрать, что оставить.`
       this.elsewhere = target
       return `${both} Откройте ветку ${target}, для которой эти правки: там можно будет выбрать, что оставить.`
     }

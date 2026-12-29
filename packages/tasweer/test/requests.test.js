@@ -130,3 +130,14 @@ test('коллега поправил сам запрос: его ветка п�
   assert.equal((await send([await edit('src/b.tsx', text({ 3: 'правка\n' }))])).problem, '')
   assert.deepEqual([there('b.tsx'), await merges()], [[text({ 3: 'правка\n' })], true])
 })
+
+test('в ветке задачи спор решают в ней же', async () => {
+  const { mine, repo, edit, send, others } = review()
+  mine.git('checkout', '-qb', 'feat/cards', 'origin/develop')
+  await send([await edit('src/b.tsx', text({ 3: 'правка\n' }))])
+  await repo.update([], 'origin/feat/cards')
+  await others('feat/cards', { 'app/src/b.tsx': text({ 3: 'их слово\n' }) })
+  const second = await send([await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))])
+  assert.deepEqual([second.status, second.clash, second.plain().elsewhere], ['failed', ['src/b.tsx'], null])
+  assert.match(second.problem, /Обновите ветку/)
+})
