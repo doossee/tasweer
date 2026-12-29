@@ -194,10 +194,9 @@ export function readLocales(root, read, skip = new Set()) {
 
 /** One language may say the same with any number where another has a form for each. */
 function joinForms(phrases) {
-  for (const [key, forms] of Map.groupBy([...phrases].filter(([key]) => plainKey(key) !== key), ([key]) => plainKey(key))) {
-    for (const [locale, [place]] of Object.entries(phrases.get(key)?.layers ?? {})) if (place.value) for (const [, { layers }] of forms) layers[locale] = [place]
-    phrases.delete(key)
-  }
+  const forms = [...phrases].filter(([key]) => plainKey(key) !== key)
+  for (const [key, { layers }] of forms) for (const [locale, [place]] of Object.entries(phrases.get(plainKey(key))?.layers ?? {})) if (place.value) layers[locale] = [place]
+  for (const [key] of forms) phrases.delete(plainKey(key))
 }
 
 /** What is left of a file without its phrases. */
