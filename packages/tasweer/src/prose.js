@@ -1,6 +1,6 @@
 // Words that a site keeps in files of their own: long texts, like help and articles, and lists of data. Nothing on the page tells which words of such a file
 // are which, so they are found by what they say and by what stands around them. Marks, links and lines of the file stay as they are, and only the words change.
-import { plainText, TECHNICAL } from './literals.js'
+import { findLiterals, literalsBy, plainText, TECHNICAL } from './literals.js'
 
 export const isText = (file) => /\.(md|mdx|markdown)$/i.test(file)
 export const isProse = (file) => isText(file) || /\.json$/i.test(file)
@@ -77,15 +77,8 @@ export function findProse(file, code, text) {
 
 /** Between words that stand side by side on the page the file has only marks, the address of a link, or the sign of the next line. */
 const NEAR = 160
-/** How many of the texts that stand around on the page, the nearest ones first, stand around this place too. Fewer than one more tells how close they are. */
-function around(file, code, { start, end, name, signs }, before, after) {
-  // A list of data, and what a file tells of itself, may be shown in any order. The things of a list are alike, so what is read next to a place tells more than what is read further on.
-  if (name || !signs) {
-    const far = [before, after].flatMap((texts) =>
-      texts.map((text, i) => Math.min(...findProse(file, code, text).flatMap((place) => (place.start === start ? [] : [Math.abs(place.start - start)]))) / 2 ** i))
-    const found = far.filter(Number.isFinite)
-    return found.length + 1 / (2 + found.reduce((sum, one) => sum + one, 0))
-  }
+/** How many of the texts that stand around on the page, the nearest ones first, stand around this place of a long text too. */
+function around(file, code, { start, end }, before, after) {
   let count = 0
   for (const text of after) {
     const [next] = findProse(file, code.slice(end, end + NEAR + text.length * 2), text)
@@ -102,7 +95,24 @@ function around(file, code, { start, end, name, signs }, before, after) {
   }
   return count
 }
+/**
+ * The same for a list of data, and for what a file tells of itself: these may be shown in any order. Fewer than one more tells how close the texts are.
+ * The things of a list are alike, so what is read next to a place tells more than what is read further on.
+ */
+function beside(file, code, before, after) {
+  const texts = [before, after].flatMap((all) => all.map((text, i) => ({ starts: findProse(file, code, text).map((place) => place.start), part: 1 / 2 ** i })))
+  return ({ start }) => {
+    const far = texts.flatMap(({ starts, part }) => {
+      let least = Infinity
+      for (const other of starts) if (other !== start) least = Math.min(least, Math.abs(other - start))
+      return least < Infinity ? [least * part] : []
+    })
+    return far.length + 1 / (2 + far.reduce((sum, one) => sum + one, 0))
+  }
+}
 
+/** Words that stand in a file more often than this are everywhere, and nothing tells which are meant. */
+const EVERYWHERE = 300
 /**
  * The places that words of the page come from. The same words may stand in many files and many times in one, and those around tell which are meant.
  * @param {[string, string][]} files names with contents
@@ -112,14 +122,18 @@ function around(file, code, { start, end, name, signs }, before, after) {
 export function proseAt(files, { text, before = [], after = [], prose = false }) {
   const words = plainText(text)
   const [left, right] = [before, after].map((all) => all.map(plainText).filter(Boolean))
-  const found = files.flatMap(([file, code]) =>
-    findProse(file, code, words).map((place, index) => ({
-      at: { file, index, name: place.name ?? null, line: code.slice(0, place.start).split('\n').length },
-      inText: Boolean(place.signs && !place.name),
-      count: around(file, code, place, left, right),
+  const found = files.flatMap(([file, code]) => {
+    const places = findProse(file, code, words).map((place, index) => ({ ...place, index, inText: Boolean(place.signs && !place.name) }))
+    if (places.length > EVERYWHERE) return []
+    const near = places.some((place) => !place.inText) ? beside(file, code, left, right) : null
+    return places.map((place) => ({
+      at: { file, index: place.index, name: place.name ?? null, line: code.slice(0, place.start).split('\n').length },
+      inText: place.inText,
+      count: place.inText ? around(file, code, place, left, right) : near(place),
       // There are few words that a page and a file share by chance, and many numbers.
-      enough: (place.signs && !place.name) || place.isNumber ? 2 : 1,
-    })))
+      enough: place.inText || place.isNumber ? 2 : 1,
+    }))
+  })
   const best = (all) => {
     const most = Math.max(...all.map((f) => f.count))
     // Words that nothing around confirms are the same only by chance, unless there are many of them.
@@ -157,4 +171,44 @@ export function writeProse(file, code, { text: was, name, start, end, signs, isN
   while (to < most - from && was.at(-1 - to) === words.at(-1 - to)) to++
   const [left, right] = [signs[from], signs[was.length - to]]
   return code.slice(0, left) + coded(file, code, left, words.slice(from, words.length - to), from === 0) + code.slice(right)
+}
+
+/** What is a mark in a long text and not a word: `**`, the address of a link, a tag. A sign after `\` is a word. */
+const MARKS = /\\([!-/:-@[-`{-~])|!?\[((?:\\.|[^\]\\])*)\](?:\((?:\\.|[^()\\]|\([^()]*\))*\)|\[[^\]]*\])|<((?:https?|mailto):[^>\s]+)>|<\/?[a-z][^>]*>|\*+(?=\S)|(?<=\S)\*+|(?<![\p{L}\p{N}])_+(?=\S)|(?<=\S)_+(?![\p{L}\p{N}])|~~|`+/giu
+const SIGNS = Object.entries(WRITTEN).flatMap(([sign, ways]) => ways.filter((way) => way.startsWith('&')).map((way) => [way, sign]))
+/** What a piece of a long text says when it is read on the page. */
+export const readable = (text) =>
+  plainText(
+    SIGNS.reduce((all, [way, sign]) => all.replaceAll(way, sign), text.replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+)?/gm, '').replace(MARKS, (mark, sign, words, address) => sign ?? (words === undefined ? (address ?? '') : readable(words)))).replaceAll('&nbsp;', ' '),
+  )
+
+/** Every place of a file that says this, in order, whatever the file is. */
+export const findSaid = (file, code, text) => (isProse(file) ? findProse : findLiterals)(file, code, text)
+/** What a place of a file says, and nothing when these are no words. */
+function saidAt(file, code, start, end) {
+  if (!isProse(file)) return literalsBy(file, code).get(start)?.was
+  if (isText(file)) return readable(code.slice(start, end))
+  try {
+    return plainText(String(JSON.parse(code.slice(start, end))))
+  } catch {
+    return null
+  }
+}
+/**
+ * An edit has written `value` where something else was said: `was`, as far as it knows. The others may have said something else there by now, and have put the same words in other places.
+ * @returns {{ index: number, was: string, value: string, at: number } | null} `index` tells which of the same words the edit has changed, and `at` which of the new ones they are now. Null when nothing tells them from the code around them
+ */
+export function placeOf(file, before, after, { was, value }) {
+  let same = 0
+  while (same < after.length && before[same] === after[same]) same++
+  const off = ({ start, end }) => Math.max(start - same, same - end, 0)
+  const places = findSaid(file, after, value)
+  const [place] = places.toSorted((a, b) => off(a) - off(b))
+  if (!place) return null
+  for (const words of [was, saidAt(file, before, place.start, before.length - after.length + place.end)]) {
+    // The edit may have put a quote before them.
+    const index = words ? findSaid(file, before, words).findIndex(({ start }) => Math.abs(start - place.start) < 2) : -1
+    if (index >= 0) return { index, was: words, value, at: places.indexOf(place) }
+  }
+  return null
 }

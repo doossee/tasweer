@@ -73,8 +73,8 @@ export function Floating({ rect, around, height, within: own, press, hides, chil
     const frame = bar.offsetParent.getBoundingClientRect()
     const area = bar.closest("[data-canvas]")!.getBoundingClientRect()
     const { offsetWidth: w, offsetHeight: h } = bar
-    const least = own ? SPACE : area.left - frame.left
-    const most = (own ? frame.width - SPACE : area.right - frame.left) - w
+    const least = (own ? 0 : area.left - frame.left) + SPACE
+    const most = (own ? frame.width : area.right - frame.left) - SPACE - w
     const within = (left: number) => Math.max(least, Math.min(left, most))
     const above = rect.top - h - SPACE
     const below = rect.bottom + SPACE

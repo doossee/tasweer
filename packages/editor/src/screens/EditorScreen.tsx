@@ -1682,7 +1682,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <Tooltip label="Изменения" command="changes">
                   <Button variant="ghost" size="sm" className={cn("ml-1 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums aria-pressed:text-foreground", model.choice ? "text-component" : delivery ? !underway && (delivery.passed ? "text-component" : "text-destructive") : sent?.needs && "text-custom")} aria-label="Изменения" aria-pressed={seen("changes")} onClick={() => toggleTab("changes")}>
                     {underway && !model.choice && <LoaderCircle className="animate-spin text-component" />}
-                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : model.written.length ? "Записано" : isFinished ? "Приняты" : "На проверке"}
+                    {model.choice ? "Ждёт выбора" : delivery ? gistOf(delivery) : session?.status === "sent" ? "На проверке" : session?.status === "merged" ? "Приняты" : model.edits.length ? plural(madeIn(model).length, "правка", "правки", "правок") : model.written.length ? "Записано" : isFinished ? "Приняты" : "На проверке"}
                   </Button>
                 </Tooltip>
               )}
@@ -1692,7 +1692,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               )}
               {model.edits.length > 0 && (
-                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking || Boolean(model.choice)} sent={session?.status === "sent" && sent?.needs !== "sending"} onApply={() => tryApply()} onSend={() => tryApply("send")} />
+                <ApplyButton direct={!model.git.server || Boolean(delivery)} target={model.git.branch} checking={checking} disabled={!model.edits.some((e) => !e.stale) || busy || checking || Boolean(model.choice)} sent={session?.status === "merged" || (session?.status === "sent" && sent?.needs !== "sending")} onApply={() => tryApply()} onSend={() => tryApply("send")} />
               )}
             </div>
           </div>

@@ -167,10 +167,11 @@ const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(
 
 const outlineVariants = cva("pointer-events-none absolute", {
   variants: {
-    tone: { plain: "border-mark", component: "border-mark-component", custom: "border-mark-custom" },
+    tone: { plain: "border-mark outline-mark", component: "border-mark-component outline-mark-component", custom: "border-mark-custom outline-mark-custom" },
     kind: {
       hover: "border",
-      selected: "border-2",
+      // On the very edge: all of it inside would hide a part of the first and the last letter of words.
+      selected: "outline-2 -outline-offset-1",
       // The other copies of what is selected: the same code, so they change with it.
       twin: "border opacity-60",
       scope: "border border-dashed border-mark-component",
@@ -750,7 +751,7 @@ export function DeviceFrame(props: Props) {
     for (const at of literals)
       found.push({
         title: at.name ? propName(at.name) : /\.(md|mdx|markdown)$/i.test(at.file) ? 'Текст страницы' : 'Текст в коде',
-        note: `строка ${at.line}`,
+        note: `${at.file.split('/').at(-1)}, строка ${at.line}`,
         file: at.file,
         write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),
       })

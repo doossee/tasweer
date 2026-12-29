@@ -84,6 +84,12 @@ test('слова из файла с данными правятся в свое�
   }
   assert.deepEqual(at('Два "ряда"', ['Выбрать'], ['Чат']), ['name:0'])
   assert.deepEqual([at('Чат', ['Нет такого'], []), at('cta', ['Чат'], [])], [[], []])
+  // In a long list the search takes no time to speak of, and a word that is everywhere is nobody's.
+  const rows = (many) => [['rows.json', JSON.stringify(Array.from({ length: many }, (_, id) => ({ id, name: `Row ${id}`, state: 'Active', note: 'x'.repeat(200) })))]]
+  const start = performance.now()
+  assert.deepEqual(proseAt(rows(290), { text: 'Active', before: ['Row 7', 'Active', 'Row 6'], after: ['Row 8', 'Active'] }).map((p) => p.index), [7])
+  assert.deepEqual(proseAt(rows(4000), { text: 'Active', before: ['Row 7'], after: ['Row 8'] }), [])
+  assert.ok(performance.now() - start < 1500)
   // A number stays one for as long as it is one, and is known only by what stands around it.
   assert.deepEqual([at('990', ['Один'], ['Чат']), at('990', [], ['Чат']), at('2', ['Два "ряда"'], ['Чат'])], [['price:0'], [], ['price:0']])
   const [price] = findProse('plans.json', PLANS, '990')

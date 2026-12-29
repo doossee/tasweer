@@ -7,7 +7,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
 import { FLAWS, lightenAll, useAudit, type Flaw, type Flawed, type Light } from "@/lib/audit"
-import { fileName, hostOf } from "@/lib/photos"
+import { fileName, hostOf, seenUrl } from "@/lib/photos"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { plural, weightOf } from "@/lib/words"
@@ -156,7 +156,7 @@ export function PictureCheck({ model, page, picture, onReveal, onLighten, onUnbe
         const about = aboutOf(flaw, one)
         return (
           <RowButton key={one.key} size="lg" className="px-2" aria-selected={picture !== null && one.doms.includes(picture)} onClick={() => onReveal(one.doms[0])}>
-            <Picture src={one.src} />
+            <Picture src={seenUrl(model, one.src)} />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-foreground" title={called(one.src)}>
                 {called(one.src)}

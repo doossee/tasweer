@@ -147,15 +147,18 @@ export function isOpenNode(model: Model, node: TreeNode, entered: string | null)
   return Boolean(entered && el.owner === entered) || !insideIcon(model, node)
 }
 
+/** `<Button asChild><a/></Button>` is one thing on screen, the button. In a trigger the thing is what stands there. */
+export function isDressed(model: Model, node: TreeNode): boolean {
+  const { parent } = model.elements[node.id]
+  const outer = parent !== null && node.parent?.id === parent ? model.elements[parent] : null
+  return Boolean(outer?.props.asChild && !outer.bare)
+}
+
 /** What a click on this node selects. */
 export function reachable(model: Model, node: TreeNode | null, entered: string | null): TreeNode | null {
   for (let n = node; n; n = n.parent) {
-    const el = model.elements[n.id]
-    if (!isOpenNode(model, n, entered)) continue
-    // <Button asChild><a/></Button> is one thing on screen: take the button.
-    const wrapper = el.parent && model.elements[el.parent]
-    if (wrapper && wrapper.props.asChild && n.parent?.id === wrapper.id) continue
-    return n
+    const isAround = model.elements[n.id]?.bare && n.children.length > 0
+    if (isOpenNode(model, n, entered) && !isDressed(model, n) && !isAround) return n
   }
   return null
 }
@@ -431,10 +434,10 @@ function near(r: Rect, x: number, y: number, { clientWidth, clientHeight }: Elem
   return at(r.left, r.right, clientWidth, x) || at(r.top, r.bottom, clientHeight, y)
 }
 
-/** A provider or a router: it shows what is inside it, and nothing of its own. */
+/** A provider, a router or a trigger: it shows what is inside it, and nothing of its own. */
 export function isPassage(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
-  return !el.component && /^[A-Z]/.test(el.tag) && node.children.length > 0 && node.doms.every((dom) => node.children.some((c) => c.doms.includes(dom)))
+  return (!el.component || Boolean(el.bare)) && /^[A-Z]/.test(el.tag) && node.children.length > 0 && node.doms.every((dom) => node.children.some((c) => c.doms.includes(dom)))
 }
 const isWrittenIn = (model: Model, id: string, box: string): boolean => {
   const { parent } = model.elements[id]

@@ -111,6 +111,8 @@ export type ElementInfo = {
   hasElements: boolean
   dynamicText: boolean
   component: string | null
+  /** With `asChild` it is what stands in it, and it gives that no look: the trigger of a window. */
+  bare?: true
   /** The set of icons that it comes from. */
   icon?: string
   /** It draws something that a file can take the place of. */
@@ -235,8 +237,8 @@ export type Standing = { size: [width: number, height: number]; on: { fill?: str
 export type IconLook = Record<string, string | number | boolean>
 /** Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set. */
 export type IconPlace = { file: string; line: number; was: string | null; id?: string; way?: string; by?: string; words: string[] }
-/** Where the code names it. `about` is what the data around says of itself. */
-export type PhotoPlace = { file: string; line: number; name: string | null; about: string | null }
+/** Where the code names it. `about` is what the data around says of itself. With `itself` the code does not say what the file is called, and it can only get another picture under its own name. */
+export type PhotoPlace = { file: string; line: number | null; name: string | null; about: string | null; itself?: true }
 
 /** `name` is what the block is called in the list of changes, where it may be gone from the page. */
 export type EditInput =
@@ -260,7 +262,7 @@ export type EditInput =
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
   | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean; /** How high an icon is in a row of words. */ side?: number }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
-  | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; drawn?: undefined })
+  | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; /** The file that gets it and keeps its name. */ itself?: string; drawn?: undefined })
   /** A file in the place of a drawing that the code holds itself. */
   | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
   /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
@@ -285,7 +287,7 @@ type ServerEdit =
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
+export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** The address on the page of the one that was there. */ src?: string; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
@@ -339,7 +341,8 @@ export type Git = {
   stuck: { here: boolean; from: string | null } | null
   /** Asking the server right now. */
   checking: boolean
-  failed: string | null
+  /** The server could not be asked: why, in plain words when they are known, and what git has said to that. */
+  failed: { why: string; said: string } | null
   /** The new version needs other packages than those installed. */
   dependencies: boolean
   /** The repository has a server, so edits can be sent to others. */
@@ -589,8 +592,8 @@ export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
 
-/** That of a picture from elsewhere is unknown. `heavy` is only one that a lighter one can take the place of. */
-export type Weight = { bytes: number | null; heavy: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
+/** That of a picture from elsewhere is unknown. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
+export type Weight = { bytes: number | null; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
 export const weighPictures = (all: string[]) => call<{ weights: Weight[] }>('picture-weigh', { all }).then(({ weights }) => weights)
 
 /** Opens the line in the developer's own editor (built into Vite). */

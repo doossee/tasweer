@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import MagicString from 'magic-string'
-import { isHeavy, isMoving, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
+import { digest, isHeavy, isMoving, isSame, KEPT, nameFor, sizeOfSvg, stemOf, typeOf } from './assets.js'
 import { deafTo, drawnFrom, fileOfTag, fitted, goneFrom, inColorAround, kindOf, LARGE, linesOf, readCode, readSvg, sizeAsIcon } from './drawings.js'
 import { EditError } from './errors.js'
 import { placeless } from './exif.js'
@@ -305,7 +305,7 @@ export class Images {
         return [{ ...place, target, mod, id, element, attr, name: tagName(attr.name), at, line: element.line }]
       }
     }
-    if (this.why) return []
+    if (this.why) return this.itself(shown)
     // One picture may stand for many things of a list. The words beside it tell which one is meant, and so does its place in the row.
     const closer = (places, test) => {
       const found = places.filter(test)
@@ -315,9 +315,18 @@ export class Images {
     const isAt = ([at, of]) => ({ lists }) => Boolean(lists?.some((list) => list.at === at && list.size === of))
     /** The same file in a list that says something else and stands in another row: the page has its picture from somewhere else. */
     const isOther = (place) => Boolean(words.trim() && place.about && place.lists.length) && !isNamed(place) && !nth.some((row) => isAt(row)(place))
-    const styles = sheet ? this.project.filesLike(/\.(css|scss|sass|less)$/).flatMap((file) => this.styled(file, shown)) : []
+    const styles = sheet ? this.sheets.flatMap((file) => this.styled(file, shown)) : []
     const all = styles.length ? styles : await this.nearest(files, shown, isOther)
     return nth.reduce((places, row) => closer(places, isAt(row)), closer(all, isNamed))
+  }
+
+  get sheets() {
+    return this.project.filesLike(/\.(css|scss|sass|less)$/)
+  }
+
+  /** The file itself, where the code does not say what it is called: under the same name another picture comes in the place of this one alone. */
+  itself({ file }) {
+    return file && isOwn(file) && this.project.exists(file) ? [{ file, itself: true, target: { file }, line: null, name: null }] : []
   }
 
   /** Data in files: what the code imports, and what the page asks for by itself. */
@@ -335,6 +344,8 @@ export class Images {
     const passed = await this.passedOn(shown, has)
     const wanted = [...this.codes].filter(([, code]) => has(code) || passed.some((one) => code.includes(one))).map(([file]) => file)
     const data = this.data().filter((file) => has(this.project.text(file) ?? ''))
+    // It comes from a folder that is read as a whole, or from a server.
+    if (!wanted.length && !data.length && !this.sheets.some((file) => has(this.project.text(file) ?? ''))) return this.itself(shown)
     const used = await Promise.all(files.flatMap((file) => (this.plain(file)?.imports ?? []).map((i) => this.importOf(i.source, file))))
     const groups = [files, used, [...wanted, ...data]].map((group) => [...new Set(group)].filter((file) => wanted.includes(file) || data.includes(file)))
     for (const group of groups) {
@@ -663,6 +674,7 @@ export class Images {
     const { ids, src, index, kept, name, file: chosen, width, height, whole } = asked
     if (whole && !project.assets.has(whole.kept ?? '')) throw new EditError(GONE)
     const [place, places] = await this.chosen(asked)
+    if (place.itself) return this.anew(place.file, asked)
     const isTag = Boolean(place.id)
     // The same place may have got another picture already: the new one comes instead of that. A lighter file is there for other places too.
     const last = isTag
@@ -684,6 +696,18 @@ export class Images {
     if (fresh) project.bring({ file, kept, pair })
     project.tidy()
     return { files: [...files, file], select: null }
+  }
+
+  /** Another picture in a file that is called the same from then on. What is in it has to be of the kind that the name says. */
+  anew(file, { src, ids, kept }, light = false) {
+    const { project } = this
+    if (!KEPT.test(kept ?? '')) throw new EditError(GONE)
+    if (typeOf(kept) !== typeOf(file)) throw new EditError(`Код ждёт здесь файл ${path.extname(file)}, а эта картинка другого вида.`)
+    const there = project.raw(file)
+    const edits = project.edits.filter((e) => !(e.type === 'asset' && e.file === file))
+    const edit = { type: 'asset', uid: newId(), pair: newId(), file, rev: '', kept, created: true, over: digest(there), picture: { file, was: file, src, name: path.posix.basename(file), ...(light && { light }) }, ...(ids?.[0] && { id: ids[0] }) }
+    project.edits = isSame(there, kept) ? edits : [...edits, edit]
+    return { files: [file], select: null }
   }
 
   /** Makes an edit anew, as if the one before had never been there. */
@@ -851,14 +875,15 @@ export class Images {
     return files
   }
 
-  /** How much the files behind pictures of the page weigh, and whether lighter ones could take their places: of one that `moves` there is none. One from elsewhere has no file here. */
+  /** How much the files behind pictures of the page weigh, and whether lighter ones could take their places: of one that `moves` there is none. With `itself` the code does not name the file, and a lighter one has to be called the same. One from elsewhere has no file here. */
   async weigh(all) {
     const weights = []
     for (const src of all) {
       const file = this.fileAt(src)
       const bytes = file && this.project.bytes(file)
-      const light = bytes && isHeavy(bytes) && isOwn(file) && (!this.project.exists(file) || (await this.renaming(file, file)).length > 0)
-      weights.push({ bytes: bytes ? bytes.length : null, heavy: Boolean(light), ...(bytes && isMoving(bytes) && { moves: true }) })
+      const heavy = Boolean(bytes) && isHeavy(bytes) && isOwn(file)
+      const itself = heavy && this.project.exists(file) && !(await this.renaming(file, file)).length
+      weights.push({ bytes: bytes ? bytes.length : null, heavy, ...(itself && { itself }), ...(bytes && isMoving(bytes) && { moves: true }) })
     }
     return { weights }
   }
@@ -916,7 +941,7 @@ export class Images {
       return { files: [...new Set([...changed, old])], select: null }
     }
     const changes = await this.renaming(old, file)
-    if (!changes.length) throw new EditError(FROM_DATA)
+    if (!changes.length) return this.anew(old, { src, kept }, true)
     const [pair, picture] = [newId(), { file, was: old, src, name: path.posix.basename(file), light: true }]
     const { files } = project.stagePatches(changes, pair, picture.name)
     // One picture is told of once, in however many files it is named.
@@ -940,7 +965,6 @@ export class Images {
     const { project } = this
     const [from, to] = [old, file].map((one) => path.posix.basename(one))
     const data = this.data().map((at) => [at, project.text(at) ?? ''])
-    const sheets = project.filesLike(/\.(css|scss|sass|less)$/)
     const changes = []
     const change = (file, code, places) => {
       const text = new MagicString(code)
@@ -957,7 +981,7 @@ export class Images {
       const strings = (await this.namedIn(at, code)).filter((e) => e.file === old).map(({ start, source }) => ({ start, end: start + source.length }))
       change(at, code, [...strings, ...this.styled(at, { file: old }, code)])
     }
-    for (const at of sheets) change(at, project.text(at) ?? '', this.styled(at, { file: old }))
+    for (const at of this.sheets) change(at, project.text(at) ?? '', this.styled(at, { file: old }))
     return changes
   }
 
@@ -1039,7 +1063,7 @@ export async function placesFor(project, asked) {
   if (asked.drawn) return drawingFor(project, asked)
   const images = new Images(project)
   const places = await images.find(asked)
-  return { why: places.length ? null : (images.why ?? FROM_DATA), places: places.map(({ mod, file = mod?.file, line, name, about = null }) => ({ file, line, name, about })) }
+  return { why: places.length ? null : (images.why ?? FROM_DATA), places: places.map(({ mod, file = mod?.file, line, name, about = null, itself }) => ({ file, line, name, about, ...(itself && { itself }) })) }
 }
 
 async function drawingFor(project, asked) {

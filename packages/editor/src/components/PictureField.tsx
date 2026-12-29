@@ -7,7 +7,7 @@ import { findNamed, weighPictures, type Model } from "@/lib/api"
 import { isDrawing, likenessOf } from "@/lib/drawings"
 import { useCut } from "@/lib/framing"
 import { lighter } from "@/lib/lighter"
-import { bentTo, fileName, hostOf, isOneOfMany, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
+import { bentTo, fileName, hostOf, isOneOfMany, seenUrl, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
 import type { Tree } from "@/lib/tree"
 import { weightOf } from "@/lib/words"
 
@@ -47,11 +47,11 @@ function useWeight(dom: Element, src: string | null, size: Size | null): Weight 
     if (!src?.startsWith("/") || !size) return
     let gone = false
     const weigh = async () => {
-      const [{ bytes, heavy }] = await weighPictures([src])
+      const [{ bytes, heavy, itself }] = await weighPictures([src])
       if (gone || bytes === null) return
       setWeight({ bytes, light: null })
       if (!heavy || isOneOfMany(dom)) return
-      const light = await lighter({ url: src, name: fileName(src), bytes }, widthOn(dom, size))
+      const light = await lighter({ url: src, name: fileName(src), bytes, itself }, widthOn(dom, size))
       if (!gone) setWeight({ bytes, light })
     }
     weigh().catch(() => {}) // Then it is only not told.
@@ -90,14 +90,16 @@ type Props = {
 /** The picture that the selected block shows, with what its file is like, and the ways to put another one there. */
 export function PictureField({ model, tree, dom, onSwap, onMove, onUnbend, onLighten, onTake }: Props) {
   const src = useSource(dom)
-  const [size, setSize] = useState<Size | null>(null)
-  const [closed, setClosed] = useState(false)
-  useEffect(() => (setSize(null), setClosed(false)), [src])
+  const url = src && seenUrl(model, src)
+  /** One that the browser has already may be here before anything else is done about it. */
+  const [seen, setSeen] = useState<{ url: string; size: Size | null } | null>(null)
+  const { size = null } = (seen?.url === url && seen) || {}
+  const closed = seen?.url === url && !size
   const { bytes, light } = useWeight(dom, src, size)
   const cut = useCut(dom, model)
   const host = useHost(dom, src, tree)
   const [taking, setTaking] = useState(false)
-  if (!src) return null
+  if (!src || !url) return null
   const name = isDrawing(dom) ? "Рисунок в коде" : fileName(src)
   const wide = size && tooWide(dom, src, size)
   const bent = size && !isOneOfMany(dom) && bentTo(dom, src, size)
@@ -109,12 +111,12 @@ export function PictureField({ model, tree, dom, onSwap, onMove, onUnbend, onLig
           <ImageOff className="size-5 text-muted-foreground" />
         ) : (
           <img
-            src={src}
+            src={url}
             alt=""
             className="see-through max-h-full max-w-full"
             // An SVG may have no size of its own.
-            onLoad={({ currentTarget }) => setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
-            onError={() => setClosed(true)}
+            onLoad={({ currentTarget }) => setSeen({ url, size: { width: currentTarget.naturalWidth, height: currentTarget.naturalHeight } })}
+            onError={() => setSeen({ url, size: null })}
           />
         )}
       </span>

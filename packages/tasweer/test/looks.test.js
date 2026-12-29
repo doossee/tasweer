@@ -235,6 +235,15 @@ test('кнопку с несколькими видами не предлага�
   assert.equal(elements[idOf({ elements }, 'button', 1)].className.parts, undefined)
 })
 
+test('кнопку, которая открывает окно, предлагают заменить на готовую, а ссылку с видом кнопки нет', async () => {
+  const page = 'export const Tabs = () => <><DialogTrigger asChild><button className="px-4">Open</button></DialogTrigger><Button asChild><a className="bg-x px-4">Go</a></Button></>\n'
+  const dialog = 'export const DialogTrigger = (props) => <Primitive.Trigger {...props} />\n'
+  const { custom, elements } = await project({ 'src/Tabs.tsx': page, 'src/components/ui/dialog.tsx': dialog }).model()
+  assert.deepEqual(custom.map((c) => c.id), [idOf({ elements }, 'button')])
+  // Whoever clicks there means the button too.
+  assert.deepEqual(['DialogTrigger', 'Button'].map((tag) => elements[idOf({ elements }, tag)].bare), [true, undefined])
+})
+
 test('правка состояния ждёт, если состояний в коде стало другое число', () => {
   const before = parseModule('Tabs.tsx', PAGE)
   const target = [...before.elements.values()].find((e) => e.tag === 'a').id
