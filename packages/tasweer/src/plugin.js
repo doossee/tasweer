@@ -21,6 +21,7 @@ import { adoptProject } from './legacy.js'
 import { hash, Project } from './project.js'
 import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
 import { recent } from './recent.js'
+import { isProse } from './prose.js'
 import { needsReload } from './reload.js'
 import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
@@ -169,11 +170,13 @@ export default function tasweer(given = {}, chosen = false) {
       if (spare || !project || id.startsWith('\0')) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
-      if (/[?&](raw|url|worker)\b/.test(id)) return
+      const [, asked] = id.match(/[?&](raw|url|worker)\b/) ?? []
+      if (asked && (asked !== 'raw' || project.isModule(rel))) return
       const from = arriving ?? project
       if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
       if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
       const text = from.shownText(rel)
+      if (asked) return `export default ${JSON.stringify(text)}`
       // Vite looks for the pictures of a stylesheet on the disk.
       return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
         const file = path.posix.join(path.posix.dirname(rel), decodeURIComponent(address))
@@ -1067,6 +1070,8 @@ export default function tasweer(given = {}, chosen = false) {
       const isGiven = (file) => config.publicDir && path.join(config.root, file).startsWith(config.publicDir + path.sep) && !mayHold(file)
       if (files.some((file) => isGiven(file) && isOther(file))) server.ws.send({ type: 'full-reload' })
     }
+    /** Files with long texts and data that the page is made of. */
+    const loaded = () => [...clientOf(server).moduleGraph.fileToModulesMap].flatMap(([file, mods]) => (isProse(file) && [...mods].some((mod) => mod.id) ? project.rel(path.normalize(file)) : []))
     // What the page cannot change by itself it gets in the usual way.
     server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
     const state = async () => {
@@ -1246,7 +1251,7 @@ export default function tasweer(given = {}, chosen = false) {
         translateRest()
         return state()
       },
-      words: (asked) => project.findWords(asked),
+      words: (asked) => project.findWords({ ...asked, loaded: loaded() }),
       lists: (asked) => project.findLists(asked),
       pages: (asked) => project.pages(asked),
       search: (asked) => project.search(asked),
@@ -1599,9 +1604,12 @@ export default function tasweer(given = {}, chosen = false) {
           }
         }
         if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
-        if (shared && !isPicture(shared) && !project.isModule(shared) && (project.trial.has(shared) || project.edits.some((e) => e.file === shared))) {
-          res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-          return res.end(project.shownText(shared))
+        // The page may also have asked for the address of a text in the code, and then for the text.
+        const own = decodeURIComponent(route).slice(1)
+        const text = [shared, isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
+        if (text) {
+          res.writeHead(200, { 'content-type': text.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+          return res.end(project.shownText(text))
         }
         return next()
       }

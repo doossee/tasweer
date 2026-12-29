@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { aroundAll, homesOf, isFrame, isProse, meant, partAt } = await import('../src/lib/tree.ts')
+const { aroundAll, besides, homesOf, isFrame, isProse, meant, partAt } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -156,4 +156,22 @@ test('words in a long text are not those that the code names one by one', () => 
   assert.equal(isProse(model, page('glyph', alone), words(alone)), false, 'one that only hands the words on')
   const cell = inside(null, 'td', { class: 'x-cell' })
   assert.equal(isProse(model, page('glyph', cell), words(inside(cell, 'span'))), false, 'a part of a library')
+})
+
+test('what is read right before and after some words tells which of the same ones they are', () => {
+  const text = (nodeValue, tag = 'p') => ({ nodeType: 3, nodeValue, parentElement: { closest: (names) => (names.split(', ').includes(tag) ? {} : null) } })
+  const all = [text('Help'), text('Press'), text('  \n '), text('Enter'), text('.'), text('let a = 1', 'script'), text(' and\n  wait '), text('One'), text('Two')]
+  const ownerDocument = {
+    body: {},
+    createTreeWalker: () => ({
+      currentNode: null,
+      step(by) {
+        const next = all[all.indexOf(this.currentNode) + by]
+        return next ? (this.currentNode = next) : null
+      },
+      previousNode() { return this.step(-1) },
+      nextNode() { return this.step(1) },
+    }),
+  }
+  assert.deepEqual(besides(Object.assign(all[3], { ownerDocument }), 2), { before: ['Press', 'Help'], after: ['and wait', 'One'] })
 })
