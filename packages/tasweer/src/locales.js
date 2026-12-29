@@ -2,32 +2,37 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseExpression } from '@babel/parser'
+import { firstForm, formsIn, withForm } from './icu.js'
 import { isLocale, keyOf, propertyAt, readModule, textOf, unwrap, valueAt } from './laid.js'
 
-const HOME = /^(locales?|i18n|langs?|languages?|translations?|messages|intl|dictionar(y|ies))$/i
+const HOME = /^(locales?|i18n|l10n|langs?|languages?|translations?|messages|intl|dictionar(y|ies))$/i
 /** Names that say "phrases are here" and stand in no key. */
 const HOLDER = /^(index|default|resources?|strings|phrases|texts)$/i
 const isHolder = (name) => HOME.test(name) || HOLDER.test(name) || isLocale(name)
 const SKIP = new Set(['node_modules', 'dist', 'build', 'coverage', 'out'])
+const KIND = /\.(json|arb|[cm]?[jt]s)$/
+/** Files of Flutter with phrases: JSON too, with what is said about a phrase beside it, `"@title": {…}`. */
+const isArb = (file) => file.endsWith('.arb')
 
 const isPlace = (name, home) => {
-  const stem = name.replace(/\.(json|[cm]?[jt]s)$/, '')
-  return stem !== name && !/\.(d|test|spec|config)$/.test(stem) && (home || HOME.test(stem) || stem.split('.').some(isLocale))
+  const stem = name.replace(KIND, '')
+  return isArb(name) || (stem !== name && !/\.(d|test|spec|config)$/.test(stem) && (home || HOME.test(stem) || stem.split('.').some(isLocale)))
 }
 /** Whether a file may hold phrases, judging by its name. */
 export const mayHold = (rel) => isPlace(rel.split('/').at(-1), rel.split('/').slice(0, -1).some((d) => HOME.test(d)))
 
-function* walk(dir, home = false, depth = 0) {
+function* walk(dir, skip, home = false, depth = 0) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name.startsWith('.') || SKIP.has(e.name)) continue
+    if (e.name.startsWith('.') || SKIP.has(e.name) || (!depth && skip.has(e.name))) continue
     const full = path.join(dir, e.name)
-    if (e.isDirectory() && depth < 9) yield* walk(full, home || HOME.test(e.name), depth + 1)
+    if (e.isDirectory() && depth < 9) yield* walk(full, skip, home || HOME.test(e.name), depth + 1)
     else if (isPlace(e.name, home)) yield full
   }
 }
 
+const isData = (file) => /\.(json|arb)$/.test(file)
 /** What a file with phrases holds, see `readModule`. A JSON file is one object. */
-const objectsIn = (file, code) => (file.endsWith('.json') ? { objects: [{ node: unwrap(parseExpression(code)), top: true }], laid: [] } : readModule(code, /ts$/.test(file)))
+const objectsIn = (file, code) => (isData(file) ? { objects: [{ node: unwrap(parseExpression(code)), top: true }], laid: [] } : readModule(code, /ts$/.test(file)))
 
 function phrases(object, prefix = []) {
   return object.properties.flatMap((p) => {
@@ -39,13 +44,23 @@ function phrases(object, prefix = []) {
   })
 }
 
+/** What a file of Flutter has. What is said about a phrase is none, and one with its forms inside is as many of them: `cart_one`, `cart_many`. */
+const phrasesOfArb = (object) =>
+  phrases(object).filter((p) => !p.path[0].startsWith('@'))
+    .flatMap((p) => formsIn(p.value)?.map(({ form, value }) => ({ ...p, path: [...p.path.slice(0, -1), `${p.path.at(-1)}_${form}`], value })) ?? [p])
+
 /** An object with a language on each of its names. A list of languages, `{ ru: "Русский" }`, is not one. */
 const languagesOf = (object) => {
   const own = object?.type === 'ObjectExpression' ? object.properties : []
   return own.every((p) => isLocale(keyOf(p) ?? '') && textOf(unwrap(p.value)) === null) ? own.map(keyOf) : []
 }
 
-const partsOf = (rel) => rel.replace(/\.(json|[cm]?[jt]s)$/, '').split(/[/.]/)
+/** `app_ru.arb` has its language after the name, and `app_zh_Hant.arb` more than one word of it. */
+const TONGUE = /_(?=[a-z]{2}(?:_[A-Za-z\d]{2,4})*$)/
+const partsOf = (rel) => {
+  const parts = rel.replace(KIND, '').split(/[/.]/)
+  return isArb(rel) ? [...parts.slice(0, -1), ...parts.at(-1).split(TONGUE)] : parts
+}
 /** The same space of phrases when its file is called otherwise. */
 export function spaceAt(space, old, file) {
   const namesOf = (rel) => {
@@ -102,7 +117,7 @@ function readFile(rel, code) {
     const add = (locale, space, names, inner) => {
       const object = valueAt(node, inner)
       if (object?.type !== 'ObjectExpression') return
-      const list = phrases(object).filter((p) => !taken.has(p.start))
+      const list = (isArb(rel) ? phrasesOfArb : phrases)(object).filter((p) => !taken.has(p.start))
       if (list.length || !used.has(index)) found.push({ locale, space, names, index, inner, over: false, list })
     }
     const languages = languagesOf(node)
@@ -110,7 +125,7 @@ function readFile(rel, code) {
     else if (at >= 0) {
       const space = parts.filter((_, i) => i !== at).join('/')
       const after = at < parts.length - 1 ? parts.slice(at + 1) : parts.slice(at - 1, at)
-      add(parts[at], index ? `${space}#${index}` : space, name && !isHolder(name) ? [name] : after.filter((p) => !isHolder(p)), [])
+      add(parts[at], index ? `${space}#${index}` : space, name && !isHolder(name) ? [name] : isArb(rel) ? [] : after.filter((p) => !isHolder(p)), [])
     }
   })
   return found
@@ -125,12 +140,13 @@ const keyIn = (names) => names.join('.').replace(/^translation\./, '')
  * All phrases of the project. A phrase has the same key in every language of its space.
  * `layers` holds what is said in each language, with its place: the last one is what the page shows.
  * @param {(rel: string) => string | null} read contents with drafts applied
+ * @param {Set<string>} [skip] folders of the project that have none
  * @returns {{ locales: string[], files: Set<string>, phrases: { key: string, path: string[], layers: Record<string, { value: string, space: string, path: string[], file: string }[]> }[], at(space: string, locale: string): { file: string, index: number, inner: string[] } | undefined }}
  */
-export function readLocales(root, read) {
+export function readLocales(root, read, skip = new Set()) {
   const spaces = new Map()
   const used = new Set()
-  for (const full of walk(root)) {
+  for (const full of walk(root, skip)) {
     const rel = path.relative(root, full).split(path.sep).join('/')
     const code = read(rel)
     if (!code || code.length > 2e6) continue
@@ -169,10 +185,19 @@ export function readLocales(root, read) {
         own.get(key).layers[locale] = [place]
       }
     }
+    if ([...languages.values()].some(({ file }) => isArb(file))) joinForms(own)
     for (const [key, p] of own) byKey.set(key, [...(byKey.get(key) ?? []), p])
     out.push(...own.values())
   }
   return { locales: [...locales], files: used, phrases: out, at: (space, locale) => spaces.get(space)?.get(locale) }
+}
+
+/** One language may say the same with any number where another has a form for each. */
+function joinForms(phrases) {
+  for (const [key, forms] of Map.groupBy([...phrases].filter(([key]) => plainKey(key) !== key), ([key]) => plainKey(key))) {
+    for (const [locale, [place]] of Object.entries(phrases.get(key)?.layers ?? {})) if (place.value) for (const [, { layers }] of forms) layers[locale] = [place]
+    phrases.delete(key)
+  }
 }
 
 /** What is left of a file without its phrases. */
@@ -365,7 +390,7 @@ export function setPhrase(file, code, { index, inner, path: way, value, after })
     place = objectsIn(file, code).objects[index]
   } catch {} // Somebody is in the middle of changing it.
   if (!place || typeof value !== 'string') return null
-  const json = file.endsWith('.json')
+  const json = isData(file)
   const quote = json ? '"' : (code.match(/:\s*(['"])/)?.[1] ?? "'")
   const literal = (s) => (quote === '"' ? JSON.stringify(s) : `'${JSON.stringify(s).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`)
   let at = place.node
@@ -375,6 +400,17 @@ export function setPhrase(file, code, { index, inner, path: way, value, after })
     const node = property && unwrap(property.value)
     // `${count} rows` is put together by the code, and words would take the place of that.
     if (node && i === full.length - 1) return textOf(node) !== null ? code.slice(0, node.start) + literal(value) + code.slice(node.end) : null
+    const form = isArb(file) && !node ? full[i].match(PLURAL)?.[1] : undefined
+    if (form) {
+      const textAt = (key) => unwrap(at.properties.findLast((p) => keyOf(p) === key)?.value)
+      const [own, like] = [full[i], after ?? ''].map((key) => textAt(plainKey(key)))
+      if (own) {
+        const next = withForm(textOf(own) ?? '', form, value)
+        return next && code.slice(0, own.start) + literal(next) + code.slice(own.end)
+      }
+      // The first form makes the phrase, and the others find it there.
+      return setPhrase(file, code, { index, inner, path: [...way.slice(0, -1), plainKey(way.at(-1))], value: firstForm(like && textOf(like), form, value), after: after && plainKey(after) })
+    }
     if (node?.type === 'ObjectExpression') at = node
     else if (node || place.lone) return null
     else {

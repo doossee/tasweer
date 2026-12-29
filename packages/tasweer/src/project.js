@@ -1198,6 +1198,14 @@ export class Project {
   phrases(read = (rel) => this.text(rel)) {
     return readLocales(this.root, read)
   }
+  /** Whether the code of a file names a phrase. */
+  asks(_file, code, phrase) {
+    return asks(code, phrase)
+  }
+  /** How many times it does so by this key. */
+  timesAsked(_file, code, key) {
+    return timesAsked(code, key)
+  }
 
   /** Tells what a string of the code says to a person: words, or a phrase by its key. Null for what is there only for the code. */
   speaker() {
@@ -1395,7 +1403,7 @@ export class Project {
     if (phrases.length + literals.length < 2) return { phrases, literals }
     const codes = new Map(this.codes(all))
     for (const around of [...(await this.waysOut(files)), [...codes.keys()]]) {
-      const named = phrases.filter((p) => around.some((file) => codes.has(file) && asks(codes.get(file), p)))
+      const named = phrases.filter((p) => around.some((file) => codes.has(file) && this.asks(file, codes.get(file), p)))
       const written = literals.filter((l) => around.includes(l.file))
       if (named.length || written.length) return { phrases: named, literals: written }
     }
@@ -1484,7 +1492,7 @@ export class Project {
     const pages = [...(await this.siteMap(codes))]
     return {
       found: best.map(({ text, files, phrases }) => {
-        for (const [file, code] of codes) if (phrases.some((p) => asks(code, p))) files.add(file)
+        for (const [file, code] of codes) if (phrases.some((p) => this.asks(file, code, p))) files.add(file)
         return { text, pages: closest(pages, [...files]), files: [...files] }
       }),
     }
@@ -1514,7 +1522,7 @@ export class Project {
     for (const [file, code] of codes) {
       // Without the names before it a key means something else in other files.
       const written = new Set([key, key.replace('.', ':'), ...(at?.keys.filter((raw) => isFull(raw) || file === at.file) ?? [])])
-      for (const raw of written) uses += timesAsked(code, raw)
+      for (const raw of written) uses += this.timesAsked(file, code, raw)
     }
     return { uses, id: at?.id, keys: at?.keys, own: uses > 1 && Boolean(at) && this.isCopied(at) }
   }
@@ -1621,7 +1629,7 @@ export class Project {
         const twin = edit?.quiet && own.some((e) => e.locale === locale && e.value === edit.value)
         const done = edit ? twin || (!edit.quiet && (edit.from ?? from) === from) : own.some((e) => e.fits?.from === from && e.fits.languages.includes(as))
         return at.value && !done ? { locale, as, ...at } : []
-      })
+      }).filter((l, i, all) => all.findIndex((o) => nameOf(o.locale, o) === nameOf(l.locale, l)) === i)
       if (!left.length) return []
       const languages = [...new Set([...own, ...left].map((l) => l.locale))]
       const beside = (p) => p !== phrase && !forms.includes(p) && p.path.length === path.length && p.path.slice(0, -1).join() === path.slice(0, -1).join() && languages.every((l) => p.layers[l]?.at(-1).value && !edits.has(nameOf(l, p.layers[l].at(-1))))

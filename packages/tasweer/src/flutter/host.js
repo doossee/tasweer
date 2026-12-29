@@ -13,6 +13,7 @@ import { keep } from './keeper.js'
 import { FlutterProject } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow } from './shadow.js'
+import { isWords } from './words.js'
 
 const MIRROR = fileURLToPath(new URL('./app/mirror.js', import.meta.url))
 const NEWS = '/__tasweer/flutter/news'
@@ -31,9 +32,14 @@ const freePort = (wanted = 0) =>
     })
   })
 
+/** What the app is made of. All else it asks for while it runs. */
+const isPart = (file) => file.startsWith('lib/') || isWords(file)
+const isText = (file) => /\.(arb|json|ya?ml|txt|md|html?|csv|css|js|xml|svg)$/.test(file)
+
 /** The first thing that is wrong, in a line. */
 const saidOf = (problem) => {
   const [first] = problemsIn(problem)
+  if (first?.phrase) return `Flutter не может прочитать фразу ${first.phrase} (${first.file}): ${first.message}`
   return first ? `${first.message} (${first.file}, строка ${first.line})` : problem.split('\n')[0]
 }
 
@@ -66,7 +72,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** The code of a file as the page is to show it, and where its widgets are then. */
   const shownIn = (project, file) => {
     const mod = project.isModule(file) ? project.readOrNull(file) : null
-    if (!mod) return { text: project.isCode(file) ? project.shownText(file) : null, places: [] }
+    if (!mod) return { text: project.isCode(file) || isText(file) ? project.shownText(file) : null, places: [] }
     const live = project.shown(mod)
     return { text: unmarked(live.code), places: placesOf(live) }
   }
@@ -79,13 +85,15 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const { project } = desk
     const texts = new Map()
     const told = {}
+    let hasOther = false
     for (const file of files) {
-      if (!file.startsWith('lib/')) continue
+      if (!isPart(file)) continue
       const now = isThere(project, file) ? shownIn(project, file) : { text: null, places: [] }
-      texts.set(file, now.text === null && isThere(project, file) ? project.text(file) : now.text)
+      if (now.text === null && isThere(project, file)) hasOther = shadow.copy(file) || hasOther
+      else texts.set(file, now.text)
       if (isDart(file)) told[file.slice(4)] = now.places
     }
-    if (![...texts].some(([file, text]) => shadow.texts.get(file) !== text)) return project.problem
+    if (!hasOther && ![...texts].some(([file, text]) => shadow.texts.get(file) !== text)) return project.problem
     const version = places.version + 1
     shadow.put(texts)
     shadow.number(version)
@@ -98,7 +106,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
   const compile = async (changed) => {
     const { project } = desk
-    const files = changed.filter((file) => file.startsWith('lib/'))
+    const files = changed.filter(isPart)
     // Code that was wrong before says nothing about this edit.
     if (!runner.isOpen || project.showOriginal || project.problem) return
     const before = new Map(files.map((file) => [file, shadow.texts.get(file) ?? null]))
@@ -107,8 +115,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (!problem) return
     shadow.put(before)
     places = { ...places, files: at }
-    tell('places', { version: places.version, files: Object.fromEntries(files.map((file) => [file.slice(4), at[file.slice(4)] ?? []])) })
+    tell('places', { version: places.version, files: Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), at[file.slice(4)] ?? []])) })
     const [first] = problemsIn(problem)
+    if (first?.phrase) throw new EditError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.')
     throw new EditError(`С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: ${first?.message ?? problem.split('\n')[0]}`)
   }
   /** What is written down for the app and what is read of it go one after another. */
@@ -142,14 +151,13 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, script: SCRIPT })
   shadow.make({ takesArgs: Boolean(main?.params?.list?.length) })
-  const files = [...new Set([...filesIn(root), ...project.created()])]
+  const files = [...new Set([...filesIn(root), ...[...project.phrases().files].filter(isWords), ...project.created()])]
   shadow.tidy(files)
   const told = {}
   for (const file of files) {
     const { text, places: at } = shownIn(project, file)
     if (text === null) {
-      fs.mkdirSync(path.dirname(path.join(shadow.dir, file)), { recursive: true })
-      fs.copyFileSync(path.join(root, file), path.join(shadow.dir, file))
+      shadow.copy(file)
       continue
     }
     shadow.put(new Map([[file, text]]))
@@ -165,6 +173,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
   try {
     await runner.open((step) => log(step))
+    project.problem = runner.phraseProblem
     await keep(runner.address, () => runner.isOpen)
   } catch (error) {
     const [first] = problemsIn(error.message)

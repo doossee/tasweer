@@ -94,6 +94,8 @@ void main(${args[0]}) {
       const isLink = fs.lstatSync(full).isSymbolicLink()
       if (isLink && (!wanted.has(file) || fs.readlinkSync(full) !== path.join(root, file))) fs.unlinkSync(full)
       else if (isLink) wanted.delete(file)
+      // A folder that had a file with drafts the last time. What is in it are links, and the project's own files are not touched.
+      else if (wanted.has(file)) fs.rmSync(full, { recursive: true })
     }
     for (const file of wanted) if (!fs.existsSync(path.join(dir, file))) fs.symlinkSync(path.join(root, file), path.join(dir, file))
   }
@@ -129,6 +131,22 @@ void main(${args[0]}) {
     write(path.join(dir, 'web', 'index.html'), /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (head) => `${head}\n  ${tag}`) : tag + page)
   }
 
+  /** A file outside of `lib` gets a place of its own among the links: what is written through one of them would come to the project. */
+  #apart(file) {
+    let at = this.dir
+    for (const name of path.posix.dirname(file).split('/').filter((name) => name !== '.')) {
+      at = path.join(at, name)
+      if (!fs.existsSync(at)) return
+      if (!fs.lstatSync(at).isSymbolicLink()) continue
+      const own = fs.realpathSync(at)
+      fs.unlinkSync(at)
+      fs.mkdirSync(at)
+      for (const one of fs.readdirSync(own)) fs.symlinkSync(path.join(own, one), path.join(at, one))
+    }
+    const place = path.join(this.dir, file)
+    if (fs.lstatSync(place, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(place)
+  }
+
   /**
    * Puts the code there as the page is to show it.
    * @param {Map<string, string | null>} files texts by their names in the project, and null for one that is gone
@@ -139,12 +157,24 @@ void main(${args[0]}) {
     for (const [file, text] of files) {
       if (this.texts.get(file) === text) continue
       const at = path.join(this.dir, file)
+      if (!file.startsWith('lib/')) this.#apart(file)
       if (text === null) fs.rmSync(at, { force: true })
       else write(at, text)
       this.texts.set(file, text)
       isNew = true
     }
     return isNew
+  }
+
+  /** The same for a file that is no text. @returns {boolean} whether it is another one now */
+  copy(file) {
+    const [from, to] = [this.root, this.dir].map((dir) => path.join(dir, file))
+    if (!fs.existsSync(from)) return false
+    const bytes = fs.readFileSync(from)
+    if (fs.existsSync(to) && bytes.equals(fs.readFileSync(to))) return false
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.writeFileSync(to, bytes)
+    return true
   }
 
   /** Takes away what an earlier copy has left. */

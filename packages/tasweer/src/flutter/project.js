@@ -5,12 +5,14 @@ import path from 'node:path'
 import { knowSizes } from '../classes.js'
 import { blockOf, parentAt } from '../dart/change.js'
 import { Libraries } from '../dart/libraries.js'
-import { isDart, knowProject } from '../dart/module.js'
+import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { freeNames } from '../dart/names.js'
 import { reach } from '../dart/reach.js'
 import { contextAt, themed } from '../dart/values.js'
 import { EditError } from '../errors.js'
+import { slotsOf } from '../icu.js'
 import { missing, unmarked } from '../ids.js'
+import { readLocales } from '../locales.js'
 import { parseModule } from '../parse.js'
 import { hash, Project } from '../project.js'
 import { fileOf } from '../renames.js'
@@ -19,9 +21,12 @@ import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { usedOn } from './shadow.js'
 import { constantsOf, rolesOf, themeOf } from './tokens.js'
+import { codeOf, isLeftOut, isWords } from './words.js'
 
 /** What tools write by themselves. */
 const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper|swagger|reflectable|template)\.dart$|(^|\/)(generated|gen|l10n|firebase_options\.dart|generated_plugin_registrant\.dart)(\/|$)/
+/** What belongs to other platforms has no phrases of the app. */
+const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web'])
 /** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
 const DRAWS = /^package:(flutter|material_ui|cupertino_ui)\/(material|material_ui|cupertino|cupertino_ui|widgets)\.dart$/
 const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material.dart', 'package:flutter/widgets.dart']
@@ -163,10 +168,31 @@ export class FlutterProject extends Project {
   }
 
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
-  async infoOf({ thing, how, told, around, words, pieces, nameAt, at, way, holds, look, ...el }, mod, mods) {
+  async infoOf({ thing, how, told, around, words, pieces, nameAt, at, way, holds, look, asked, ...el }, mod, mods) {
     const info = await super.infoOf(el, mod, mods)
     const { can, busy } = el.className ?? {}
     return { ...info, className: info.className && { ...info.className, can, busy }, component: this.keyOfThing(thing), icon: undefined }
+  }
+
+  /** Flutter makes a function of a phrase that the code puts something in, and the code tells it only what it has told it until now. */
+  async stagePhrase(edit) {
+    if (isWords(this.phrases().at(edit.space, edit.locale)?.file ?? '')) {
+      const same = this.phrases().phrases.find((p) => p.layers[edit.locale]?.some((l) => l.space === edit.space && l.path.join('.') === edit.path.join('.')))
+      const known = new Set(Object.values(same?.layers ?? {}).flat().flatMap(({ value }) => slotsOf(value)))
+      const fresh = slotsOf(edit.value).find((slot) => !known.has(slot))
+      if (fresh) throw new EditError(`Код не знает, что подставить вместо {${fresh}}. Попросите Claude.`)
+    }
+    return super.stagePhrase(edit)
+  }
+  phrases(read = (rel) => this.text(rel)) {
+    return readLocales(this.root, read, PLATFORMS)
+  }
+  asks(file, _code, { key }) {
+    return this.timesAsked(file, _code, key) > 0
+  }
+  timesAsked(file, _code, key) {
+    const mod = this.isModule(file) ? this.readOrNull(file) : null
+    return mod ? (keysIn(this.live(mod)).get(key) ?? 0) : 0
   }
 
   async componentKey() {
@@ -369,6 +395,18 @@ export class FlutterProject extends Project {
 
   isCode(file) {
     return isDart(file) && !MADE.test(file)
+  }
+
+  /** With other words in a translation file the code that Flutter has made of it changes too. */
+  async output() {
+    const out = await super.output()
+    const words = new Map(out.filter(({ file }) => isWords(file)).map(({ file, after }) => [file, after]))
+    if (!words.size) return out
+    for (const [file, after] of await codeOf(this.root, this.lib.packages?.sdk, words)) {
+      const before = this.exists(file) ? this.disk(file) : null
+      if (before !== null && before !== after && !(await isLeftOut(this.root, file))) out.push({ file, before, after })
+    }
+    return out
   }
 
   /** The way Dart itself lays code out, when the file already followed it. */

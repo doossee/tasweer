@@ -11,8 +11,9 @@
     :where(#tasweer-mirror *) { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0 solid transparent; min-width: 0; min-height: 0; scrollbar-width: none; font-family: Roboto, sans-serif }
     :where(#tasweer-mirror .tasweer-end) { width: 1px; height: 1px }
     #tasweer-mirror :popover-open { position: fixed; right: auto; bottom: auto; width: max-content; height: auto; overflow: visible; background: none; color: transparent }
-    #tasweer-mirror :popover-open * { position: static }
+    #tasweer-mirror :popover-open * { position: static; font-family: inherit }
     #tasweer-mirror :popover-open ::selection { color: transparent; background: rgb(64 132 255 / 0.35) }
+    #tasweer-mirror :popover-open [data-code] { background: rgb(128 128 128 / 0.3) !important }
   `)
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
   // All elements here are put in their places by hand, so how a widget stands is told apart. What is in it has a place of its own.
@@ -294,9 +295,39 @@
     const found = await fetch('assets/FontManifest.json').then((res) => (res.ok ? res.json() : [])).catch(() => [])
     for (const { family, fonts } of found) for (const { asset, weight, style } of fonts) document.fonts.add(new FontFace(family, `url("${new URL(`assets/${asset}`, document.baseURI)}")`, { weight: String(weight ?? 400), style: style ?? 'normal' }))
   }
-  // The usual ones come from elsewhere, and the app has asked for them already.
+  /** What a file of letters says of itself: `Inter`, 600. Nothing else tells it of those that the package google_fonts brings. */
+  function lettersIn(bytes) {
+    const view = new DataView(bytes)
+    const words = (at, length) => String.fromCharCode(...new Uint8Array(bytes, at, length))
+    if (!/^(\0\x01\0\0|OTTO|true)$/.test(words(0, 4))) return null
+    const tables = Object.fromEntries(Array.from({ length: view.getUint16(4) }, (_, i) => [words(12 + i * 16, 4), view.getUint32(20 + i * 16)]))
+    const { name, 'OS/2': about, fvar } = tables
+    if (!name || !about) return null
+    const names = {}
+    for (let i = 0; i < view.getUint16(name + 2); i++) {
+      const [platform, , , id, length, at] = Array.from({ length: 6 }, (_, k) => view.getUint16(name + 6 + i * 12 + k * 2))
+      if (platform === 3) names[id] ??= new TextDecoder('utf-16be').decode(new Uint8Array(bytes, name + view.getUint16(name + 4) + at, length))
+    }
+    // One file may have all weights.
+    const axes = fvar ? Array.from({ length: view.getUint16(fvar + 8) }, (_, i) => fvar + view.getUint16(fvar + 4) + i * view.getUint16(fvar + 10)) : []
+    const thick = axes.find((at) => words(at, 4) === 'wght')
+    const weight = thick ? `${view.getInt32(thick + 4) >> 16} ${view.getInt32(thick + 12) >> 16}` : String(view.getUint16(about + 4))
+    return { family: names[16] ?? names[1], weight, style: view.getUint16(about + 62) & 1 ? 'italic' : 'normal' }
+  }
+  // The usual ones come from elsewhere, and so do those of google_fonts. The app has asked for them already.
+  const brought = new Set()
   new PerformanceObserver((list) => {
-    for (const { name } of list.getEntries()) if (/\/roboto\/[^?]+\.(woff2|ttf)/i.test(name)) document.fonts.add(new FontFace('Roboto', `url("${name}")`))
+    for (const { name } of list.getEntries()) {
+      if (brought.has(name)) continue
+      brought.add(name)
+      if (/\/roboto\/[^?]+\.(woff2|ttf)/i.test(name)) document.fonts.add(new FontFace('Roboto', `url("${name}")`))
+      else if (/\/s\/a\/[^?]+\.(ttf|otf)$|\/google_fonts\/[^?]+\.(ttf|otf)$/i.test(name)) {
+        fetch(name).then((res) => res.arrayBuffer()).then((bytes) => {
+          const { family, ...how } = lettersIn(bytes) ?? {}
+          if (family) document.fonts.add(new FontFace(family, bytes, how))
+        }).catch(() => {}) // Without them words are only a little wider or narrower while they are written.
+      }
+    }
   }).observe({ type: 'resource', buffered: true })
   addEventListener('load', bring)
 

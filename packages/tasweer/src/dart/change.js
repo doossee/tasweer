@@ -288,6 +288,14 @@ const change = {
       }
     })
   },
+  /** The widget asks for another phrase. */
+  phrase(mod, { id, was, value }) {
+    const keys = need(mod, id).asked.filter((one) => one.value === was && one.start !== undefined)
+    if (!keys.length) throw new EditError('Этот текст в коде уже другой.')
+    return inSteps(mod, (s) => {
+      for (const { start, end, isName } of keys) s.overwrite(start, end, isName ? value : stringOf(value, mod.code))
+    })
+  },
   prop(mod, edit) {
     const { node, told, thing } = need(mod, edit.id)
     const about = told.find((t) => t.name === edit.name)

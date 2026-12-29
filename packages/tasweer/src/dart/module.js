@@ -4,8 +4,9 @@ import { Libraries, unitOf } from './libraries.js'
 import { AROUND, isDressed, lookOf } from './look.js'
 import { said } from './lex.js'
 import { topNames } from './names.js'
+import { askedIn, speakersIn } from './phrases.js'
 import { read } from './syntax.js'
-import { bare, chosenIn, contextAt, fixedBy, madeIn, valueOf } from './values.js'
+import { bare, chosenIn, contextAt, fixedBy, madeIn, madeOnce, valueOf } from './values.js'
 
 export const isDart = (file) => /\.dart$/.test(file)
 
@@ -135,6 +136,21 @@ export function parseDart(file, code, draft = false) {
     return { thing, way: way?.name ?? '', tag: way ? `${name.name}.${way.name}` : name.name, nameAt, at: way?.at ?? nameAt }
   }
 
+  /** A key of a phrase that has a name: `LocaleKeys.title`. */
+  const constant = (home, name) => {
+    const { code, node } = valueOf(thingOf(home, null)?.fixed?.get(name)?.value ?? 'null')
+    const pieces = piecesOf(code, node)
+    return pieces?.length === 1 ? (pieces[0].words ?? null) : null
+  }
+  mod.asking = { names: speakersIn(tree), constant }
+  /** What a value takes from the translation files, without the widgets in it. A name stands for what the code has put into it. */
+  const askedBy = (value, way) => {
+    const skip = (node) => node.type === 'Call' && Boolean(widgetOf(node))
+    const own = askedIn(code, value, { ...mod.asking, skip })
+    const made = bare(value).type === 'Name' ? madeOnce(bare(value).name, { way }) : null
+    return made ? askedIn(code, made.node, { ...mod.asking, skip }).map(({ value }) => ({ value })) : own
+  }
+
   /** Values that are written out go to the props, and those of a list by their names. */
   const propOf = (value, told, thing) => {
     const e = bare(value)
@@ -170,12 +186,17 @@ export function parseDart(file, code, draft = false) {
     const byPlace = told.filter((t) => !t.named)
     const props = {}
     const dynamic = []
+    const asked = []
+    const chain = []
+    for (let up = ctx.way; up; up = up.up) chain.unshift(up.node)
     let words = null
     let nth = 0
     for (const arg of args) {
       const about = arg.name ? told.find((t) => t.name === arg.name) : byPlace[nth++]
       const name = arg.name ?? about?.name
       if (!name || name === 'key' || CONTENT.test(name)) continue
+      // What happens when something is pressed is said later and somewhere else.
+      if (!/^on[A-Z]/.test(name)) asked.push(...askedBy(arg.value, [...chain, node]))
       // The words of a text are its content, and not something that it is told.
       if (!arg.name && nth === 1 && name === 'data' && about.kind?.name === 'String') {
         words = arg.value
@@ -186,8 +207,6 @@ export function parseDart(file, code, draft = false) {
       else props[name] = value
     }
     const pieces = words ? piecesOf(code, words) : []
-    const chain = []
-    for (let up = ctx.way; up; up = up.up) chain.unshift(up.node)
     const { unitNode } = ctx
     const top = ctx.around[0] ?? node
     const whole = !unitNode ? null : leadsTo(unitNode, top) ? unitNode : null
@@ -200,7 +219,7 @@ export function parseDart(file, code, draft = false) {
       owner: ctx.owner, parent: ctx.parent?.id ?? null,
       list: row ? `${file}:${row.start}` : null, unit: ctx.unit, direct: unitNode === node,
       moves: Boolean(row && whole), loop: ctx.loop,
-      props, dynamic, phrases: [], className: null, hasClassName: true,
+      props, dynamic, phrases: [...new Set(asked.map((one) => one.value))], asked, className: null, hasClassName: true,
       units: 0,
       texts: (pieces ?? []).flatMap(({ words: text }, i) => (text?.trim() ? [{ index: i, value: text.trim() }] : [])),
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
@@ -270,6 +289,17 @@ export function parseDart(file, code, draft = false) {
   visit(tree, { owner: null, ...ALONE, loop: false, way: null })
   for (const component of mod.components.values()) Object.assign(component, about(component, mod))
   return mod
+}
+
+const counted = new WeakMap()
+/** Every key of a phrase that a file asks for, and how many times. */
+export function keysIn(mod) {
+  if (!counted.has(mod)) {
+    const keys = new Map()
+    for (const { value } of askedIn(mod.code, mod.ast, mod.asking)) keys.set(value, (keys.get(value) ?? 0) + 1)
+    counted.set(mod, keys)
+  }
+  return counted.get(mod)
 }
 
 /** What `build` of a class gives back. */

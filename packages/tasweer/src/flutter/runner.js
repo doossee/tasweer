@@ -16,13 +16,17 @@ wait $tool`
 /** Words of the tool that say nothing about the code. */
 const NOISE = /^(Waiting for|Launching|Performing|Recompile complete|Restarted|Reloaded|This app is linked|Debug service|lib[\\/]\S+ is being served|To hot|A Dart VM|The Flutter DevTools|For a more detailed|Flutter run key|Try again after|Failed to (re)?compile)/
 
+/** A phrase that cannot be read, `[app_ru.arb:title] ICU Lexing Error: …`: the app goes on with the words that it had. */
+const PHRASE = /^\[(\S+\.arb):(\S+)\] (?:ICU )?(.+)$/gm
+
 /**
  * What is wrong with the code, out of all that the tool has said: `lib/a.dart:3:7: Error: …`.
- * @returns {{ file: string | null, line: number, message: string }[]}
+ * @returns {{ file: string, line: number | null, message: string, phrase?: string }[]} `phrase` is the key of one that cannot be read
  */
 export function problemsIn(text) {
   const found = [...text.matchAll(/^(?:org-dartlang-app:\/*|package:[^/\s]+\/|file:\/\/)?(\S+?\.dart):(\d+):\d+: Error: (.+)$/gm)]
-  return found.map(([, file, line, message]) => ({ file, line: Number(line), message }))
+  const phrases = [...text.matchAll(PHRASE)].map(([, file, phrase, message]) => ({ file, line: null, message, phrase }))
+  return [...phrases, ...found.map(([, file, line, message]) => ({ file, line: Number(line), message }))]
 }
 
 export class Runner {
@@ -99,6 +103,12 @@ export class Runner {
     return this.said.join('\n').split('\n').filter((line) => line.trim() && !NOISE.test(line.trim())).join('\n')
   }
 
+  /** What is wrong with the translation files, or null. The app runs all the same. */
+  get phraseProblem() {
+    const said = this.heard()
+    return said.match(PHRASE) ? said : null
+  }
+
   get isOpen() {
     return Boolean(this.child && this.app)
   }
@@ -130,7 +140,7 @@ export class Runner {
     if (!this.isOpen) return null
     this.said = []
     const { result, error } = await this.#ask('app.restart', { appId: this.app, fullRestart: isFull, pause: false, reason: 'save' })
-    if (!error && result?.code === 0) return null
+    if (!error && result?.code === 0) return this.phraseProblem
     const problem = this.heard() || result?.message || String(error)
     // It may be all right, only not for an app that is in the middle of something: classes have become something else.
     if (!isFull && !problemsIn(problem).length && this.isOpen) return this.#reload({ isFull: true })
