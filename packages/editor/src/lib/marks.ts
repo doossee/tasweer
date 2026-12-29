@@ -50,7 +50,16 @@ function readIn(dom: Node, parent: Fiber | null): Fiber[] {
       const { localName, attributes } = node as Element
       if (UNSEEN.test(localName)) continue
       const props = Object.fromEntries([...attributes].map(({ name, value }) => [name, value]))
-      const fiber = add(made(around, localName, isDoorway(node) ? OTHER : HOST, node, props))
+      // A component of Vue hands its id on to its root, under a name of its own. The nearest one comes first.
+      const makers = Object.keys(props).filter((name) => name.startsWith(`${ID}-`)).reverse()
+      let holder = around
+      const hold = (fiber: Fiber) => {
+        if (holder === around) add(fiber)
+        else holder!.child = fiber
+        return (holder = fiber)
+      }
+      for (const name of makers) hold(made(holder, {}, OTHER, node, { [ID]: props[name] }))
+      const fiber = hold(made(holder, localName, isDoorway(node) ? OTHER : HOST, node, props))
       known.set(node, fiber)
       if (localName !== 'head' && !isDoorway(node)) fiber.child = readIn(node, fiber)[0] ?? null
     }

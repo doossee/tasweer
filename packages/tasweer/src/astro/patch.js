@@ -182,10 +182,10 @@ const isAwake = (node) => isElement(node) && node.localName === ISLAND && !node.
  * @param {Node} from what it was made of
  * @param {Node} to what it is to be made of
  * @param {Map<Node, Node>} live what on the page each node of `from` is
- * @param {ReturnType<typeof compare>} found what they have in common
+ * @param {{ found?: ReturnType<typeof compare>, told?: Element[] }} [more] what they have in common, and a list for the islands that draw themselves anew after this
  * @returns {Map<Node, Node>} the same for `to`
  */
-export function change(from, to, live, { pairs, gone } = compare(from, to, (node) => isAwake(live.get(node)))) {
+export function change(from, to, live, { found: { pairs, gone } = compare(from, to, (node) => isAwake(live.get(node))), told = [] } = {}) {
   const now = new Map()
   const page = live.get(from).ownerDocument ?? live.get(from)
 
@@ -222,27 +222,32 @@ export function change(from, to, live, { pairs, gone } = compare(from, to, (node
     }
   }
 
-  /** What is in an island belongs to its component, but for its slots: those come from the page. */
+  /**
+   * What is in an island belongs to its component, but for its slots: those come from the page. It holds them as they were when it was told of
+   * them, and shows them like that whenever it puts them there anew. So it is told of them again, as Astro does it when a page goes on to the next one.
+   */
   const island = (own, was, next) => {
     const [had, has, shown] = [was, next, own].map(slotsOf)
-    const isOther = ['component-url', 'component-export', 'renderer-url', 'client', 'opts'].some((name) => was.getAttribute(name) !== next.getAttribute(name))
-    const isWaiting = ([name, one]) => one.localName !== SLOT && had.get(name).innerHTML !== one.innerHTML
-    if (isOther || had.size !== has.size || [...has].some((slot) => had.get(slot[0])?.localName !== slot[1].localName || isWaiting(slot))) {
+    const isAnother = (name) => was.getAttribute(name) !== next.getAttribute(name)
+    const isSame = had.size === has.size && [...has].every(([name, slot]) => had.get(name)?.innerHTML === slot.innerHTML)
+    // An island that is in one of them would never wake up again.
+    const hasOthers = [...has.values()].some((slot) => slot.innerHTML.includes(`<${ISLAND}`))
+    const isTold = isAnother('props') || (!isSame && !hasOthers)
+    if (['component-url', 'component-export', 'renderer-url', 'client', 'opts'].some(isAnother) || (hasOthers && (isTold || had.size !== has.size))) {
       const fresh = page.importNode(next, true)
       own.replaceWith(fresh)
       own.dispatchEvent(new CustomEvent('astro:unmount'))
       bind(next, fresh, undefined, now)
       return fresh
     }
-    const isTold = was.getAttribute('props') !== next.getAttribute('props')
     for (const name of ['uid', ID]) if (next.hasAttribute(name)) own.setAttribute(name, next.getAttribute(name))
     for (const [name, slot] of has) {
       const [old, box] = [had.get(name), shown.get(name)]
-      if (box?.localName === SLOT) {
-        if (live.get(old) !== box) bind(old, box, undefined, live)
-        for (const [node, dom] of change(old, slot, live)) now.set(node, dom)
+      if (old?.localName === SLOT && slot.localName === SLOT && box?.localName === SLOT) {
+        // It may have been put there once more since then.
+        if (live.get(old) !== box || childrenOf(old).some((one) => live.has(one) && !box.contains(live.get(one)))) bind(old, box, undefined, live)
+        for (const [node, dom] of change(old, slot, live, { told })) now.set(node, dom)
       } else if (isTold) {
-        // What the component does not show at the moment it would lose otherwise.
         const passed = page.createElement('template')
         passed.setAttribute(PASSED, name === 'default' ? '' : name)
         passed.innerHTML = slot.innerHTML
@@ -250,6 +255,7 @@ export function change(from, to, live, { pairs, gone } = compare(from, to, (node
       }
     }
     if (isTold) {
+      told.push(own)
       own.setAttribute('ssr', '')
       own.setAttribute('props', next.getAttribute('props'))
     }
@@ -368,8 +374,11 @@ export function start(hot, { news, texts, told }) {
     const found = to && compare(from, to, (node) => isAwake(live.get(node)))
     // Without an answer the person has to see what the site has to say.
     if (!to || isWanting(to, found.pairs, ran)) return location.reload()
-    made = { from: to, live: change(from, to, live, found), url }
+    const told = []
+    made = { from: to, live: change(from, to, live, { found, told }), url }
     document.querySelectorAll('vite-error-overlay').forEach((one) => one.remove())
+    // An island takes its time, and puts there what its slots were when it has begun.
+    if (told.length) await new Promise((done) => setTimeout(done, 100))
   }
   let going = null
   let isMore = false

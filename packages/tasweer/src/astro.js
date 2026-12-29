@@ -17,7 +17,7 @@ const posix = (file) => file.split(path.sep).join('/')
 const PATCH = 'virtual:tasweer-patch'
 /** Tells a page that the server would make it otherwise now. */
 const NEWS = 'tasweer:page'
-/** Under this address the editor asks for the text of a page, as the site makes it. */
+/** Before its own address the editor puts this to ask for the text of a page, as the site makes it. */
 const TEXTS = '__tasweer/text/'
 /** Texts of pages that are kept, for as long as somebody may have them open. */
 const KEPT = 60
@@ -44,7 +44,7 @@ const scriptsIn = (code) => code.match(/<script\b[^]*?<\/script>/gi)?.join('\n')
 /** `/shop/[id]` is `/shop/:id`, and `[...rest]` stands for any number of parts. */
 const pathOf = (pattern) => pattern.replace(/[^/]*\[[^/]*/g, (part) => `:${[...part.matchAll(/\[(?:\.{3})?([^\]]+)\]/g)].map(([, name]) => name).join('-')}${part.includes('[...') ? '*' : ''}`)
 
-/** What a site is started with, beside its own settings, and how to know its address once it is there. */
+/** What a site is started with, beside its own settings, and its address once it is there. */
 export function settingsFor(root) {
   /** @type {import('astro').AstroConfig} */
   let config = null
@@ -112,7 +112,7 @@ export function settingsFor(root) {
       res.writeHead(text === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       return void res.end(text)
     }
-    req.url = baseOf() + at
+    req.url = `/${at}`
     within(req, res, next)
   }
 
@@ -215,6 +215,7 @@ export function settingsFor(root) {
   }
   return {
     settings: { devToolbar: { enabled: false }, integrations: [integration], vite: { cacheDir: built(root), plugins: [laid, tasweer({}, true, site), heard] } },
-    addressOf: ({ resolvedUrls }) => resolvedUrls.local[0].replace(/\/$/, '') + baseOf(),
+    /** Vite itself stands at the root, wherever the pages are. */
+    address: () => server.resolvedUrls.local[0].replace(/\/$/, '') + baseOf(),
   }
 }

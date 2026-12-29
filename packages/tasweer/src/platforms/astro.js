@@ -22,9 +22,9 @@ export const astro = {
 
   async start(root, { astro }, { open, base, port }) {
     const [{ dev }, { settingsFor }] = await Promise.all([astro.load(), import('../astro.js')])
-    const { settings, addressOf } = settingsFor(root)
-    const site = await dev({ ...settings, root, server: { open: false, ...(port && { port }) }, ...(base && { base }), vite: { ...settings.vite, server: { strictPort: Boolean(port) } } })
-    const url = addressOf(site)
+    const { settings, address } = settingsFor(root)
+    await dev({ ...settings, root, server: { open: false, ...(port && { port }) }, ...(base && { base }), vite: { ...settings.vite, server: { strictPort: Boolean(port) } } })
+    const url = address()
     if (open) (await import('../browser.js')).openBrowser(`${url}__tasweer/`)
     return url
   },
