@@ -1819,7 +1819,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               </CanvasNote>
             )}
             {broken && stuck && !staged && (
-              <CanvasNote data-stuck="" className="top-4 bottom-auto">
+              <CanvasNote data-stuck="" className={cn("top-4 bottom-auto", !stuck.here && "py-2 pr-4")}>
                 <GitBranch className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 truncate">{stuck.here ? "Обновление ветки остановилось на полпути" : "В папке не закончено слияние или перенос коммитов"}</span>
                 {stuck.here && (
