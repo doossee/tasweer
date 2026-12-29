@@ -28,8 +28,11 @@ export type Session = {
   status: 'draft' | 'saved' | 'applied' | 'empty' | 'sent' | 'merged'
 }
 
-/** `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken. */
-export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean }
+/**
+ * `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken.
+ * `held`: how many edits of the set are in it. `needs`: others have changed the same places in the branch that it is for, so no server can merge it. Either the folder has to get the new code first, or the edits only have to be sent once more.
+ */
+export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean; held: number; needs: 'update' | 'sending' | null }
 
 /** `old`: it fails without the edits too. `said`: there is something to read. */
 export type SendStep = { id: string; label: string; command?: string; status: 'waiting' | 'running' | 'ok' | 'failed' | 'off'; seconds?: number; note?: string; old?: boolean; said?: boolean }
@@ -58,9 +61,15 @@ export type Delivery = {
   task: boolean
   /** They join a request that is open already. */
   again: boolean
+  /** It has had to get what is new in the target. */
+  renewed: boolean
+  /** There is a new commit to name, or a new request. */
+  named: boolean
   problem: string
   /** Files that have other code on the server in the same places. */
   clash: string[]
+  /** The branch where the person can say what stays in them, when it is not the one that the folder is on. */
+  elsewhere: string | null
   /** Files with unfinished changes of the person's own, which come along. */
   mixed: string[]
   /** The person's own commits that come along. */

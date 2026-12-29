@@ -540,6 +540,12 @@ export default function tasweer(given = {}, chosen = false) {
         heard: (step, line) => heardStep(session.id, step, line),
         // What is not an edit goes only when the person has seen that it does.
         ready: () => delivery.auto && delivery.passed && !delivery.mixed.length && !delivery.extra && dispatch(session, delivery).catch(report),
+        same() {
+          if (deliveries.get(session.id) === delivery) deliveries.delete(session.id)
+          Object.assign(session.sent, { marks: delivery.marks, edits: delivery.edits })
+          sessions.save()
+          tell('message')
+        },
       })
       Object.assign(delivery, { auto, print: printOf(), edits: fingerprint(project.edits), marks: Object.fromEntries([...writtenIn(project.past), ...edits.filter((e) => !e.stale)].map((e) => [e.uid, e.v ?? 0])) })
       deliveries.set(session.id, delivery)
@@ -554,7 +560,7 @@ export default function tasweer(given = {}, chosen = false) {
     const plainDelivery = () => {
       const { current } = sessions
       const delivery = current && deliveries.get(current.id)
-      if (!delivery) return null
+      if (!delivery || delivery.status === 'stopped') return null
       // Claude may also answer that there is nothing to change.
       const fixing = current.tasks.some((task) => task.id === delivery.fixing && (working(task) || task.status === 'review'))
       return { ...delivery.plain(), id: current.id, auto: delivery.auto, outdated: delivery.print !== printOf(), fixing }
@@ -787,15 +793,27 @@ export default function tasweer(given = {}, chosen = false) {
       }
       return { live: mod && project.tried(mod), words: all?.files.has(file) ? words : null }
     }
+    /**
+     * What an open request needs when no server can merge it any more: an update of the folder, or only to be sent once more.
+     * Others go on in both branches, so with every look at the server it may be something else.
+     */
+    const needsOf = async ({ server, branch, target, seen, needs }) => {
+      const [last, fresh] = await Promise.all([branch, target].map((name) => repo.ref(`refs/remotes/${server}/${name}`)))
+      if (!last || !fresh) return { needs: null }
+      const now = `${last} ${fresh}`
+      const isFine = seen === now ? !needs : await repo.goTogether(last, fresh).catch(() => true)
+      return { seen: now, needs: isFine ? null : (await repo.isIn(fresh, 'HEAD')) ? 'sending' : 'update' }
+    }
     /** Edits that came back with the code of the branch are not edits any more. */
     async function accept() {
       for (const session of sessions.list) {
         const { sent } = session
         if (!sent || sent.taken) continue
         sent.merged ||= await repo.holds(`refs/remotes/${sent.server}/${sent.target}`, sent)
+        Object.assign(sent, sent.merged ? { needs: null } : await needsOf(sent))
         // On the branch that was sent the folder has them too, but only for as long as the person looks at it.
         if (!(sent.merged || sent.task) || !(await repo.holds('HEAD', sent))) continue
-        sent.taken = true
+        Object.assign(sent, { taken: true, needs: null })
         const own = session === sessions.current ? project : session
         const left = own.edits.filter((e) => sent.marks[e.uid] !== (e.v ?? 0))
         const gone = own.edits.filter((e) => !left.includes(e))
@@ -870,6 +888,9 @@ export default function tasweer(given = {}, chosen = false) {
           await reopen()
           await accept()
           if (undoable) undoable.print ??= printNow()
+          // Why something could not be sent is another matter by now, and what was typed for it stays.
+          const last = deliveries.get(sessions.current?.id)
+          if (last?.status === 'failed') last.stop()
         }
         await stand(true)
         const next = await state()

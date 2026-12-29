@@ -127,8 +127,11 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
 
   if (model.choice) return <ChoicePanel key={model.choice.about} model={model} choice={model.choice} page={page} isHere={isHere} onShow={onBlock} resolveColor={resolveColor} drawIcon={drawIcon} send={send} say={say} />
   if (delivery && aside !== delivery.key) return <SendPanel key={delivery.id} model={model} delivery={delivery} busy={busy} send={send} say={say} onBack={() => setAside(delivery.key)} onFix={onFix} />
-  const note = sent && <SentNote sent={sent} model={model} send={send} say={say} />
-  if (!model.edits.length && !model.written.length) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
+  const isEmpty = !model.edits.length && !model.written.length
+  /** Nothing has been edited since then, but the request cannot be merged without the new code. */
+  const isLate = session?.status === "sent" && sent?.needs === "sending"
+  const note = sent && <SentNote sent={sent} model={model} isEmpty={isEmpty} busy={busy} onSend={onSend} send={send} say={say} />
+  if (isEmpty) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
     <>
       {note}
@@ -170,7 +173,7 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
         </div>
       </div>
       {/* When all of it has been sent, there is nothing left to do here. */}
-      <footer hidden={session?.status === "sent" && !live} className="flex shrink-0 flex-col gap-2 p-2.5">
+      <footer hidden={session?.status === "sent" && !live && !isLate} className="flex shrink-0 flex-col gap-2 p-2.5">
         {model.git.repo ? (
           <>
             <Button variant="ghost" size="sm" className="self-start px-1.5 text-muted-foreground" aria-expanded={committing} onClick={() => setCommitting(!committing)}>
@@ -218,10 +221,10 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
           </Button>
         ) : (
           model.git.server &&
-          session?.status !== "sent" && (
+          (session?.status !== "sent" || isLate) && (
             <Button disabled={busy || (!live && !model.written.length)} onClick={onSend}>
               <SendIcon />
-              {sent && !sent.merged ? "Отправить новые правки" : "Отправить на проверку"}
+              {isLate ? "Отправить ещё раз" : sent && !sent.merged ? "Отправить новые правки" : "Отправить на проверку"}
             </Button>
           )
         )}

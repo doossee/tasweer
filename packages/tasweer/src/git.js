@@ -159,10 +159,10 @@ export function git(root) {
     const { text, disputes } = settle(file, texts, (key) => pick(keyIn(file, key)))
     return { content: Buffer.from(await shape(file, texts.theirs, text)), disputes: disputes.map((d) => ({ ...d, key: keyIn(file, d.key), file, texts })) }
   }
-  /** Commits of the person's own and new ones as one tree. Files that git cannot join by itself come in all their versions. */
-  const joinCommits = async (tip) => {
+  /** Commits of the person's own, or others, and new ones as one tree. Files that git cannot join by itself come in all their versions. */
+  const joinCommits = async (tip, head = 'HEAD') => {
     // A new file stays in its folder when the others leave it: the code that has come with it looks for it there.
-    const out = await whole(['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '--no-messages', '-z', 'HEAD', tip], { raw: true }).catch((error) => {
+    const out = await whole(['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '--no-messages', '-z', head, tip], { raw: true }).catch((error) => {
       if (error.code !== 1) throw new Error('Нужен git 2.38 или новее, чтобы соединить ваши коммиты с новыми.')
       return error.stdout
     })
@@ -265,8 +265,14 @@ export function git(root) {
     unattended,
     serverOf,
     idle,
-    /** A commit over another one that no branch shows. */
-    commitOver: async (commit, files, message) => call(['commit-tree', await treeWith(commit, files), '-p', commit, '-m', message]),
+    /** A commit over another one that no branch shows. The files are named from the project, or from the top with an empty `prefix`. */
+    commitOver: async (commit, files, message, prefix) => call(['commit-tree', await treeWith(commit, files, prefix), '-p', commit, '-m', message]),
+    /** Whether one commit has all of another one. */
+    isIn: (one, other) => call(['merge-base', '--is-ancestor', one, other]).then(() => true, () => false),
+    /** Whether two commits can be merged by a server, where nobody is asked about anything. */
+    goTogether: async (one, other) => !(await joinCommits(one, other)).files.size,
+    /** Files of one commit that have other names in another one, by the names that they had. All of them from the top. */
+    renames: renamesIn,
     /** The repository's own folder, and the project's place in it. */
     async place() {
       const [found, prefix] = await Promise.all([call(['rev-parse', '--show-toplevel']), call(['rev-parse', '--show-prefix'])])
@@ -274,8 +280,8 @@ export function git(root) {
     },
     /** A file of the project as it is in a commit, by its path from the project. */
     at: async (commit, file) => readAt(commit, `${await prefixOf()}${file}`),
-    /** The same for a picture. */
-    bytes: async (commit, file) => bytesAt(commit, `${await prefixOf()}${file}`),
+    /** The same for a picture. With an empty `prefix` the path is from the top. */
+    bytes: async (commit, file, prefix) => bytesAt(commit, `${prefix ?? (await prefixOf())}${file}`),
     /**
      * Whether something sent is in another commit already: as it is, or put together with the changes
      * of others into a new one.
@@ -283,7 +289,7 @@ export function git(root) {
      * @param {string[]} [only] of the files that were sent, by their path from the top
      */
     async holds(there, { base, commit, tip }, only) {
-      if (await call(['merge-base', '--is-ancestor', tip, there]).then(() => true, () => false)) return true
+      if (await this.isIn(tip, there)) return true
       const files = only ?? (await list(['diff', '--name-only', '--no-renames', '-z', base, commit]).catch(() => []))
       if (!files.length) return false
       let moved = null
