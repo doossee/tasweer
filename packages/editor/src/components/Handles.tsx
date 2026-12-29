@@ -3,18 +3,22 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import type { PageView } from "@/components/PictureAim"
 import type { Changes, Slot, Theme } from "@/lib/api"
+import { isCut, seenPart } from "@/lib/cuts"
 import { carry } from "@/lib/drag"
 import { edgesOf, gripsOf, type Edges, type Grip, type Point, type Pulled, type Subject, type Wish, type Within } from "@/lib/grips"
 import { isDeep, isRight, PULLED } from "@/lib/keys"
 import type { Look } from "@/lib/preview"
 import { changedBy } from "@/lib/properties"
 import { codesOf, isBox } from "@/lib/sides"
+import type { Rect } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 
 export type GripView = PageView & {
   /** The block that is selected. */
   dom: HTMLElement
   tone: Tone
+  /** The part of the page that it can be seen in. Null for all of it. */
+  opening: Rect | null
   /** A press on a grip that has not become more than a press is one on the page. */
   onTap(e: PointerEvent): void
   onPull(on: boolean): void
@@ -50,7 +54,7 @@ const wishOf = (e: Pick<globalThis.MouseEvent, "altKey" | "shiftKey" | "metaKey"
 
 /** What the selected block is pulled by, right on the page. It comes with the pointer, and stays out of the way of everything else. */
 export function Handles({ view, slot: { classes }, theme, width, only, onPreview, onChange }: Props) {
-  const { dom, tone, shown, tree, point, place } = view
+  const { dom, tone, opening, shown, tree, point, place } = view
   const can = (property: string) => !only || (isBox(property) ? codesOf(property) : [property]).some((one) => only.includes(one))
   const subject: Subject = { dom, classes, theme, width, shown, can }
   const root = useRef<HTMLDivElement>(null)
@@ -175,8 +179,18 @@ export function Handles({ view, slot: { classes }, theme, width, only, onPreview
   const on = (r: Point) => place({ left: r.x, top: r.y, right: r.x, bottom: r.y })
   const label = pulled ? { ...on(pulled.at), name: pulled.to.name } : now && { ...on(now.at), name: now.name }
 
+  /** What a list has scrolled away lies behind other things, and is not taken through them. What is in the hand goes on. */
+  const seenIn = () => {
+    const box = dom.getBoundingClientRect()
+    const part = seenPart(box, opening)
+    if (!part) return "inset(50%)"
+    const { left, top, width, height } = place(part)
+    const cut = isCut(box, part)
+    return `rect(${cut.top ? `${top}px` : "auto"} ${cut.right ? `${left + width}px` : "auto"} ${cut.bottom ? `${top + height}px` : "auto"} ${cut.left ? `${left}px` : "auto"})`
+  }
+
   return (
-    <div ref={root} data-grips="" aria-hidden="true" className={cn("absolute inset-0 in-data-measuring:opacity-0", pulled ? cursorOf(pulled.grip) : "pointer-events-none")} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={putBack}>
+    <div ref={root} data-grips="" aria-hidden="true" style={{ clipPath: opening && !pulled ? seenIn() : undefined }} className={cn("absolute inset-0 in-data-measuring:opacity-0", pulled ? cursorOf(pulled.grip) : "pointer-events-none")} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={putBack}>
       {now?.kind !== "corner" && grips.filter((g) => g.kind !== "edge" && kin.includes(g.key)).map((g) => <div key={g.key} data-area={g.key} className={cn("absolute", tones({ tone, part: "area" }))} style={place(g.area)} />)}
       {seen.map((g) => (
         <GripSpot key={g.key} grip={g} view={view} tone={tone} on={(pulled?.grip.key ?? hot) === g.key} still={isPulled} onPointerDown={(e) => onDown(e, g)} onHover={(is) => !held.current && setHot(is ? g.key : null)} />

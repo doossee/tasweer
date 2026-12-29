@@ -2,7 +2,7 @@ import * as React from "react"
 import type { ReactNode } from "react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
-import { MessageSquare } from "lucide-react"
+import { LoaderCircle, MessageSquare } from "lucide-react"
 
 import { Distances } from "@/components/Distances"
 import type { GripView } from "@/components/Handles"
@@ -13,6 +13,7 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
+import { openingAt, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf } from "@/lib/frame"
@@ -230,12 +231,17 @@ export function DeviceFrame(props: Props) {
   /** Set while the frame loads an address we gave it: until then it still reports the old one. */
   const moving = useRef(false)
 
+  /** The old page has gone and the new one has not come yet. */
+  const [coming, setComing] = useState(true)
+
   const doc = () => iframe.current?.contentDocument ?? null
 
   const onLoad = useCallback(() => {
     moving.current = false
+    setComing(false)
     const d = doc()
     if (!d?.defaultView) return
+    d.defaultView.addEventListener('pagehide', () => setComing(true))
     fault.current = null
     const health = (tree: Tree) => {
       const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
@@ -410,7 +416,8 @@ export function DeviceFrame(props: Props) {
   useEffect(() => {
     const d = doc()
     const rect = rectOf(chosen)
-    if (d && rect && (rect.bottom < 0 || rect.top > d.documentElement.clientHeight)) chosen[0].doms[0].scrollIntoView({ block: 'center' })
+    const isAway = rect && (rect.bottom < 0 || rect.top > d!.documentElement.clientHeight || !seenPart(rect, openingAt(chosen[0].doms[0])))
+    if (isAway) chosen[0].doms[0].scrollIntoView({ block: 'center' })
     const now = rectOf(chosen)
     if (now) showIn(device.id, atScale(now))
   }, [selected, copy, chosen.length > 0])
@@ -439,7 +446,7 @@ export function DeviceFrame(props: Props) {
 
   /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
   const seen = props.thing?.inner && chosen.length ? itemOf(props.thing) : null
-  const part = seen?.ownerDocument === doc() ? rectOfThing(seen!) : null
+  const part = seen?.ownerDocument === doc() ? seenPart(rectOfThing(seen!), openingAt(seen!)) : null
 
   const draws = (svg: Element) => canReplace(model, tree!, svg, entered)
   /** The lines of a drawing are not picked one by one: it is the whole that is meant. In a large one they are, once one of them is picked already. */
@@ -817,10 +824,13 @@ export function DeviceFrame(props: Props) {
   /** A square frame would hide how round the block is. */
   const round = ({ doms }: TreeNode) => (doms.length === 1 ? lookOf(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
+  const openings: Seen = new Map()
+  /** The part of a block that is seen. What a list has scrolled away lies behind other things, and nothing is drawn over them. */
+  const seenOn = (r: Rect | null, dom: Element) => seenPart(r, openingAt(dom, openings))
   /** All copies of an element, of which one may be meant. */
   const outline = (id: string, kind: OutlineKind, label?: string, one?: TreeNode) =>
     tree?.byId.get(id)?.map((n, i) => {
-        const r = rectOf([n])
+        const r = seenOn(rectOf([n]), n.doms[0])
         return r && <Outline key={`${kind}${id}${i}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={(one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />
       })
 
@@ -832,8 +842,8 @@ export function DeviceFrame(props: Props) {
   const view: PageView | null = tree && page && { doc: page, tree, shown, height, point, place, dropsAt, scrollAt, draws }
   const aimed = view && props.aim?.(view)
   const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
-  const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
-  const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? rectOf(chosen)) : null
+  const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), opening: openingAt(held, openings), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
+  const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? (chosen.length ? seenOn(rectOf(chosen), chosen[0].doms[0]) : null)) : null
   const near = anchor && onCanvas(anchor)
   /** The block that is measured to: the one under the pointer, or the nearest one around that leaves any room. */
   const other = measuring && !pulling && pointer.current && anchor
@@ -863,6 +873,15 @@ export function DeviceFrame(props: Props) {
             // A little more than is seen: parts of a pixel would leave a line of the background below.
             style={{ width: device.width, height: Math.ceil(height / scale) + 1, transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${shown})` }}
           />
+          {/* A large project may take seconds to give a page, and an empty sheet looks like a broken one. */}
+          {coming && (
+            <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
+              <Panel className="flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
+                <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
+                Страница загружается
+              </Panel>
+            </div>
+          )}
           {!caption && overflow && (
             <Badge variant="destructive" className="absolute top-2 left-2 z-10">
               Шире экрана
