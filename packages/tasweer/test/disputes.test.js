@@ -68,6 +68,44 @@ const HERO = `export function Page() {
 }
 `
 
+test('обновление начали в терминале, и оно встало на споре: Tasweer спрашивает и заканчивает его', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': HERO, 'src/About.tsx': HERO.replace('Page', 'About') })
+  await site.edit({ type: 'text', id: site.by('h1', 'src/About.tsx'), index: 0, value: 'О чае' })
+  site.put('src/Page.tsx', HERO.replace('Чай', 'Зелёный чай'))
+  site.git('commit', '-qam', 'feat: зелёный')
+  site.maria.push({ 'src/Page.tsx': [['Чай', 'Чай с гор'], ['alt="Ещё"', 'alt="Пачка"']] }, 'feat: чай с гор')
+  const [before, mine] = [site.state(), site.git('rev-parse', 'HEAD')]
+  assert.throws(() => site.git('pull', '-q', '--no-rebase'))
+  let model = await site.until((m) => m.git.stuck)
+  assert.deepEqual([model.git.stuck, model.broken.map((b) => b.file)], [{ here: true, from: null }, ['src/Page.tsx']])
+  await assert.rejects(site.call('git-switch', { branch: 'main' }), /не закончено/)
+
+  // The page is whole again, and shows what the person had. The update has not begun.
+  model = await site.update()
+  const [{ key, who, theirs }] = model.choice.disputes
+  assert.deepEqual([model.git.stuck, model.broken, model.choice.disputes.length, who.name, theirs.said, site.state()], [null, [], 1, 'Мария Петрова', 'Чай с гор', before])
+  assert.match(await site.page('src/Page.tsx'), /Зелёный чай/)
+  await site.choose({ [key]: 'theirs' })
+  model = await site.decide()
+  assert.deepEqual([model.choice, model.git.behind, model.git.back, model.edits.map((e) => [e.value, e.stale])], [null, 0, true, [['О чае', false]]])
+  assert.equal(site.read('src/Page.tsx'), HERO.replace('Чай', 'Чай с гор').replace('alt="Ещё"', 'alt="Пачка"'))
+  assert.deepEqual(site.git('rev-parse', 'HEAD^1', 'HEAD^2').split('\n'), [mine, site.git('rev-parse', 'origin/main')])
+
+  // Taken back, it is as it was before anybody began.
+  await site.call('git-back', {})
+  assert.deepEqual(site.state(), before)
+  // What the person has joined by hand is theirs.
+  assert.throws(() => site.git('merge', 'origin/main'))
+  site.put('src/Page.tsx', HERO.replace('Чай', 'Зелёный чай с гор'))
+  await assert.rejects(site.update(), /Обновить не получилось\. Вы уже соединяете сами: src\/Page\.tsx\./)
+  assert.equal(site.read('src/Page.tsx'), HERO.replace('Чай', 'Зелёный чай с гор'))
+  // Finished there, it is nobody's business here any more.
+  site.git('commit', '-qam', 'merge')
+  await site.call('git-look', {})
+  model = await site.until((m) => !m.git.stuck)
+  assert.equal(model.git.behind, 0)
+})
+
 test('две картинки под одним именем: остаётся та, которую выбрал человек', async (t) => {
   const site = await shared(t, { 'src/Page.tsx': HERO, 'public/tea.png': png(1) })
   const keep = async (bytes) => (await site.call('picture-keep', { data: bytes.toString('base64') })).kept

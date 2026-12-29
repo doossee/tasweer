@@ -335,6 +335,8 @@ export type Git = {
   fresh: number
   /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. The task is `over` when all of it is there. */
   base: { name: string; fresh: number; over: boolean } | null
+  /** Something that was begun in the folder past Tasweer, in a terminal or a code editor, and has not been finished. An update can be finished `here`, and `from` is the branch that it brings when that is another one. */
+  stuck: { here: boolean; from: string | null } | null
   /** Asking the server right now. */
   checking: boolean
   failed: string | null

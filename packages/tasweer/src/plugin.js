@@ -636,12 +636,17 @@ export default function tasweer(given = {}, chosen = false) {
     const namesIn = (inside, names) => new Map([...names].map(([old, file]) => [inside(old), inside(file)]).filter((pair) => !pair.includes(null)))
     /** Reads versions of files. While the person chooses it is always the same ones, and what has been made of them is kept with them. */
     const reader = () => choice?.look.read ?? recent(parseModule, { room: 1_500_000, pause: null })
+    /** Where the new code comes from: another branch of the server, or the one that the folder's follows. */
+    const thereOf = async (from) => {
+      const { upstream } = await repo.status()
+      return from ? `${await repo.serverOf(upstream)}/${from}` : upstream
+    }
     /**
      * What an update would make of the folder and of the edits. Nothing changes yet. `from` is another branch of the server than the one that the folder's follows.
      * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing, and only the last one has to tell what becomes of the edits
      */
     const foresee = async (from) => {
-      const other = from ? `${await repo.serverOf((await repo.status()).upstream)}/${from}` : undefined
+      const other = from ? await thereOf(from) : undefined
       if (other && !(await repo.ref(`refs/remotes/${other}`))) throw new EditError(`Ветки ${from} на сервере нет.`)
       const { prefix } = await repo.place()
       const inside = insideOf(prefix)
@@ -897,12 +902,14 @@ export default function tasweer(given = {}, chosen = false) {
     server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
     /**
      * How much there is new on the server: in the branch itself, and when that is somebody's task, in the one that it is for. While it follows that one, both are the same.
-     * What only joins others is still something to bring.
+     * What only joins others is still something to bring. An update that is `stuck` was begun past Tasweer: `here` tells whether it can be finished here, and `from` what it brings when that is another branch.
      */
     const newsFor = async ({ branch, upstream, behind }) => {
       const server = branch && (await repo.serverOf(upstream))
       const { base, fresh, ahead, over } = server ? await repo.standing(branch, server, upstream) : {}
-      return { fresh: behind && Math.max(1, fresh), base: base && upstream !== `${server}/${base}` ? { name: base, fresh: ahead, over } : null }
+      const other = base && upstream !== `${server}/${base}` ? `${server}/${base}` : null
+      const stuck = await repo.stuck([upstream, other])
+      return { fresh: behind && Math.max(1, fresh), base: other && { name: base, fresh: ahead, over }, stuck: stuck && { here: Boolean(stuck.by), from: stuck.by && stuck.by === other ? base : null } }
     }
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
@@ -916,7 +923,7 @@ export default function tasweer(given = {}, chosen = false) {
         stands = null
       }
       asking ??= repo.status().then(async (now) => {
-        const next = { ...now, ...(await newsFor(now).catch(() => ({ fresh: now.behind, base: null }))) }
+        const next = { ...now, ...(await newsFor(now).catch(() => ({ fresh: now.behind, base: null, stuck: null }))) }
         const other = stands && JSON.stringify(stands) !== JSON.stringify(next)
         stands = next
         asking = null
@@ -974,6 +981,8 @@ export default function tasweer(given = {}, chosen = false) {
     const bringUp = (answers, from = null) => {
       const known = answers ?? (choice?.about === 'update' && choice.from === from ? choice.answers : {})
       return move('Обновить не получилось.', async () => {
+        // The same may have been begun in a terminal, and has stopped where Tasweer asks.
+        if (!answers) await repo.setAside(await thereOf(from))
         try {
           const done = await update(answers, from)
           if (done.ask) await weigh('update', known, done.ask, from)
@@ -1363,9 +1372,8 @@ export default function tasweer(given = {}, chosen = false) {
       },
       /** What an update would bring, change by change. */
       async 'git-news'({ from }) {
-        const { upstream } = await repo.status()
-        const other = from ? `${await repo.serverOf(upstream)}/${from}` : upstream
-        return { changes: other ? await repo.changes(other) : [] }
+        const there = await thereOf(from)
+        return { changes: there ? await repo.changes(there) : [] }
       },
       /** With something to decide first, the answer has the choice in it, and nothing else has changed. `from` brings what is new in another branch into this one. */
       'git-update': ({ from }) => bringUp(undefined, from),

@@ -332,6 +332,130 @@ test('принятая ветка задачи закончена, и develop п
   assert.deepEqual([mine.git('rev-parse', 'HEAD'), (await repo.status()).behind], [begun, 1])
 })
 
+test('обновление, которое начали в терминале и которое встало на споре, отступает и ничего не забирает', async () => {
+  const { mine, push, repo } = pair()
+  const [PAGE, there] = ['app/страница.tsx', 'origin/develop']
+  push({ [PAGE]: text({ 1: 'их\n', 15: 'их\n' }), 'app/новый.tsx': 'новый', 'other.txt': null })
+  mine.put(PAGE, text({ 1: 'моё\n' }))
+  mine.git('commit', '-qam', 'моё')
+  mine.put('app/b.tsx', text({ 3: 'ещё не в git\n' }))
+  mine.put('app/заметка.txt', 'моя')
+  mine.git('fetch', '-q')
+  const state = () => [mine.git('rev-parse', 'HEAD'), mine.git('status', '--porcelain'), ...['app/b.tsx', 'app/заметка.txt', PAGE].map(mine.get)]
+  const before = state()
+  assert.equal(await repo.stuck([there]), null)
+  await repo.setAside(there)
+  assert.deepEqual(state(), before)
+
+  const begin = (branch = there) => assert.throws(() => mine.git('merge', branch))
+  begin()
+  assert.match(mine.get(PAGE), /^<{7} HEAD$/m)
+  assert.deepEqual(await repo.stuck([null, 'origin/main', there]), { by: there })
+  await assert.rejects(repo.update(), /не закончено/)
+  // The branch that this one is for is another matter.
+  await repo.setAside('origin/HEAD~1')
+  assert.deepEqual(await repo.stuck([there]), { by: there })
+  await repo.setAside(there)
+  assert.deepEqual(state(), before)
+  assert.equal(await repo.stuck([there]), null)
+  assert.deepEqual((await repo.update()).clash, [PAGE])
+
+  // Whatever somebody has done since then stays, and nothing else moves either.
+  const solved = text({ 1: 'вместе\n', 15: 'их\n' })
+  const works = {
+    'спор решён': () => mine.put(PAGE, solved),
+    'спор решён и отмечен': () => (mine.put(PAGE, solved), mine.git('add', PAGE)),
+    'решено не всё': () => mine.put(PAGE, mine.get(PAGE).replace('моё\n', 'моё и новое\n')),
+    'поправлено то, что соединил git': () => mine.put('app/новый.tsx', 'новый и лучше'),
+    'удалённое вернули': () => mine.put('other.txt', 'нужен'),
+    'добавлено своё': () => (mine.put('app/мой.tsx', 'мой'), mine.git('add', 'app/мой.tsx')),
+  }
+  for (const [what, work] of Object.entries(works)) {
+    begin()
+    work()
+    const now = () => [...state(), fs.readdirSync(path.join(mine.root, 'app')).map((file) => mine.get(`app/${file}`)), fs.existsSync(path.join(mine.root, 'other.txt'))]
+    const then = now()
+    await assert.rejects(repo.setAside(there), /Вы уже соединяете сами: \S+\. /, what)
+    assert.deepEqual(now(), then, what)
+    mine.git('add', '-A')
+    mine.git('reset', '-q', '--hard')
+    mine.put('app/b.tsx', text({ 3: 'ещё не в git\n' }))
+    mine.put('app/заметка.txt', 'моя')
+  }
+
+  // Tasweer takes its updates from the server only, and what else somebody joins is theirs to finish.
+  mine.git('switch', '-q', '-c', 'other', 'HEAD~1')
+  mine.git('stash', '-q')
+  mine.put(PAGE, text({ 1: 'другое\n' }))
+  mine.git('commit', '-qam', 'другое')
+  mine.git('switch', '-q', 'develop')
+  begin('other')
+  assert.deepEqual(await repo.stuck([there]), { by: null })
+  await repo.setAside(there)
+  await repo.setAside(null)
+  assert.deepEqual(await repo.stuck([there]), { by: null })
+})
+
+test('обновление с переносом коммитов, которое встало на споре, отступает так же', async () => {
+  const { mine, push, repo } = pair()
+  const [PAGE, there] = ['app/страница.tsx', 'origin/develop']
+  mine.git('config', 'rebase.autoStash', 'true')
+  push({ [PAGE]: text({ 1: 'их\n', 15: 'их\n', 18: 'их\n' }), 'app/новый.tsx': 'новый', 'other.txt': null })
+  mine.put('app/b.tsx', text({ 7: 'первый\n' }))
+  mine.git('commit', '-qam', 'первый')
+  mine.put(PAGE, text({ 1: 'моё\n' }))
+  mine.git('commit', '-qam', 'второй')
+  mine.put(PAGE, text({ 1: 'моё\n', 18: 'третий\n' }))
+  mine.git('commit', '-qam', 'третий')
+  mine.put('app/package.json', '{ "ещё": "не в git" }')
+  mine.put('app/заметка.txt', 'моя')
+  const state = () => [mine.git('rev-parse', 'HEAD'), mine.git('branch', '--show-current'), mine.git('status', '--porcelain'), mine.git('stash', 'list'), ...['app/b.tsx', 'app/package.json', 'app/заметка.txt', PAGE].map(mine.get)]
+  const before = state()
+
+  const begin = () => assert.throws(() => mine.git('pull', '-q', '--rebase'))
+  begin()
+  assert.equal(mine.git('branch', '--show-current'), '')
+  // The branch is the one whose commits are on their way.
+  assert.deepEqual([(await repo.status()).branch, (await repo.status()).upstream, await repo.stuck([there])], ['develop', there, { by: there }])
+  const news = async () => (await repo.standing('develop', 'origin', there)).fresh
+  assert.equal(await news(), 0)
+  await repo.setAside(there)
+  assert.deepEqual(state(), before)
+  assert.equal(await news(), 1)
+  assert.equal(await repo.stuck([there]), null)
+  assert.deepEqual((await repo.update()).clash, [PAGE])
+
+  const works = {
+    'спор решён': () => mine.put(PAGE, text({ 1: 'вместе\n', 15: 'их\n', 18: 'их\n' })),
+    'поправлено и другое': () => mine.put('app/b.tsx', text({ 7: 'лучше\n' })),
+    'удалённое вернули': () => mine.put('other.txt', 'нужен'),
+    // The next commit has its own dispute, and nothing in the folder tells any more of what was joined by hand in the one before.
+    'перенос пошёл дальше': () => {
+      mine.put(PAGE, text({ 1: 'вместе\n', 15: 'их\n', 18: 'их\n' }))
+      mine.git('add', PAGE)
+      assert.throws(() => mine.git('-c', 'core.editor=true', 'rebase', '--continue'))
+      assert.match(mine.get(PAGE), /^<{7} HEAD\nих$/m)
+    },
+  }
+  for (const [what, work] of Object.entries(works)) {
+    begin()
+    work()
+    const now = () => [mine.git('rev-parse', 'HEAD'), mine.git('status', '--porcelain'), ...['app/b.tsx', PAGE].map(mine.get), fs.existsSync(path.join(mine.root, 'other.txt'))]
+    const then = now()
+    await assert.rejects(repo.setAside(there), /Вы уже соединяете сами/, what)
+    assert.deepEqual(now(), then, what)
+    fs.rmSync(path.join(mine.root, 'other.txt'), { force: true })
+    mine.git('rebase', '--abort')
+    assert.deepEqual(state(), before, what)
+  }
+
+  // Whoever goes over their own commits does not bring anything.
+  mine.git('-c', "sequence.editor=sed -i.old '1s/^pick/edit/'", 'rebase', '-q', '-i', 'HEAD~3')
+  assert.deepEqual([(await repo.status()).branch, await repo.stuck([there, 'origin/HEAD'])], ['develop', { by: null }])
+  await repo.setAside(there)
+  assert.deepEqual(await repo.stuck([there]), { by: null })
+})
+
 test('что нового: принятый запрос это одно изменение, с его названием и автором', async () => {
   const { colleague, mine, push, repo } = pair()
   const by = (name) => colleague.git('config', 'user.name', name) || Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })

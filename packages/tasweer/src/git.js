@@ -12,6 +12,8 @@ import { fileKey, isHarmless, keyIn, settle } from './settle.js'
 /** Written by tools and not by people. The next install makes it right. */
 const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
 const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+/** What git keeps in its own folder for as long as it is in the middle of something. */
+const MARKS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 /** Branches that live on and that nobody works in directly. Any other one is somebody's task. */
 const LASTING = /^(develop|development|dev|main|master|trunk|next|stage|staging|prod|production|release)$|^release\//
 
@@ -169,10 +171,24 @@ export function git(root) {
     }
     return lines.filter(([, id]) => !before.has(id))
   }
+  /**
+   * What somebody is in the middle of here, by the mark that git has for it.
+   * While commits are moved to another place, the folder is on no branch: `branch` is the one that they are of, `start` where it was, `tip` what they are moved onto, and `were` tells what those that are there already were before. A merge brings its `tip`.
+   * @returns {Promise<{ mark: string, tip?: string, branch?: string, start?: string, were?: Map<string, string> } | null>}
+   */
+  const begun = async () => {
+    const files = (await call(['rev-parse', ...MARKS.flatMap((mark) => ['--git-path', mark])])).split('\n').map((file) => path.resolve(root, file))
+    const i = files.findIndex((file) => fs.existsSync(file))
+    if (i < 0) return null
+    const mark = MARKS[i]
+    if (mark !== 'rebase-merge') return { mark, ...(mark === 'MERGE_HEAD' && { tip: mark }) }
+    const said = (file) => (fs.existsSync(path.join(files[i], file)) ? fs.readFileSync(path.join(files[i], file), 'utf8').trim() : '')
+    const [name, start, tip, moved] = ['head-name', 'orig-head', 'onto', 'rewritten-list'].map(said)
+    return { mark, tip, start, were: new Map(moved.split('\n').map((line) => line.split(' ').reverse())), ...(name.startsWith('refs/heads/') && { branch: name.slice(11) }) }
+  }
   /** Nobody else is in the middle of something here. */
   const idle = async () => {
-    const marks = (await call(['rev-parse', ...['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].flatMap((mark) => ['--git-path', mark])])).split('\n')
-    if (marks.some((mark) => fs.existsSync(path.resolve(root, mark)))) throw new Error('В папке не закончено другое действие git: слияние или перенос коммитов. Сначала завершите его.')
+    if (await begun()) throw new Error('В папке не закончено слияние или перенос коммитов. Что с этим делать, видно в меню ветки.')
   }
   const stat = (file) => {
     try {
@@ -233,10 +249,12 @@ export function git(root) {
     const { text, disputes } = settle(file, texts, (key) => pick(keyIn(file, key)))
     return { content: Buffer.from(await shape(file, texts.theirs, text)), disputes: disputes.map((d) => ({ ...d, key: keyIn(file, d.key), file, texts })) }
   }
-  /** Commits of the person's own, or others, and new ones as one tree. Files that git cannot join by itself come in all their versions. */
-  const joinCommits = async (tip, head = 'HEAD') => {
-    // A new file stays in its folder when the others leave it: the code that has come with it looks for it there.
-    const out = await whole(['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '--no-messages', '-z', head, tip], { raw: true }).catch((error) => {
+  /**
+   * Commits of the person's own, or others, and new ones as one tree. Files that git cannot join by itself come in all their versions.
+   * A new file stays in its folder when the others leave it: the code that has come with it looks for it there. `how` is what git is asked to do otherwise than it is used to.
+   */
+  const joinCommits = async (tip, head = 'HEAD', how = ['-c', 'merge.directoryRenames=false']) => {
+    const out = await whole([...how, 'merge-tree', '--write-tree', '--no-messages', '-z', head, tip], { raw: true }).catch((error) => {
       if (error.code !== 1) throw new Error('Нужен git 2.38 или новее, чтобы соединить ваши коммиты с новыми.')
       return error.stdout
     })
@@ -247,6 +265,39 @@ export function git(root) {
       files.set(file, { ...files.get(file), [['base', 'mine', 'theirs'][stage - 1]]: { mode, oid } })
     }
     return { tree, files }
+  }
+  /** Two versions with a common one before them, as commits that can be joined. */
+  const asPair = async (base, ...versions) => {
+    const commit = async (tree, ...parents) => call(['-c', 'user.name=Tasweer', '-c', 'user.email=tasweer@localhost', 'commit-tree', `${tree}^{tree}`, ...parents.flatMap((p) => ['-p', p]), '-m', 'Tasweer'])
+    const before = await commit(base)
+    return Promise.all(versions.map((version) => commit(version, before)))
+  }
+  /** What git makes of a commit by itself when it moves it onto another one. */
+  const movedOnto = async (place, commit) => {
+    const [mine, theirs] = await asPair(`${commit}^`, place, commit)
+    return joinCommits(theirs, mine, [])
+  }
+  /** Files that somebody has gone on with since git has stopped in the folder: they are not as it has left them there. Null when it is in commits already. */
+  const byHand = async ({ start, tip, were }) => {
+    // Most of those that are in their new place say the same as before.
+    const others = start ? (await call(['cherry', start, 'HEAD', tip])).split('\n').flatMap((line) => (line.startsWith('+') ? [line.slice(2)] : [])) : []
+    for (const commit of others) {
+      const { tree, files } = were.has(commit) ? await movedOnto(`${commit}^`, were.get(commit)) : {}
+      if (files?.size !== 0 || tree !== (await ref(`${commit}^{tree}`))) return null
+    }
+    const { tree } = start ? await movedOnto('HEAD', 'REBASE_HEAD') : await joinCommits('MERGE_HEAD', 'HEAD', [])
+    // Commits go back to their old place over everything there is in the folder, and a merge only over what it has brought.
+    const looks = [['HEAD', tree], ['--cached', 'HEAD'], ...(start ? [[tree], ['--diff-filter=A', tree, start]] : [])]
+    const [found] = await Promise.all([Promise.all(looks.map((between) => list(['diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', ...between]))), learn()])
+    // What stands beside the marks of git is only how the two sides are called.
+    const plain = (bytes) => wordsOf(bytes)?.replace(/^(<{7}|\|{7}|>{7}) .*/gm, '$1')
+    const isAsLeft = async (file) => {
+      const [now, left] = [read(file), await bytesAt(tree, file)]
+      return isSame(now, left) || (now !== null && left !== null && plain(now) !== undefined && plain(now) === plain(left))
+    }
+    const files = [...new Set(found.flat())]
+    const same = await Promise.all(files.map(isAsLeft))
+    return files.filter((_, i) => !same[i])
   }
   /** Files that both sides have changed and that git has joined line by line. */
   const touchedByBoth = async (tip) => {
@@ -402,7 +453,7 @@ export function git(root) {
       } catch {
         return { repo: false, ...nothing }
       }
-      const branch = await call(['branch', '--show-current']).catch(() => '')
+      const branch = (await call(['branch', '--show-current']).catch(() => '')) || ((await begun().catch(() => null))?.branch ?? '')
       const upstream = follow ?? (await upstreamOf(branch).catch(() => null))
       if (!upstream) return { repo: true, ...nothing, branch }
       const [ahead, behind] = (await call(['rev-list', '--left-right', '--count', `HEAD...refs/remotes/${upstream}`]).catch(() => '0 0')).split(/\s+/).map(Number)
@@ -416,8 +467,9 @@ export function git(root) {
     async standing(branch, server, upstream = null) {
       const at = `refs/remotes/${server}/`
       const names = [...['HEAD', 'develop', 'dev', 'main', 'master'].map((name) => at + name), ...(branch ? [`refs/heads/${branch}`] : []), ...(upstream ? [`refs/remotes/${upstream}`] : [])]
-      const out = await call(['for-each-ref', '--format=%(refname) %(objectname) %(symref)', ...names])
-      if (stood.out === out) return stood
+      // While commits are moved to another place, the folder is not where its branch is.
+      const [out, head] = await Promise.all([call(['for-each-ref', '--format=%(refname) %(objectname) %(symref)', ...names]), ref('HEAD')])
+      if (stood.out === out && stood.head === head) return stood
       const refs = out.split('\n').map((line) => line.split(' '))
       const main = refs.find(([ref]) => ref === `${at}HEAD`)?.[2].slice(at.length)
       const lasting = [...new Set([main, 'develop', 'dev', 'main', 'master'])].filter((name) => name && (name === main || refs.some(([ref]) => ref === at + name)))
@@ -429,7 +481,7 @@ export function git(root) {
         if (far < least) [base, least] = [name, far]
       }
       const [fresh, ahead] = await Promise.all([upstream, base && `${server}/${base}`].map(async (from) => (from ? (await this.changes(from)).length : 0)))
-      return (stood = { out, lasting, isTask, base, fresh, ahead, over: Boolean(base) && (await this.isOver(`refs/heads/${branch}`, at + base, least)) })
+      return (stood = { out, head, lasting, isTask, base, fresh, ahead, over: Boolean(base) && (await this.isOver(`refs/heads/${branch}`, at + base, least)) })
     },
     /** Whether a branch has done all that it is for: `own` commits of it are not in the other one as they are, but may have been put into one there. A branch that nobody has done anything in yet is not over. */
     async isOver(branch, there, own) {
@@ -440,6 +492,27 @@ export function git(root) {
     },
     /** What there is in a branch of a server that the folder's does not have yet, the newest first. */
     changes: async (from) => (await changesIn(`HEAD..refs/remotes/${from}`)).changes,
+    /**
+     * What has been begun in the folder past Tasweer, in a terminal or a code editor, and has not been finished. `by` is the branch of the server that it was to bring, when it is one of these.
+     * @param {(string | null)[]} branches
+     */
+    async stuck(branches) {
+      const now = await begun()
+      if (!now) return null
+      // Whoever puts commits of their own in order brings nothing.
+      const isUpdate = now.tip && !(await this.isIn(now.tip, now.start ?? 'HEAD'))
+      for (const by of isUpdate ? branches.filter(Boolean) : []) if (await this.isIn(now.tip, `refs/remotes/${by}`)) return { by }
+      return { by: null }
+    },
+    /** Takes an update from this branch back that was begun past Tasweer, and the folder becomes what it was before it. What somebody has joined by hand since then is their work, and then nothing is touched. */
+    async setAside(by) {
+      if (!by || (await this.stuck([by]))?.by !== by) return
+      const now = await begun()
+      const own = await byHand(now).catch(() => null)
+      if (!own) throw new Error('Вы уже соединяете сами. Закончите это там же, где начали, иначе сделанное пропадёт.')
+      if (own.length) throw new Error(`Вы уже соединяете сами: ${own.slice(0, 3).join(', ')}${own.length > 3 ? ' и другие файлы' : ''}. Закончите это в редакторе кода, иначе сделанное пропадёт.`)
+      await call([now.start ? 'rebase' : 'merge', '--abort'])
+    },
     /** Learns what is new. Nothing in the folder or in the developer's branches changes. */
     async fetch() {
       const branch = await call(['branch', '--show-current'])
