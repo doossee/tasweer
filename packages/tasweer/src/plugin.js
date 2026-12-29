@@ -35,6 +35,7 @@ import { stageModule } from './stage.js'
 import { withDrafts } from './styles.js'
 import { FAILED, states } from './states.js'
 import { parseModule } from './parse.js'
+import { whyNot } from './refusal.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { translate } from './translate.js'
 import { answered, DIRECTIONS, didChange, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
@@ -934,7 +935,7 @@ export default function tasweer(given = {}, chosen = false) {
       })
       return stands ?? asking.then(() => stands)
     }
-    /** What the last look at the server of the repository gave, and whether an update brought other dependencies. */
+    /** What the last look at the server of the repository gave, `why` it did not work out and what git has `said` to that, and whether an update brought other dependencies. */
     const news = { checking: false, failed: null, dependencies: false, server: false }
     /** Without a server there is nobody to send edits to. */
     const knowServer = () => repo.serverOf().then((name) => (news.server = Boolean(name)), () => {})
@@ -952,7 +953,8 @@ export default function tasweer(given = {}, chosen = false) {
         await repo.fetch()
         news.failed = null
       } catch (error) {
-        news.failed = error.killed ? 'Сервер не ответил за минуту.' : (error.stderr || error.message).trim().split('\n').at(-1)
+        const said = (error.stderr || error.message).trim()
+        news.failed = { why: whyNot(error.killed ? 'timeout' : said) ?? said.split('\n').at(-1), said }
       }
       news.checking = false
       await (queue = queue.then(accept).catch(() => {}))
