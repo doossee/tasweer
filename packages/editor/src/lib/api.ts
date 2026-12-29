@@ -581,6 +581,8 @@ export const listPictures = (over?: { src?: string; lines?: string; /** Drawings
 export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
 export const findPicture = ({ src, ids, sheet, nth, words, lines }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', lines === undefined ? { src, ids, sheet, nth, words } : { ids, lines, drawn: true })
+/** Which of these pictures the code names by all of their address. */
+export const findNamed = (all: Shown[]) => call<{ named: boolean[] }>('picture-named', { all: all.map(({ src, ids, sheet, nth, words }) => ({ src, ids, sheet, nth, words })) }).then(({ named }) => named)
 /** Why this file cannot take the place of a drawing, if it cannot. */
 export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }) => call<{ why: string | null }>('image', edit)
 

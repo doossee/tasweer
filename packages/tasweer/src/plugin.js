@@ -1182,6 +1182,9 @@ export default function tasweer(given = {}, chosen = false) {
           for (const one of pictures) files.push(...(await new Images(project).lighten(one)).files)
           return files
         }, title, page),
+      'picture-named': ({ all }) => new Images(project).named(all),
+      /** Pictures of other sites become files of the project. */
+      'picture-take': ({ pictures, title, page }) => together(() => new Images(project).take(pictures), title, page),
       /** Whether something that is being carried can go to a place. */
       fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
       clear: () =>
