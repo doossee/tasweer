@@ -42,7 +42,7 @@ import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Skin, type Task, type Where } from "@/lib/api"
+import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
@@ -50,7 +50,7 @@ import { canReplace } from "@/lib/drawings"
 import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
-import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
+import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
@@ -606,7 +606,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (place && !(await putInto(place, piece!))) setCarried(piece)
   }
   const tryPiece = (place: Place) => findRefusal("key" in piece! ? { place, clip: piece.key } : { edit: [{ type: "insert", place, ...piece } as EditInput] })
-  const tryPicture = (place: Place) => findRefusal({ edit: [{ type: "insert", place, pictures: [] }] })
+  const tryPicture = (at: { place: Place } | { seam: Seam }) => findRefusal({ edit: [{ type: "insert", ...at, pictures: [] }] })
   const select = (id: string | null, options: Picking = {}) => {
     if (id && options.add) return addSelected(id, options.copy)
     if (!id || !options.open) {
@@ -994,15 +994,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     e.preventDefault()
   }
 
-  /** While the site is in use the keyboard is its own, except for the few keys that lead back to the tools. */
-  const onSiteKey = (e: KeyboardEvent) => {
+  /** While the site is in use the keyboard is its own, except for the few keys that lead back to the tools. `first`: the site has not had the press yet. */
+  const onSiteKey = (e: KeyboardEvent, first: boolean) => {
     if (e.type === "keyup") return onCompareKey(e)
     if (e.defaultPrevented || tool !== "view") return
     const press = pressOf(e)
-    const at = (e.composedPath()[0] ?? e.target) as HTMLElement
-    const own = at.isContentEditable || at.closest?.("input, textarea, select, iframe, [role=textbox], [role=menu], [role=listbox], [role=combobox]")
-    if (own && !/^(Shift\+Escape|F\d+)$/.test(press ?? "")) return
     const command = commandOf(e, keys)
+    const taken = lettersFor(e)
+    // An open menu takes any letter. The way back goes before it, or nobody could change what the menu says.
+    const back = taken === "rows" && command?.id === "edit"
+    if (first !== back || (taken && !back && !/^(Shift\+Escape|F\d+)$/.test(press ?? ""))) return
+    if (back) e.stopPropagation()
     if (command && "anywhere" in command) onCommand(e, command)
     else if (choice && /^Digit[0-3]$/.test(press ?? "")) {
       tryVariant(Number(press!.at(-1)))
@@ -1885,7 +1887,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               onSite={takesPictures ? bringPictures : undefined}
               onStay={() => pickTool("select")}
             />
-            {panels && hinting && !greeted && !choice && !carried && pageState === "usual" && !model.showOriginal && !staged && frame && (
+            {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && frame && (
               <CanvasNote>
                 <span>{tool === "view" ? keys.edit ? `Это просмотр: сайт работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : "Это просмотр: сайт работает как обычно. Правка включается рядом со строкой чата." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
                 <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>

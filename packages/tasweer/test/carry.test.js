@@ -286,6 +286,9 @@ test('слова правки находятся там, где они стоя�
   // The others have said something else there, and the person's words stay.
   assert.deepEqual(words('nav.ts', nav, [1, 'Войти', 'Вход'], [["'Войти', to: '/c'", "'Счета', to: '/c'"]], 'mine'), [['Счета', 1, 0], ["{ label: 'Вход', to: '/c' },"]])
 
+  // They have taken the whole thing out, and it comes back with the person's words. Those of the next one are not what was there before.
+  assert.deepEqual(words('nav.ts', nav, [0, 'Войти', 'Вход'], [["  { label: 'Войти', to: '/a' },\n  { label: 'Счета'", "  { label: 'Войти'"]], 'mine'), ['Вход', ["{ label: 'Вход', to: '/a' },"]])
+
   const help = '---\ntitle: Вход\n---\n# Вход\n\nНажмите **Войти**.\n\nПотом [Войти](/a) ещё раз.\n'
   assert.deepEqual(words('help.md', help, [1, 'Войти', 'Открыть'], [['# Вход\n', '# Вход\n\nВойти может каждый.\n']]), [['Войти', 2, 0], ['Потом [Открыть](/a) ещё раз.']])
   assert.deepEqual(words('help.md', help, [1, 'Войти', 'Открыть'], [['[Войти](/a)', '[Нажать **сюда**](/a)']], 'mine'), ['Открыть', ['Потом [Открыть](/a) ещё раз.']], 'слова коллеги разной толщины, и вместе их на странице нет')
