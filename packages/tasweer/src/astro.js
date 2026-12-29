@@ -37,6 +37,9 @@ function pageMade(number) {
 /** The scripts of the editor are no part of the page. */
 const ours = (scripts) => scripts.replace(/(^|<\/script>)<script/g, '$1<script data-tasweer=""')
 
+/** What Astro makes modules of their own of. The rest of a component stays on the server. */
+const scriptsIn = (code) => code.match(/<script\b[^]*?<\/script>/gi)?.join('\n') ?? ''
+
 /** `/shop/[id]` is `/shop/:id`, and `[...rest]` stands for any number of parts. */
 const pathOf = (pattern) => pattern.replace(/[^/]*\[[^/]*/g, (part) => `:${[...part.matchAll(/\[(?:\.{3})?([^\]]+)\]/g)].map(([, name]) => name).join('-')}${part.includes('[...') ? '*' : ''}`)
 
@@ -53,6 +56,8 @@ export function settingsFor(root) {
   let server = null
   const texts = new Map()
   let count = 0
+  /** The scripts of each file, as the pages have got them. */
+  const ran = new Map()
   const baseOf = () => `/${(config?.base ?? '').replace(/^\/|\/$/g, '')}/`.replace('//', '/')
   const folderOf = (url) => fileURLToPath(url).replace(/[\\/]$/, '')
   const front = frontOf({
@@ -109,6 +114,17 @@ export function settingsFor(root) {
     within(req, res, next)
   }
 
+  /** Whether a change of a file is nothing to a module that the browser has of it: its styles take theirs over by themselves, but any other would start the page anew. */
+  const isSame = ({ id }) => {
+    const [file, query] = id?.split('?') ?? []
+    if (!file?.endsWith('.astro')) return false
+    // The component itself never gets to the browser. It only stands there for its scripts and styles.
+    if (!query) return true
+    if (!/(^|&)type=script(&|$)/.test(query) || !ran.has(file)) return false
+    const mod = desk.page.readOrNull(desk.project.rel(file))
+    return Boolean(mod) && ran.get(file) === scriptsIn(desk.page.shown(mod).code)
+  }
+
   const site = {
     platform: 'astro',
     title: 'Astro',
@@ -133,6 +149,7 @@ export function settingsFor(root) {
         }
       }
     },
+    isSame,
     redraw: (client = server.ws) => client.send(NEWS, {}),
     opened(told) {
       ;({ desk, server } = told)
@@ -164,9 +181,24 @@ export function settingsFor(root) {
       const code = fs.readFileSync(new URL('./astro/patch.js', import.meta.url), 'utf8')
       return `${code}\nstart(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
     },
+    /** Vite tells the page of a file on the disk by itself. */
+    hotUpdate({ file, modules }) {
+      if (desk && this.environment.name === 'client' && file.endsWith('.astro')) return modules.filter((mod) => !isSame(mod))
+    },
     transform(code, id) {
       const s = id.endsWith('.astro') ? leaveMarks(code) : null
       return s && { code: s.toString(), map: s.generateMap({ hires: true, source: id }) }
+    },
+  }
+
+  /** Stands behind the drafts, and before Astro. */
+  const heard = {
+    name: 'tasweer:astro:scripts',
+    enforce: 'pre',
+    apply: 'serve',
+    transform: {
+      order: 'pre',
+      handler: (code, id) => void (id.endsWith('.astro') && ran.set(id, scriptsIn(code))),
     },
   }
 
@@ -178,7 +210,7 @@ export function settingsFor(root) {
     },
   }
   return {
-    settings: { devToolbar: { enabled: false }, integrations: [integration], vite: { cacheDir: built(root), plugins: [laid, tasweer({}, true, site)] } },
+    settings: { devToolbar: { enabled: false }, integrations: [integration], vite: { cacheDir: built(root), plugins: [laid, tasweer({}, true, site), heard] } },
     addressOf: ({ resolvedUrls }) => resolvedUrls.local[0].replace(/\/$/, '') + baseOf(),
   }
 }

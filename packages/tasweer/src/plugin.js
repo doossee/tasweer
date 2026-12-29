@@ -73,6 +73,7 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {Promise<string | null>} listening
  * @property {(config: import('vite').ResolvedConfig) => boolean} [isMain] of several servers of Vite, whether this is the one for the browser
  * @property {(server: import('vite').ViteDevServer, file: string) => void} [stale] what the framework keeps of a file for its pages is old now. `server` is the one for the browser
+ * @property {(mod: import('vite').EnvironmentModuleNode) => boolean} [isSame] whether what a page has of a file that is another one now is still as it would get it
  * @property {(client?: { send(event: string, data: object): void }) => void} [redraw] the pages can take over by themselves what the server makes otherwise now, and this tells them to. Without it they are loaded anew
  * @property {string} [taken] code that tells in a page whether its scripts have taken over what the server has made of it. Until then a change makes it start anew
  * @property {(told: { desk: Awaited<ReturnType<typeof openDesk>>, server: import('vite').ViteDevServer, turn: () => number, head: (turn: number) => string, stage: (turn: number) => string }) => void} opened the desk is there: every request goes to `desk.handle`,
@@ -420,7 +421,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         isTelling = false
         const all = [...(env.moduleGraph.getModulesByFile(posix(file)) ?? [])]
         // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
-        const mods = all.filter((mod) => mod.id && !isServed(mod))
+        const mods = all.filter((mod) => mod.id && !isServed(mod) && !site?.isSame?.(mod))
         for (const mod of all.filter(isServed)) {
           isThere = true
           env.moduleGraph.invalidateModule(mod)

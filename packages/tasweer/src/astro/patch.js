@@ -182,10 +182,10 @@ const isAwake = (node) => isElement(node) && node.localName === ISLAND && !node.
  * @param {Node} from what it was made of
  * @param {Node} to what it is to be made of
  * @param {Map<Node, Node>} live what on the page each node of `from` is
+ * @param {ReturnType<typeof compare>} found what they have in common
  * @returns {Map<Node, Node>} the same for `to`
  */
-export function change(from, to, live) {
-  const { pairs, gone } = compare(from, to, (node) => isAwake(live.get(node)))
+export function change(from, to, live, { pairs, gone } = compare(from, to, (node) => isAwake(live.get(node)))) {
   const now = new Map()
   const page = live.get(from).ownerDocument ?? live.get(from)
 
@@ -314,8 +314,23 @@ export function change(from, to, live) {
   return now
 }
 
-/** What a page runs, by the address or by the text. Data are no scripts. */
-const runsIn = (page) => [...page.querySelectorAll('script')].flatMap((one) => (/^(|module|text\/javascript|application\/javascript)$/i.test(one.type.trim()) ? (one.getAttribute('src') ?? one.textContent) : []))
+/** What of a page is run. Data are no scripts. */
+const scriptsOf = (page) => [...page.querySelectorAll('script')].filter(({ type }) => /^(|module|text\/javascript|application\/javascript)$/i.test(type.trim()))
+/** A script by its address, or by its text. */
+const runOf = (script) => script.getAttribute('src') ?? script.textContent
+/**
+ * Whether a page needs scripts that it cannot have by itself. One runs only once, and looks for what it works with while it does: so whatever has
+ * come later from the same file would lie there dead. An element with a mind of its own wakes up without that.
+ * @param {Map<Node, Node>} pairs what of `to` is there already
+ */
+export function isWanting(to, pairs, ran, isAlive = (name) => Boolean(customElements.get(name))) {
+  const scripts = scriptsOf(to)
+  if (scripts.some((one) => !ran.has(runOf(one)) || (!pairs.has(one) && !one.hasAttribute('src')))) return true
+  const files = scripts.flatMap((one) => one.getAttribute('src')?.match(/^([^?]+)\?(?:.*&)?type=script(?:&|$)/)?.[1] ?? []).map(decodeURI)
+  const isFrom = (node) => files.some((file) => file.endsWith(`/${node.getAttribute(ID).replace(/(:[^:]*){2}$/, '').replace(/^(\.\.\/)+/, '')}`))
+  const isOwn = (node) => node && (isAlive(node.localName) || isOwn(node.parentElement))
+  return files.length > 0 && [...to.querySelectorAll(`[${ID}]`)].some((node) => !pairs.has(node) && isFrom(node) && !isOwn(node))
+}
 
 /**
  * Lets the page take over what has changed as soon as the server tells of it.
@@ -327,9 +342,8 @@ export function start(hot, { news, texts, told }) {
   let made = null
   const parsed = (text) => new DOMParser().parseFromString(text, 'text/html')
   const ran = new Set()
-  const run = (page) => runsIn(page).forEach((one) => ran.add(one))
   const taken = (from, live, url) => {
-    run(from)
+    scriptsOf(from).forEach((one) => ran.add(runOf(one)))
     made = { from, live, url }
   }
 
@@ -351,9 +365,10 @@ export function start(hot, { news, texts, told }) {
     const to = await ask(`${pathname.slice(1)}${search}`)
     // Somebody has gone to another page meanwhile, and that one was made after the change.
     if (made.from !== from) return
-    // The person has to see what the site has to say, or needs what a new script does.
-    if (!to || runsIn(to).some((one) => !ran.has(one))) return location.reload()
-    made = { from: to, live: change(from, to, live), url }
+    const found = to && compare(from, to, (node) => isAwake(live.get(node)))
+    // Without an answer the person has to see what the site has to say.
+    if (!to || isWanting(to, found.pairs, ran)) return location.reload()
+    made = { from: to, live: change(from, to, live, found), url }
     document.querySelectorAll('vite-error-overlay').forEach((one) => one.remove())
   }
   let going = null
