@@ -271,6 +271,8 @@ export type EditInput =
   | { type: 'insert'; seam: Seam; pictures: Photo[]; place?: undefined; look?: undefined; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
   | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; /** The file that gets it and keeps its name. */ itself?: string; drawn?: undefined })
+  /** The picture goes from the text of an article. */
+  | (Shown & { type: 'picture'; gone: true; index?: number; itself?: undefined; drawn?: undefined })
   /** A file in the place of a drawing that the code holds itself. */
   | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
   /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
@@ -295,7 +297,7 @@ type ServerEdit =
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
-export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** The address on the page of the one that was there. */ src?: string; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean } }
+export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** The address on the page of the one that was there. */ src?: string; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean; gone?: boolean } }
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }

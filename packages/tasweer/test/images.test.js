@@ -1014,6 +1014,28 @@ test('новая картинка встаёт между абзацами ст�
   assert.deepEqual([site.has('public/images/chasy.jpg'), site.read('src/help/pot.md').toString()], [false, '![](./steps/one.jpg)\n\nПробуем.\n'])
 })
 
+test('картинку можно убрать из статьи, а только что поставленная уходит без следа', async (t) => {
+  const TEA = '# Чай\n\n![Чашка](/images/cup.jpg)\n\nГреем чашку.\n\n![](/images/cup.jpg)\n\nИ ждём.\n'
+  const site = await gallery(t, {
+    'src/Page.tsx': `import tea from './help/tea.md?raw'\nimport cup from '/images/cup.jpg'\n\nexport const Page = () => (\n  <main>\n    <img src={cup} alt="" />\n    <article dangerouslySetInnerHTML={{ __html: tea }} />\n  </main>\n)\n`,
+    'src/help/tea.md': TEA,
+    'public/images/cup.jpg': jpg(1),
+  })
+  const { main, img, article } = Object.fromEntries(Object.values((await site.call('model')).elements).map((e) => [e.tag, e.id]))
+  const take = (beside, src = '/images/cup.jpg', ids = [article, main]) => site.call('edit', { edit: [{ type: 'picture', gone: true, src, ids, ...(beside && { beside }) }], title: 'Картинка', page: '/' })
+  const { edits } = await take({ before: ['Греем чашку.', 'Чай'], after: ['И ждём.'] })
+  assert.deepEqual(edits.map((e) => [e.type, e.file, e.picture.name, e.picture.gone]), [['patch', 'src/help/tea.md', 'cup.jpg', true]])
+  // The file stays: the page has it in another place too.
+  const [kept] = [await site.call('picture-keep', { data: jpg(2).toString('base64') })]
+  await site.call('edit', { edit: [{ type: 'insert', seam: { prev: { words: 'И ждём.' }, before: ['И ждём.', 'Греем чашку.'], after: [] }, pictures: [{ name: 'Часы.jpg', ...kept, width: 400, height: 300 }] }], title: 'Картинка', page: '/' })
+  assert.deepEqual((await take({ before: ['И ждём.', 'Греем чашку.'], after: [] }, '/images/chasy.jpg')).edits.map((e) => e.uid), edits.map((e) => e.uid))
+  await assert.rejects(take(null, '/images/cup.jpg', [img, main]), /приходит не из файлов проекта/)
+  await site.call('apply', {})
+  assert.deepEqual([site.read('src/help/tea.md').toString(), site.has('public/images/cup.jpg'), site.has('public/images/chasy.jpg')], ['# Чай\n\n![Чашка](/images/cup.jpg)\n\nГреем чашку.\n\nИ ждём.\n', true, false])
+  await site.call('undo', {})
+  assert.equal(site.read('src/help/tea.md').toString(), TEA)
+})
+
 test('тяжёлая картинка статьи становится легче, а чужая файлом проекта', async (t) => {
   const far = 'https://photos.example.com/cup?w=1200&h=800'
   const site = await gallery(t, {
