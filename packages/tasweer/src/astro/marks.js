@@ -1,7 +1,10 @@
-// The tag of a component is not on the page, and Astro tells nothing of what it has drawn. So two comments are left around that, with the id of the tag.
+// The code of Astro and of React is given what leaves marks around the components on a page. What does that is in `drawn.js`.
 import MagicString from 'magic-string'
 
-export const MARKS = 'virtual:tasweer-marks'
+/** What leaves the marks, and the same for the components of React. */
+export const [DRAWN, BORDERED] = ['virtual:tasweer-drawn', 'virtual:tasweer-bordered']
+export const borderedModule = `import * as given from 'react'\nimport { bordered } from '${DRAWN}'\nexport const tsvBordered = bordered(given.default ?? given)\n`
+
 /** What the compiler of Astro takes from its own code: `import { …, renderComponent as $$renderComponent, … } from "astro/…"`. */
 const TAKEN = /import\s*\{[^{}]*?\b(renderComponent as \$\$renderComponent)\b[^{}]*\}\s*from\s*(?:"[^"\n]*"|'[^'\n]*');?/
 
@@ -11,17 +14,17 @@ export function leaveMarks(code) {
   if (!found) return null
   const s = new MagicString(code)
   const at = found.index + found[0].indexOf(found[1])
-  s.overwrite(at, at + found[1].length, `renderComponent as $$tsvComponent, render as $$tsvRender`.replaceAll('$$', () => '$$'))
-  s.appendLeft(found.index + found[0].length, `\nimport { marked as $$tsvMarked } from "${MARKS}";\nconst $$renderComponent = $$tsvMarked($$tsvComponent, $$tsvRender);`)
+  s.update(at, at + found[1].length, 'renderComponent as $$tsvComponent, render as $$tsvRender')
+  s.appendLeft(found.index + found[0].length, `\nimport { marked as $$tsvMarked } from "${DRAWN}";\nconst $$renderComponent = $$tsvMarked($$tsvComponent, $$tsvRender);`)
   return s
 }
 
-/** Runs where the pages are made, so it may use nothing from this file. */
-const marked = (its, render) => (result, name, Component, props, slots) => {
-  const id = props?.['data-tsv']
-  // `const Tag = 'h2'` is an element of the page, and has its id as any other.
-  if (typeof id !== 'string' || typeof Component === 'string') return its(result, name, Component, props, slots)
-  const { 'data-tsv': _, ...given } = props
-  return render([`<!--tsv:${encodeURIComponent(id)} ${name}-->`, '<!--/tsv-->'], its(result, name, Component, given, slots))
+/** The same for the components that stand in those of React, in a module that a page is made with on the server. */
+export function leaveBorders(s, { ast, components }) {
+  const own = new Set(ast.program.body.flatMap((line) => [line, line.declaration]))
+  const all = [...components.values()]
+  // A function has its name from the beginning, so whoever takes it later takes the one with the borders.
+  const named = all.filter(({ fn }) => fn.type === 'FunctionDeclaration' && own.has(fn))
+  for (const { fn } of all) if (/^(Arrow)?FunctionExpression$/.test(fn.type)) s.appendRight(fn.start, 'tsvBordered(').appendLeft(fn.end, ')')
+  if (all.length) s.prepend(`import { tsvBordered } from '${BORDERED}';${named.map(({ name }) => `${name} = tsvBordered(${name});`).join('')}`)
 }
-export const marksModule = `export const marked = ${marked}`

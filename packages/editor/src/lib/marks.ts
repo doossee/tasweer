@@ -17,6 +17,8 @@ const idOf = (fiber: Fiber) => fiber.memoizedProps?.[ID] as string | undefined
 
 /** Where a page of Astro has a component of another framework, and where that one has a piece of the page. They only hold what is in them. */
 export const isDoorway = (node: unknown) => /^astro-(island|slot|static-slot)$/.test((node as Element | null)?.localName ?? '')
+/** What stands on a page and is never seen there. A framework may put that beside what it draws. */
+const UNSEEN = /^(script|style|link|meta|template|noscript)$/
 /** What React has made in an element, or right in this document. */
 export function reactIn(at: Node): Fiber | null {
   const key = Object.keys(at).find((k) => k.startsWith('__reactContainer$'))
@@ -46,6 +48,7 @@ function readIn(dom: Node, parent: Fiber | null): Fiber[] {
       else if (said === CLOSE) open.pop()
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       const { localName, attributes } = node as Element
+      if (UNSEEN.test(localName)) continue
       const props = Object.fromEntries([...attributes].map(({ name, value }) => [name, value]))
       const fiber = add(made(around, localName, isDoorway(node) ? OTHER : HOST, node, props))
       known.set(node, fiber)

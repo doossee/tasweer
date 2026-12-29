@@ -6,9 +6,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { built } from './aside.js'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
-import { leaveMarks, MARKS, marksModule } from './astro/marks.js'
+import { BORDERED, borderedModule, DRAWN, leaveBorders, leaveMarks } from './astro/marks.js'
 import { frontOf, isForPage, scriptsOf, standBefore, stateOf } from './front.js'
 import { inOrder } from './next/pages.js'
+import { asked as needed } from './packages.js'
 import tasweer from './plugin.js'
 import { STATE_TOLD } from './states.js'
 
@@ -54,6 +55,7 @@ export function settingsFor(root) {
   let desk = null
   /** @type {import('vite').ViteDevServer | null} */
   let server = null
+  const hasReact = 'react' in needed(root)
   const texts = new Map()
   let count = 0
   /** The scripts of each file, as the pages have got them. */
@@ -150,6 +152,7 @@ export function settingsFor(root) {
       }
     },
     isSame,
+    alter: (s, mod, isServer) => void (isServer && !mod.sfc && hasReact && leaveBorders(s, mod)),
     redraw: (client = server.ws) => client.send(NEWS, {}),
     opened(told) {
       ;({ desk, server } = told)
@@ -167,6 +170,8 @@ export function settingsFor(root) {
     },
   }
 
+  /** What runs elsewhere, as it is written. */
+  const codeOf = (name) => fs.readFileSync(new URL(`./astro/${name}.js`, import.meta.url), 'utf8')
   /** Has the components leave their marks, and gives the pages what they take over the changes with. */
   const laid = {
     name: 'tasweer:astro',
@@ -174,12 +179,11 @@ export function settingsFor(root) {
     configResolved(its) {
       isSafe = Boolean(its.server.https)
     },
-    resolveId: (source) => ([MARKS, PATCH].includes(source) ? `\0${source}` : undefined),
+    resolveId: (source) => ([DRAWN, BORDERED, PATCH].includes(source) ? `\0${source}` : undefined),
     load(id) {
-      if (id === `\0${MARKS}`) return marksModule
-      if (id !== `\0${PATCH}`) return
-      const code = fs.readFileSync(new URL('./astro/patch.js', import.meta.url), 'utf8')
-      return `${code}\nstart(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
+      if (id === `\0${BORDERED}`) return borderedModule
+      if (id === `\0${DRAWN}`) return codeOf('drawn')
+      if (id === `\0${PATCH}`) return `${codeOf('patch')}\nstart(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
     },
     /** Vite tells the page of a file on the disk by itself. */
     hotUpdate({ file, modules }) {

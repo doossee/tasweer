@@ -73,6 +73,7 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {Promise<string | null>} listening
  * @property {(config: import('vite').ResolvedConfig) => boolean} [isMain] of several servers of Vite, whether this is the one for the browser
  * @property {(server: import('vite').ViteDevServer, file: string) => void} [stale] what the framework keeps of a file for its pages is old now. `server` is the one for the browser
+ * @property {(s: import('magic-string').default, mod: object, isServer: boolean) => void} [alter] what else is to be another in a module than the ids that it gets
  * @property {(mod: import('vite').EnvironmentModuleNode) => boolean} [isSame] whether what a page has of a file that is another one now is still as it would get it
  * @property {(client?: { send(event: string, data: object): void }) => void} [redraw] the pages can take over by themselves what the server makes otherwise now, and this tells them to. Without it they are loaded anew
  * @property {string} [taken] code that tells in a page whether its scripts have taken over what the server has made of it. Until then a change makes it start anew
@@ -231,7 +232,10 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         }
         const gate = await project.gate()
         const shown = from.shown(mod)
-        const made = preview(shown, gate?.file === mod.file ? gate : null, (s) => shown.sfc?.lang === 'svelte' && !options?.ssr && keepState(s, shown))
+        const made = preview(shown, gate?.file === mod.file ? gate : null, (s) => {
+          if (shown.sfc?.lang === 'svelte' && !options?.ssr) keepState(s, shown)
+          site?.alter?.(s, shown, Boolean(options?.ssr))
+        })
         if (shown.sfc?.lang === 'vue' && !options?.ssr) {
           const { template } = shown.sfc
           scripts.set(file, template ? shown.code.slice(0, template.start) + shown.code.slice(template.end) : shown.code)
