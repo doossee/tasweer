@@ -4,6 +4,7 @@
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
 import { openGate } from './gate.js'
+import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
 import { dropImports } from './imports.js'
 import { sameEnds } from './layout.js'
@@ -122,7 +123,7 @@ export function foldText(file, before, edits) {
   let code = before
   for (const edit of edits) {
     try {
-      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : patched(code, edit.patch)
+      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : edit.type === 'head' ? setHead(code, edit) : patched(code, edit.patch)
       if (next === null) throw new EditError('Для этого текста нет места в файле перевода.')
       code = next
     } catch (error) {

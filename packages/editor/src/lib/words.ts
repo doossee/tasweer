@@ -2,6 +2,7 @@ import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/li
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
+import { TONGUES } from "@/lib/tongues"
 import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { tokens } from "tasweer/classes"
 
@@ -17,7 +18,10 @@ export const weightOf = (bytes: number) => (bytes < 1 << 20 ? `${Math.max(1, Mat
 export const TAGS: Record<string, string> = {
   main: "Содержимое", section: "Секция", header: "Шапка", footer: "Подвал", nav: "Навигация", aside: "Боковая панель",
   form: "Форма", ul: "Список", ol: "Список", li: "Пункт списка", img: "Картинка", svg: "Иконка", button: "Кнопка", input: "Поле", a: "Ссылка", Link: "Ссылка", NavLink: "Ссылка",
-  h1: "Заголовок 1", h2: "Заголовок 2", h3: "Заголовок 3", p: "Абзац", span: "Текст", label: "Подпись",
+  article: "Статья", fieldset: "Группа полей", legend: "Подпись", select: "Список выбора", textarea: "Поле", option: "Вариант", dialog: "Окно", details: "Раскрывающийся блок", summary: "Подпись", figure: "Картинка с подписью", figcaption: "Подпись", picture: "Картинка", video: "Видео", iframe: "Вставка", canvas: "Рисунок",
+  h1: "Заголовок 1", h2: "Заголовок 2", h3: "Заголовок 3", h4: "Заголовок 4", h5: "Заголовок 5", h6: "Заголовок 6", p: "Абзац", span: "Текст", label: "Подпись", blockquote: "Цитата", hr: "Линия", pre: "Код", code: "Код", kbd: "Клавиша",
+  strong: "Текст", b: "Текст", em: "Текст", i: "Текст", u: "Текст", s: "Текст", small: "Текст", mark: "Текст", time: "Текст", abbr: "Текст", sub: "Текст", sup: "Текст", cite: "Текст", address: "Адрес",
+  table: "Таблица", caption: "Подпись", thead: "Шапка таблицы", tbody: "Строки таблицы", tfoot: "Итоги таблицы", tr: "Строка", th: "Заголовок колонки", td: "Ячейка", dl: "Список", dt: "Название", dd: "Значение",
   g: "Группа", path: "Контур", line: "Линия", polyline: "Линия", polygon: "Фигура", rect: "Прямоугольник", circle: "Круг", ellipse: "Овал",
 }
 
@@ -218,6 +222,11 @@ function describe(model: Model, e: Edit): string {
       return `Claude: ${quote(e.name ?? "")}`
     case "variant":
       return `Новый вариант ${e.name}`
+    case "head":
+      if (e.name === "icon") return "Значок сайта"
+      if (e.name === "image") return "value" in e && e.value ? (e.value === e.was ? "Адрес сайта в ссылке" : "Картинка для ссылки") : "Ссылка без картинки"
+      if (e.name === "lang") return `Язык сайта: ${TONGUES[e.value] ?? e.value}`
+      return `${{ title: "Название сайта", description: "Описание сайта", linkTitle: "Название в ссылке", linkDescription: "Описание в ссылке" }[e.name]}: ${e.value ? quote(e.value) : "убрано"}`
     case "token": {
       const isIt = (place: SkinPlace) => place.file === e.file && String(place.way) === String(e.way)
       if (model.skin.corners.some(isIt)) return `Скругление углов${model.skin.corners.length > 1 ? ` «${cornerName(e.name)}»` : ""} на всём сайте`

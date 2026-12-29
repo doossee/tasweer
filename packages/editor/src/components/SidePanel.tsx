@@ -10,7 +10,7 @@ import { close, isBoth, MAIN, MIN, show, type Dock, type Tab } from "@/lib/dock"
 import { useKeyName, type CommandId } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
-export type TabInfo = { label: string; icon: LucideIcon }
+export type TabInfo = { label: string; icon: LucideIcon; /** The site has nothing for it. */ hidden?: boolean }
 
 type Props = { box: RefObject<HTMLDivElement | null>; dock: Dock; /** The active area of the window. */ on: boolean; onGrow(): void; tabs: Record<Tab, TabInfo>; onChange(change: (dock: Dock) => Dock): void; onOpen(tab: Tab): void; children(tab: Tab): ReactNode }
 
@@ -78,7 +78,7 @@ export function SidePanel({ box, dock, on, onGrow, tabs, onChange, onOpen, child
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-60">
-              {(Object.keys(tabs) as Tab[]).filter((t) => !MAIN.includes(t) && t !== passing).map((t) => item(tabs[t].label, tabs[t].icon, t, () => onOpen(t)))}
+              {(Object.keys(tabs) as Tab[]).filter((t) => !MAIN.includes(t) && t !== passing && !tabs[t].hidden).map((t) => item(tabs[t].label, tabs[t].icon, t, () => onOpen(t)))}
               <div className="my-1.5 border-t" />
               {!passing && item(both ? "Слои и свойства по очереди" : "Слои и свойства вместе", Rows2, null, () => onChange((d) => ({ ...d, both: !d.both })))}
               {item(dock.wide ? "Уменьшить" : "Расширить", dock.wide ? Minimize2 : Maximize2, "grow", onGrow)}
