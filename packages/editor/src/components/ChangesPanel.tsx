@@ -141,6 +141,8 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
   const isEmpty = !model.edits.length && !model.written.length
   /** Nothing has been edited since then, but the request cannot be merged without the new code. */
   const isLate = session?.status === "sent" && sent?.needs === "sending"
+  /** All of it is in the request, or in the branch that has taken it, and nobody has to get it once more. */
+  const isThere = !isLate && (session?.status === "sent" || session?.status === "merged")
   const note = sent && <SentNote sent={sent} model={model} isEmpty={isEmpty} busy={busy} onSend={onSend} send={send} say={say} />
   if (isEmpty) return note || <PanelNote className="p-4">Здесь появятся ваши правки и код, который из них получится.</PanelNote>
   return (
@@ -176,7 +178,7 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
               <EditRow key={e[0].uid} model={model} edits={e} page={page} onShow={onShow} onDrop={onDrop} />
             ))}
             {leftIn(model.edits).length > 0 && <TranslateButton model={model} send={send} className="my-1.5 ml-2" />}
-            {model.written.length > 0 && <Written model={model} sent={session?.status === "sent"} />}
+            {model.written.length > 0 && <Written model={model} sent={isThere || isLate} />}
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             {diff?.files.map((f) => <DiffFile key={f.file} {...f} />)}
@@ -184,7 +186,7 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
         </div>
       </div>
       {/* When all of it has been sent, there is nothing left to do here. */}
-      <footer hidden={session?.status === "sent" && !live && !isLate} className="flex shrink-0 flex-col gap-2 p-2.5">
+      <footer hidden={isThere && !live} className="flex shrink-0 flex-col gap-2 p-2.5">
         {model.git.repo ? (
           <>
             <Button variant="ghost" size="sm" className="self-start px-1.5 text-muted-foreground" aria-expanded={committing} onClick={() => setCommitting(!committing)}>
@@ -232,7 +234,7 @@ export function ChangesPanel({ model, busy, page, onShow, onBlock, isHere, resol
           </Button>
         ) : (
           model.git.server &&
-          (session?.status !== "sent" || isLate) && (
+          !isThere && (
             <Button disabled={busy || (!live && !model.written.length)} onClick={onSend}>
               <SendIcon />
               {isLate ? "Отправить ещё раз" : sent && !sent.merged ? "Отправить новые правки" : "Отправить на проверку"}
