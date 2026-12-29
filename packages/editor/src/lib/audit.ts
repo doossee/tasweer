@@ -1,14 +1,14 @@
 // What a visitor notices about the pictures of a page: one that does not open, keeps the page waiting, is blurred or out of shape, and one that says nothing to those who cannot see it.
 import { useEffect, useState } from "react"
 
-import { weighPictures, type Model, type Weight } from "@/lib/api"
+import { findNamed, weighPictures, type Model, type Weight } from "@/lib/api"
 import { isDrawing } from "@/lib/drawings"
 import { lighter } from "@/lib/lighter"
-import { bentTo, fileName, holderOf, isImage, isOneOfMany, sourceOf, tooWide, widthOn } from "@/lib/photos"
+import { bentTo, fileName, holderOf, hostOf, isImage, isOneOfMany, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
 import type { Tree } from "@/lib/tree"
 
 /** In the order in which they matter to a visitor. */
-export const FLAWS = ["closed", "heavy", "blurred", "bent", "silent"] as const
+export const FLAWS = ["closed", "heavy", "blurred", "bent", "far", "silent"] as const
 export type Flaw = (typeof FLAWS)[number]
 
 type Size = { width: number; height: number }
@@ -18,6 +18,8 @@ export type Audit = { flaws: Record<Flaw, Flawed[]>; /** How many pictures the p
 
 type Page = { doc: Document; tree: Tree }
 type Seen = { dom: Element; src: string; /** The block of the code that shows it. */ id: string }
+/** The same picture in the same block is asked about once, however many times a list shows it. */
+const keyOf = ({ src, id }: Seen) => `${id} ${src}`
 
 /** Pictures of the page that its code shows. Those that are drawn in the code have no file that something could be wrong with. */
 const picturesOn = (model: Model, { doc, tree }: Page): Seen[] =>
@@ -56,10 +58,18 @@ const HEAVY = 1 << 20
 export async function audit(model: Model, page: Page, again: () => void): Promise<Audit> {
   const seen = picturesOn(model, page)
   const own = [...new Set(seen.map(({ src }) => src).filter((src) => src.startsWith("/")))]
-  const weights = new Map((own.length ? await weighPictures(own) : []).map((weight, i) => [own[i], weight]))
+  const away = [...new Map(seen.filter(({ src }) => hostOf(src)).map((one) => [keyOf(one), one.dom]))].flatMap(([key, dom]) => {
+    const spot = spotOf(dom, page.tree)
+    return spot ? [{ key, spot }] : []
+  })
+  const [weighed, named] = await Promise.all([own.length ? weighPictures(own) : [], away.length ? findNamed(away.map(({ spot }) => spot)) : []])
+  const weights = new Map(weighed.map((weight, i) => [own[i], weight]))
+  /** What a server sends has its place there, and only what the code itself takes from another site can come from the project. */
+  const strange = new Set(away.flatMap(({ key }, i) => (named[i] ? key : [])))
   const found = Object.fromEntries(FLAWS.map((flaw) => [flaw, new Map<string, Flawed>()])) as Record<Flaw, Map<string, Flawed>>
   let waits = false
-  for (const { dom, src, id } of seen) {
+  for (const one of seen) {
+    const { dom, src, id } = one
     const { bytes = null, heavy: light = false, moves } = weights.get(src) ?? {}
     /** `key` is what makes two of them the same to the person: the picture itself, or its place in the code. */
     const add = (flaw: Flaw, key: string, size: Size | null = null, shown: Size | null = null) => {
@@ -78,6 +88,7 @@ export async function audit(model: Model, page: Page, again: () => void): Promis
     waits ||= size === undefined
     if (bytes !== null && bytes >= HEAVY) add("heavy", src, size)
     if (size === null) add("closed", src)
+    if (size && strange.has(keyOf(one))) add("far", src, size)
     if (!size?.width || !size.height) continue
     const wide = tooWide(dom, src, size)
     if (wide) add("blurred", src, size, { width: wide, height: Math.round((wide * size.height) / size.width) })

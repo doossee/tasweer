@@ -10,6 +10,7 @@ import { EditError } from './errors.js'
 import { placeless } from './exif.js'
 import { addImports, dropImports, quoteOf } from './imports.js'
 import { sameEnds, step } from './layout.js'
+import { madeAround, references, topNames } from './names.js'
 import { parseModule, parseSource, tagName } from './parse.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
@@ -18,8 +19,8 @@ import { addressesIn, isBase, isPicture, names, partOf, placesIn, placesOf, rena
 
 /** Attributes that name a picture and do not show it, or do something else altogether. */
 const ASIDE = /^(on[A-Z]\w*|key|id|ref|href|to|alt|title|aria-.*)$/
-/** A part of an address that the code alone does not tell. */
-const UNKNOWN = '\0'
+/** Parts of an address that the code alone does not tell: one that is the same each time, such as `import.meta.env.VITE_CDN`, and one that a list or a component is given. */
+const [UNKNOWN, VARIES] = ['\0', '\x01']
 /** Folders where pictures are kept as a rule, the most telling first. */
 const FOLDERS = { import: ['assets/images', 'assets/img', 'assets/pictures', 'assets', 'images', 'img'], address: ['images', 'img', 'assets/images', 'assets/img', 'pictures', 'assets'] }
 /** At the top of the public folder these stand for the site itself, in a tab of the browser or on a phone, and no page shows them. */
@@ -29,6 +30,7 @@ const MOST_DATA = 2_000_000
 /** Folders of small drawings: a photo has no place there. */
 const DRAWINGS = /(^|\/)(icons?|svgs?|logos?|flags|sprites?)$/i
 const FROM_DATA = 'Эта картинка приходит из данных, а не из кода сайта.'
+const PUT_TOGETHER = 'Адрес этой картинки код собирает из данных, и вместе с ней сменились бы другие.'
 /** How a place of the code may say which picture it shows: by all of its address, or by the end of it. */
 const WAYS = ['shows', 'ends']
 const GONE = 'Этой картинки уже нет. Выберите её ещё раз.'
@@ -98,6 +100,13 @@ export class Images {
     this.known = new Map()
     /** Files that were asked how they call the folders of the project. */
     this.asked = 0
+    /** What was found out about the files already, by their code: names at the top, and places that may show a picture. */
+    this.tops = new Map()
+    this.spots = new Map()
+    /** What a place shows, by its piece of the code. */
+    this.told = new Map()
+    /** Why no place of the code is right for the last picture that was looked for, when there is more to say than that there is none. */
+    this.why = null
   }
 
   /** The code of the project with its drafts, by file. */
@@ -194,43 +203,58 @@ export class Images {
       case 'TSAsExpression': case 'TSSatisfiesExpression': case 'ParenthesizedExpression':
         return this.textOf(mod, node.expression, depth)
       case 'Identifier': {
-        const found = depth < 6 && (await this.defined(mod, node.name))
+        const found = depth < 6 && ((await this.defined(mod, node.name)) ?? { mod, value: madeAround(mod.ast, node).get(node.name) })
         if (found?.value) return this.textOf(found.mod, found.value, depth + 1)
       }
     }
-    return UNKNOWN
+    return references(node ?? {}).every(({ name }) => this.isLasting(mod, name)) ? UNKNOWN : VARIES
   }
 
-  /** What a place of the code shows: files of the project, addresses, and ends of those that are not known in full. */
-  async targets(mod, { node, near }) {
+  /** Whether a name stands for the same thing each time: one of the browser, or of the top of a file. */
+  isLasting(mod, name) {
+    if (!this.tops.has(mod.ast)) this.tops.set(mod.ast, topNames(mod.ast))
+    return this.tops.get(mod.ast).has(name) || GLOBAL.test(name) || name in globalThis
+  }
+
+  /** What a place of the code shows: files of the project, addresses, and ends of those that are not known in full. An end that `varies` stands behind something that is another each time. */
+  targets(mod, { node, near }) {
+    if (!this.told.has(node)) this.told.set(node, this.targetsOf(mod, node, near))
+    return this.told.get(node)
+  }
+
+  async targetsOf(mod, node, near) {
     if (node.type === 'Identifier') {
       const found = await this.defined(mod, node.name)
       return found?.file ? [{ file: found.file }] : []
     }
     const text = await this.textOf(mod, node)
     return addressesIn(text).flatMap((address) => {
-      const at = address.lastIndexOf(UNKNOWN)
-      if (at >= 0) return isPicture(address.slice(at + 1).split(/[?#]/)[0]) ? [{ end: address.slice(at + 1) }] : []
+      const varies = address.includes(VARIES)
+      const at = Math.max(address.lastIndexOf(UNKNOWN), address.lastIndexOf(VARIES))
+      if (at >= 0) return isPicture(address.slice(at + 1).split(/[?#]/)[0]) ? [{ end: address.slice(at + 1), varies }] : []
       const file = near && !address.startsWith('/') ? this.isHere(path.posix.join(dirOf(mod.file), decoded(address))) : this.fileAt(address)
-      return [file ? { file } : { address }]
+      return [file ? { file } : { address, full: normal(address) }]
     })
   }
 
   /** What the page shows, by the address that it has there. */
   shown(src) {
     const file = this.fileAt(src)
-    return { address: src, file, drawn: drawnIn(src) }
+    return { address: src, full: normal(src), file, drawn: drawnIn(src) }
   }
 
   isShown(target, shown) {
     if (shown.file || (target.file && !shown.drawn)) return target.file ? target.file === shown.file : Boolean(target.end) && shown.file.endsWith(decoded(target.end))
     if (shown.drawn) return Boolean(target.file) && isVector(target.file) && drawn(this.project.bytes(target.file).toString()) === shown.drawn
-    if (target.end) return new URL(normal(shown.address)).pathname.endsWith(target.end.split(/[?#]/)[0])
-    return target.address !== '' && normal(target.address) === normal(shown.address)
+    if (target.end) return new URL(shown.full).pathname.endsWith(target.end.split(/[?#]/)[0])
+    return target.address !== '' && target.full === shown.full
   }
 
   async shows(mod, place, shown) {
-    return (await this.targets(mod, place)).find((target) => this.isShown(target, shown))
+    const target = (await this.targets(mod, place)).find((one) => this.isShown(one, shown))
+    if (!target?.varies) return target
+    // `/pies/${name}.jpg` is the address of the others too, and they may well be on other pages.
+    this.why = PUT_TOGETHER
   }
 
   /** The same by the end of its address alone. Another picture has to lie `beside` that one then. */
@@ -261,6 +285,7 @@ export class Images {
    * @returns {Promise<object[]>} one place, or several that only the person can tell apart
    */
   async find({ ids = [], src, sheet = false, nth = [], words = '' }) {
+    this.why = null
     const shown = this.shown(src)
     const [files, onWay] = [[], []]
     for (const id of ids) {
@@ -280,6 +305,7 @@ export class Images {
         return [{ ...place, target, mod, id, element, attr, name: tagName(attr.name), at, line: element.line }]
       }
     }
+    if (this.why) return []
     // One picture may stand for many things of a list. The words beside it tell which one is meant, and so does its place in the row.
     const closer = (places, test) => {
       const found = places.filter(test)
@@ -303,7 +329,7 @@ export class Images {
 
   /** Places in data and in constants. Those in the files around come first, then in what they import, and then anywhere. */
   async nearest(files, shown, isOther) {
-    const name = shown.file ? path.posix.basename(shown.file) : decoded(new URL(normal(shown.address)).pathname).split('/').at(-1)
+    const name = shown.file ? path.posix.basename(shown.file) : decoded(new URL(shown.full).pathname).split('/').at(-1)
     if (!name || shown.drawn) return []
     const has = (code) => code.includes(name) || code.includes(encodeURI(name))
     const passed = await this.passedOn(shown, has)
@@ -335,9 +361,9 @@ export class Images {
   async said(file, shown, way) {
     const mod = this.plain(file)
     if (!mod) return []
+    if (!this.spots.has(mod)) this.spots.set(mod, [...placesIn(mod.ast)].filter(({ tag, node }) => !tag && (node.type !== 'Identifier' || mod.imports.some((i) => i.local === node.name))))
     const found = []
-    for (const place of placesIn(mod.ast)) {
-      if (place.tag || (place.node.type === 'Identifier' && !mod.imports.some((i) => i.local === place.node.name))) continue
+    for (const place of this.spots.get(mod)) {
       // A part of a sum that has been found as a whole.
       if (found.some(({ node }) => node.start <= place.node.start && node.end >= place.node.end)) continue
       const target = await this[way](mod, place, shown)
@@ -349,11 +375,13 @@ export class Images {
   /** Places of a stylesheet that show the picture. A style in the code looks for it from the page, and not from its own file. */
   styled(file, shown, inCode = null) {
     const code = inCode ?? this.project.text(file) ?? ''
-    if (!shown.file || !code.includes('url(')) return []
+    if (shown.drawn || !code.includes('url(')) return []
     return [...code.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/g)].flatMap((m) => {
       const [address] = m[2].split(/[?#]/)
       const at = address.startsWith('/') || inCode !== null ? this.fileAt(address) : isFar(address) ? null : this.isHere(path.posix.join(dirOf(file), decoded(address)))
-      return at === shown.file ? [{ file, css: code, start: m.index, end: m.index + m[0].length, target: { file: at }, line: code.slice(0, m.index).split('\n').length, name: 'url' }] : []
+      const target = at ? { file: at } : { address: m[2], full: normal(m[2]) }
+      const isIt = shown.file ? at === shown.file : isFar(address) && target.full === shown.full
+      return isIt ? [{ file, css: code, start: m.index, end: m.index + m[0].length, target, line: code.slice(0, m.index).split('\n').length, name: 'url' }] : []
     })
   }
 
@@ -781,7 +809,7 @@ export class Images {
   /** The place that is meant, and how many there are. */
   async chosen({ index, ...asked }) {
     const places = await this.find(asked)
-    if (!places.length) throw new EditError(FROM_DATA)
+    if (!places.length) throw new EditError(this.why ?? FROM_DATA)
     if (places.length > 1 && !places[index]) throw new EditError('Эта картинка записана в коде в нескольких местах. Выберите, где её заменить.')
     return [places[places.length > 1 ? index : 0], places.length]
   }
@@ -800,7 +828,7 @@ export class Images {
       const address = this.isShared(file) ? this.addressOf(file) : path.posix.relative(dirOf(place.file), file).replace(/^(?!\.)/, './')
       const old = css.slice(start, end)
       const quote = old.match(/^url\(\s*(["'])/)?.[1] ?? (/[\s()]/.test(address) ? '"' : '')
-      const next = dirOf(target.file) === dirOf(file) ? swapped(old, path.posix.basename(target.file), path.posix.basename(address)) : null
+      const next = target.file && dirOf(target.file) === dirOf(file) ? swapped(old, path.posix.basename(target.file), path.posix.basename(address)) : null
       after = css.slice(0, start) + (next && !/[\s()]/.test(next.slice(4, -1)) ? next : `url(${quote}${address}${quote})`) + css.slice(end)
       return this.put(place.file, css, after, { pair, picture, id })
     }
@@ -833,6 +861,34 @@ export class Images {
       weights.push({ bytes: bytes ? bytes.length : null, heavy: Boolean(light), ...(bytes && isMoving(bytes) && { moves: true }) })
     }
     return { weights }
+  }
+
+  /** Which of these pictures the code names by all of their address, so that a file can take their places. */
+  async named(all) {
+    const named = []
+    for (const asked of all) {
+      const places = await this.find(asked)
+      named.push(places.length > 0 && places.every(({ target }) => target.address))
+    }
+    return { named }
+  }
+
+  /** Puts files in the places of pictures that the page has from elsewhere. One that no file can take the place of stays as it is. */
+  async take(pictures) {
+    const { project } = this
+    const files = []
+    for (const one of pictures) {
+      const { edits, sources } = project
+      try {
+        // Several places may name the same picture. Each of them gets the same file, one after another.
+        files.push(...(await new Images(project).replace({ ...one, index: 0 })).files)
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+        Object.assign(project, { edits, sources })
+      }
+    }
+    if (!files.length) throw new EditError(FROM_DATA)
+    return files
   }
 
   /**
@@ -981,8 +1037,9 @@ export class Images {
 /** Whether another picture can take the place of one, and where. Nothing changes. A drawing asks for the file too, once it is known: not every one can stand there. */
 export async function placesFor(project, asked) {
   if (asked.drawn) return drawingFor(project, asked)
-  const places = await new Images(project).find(asked)
-  return { why: places.length ? null : FROM_DATA, places: places.map(({ mod, file = mod?.file, line, name, about = null }) => ({ file, line, name, about })) }
+  const images = new Images(project)
+  const places = await images.find(asked)
+  return { why: places.length ? null : (images.why ?? FROM_DATA), places: places.map(({ mod, file = mod?.file, line, name, about = null }) => ({ file, line, name, about })) }
 }
 
 async function drawingFor(project, asked) {

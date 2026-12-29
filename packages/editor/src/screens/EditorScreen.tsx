@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
 import { ApplyButton } from "@/components/ApplyButton"
+import { LEFT, useBranch } from "@/components/BranchHead"
 import { ChangesPanel, retell } from "@/components/ChangesPanel"
 import { ComponentStage, type Look } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
@@ -263,6 +264,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
+  /** An update that was begun elsewhere has left the marks of git in the code, and there is no page until it is finished. */
+  const { stuck } = model.git
+  const halfway = useBranch({
+    model, send, say, onChanges: () => showTab("changes"),
+    onClash: (files) => say(`Эти файлы нужно соединить в редакторе кода: ${files.join(", ")}`, true),
+  })
   /** The answer over the chat's line hides so much of the site from below. */
   const [lift, setLift] = useState(0)
   const [checking, setChecking] = useState(false)
@@ -1191,6 +1198,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     say,
     stage: actions.stage,
     onLighten: (pictures) => send("picture-lighten", { pictures, title: here("картинка"), page: onSite(path) }),
+    onTake: (pictures) => send("picture-take", { pictures, title: here("картинка"), page: onSite(path) }),
     onCarry: (files) => setCarried({ files }),
     onUnbend: (dom) => latestUnbend.current([dom]),
     onStuck: (why, over, files) => say(why, false, { label: "Поручить Claude", run: () => askToSwap(files, over) }),
@@ -1426,7 +1434,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} tree={frame?.tree} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
@@ -1513,6 +1521,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               onReveal={revealPicture}
               onLighten={photos.lighten}
               onUnbend={unbend}
+              onTake={photos.take}
               onAsk={(text) => {
                 leave()
                 askClaude(text)
@@ -1811,7 +1820,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 </Button>
               </CanvasNote>
             )}
-            {broken && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
+            {broken && stuck && !staged && (
+              <CanvasNote data-stuck="" className={cn("top-4 bottom-auto", !stuck.here && "py-2 pr-4")}>
+                <GitBranch className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate">{stuck.here ? "Обновление ветки остановилось на полпути" : "В папке не закончено слияние или перенос коммитов"}</span>
+                {stuck.here && (
+                  <Button size="sm" title={LEFT} disabled={busy || Boolean(halfway.moving)} onClick={() => halfway.move({ from: stuck.from ?? undefined })}>
+                    {halfway.moving && <LoaderCircle className="animate-spin" />}
+                    Закончить
+                  </Button>
+                )}
+              </CanvasNote>
+            )}
+            {broken && !stuck && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (
               // The word about the update is still up there, so the note leaves it its place.
               <CanvasNote data-broken="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
                 <CircleAlert className="size-4 shrink-0 text-destructive" />

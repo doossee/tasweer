@@ -49,7 +49,7 @@ export async function ownFile(picture: OwnPicture): Promise<File> {
 
 const isFar = (url: string) => /^https?:/i.test(url)
 /** A picture of another page. The code of the page may have it whole, and otherwise the server fetches it: a browser would not let the editor do that. */
-async function fileFrom({ urls, alt }: Away): Promise<File> {
+export async function fileFrom({ urls, alt }: Away): Promise<File> {
   const far = urls.filter(isFar)
   if (far.length) return fileOf(await fetchPicture({ urls: far, alt }))
   const [url] = urls.filter((url) => /^data:image\//i.test(url))

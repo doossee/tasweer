@@ -335,6 +335,8 @@ export type Git = {
   fresh: number
   /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. The task is `over` when all of it is there. */
   base: { name: string; fresh: number; over: boolean } | null
+  /** Something that was begun in the folder past Tasweer, in a terminal or a code editor, and has not been finished. An update can be finished `here`, and `from` is the branch that it brings when that is another one. */
+  stuck: { here: boolean; from: string | null } | null
   /** Asking the server right now. */
   checking: boolean
   failed: string | null
@@ -579,6 +581,8 @@ export const listPictures = (over?: { src?: string; lines?: string; /** Drawings
 export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
 /** Where the code says which picture this is, or why another one cannot take its place. */
 export const findPicture = ({ src, ids, sheet, nth, words, lines }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', lines === undefined ? { src, ids, sheet, nth, words } : { ids, lines, drawn: true })
+/** Which of these pictures the code names by all of their address. */
+export const findNamed = (all: Shown[]) => call<{ named: boolean[] }>('picture-named', { all: all.map(({ src, ids, sheet, nth, words }) => ({ src, ids, sheet, nth, words })) }).then(({ named }) => named)
 /** Why this file cannot take the place of a drawing, if it cannot. */
 export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }) => call<{ why: string | null }>('image', edit)
 
