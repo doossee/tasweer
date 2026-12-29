@@ -64,6 +64,20 @@ export function partsOf(dir, folder) {
   }))
 }
 
+/**
+ * The files of one kind that a package has in a folder, by their names: `outline` of `@tabler/icons` with all its `.svg`.
+ * @returns {Map<string, string>}
+ */
+export function filesIn(dir, folder, end) {
+  const exports = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).exports
+  // `"./*": "./icons/*"` stands for all that is in there, however deep it is.
+  const [to, from] = Object.entries(exports && typeof exports === 'object' ? exports : {})
+    .flatMap(([key, one]) => (key.includes('*') && typeof one === 'string' && `./${folder}/`.startsWith(key.split('*')[0]) ? [[one.split('*')[0], key.split('*')[0]]] : []))
+    .sort((a, b) => b[1].length - a[1].length)[0] ?? ['./', './']
+  const home = path.join(dir, to, `./${folder}/`.slice(from.length))
+  return new Map((fs.existsSync(home) ? fs.readdirSync(home) : []).filter((name) => name.endsWith(end)).map((name) => [name.slice(0, -end.length), path.join(home, name)]))
+}
+
 /** What the project says that it needs. Nothing of it may be installed yet. */
 export function asked(root) {
   try {

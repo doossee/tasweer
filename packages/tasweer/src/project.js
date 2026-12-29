@@ -14,7 +14,7 @@ import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
-import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, needOf, setsOf, tagOf } from './icons.js'
+import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, knowPackages, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
 import { cut, startOf } from './layout.js'
@@ -212,6 +212,7 @@ export class Project {
     // A site on Astro may have components of others in its own.
     const others = this.lang === 'astro' ? asked(root) : {}
     if (this.lang === 'svelte' || 'svelte' in others) readAs(root)
+    knowPackages(Object.keys(others))
     this.hasReact = this.lang === 'jsx' || 'react' in others || 'preact' in others
     this.unnamed = fs.existsSync(this.src) ? this.findUnnamed(this.files()) : new Set()
     this.resolve = resolve

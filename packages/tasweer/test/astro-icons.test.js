@@ -35,6 +35,12 @@ const SETS = {
   'phosphor-astro/package.json': '{ "name": "phosphor-astro", "version": "2.0.0" }',
   'phosphor-astro/Tea.astro': '---\nexport type Props = object\n---\n<svg {...Astro.props} viewBox="0 0 256 256" fill="currentColor"><path d="M3 3"/></svg>\n',
   'phosphor-astro/README.md': '# Icons\n',
+  // Nothing but files, and the folder that they are in has another name inside.
+  '@tabler/icons/package.json': '{ "name": "@tabler/icons", "version": "3.0.0", "exports": { "./*": "./icons/*", "./tabler-nodes-outline.json": "./tabler-nodes-outline.json" } }',
+  '@tabler/icons/icons/outline/cup.svg': '<!--\ntags: [tea]\n-->\n<svg\n  xmlns="http://www.w3.org/2000/svg"\n  width="24"\n  viewBox="0 0 24 24"\n  fill="none"\n>\n  <path d="M2 2" />\n</svg>\n',
+  '@tabler/icons/icons/outline/arrow-left.svg': '<svg viewBox="0 0 24 24"><path d="M2 3" /></svg>\n',
+  '@tabler/icons/icons/outline/360-view.svg': '<svg viewBox="0 0 24 24"><path d="M2 4" /></svg>\n',
+  '@tabler/icons/icons/filled/cup.svg': '<svg viewBox="0 0 24 24"><path d="M2 5" /></svg>\n',
   'nothing-astro-icons/package.json': '{ "name": "nothing-astro-icons", "version": "1.0.0", "main": "index.js" }',
   'nothing-astro-icons/index.js': 'export const Nothing = 1\n',
 }
@@ -88,4 +94,31 @@ test('иконки Astro берутся из набора и из своих ф�
   const now = project.drafted().find((d) => d.file === 'src/pages/index.astro').code
   assert.equal(now, page.replace("Bell from '@lucide/astro/icons/bell'", "House from '@lucide/astro/icons/house'").replace('<Bell', '<House'))
   assert.equal(parseModule('src/pages/index.astro', now).imports[0].local, 'House')
+})
+
+test('иконки, которые приходят файлами, тоже набор', async (t) => {
+  const [cup, arrow, view] = ['cup', 'arrow-left', '360-view'].map((name) => `@tabler/icons/outline/${name}.svg`)
+  const page = `---\nimport Cup from '${cup}'\nimport Logo from '../logo.svg'\nimport Sign from '@/signs/sign.svg'\n---\n\n<h1><Cup class="size-4" /> Чай</h1>\n<Logo />\n<Sign />\n`
+  const root = site(t, { 'src/pages/index.astro': page, 'package.json': '{ "name": "x", "type": "module", "dependencies": { "astro": "7", "@tabler/icons": "3" } }' })
+  const set = '@tabler/icons/outline/*.svg'
+  const project = new Project({ root, resolve: async () => null })
+  const mod = project.read('src/pages/index.astro')
+  assert.deepEqual([...mod.elements.values()].map((e) => iconOf(mod, e.tag)), [null, { source: set, name: 'Cup', apart: cup, whole: null }, null, null], 'свои рисунки не из набора')
+  assert.deepEqual([project.iconsIn(set), isSet(set)], ['src/pages/index.astro', true])
+  const book = new IconBook(() => path.join(root, 'src/pages/index.astro'), 'astro')
+  t.after(() => book.close())
+  assert.deepEqual(await book.all(set), [['ArrowLeft'], ['Cup'], ['Icon360View']])
+  const [drawn] = await book.draw(set, ['Cup'], { width: 16, class: 'a "b"' })
+  assert.equal(drawn.replace(/\s+/g, ' '), '<svg class="a &quot;b&quot;" width="16" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" > <path d="M2 2" /> </svg>')
+  assert.deepEqual((await book.find({ sources: [set], svg: '<svg class="size-4"><path d="M2 3"></path></svg>', makers: [] })).map(({ names }) => names[0]), ['ArrowLeft'])
+
+  const { id } = [...mod.elements.values()].find((e) => e.tag === 'Cup')
+  const change = { type: 'icon', id, was: 'Cup', source: set }
+  await assert.rejects(project.stage({ ...change, name: 'Kettle' }), /Такой иконки в наборе нет/)
+  const code = () => project.drafted().find((d) => d.file === 'src/pages/index.astro').code
+  await project.stage({ ...change, name: 'ArrowLeft' })
+  assert.equal(code(), page.replace(`Cup from '${cup}'`, `ArrowLeft from '${arrow}'`).replace('<Cup', '<ArrowLeft'))
+  await project.stage({ type: 'insert', place: { after: id }, icon: { name: 'Icon360View', source: set, props: { class: 'size-5' } } })
+  assert.match(code(), new RegExp(`import Icon360View from '${view}'`))
+  assert.match(code(), /<Icon360View class="size-5" \/>/)
 })

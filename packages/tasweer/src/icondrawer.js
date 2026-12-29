@@ -1,8 +1,11 @@
 // The thread that iconbook.js asks: it has the sets of icons, and the framework that draws them.
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isMainThread, parentPort } from 'node:worker_threads'
-import { byWords } from './iconnames.js'
+import { byWords, folderOf, isFiles, nameOfFile } from './iconnames.js'
+import { filesIn, own } from './packages.js'
 
 /** What tells one drawing from another. How large it is, how thick its lines are and its colours do not. */
 const TELLS = /^(d|points|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|width|height|transform)$/
@@ -20,7 +23,7 @@ const WAYS = [
 ]
 /** What an icon may have been told: that which is known, and then the rest. */
 function looksLike(source, look) {
-  const [, setting, values] = WAYS.find(([set]) => set.test(source)) ?? []
+  const [, setting, values] = WAYS.find(([set]) => set.test(source) && !isFiles(source)) ?? []
   return setting && !(setting in look) ? [look, ...values.map((value) => ({ ...look, [setting]: value }))] : [look]
 }
 
@@ -69,8 +72,20 @@ async function openVue(source, from) {
   }
 }
 
+/** Files that are drawings already. What their tag is told goes into it as it is. */
+function openFiles(source, from) {
+  const [owner, folder] = folderOf(source)
+  const names = new Map([...filesIn(own(path.dirname(from), owner).dir, folder, '.svg')].map(([name, file]) => [file, [nameOfFile(name)]]))
+  const draw = (file, look) => {
+    const text = fs.readFileSync(file, 'utf8')
+    return text.slice(text.indexOf('<svg')).replace(/^<svg\b[^>]*>/, (tag) => Object.entries(look).reduce((all, [name, value]) => all.replace(new RegExp(`\\s${name}="[^"]*"`), '').replace('<svg', () => `<svg ${name}="${String(value).replaceAll('"', '&quot;')}"`), tag))
+  }
+  return { names, ...byWords(names), draw }
+}
+
 /** A site of Astro may have components of all kinds on one page, and each kind has sets of its own. */
 async function openOne(source, from, lang) {
+  if (isFiles(source)) return openFiles(source, from)
   const kind = lang === 'astro' ? (source.match(/astro|svelte|vue/i)?.[0].toLowerCase() ?? 'jsx') : lang
   if (kind === 'astro') return (await import('./astroset.js')).openAstro(source, from)
   if (kind === 'svelte') return (await import('./svelteset.js')).openSvelte(source, from)

@@ -4,23 +4,30 @@ import path from 'node:path'
 import MagicString from 'magic-string'
 import { dialectOf } from './dialect.js'
 import { EditError } from './errors.js'
-import { plainName } from './iconnames.js'
+import { FILE, folderOf, isFiles, nameOfFile, plainName } from './iconnames.js'
 import { addImports, dropImports } from './imports.js'
 import { references } from './names.js'
-import { own, partsOf } from './packages.js'
+import { filesIn, own, partsOf } from './packages.js'
 import { children, parseModule, tagName } from './parse.js'
 import { pascal } from './sfc.js'
 
+/** Only the project can tell its packages from folders of its own that go by another name. */
+const packages = new Set()
+export const knowPackages = (names) => names.forEach((name) => packages.add(name))
+
 /** A package that gives icons by their names: `lucide-react`, `react-icons/fa`, `@phosphor-icons/react`. In "astro-icon" there is only one component, for all icons that there are. */
-export const isSet = (source) => /^(?![./~#]|@\/|astro-icon(?:\/|$)).*(icon|lucide|feather|phosphor|heros)/i.test(source)
+export const isSet = (source) => isFiles(source) || /^(?![./~#]|@\/|astro-icon(?:\/|$)).*(icon|lucide|feather|phosphor|heros)/i.test(source)
 
 /** Sets for Svelte and Astro have a file for each of their icons too, and many take them from there: `@lucide/svelte/icons/arrow-right`. */
-export const hasFiles = (source) => /svelte|astro/.test(source)
+export const hasFiles = (source) => isFiles(source) || /svelte|astro/.test(source)
 const APART = /^(@[^/]+\/[^/]+|[^@/][^/]*)\/(?:[\w.-]+\/)*?([\w-]+?)(?:\.svelte|\.astro|\.js)?$/
 const ENDING = /\.(svelte|astro|js)$/
 /** What an import brings of a set: the icon, or all of them as `*`. `apart` is its file, where it comes by itself. */
 export function fromSet({ source, imported, typeOnly }) {
-  if (typeOnly || !isSet(source)) return null
+  if (typeOnly) return null
+  const [, owner, folder, one] = (imported === 'default' && source.match(FILE)) || []
+  if (packages.has(owner)) return { source: `${owner}${folder}/*.svg`, name: nameOfFile(one), apart: source }
+  if (!isSet(source)) return null
   if (imported !== 'default') return { source, name: imported }
   const [, set, file] = (hasFiles(source) && source.match(APART)) || []
   if (!set) return null
@@ -39,7 +46,7 @@ export function setsOf(mods) {
 /** The icon behind a tag: `<Home />`, or `<Icons.Home />` where a set comes as a whole. */
 export function iconOf(mod, tag) {
   const [local, part] = tag.split('.')
-  const i = mod.imports.find((x) => x.local === local && !x.typeOnly && isSet(x.source))
+  const i = mod.imports.find((x) => x.local === local && !x.typeOnly)
   const icon = i && fromSet(i)
   if (!icon || (icon.name === '*') !== Boolean(part)) return null
   return { ...icon, name: part ?? icon.name, whole: part ? local : null }
@@ -51,6 +58,12 @@ export function iconOf(mod, tag) {
  * @param {{ apart?: string }[]} around other icons of this set, those whose ways count
  */
 export function apartIn(root, source, name, around) {
+  if (isFiles(source)) {
+    const [owner, folder] = folderOf(source)
+    const { dir } = own(root, owner) ?? {}
+    const file = dir && [...filesIn(dir, folder, '.svg').keys()].find((one) => plainName(nameOfFile(one)) === plainName(name))
+    return file ? source.replace('*', () => file) : null
+  }
   const like = around.filter((one) => one.apart)
   if (!like.length || like.length * 2 < around.length) return null
   const { dir } = own(root, source) ?? {}
@@ -123,7 +136,10 @@ export function saidIn(mod, source, names = null) {
 /** What an icon is called in a file that has something else by its name: beside `Link` of a router, `LinkIcon`. */
 const otherName = (name) => `${name.replace(/Icon$/, '')}Icon`
 /** What a tag of an icon needs in its file. */
-export const needOf = ({ name, source, apart }) => ({ component: name, imported: apart ? 'default' : name, importPath: apart ?? source, other: otherName(name) })
+export const needOf = ({ name, source, apart }) => {
+  if (isFiles(source) && !apart) throw new EditError('Такой иконки в наборе нет.')
+  return { component: name, imported: apart ? 'default' : name, importPath: apart ?? source, other: otherName(name) }
+}
 
 /** Attributes that say how a drawing behaves where it stands, and not how it is drawn. */
 export const STAYS = /^(key|ref|className|style|id|role|title|slot|tabIndex|on[A-Z]\w*|aria-.*|data-.*)$/
