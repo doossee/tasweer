@@ -241,7 +241,7 @@ function saidAt(file, code, start, end) {
 }
 /**
  * An edit has written `value` where something else was said: `was`, as far as it knows. The others may have said something else there by now, and have put the same words in other places.
- * @returns {{ index: number, was: string, value: string, at: number } | null} `index` tells which of the same words the edit has changed, and `at` which of the new ones they are now. Null when nothing tells them from the code around them
+ * @returns {{ index: number, was: string, value: string, at: number } | null} `index` tells which of the same words the edit has changed, and `at` which of the new ones they are now. Null when nothing tells them from the code around them, or when the edit brings more than words
  */
 export function placeOf(file, before, after, { was, value }) {
   let same = 0
@@ -250,9 +250,13 @@ export function placeOf(file, before, after, { was, value }) {
   const places = findSaid(file, after, value)
   const [place] = places.toSorted((a, b) => off(a) - off(b))
   if (!place) return null
+  /** Everything around the words is as it was. The edit may have put them in quotes. */
+  const isIt = ({ start, end }) => {
+    const quote = place.start - start
+    return (quote === 0 || quote === 1) && same >= start && before.slice(end) === after.slice(place.end + quote)
+  }
   for (const words of [was, saidAt(file, before, place.start, before.length - after.length + place.end)]) {
-    // The edit may have put a quote before them.
-    const index = words ? findSaid(file, before, words).findIndex(({ start }) => Math.abs(start - place.start) < 2) : -1
+    const index = words ? findSaid(file, before, words).findIndex(isIt) : -1
     if (index >= 0) return { index, was: words, value, at: places.indexOf(place) }
   }
   return null
