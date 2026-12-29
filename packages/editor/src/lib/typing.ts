@@ -104,6 +104,16 @@ function layOverDrawn(words: Text, box: HTMLElement) {
   }
 }
 
+/** It takes the place of the words. The spaces around them stay, or the line would move as soon as the typing begins. */
+function standFor(words: Text, box: HTMLElement) {
+  const spaces = [/^\s*/, /\s*$/].map((at) => words.ownerDocument.createTextNode(words.nodeValue!.match(at)![0]))
+  words.replaceWith(spaces[0], box, spaces[1])
+  return () => {
+    for (const space of spaces) space.remove()
+    box.replaceWith(words)
+  }
+}
+
 const PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']
 
 /**
@@ -132,7 +142,7 @@ export function typeOver(words: Words, parts: Part[], onDone: (next: string | nu
   }
   const said = () => line([...box.childNodes].map((n) => (n as HTMLElement).dataset?.code ?? n.textContent).join(''))
   const was = said()
-  const back = isField(words) ? layOver(words, box) : isDrawn(words) ? layOverDrawn(words, box) : (words.replaceWith(box), () => box.replaceWith(words))
+  const back = isField(words) ? layOver(words, box) : isDrawn(words) ? layOverDrawn(words, box) : standFor(words, box)
   box.focus()
   const selection = d.getSelection()
   selection?.selectAllChildren(box)

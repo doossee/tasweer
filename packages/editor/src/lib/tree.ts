@@ -383,6 +383,18 @@ export function isProse(model: Model, tree: Tree, words: Node): boolean {
   return false
 }
 
+/** What is read right before and after some words, the nearest first. Tells which of the same words of a long text they are. */
+export function besides(words: Node, count = 4) {
+  const walker = words.ownerDocument!.createTreeWalker(words.ownerDocument!.body, NodeFilter.SHOW_TEXT)
+  const read = (step: () => Node | null) => {
+    const found: string[] = []
+    walker.currentNode = words
+    for (let node = step(); node && found.length < count; node = step()) if (/[\p{L}\p{N}]/u.test(node.nodeValue!) && !node.parentElement!.closest('script, style, noscript')) found.push(line(node.nodeValue))
+    return found
+  }
+  return { before: read(() => walker.previousNode()), after: read(() => walker.nextNode()) }
+}
+
 /** Texts this block puts on screen, together with what is closed inside it, but without those of the blocks that can be reached on their own. */
 export function shownBy(model: Model, tree: Tree, node: TreeNode, entered: string | null): string[] {
   const own = (dom: Node | null): TreeNode | null => (dom ? (tree.byDom.get(dom as Element) ?? own(dom.parentNode)) : null)

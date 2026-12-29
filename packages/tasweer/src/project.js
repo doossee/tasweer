@@ -18,9 +18,10 @@ import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icon
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
+import { findProse, isProse, isText, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
-import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, plainKey, readLocales, sayer } from './locales.js'
+import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
@@ -46,6 +47,9 @@ function* walk(dir) {
     else yield full
   }
 }
+
+/** A file larger than this is not written by people. */
+const MANY = 1 << 20
 
 const addressOf = (place) => place.into ?? place.before ?? place.after
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
@@ -1171,17 +1175,19 @@ export class Project {
 
   /**
    * Where the words on a page come from: phrases of the translation files, or strings of the code. `joined` is set for a text that is put together from phrases.
-   * @param {{ text: string, keys?: string[], files?: string[], page?: string[], prose?: boolean }} asked `prose`: the words are a piece of a long text that has come as one string
+   * @param {{ text: string, keys?: string[], files?: string[], page?: string[], prose?: boolean, before?: string[], after?: string[], loaded?: string[] }} asked `prose`: the words are a piece of a long text that has come as one string.
+   *   `before` and `after`: what is read right before and after them, the nearest first. `loaded`: files with long texts and data that the page is made of
    */
-  async findWords({ text, keys = [], files = [], page = [], prose = false }) {
+  async findWords({ text, keys = [], files = [], page = [], prose = false, before = [], after = [], loaded = [] }) {
     const wanted = plainText(text ?? '')
     if (!wanted) return { locale: null, phrases: [], literals: [] }
     const all = this.phrases()
     const locale = languageOf(all, page)
     const phrases = findPhrases(all, keys, [wanted], locale).filter((p) => p.shown)
     if (phrases.some((p) => p.named)) return { locale, phrases: phrases.slice(0, FOUND), literals: [] }
+    const inProse = () => ({ locale, phrases: [], literals: proseAt(this.prose(loaded, prose), { text: wanted, before, after, prose }).slice(0, FOUND), joined: false })
     // No code names these, whatever else is called the same.
-    if (prose) return { locale, phrases: [], literals: [] }
+    if (prose) return inProse()
     // A table names what it says when it is empty, and the words of its columns are named elsewhere.
     if (!phrases.length && keys.length) phrases.push(...findPhrases(all, [], [wanted], locale))
     const codes = this.codes(all)
@@ -1196,8 +1202,17 @@ export class Project {
         return isRead ? { file, line, name, index } : []
       })
     })
+    if (!phrases.length && !literals.length && !isJoined(all, keys, wanted)) return inProse()
     const found = await this.nearest(phrases, literals, files, all)
     return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND), joined: isJoined(all, keys, wanted) }
+  }
+
+  /** Files with long texts and data, with drafts included: those that the page has loaded, and those that the site gives out by their address. Phrases have places of their own. */
+  prose(loaded, only = false) {
+    const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
+    const shared = this.shared && this.exists(this.shared) ? [...walk(path.join(this.root, this.shared))].map((full) => this.rel(full)) : []
+    const isOurs = (file) => !/^\.\.|(^|\/)node_modules\//.test(file) && this.exists(file) && fs.statSync(path.join(this.root, file)).size < MANY
+    return [...new Set([...loaded, ...shared])].filter((file) => (only ? isText(file) : isProse(file)) && !mayHold(file) && isOurs(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 
   /**
@@ -1626,17 +1641,18 @@ export class Project {
     const same = this.edits.findLast((e) => e.file === file)
     // Those words may have stood in the code before: `at` tells which of them the edit has made.
     const again = same?.literal && (same.literal.at ?? same.literal.index) === index && same.literal.value === was ? same : null
+    const find = (code, words) => (isProse(file) ? findProse(file, code, words) : findLiterals(file, code, words))
     const before = this.edits
     try {
       if (again) this.edits = this.edits.filter((e) => e !== again)
       const start = again ? again.literal : { index, was }
       if (start.was === next) return { files: [file], select: null }
       const code = this.current(file)
-      const place = findLiterals(file, code, start.was)[start.index]
+      const place = find(code, start.was)[start.index]
       if (!place) throw new EditError('Этот текст в коде уже другой. Обновите страницу редактора.')
-      const after = writeLiteral(code, place, next)
+      const after = isProse(file) ? writeProse(file, code, place, next) : writeLiteral(code, place, next)
       const done = this.stagePatches([{ file, before: code, after }], null, next)
-      Object.assign(this.edits.at(-1), { literal: { index: start.index, was: start.was, value: next, at: findLiterals(file, after, next).findIndex((s) => s.end > place.start) }, ...(id && { id }) })
+      Object.assign(this.edits.at(-1), { literal: { index: start.index, was: start.was, value: next, at: find(after, next).findIndex((s) => s.end > place.start) }, ...(id && { id }) })
       return done
     } catch (error) {
       this.edits = before

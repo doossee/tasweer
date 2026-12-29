@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { findProse, proseAt, writeProse } from '../src/prose.js'
+import { open } from './site.js'
+
+const HELP = `---
+title: Первые шаги
+tag: "Помощь"
+---
+# Первые шаги
+
+1. Откройте адрес в браузере — появится страница (\`/login\`).
+2. В поле **Почта** введите выданную вам почту.
+3. В поле **Пароль** введите
+   пароль. Кнопка *Войти* рядом.
+
+> Нажмите [Войти](/login "вход"),
+> и всё &laquo;заработает&raquo; -- сразу.
+
+| Роль | Доступ |
+| --- | --- |
+| Гость | A \\| B |
+
+\`\`\`sh
+npm run войти
+\`\`\`
+`
+/** The line of the file that has become another one when words of a place are changed. */
+const turn = (text, was, now, index = 0, file = 'a.md') => {
+  const place = findProse(file, text, was)[index]
+  const after = writeProse(file, text, place, now)
+  // Written words are read in the same way.
+  assert.ok(findProse(file, after, now).some((p) => p.start === place.start || p.start === place.start - 1 || p.start === place.start + 1), after)
+  return after.split('\n').filter((l) => !text.split('\n').includes(l))
+}
+
+test('слова длинного текста находятся там, где их окружает то же, что на странице', () => {
+  const files = [['help.md', HELP], ['other.md', 'Нажмите **Войти** и подождите.\n']]
+  const at = (text, before, after, prose = true) => proseAt(files, { text, before, after, prose }).map((p) => `${p.file}:${p.line}`)
+  assert.deepEqual(at('Войти', ['пароль. Кнопка', 'введите пароль'], ['рядом.', 'Нажмите']), ['help.md:10'])
+  assert.deepEqual(at('Войти', ['Нажмите', 'рядом.'], [', и всё «заработает» — сразу.']), ['help.md:12'])
+  assert.deepEqual(at('Войти', ['Нажмите'], ['и подождите.']), ['other.md:1'])
+  assert.deepEqual(at('В поле', ['введите выданную вам почту.', 'Почта'], ['Пароль', 'введите пароль. Кнопка']), ['help.md:9'])
+  // What goes over the end of a line, a quote, and signs that are written in another way.
+  assert.deepEqual(at('введите пароль. Кнопка', ['Пароль', 'В поле'], ['Войти']), ['help.md:9'])
+  assert.deepEqual(at(', и всё «заработает» — сразу.', ['Войти', 'Нажмите'], ['Роль', 'Доступ']), ['help.md:12'])
+  assert.deepEqual(at('A | B', ['Гость', 'Доступ'], []), ['help.md:17'])
+  // A title may stand in the text, and once more in what the file tells of itself.
+  const first = ['Первые шаги', ['Помощь'], ['Откройте адрес в браузере — появится страница (', '/login']]
+  assert.deepEqual([at(...first), at(...first, false), at('Помощь', [], ['Первые шаги'])], [['help.md:5'], ['help.md:2'], ['help.md:3']])
+  // By chance the same, a piece of a word, and what stands nowhere.
+  assert.deepEqual([at('Войти', ['Меню'], ['Выйти']), at('Пар', ['В поле'], ['введите пароль']), at('Регистрация', [], [])], [[], [], []])
+  assert.deepEqual(at('Откройте адрес в браузере — появится страница (', [], []), ['help.md:7'], 'много слов подряд случайно не повторяются')
+})
+
+test('новые слова остаются словами, а разметка файла прежней', () => {
+  assert.deepEqual(turn(HELP, 'Почта', 'Эл. почта'), ['2. В поле **Эл. почта** введите выданную вам почту.'])
+  assert.deepEqual(turn(HELP, 'введите пароль. Кнопка', 'введите новый пароль. Кнопка'), ['   новый пароль. Кнопка *Войти* рядом.'], 'строки файла стоят, где стояли')
+  assert.deepEqual(turn(HELP, 'Гость', 'Гость | *все* [1] <b> &amp; a_b _c_'), ['| Гость \\| \\*все\\* \\[1\\] \\<b> \\&amp; a_b \\_c\\_ | A \\| B |'])
+  assert.deepEqual(turn('Скидка на всё\n', 'Скидка на всё', '- Скидка на всё'), ['\\- Скидка на всё'])
+  assert.deepEqual(turn('Скидка\n', 'Скидка', '1. Скидка {x}'), ['1\\. Скидка {x}'])
+  assert.deepEqual(turn('Скидка\n', 'Скидка', '# Скидка {x}', 0, 'a.mdx'), ['\\# Скидка \\{x\\}'])
+  assert.deepEqual(turn(HELP, 'npm run войти', 'npm run *войти*'), ['npm run *войти*'], 'в примере кода знаки пишутся как есть')
+  assert.deepEqual(turn(HELP, '/login', '/log_in*'), ['1. Откройте адрес в браузере — появится страница (`/log_in*`).'])
+  // What a file tells of itself is written so that a colon breaks nothing.
+  assert.deepEqual(turn(HELP, 'Помощь', 'Помощь: "всё"'), ['tag: "Помощь: \\"всё\\""'])
+  const [title] = findProse('a.md', HELP, 'Первые шаги')
+  assert.match(writeProse('a.md', HELP, title, 'Шаги: 1'), /^---\ntitle: "Шаги: 1"\ntag/)
+})
+
+const PLANS = JSON.stringify([{ id: 'Выбрать', name: 'Один', price: 990, perks: ['Чат'], cta: 'Выбрать' }, { id: 2, name: 'Два "ряда"', price: 2, perks: ['Чат', 'Звонок'], cta: 'Выбрать' }], null, 2)
+test('слова из файла с данными правятся в своей записи', () => {
+  const at = (text, before, after) => proseAt([['plans.json', PLANS]], { text, before, after }).map((p) => `${p.name}:${p.index}`)
+  assert.deepEqual(at('Выбрать', ['Чат', 'Один'], ['Два "ряда"', 'Чат']), ['cta:0'], 'номер записи не читают на странице')
+  assert.deepEqual(at('Выбрать', ['Звонок', 'Чат'], []), ['cta:1'])
+  assert.deepEqual(at('Два "ряда"', ['Выбрать'], ['Чат']), ['name:0'])
+  assert.deepEqual([at('Чат', ['Нет такого'], []), at('cta', ['Чат'], [])], [[], []])
+  // A number stays one for as long as it is one, and is known only by what stands around it.
+  assert.deepEqual([at('990', ['Один'], ['Чат']), at('990', [], ['Чат']), at('2', ['Два "ряда"'], ['Чат'])], [['price:0'], [], ['price:0']])
+  const [price] = findProse('plans.json', PLANS, '990')
+  assert.deepEqual(['890', '890 ₽', '007'].map((now) => JSON.parse(writeProse('plans.json', PLANS, price, now))[0].price), [890, '890 ₽', '007'])
+  const [name] = findProse('plans.json', PLANS, 'Два "ряда"')
+  assert.equal(JSON.parse(writeProse('plans.json', PLANS, name, 'Три \\ "ряда"'))[1].name, 'Три \\ "ряда"')
+})
+
+test('текст из файла правится на сайте, виден сразу и пишется в файл', async () => {
+  const files = {
+    'src/help.md': HELP,
+    'src/plans.json': PLANS,
+    'src/locales/ru.json': '{"enter":"Войти"}',
+    'src/Help.tsx': `import help from './help.md?raw'\nimport plans from './plans.json'\nexport const Help = ({ Markdown }) => <main><Markdown>{help}</Markdown>{plans.map((p) => <b>{p.name}</b>)}</main>\n`,
+    'public/news.md': '# Новости\n\nМы открылись **вчера** утром.\n',
+  }
+  const site = await open('', { files })
+  try {
+    const { url, root, call } = site
+    const text = async (address) => (await fetch(url + address)).text()
+    await text('/src/Help.tsx')
+    await Promise.all([text('/src/help.md?import&raw'), text('/src/plans.json?import'), text('/src/locales/ru.json?import')])
+    const about = { keys: [], files: ['src/Help.tsx'], page: [] }
+    const { phrases, literals } = await call('words', { ...about, text: 'Войти', prose: true, before: ['Нажмите', 'рядом.'], after: [', и всё «заработает» — сразу.'] })
+    assert.deepEqual([phrases, literals], [[], [{ file: 'src/help.md', index: 1, name: null, line: 12 }]], 'такое же слово в переводах ни при чём')
+    const edit = (at, was, value) => call('edit', { edit: { type: 'literal', ...at, was, value }, title: 'Справка' })
+    await edit({ file: 'src/help.md', index: 1 }, 'Войти', 'Вход')
+    assert.match(await text('/src/help.md?import&raw'), /Нажмите \[Вход\]/)
+    // The same words once more are the same edit.
+    const again = await edit({ file: 'src/help.md', index: 0 }, 'Вход', 'Вход в кабинет')
+    assert.deepEqual(again.edits.map((e) => e.literal.value), ['Вход в кабинет'])
+    const [plan] = (await call('words', { ...about, text: 'Один', before: ['сразу.'], after: ['Два "ряда"'] })).literals
+    assert.deepEqual([plan.file, plan.name], ['src/plans.json', 'name'])
+    await edit(plan, 'Один', 'Первый')
+    assert.match(await text('/src/plans.json?import'), /Первый/)
+    const [news] = (await call('words', { ...about, text: 'вчера', prose: true, before: ['Мы открылись', 'Новости'], after: ['утром.'] })).literals
+    assert.equal(news.file, 'public/news.md')
+    await edit(news, 'вчера', 'сегодня')
+    assert.match(await text('/news.md'), /\*\*сегодня\*\*/)
+    assert.match(fs.readFileSync(path.join(root, 'src/help.md'), 'utf8'), /\[Войти\]/, 'до «Применить» файл прежний')
+    await call('apply', {})
+    assert.match(fs.readFileSync(path.join(root, 'src/help.md'), 'utf8'), /> Нажмите \[Вход в кабинет\]\(\/login "вход"\),\n/)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'src/plans.json'), 'utf8'))[0].name, 'Первый')
+    assert.equal(fs.readFileSync(path.join(root, 'public/news.md'), 'utf8'), '# Новости\n\nМы открылись **сегодня** утром.\n')
+  } finally {
+    await site.close()
+  }
+})

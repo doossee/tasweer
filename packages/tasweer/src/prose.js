@@ -1,0 +1,158 @@
+// Words that a site keeps in files of their own: long texts, like help and articles, and lists of data. Nothing on the page tells which words of such a file
+// are which, so they are found by what they say and by what stands around them. Marks, links and lines of the file stay as they are, and only the words change.
+import { plainText, TECHNICAL } from './literals.js'
+
+export const isText = (file) => /\.(md|mdx|markdown)$/i.test(file)
+export const isProse = (file) => isText(file) || /\.json$/i.test(file)
+
+/** What a sign on the page may be written as, beside itself. */
+const WRITTEN = {
+  '&': ['&amp;'], '<': ['&lt;'], '>': ['&gt;'], '"': ['&quot;'], "'": ['&#39;', '&apos;'], '«': ['&laquo;'], '»': ['&raquo;'], '“': ['&ldquo;', '"'], '”': ['&rdquo;', '"'], '„': ['&bdquo;'], '‘': ['&lsquo;', "'"], '’': ['&rsquo;', "'"],
+  '—': ['&mdash;', '---', '--'], '–': ['&ndash;', '--'], '…': ['&hellip;', '...'], '©': ['&copy;', '(c)', '(C)'], '→': ['&rarr;'], '←': ['&larr;'],
+}
+/** A line of a long text may go on in the next one, that of a quote too. */
+const GAP = /(?:[ \t\u00a0]|&nbsp;|\r?\n[ \t]*(?:>[ \t]*)*(?=\S))+/y
+const isLetter = (sign) => /[\p{L}\p{N}]/u.test(sign ?? '')
+
+/** Where each sign of a text stands in the code, with the end of the last one, when the text begins at this place. */
+function readAt(code, start, text) {
+  const signs = [start]
+  let at = start
+  for (const sign of text.split('')) {
+    if (sign === ' ') {
+      GAP.lastIndex = at
+      const gap = GAP.exec(code)
+      if (!gap) return null
+      at += gap[0].length
+    } else if (code[at] === sign) at++
+    else if (code[at] === '\\' && code[at + 1] === sign) at += 2
+    else {
+      const other = WRITTEN[sign]?.find((other) => code.startsWith(other, at))
+      if (!other) return null
+      at += other.length
+    }
+    signs.push(at)
+  }
+  // A piece of a longer word is another word.
+  return (isLetter(code[at]) && isLetter(text.at(-1))) || (isLetter(code[start - 1]) && isLetter(text[0])) ? null : signs
+}
+
+/** What a file tells of itself before the text begins. */
+const aboutIn = (code) => code.match(/^---\r?\n[^]*?\n---[ \t]*(?:\r?\n|$)/)?.[0].length ?? 0
+
+/** `"title": ` before a place of a file with data. */
+const nameAt = (code, at) => code.slice(Math.max(0, at - 200), at).match(/"([^"\n]*)"\s*:\s*$/)?.[1] ?? null
+const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/
+/** Words of a file with data, `"title": "Orders"`, and its numbers. */
+function findData(code, text) {
+  const found = []
+  const [first] = text.split(' ')
+  if (NUMBER.test(text)) for (const { index } of code.matchAll(new RegExp(`(?<=[:[,]\\s*)${text.replace('.', '\\.')}(?=\\s*[,\\]}])`, 'g'))) found.push({ text, start: index, end: index + text.length, name: nameAt(code, index), isNumber: true })
+  for (const { 0: said, index: start } of code.matchAll(/"(?:[^"\\\n]|\\["\\/bfnrt]|\\u[\da-f]{4})*"/gi)) {
+    const end = start + said.length
+    if ((!said.includes('\\') && !said.includes(first)) || /^\s*:/.test(code.slice(end, end + 40)) || plainText(JSON.parse(said)) !== text) continue
+    found.push({ text, start, end, name: nameAt(code, start) })
+  }
+  return found.filter((place) => !TECHNICAL.has(place.name)).sort((a, b) => a.start - b.start)
+}
+
+/** Every place of a file that says this, in order. `signs` tells where each sign of a long text stands. */
+export function findProse(file, code, text) {
+  if (!isText(file)) return findData(code, text)
+  const found = []
+  const isPlain = isLetter(text[0])
+  const body = aboutIn(code)
+  for (let at = 0; text && at < code.length; at++) {
+    if (isPlain && (at = code.indexOf(text[0], at)) < 0) break
+    const signs = readAt(code, at, text)
+    if (!signs) continue
+    const end = signs.at(-1)
+    // There it is what stands after a name: `title: Orders`.
+    const line = at < body && [code.slice(code.lastIndexOf('\n', at - 1) + 1, at), code.slice(end).match(/^[^\r\n]*/)[0]]
+    if (!line || (/^[\w-]+:[ \t]+(["']?)$/.test(line[0]) && /^["']?[ \t]*$/.test(line[1]))) found.push({ text, start: at, end, signs, ...(line && { name: line[0].match(/^[\w-]+/)[0] }) })
+    at = end - 1
+  }
+  return found
+}
+
+/** Between words that stand side by side on the page the file has only marks, the address of a link, or the sign of the next line. */
+const NEAR = 160
+/** How many of the texts that stand around on the page, the nearest ones first, stand around this place too. Fewer than one more tells how close they are. */
+function around(file, code, { start, end, name, signs }, before, after) {
+  // A list of data, and what a file tells of itself, may be shown in any order.
+  if (name || !signs) {
+    const far = [...before, ...after].map((text) => Math.min(...findProse(file, code, text).map((place) => Math.abs(place.start - start)))).filter(Number.isFinite)
+    return far.length + 1 / (2 + far.reduce((sum, one) => sum + one, 0))
+  }
+  let count = 0
+  for (const text of after) {
+    const [next] = findProse(file, code.slice(end, end + NEAR + text.length * 2), text)
+    if (!next) continue
+    end += next.end
+    count++
+  }
+  for (const text of before) {
+    const from = Math.max(0, start - NEAR - text.length * 2)
+    const next = findProse(file, code.slice(from, start), text).at(-1)
+    if (!next) continue
+    start = from + next.start
+    count++
+  }
+  return count
+}
+
+/**
+ * The places that words of the page come from. The same words may stand in many files and many times in one, and those around tell which are meant.
+ * @param {[string, string][]} files names with contents
+ * @param {{ text: string, before?: string[], after?: string[], prose?: boolean }} asked what stands before and after them on the page, the nearest first. `prose`: they stand in a long text
+ * @returns {{ file: string, line: number, name: string | null, index: number }[]} `index` tells which of the same words in the file it is
+ */
+export function proseAt(files, { text, before = [], after = [], prose = false }) {
+  const words = plainText(text)
+  const [left, right] = [before, after].map((all) => all.map(plainText).filter(Boolean))
+  const found = files.flatMap(([file, code]) =>
+    findProse(file, code, words).map((place, index) => ({
+      at: { file, index, name: place.name ?? null, line: code.slice(0, place.start).split('\n').length },
+      inText: Boolean(place.signs && !place.name),
+      count: around(file, code, place, left, right),
+      // There are few words that a page and a file share by chance, and many numbers.
+      enough: (place.signs && !place.name) || place.isNumber ? 2 : 1,
+    })))
+  const best = (all) => {
+    const most = Math.max(...all.map((f) => f.count))
+    // Words that nothing around confirms are the same only by chance, unless there are many of them.
+    const isSure = all.some((f) => f.count === most && most >= f.enough) || (all.length === 1 && words.split(' ').length > 3)
+    return isSure ? all.filter((f) => f.count === most).map((f) => f.at) : []
+  }
+  // A title often stands in the text, and once more in what the file tells of itself.
+  const [first] = [true, false].map((inText) => best(found.filter((f) => f.inText === (inText === prose)))).filter((all) => all.length)
+  return first ?? []
+}
+
+/** How words are written so that they are read as words. Where the file shows code, every sign is one already. */
+function coded(file, code, at, words, isFirst) {
+  const line = code.slice(code.lastIndexOf('\n', at - 1) + 1, at)
+  const fences = code.slice(0, at).match(/^[ \t>]*(```|~~~)/gm)?.length ?? 0
+  if (fences % 2 || (line.match(/`/g)?.length ?? 0) % 2) return words
+  const safe = words
+    .replace(/[\\`*[\]<]|&(?=#?\w+;)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\$&')
+    .replace(/[{}]/g, /\.mdx$/i.test(file) ? '\\$&' : '$&')
+    .replace(/\|/g, /^\s*\|/.test(line) ? '\\|' : '|')
+  // At the beginning of a line these would make a heading, a quote or a list of it.
+  return isFirst && /^[\s>]*$/.test(line) ? safe.replace(/^(#{1,6}|[-+>=~]+)(?=\s|$)/, '\\$1').replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2') : safe
+}
+
+/** Puts other words in a place. What is the same in both stays as it is written, so a small change is a small one in the file too. */
+export function writeProse(file, code, { text: was, name, start, end, signs, isNumber }, words) {
+  if (!signs) return code.slice(0, start) + (isNumber && NUMBER.test(words) ? words : JSON.stringify(words)) + code.slice(end)
+  if (name) {
+    const quoted = /["']/.test(code[start - 1])
+    return code.slice(0, quoted ? start - 1 : start) + JSON.stringify(words) + code.slice(quoted ? end + 1 : end)
+  }
+  const most = Math.min(was.length, words.length)
+  let [from, to] = [0, 0]
+  while (from < most && was[from] === words[from]) from++
+  while (to < most - from && was.at(-1 - to) === words.at(-1 - to)) to++
+  const [left, right] = [signs[from], signs[was.length - to]]
+  return code.slice(0, left) + coded(file, code, left, words.slice(from, words.length - to), from === 0) + code.slice(right)
+}

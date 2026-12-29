@@ -515,7 +515,7 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
 /** `prose`: the words are a piece of a long text, and only by chance the same as others in the code. */
-export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[]; prose?: boolean }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
+export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[]; prose?: boolean; before?: string[]; after?: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
 /**
  * A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself.
  * One that is `named` has only its name in the list: what it is the code says somewhere else. `words` is the edit that calls it something else.
