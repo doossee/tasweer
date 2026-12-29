@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 
 globalThis.NodeFilter = { SHOW_TEXT: 4 }
-const { seamAt } = await import('../src/lib/seams.ts')
+const { seamAt, textAround } = await import('../src/lib/seams.ts')
 
 const isIn = (one, box) => one === box || (one.parentNode ? isIn(one.parentNode, box) : false)
 /** A page made of what is written here: `[tag, class or null, height, ...inside]`. Elements stand one under another. */
@@ -70,6 +70,8 @@ test('a place between the pieces of a long text is known by what stands around i
   // The text begins and ends here, whatever stands beside it.
   assert.deepEqual([at(page, tree, 55), at(page, tree, 460)].map(({ prev, next, line, after }) => [prev, next, line, after[0]]), [[undefined, { words: 'Coffee' }, 46, 'Coffee'], [{}, undefined, 474, 'Contacts']])
   assert.deepEqual([at(page, tree, 20), at(page, tree, 490)], [null, null], 'these are blocks of the code')
+  assert.equal(textAround(...tree, page.find('img')), page.find('article'))
+  assert.equal(textAround(...tree, page.find('h1')), null)
 })
 
 test('a text that a library makes of it has no block of its own, and one of the code is no such text', () => {

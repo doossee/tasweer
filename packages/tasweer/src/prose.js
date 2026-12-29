@@ -342,3 +342,60 @@ export function seamIn(files, { prev, next, before = [], after = [] }, isIt) {
   const [one, other] = found.filter(({ count }) => count === most)
   return one && !other ? one : null
 }
+
+/** What may hold a picture and nothing else, and is of no use without it: `[![](a.jpg)](/a)`, a frame with words under the picture, a tag that puts it in the middle. */
+const HOLDERS = [
+  [/\[\s*$/, /^\s*\]\((?:[^()\n]|\([^()\n]*\))*\)/],
+  [/<(figure)\b[^<>]*>(?:(?!<\/?figure|<img|!\[)[^])*$/i, /^(?:(?!<figure|<img|!\[)[^])*?<\/figure>/i],
+  [/<(picture)\b[^<>]*>(?:\s*<source\b[^<>]*>)*\s*$/i, /^\s*<\/picture>/i],
+  [/<(a|p|div|span|center)\b[^<>]*>\s*$/i, /^\s*<\/(a|p|div|span|center)>/i],
+]
+/** Nothing but a mark of a list, of a quote or of a heading. */
+const BARE = /^[\s>]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})\s+)?$/
+const isThing = (mark) => /[-+*\d]/.test(mark)
+/**
+ * A long text without one of its pictures.
+ * @param {{ start: number, end: number }} place where the text has the address of it
+ * @returns {string | null} nothing where the picture stands for the text itself, or the address for several pictures
+ */
+export function withoutPicture(code, { start, end }) {
+  const pieces = piecesOf(code)
+  const index = pieces.findIndex((piece) => piece.start <= start && end <= piece.end)
+  if (index < 0) return null
+  const piece = pieces[index]
+  const [before, after] = [code.slice(piece.start, start), code.slice(end, piece.end)]
+  const [sign] = before.match(/!\[(?:[^\]\\]|\\.)*\]\(\s*<?$/) ?? []
+  const [tag] = before.match(/<img\s[^<>]*$/i) ?? []
+  const [rest] = after.match(sign ? /^>?(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)(?:\{[^{}\n]*\})?/ : /^[^<>]*>/) ?? []
+  if (!(sign ?? tag) || rest === undefined) return null
+  let [from, to] = [start - (sign ?? tag).length, end + rest.length]
+  for (let i = 0; i < HOLDERS.length; i++) {
+    const [open, close] = HOLDERS[i]
+    const [left, right] = [code.slice(piece.start, from).match(open), code.slice(to, piece.end).match(close)]
+    if (!left || !right || (left[1] && right[1] && left[1].toLowerCase() !== right[1].toLowerCase())) continue
+    from -= left[0].length
+    to += right[0].length
+    i = -1
+  }
+  const [left, right] = [code.slice(piece.start, from), code.slice(to, piece.end)]
+  const next = pieces[index + 1]
+  if (BARE.test(left) && !right.trim()) {
+    // A thing of a list may go on after an empty line.
+    const more = isThing(left) && next && code.slice(next.start).match(/^[ \t]+(?=\S)/)
+    if (more) return code.slice(0, from) + code.slice(next.start + more[0].length)
+    // With a piece one of the gaps beside it goes too.
+    return next ? code.slice(0, piece.start) + code.slice(next.start) : code.slice(0, piece.start).trimEnd() + code.slice(piece.end)
+  }
+  const [ahead, behind] = [left.slice(left.lastIndexOf('\n') + 1), right.match(/^[^\n]*/)[0]]
+  if (BARE.test(ahead) && !behind.trim()) {
+    // And under the picture as well.
+    const more = isThing(ahead) && right.slice(behind.length).match(/^\n[ \t]+(?![-+*]\s|\d{1,9}[.)]\s)(?=\S)/)
+    if (more) return code.slice(0, from) + code.slice(to + behind.length + more[0].length)
+    const isLast = to + behind.length === piece.end
+    return code.slice(0, from - ahead.length - Number(isLast)) + code.slice(to + behind.length + Number(!isLast))
+  }
+  // Of two spaces one is left, and none at the beginning and before a comma.
+  if (/^[ \t]/.test(right) && /(^|[\s([>«"])$/.test(left)) to++
+  else if (/[ \t]$/.test(left) && /^([.,:;!?)]|$)/.test(right)) from--
+  return code.slice(0, from) + code.slice(to)
+}

@@ -13,7 +13,7 @@ import { sameEnds, step } from './layout.js'
 import { plainText } from './literals.js'
 import { madeAround, references, topNames } from './names.js'
 import { parseModule, parseSource, tagName } from './parse.js'
-import { around, isText, picturesIn, seamIn } from './prose.js'
+import { around, isText, picturesIn, seamIn, withoutPicture } from './prose.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
@@ -726,6 +726,7 @@ export class Images {
    */
   async replace(asked, dropped = null) {
     if (asked.drawn) return this.redraw(asked)
+    if (asked.gone) return this.takeOut(asked)
     const { project } = this
     const { ids, src, index, kept, name, file: chosen, width, height, whole } = asked
     if (whole && !project.assets.has(whole.kept ?? '')) throw new EditError(GONE)
@@ -752,6 +753,21 @@ export class Images {
     if (fresh) project.bring({ file, kept, pair })
     project.tidy()
     return { files: [...files, file], select: null }
+  }
+
+  /** Takes a picture out of a long text. Its file stays, for other places may show it. */
+  async takeOut(asked) {
+    const { project } = this
+    const [{ file, text, target, ...place }] = await this.chosen(asked)
+    if (text === undefined) throw new EditError('Этот текст приходит не из файлов проекта, и убрать картинку отсюда нельзя.')
+    const next = withoutPicture(text, place)
+    if (next === null) throw new EditError('Эта картинка записана в статье необычно, и убрать её может только Claude.')
+    // One that this draft has only just put there goes without a trace.
+    const last = project.edits.findLast((e) => e.file === file)
+    const isNew = last?.picture?.files?.length === 1 && last.picture.files[0] === target.file && this.inText(file, text, target).length === 1
+    if (isNew) return project.drop(last), { files: [file, target.file], select: null }
+    const name = path.posix.basename(target.file ?? target.address.split(/[?#]/)[0])
+    return { files: this.put(file, text, next, { picture: { was: target.file ?? null, src: asked.src, name, gone: true } }), select: null }
   }
 
   /** Another picture in a file that is called the same from then on. What is in it has to be of the kind that the name says. */
