@@ -412,6 +412,8 @@ export type Told = { text: string; mark?: string; about: string }
 export type Model = {
   /** The kind of the project, from packages/tasweer/src/platforms. */
   platform: string
+  /** The page does not know its icons from the inside, and the server draws them. */
+  drawsIcons: boolean
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
   insertable: Insertable[]
@@ -604,6 +606,11 @@ export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }
 
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
+/** A set of icons that the server draws, by all the names of each of them. */
+export const openIcons = (source: string) => call<{ all: string[][] | null }>('icon-set', { source })
+export const drawIcons = (source: string, names: string[], look: IconLook) => call<{ drawn: (string | null)[] | null }>('icon-draw', { source, names, look })
+/** What a drawing of the page is, in each of the sets that have it. `makers` are the components that it has come through, the nearest first, by what they call themselves and with what they were told. */
+export const whichIcon = (asked: { sources: string[]; svg: string; makers: { called: string[]; look: IconLook }[] }) => call<{ made: { source: string; names: string[]; look: IconLook }[] }>('icon-made', asked)
 
 /** That of a picture from elsewhere is unknown, and it has no file. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
 export type Weight = { bytes: number | null; file?: string; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }

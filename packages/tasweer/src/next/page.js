@@ -114,4 +114,4 @@ export const notePage = (title, text) => `<!doctype html><html lang="ru"><head><
 body{margin:0;min-height:100vh;display:grid;place-content:center;gap:8px;padding:32px;box-sizing:border-box;font:15px/22px system-ui;text-align:center;color:#666;background:#fff}
 b{color:#222;font-weight:600}p{margin:0;max-width:56ch;white-space:pre-wrap}
 @media(prefers-color-scheme:dark){body{background:#1c1c1c;color:#aaa}b{color:#eee}}
-</style></head><body><b>${plainly(title)}</b><p>${plainly(text)}</p></body></html>`
+</style></head><body data-tasweer-note><b>${plainly(title)}</b><p>${plainly(text)}</p></body></html>`

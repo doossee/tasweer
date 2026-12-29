@@ -1068,7 +1068,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [compared, setCompared] = useState(false)
   const comparing = labCells.length > 0 && (compared || checkOn || model.custom.some((c) => c.id === current))
   useEffect(() => void (comparing && setCompared(true)), [comparing])
-  const labReady = useStage(lab, [{ title: "", cells: labCells }], comparing)
+  const labReady = useStage(lab, [{ title: "", cells: labCells }], comparing) === "ready"
   useEffect(() => {
     const frame = Object.values(frames)[0]
     if (!labReady || !frame || !lab.current) return

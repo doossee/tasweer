@@ -5,7 +5,7 @@ import { children } from '../nodes.js'
 const isAsking = (node) => (node.type === 'CallExpression' && (node.callee.type === 'Import' || node.callee.name === 'require')) || node.type === 'ImportExpression'
 
 /** The strings that name other modules: `import … from "…"`, `export … from "…"`, `import("…")`, `require("…")`. */
-function namesIn(ast) {
+export function namesIn(ast) {
   const found = []
   const visit = (node) => {
     if (/^(Import|ExportNamed|ExportAll)Declaration$/.test(node.type) && node.source) return void (/^type(of)?$/.test(node.importKind ?? node.exportKind) || found.push(node.source))

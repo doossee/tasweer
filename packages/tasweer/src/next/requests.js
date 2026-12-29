@@ -19,6 +19,7 @@ const NOT_KEPT = 203
  * @property {string[]} [own] the site itself, by the addresses that it may call itself
  * @property {string[]} [others] servers that the source takes the place of
  * @property {boolean} [writes] whether something may be changed there
+ * @property {boolean} [stage] components on their own are to stand in the place of the page
  */
 /** @type {AsyncLocalStorage<About>} */
 export const asked = new AsyncLocalStorage()
@@ -37,6 +38,8 @@ export const toldOf = (about) => encodeURIComponent(JSON.stringify(about))
  * @param {(news: { caught: number } | { blocked: { method: string, path: string } }) => void} say
  */
 export function standBefore(say) {
+  // Asked by what is laid around the pages, see stage.js.
+  globalThis.tasweerStaged = () => Boolean(asked.getStore()?.stage)
   const own = globalThis.fetch
   globalThis.fetch = async function fetch(input, init) {
     const about = asked.getStore()

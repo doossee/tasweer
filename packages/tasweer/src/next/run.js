@@ -53,6 +53,8 @@ function changed(config) {
   config.devIndicators = major === 15 && minor < 2 ? { appIsrStatus: false, buildActivity: false } : false
   if (hosts.length) config.allowedDevOrigins = [...(config.allowedDevOrigins ?? []), ...hosts]
   if (isTurbopack) {
+    // New in 16.5: what nobody has asked for lately is thrown away. Once a page still needed it, and all of Next ended.
+    if (config.experimental && config.experimental.turbopackGc === undefined) config.experimental.turbopackGcOptions = undefined
     const holder = major === 15 && minor < 3 ? (config.experimental.turbo ??= {}) : (config.turbopack ??= {})
     const { rules = {} } = holder
     holder.rules = { ...Object.fromEntries(GLOBS.map((glob) => [glob, rules[glob] ? withOurs(rules[glob]) : plainRule])), ...Object.fromEntries(Object.entries(rules).filter(([glob]) => !GLOBS.includes(glob))) }

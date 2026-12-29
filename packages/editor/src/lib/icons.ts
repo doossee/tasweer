@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react"
 import { splitClass, tokens } from "tasweer/classes"
 
-import { findIcon, SITE, type Changes, type EditInput, type ElementInfo, type IconLook, type IconPlace, type Model } from "@/lib/api"
+import { drawIcons, findIcon, openIcons, SITE, whichIcon, type Changes, type EditInput, type ElementInfo, type IconLook, type IconPlace, type Model } from "@/lib/api"
 import { slotOf } from "@/lib/kinds"
 import { given, stepBy, stepFor } from "@/lib/properties"
 import { blockOf, chainOf, fiberOf, HOST_TAGS, isOpen, isOpenNode, line, lookOf, type Fiber, type Tree, type TreeNode } from "@/lib/tree"
@@ -47,11 +47,15 @@ async function known(set: Omit<IconSet, "sized"> | undefined): Promise<IconSet |
   return { ...set, sized: drawn.some((face) => face?.includes(` width="${PROBE}"`)) }
 }
 
-/** Which component of the page is which icon, and what an icon looks like, only the page itself can tell. */
-const sets = new WeakMap<Document, Map<string, Promise<IconSet | null>>>()
-export function setOn(doc: Document, source: string): Promise<IconSet | null> {
-  if (!sets.has(doc)) sets.set(doc, new Map())
-  const open = sets.get(doc)!
+/** Which component of the page is which icon, and what an icon looks like, the page itself can tell, or else the server. */
+const sets = new WeakMap<object, Map<string, Promise<IconSet | null>>>()
+const SERVER = {}
+export function setOn(model: Model, doc: Document, source: string): Promise<IconSet | null> {
+  const owner = model.drawsIcons ? SERVER : doc
+  if (!sets.has(owner)) sets.set(owner, new Map())
+  const open = sets.get(owner)!
+  if (!open.has(source) && model.drawsIcons)
+    open.set(source, openIcons(source).then(({ all }) => known(all ? { all, namesOf: () => null, draw: async (names, look) => (await drawIcons(source, names, look)).drawn ?? names.map(() => null) } : undefined)))
   if (!open.has(source))
     open.set(source, new Promise((done) => {
       const script = Object.assign(doc.createElement("script"), { type: "module", src: `${SITE}@id/__x00__virtual:tasweer-icons/${source}` })
@@ -61,16 +65,43 @@ export function setOn(doc: Document, source: string): Promise<IconSet | null> {
   return open.get(source)!
 }
 
-/** The icon behind a drawing. A set may build its icons of a general one, so the farthest is meant. */
-async function madeBy(svg: Element, sources: string[]) {
-  const all = await Promise.all(sources.map(async (source) => ({ source, set: await setOn(svg.ownerDocument, source) })))
-  let found: { source: string; set: IconSet; names: string[]; props: Record<string, unknown> | null } | null = null
+/** The components between a drawing and the element that it stands in, the nearest first. Those of the server have left their names only. */
+function makersOf(svg: Element) {
+  const makers: { called: string[]; look: IconLook }[] = []
+  const add = (called: unknown[], props: Record<string, unknown> | null | undefined) => {
+    const names = called.filter((name): name is string => typeof name === "string" && name !== "")
+    makers.push({ called: [...new Set(names)], look: lookFrom(props ?? null) })
+  }
+  const own = fiberOf(svg)
+  for (let fiber = own; fiber && (fiber === own || !HOST_TAGS.has(fiber.tag)); fiber = fiber.return ?? undefined) {
+    if (fiber !== own) add(callsItself(fiber.type), fiber.memoizedProps)
+    for (const { name, props } of [...(fiber._debugInfo ?? [])].reverse()) if (name !== undefined) add([name], props)
+  }
+  return makers
+}
+type Named = { displayName?: unknown; name?: unknown; render?: Named; type?: Named }
+/** What a component says that it is: a function, or one in the wrappings of React. */
+const callsItself = (type: unknown) => {
+  const one = type as Named | null | undefined
+  return [one, one?.render, one?.type, one?.type?.render].flatMap((part) => (part && typeof part !== "string" ? [part.displayName, part.name] : []))
+}
+
+type Made = { source: string; set: IconSet; names: string[]; props: Record<string, unknown> | null }
+/** The icon behind a drawing: the same one of several sets where only the code tells which it is. A set may build its icons of a general one, so the farthest is meant. */
+async function madeBy(model: Model, svg: Element): Promise<Made[]> {
+  const sources = model.icons
+  if (model.drawsIcons) {
+    const { made } = await whichIcon({ sources, svg: svg.outerHTML, makers: makersOf(svg) })
+    return Promise.all(made.map(async ({ source, names, look }) => ({ source, set: (await setOn(model, svg.ownerDocument, source))!, names, props: look })))
+  }
+  const all = await Promise.all(sources.map(async (source) => ({ source, set: await setOn(model, svg.ownerDocument, source) })))
+  let found: Made | null = null
   for (let fiber = fiberOf(svg)?.return; fiber && !HOST_TAGS.has(fiber.tag); fiber = fiber.return)
     for (const { source, set } of all) {
       const names = set?.namesOf(fiber.elementType) ?? set?.namesOf(fiber.type)
       if (names) found = { source, set: set!, names, props: fiber.memoizedProps }
     }
-  return found
+  return found ? [found] : []
 }
 
 /** Settings that say where an icon stands, and not how it is drawn. */
@@ -151,22 +182,25 @@ async function read(asked: Asked): Promise<Icon | null> {
   const own = chain.filter((n) => n.doms.length === 1 && n.doms[0] === svg)
   const by = (own.find((n) => isOpenNode(model, n, entered)) ?? own.find((n) => n.id === node.id))?.id ?? null
   const about = aboutOf(svg)
-  const made = await madeBy(svg, model.icons)
-  if (!made) {
+  const all = await madeBy(model, svg)
+  if (!all.length) {
     // A drawing of the project's own gives way as a whole.
     if (!by) return null
     const { file, line } = model.elements[by]
     return { svg, source: null, names: [], called: "", look: {}, face: svg.outerHTML, by, about, places: [{ file, line, was: null, id: by, words: [] }], sources: model.icons }
   }
-  const { source, names, set } = made
-  const look = lookFrom(made.props)
-  const [{ places }, [face]] = await Promise.all([findIcon({ ids: chain.map((n) => n.id), source, names, said: wordsBy(svg) }), set.draw([names[0]], plain(look))])
+  const said = wordsBy(svg)
+  const found = await Promise.all(all.map(({ source, names }) => findIcon({ ids: chain.map((n) => n.id), source, names, said })))
+  const at = Math.max(0, found.findIndex(({ places }) => places.length))
+  const [{ source, names, set, props }, { places }] = [all[at], found[at]]
+  const look = lookFrom(props)
+  const [face] = await set.draw([names[0]], plain(look))
   const mine = places.filter(isMine(asked))
   if (places.length && !mine.length) return null
-  const said = mine[0]?.was
+  const was = mine[0]?.was
   // What is only named in the code is drawn by a tag that is not in sight, and that tag tells every icon the same.
-  const others = await Promise.all(model.icons.map(async (one) => (one === source || mine.every(({ id }) => id) || understands(await setOn(svg.ownerDocument, one), one, look, svg) ? [one] : [])))
-  return { sources: [...new Set([source, ...others.flat()])], svg, source, names: said ? [said, ...names.filter((name) => name !== said)] : names, called: calledIn(set, names[0]), look, face: face ?? svg.outerHTML, by, about, places: mine }
+  const others = await Promise.all(model.icons.map(async (one) => (one === source || mine.every(({ id }) => id) || understands(await setOn(model, svg.ownerDocument, one), one, look, svg) ? [one] : [])))
+  return { sources: [...new Set([source, ...others.flat()])], svg, source, names: was ? [was, ...names.filter((name) => name !== was)] : names, called: calledIn(set, names[0]), look, face: face ?? svg.outerHTML, by, about, places: mine }
 }
 
 /** The icon of the selected block, or of the thing of a list that is meant in it. Null when there is none, or none that is its own. */
@@ -208,14 +242,14 @@ export const lookIn = (model: Model, source: string, icon: Icon | null) => plain
 
 /** What an icon of the project's sets looks like on this page, for the editor. */
 export async function faceOf(model: Model, doc: Document, { source, name }: IconChoice): Promise<string | null> {
-  const set = model.icons.includes(source) ? await setOn(doc, source) : null
+  const set = model.icons.includes(source) ? await setOn(model, doc, source) : null
   const [face] = (await set?.draw([name], lookIn(model, source, null))) ?? []
   return face ?? null
 }
 
 /** How a new one looks in the place of an old one. */
 export async function drawnAs(model: Model, icon: Icon, { source, name }: IconChoice): Promise<string | null> {
-  const set = await setOn(icon.svg.ownerDocument, source)
+  const set = await setOn(model, icon.svg.ownerDocument, source)
   const [face] = (await set?.draw([name], source === icon.source ? icon.look : drawing(usualLook(model, source)))) ?? []
   return face ?? null
 }
@@ -246,7 +280,7 @@ export function sizesIcons(dom: Element): boolean {
 /** The edits that put another icon in these places. One of another set, or in the place of a drawing, is told how to look in the way of its set, and is as large as the old one. */
 export async function swapsFor(model: Model, icon: Icon, { source, name }: IconChoice, places = icon.places): Promise<EditInput[]> {
   const isOther = icon.source !== source
-  const set = isOther ? await setOn(icon.svg.ownerDocument, source) : null
+  const set = isOther ? await setOn(model, icon.svg.ownerDocument, source) : null
   const [face] = isOther ? ((await set?.draw([name], {})) ?? []) : []
   return places.flatMap(({ id, way, file, was }): EditInput[] => {
     const edit = { type: "icon" as const, ...(id ? { id } : { file, way: way! }), was, name, source, ...(icon.source && isOther && { from: icon.source }) }

@@ -11,7 +11,8 @@ import { readConfig } from './config.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
 import { StartError } from './errors.js'
-import { frontOf, isForPage, launcher, scriptsOf, stateOf } from './front.js'
+import { dress, frontOf, isForPage, launcher, scriptsOf, stateOf } from './front.js'
+import { IconBook } from './iconbook.js'
 import { launch } from './next/child.js'
 import { addedAt, changedAt, Copies, revOf } from './next/copies.js'
 import { Media, withoutService } from './next/media.js'
@@ -19,6 +20,7 @@ import { askElsewhere } from './next/moved.js'
 import { LINE, notePage, pageScript } from './next/page.js'
 import { pagesIn } from './next/pages.js'
 import { TOLD, toldOf } from './next/requests.js'
+import { openFrame, Stage, STAGE } from './next/stage.js'
 import { parseSource } from './nodes.js'
 import { srcOf } from './platforms/next.js'
 import { proxyTo } from './proxy.js'
@@ -39,9 +41,16 @@ const SETTLED = 300
 const STILL = 2500
 /** What has failed to start gets another try only after a while. */
 const REST = 10_000
+/** So long somebody waits for a page of the site before saying that there is none. */
+const PATIENCE = 60_000
+/** Tells the page that it is the one with components on their own. What Next says of the rest of the site is of no use there. */
+const ON_STAGE = `globalThis.tasweerStaged = () => true
+document.head.append(Object.assign(document.createElement('style'), { textContent: 'nextjs-portal { display: none !important }' }))`
 /** What an import of a picture is to Next, and what takes it. */
 const PICTURES = { address: 'src', tag: 'Image', from: 'next/image', takes: /^next\/(legacy\/)?image$/ }
 const isStyle = (file) => /\.(css|scss|sass|less)$/.test(file)
+/** The way from a folder to a file, as an import has it. */
+const beside = (dir, file) => path.posix.relative(dir, file).replace(/^(?!\.\.?\/)/, './')
 const isCode = (file) => /\.[cm]?[jt]sx?$/.test(file)
 
 /** Takes the first port that is free. */
@@ -56,10 +65,14 @@ async function listen(server, wanted, isOnly) {
   }
 }
 
-/** What the page is to be made of in place of the files on the disk, by the names that those files have beside the site. */
-function copiesOf(project, resolve) {
+/**
+ * What the page is to be made of in place of the files on the disk, by the names that those files have beside the site.
+ * @param {{ code: string, frames: string[] } | null} stage components on their own, and the files that show them in the place of a page
+ */
+function copiesOf(project, resolve, stage) {
   const { root } = project
-  const wanted = new Map()
+  const wanted = new Map(stage ? [[addedAt(STAGE), stage.code]] : [])
+  const frames = stage?.frames ?? []
   const edited = [...new Set([...project.edits.map((e) => e.file), ...project.trial.keys()])]
   const pictures = edited.filter((file) => isPicture(file) && project.drawing(file))
   for (const file of pictures) wanted.set(addedAt(file), project.assets.read(project.drawing(file)))
@@ -85,7 +98,10 @@ function copiesOf(project, resolve) {
       if (!mod) return
       project.follow(new Map([[file, mod]]))
       const shown = project.shown(mod)
-      const { code, map } = preview(shown, null, (s) => (moved.size ? askElsewhere(s, shown.ast, nameOf, home) : null))
+      const { code, map } = preview(shown, null, (s) => {
+        if (moved.size) askElsewhere(s, shown.ast, nameOf, home)
+        if (frames.includes(file) && openFrame(s, shown.ast, beside(home, addedAt(STAGE)))) isOther = true
+      })
       if (isNew) return void wanted.set(addedAt(file), code)
       const full = path.join(root, file)
       if (isOther || shown !== mod) wanted.set(changedAt(file), JSON.stringify({ rev: revOf(project.disk(file)), code, map: { ...map, file: full, sources: [full] } }))
@@ -103,13 +119,13 @@ function copiesOf(project, resolve) {
     if (moved.size && isStyle(file)) {
       text = text.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (all, quote, address) => {
         const to = /^(data:|https?:|\/)/.test(address) ? null : nameOf(/^\.{1,2}\//.test(address) ? address : `./${address}`)
-        return to ? `url(${quote}${path.posix.relative(home, to).replace(/^(?!\.\.?\/)/, './')}${quote})` : all
+        return to ? `url(${quote}${beside(home, to)}${quote})` : all
       })
     }
     if (isNew) wanted.set(addedAt(file), text)
     else if (text !== was) wanted.set(changedAt(file), JSON.stringify({ rev: revOf(was), code: text }))
   }
-  for (const file of files) make(file)
+  for (const file of new Set([...files, ...frames])) make(file)
   // Whoever shows a picture that another one takes the place of has to ask for that one.
   const replaced = pictures.filter((file) => project.exists(file))
   if (replaced.length) for (const file of project.filesLike(/\.([cm]?[jt]sx?|css|scss|sass|less)$/)) if (!edited.includes(file) && replaced.some((picture) => names(project.disk(file), picture))) make(file)
@@ -140,6 +156,8 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   let failure = null
   /** @type {Awaited<ReturnType<typeof openDesk>> | null} */
   let desk = null
+  /** @type {Stage | null} */
+  let stage = null
   let watcher = null
 
   const front = frontOf({ base: () => `${config?.basePath ?? ''}/` })
@@ -164,8 +182,26 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     waiting.get(about)?.()
   }
 
+  const noStage = (res, why) => {
+    if (!res.headersSent) res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(notePage('Компоненты здесь отдельно не показать', why))
+  }
+  /** Components on their own: any page of the site will do, with them in the place of what it shows. */
+  const showStage = async (req, res) => {
+    await there()
+    if (res.destroyed) return
+    const isWhole = isForPage(req)
+    const why = !proxy ? (failure?.why ?? '') : isWhole ? await stage.open(req.headers.cookie) : null
+    if (why !== null) return noStage(res, why)
+    const { search } = new URL(req.url, 'http://localhost')
+    req.url = isWhole || !search ? stage.place : `${stage.place}${stage.place.includes('?') ? '&' : '?'}${search.slice(1)}`
+    req.headers[TOLD] = toldOf({ id: ++count, stage: true, ...sourceNow() })
+    if (isWhole) dress(req, res, () => scriptsOf([{ children: ON_STAGE }, ...runs()]))
+    proxy.request(req, res)
+  }
   const server = http.createServer((req, res) => {
     if (desk) void media.meet(plain(req.url))
+    if (new URL(req.url.replace(/^\/+/, '/'), 'http://localhost').pathname === `${config?.basePath ?? ''}/__tasweer/stage`) return void showStage(req, res).catch((error) => noStage(res, error.message))
     front.handle(req, res, async () => {
       await there()
       if (res.destroyed) return
@@ -174,6 +210,8 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
         return void res.end(notePage('Сайт не запустился', failure?.why ?? ''))
       }
       tell(req, res)
+      const { url } = req
+      if (isForPage(req)) res.on('finish', () => res.statusCode === 200 && (stage.place = url))
       proxy.request(req, res)
     })
   })
@@ -185,13 +223,18 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   })
   const port = await listen(server, wanted, isOnly)
 
+  /** The server that the data are to come from, if it is another one, as Next has to know it. */
+  const sourceNow = () => {
+    const source = desk.dataSource()
+    const others = (desk.options.data ?? []).filter((one) => one !== source).map(({ url }) => new URL(url).origin)
+    return source && { source, writes: desk.sessions.data.writes, others, own: ['localhost', '127.0.0.1'].map((host) => `http://${host}:${port}`) }
+  }
   /** Tells Next what the page is to be like: with the data of another server, or without any. */
   const tell = (req, res) => {
     if (/\/_next\/(?!data\/)/.test(req.url)) return
-    const [state, source] = [stateOf(req), desk.dataSource()]
+    const [state, source] = [stateOf(req), sourceNow()]
     const id = ++count
-    const others = (desk.options.data ?? []).filter((one) => one !== source).map(({ url }) => new URL(url).origin)
-    req.headers[TOLD] = toldOf({ id, ...(state && { state }), ...(source && { source, writes: desk.sessions.data.writes, others, own: ['localhost', '127.0.0.1'].map((host) => `http://${host}:${port}`) }) })
+    req.headers[TOLD] = toldOf({ id, ...(state && { state }), ...source })
     // What Next has kept of an earlier page is not what is asked for now.
     if (state || source || read.size) req.headers['cache-control'] = 'no-cache'
     if (state !== 'loading' || !isForPage(req)) return
@@ -222,14 +265,28 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     const { page: project } = desk
     const classes = project.draftClasses().join('\n')
     if (!fs.existsSync(classFile) || fs.readFileSync(classFile, 'utf8') !== classes) fs.writeFileSync(classFile, classes)
-    copies.keep(copiesOf(project, resolve))
+    copies.keep(copiesOf(project, resolve, stage?.isOn ? stage : null))
   }
+  const icons = new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'))
   /** Data and articles that the page may be made of: those that the code has read, and those that it asks for by name. */
   const loaded = () => {
     const { project } = desk
     const named = new Set(project.codes(project.phrases()).flatMap(([, code]) => code.match(/[^\s/"'`()]+\.(md|json)\b/g) ?? []))
     return [...new Set([...read, ...filesNow().filter((file) => /\.mdx$/.test(file) || named.has(path.basename(file)))])].map((file) => path.join(root, file))
   }
+
+  /** Asks Next for a page, as a browser would, and reads it as far as these words. */
+  const ask = (address, cookie, until) =>
+    new Promise((done, fail) => {
+      const headers = { host: `localhost:${port}`, accept: 'text/html', 'sec-fetch-dest': 'iframe', ...(cookie && { cookie }), [TOLD]: toldOf({ id: 0, stage: true, ...sourceNow() }) }
+      const asked = http.get({ host: '127.0.0.1', port: nextPort, path: address, headers }, (answer) => {
+        const to = answer.headers.location && new URL(answer.headers.location, `http://localhost:${port}${address}`)
+        let text = ''
+        const end = () => done({ status: answer.statusCode, location: to ? to.pathname + to.search : undefined, text })
+        answer.setEncoding('utf8').on('data', (piece) => ((text += piece), text.includes(until) && (end(), asked.destroy()))).on('end', end).on('error', end)
+      })
+      asked.setTimeout(PATIENCE, () => asked.destroy(new Error('Next.js не отвечает.'))).on('error', fail)
+    })
 
   const openHere = async (src, listening) => {
     const base = `${config.basePath}/`
@@ -246,6 +303,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       resolve: async (source, importer) => resolve(source, importer),
       async refresh(files, said) {
         if (files.some(isStyle)) fs.writeFileSync(touchFile, '')
+        if (stage.isOn) await stage.draw()
         lay()
         const isShared = (file) => file.startsWith('public/') && !said.has(file)
         if (files.some((file) => (isPicture(file) ? desk.isOld(file) : isShared(file)))) reload()
@@ -255,6 +313,16 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       send: lines.send,
       modules: () => [],
       loaded,
+      icons,
+    })
+    stage = new Stage({
+      project: () => desk.page,
+      about: () => ({ src, ends: config.pageExtensions, home: base, wrap: desk.options.wrap }),
+      files: filesNow,
+      resolve,
+      nameOf: (file) => beside(path.posix.dirname(addedAt(STAGE)), desk.page.created().includes(file) ? addedAt(file) : file),
+      lay,
+      ask,
     })
     lay()
     watcher ??= watch(root, (event, file) => {
@@ -265,9 +333,13 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       if (isPicture(rel)) desk.renew([rel])
       // With the last draft written down nothing has to lie beside the site any more.
       if (desk.project.edits.length || copies.there.size) lay()
+      if (isCode(rel)) stage.renew(rel)
       if (read.has(rel)) lines.send('again')
     })
   }
+
+  /** What every page of the site runs before its own code. */
+  const runs = () => [{ children: pageScript(`${config.basePath}/`) }, ...(desk.dataSource() ? [{ children: shim(`${config.basePath}/`, desk.dataSource(), desk.sessions.data.writes) }] : [])]
 
   /** Starts Next, in the place of the one that runs. */
   const begin = async () => {
@@ -285,8 +357,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     if (!desk) await openHere(src, mine.ready.then(() => url))
     nextPort = await mine.ready
     proxy = proxyTo(nextPort, (error) => `Next.js не отвечает. ${error.message}`)
-    const head = () => scriptsOf([{ children: pageScript(`${config.basePath}/`) }, ...(desk.dataSource() ? [{ children: shim(`${config.basePath}/`, desk.dataSource(), desk.sessions.data.writes) }] : []), { children: states(`${config.basePath}/`) }, { children: launcher(`${config.basePath}/`) }])
-    front.opened({ desk, head, stage: head })
+    front.opened({ desk, head: () => scriptsOf([...runs(), { children: states(`${config.basePath}/`) }, { children: launcher(`${config.basePath}/`) }]) })
     return url
   }
   /** The same while somebody may be waiting for a page. */
@@ -320,6 +391,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       const last = running
       running = proxy = null
       last?.stop()
+      icons.close()
       lines.close()
       server.close()
     },
