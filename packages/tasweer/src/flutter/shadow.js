@@ -61,9 +61,10 @@ export class Shadow {
     this.#page()
     const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text)
     put('bridge.dart', fs.readFileSync(path.join(PARTS, 'bridge.dart'), 'utf8'))
-    // Only a newer Dart tells by itself where something was made.
-    const knows = fs.existsSync(path.join(this.sdk, 'bin', 'cache', 'dart-sdk', 'lib', 'developer', 'creation_tracking.dart'))
-    put('place.dart', fs.readFileSync(path.join(PARTS, knows ? 'place.dart' : 'place_before.dart'), 'utf8'))
+    // Only the widgets of a newer Flutter tell Dart itself where they were made.
+    const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
+    const tells = fs.existsSync(framework) && fs.readFileSync(framework, 'utf8').includes('track-creation-locations')
+    put('place.dart', fs.readFileSync(path.join(PARTS, tells ? 'place.dart' : 'place_before.dart'), 'utf8'))
     put('version.dart', versionIn(0))
     const args = takesArgs ? ['List<String> args', 'args'] : ['', '']
     const { phone, isOnlyThere } = usedOn(root)

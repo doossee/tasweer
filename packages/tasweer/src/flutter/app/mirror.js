@@ -321,6 +321,21 @@
   news.addEventListener('places', (e) => learn(JSON.parse(e.data)))
   news.addEventListener('problem', (e) => flag('code', JSON.parse(e.data).text))
   news.addEventListener('reload', () => location.reload())
+  /** The newest code that is known to run. A page that has lost the tool, after a long sleep of the computer for instance, hears nothing of it and has to begin anew. */
+  let newest = 0
+  let late = 0
+  const follow = () => {
+    clearTimeout(late)
+    if (document.hidden || last[1] >= newest) return
+    late = setTimeout(() => {
+      if (last[1] < newest) app ? location.reload() : follow()
+    }, LATE)
+  }
+  news.addEventListener('ran', (e) => {
+    newest = JSON.parse(e.data).version
+    follow()
+  })
+  document.addEventListener('visibilitychange', follow)
   addEventListener('pagehide', () => news.close())
 
   window.tasweerMirror = {

@@ -8,6 +8,7 @@ import { isDart } from '../dart/module.js'
 import { openDesk } from '../desk.js'
 import { EditError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
+import { keep } from './keeper.js'
 import { FlutterProject } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow } from './shadow.js'
@@ -15,6 +16,8 @@ import { filesIn, placesOf, Shadow } from './shadow.js'
 const MIRROR = fileURLToPath(new URL('./app/mirror.js', import.meta.url))
 const NEWS = '/__tasweer/flutter/news'
 const SCRIPT = '/__tasweer/flutter/mirror.js'
+/** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
+const NAMES = /^\/(main_module\.bootstrap\.js|reloaded_sources\.json)(\?|$)/
 
 /** A port that nobody has, this one if it is free. */
 const freePort = (wanted = 0) =>
@@ -87,7 +90,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     shadow.number(version)
     tell('places', { version, files: told })
     places = { version, files: { ...places.files, ...told } }
-    return runner.reload()
+    const problem = await runner.reload()
+    if (!problem) tell('ran', { version })
+    return problem
   }
   /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
   const compile = async (changed) => {
@@ -159,15 +164,22 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
   try {
     await runner.open((step) => log(step))
+    await keep(runner.address, () => runner.isOpen)
   } catch (error) {
     const [first] = problemsIn(error.message)
     throw new StartError(first ? `приложение не собирается: ${saidOf(error.message)}.` : `приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)
   }
 
   const pass = (req, res, address = req.url) => {
-    const upstream = http.request({ host: '127.0.0.1', port: runner.port, method: req.method, path: address, headers: { ...req.headers, host: `127.0.0.1:${runner.port}` } }, (answer) => {
-      res.writeHead(answer.statusCode, answer.headers)
-      answer.pipe(res)
+    const names = NAMES.test(address)
+    const headers = { ...req.headers, host: `127.0.0.1:${runner.port}`, ...(names && { 'accept-encoding': 'identity' }) }
+    const upstream = http.request({ host: '127.0.0.1', port: runner.port, method: req.method, path: address, headers }, (answer) => {
+      if (!names || answer.statusCode !== 200) return void answer.pipe(res.writeHead(answer.statusCode, answer.headers))
+      answer.toArray().then((parts) => {
+        const said = Buffer.concat(parts).toString().replaceAll(`${runner.address}/`, '/')
+        const { 'transfer-encoding': _, ...own } = answer.headers
+        res.writeHead(200, { ...own, 'content-length': Buffer.byteLength(said) }).end(said)
+      }, () => res.destroy())
     })
     upstream.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end('Приложение сейчас не отвечает.')))
     req.pipe(upstream)

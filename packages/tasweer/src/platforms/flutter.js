@@ -5,8 +5,7 @@ import { StartError } from '../errors.js'
 import { packagesOf } from '../flutter/packages.js'
 
 /** The first one whose apps take new code in any browser without losing their place. */
-const LEAST = [3, 35]
-const SAID = '3.35'
+const LEAST = [3, 38]
 
 const textOf = (root) => (fs.existsSync(path.join(root, 'pubspec.yaml')) ? fs.readFileSync(path.join(root, 'pubspec.yaml'), 'utf8') : '')
 
@@ -21,7 +20,7 @@ export const flutter = {
     if (!packages?.sdk || !fs.existsSync(packages.sdk)) throw new StartError(`в ${root} не установлены зависимости. Выполните flutter pub get и запустите снова.`, 'install')
     const version = packages.version ?? fs.readFileSync(path.join(packages.sdk, 'version'), 'utf8').trim()
     const [major, minor] = version.split('.').map(Number)
-    if (major < LEAST[0] || (major === LEAST[0] && minor < LEAST[1])) throw new StartError(`нужен Flutter ${SAID} или новее, а в проекте ${version}.`)
+    if (major < LEAST[0] || (major === LEAST[0] && minor < LEAST[1])) throw new StartError(`нужен Flutter ${LEAST.join('.')} или новее, а в проекте ${version}.`)
     return { version, sdk: packages.sdk }
   },
 
