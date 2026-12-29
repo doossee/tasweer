@@ -75,6 +75,13 @@ test('слова из файла с данными правятся в свое�
   const at = (text, before, after) => proseAt([['plans.json', PLANS]], { text, before, after }).map((p) => `${p.name}:${p.index}`)
   assert.deepEqual(at('Выбрать', ['Чат', 'Один'], ['Два "ряда"', 'Чат']), ['cta:0'], 'номер записи не читают на странице')
   assert.deepEqual(at('Выбрать', ['Звонок', 'Чат'], []), ['cta:1'])
+  // The last thing of a list, with nothing of the file after it on the page.
+  const cards = [['One', 890], ['Two', 1490], ['Three', 2490]].map(([name, price], id) => ({ id, name, price, cta: 'Choose' }))
+  const read = cards.flatMap((card) => [card.name, String(card.price), card.cta])
+  for (const [i, text] of [...read.entries()].filter(([, text]) => text === 'Choose')) {
+    const [before, after] = [read.slice(Math.max(0, i - 4), i).reverse(), read.slice(i + 1, i + 5)]
+    for (const code of [JSON.stringify(cards), JSON.stringify(cards, null, 2)]) assert.deepEqual(proseAt([['a.json', code]], { text, before, after }).map((p) => p.index), [(i - 2) / 3])
+  }
   assert.deepEqual(at('Два "ряда"', ['Выбрать'], ['Чат']), ['name:0'])
   assert.deepEqual([at('Чат', ['Нет такого'], []), at('cta', ['Чат'], [])], [[], []])
   // A number stays one for as long as it is one, and is known only by what stands around it.

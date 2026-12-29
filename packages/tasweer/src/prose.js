@@ -79,10 +79,12 @@ export function findProse(file, code, text) {
 const NEAR = 160
 /** How many of the texts that stand around on the page, the nearest ones first, stand around this place too. Fewer than one more tells how close they are. */
 function around(file, code, { start, end, name, signs }, before, after) {
-  // A list of data, and what a file tells of itself, may be shown in any order.
+  // A list of data, and what a file tells of itself, may be shown in any order. The things of a list are alike, so what is read next to a place tells more than what is read further on.
   if (name || !signs) {
-    const far = [...before, ...after].map((text) => Math.min(...findProse(file, code, text).map((place) => Math.abs(place.start - start)))).filter(Number.isFinite)
-    return far.length + 1 / (2 + far.reduce((sum, one) => sum + one, 0))
+    const far = [before, after].flatMap((texts) =>
+      texts.map((text, i) => Math.min(...findProse(file, code, text).flatMap((place) => (place.start === start ? [] : [Math.abs(place.start - start)]))) / 2 ** i))
+    const found = far.filter(Number.isFinite)
+    return found.length + 1 / (2 + found.reduce((sum, one) => sum + one, 0))
   }
   let count = 0
   for (const text of after) {
