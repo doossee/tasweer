@@ -459,6 +459,8 @@ class _Look {
       if (widget.color != null) next = next.with_(isVeil: true);
       _menu = widget.dismissible && widget.color == null ? (e, _boxes.length) : null;
     }
+    // A drawer that is open has a veil of its own under it.
+    if (widget is BlockSemantics && widget.blocking && !_isMadeBy<ModalBarrier>(e)) next = next.with_(isVeil: true);
     if (e is RenderObjectElement) next = _draw(e, next);
     if (widget is EditableText) next = next.with_(isField: true);
     if (widget is ErrorWidget) _fault ??= widget.message.split('\n').first;
@@ -468,6 +470,15 @@ class _Look {
     if (!_hasTheme && name == 'Theme') _paint(widget);
     if (name == '_MenuPanel') _panel = e;
     e.debugVisitOnstageChildren((Element child) => _visit(child, next));
+  }
+
+  bool _isMadeBy<T extends Widget>(Element e) {
+    bool isMade = false;
+    e.visitAncestorElements((Element up) {
+      isMade = up.widget is T;
+      return false;
+    });
+    return isMade;
   }
 
   /// What cannot be seen at all is not on the page: the hint of a field under its label, or the other side of two that fade into each other.

@@ -624,6 +624,8 @@ const text = [letters(['style']), align, long]
 const box = [insets('p', ['padding']), insets('m', ['margin']), painted, width, tall, ...bounds(['constraints'])]
 const grid = (path) => [always('grid'), one('cols', 'grid-cols', [...path, 'crossAxisCount'], number()), one('gapX', 'gap-x', [...path, 'crossAxisSpacing'], size), one('gapY', 'gap-y', [...path, 'mainAxisSpacing'], size)]
 const padded = [insets('p', ['padding'])]
+/** An empty box that keeps two others apart has a size of one way, and nobody would see another. */
+const apart = (part, name, other) => ({ ...part, read: (d) => (argOf(d.call, 'child') || argOf(d.call, name) || !argOf(d.call, other) ? part.read(d) : { classes: [], can: [] }) })
 
 /** @type {Record<string, Part[]>} */
 const PARTS = {
@@ -634,7 +636,7 @@ const PARTS = {
   Padding: padded, AnimatedPadding: padded, SliverPadding: padded,
   Row: flex, Column: flex,
   Wrap: [always('flex', 'flex-wrap'), pick('justify', ['alignment'], 'WrapAlignment', { ...JUSTIFY }), one('gapX', 'gap-x', ['spacing'], size), one('gapY', 'gap-y', ['runSpacing'], size)],
-  SizedBox: [width, tall], ConstrainedBox: bounds(['constraints']), LimitedBox: [], AspectRatio: [aspect], Opacity: [opacity], AnimatedOpacity: [opacity],
+  SizedBox: [apart(width, 'width', 'height'), apart(tall, 'height', 'width')], ConstrainedBox: bounds(['constraints']), LimitedBox: [], AspectRatio: [aspect], Opacity: [opacity], AnimatedOpacity: [opacity],
   ClipRRect: [radius(['borderRadius'])],
   Card: [one('bg', 'bg', ['color'], color), shape(['shape']), height(['elevation']), insets('m', ['margin'])],
   Material: [one('bg', 'bg', ['color'], color), radius(['borderRadius']), height(['elevation'])],

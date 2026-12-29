@@ -64,7 +64,17 @@ test('раскладка меняется порядком, выравниван
   [`Row(children: [Expanded(child: Text('а')), Text('б')])`, { '/stretch': null }, `Row(children: [Text('а'), Text('б')])`, { tag: 'Text' }],
   [`Stack(children: [Positioned(top: 8, left: 8, child: Text('а'))])`, { '/top': 'top-24', '/left': null, '/right': 'right-0' }, `Stack(children: [Positioned(top: 24, right: 0, child: Text('а'))])`, { tag: 'Text' }],
   [`SizedBox(height: 8)`, { '/h': 'h-24' }, `SizedBox(height: 24)`],
+  [`SizedBox(height: 8, child: Text('а'))`, { '/w': 'w-24' }, `SizedBox(height: 8, width: 24, child: Text('а'))`],
 ]))
+
+test('у промежутка между блоками один размер', async () => {
+  for (const [widget, can] of [[`SizedBox(height: 8)`, ['h']], [`SizedBox(width: 8)`, ['w']], [`SizedBox(width: 8, height: 8)`, ['w', 'h']], [`SizedBox(height: 8, child: Text('а'))`, ['w', 'h']]]) {
+    lab.put('lib/page.dart', pageWith(widget))
+    lab.project.load({ edits: [], sources: {} })
+    const { elements } = await lab.project.model()
+    assert.deepEqual(elements[lab.at('lib/page.dart', 'SizedBox')].className.can, can, widget)
+  }
+})
 
 test('отступы и цвета проекта берутся по именам, и файл с ними подключается сам', async () => {
   await assert.rejects(dressed(`Container(color: isOn ? Colors.white : Colors.red)`, { '/bg': 'bg-primary' }), /собирается в коде/)
