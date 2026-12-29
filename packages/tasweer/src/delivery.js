@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { checksOf, isCommand, managerOf, run, tail } from './checks.js'
 import { ask, dataOf } from './claude.js'
+import { whyNot } from './refusal.js'
 import { slug } from './slug.js'
 import { isPicture } from './sources.js'
 
@@ -261,7 +262,8 @@ export class Delivery {
     const { repo } = this.host
     const answer = await repo.call(['ls-remote', '--exit-code', '--heads', this.server, `refs/heads/${branch}`], { env: await repo.unattended(), timeout: 30_000 }).catch((error) => {
       if (error.code === 2) return ''
-      throw new Error(`Сервер не отвечает или не пускает. Проверьте связь и попробуйте ещё раз.\n${tail(error.stderr ?? '', 4, 600)}`.trim())
+      const said = error.stderr ?? ''
+      throw new Error(`${whyNot(error.killed ? 'timeout' : said) ?? 'Сервер не отвечает или не пускает. Проверьте связь и попробуйте ещё раз.'}\n${tail(said, 4, 600)}`.trim())
     })
     return answer.split('\t')[0] || null
   }
@@ -965,8 +967,9 @@ export class Delivery {
       this.refused = 'push'
       throw new Error(`Проверка проекта перед отправкой (pre-push) не пропустила ветку. Можно отправить без проверки.\n${reason}`)
     }
-    if (/permission denied|could not read|authentication failed|access denied|not allowed to push/i.test(reason)) throw new Error(`Сервер не пустил. Проверьте, что с этого компьютера работает git push.\n${reason}`)
-    throw new Error(`Сервер не принял ветку.\n${reason}`)
+    // About a branch that it has seen the server says itself what is wrong.
+    const why = /^ ! \[/m.test(done.log) && !/not allowed to push/i.test(reason) ? null : whyNot(reason, 'git push')
+    throw new Error(`${why ?? 'Сервер не принял ветку.'}\n${reason}`)
   }
 
   /** What there is to put right, for Claude: a line for the talk, and the details that the person has seen already. */
