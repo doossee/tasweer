@@ -38,6 +38,8 @@ const GIVEN = 'Этот рисунок получает свой вид из н�
 const LONG = 4000
 
 const newId = () => randomBytes(4).toString('hex')
+/** What the browser and its tools go by. A picture called so would hide it from the file, and from what the dev server adds there. */
+const GLOBAL = /^(window|document|self|global|globalThis|location|history|navigator|screen|event|console|fetch|process|module|exports|require)$/
 const isVector = (file) => /\.svg$/i.test(file)
 const isFar = (address) => /^([a-z][a-z\d+.-]*:|\/\/)/i.test(address)
 const normal = (address) => {
@@ -541,6 +543,7 @@ export class Images {
     const own = /^([A-Z]\w*)?$/.test(tail) ? tail : ''
     const cased = like && /^[A-Z]/.test(like.local) ? plain[0].toUpperCase() + plain.slice(1) : plain
     const isFree = (name) => {
+      if (GLOBAL.test(name)) return false
       try {
         parseSource(`let ${name}`)
       } catch {

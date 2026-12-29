@@ -1,9 +1,10 @@
 // Pictures that come from outside: dropped, pasted or picked from a folder. Those for Claude are kept here, and what becomes of the others lib/photos.ts knows.
 import { useEffect, useRef, useState } from "react"
 
-import { keepPicture, keptUrl, ownUrl, type OwnPicture, type Photo } from "@/lib/api"
+import { fetchPicture, keepPicture, keptUrl, ownUrl, type OwnPicture, type Photo } from "@/lib/api"
 import { TYPE } from "@/lib/clip"
 import { GIVEN } from "@/lib/desktop"
+import { awayIn, type Away } from "@/lib/dragged"
 import { FROM_FIGMA, isOfFigma, isWritten, picturesIn, SVG } from "@/lib/pasted"
 
 /** `url` is what Claude looks at, a data: address, and `photo` the file itself: the person may ask to put it on the site, or do that without Claude. */
@@ -44,6 +45,17 @@ export async function ownFile(picture: OwnPicture): Promise<File> {
   const file = new File([blob], picture.file.split("/").at(-1)!, { type: blob.type })
   homes.set(file, picture.file)
   return file
+}
+
+const isFar = (url: string) => /^https?:/i.test(url)
+/** A picture of another page. The code of the page may have it whole, and otherwise the server fetches it: a browser would not let the editor do that. */
+async function fileFrom({ urls, alt }: Away): Promise<File> {
+  const far = urls.filter(isFar)
+  if (far.length) return fileOf(await fetchPicture({ urls: far, alt }))
+  const [url] = urls.filter((url) => /^data:image\//i.test(url))
+  if (!url) throw new Error("Эту картинку её сайт показывает только у себя. Сохраните её на компьютер и перетащите файл")
+  const blob = await (await fetch(url)).blob()
+  return new File([blob], `${alt || "картинка"}.${blob.type.slice(6).replace("+xml", "").replace("jpeg", "jpg")}`, { type: blob.type })
 }
 
 const known = new WeakMap<File, Promise<Photo>>()
@@ -94,18 +106,28 @@ export type Pictures = {
   moved: Picture | null
   move(picture: Picture | null): void
   /** Shots of the page itself are only to be looked at. */
-  add(files: Iterable<File>, shots?: boolean): void
+  add(files: Iterable<File> | Promise<File[]>, shots?: boolean): void
   remove(id: number): void
   /** They are held over a part of the window that has its own use for them. */
   hold(e: DragEvent, use: Use): void
-  /** They have been let go there. */
-  take(e: DragEvent): File[]
+  /** They have been let go there. One of another page has to be fetched, and when that fails the person knows why and there is none. */
+  take(e: DragEvent): Promise<File[]>
   /** For a drop or a paste that nobody else has taken. */
   onEvent(e: Event): void
 }
 
+/** Listens for what is dropped or pasted on a page, after the page itself has had it. That something of its own is dragged it need not let through. */
+export function hear(page: Window, listener: (e: Event) => void) {
+  const names = ["paste", "dragover", "drop", "drag"]
+  for (const name of names) page.addEventListener(name, listener, name === "drag")
+  return () => names.forEach((name) => page.removeEventListener(name, listener, name === "drag"))
+}
+const awayOf = ({ dataTransfer: data }: DragEvent) => data && awayIn(data.getData("text/html"), data.getData("text/uri-list"))
 /** The field of a message, and any field where text is only text. */
 const [MESSAGE, FIELD] = ["[data-message]", "input, textarea, [contenteditable]"]
+const fieldOf = (e: Event) => (e.target as Element).closest?.(FIELD) ?? null
+/** While something is dragged its page is told of that all the time. After so many milliseconds of silence it is not from here. */
+const SILENCE = 700
 
 type Options = {
   say(text: string, bad?: boolean): void
@@ -121,9 +143,11 @@ export function usePictures({ say, onAdded, onPaste }: Options): Pictures {
   const [several, setSeveral] = useState(false)
   const [moved, setMoved] = useState<Picture | null>(null)
   const timer = useRef(0)
+  /** When a link or a picture of the site itself was last on its way. */
+  const own = useRef(-SILENCE)
 
-  const add = async (files: Iterable<File>, shots = false) => {
-    const all = [...files]
+  const add = async (files: Iterable<File> | Promise<File[]>, shots = false) => {
+    const all = [...(await files)]
     const images = all.filter((f) => f.type.startsWith("image/"))
     if (!images.length) return void (all.length && say("Claude смотрит только картинки: PNG, JPEG, GIF и WebP", true))
     const opened = await Promise.all(images.map(async (f) => {
@@ -138,32 +162,42 @@ export function usePictures({ say, onAdded, onPaste }: Options): Pictures {
     setList((l) => [...l, ...found].slice(0, MOST))
     onAdded()
   }
+  /** It comes from another page. Whether it is a picture or a link shows only when it is let go. A field takes either as text. */
+  const isAway = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("text/uri-list")) && performance.now() - own.current > SILENCE && !fieldOf(e)
   const hold = (e: DragEvent, use: Use) => {
     const { dataTransfer: data } = e
-    if (!moved && !data?.types.includes("Files")) return
+    const isFile = data?.types.includes("Files")
+    if (!moved && !isFile && !isAway(e)) return
     e.preventDefault()
     data!.dropEffect = "copy"
     if (moved) return
-    const images = [...data!.items].filter((i) => i.type.startsWith("image/")).length
+    const images = isFile ? [...data!.items].filter((i) => i.type.startsWith("image/")).length : 1
     setHeld(images ? use : null)
     setSeveral(images > 1)
     // While something is held over the window this comes again and again, even when it does not move.
     clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setHeld(null), 600)
   }
-  const take = (e: DragEvent) => {
+  const take = async (e: DragEvent) => {
     e.preventDefault()
     clearTimeout(timer.current)
     setHeld(null)
     setMoved(null)
-    return moved ? [moved.file] : [...e.dataTransfer!.files]
+    if (moved) return [moved.file]
+    const { files, types } = e.dataTransfer!
+    if (types.includes("Files")) return [...files]
+    const away = awayOf(e)
+    if (!away) return say("Это ссылка на страницу, а не картинка. Перетащите саму картинку", true), []
+    if (away.urls.some(isFar)) say("Скачиваю картинку")
+    return fileFrom(away).then((file) => [file], (error) => (say(error.message, true), []))
   }
   const onEvent = (e: Event) => {
+    if (e.type === "drag") return void (own.current = performance.now())
     if (e.defaultPrevented || moved) return
+    const inField = fieldOf(e)
+    const inMessage = inField?.matches(MESSAGE)
     if (e.type === "paste") {
-      const { clipboardData: data, target } = e as ClipboardEvent
-      const inField = (target as Element).closest?.(FIELD)
-      const inMessage = inField?.matches(MESSAGE)
+      const { clipboardData: data } = e as ClipboardEvent
       // Blocks of the site have their own way back to it.
       if (!data || (!inMessage && data.types.includes(TYPE))) return
       const files = picturesIn(data)
@@ -178,15 +212,16 @@ export function usePictures({ say, onAdded, onPaste }: Options): Pictures {
       return say(FROM_FIGMA)
     }
     if (e.type === "dragover") return hold(e as DragEvent, "claude")
-    if ((e as DragEvent).dataTransfer?.types.includes("Files")) add(take(e as DragEvent))
+    const drop = e as DragEvent
+    if (drop.dataTransfer?.types.includes("Files") || isAway(drop) || (inMessage && awayOf(drop))) add(take(drop))
   }
   const latest = useRef(onEvent)
   latest.current = (e) => (e.type === GIVEN ? void add((e as CustomEvent<Parameters<typeof fileOf>[0][]>).detail.map(fileOf)) : onEvent(e))
   useEffect(() => {
     const listener = (e: Event) => latest.current(e)
-    const names = ["paste", "dragover", "drop", GIVEN]
-    for (const name of names) window.addEventListener(name, listener)
-    return () => names.forEach((name) => window.removeEventListener(name, listener))
+    window.addEventListener(GIVEN, listener)
+    const deaf = hear(window, listener)
+    return () => (window.removeEventListener(GIVEN, listener), deaf())
   }, [])
   return { list, held: moved ? "site" : held, several: several && !moved, moved, move: setMoved, add, remove: (id) => setList((l) => l.filter((p) => p.id !== id)), hold, take, onEvent }
 }

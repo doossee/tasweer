@@ -7,7 +7,7 @@ import { weighPicture, type Model } from "@/lib/api"
 import { isDrawing, likenessOf } from "@/lib/drawings"
 import { useCut } from "@/lib/framing"
 import { lighter } from "@/lib/lighter"
-import { fileName, sourceOf, widthOn } from "@/lib/photos"
+import { fileName, sourceOf, tooWide, widthOn } from "@/lib/photos"
 import { weightOf } from "@/lib/words"
 
 /** What the button that moves a picture is for. */
@@ -73,6 +73,7 @@ export function PictureField({ model, dom, onSwap, onMove, onLighten }: Props) {
   const cut = useCut(dom, model)
   if (!src) return null
   const name = isDrawing(dom) ? "Рисунок в коде" : fileName(src)
+  const wide = size && tooWide(dom, src, size)
   const about = [size?.width && size.height && `${size.width} × ${size.height}`, bytes !== null && weightOf(bytes)].filter(Boolean).join(" · ")
   return (
     <div data-picture="" className="flex items-start gap-3">
@@ -90,6 +91,7 @@ export function PictureField({ model, dom, onSwap, onMove, onLighten }: Props) {
           {name}
         </PanelNote>
         {about && <PanelNote className="tabular-nums">{about}</PanelNote>}
+        {wide && <PanelNote>На странице она шире, {wide}, и поэтому выглядит размыто</PanelNote>}
         <div className="flex flex-wrap gap-1.5">
           <Button variant="secondary" size="sm" onClick={onSwap}>
             <ImageUp />

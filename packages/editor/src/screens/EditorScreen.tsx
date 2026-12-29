@@ -1229,19 +1229,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const latestModel = useRef(model)
   latestModel.current = model
   /** Pictures have been let go over the page, or put down there by a press. */
-  const putPictures = async (files: File[], goal: Goal, tree: Tree) => {
+  const putPictures = async (coming: File[] | Promise<File[]>, goal: Goal, tree: Tree) => {
     const node = goal.over && holderOf(model, tree, goal.over.dom, entered)
     const turn = turns.current
     const was = new Set(model.edits.map((e) => e.uid))
     setCarried(null)
-    const put = await photos.put(files, goal)
-    if (!put) return void (given && setCarried({ files }))
-    const made = put.model
+    const put = await photos.put(coming, goal)
+    if (!put) return void (given && setCarried({ files: given }))
+    const { model: made, files } = put
     if (node) follow(turn, node.id, tree.byId.get(node.id)!.indexOf(node))
     // Out of the chat it has come here instead of going to Claude.
     const own = pictures.list.filter((p) => files.includes(p.file))
     for (const { id } of own) pictures.remove(id)
-    if (given || own.length || put.heavy || told >= TOLD) return
+    if (given || own.length || put.told || told >= TOLD) return
     setTold(told + 1)
     // It may have been meant for Claude.
     const run = async () => {
@@ -1252,9 +1252,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     say(files.length > 1 ? "Картинки стоят на сайте" : "Картинка стоит на сайте", false, { label: "Отдать Claude", run })
   }
   /** They have no place on the site yet, and look for one. */
-  const bringPictures = (files: File[]) => {
+  const bringPictures = (coming: File[] | Promise<File[]>) => {
     pickTool("select")
-    void photos.put(files, null)
+    void photos.put(coming, null)
   }
   const takesPictures = !staged && !model.showOriginal
   /** A picture that comes without a place goes where it is meant: over the selected picture or icon, before the words of a button, and otherwise beside the selected block. One that is `added` leaves the others as they are. */

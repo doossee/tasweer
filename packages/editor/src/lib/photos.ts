@@ -151,10 +151,23 @@ export function seenOf(dom: Element, all: Rect = dom.getBoundingClientRect()): R
   return { left, top, right, bottom }
 }
 
+type Size = { width: number; height: number }
 /** How wide the whole picture is on the page, with the parts that its frame cuts off. */
-export function widthOn(dom: Element, { width, height }: { width: number; height: number }): number {
+export function widthOn(dom: Element, { width, height }: Size): number {
   const box = dom.getBoundingClientRect()
-  return Math.max(box.width, (box.height * width) / height)
+  const [across, down] = [box.width, (box.height * width) / height]
+  const { objectFit, backgroundSize } = lookOf(dom)
+  const fit = isImage(dom) || isDrawing(dom) ? objectFit : backgroundSize
+  const shown = /^(contain|scale-down)/.test(fit) ? Math.min(across, down) : Math.max(across, down)
+  return /^(none|scale-down|auto)/.test(fit) ? Math.min(width, shown) : shown
+}
+
+/** A picture that is drawn so many times larger than it is looks blurred. */
+const BLURRED = 1.2
+/** How wide the page draws a picture that has too few pixels for that. Null for one that is sharp, as a drawing always is. */
+export function tooWide(dom: Element, file: string, size: Size): number | null {
+  const shown = widthOn(dom, size)
+  return shown > size.width * BLURRED && !/^data:image\/svg|\.svg([?#]|$)/i.test(file) ? Math.round(shown) : null
 }
 
 /** The block that something put at a place is going to be in. */
@@ -275,18 +288,25 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
     const [was, now] = [all.reduce((sum, one) => sum + one.was, 0), all.reduce((sum, { file }) => sum + file.size, 0)]
     say(`${all.length > 1 ? "Картинки весят" : "Картинка весит"} ${weightOf(was)}, страница будет открываться дольше`, false, { label: `Уменьшить до ${weightOf(now)}`, run: () => void lighten(all) })
   }
-  /** Without a place they wait for one. Returns what came of it, and whether there is still something to say about them. */
-  const put = async (files: File[], goal: Goal | null) => {
+  /** Without a place they wait for one. Returns what came of it, and whether the person is told more about them. Some are still on their way here, and may not come. */
+  const put = async (coming: File[] | Promise<File[]>, goal: Goal | null) => {
     setBusy(true)
     try {
+      const files = await coming
+      if (!files.length) return null
       const photos = await Promise.all(files.map(keep))
       if (!goal) return onCarry(files), null
       const box = !goal.over && tree ? boxAt(tree, goal.place) : null
       const heavy = photos.filter((p) => p.heavy).map((photo) => ({ photo, shown: goal.over ? widthOn(goal.over.dom, photo) : box ? roomIn(box) : photo.width }))
       const edit = await editOf(goal, photos, files)
+      // Whether it is blurred shows only when the page has it: its place may follow the size of the picture.
+      const dom = goal.over && photos[0].width < goal.over.dom.getBoundingClientRect().width ? goal.over.dom : null
       const model = edit && (await stage(edit))
       if (model && heavy.length) void offer(heavy, model)
-      return model && { model, heavy: heavy.length > 0 }
+      if (model && dom) await arrived(dom, goal.over!.src)
+      const wide = model && dom && isSeen(dom) && tooWide(dom, photos[0].kept, photos[0])
+      if (wide) say(`Картинка мала для этого места и выглядит размыто: ${photos[0].width} в ширину вместо ${wide}`)
+      return model && { model, files, told: heavy.length > 0 || Boolean(wide) }
     } catch (error) {
       return fail(error as Error), null
     } finally {
