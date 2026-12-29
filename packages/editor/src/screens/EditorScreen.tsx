@@ -48,7 +48,7 @@ import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
-import { faceOf, hasWordsInRow, iconIn, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
+import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -58,7 +58,8 @@ import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { aroundAll, blockOf, chainOf, homeIn, homeOf, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { holderOf, pictureIn, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
-import { usePictures } from "@/lib/pictures"
+import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
+import { keep, usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
 import { isAmong, learnPages, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
@@ -652,8 +653,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** On another page it would go where nobody sees it. */
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
   const insert = (piece: Piece) => {
-    const row = "icon" in piece && target && hasWordsInRow(target, chosen?.doms[0]) ? chosen!.doms[0] : null
-    if (row && "icon" in piece) return void putInto({ into: target!.id, first: true }, sizesIcons(row) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
+    const row = "icon" in piece && target ? rowOf(model, chosen) : null
+    if (row && "icon" in piece) return void putInto({ into: row, first: true }, sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
     void (place ? putInto(place, piece) : setCarried(piece))
   }
 
@@ -1156,7 +1157,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setAsking((n) => n + 1)
     if (text) setAsked(text)
   }
-  const pictures = usePictures(say, () => askClaude())
+  const pictures = usePictures({ say, onAdded: () => askClaude(), onPaste: (files) => pastePictures(files) })
   const photos = usePhotos({
     tree: frame?.tree,
     say,
@@ -1202,7 +1203,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const drawn = icon && frame?.tree ? spotOf(icon.svg, frame.tree) : null
   const iconDoing: IconDoing | null = icon && {
     icon,
-    onOwn: drawn && (() => void photos.swap(drawn)),
+    own: drawn && { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) },
     at: picking?.id === current ? picking.at : null,
     onOpen: (at) => setPicking(at && { id: current, at }),
     async put(choice, places) {
@@ -1250,6 +1251,39 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     void photos.put(files, null)
   }
   const takesPictures = !staged && !model.showOriginal
+  /** A picture that comes without a place goes where it is meant: over the selected picture or icon, before the words of a button, and otherwise beside the selected block. One that is `added` leaves the others as they are. */
+  const putHere = async (file: File, added = false) => {
+    const tree = frame?.tree
+    if (tool !== "select" || !tree) return bringPictures([file])
+    const photo = await keep(file).catch((error) => void say(error.message, true))
+    if (!photo) return
+    const doms = thing?.inner ? [itemOf(thing) ?? []].flat() : more.length ? [] : (chosen?.doms ?? [])
+    const svg = photo.icon ? iconIn(doms) : null
+    const dom = picture ?? (svg && canReplace(model, tree, svg, entered) ? svg : null)
+    const over = dom && !added ? spotOf(dom, tree) : null
+    const row = photo.icon && target ? rowOf(model, chosen) : null
+    const to: Place | null = thing?.inner ? null : row ? { into: row, first: true } : place
+    if (over || to) void putPictures([file], over ? { over } : { place: to! }, tree)
+    else setCarried({ files: [file] })
+  }
+  /** What a menu puts on the site: a picture that has been copied elsewhere, or a block. Of blocks it is known without asking the browser, which may ask the person in turn. */
+  const pasteAny = async () => {
+    if (clip && !(await isClipboardOpen())) return paste(clip)
+    const file = await askClipboard().catch((error) => clip ? null : void say(error.message, true))
+    if (file) takesPictures ? void putHere(file) : pictures.add([file])
+    else if (clip) paste(clip)
+    else if (file === null) say("В буфере нет ни блока, ни картинки")
+  }
+  /** Figma and sites of icons give drawings, and these are parts of a page. Anything else may be a shot of something that Claude is to look at, and the person says when it is not. */
+  const pastePictures = (files: File[]) => {
+    if (!takesPictures || files.length > 1) return false
+    const [file] = files
+    if (file.type === SVG) return void putHere(file), true
+    if (picture) say("Картинка в чате, и Claude её увидит", false, { label: "Поставить вместо выбранной", run: () => void latestPut.current(file) })
+    return false
+  }
+  const latestPut = useRef(putHere)
+  latestPut.current = putHere
   const shoot = async () => {
     const shot = await shootPage(canvas.current!, where().width)
     shot ? pictures.add([shot], true) : say("Снимок не получился", true)
@@ -1309,10 +1343,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       alike={twins}
       thing={thing}
       onThing={onThing}
-      clip={Boolean(clip)}
+      clip={Boolean(clip) || canAsk()}
       look={Boolean(look)}
       actions={actions}
-      doing={{ ...doing, ...clipboard, paste: () => clip && paste(clip), ask: () => askClaude(), whole: onThing.leave, reload }}
+      doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload }}
       onSelect={pick}
       onSelectAll={selectAll}
     />
@@ -1464,6 +1498,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           onOpenChange={setInserting}
           onInsert={insert}
           onPicture={() => photos.pick(place)}
+          onPaste={(file) => void putHere(file, true)}
           ref={plus}
         />
       )}
@@ -1798,6 +1833,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           trees={devices.flatMap((d) => frames[d.id]?.tree ?? [])}
           plus={plus}
           note={photos.choice.over ? "Наведите на картинку, чтобы примерить её" : (goesTo ?? "Выберите картинку, потом место на сайте")}
+          say={say}
         />
       )}
       {problems && (

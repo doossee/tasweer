@@ -21,7 +21,7 @@ type Props = {
   /** The thing of a list that is meant, or that the block stands in. */
   thing: Thing | null
   onThing: ThingDoing
-  /** There is a copied block, or a copied look. */
+  /** There may be something to paste, a block or a picture, and there is a copied look. */
   clip: boolean
   look: boolean
   actions: Actions

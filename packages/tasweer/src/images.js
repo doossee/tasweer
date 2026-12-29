@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import MagicString from 'magic-string'
 import { isHeavy, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
-import { deafTo, drawnFrom, fileOfTag, fitted, goneFrom, inColorAround, kindOf, linesOf, readCode, readSvg } from './drawings.js'
+import { deafTo, drawnFrom, fileOfTag, fitted, goneFrom, inColorAround, kindOf, LARGE, linesOf, readCode, readSvg, sizeAsIcon } from './drawings.js'
 import { EditError } from './errors.js'
 import { placeless } from './exif.js'
 import { addImports, dropImports, quoteOf } from './imports.js'
@@ -34,8 +34,8 @@ const WAYS = ['shows', 'ends']
 const GONE = 'Этой картинки уже нет. Выберите её ещё раз.'
 const WORKED_OUT = 'Этот рисунок код собирает сам, поэтому файлом его не заменить.'
 const GIVEN = 'Этот рисунок получает свой вид из настроек в коде, а у файла вид уже свой.'
-/** A drawing that is wider or higher than this on the page is no icon in a row of words. */
-const LARGE = 96
+/** A new drawing with more to read than this is better off in a file of its own. */
+const LONG = 4000
 
 const newId = () => randomBytes(4).toString('hex')
 const isVector = (file) => /\.svg$/i.test(file)
@@ -763,9 +763,9 @@ export class Images {
     return { file, fresh, kept, needs: [{ component, imported: like.imported, importPath }], code: `<${component} />` }
   }
 
-  /** What the parts of a drawing are called after, and which names the rest of the code has already. */
-  partsFor({ mod, element: { owner, node } }, given) {
-    const codes = [...this.codes].map(([file, code]) => (file === mod.file ? mod.code.slice(0, node.start) + mod.code.slice(node.end) : code))
+  /** What the parts of a drawing are called after, and which names the rest of the code has already. With `gone` it takes the place of what stands there. */
+  partsFor({ mod, element: { owner, node } }, given, gone = true) {
+    const codes = [...this.codes].map(([file, code]) => (file === mod.file ? (gone ? mod.code.slice(0, node.start) + mod.code.slice(node.end) : mod.code) : code))
     return { name: stemOf(nameFor({ given, owner, kind: 'svg', beside: [] })), isTaken: (id) => codes.some((code) => code.includes(`"${id}"`)) }
   }
 
@@ -900,10 +900,34 @@ export class Images {
     return { lazy: most((el) => el.props.loading === 'lazy'), async: most((el) => el.props.decoding === 'async'), sized: most((el) => has('width')(el) && has('height')(el)) }
   }
 
+  /** Takes in a picture from the editor. `icon`: it is a drawing that may stand in a row of words. */
+  async keep(data) {
+    const about = await this.project.assets.keep(data)
+    return { ...about, ...(this.asIcon(about.kept) && { icon: true }) }
+  }
+
+  /** A drawing that is as small as an icon, with its size. */
+  asIcon(kept) {
+    const text = isVector(kept) ? this.project.assets.read(kept).toString() : null
+    const svg = text && readSvg(text)
+    const size = svg && sizeAsIcon(svg, sizeOfSvg(text))
+    return size ? { svg, size } : null
+  }
+
+  /** A new drawing as code, the way icons stand there. Null for one that is better off as a file. `side` is how high the words beside it let it be. */
+  inWords({ kept, name }, { mod, element, side }) {
+    const { svg, size } = this.asIcon(kept) ?? {}
+    if (!svg) return null
+    const [width, height] = side ? fitted(size, [side, side]) : size.map(Math.round)
+    const code = drawnFrom(svg, { ...this.partsFor({ mod, element }, name, false), mod, element, old: null, attrs: { width, height, 'aria-hidden': true } })
+    return code && code.length <= LONG ? code : null
+  }
+
   /**
    * Puts new pictures on the page. Without any it only tells whether there is a place for one.
-   * @param {{ place: object, pictures: { kept: string, name?: string, file?: string, width?: number, height?: number }[], look?: { stretch?: boolean, fluid?: boolean } }} asked
-   *   `look` is what the page would do to a picture there: `stretch` it to the size of its neighbours, and whether it is `fluid`, so that it never gets wider than its place
+   * @param {{ place: object, pictures: { kept: string, name?: string, file?: string, width?: number, height?: number, written?: boolean }[], look?: { stretch?: boolean, fluid?: boolean, side?: number } }} asked
+   *   `written`: the person has it as code and not as a file. `look` is what the page would do to a picture there: `stretch` it to the size of its neighbours, and whether it is `fluid`, so that it
+   *   never gets wider than its place. With `side` it stands in a row of words that are so high
    */
   async add({ pictures, look = {}, ...input }) {
     const { project } = this
@@ -913,8 +937,13 @@ export class Images {
     const pair = newId()
     const habits = this.habits()
     const [lines, needs, shown, brought] = [[], [], [], []]
-    for (const { width, height, ...picture } of pictures) {
+    for (const { width, height, written, ...picture } of pictures) {
       const { kept } = picture
+      const drawing = written || look.side ? this.inWords(picture, { mod: live, element, side: look.side }) : null
+      if (drawing) {
+        lines.push(drawing)
+        continue
+      }
       const { file, fresh } = await this.place(picture, { from, owner: element.owner })
       shown.push(file)
       const size = isVector(file) ? sizeOfSvg(project.assets.read(kept).toString()) : null
@@ -930,7 +959,8 @@ export class Images {
       // The next one of them must not take the same name.
       project.bring({ file, kept, pair })
     }
-    const done = await project.stage({ ...input, code: lines.join('\n'), needs: needs.map(({ file: _, ...need }) => need), pair, picture: { files: shown } })
+    const picture = shown.length ? { files: shown } : { name: path.posix.basename(pictures[0].name ?? pictures[0].file ?? 'drawing.svg') }
+    const done = await project.stage({ ...input, code: lines.join('\n'), needs: needs.map(({ file: _, ...need }) => need), pair, picture })
     return { ...done, files: [...done.files, ...brought] }
   }
 }

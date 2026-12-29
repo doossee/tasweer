@@ -312,11 +312,23 @@ export function titlesOf(sources: string[]): Map<string, string> {
   return new Map(sources.map((source, i) => [source, words.filter(([name]) => name === words[i][0]).length > 1 ? words[i].join(" ") : words[i][0]]))
 }
 
+/** How high an icon looks right beside words: a little higher than their letters, in steps of four pixels as icons are drawn. */
+export const sideBeside = (dom: Element) => Math.max(12, Math.round((parseFloat(lookOf(dom).fontSize) * 1.2) / 4) * 4)
+
 /** Whether an icon has a place before the words of a block: in a button, a link or a tab that lays out what it holds in a row. */
 export function hasWordsInRow(el: ElementInfo, dom: Element | undefined): boolean {
   if (!dom || !(el.texts.length || el.dynamicText) || !line(dom.textContent)) return false
   const { display, flexDirection } = lookOf(dom)
   return display.endsWith("flex") && flexDirection === "row"
+}
+/** The element of the code that an icon goes into then. A button may be drawn by the link inside of it, which has the words: `<Button asChild><Link>`. */
+export function rowOf(model: Model, node: TreeNode | undefined): string | null {
+  for (let at = node; at && model.elements[at.id]; at = at.children[0]) {
+    const el = model.elements[at.id]
+    if (hasWordsInRow(el, at.doms[0])) return el.id
+    if (!el.props.asChild) break
+  }
+  return null
 }
 
 /** Ways in which some sets draw each of their icons. */

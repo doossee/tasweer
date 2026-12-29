@@ -20,6 +20,8 @@ type Toast = { text: string; bad?: boolean; reload?: boolean; /** What can be do
 export type ToastAct = { label: string; run(): void }
 export type Say = (text: string, bad?: boolean, act?: ToastAct | ToastAct[]) => void
 
+/** Milliseconds for each letter of a message, with some time to notice it. */
+const READING = 60
 /** At the top: the chat, its answers and the choice of variants stand below. */
 const toastVariants = cva("fixed top-13 flex items-center gap-3 left-1/2 z-50 w-max max-w-xl -translate-x-1/2 rounded-xl border px-4 py-2.5 shadow-lg", {
   variants: { bad: { true: "bg-removed text-destructive", false: "bg-popover text-popover-foreground" } },
@@ -45,7 +47,7 @@ export function App() {
   const say: Say = useCallback((text, bad = false, act) => setToast({ text, bad, act }), [])
   useEffect(() => {
     if (!toast || toast.reload) return
-    const timer = setTimeout(() => setToast(null), toast.bad || toast.act ? 8000 : 4000)
+    const timer = setTimeout(() => setToast(null), Math.max(toast.bad || toast.act ? 8000 : 4000, toast.text.length * READING))
     return () => clearTimeout(timer)
   }, [toast])
 

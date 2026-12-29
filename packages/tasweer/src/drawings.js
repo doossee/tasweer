@@ -446,6 +446,28 @@ export function fitted([w, h], [width, height]) {
   const scale = height <= ROW ? height / h : Math.min(width / w, height / h)
   return [w, h].map((side) => Math.max(1, Math.round(side * scale)))
 }
+/** A drawing that is wider or higher than this is no icon in a row of words. */
+export const LARGE = 96
+/** Most icons are as large as that, and few shapes make one. */
+const ICON = { side: 24, shapes: 3 }
+/** SVG Repo asks for so many pixels for each of its icons, whatever sheet it is drawn on. */
+const ANY = 800
+/**
+ * How large a drawing stands among words. Null for one that is too large for that: a picture, or a wide logo.
+ * @param {{ root: Shape, box: number[] }} svg
+ * @param {{ width: number, height: number, own: boolean } | null} size what the file asks for
+ * @returns {[number, number] | null}
+ */
+export function sizeAsIcon({ root, box: [, , w, h] }, size) {
+  const asked = size?.own && !(size.width === ANY && size.height === ANY) ? [size.width, size.height] : null
+  const own = asked ?? [w, h]
+  if (Math.max(...own) <= LARGE) return own
+  // Font Awesome and others draw on a sheet of 512, and do not say how large the icon is.
+  const colors = [...colorsIn(root)]
+  const isPlainOne = colors.length === 1 && colors[0][1].every(({ value }) => isPlain(value))
+  const shapes = [...all(root)].filter(([{ tag }]) => isSeen(tag))
+  return !asked && isPlainOne && shapes.length <= ICON.shapes && Math.max(w / h, h / w) <= 2 ? fitted([w, h], [ICON.side, ICON.side]) : null
+}
 /** The number of pixels in `132`, `"132"` or `"132px"`. */
 const pixelsIn = (attr) => Number(bare(attr?.value?.expression ?? attr?.value)?.value?.toString().match(/^([\d.]+)(px)?$/)?.[1]) || null
 const wordsOf = (mod, node) => mod.code.slice(node.start, node.end)

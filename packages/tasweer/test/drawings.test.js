@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { sizeOfSvg } from '../src/assets.js'
 import { fold, output } from '../src/draft.js'
-import { drawnFrom, goneFrom, inColorAround, kindOf, readCode, readSvg } from '../src/drawings.js'
+import { drawnFrom, goneFrom, inColorAround, kindOf, readCode, readSvg, sizeAsIcon } from '../src/drawings.js'
 import { parseModule } from '../src/parse.js'
 import { open } from './site.js'
 
@@ -333,4 +334,53 @@ test('фото вместо рисунка становится обычной �
   assert.deepEqual((await site.changes()).lines[1], '<img src={chashka} alt="" width="100%" />')
   await site.call('clear', {})
   assert.match((await site.ask('svg', png(1), { n: 1, size: [600, 600] })).why, /настроек/)
+})
+
+test('иконка узнаётся по своему размеру, что бы о нём ни говорил сайт, с которого она скопирована', () => {
+  const sizeOf = (attrs, inside = '<path d="M0 0h1z"/>') => {
+    const text = `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${inside}</svg>`
+    return sizeAsIcon(readSvg(text), sizeOfSvg(text))
+  }
+  assert.deepEqual(sizeOf('width="20" height="20" viewBox="0 0 24 24"'), [20, 20])
+  assert.deepEqual(sizeOf('viewBox="0 0 24 24"'), [24, 24])
+  // SVG Repo asks for 800 pixels, and Font Awesome says nothing and draws on a large sheet.
+  assert.deepEqual(sizeOf('width="800px" height="800px" viewBox="0 0 48 48"', '<path fill="#f60" d="M0 0h1z"/><path fill="#06f" d="M1 0h1z"/>'), [48, 48])
+  assert.deepEqual(sizeOf('width="800px" height="800px" viewBox="0 0 512 512"'), [24, 24])
+  assert.deepEqual(sizeOf('viewBox="0 0 640 512"'), [30, 24])
+  // A picture, a wide logo and what has been made large on purpose are no icons.
+  assert.equal(sizeOf('viewBox="0 0 512 512"', '<path fill="#f60" d="M0 0h1z"/>'), null)
+  assert.equal(sizeOf('viewBox="0 0 512 512"', '<path d="M0 0h1z"/>'.repeat(9)), null)
+  assert.equal(sizeOf('width="200" height="48" viewBox="0 0 200 48"'), null)
+  assert.equal(sizeOf('width="300" height="300" viewBox="0 0 24 24"'), null)
+})
+
+test('скопированная иконка встаёт на страницу кодом и берёт цвет слов рядом', async (t) => {
+  const site = await gallery(t)
+  const keep = (bytes) => site.call('picture-keep', { data: Buffer.from(bytes).toString('base64') })
+  const add = async (place, bytes, more, look) => site.call('edit', { edit: { type: 'insert', place, look, pictures: [{ kept: (await keep(bytes)).kept, name: 'чашка.svg', width: 800, height: 400, ...more }] } })
+  assert.deepEqual([(await keep(LINE)).icon, (await keep(BLACK)).icon, (await keep(FIGMA)).icon, (await keep(png(1))).icon], [true, true, undefined, undefined])
+
+  const { select, edits, elements } = await add({ after: site.by('Mark').id }, LINE, { written: true })
+  assert.deepEqual([edits[0].picture, elements[select].tag], [{ name: 'чашка.svg' }, 'svg'])
+  assert.deepEqual(await site.changes(), {
+    lines: ['<svg', 'width="24"', 'height="24"', 'aria-hidden="true"', 'viewBox="0 0 24 24"', 'fill="none"', '>', '<path', 'd="M4 8H17"', 'stroke="currentColor"', 'strokeWidth="1.5"', 'strokeLinecap="round"', '/>', '</svg>'],
+    pictures: [],
+  })
+  // Before the words of a button it is as high as they are, also when it comes as a file.
+  await site.call('clear', {})
+  await add({ into: site.by('main').id, first: true }, BLACK, {}, { side: 16 })
+  assert.deepEqual((await site.changes()).lines.join(' '), '<svg width="16" height="16" aria-hidden="true" viewBox="0 0 512 512" fill="currentColor" > <path d="M0 0h512z" /> </svg>')
+  // Parts of a drawing get names that nobody on the page has, those beside it included.
+  await site.call('clear', {})
+  const SHINY = FIGMA.replace('width="200" height="48"', 'width="50" height="12"')
+  for (const n of [1, 2]) await add({ after: site.by('Mark').id }, SHINY, { written: true })
+  assert.deepEqual((await site.changes()).lines.filter((l) => /^id=/.test(l)).sort(), ['id="chashka-gradient"', 'id="chashka-gradient-2"'])
+  // What is no icon is a file with a tag, however it has come.
+  await site.call('clear', {})
+  await add({ after: site.by('Mark').id }, FIGMA, { written: true })
+  assert.deepEqual(await site.changes(), { lines: ["import chashka from './assets/chashka.svg'", '<img src={chashka} alt="" />'], pictures: ['src/assets/chashka.svg'] })
+  // And so is an icon that is brought as a file and gets a place of its own.
+  await site.call('clear', {})
+  await add({ after: site.by('Mark').id }, LINE)
+  assert.deepEqual((await site.changes()).pictures, ['src/assets/chashka.svg'])
 })

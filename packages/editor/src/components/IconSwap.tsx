@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { Tooltip } from "@/components/ui/tooltip"
 import type { IconPlace, Model } from "@/lib/api"
 import { drawnAs, tryIcon, type Icon, type IconChoice } from "@/lib/icons"
+import { takesPasted } from "@/lib/pasted"
 import { places } from "@/lib/words"
 
 export type IconDoing = {
@@ -18,14 +19,14 @@ export type IconDoing = {
   onOpen(at: "bar" | "panel" | null): void
   /** Resolves when the page has it, or will not have it. */
   put(choice: IconChoice, places: IconPlace[]): Promise<unknown>
-  /** A drawing of the person takes its place, from a file. */
-  onOwn?: (() => void) | null
+  /** A drawing of the person takes its place: a file that they choose, or what they have copied. */
+  own?: { choose(): void; put(file: File): void } | null
 }
 
 const ALL = "all"
 
 /** Another icon in the place of one: the choice opens by the button that is given, and shows itself on the page. */
-export function IconSwap({ model, doing: { icon, at, onOpen, put, onOwn }, by, children }: { model: Model; doing: IconDoing; by: "bar" | "panel"; children: ReactElement }) {
+export function IconSwap({ model, doing: { icon, at, onOpen, put, own }, by, children }: { model: Model; doing: IconDoing; by: "bar" | "panel"; children: ReactElement }) {
   const [place, setPlace] = useState(ALL)
   const doc = icon.svg.ownerDocument
   const open = at === by
@@ -55,7 +56,7 @@ export function IconSwap({ model, doing: { icon, at, onOpen, put, onOwn }, by, c
       <Tooltip label="Другая иконка из набора проекта">
         <PopoverTrigger asChild>{children}</PopoverTrigger>
       </Tooltip>
-      <PopoverContent className="w-80">
+      <PopoverContent className="w-80" onPaste={own ? takesPasted((file) => (change(false), own.put(file))) : undefined}>
         <IconPicker
           model={model}
           doc={doc}
@@ -63,8 +64,8 @@ export function IconSwap({ model, doing: { icon, at, onOpen, put, onOwn }, by, c
           onTry={(one) => void show(one)}
           onPick={(one) => void pick(one)}
           foot={
-            onOwn && (
-              <Button variant="ghost" size="sm" onClick={() => (change(false), onOwn())}>
+            own && (
+              <Button variant="ghost" size="sm" onClick={() => (change(false), own.choose())}>
                 <ImageUp />Свой рисунок…
               </Button>
             )

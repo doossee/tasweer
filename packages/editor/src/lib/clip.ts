@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import type { Say } from "@/App"
 import { copyBlocks, type ElementInfo, type Model } from "@/lib/api"
 import { nthIn, type Block } from "@/lib/blocks"
+import { codeOf, isDrawing } from "@/lib/drawings"
 import { firstWords, type Tree } from "@/lib/tree"
 import { labelAll } from "@/lib/words"
 
@@ -12,7 +13,8 @@ export type Clip = { key: string; root: string; ids: string[]; /** Which element
 const kindOf = (el: ElementInfo) => el.component ?? (el.tag === "div" ? null : el.tag)
 export const isBeside = (clip: Clip, model: Model, el: Block) => Boolean(el.list && (clip.ids.includes(el.id) || clip.parents.includes(el.parent ?? "") || clip.kinds.includes(kindOf(model.elements[el.picked]) ?? "")))
 
-const TYPE = "application/x-tasweer"
+/** Under this name the clipboard has them. */
+export const TYPE = "application/x-tasweer"
 
 type Options = {
   model: Model
@@ -46,13 +48,17 @@ export function useClip({ model, tree, blocks, open, say, onCut, onPaste }: Opti
     const picks = blocks.map((el) => el.picked)
     const next: Clip = { key: crypto.randomUUID(), root: model.project.root, ids, nth: nthIn(model, blocks.at(-1)!), name: labelAll(model, picks), parents: blocks.flatMap((el) => el.parent ?? []), kinds: picks.flatMap((id) => kindOf(model.elements[id]) ?? []) }
     data.setData(TYPE, JSON.stringify(next))
-    data.setData("text/plain", ids.flatMap((id) => tree?.byId.get(id)?.[0] ?? []).map((node) => (node.doms[0] as HTMLElement | undefined)?.innerText?.trim() || firstWords(node)).join("\n"))
+    const nodes = ids.flatMap((id) => tree?.byId.get(id)?.[0] ?? [])
+    const [dom] = nodes.length === 1 ? nodes[0].doms : []
+    // Figma and the like make a drawing of its code again.
+    const drawing = dom && isDrawing(dom) ? codeOf(dom) : null
+    data.setData("text/plain", drawing ?? nodes.map((node) => (node.doms[0] as HTMLElement | undefined)?.innerText?.trim() || firstWords(node)).join("\n"))
     const cut = e.type === "cut"
     copyBlocks(ids, next.key).then(
       () => {
         setClip(next)
         if (cut) onCut()
-        else say(`Скопировано: ${next.name}`)
+        else say(`Скопировано: ${next.name}${drawing ? ". Вставить можно и в Figma" : ""}`)
       },
       (error) => say(error.message, true)
     )
