@@ -41,9 +41,13 @@
     return url ? askOut(url, from, what, how) : ask.call(window, what, how)
   }
   async function askOut(url, from, what, how) {
-    if (how.mode === 'no-cors' || !(await isNear(url))) return ask(what, how)
+    if (how.mode === 'no-cors') return ask(what, how)
     const method = (how.method ?? from?.method ?? 'GET').toUpperCase()
     const body = how.body ?? (from?.body ? await from.blob() : null)
+    if (!(await isNear(url))) {
+      const got = method === 'GET' ? await askApp(url, [...new Headers(how.headers ?? from?.headers)]) : null
+      return got ? new Response(got.bytes, { status: got.status, headers: { 'content-type': got.kind } }) : ask(what, how)
+    }
     const redirect = how.redirect ?? from?.redirect ?? 'follow'
     const res = await ask(OUT + encodeURIComponent(url.href), {
       method: isPlain(method, body) ? method : 'POST', body, signal: how.signal ?? from?.signal, credentials: 'omit',
@@ -58,6 +62,9 @@
     const answer = new Response([204, 205, 304].includes(told.status) ? null : res.body, { status: told.status, statusText: told.said })
     return Object.defineProperties(answer, { url: { value: told.url }, redirected: { value: told.url !== url.href }, headers: { value: headers } })
   }
+
+  /** A picture on a phone comes the way of all requests. So where the app has said whom to trust, it is the one that gets there. */
+  const askApp = async (url, headers) => (await window.tasweerPhone.bring?.(url.href, headers.flat())) ?? null
 
   window.XMLHttpRequest = class XMLHttpRequest extends Asking {
     #out = null
@@ -74,21 +81,28 @@
       else super.setRequestHeader(name, value)
     }
     send(body = null) {
-      const out = this.#out
-      if (!out) return super.send(body)
-      void isNear(out.url).then((isThere) => {
-        // It may have been given up by now, or begun anew.
-        if (this.#out !== out || out.isOver) return
-        const { method, headers, url } = out
-        if (isThere) {
-          super.open(isPlain(method, body) ? method : 'POST', OUT + encodeURIComponent(url.href))
-          super.setRequestHeader(HEAD, pack({ method, headers }))
-        } else {
-          this.#out = null
-          for (const [name, value] of headers) super.setRequestHeader(name, value)
-        }
-        super.send(body)
-      })
+      if (this.#out) void this.#go(this.#out, body)
+      else super.send(body)
+    }
+    async #go(out, body) {
+      const { method, headers, url } = out
+      const isThere = await isNear(url)
+      const got = isThere || method !== 'GET' ? null : await askApp(url, headers)
+      // It may have been given up by now, or begun anew.
+      if (this.#out !== out || out.isOver) return
+      if (isThere) {
+        super.open(isPlain(method, body) ? method : 'POST', OUT + encodeURIComponent(url.href))
+        super.setRequestHeader(HEAD, pack({ method, headers }))
+      } else if (got) {
+        this.#told = { status: got.status, said: '', url: url.href, headers: [['content-type', got.kind]] }
+        const kept = URL.createObjectURL(new Blob([got.bytes], { type: got.kind }))
+        this.addEventListener('loadend', () => URL.revokeObjectURL(kept), { once: true })
+        super.open('GET', kept)
+      } else {
+        this.#out = null
+        for (const [name, value] of headers) super.setRequestHeader(name, value)
+      }
+      super.send(body)
     }
     abort() {
       if (this.#out) this.#out.isOver = true
@@ -130,11 +144,37 @@
 
   // --- What Dart asks of a phone ------------------------------------------------------------------------------------------------------
 
-  /** The files of the app, by their places. A folder is one with a slash at the end. They are there for as long as the page is, however often the app starts anew. */
+  /**
+   * The files of the app, by their places. A folder is one with a slash at the end. They are there for as long as the page is, however often the app starts anew.
+   * `bytes` may be longer than the file, for it to grow.
+   */
   const kept = new Map()
   const files = {
-    read: (path) => kept.get(path)?.bytes ?? null,
-    write: (path, bytes) => void kept.set(path, { bytes, at: Date.now() }),
+    size: (path) => kept.get(path)?.size ?? -1,
+    read(path, from = 0, to = Infinity) {
+      const one = kept.get(path)
+      return one ? one.bytes.slice(from, Math.min(to, one.size)) : null
+    },
+    write: (path, bytes) => void kept.set(path, { bytes, size: bytes.length, at: Date.now() }),
+    /** Puts some of it at a place in the file. */
+    put(path, at, part) {
+      const one = kept.get(path)
+      const size = Math.max(one.size, at + part.length)
+      if (size > one.bytes.length) {
+        const next = new Uint8Array(Math.max(size, one.bytes.length * 2))
+        next.set(one.bytes.subarray(0, one.size))
+        one.bytes = next
+      }
+      one.bytes.set(part, at)
+      Object.assign(one, { size, at: Date.now() })
+    },
+    /** Makes it as long as that. */
+    cut(path, size) {
+      const one = kept.get(path)
+      const next = new Uint8Array(size)
+      next.set(one.bytes.subarray(0, Math.min(size, one.size)))
+      Object.assign(one, { bytes: next, size, at: Date.now() })
+    },
     drop: (path) => void kept.delete(path),
     since: (path) => kept.get(path)?.at ?? 0,
     names: () => [...kept.keys()],

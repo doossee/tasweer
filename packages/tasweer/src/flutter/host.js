@@ -16,6 +16,7 @@ import { watch } from '../watch.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { Letters, LIST } from './letters.js'
+import { holdLine, LINE } from './lines.js'
 import { goOut, OUT } from './outside.js'
 import { Gone, onceIn } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
@@ -26,7 +27,7 @@ import { isWords } from './words.js'
 
 const NEWS = '/__tasweer/flutter/news'
 /** What the page of the app begins with. */
-const SCRIPTS = new Map(['phone', 'mirror'].map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
+const SCRIPTS = new Map(['flate', 'phone', 'mirror'].map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
 const AGAIN = '/__tasweer/flutter/again'
 /** The app asks for its files here, by their places in the project. */
 const ASSETS = '/assets/'
@@ -333,6 +334,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   })
   // The app is told of new code through a socket of the tool.
   server.on('upgrade', (req, socket, head) => {
+    if (req.url === LINE) return holdLine(req, socket, head, desk.allowed)
     const upstream = net.connect(runner.port, '127.0.0.1', () => {
       const headers = Object.entries({ ...req.headers, host: `127.0.0.1:${runner.port}`, ...(req.headers.origin && { origin: runner.address }) }).map(([name, value]) => `${name}: ${value}`)
       upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`)

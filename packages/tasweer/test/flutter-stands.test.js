@@ -263,6 +263,28 @@ test('Firebase получает настройки проекта, а уведо
   assert.equal(made({ options: null, isOnlyThere: false }).size, 0)
 })
 
+test('в приложении только для телефона запросы уходят так, как с телефона', (t) => {
+  const dio = {
+    'dio/lib/dio.dart': "import 'src/none.dart'\n    // Nobody else has it.\n    if (dart.library.js_interop) 'src/browser.dart'\n    if (dart.library.io) 'src/io.dart' as impl;\nimport 'compute_io.dart'\n    if (dart.library.js_interop) 'compute_web.dart' as other;\nimport 'package:flutter/foundation.dart' show kIsWeb;\nconst isWeb = bool.fromEnvironment('dart.library.js_interop') || identical(0, 0.0);\nfinal kind = kIsWeb ? 1 : impl.kind;\n",
+    'dio/lib/src/none.dart': '', 'dio/lib/src/browser.dart': 'const kind = 2;\n', 'dio/lib/src/io.dart': "import 'dart:io';\nconst kind = 3;\n",
+    'dio/lib/compute_io.dart': "import 'dart:isolate';\n", 'dio/lib/compute_web.dart': '',
+  }
+  const LIBRARIES = { dartdevc: { libraries: { io: { supported: false }, js_interop: {} } }, vm_common: { libraries: { io: {} } } }
+  const { root, put, at, read } = folder(t, { ...PROJECT, ...dio, 'app/lib/main.dart': "import 'package:dio/dio.dart';\n", 'sdk/bin/cache/dart-sdk/lib/libraries.json': JSON.stringify(LIBRARIES) })
+  const config = configOf(root)
+  config.packages.push({ name: 'dio', rootUri: pathToFileURL(at('dio')).href, packageUri: 'lib/', languageVersion: '3.8' })
+  put({ 'app/.dart_tool/package_config.json': JSON.stringify(config) })
+  const made = (isOnlyThere) => new Stands(at('copy'), { packages: packagesOf(at('app')), start: at('app/lib/main.dart'), own: 'app', isOnlyThere, firebase: { options: null, isOnlyThere } })
+  const all = made(true)
+  assert.deepEqual([...all.put().keys()], ['dio'])
+  // What needs another thread stays as it is in a browser.
+  assert.equal(read('copy/dio/lib/dio.dart'), "import 'src/io.dart' as impl;\nimport 'compute_io.dart'\n    if (dart.library.js_interop) 'compute_web.dart' as other;\nimport 'package:flutter/foundation.dart' show kIsWeb;\nconst isWeb = false || false;\nfinal kind = false ? 1 : impl.kind;\n")
+  // Some version of it may not go with that, and then it is the way it is for all browsers.
+  assert.equal(all.learn(`${at('dio/lib/src/io.dart')}:2:1: Error: Type 'X' not found.`), true)
+  assert.equal(all.put().size, 0)
+  assert.equal(made(false).put().size, 0)
+})
+
 test('копия для запуска берёт эти пакеты, и её собственный код не зависит от возраста проекта', async (t) => {
   const { root, put } = await shop({ 'pubspec.yaml': 'name: shop\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\n' })
   const { root: other } = folder(t, PROJECT)
@@ -276,5 +298,5 @@ test('копия для запуска берёт эти пакеты, и её �
   shadow.make({ takesArgs: false })
   const { packages } = JSON.parse(fs.readFileSync(path.join(dir, '.dart_tool/package_config.json'), 'utf8'))
   assert.equal(packages.find((one) => one.name === 'store').rootUri, pathToFileURL(path.join(dir, '.dart_tool/tasweer/store')).href)
-  for (const name of ['main', 'bridge', 'phone', 'place', 'version']) assert.match(fs.readFileSync(path.join(dir, `lib/tasweer_bridge/${name}.dart`), 'utf8'), /^\/\/ @dart=3\.8\n/, name)
+  for (const name of ['main', 'bridge', 'phone', 'line', 'place', 'version']) assert.match(fs.readFileSync(path.join(dir, `lib/tasweer_bridge/${name}.dart`), 'utf8'), /^\/\/ @dart=3\.8\n/, name)
 })

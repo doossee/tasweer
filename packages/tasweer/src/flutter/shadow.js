@@ -85,8 +85,8 @@ export class Shadow {
     this.#link()
     const packages = this.#packages()
     this.#page()
-    const put = (file, text) => write(path.join(dir, 'lib', OWN, file), OF_NOW + text)
-    for (const file of ['bridge.dart', 'phone.dart']) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
+    const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text.startsWith('// @dart=') ? text : OF_NOW + text)
+    for (const file of ['bridge.dart', 'phone.dart', 'line.dart', 'trust.dart']) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
     // Only the widgets of a newer Flutter tell Dart itself where they were made.
     const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
     const tells = textOf(framework).includes('track-creation-locations')
@@ -141,8 +141,9 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
   #stands() {
     const { root, entry, name, args } = this
     const isOnlyThere = ![...filesIn(root).filter(isDart), 'web/index.html'].some((file) => isForWeb(textOf(path.join(root, file))))
-    const firebase = { options: optionsIn(root, { phone: usedOn(root).phone, args }), isOnlyThere }
-    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, firebase })
+    const used = usedOn(root)
+    const firebase = { options: optionsIn(root, { phone: used.phone, args }), isOnlyThere }
+    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, isOnlyThere: used.isOnlyThere, firebase })
   }
 
   /** The app takes its packages from where the project does, and its own code from here. */
@@ -230,7 +231,7 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
 
   /** Takes away what an earlier copy has left. */
   tidy(files) {
-    const known = new Set([...files, ...['main', 'bridge', 'phone', 'place', 'version'].map((name) => `lib/${OWN}/${name}.dart`)])
+    const known = new Set([...files, ...['main', 'bridge', 'phone', 'line', 'trust', 'place', 'version'].map((name) => `lib/${OWN}/${name}.dart`)])
     const lib = path.join(this.dir, 'lib')
     for (const one of fs.readdirSync(lib, { recursive: true, withFileTypes: true })) {
       const full = path.join(one.parentPath ?? one.path, one.name)

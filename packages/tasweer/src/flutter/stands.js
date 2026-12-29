@@ -5,16 +5,21 @@ import path from 'node:path'
 import { FFI, ffiOf, isNative, quieted, withoutNative } from './quiet.js'
 
 const dartIn = (sdk) => path.join(sdk, 'bin', 'cache', 'dart-sdk', 'lib')
-/** Libraries that are for phones and computers alone. */
+/** Libraries that are for phones and computers alone, and those that are for browsers. */
 const NOT_THERE = new Set(['io', 'ffi', 'isolate', 'cli', 'mirrors', 'nativewrappers'])
-/** Which libraries of Dart a browser is told to have: `import 'a.dart' if (dart.library.io) 'b.dart'`. */
+const ONLY_THERE = /^(js(_\w+)?|html|indexed_db|svg|web_\w+)$/
+/** Which libraries of Dart code is told to have, in a browser and on a phone: `import 'a.dart' if (dart.library.io) 'b.dart'`. */
 function librariesOf(sdk) {
   const file = path.join(dartIn(sdk), 'libraries.json')
-  if (!fs.existsSync(file)) return (name) => !NOT_THERE.has(name)
-  const { libraries } = JSON.parse(fs.readFileSync(file, 'utf8')).dartdevc
-  return (name) => Boolean(libraries[name]) && libraries[name].supported !== false && libraries[name].support_conditional_import !== false
+  if (!fs.existsSync(file)) return { browser: (name) => !NOT_THERE.has(name), phone: (name) => !ONLY_THERE.test(name) }
+  const all = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const has = (name) => (library) => {
+    const about = all[name]?.libraries[library]
+    return Boolean(about) && about.supported !== false && about.support_conditional_import !== false
+  }
+  return { browser: has('dartdevc'), phone: has('vm_common') }
 }
-const NEXT = /^[ \t]*(?:import|export|part)\s+(?!of\b)(['"])(.+?)\1((?:\s*if\s*\([^)]*\)\s*(['"]).+?\4)*)/gm
+const NEXT = /^[ \t]*(?:import|export|part)\s+(?!of\b)(['"])(.+?)\1((?:(?:\s|\/\/[^\n]*\n)*if\s*\([^)]*\)\s*(['"]).+?\4)*)/gm
 const CASE = /if\s*\(\s*dart\.library\.(\w+)\s*(?:==\s*(['"])true\2\s*)?\)\s*(['"])(.+?)\3/g
 
 const indentOf = (line) => /^\s*/.exec(line)[0].length
@@ -29,14 +34,26 @@ function webPartIn(text) {
   return file && made ? { file, made } : null
 }
 
+/** What a browser has nothing for, whatever stands in the place of a phone here. */
+const FOR_PHONES = /^[ \t]*import\s+(['"])dart:(ffi|isolate)\1/m
+/** How code finds out where it is when it runs. */
+const IN_BROWSER = /\bbool\.(?:from|has)Environment\(\s*(['"])dart\.library\.(?:js\w*|html)\1[^)]*\)|\bidentical\(0, ?0\.0\)/g
+/** The same code for one that takes itself to be on a phone. */
+function forPhone(code) {
+  const text = code.replace(IN_BROWSER, 'false')
+  if (!/\bkIsWeb\b/.test(text) || !/^import\s+['"]package:flutter\//m.test(text)) return text
+  return text.replace(/^(?:import|export)\b[^;]*;|\bkIsWeb\b/gm, (one) => (one === 'kIsWeb' ? 'false' : one))
+}
+
 /**
  * The files that an app is made of in a browser, without those of Flutter itself: from its first one on, and from the parts that plugins have for browsers.
- * @returns {{ files: Map<string, { name: string, code: string, next: string[] }>, parts: Map<string, { file: string, made: string }> }} files by their places, each with the package that it is in and
- *   those that it asks for, and the parts of plugins by the names of their packages
+ * @param {(name: string) => boolean} isAsThere which packages are to have what they have on a phone
+ * @returns {{ files: Map<string, { name: string, code: string, isOther: boolean, next: string[] }>, parts: Map<string, { file: string, made: string }> }} files by their places, each with the package that it is in, the
+ *   code that it has here, whether that is not its own, and those files that it asks for, and the parts of plugins by the names of their packages
  */
-function filesOf(start, own, packages) {
+function filesOf(start, own, packages, isAsThere) {
   const { sdk, dirs, resolve } = packages
-  const isThere = librariesOf(sdk)
+  const has = librariesOf(sdk)
   const isOfFlutter = (name) => dirs.get(name).root.startsWith(sdk + path.sep)
   const files = new Map()
   const parts = new Map()
@@ -46,12 +63,19 @@ function filesOf(start, own, packages) {
     files.set(file, files.get(file) ?? null)
     return file
   }
-  const takeFrom = (uri, file, name) => {
-    if (uri.startsWith('dart:')) return []
-    if (!uri.startsWith('package:')) return [take(path.resolve(path.dirname(file), decodeURIComponent(uri)), name)]
+  /** The file that these words stand for in another one, with the package that it is in. */
+  const placeOf = (uri, file, name) => {
+    if (uri.startsWith('dart:')) return null
+    if (!uri.startsWith('package:')) return [path.resolve(path.dirname(file), decodeURIComponent(uri)), name]
     const from = uri.slice(8).split('/')[0]
-    return dirs.has(from) && !isOfFlutter(from) ? [take(resolve(uri), from)] : []
+    return dirs.has(from) && !isOfFlutter(from) ? [resolve(uri), from] : null
   }
+  const takeFrom = (uri, file, name) => {
+    const place = placeOf(uri, file, name)
+    return place ? [take(...place)] : []
+  }
+  /** The one of several files that the code gets. */
+  const chosen = (plain, cases, isThere) => [...cases.matchAll(CASE)].find(([, library]) => isThere(library))?.[4] ?? plain
   take(start, own)
   for (const [name, { root }] of dirs) {
     const about = path.join(root, 'pubspec.yaml')
@@ -61,9 +85,15 @@ function filesOf(start, own, packages) {
   while (todo.length) {
     const [file, name] = todo.pop()
     if (!fs.existsSync(file)) continue
-    const code = fs.readFileSync(file, 'utf8')
-    const next = [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => takeFrom([...cases.matchAll(CASE)].find(([, library]) => isThere(library))?.[4] ?? plain, file, name))
-    files.set(file, { name, code, next })
+    const text = fs.readFileSync(file, 'utf8')
+    const code = !isAsThere(name) ? text : forPhone(text).replace(NEXT, (whole, quote, plain, cases) => {
+      const other = chosen(plain, cases, has.phone)
+      const [there] = placeOf(other, file, name) ?? []
+      if (other === chosen(plain, cases, has.browser) || !there || !fs.existsSync(there) || FOR_PHONES.test(fs.readFileSync(there, 'utf8'))) return whole
+      return whole.slice(0, whole.length - cases.length).replace(`${quote}${plain}${quote}`, () => `${quote}${other}${quote}`)
+    })
+    const next = [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => takeFrom(chosen(plain, cases, has.browser), file, name))
+    files.set(file, { name, code, isOther: code !== text, next })
   }
   return { files: new Map([...files].filter(([, about]) => about)), parts }
 }
@@ -73,6 +103,12 @@ function broughtBy(from, files) {
   for (const file of all) for (const next of files.get(file)?.next ?? []) all.add(next)
   return all
 }
+
+/**
+ * Packages that ask servers. What they use for that on a phone does its work here too, see app/line.dart, and an app counts on it: it lets a certificate of its own through, or adds to what the first words
+ * of a web socket say. In an app that is only for phones they are the ones of a phone.
+ */
+const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc'])
 
 const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
 const silent = (names) => Object.fromEntries(names.split(' ').map((name) => [name, null]))
@@ -136,8 +172,8 @@ function put(file, text) {
 export class Stands {
   /**
    * @param {string} dir the folder that they get theirs in
-   * @param {{ packages: ReturnType<typeof import('./packages.js').packagesOf>, start: string, own: string, firebase: { options: Record<string, string> | null, isOnlyThere: boolean } }} about
-   *   `start` is the first file of the app and `own` the package of it
+   * @param {{ packages: ReturnType<typeof import('./packages.js').packagesOf>, start: string, own: string, isOnlyThere?: boolean, firebase: { options: Record<string, string> | null, isOnlyThere: boolean } }} about
+   *   `start` is the first file of the app and `own` the package of it. `isOnlyThere`: the app is for phones, and nobody has ever built it for a browser
    */
   constructor(dir, about) {
     Object.assign(this, about, { dir })
@@ -158,9 +194,13 @@ export class Stands {
     return this.known.get(name)
   }
 
+  #isAsThere(name) {
+    return Boolean(this.isOnlyThere) && AS_THERE.has(name) && !this.plain.has(name)
+  }
+
   /** What the app is made of, without the parts that are left out. */
   #used() {
-    this.whole ??= filesOf(this.start, this.own, this.packages)
+    this.whole ??= filesOf(this.start, this.own, this.packages, (name) => this.#isAsThere(name))
     const { files, parts } = this.whole
     const used = broughtBy([this.start, ...[...parts].flatMap(([name, { file }]) => (this.mute.has(name) ? [] : file))], files)
     return new Map([...files].filter(([file]) => used.has(file)))
@@ -178,14 +218,14 @@ export class Stands {
       other.get(name).set(path.relative(dirs.get(name).root, file).split(path.sep).join('/'), code)
     }
     let needsNative = false
-    for (const [file, { name, code }] of this.#used()) {
+    for (const [file, { name, code, isOther }] of this.#used()) {
       const native = isNative(code) && !plain.has(FFI)
       needsNative ||= native
       if (name === own || plain.has(name)) continue
       const { swaps = [], ...how } = this.#how(name)
       const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
       const next = native ? withoutNative(quiet) : quiet
-      if (next !== code) change(name, file, next)
+      if (next !== code || isOther) change(name, file, next)
     }
     for (const name of mute) {
       const { file, made } = this.whole.parts.get(name)
@@ -215,10 +255,14 @@ export class Stands {
     for (const [, name] of said.matchAll(/\.dart_tool[\\/]tasweer[\\/](\w+)/g)) if (!mute.has(name)) plain.add(name)
     const wrong = new Set([...said.matchAll(/^(?:file:\/\/)?(\S.*?\.dart):\d+:\d+: Error:/gm)].map(([, file]) => path.normalize(decodeURI(file))))
     const { files, parts } = this.whole
+    for (const file of wrong) if (this.#isAsThere(files.get(file)?.name)) plain.add(files.get(file).name)
     const needed = broughtBy([this.start], files)
     for (const [name, { file }] of parts) {
       if ([...broughtBy([file], files)].some((one) => wrong.has(one) && !needed.has(one))) mute.add(name)
     }
-    return plain.size + mute.size > before
+    if (plain.size + mute.size === before) return false
+    // Other packages may bring other files along.
+    this.whole = null
+    return true
   }
 }
