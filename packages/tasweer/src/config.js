@@ -25,10 +25,10 @@ const readJson = (file) => {
     throw new Error(`${path.basename(file)}: ${error.message}`)
   }
 }
-/** Whether the project is made with Vue. One that has React too is one of React. */
+/** Whether the project is made with Vue. One that has React too is one of React. Nuxt brings its own Vue. */
 export function isVue(root) {
   const all = asked(root)
-  return 'vue' in all && !('react' in all)
+  return 'nuxt' in all || ('vue' in all && !('react' in all))
 }
 const isDir = (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
 
@@ -52,13 +52,15 @@ function findUi(root, src) {
   return best ? path.relative(root, best[0]).split(path.sep).join('/') : null
 }
 
-/** @returns {Options} */
-export function detect(root) {
-  const src = ['src', 'app', 'client/src', 'client'].find((dir) => isDir(path.join(root, dir)))
+/**
+ * @param {string} [src] folder with the code, "." for the whole project, when it is known already
+ * @returns {Options}
+ */
+export function detect(root, src = ['src', 'app', 'client/src', 'client'].find((dir) => isDir(path.join(root, dir)))) {
   if (!src) return {}
   const shadcn = readJson(path.join(root, 'components.json'))
   const alias = shadcn?.aliases?.ui ?? (shadcn?.aliases?.components && `${shadcn.aliases.components}/ui`)
-  const named = alias && `${src}/${alias.replace(/^[^/]*\//, '').replace(new RegExp(`^${src}/`), '')}`
+  const named = alias && path.posix.join(src, alias.replace(/^[^/]*\//, '').replace(new RegExp(`^${src}/`), ''))
   const ui = named && isDir(path.join(root, named)) ? named : findUi(root, src)
   const css = shadcn?.tailwind?.css
   return {
@@ -70,7 +72,7 @@ export function detect(root) {
 }
 
 /** Settings of a project: what was found, unless tasweer.json or the plugin call says otherwise. */
-export const readConfig = (root, given = {}) => ({ ...detect(root), ...readJson(path.join(root, CONFIG)), ...given })
+export const readConfig = (root, given = {}, src = undefined) => ({ ...detect(root, src), ...readJson(path.join(root, CONFIG)), ...given })
 
 export function writeConfig(root, { alias, ...rest }) {
   fs.writeFileSync(path.join(root, CONFIG), `${JSON.stringify(rest, null, 2)}\n`)

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { test } from 'node:test'
 import { markupIn } from '../src/dialect.js'
 import { fold, output, play, preview } from '../src/draft.js'
 import { outline } from '../src/outline.js'
 import { parseModule } from '../src/parse.js'
+import { open } from './site.js'
 
 const PAGE = `<script setup lang="ts">
 import { ref } from 'vue'
@@ -134,4 +136,54 @@ test('разметка из JSX становится разметкой Vue', ()
 
 test('чужие изменения файла Vue сливаются по блокам', () => {
   assert.ok(outline('src/Page.vue', PAGE).size > 0)
+})
+
+/** As much of the plugin of Vue as matters here: a component hands to its template what that uses, and says that only the template is another one, as far as its file tells. */
+const vue = {
+  name: 'vue',
+  config: ({ root }) => ({ resolve: { alias: { '@': path.join(root, 'src') } } }),
+  transform(code, id) {
+    if (!id.split('?')[0].endsWith('.vue')) return
+    const [template] = code.match(/<template>[^]*<\/template>/)
+    const names = [...code.matchAll(/import (\w+) from/g)].map(([, name]) => name).filter((name) => template.includes(`<${name}`))
+    return { code: `const __returned__ = { ${names.join(', ')} }\nObject.defineProperty(__returned__, '__isScriptSetup', {})\nexport const _rerender_only = __VUE_ONLY__\nexport default __returned__`, map: null }
+  },
+}
+const SAYS = '{ "type": "module", "dependencies": { "vue": "^3" } }'
+const CARD = '<template>\n  <div class="rounded-xl border p-4"><slot /></div>\n</template>\n'
+
+test('введённое на странице остаётся, только если у компонента Vue сменился один шаблон', async (t) => {
+  const page = `<script setup lang="ts">
+import Card from './ui/Card.vue'
+</script>
+
+<template>
+  <main class="p-4">
+    <h1>Чай</h1>
+  </main>
+</template>
+`
+  const site = await open('', { files: { 'package.json': SAYS, 'src/Page.vue': page, 'src/ui/Card.vue': CARD, 'src/ui/Badge.vue': CARD }, plugins: [vue] })
+  t.after(() => site.close())
+  const said = async () => {
+    const code = await (await fetch(`${site.url}/src/Page.vue`)).text()
+    return [...code.matchAll(/_rerender_only = (\w+)/g)].map(([, value]) => value)
+  }
+  const { elements } = await site.call('model')
+  const id = Object.values(elements).find((e) => e.tag === 'h1').id
+  const add = (name) => site.call('edit', { edit: { type: 'insert', componentKey: `src/ui/${name}.vue#${name}`, place: { after: id } } })
+  // The file is not touched yet, so its own plugin knows best.
+  assert.deepEqual(await said(), ['__VUE_ONLY__'])
+  await site.call('edit', { edit: { type: 'text', id, index: 0, value: 'Свежий чай' } })
+  // The page may ask twice for one and the same change.
+  assert.deepEqual([await said(), await said()], [['true'], ['true']])
+  // The import has been there, but the script has not given it to the template so far.
+  await add('Card')
+  assert.deepEqual(await said(), ['false'])
+  await site.call('edit', { edit: { type: 'text', id, index: 0, value: 'Чай' } })
+  assert.deepEqual(await said(), ['true'])
+  await add('Badge')
+  assert.deepEqual(await said(), ['false'])
+  await site.call('undo', {})
+  assert.deepEqual(await said(), ['false'])
 })

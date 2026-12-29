@@ -86,6 +86,9 @@ export function readTree(doc: Document): Tree {
   return tree
 }
 
+/** Whether some of the page has come from the server and still waits for its app to take it over: until then nothing is known of its blocks but how they look. */
+export const isAsleep = (doc: Document, tree: Tree) => [...doc.querySelectorAll('[data-tsv]')].some((dom) => !tree.byDom.has(dom))
+
 /** Whether the page still consists of the same blocks, whatever happened to their looks and texts. */
 export const sameTree = (a: Tree, b: Tree) =>
   a.all.length === b.all.length &&

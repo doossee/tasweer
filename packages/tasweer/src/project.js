@@ -24,7 +24,7 @@ import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } fro
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { markupIn } from './dialect.js'
 import { isVue } from './config.js'
-import { isSfc } from './sfc.js'
+import { isSfc, pascal } from './sfc.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
@@ -136,14 +136,30 @@ const askIn = (name, pick, run) => {
 /** What the person has chosen and no edit of theirs reaches. */
 const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: patchOf(file, rest.from, rest.to) }] : [])
 
+/** Folders inside of the code that are not a part of it. */
+const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
+
+/**
+ * What a framework tells of a project that its code does not say. It may change at any time.
+ * @typedef {object} Known
+ * @property {() => Map<string, { file: string, imported: string }>} [names] components that every file may use without an import, by the names they have there
+ * @property {() => { path: string, own: string[], around: string[] }[]} [pages] the pages, with the files that each of them is made of and those of what it stands in
+ * @property {() => boolean} [tailwind] whether the styles of Tailwind are there although no style sheet of the project says so
+ * @property {Record<string, string>} [folders] what the code calls folders of the project from any place in it: `{ '~/': 'app/' }`
+ * @property {RegExp} [addressed] tags of components that take pictures by their address alone, and none that is imported
+ * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
+ * @property {(route: string) => string} [plain] a picture of the public folder may come through a service that makes it smaller: its address without that. Both without the base
+ */
+
 export class Project {
   /**
-   * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options, base?: string, publicDir?: string }} options
+   * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options, base?: string, publicDir?: string, known?: Known }} options
    *   `base` is the address that the site stands at, and `publicDir` the folder with files that it gives out as they are
    */
-  constructor({ root, resolve, options = {}, base = '/', publicDir = '' }) {
+  constructor({ root, resolve, options = {}, base = '/', publicDir = '', known = {} }) {
     this.root = root
     this.base = base
+    this.known = known
     /** The public folder from the project, when it is in it. */
     this.shared = publicDir.startsWith(root + path.sep) ? this.rel(publicDir) : null
     /** Pictures that wait for the edits to be written. */
@@ -180,7 +196,7 @@ export class Project {
   }
 
   isSource(file) {
-    if (!file.startsWith(this.src + path.sep)) return false
+    if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
     if (isSfc(file)) return true
     return this.vue ? this.styled.has(file) : /\.[jt]sx$/.test(file) && !/\.(test|spec|stories)\.[jt]sx$/.test(file)
   }
@@ -293,6 +309,18 @@ export class Project {
     /** Components of Vue by their names: a tool or the app itself may make them known everywhere, and then no file imports them. */
     this.byName = grouped([...mods.values()].filter((mod) => mod.sfc), (mod) => mod.sfc.name)
     return { mods, broken }
+  }
+
+  /** The component that a name means where nothing is imported under it. */
+  async calledSo(name, mods, any = false) {
+    if (this.known.names) {
+      const names = this.known.names()
+      // Nuxt loads a component later when its name begins so.
+      const { file, imported } = names.get(name) ?? names.get(name.replace(/^Lazy(?=[A-Z])/, '')) ?? {}
+      return this.exported(file, imported, mods, any)
+    }
+    const same = this.byName?.get(name) ?? []
+    return same.length === 1 ? `${same[0].file}#${name}` : null
   }
 
   /** Edits of this file that still stand on its current code. */
@@ -544,10 +572,7 @@ export class Project {
     const isOwn = !mod.sfc || !mod.imports.some((i) => i.local === name && !i.typeOnly)
     if ((isOwn && mod.components.has(name)) || (any && [...mod.exports.values()].includes(name) && !mod.imports.some((i) => i.local === name))) return `${mod.file}#${name}`
     const imported = mod.imports.find((i) => i.local === name)
-    if (!imported) {
-      const same = (mod.sfc && this.byName?.get(name)) || []
-      return same.length === 1 ? `${same[0].file}#${name}` : null
-    }
+    if (!imported) return mod.sfc ? this.calledSo(name, mods, any) : null
     return this.exported(await this.resolveFile(imported.source, mod.file), imported.imported, mods, any)
   }
 
@@ -796,6 +821,12 @@ export class Project {
         if (styles) Object.assign(components[`${mod.file}#${c.name}`], { cva: plainCva(styles), slot: null })
       }
     }
+    /** Names of components that need no import. */
+    this.called = new Map()
+    for (const [name, { file, imported }] of this.known.names?.() ?? []) {
+      const key = await this.exported(file, imported, lives)
+      if (key && !this.called.has(key)) this.called.set(key, name)
+    }
     /** How the project itself imports each component. */
     this.importedAs = new Map()
     for (const mod of lives.values()) {
@@ -895,12 +926,17 @@ export class Project {
     return null
   }
 
+  hasTailwind() {
+    return Boolean(this.cssFile() || this.known.tailwind?.())
+  }
+
   /** The steps of spacing, text and the rest that this project has. */
   theme() {
     const file = this.cssFile()
     const css = file ? readCss(file) : ''
-    if (this.steps?.css !== css) {
-      const value = { ...themeOf(this.root, css), on: Boolean(file) }
+    const on = this.hasTailwind()
+    if (this.steps?.css !== css || this.steps.value.on !== on) {
+      const value = { ...themeOf(this.root, css), on }
       knowSizes(Object.keys(value.text))
       // With other names of sizes a class may mean something else.
       seen.clear()
@@ -1403,6 +1439,13 @@ export class Project {
     return { phrases, literals }
   }
 
+  /** Files of the components that a template shows without an import. */
+  shownIn(code) {
+    const names = this.known.names?.()
+    if (!names) return []
+    return [...new Set([...code.matchAll(/<([A-Za-z][\w-]*)/g)].map(([, tag]) => pascal(tag)))].flatMap((name) => (names.get(name) ?? names.get(name.replace(/^Lazy(?=[A-Z])/, '')))?.file ?? [])
+  }
+
   /** Every page of the site, and how far from it each file is that it is made of. */
   async siteMap(codes) {
     const named = (name) => {
@@ -1420,7 +1463,7 @@ export class Project {
     const code = new Map(codes)
     const asked = new Map()
     const askedIn = (file) => {
-      if (!asked.has(file)) asked.set(file, Promise.all([...new Set(askedBy(code.get(file) ?? ''))].map((source) => this.resolveFile(source, file))))
+      if (!asked.has(file)) asked.set(file, Promise.all([...[...new Set(askedBy(code.get(file) ?? ''))].map((source) => this.resolveFile(source, file)), ...(isSfc(file) ? this.shownIn(code.get(file) ?? '') : [])]))
       return asked.get(file)
     }
     /** A router knows every page there is, so the way does not lead through it. */
@@ -1433,6 +1476,7 @@ export class Project {
       return reach
     }
     const pages = new Map()
+    for (const { path: at, own, around } of this.known.pages?.() ?? []) pages.set(at, await spread(around, 100, await spread(own, 0, pages.get(at) ?? new Map())))
     for (const [file, found] of routes) {
       const resolved = (sources) => Promise.all(sources.map((source) => this.resolveFile(source, file)))
       for (const { path: at, own, around } of found) {
@@ -1929,6 +1973,12 @@ export class Project {
     }
   }
 
+  /** A file by the name that the framework gives to a folder: `~/lib/a.ts`. Null when there is none, and then it is called from where it is needed. */
+  shortest(file) {
+    const [name, folder] = Object.entries(this.known.folders ?? {}).filter(([, folder]) => file.startsWith(folder)).sort((a, b) => b[1].length - a[1].length)[0] ?? []
+    return name ? name + file.slice(folder.length) : null
+  }
+
   /** How to import a component into this module. */
   async wanted(key, live, mods) {
     const [file, name] = key.split('#')
@@ -1936,6 +1986,9 @@ export class Project {
     const resolved = []
     for (const i of live.imports) if ((await this.componentKey(i.local, live, mods, true)) === key) resolved.push(i.source)
     if (!this.importedAs) await this.model()
+    // Under this name every file has it already.
+    const called = live.sfc && this.called.get(key)
+    if (called) return { component: name, importPath: null, local: called }
     const known = this.importedAs.get(key)
     // Without an example in the project: the alias it uses for the folder next door, or a relative path.
     const cousin = [...this.importedAs].find(([k]) => path.posix.dirname(k.split('#')[0]) === path.posix.dirname(file))
@@ -1951,7 +2004,8 @@ export class Project {
       const short = this.options.alias && file.startsWith(`${this.uiDir}/`) && this.options.alias + folder.slice(this.uiDir.length)
       for (const source of [short, relativeImport(live.file, folder)]) if (source && (await this.exported(await this.resolveFile(source, live.file), name, mods, true)) === key) return { component: name, imported: name, importPath: source, resolved }
     }
-    let importPath = relativeImport(live.file, file)
+    const near = relativeImport(live.file, file)
+    let importPath = (near.startsWith('../') && this.shortest(file)?.replace(/\.[jt]sx?$/, '')) || near
     // A guess counts only if it leads to this very component.
     for (const source of guesses.filter(Boolean)) {
       if ((await this.exported(await this.resolveFile(source, live.file), imported, mods, true)) !== key) continue

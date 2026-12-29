@@ -59,6 +59,8 @@ const REMEMBERED = 10_000
  * @property {string} root folder of the project
  * @property {string} base the address that the site stands at, "/" as a rule
  * @property {string} [publicDir] folder with files that the site gives out as they are
+ * @property {string} [src] folder with the code, "." for the whole project, where the host knows it. tasweer.json may name another one
+ * @property {import('./project.js').Known} [known] what a framework tells of the project that its code does not say
  * @property {{ info(text: string): void, error(text: string): void }} logger
  * @property {Promise<string | null>} listening the address of the site, once it answers there. Null when it has none of its own
  * @property {(source: string, importer: string) => Promise<string | null>} resolve the file that an import leads to
@@ -79,8 +81,8 @@ const REMEMBERED = 10_000
 export async function openDesk(host, settings = {}) {
   const { root, logger, publicDir = '' } = host
   adoptProject(root)
-  const options = readConfig(root, settings)
-  const project = (host.makeProject ?? ((about) => new Project(about)))({ root, options, base: host.base, publicDir, resolve: host.resolve })
+  const options = readConfig(root, settings, host.src)
+  const project = (host.makeProject ?? ((about) => new Project(about)))({ root, options, base: host.base, publicDir, resolve: host.resolve, known: host.known })
   await project.loadPalette()
   await servers.get(root)?.writing
   let sessions = new Sessions(root)
@@ -1282,8 +1284,8 @@ export async function openDesk(host, settings = {}) {
       }
     },
   }
-  /** What there is to do when the server is closed. */
-  const ends = [() => closing.abort(), () => deliveries.forEach((d) => d.stop())]
+  /** What there is to do when the server is closed. Whoever listens comes back by themselves, and finds the next one. */
+  const ends = [() => closing.abort(), () => deliveries.forEach((d) => d.stop()), () => listeners.forEach((res) => res.end())]
   if (!process.env.TASWEER_OFFLINE) {
     const timer = setInterval(() => listeners.size && look(), 10 * 60_000)
     host.listening.then(look)
@@ -1357,9 +1359,12 @@ export async function openDesk(host, settings = {}) {
           return next(error)
         }
       }
-      const shared = publicDir && project.rel(path.join(publicDir, decodeURIComponent(route)))
-      // A picture of the drafts, by its address on the site or by its place in the code. One that has just been written the site may not know yet.
-      const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && project.holds(file))
+      const { behind, plain = (same) => same } = project.known
+      const shared = publicDir && project.rel(path.join(publicDir, plain(decodeURIComponent(route))))
+      /** By its place in the code. */
+      const own = behind ? behind(url.pathname) : decodeURIComponent(route).slice(1)
+      // A picture of the drafts. One that has just been written the site may not know yet.
+      const shown = isPicture(route) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
         if (!url.searchParams.has('v')) given.set(shown, digest(bytes))
@@ -1370,8 +1375,7 @@ export async function openDesk(host, settings = {}) {
       }
       if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
       // The page may also have asked for the address of a text in the code, and then for the text.
-      const own = decodeURIComponent(route).slice(1)
-      const text = [shared, isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
+      const text = [shared, own && isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
       if (text) {
         res.writeHead(200, { 'content-type': text.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         return res.end(project.shownText(text))

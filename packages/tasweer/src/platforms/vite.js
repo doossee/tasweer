@@ -9,6 +9,7 @@ const CONFIGS = ['ts', 'mts', 'js', 'mjs', 'cts', 'cjs'].map((ext) => `vite.conf
 /** @type {import('./index.js').Platform} */
 export const vite = {
   name: 'vite',
+  fits: 'React и Vue 3 с Vite 5 или новее',
   isIn: (dir) => CONFIGS.some((file) => fs.existsSync(path.join(dir, file))),
 
   async check(root) {

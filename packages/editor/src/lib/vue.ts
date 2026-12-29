@@ -75,9 +75,9 @@ function fromNode(node: VNode, parent: Fiber | null, owner: Fiber | null): Fiber
   return fiber
 }
 
-/** What each app of Vue on the page shows. */
+/** What each app of Vue on the page shows. One that has come from the server in full has no mark, and is known by its place. */
 export function vueRoots(doc: Document): Fiber[] {
-  return [...doc.querySelectorAll('[data-v-app]')].flatMap((el) => {
+  return [...doc.querySelectorAll('[data-v-app], body > *')].flatMap((el) => {
     const root = (el as unknown as { _vnode?: VNode | null })._vnode
     return root ? [fromNode(root, null, null)] : []
   })

@@ -1143,3 +1143,52 @@ test('файл называется по-русски понятно и так, 
     assert.equal(name(given), 'picture.png', given)
   }
 })
+
+test('путь картинки в шаблоне Vue меняется на месте, без нового импорта', async (t) => {
+  const page = `<script setup lang="ts">
+import leaf from './assets/leaf.jpg'
+</script>
+
+<template>
+  <main>
+    <img src="@/assets/tea.jpg" alt="Чай">
+    <img src="./assets/tea.jpg" alt="Тоже чай">
+    <img src="/images/tea.jpg" alt="Чашка">
+    <img :src="leaf" alt="Лист">
+    <video poster="@/assets/tea.jpg" />
+  </main>
+</template>
+`
+  const vue = {
+    name: 'vue',
+    config: ({ root }) => ({ resolve: { alias: { '@': path.join(root, 'src') } } }),
+    transform: (code, id) => (id.endsWith('.vue') ? { code: 'export default {}', map: null } : undefined),
+  }
+  const site = await gallery(t, {
+    'package.json': '{ "type": "module", "dependencies": { "vue": "^3" } }',
+    'src/Page.vue': page, 'src/assets/tea.jpg': jpg(1), 'src/assets/leaf.jpg': jpg(2), 'public/images/tea.jpg': jpg(3),
+  }, { plugins: [vue] })
+  assert.deepEqual(await site.call('image', { ids: [site.by('img')], src: '/src/assets/tea.jpg' }), { why: null, places: [{ file: 'src/Page.vue', line: 7, name: 'src', about: null }] })
+  await site.replace('/src/assets/tea.jpg', site.by('img'), 'Зелёный.png', png(1))
+  await site.replace('/src/assets/tea.jpg', site.by('img', 1), 'Чёрный.png', png(2))
+  await site.replace('/images/tea.jpg', site.by('img', 2), 'Чашка.png', png(3))
+  await site.replace('/src/assets/leaf.jpg', site.by('img', 3), 'Белый.png', png(4))
+  await site.replace('/src/assets/tea.jpg', site.by('video'), 'Красный.png', png(5))
+  await site.add({ after: site.by('video') }, [['Новый.png', png(6)]], { stretch: false, fluid: true })
+  assert.deepEqual(await site.changes(), {
+    code: `-import leaf from './assets/leaf.jpg'
++import belyy from './assets/belyy.png'
+-    <img src="@/assets/tea.jpg" alt="Чай">
+-    <img src="./assets/tea.jpg" alt="Тоже чай">
+-    <img src="/images/tea.jpg" alt="Чашка">
+-    <img :src="leaf" alt="Лист">
+-    <video poster="@/assets/tea.jpg" />
++    <img src="@/assets/zelenyy.png" alt="Чай">
++    <img src="./assets/chernyy.png" alt="Тоже чай">
++    <img src="/images/chashka.png" alt="Чашка">
++    <img :src="belyy" alt="Лист">
++    <video poster="@/assets/krasnyy.png" />
++    <img src="@/assets/novyy.png" alt="" />`,
+    pictures: ['public/images/chashka.png', 'src/assets/belyy.png', 'src/assets/chernyy.png', 'src/assets/krasnyy.png', 'src/assets/novyy.png', 'src/assets/zelenyy.png'],
+  })
+})

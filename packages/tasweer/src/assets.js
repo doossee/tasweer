@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { aside } from './aside.js'
 import { EditError } from './errors.js'
 import { placeless } from './exif.js'
 import { wordsOf } from './slug.js'
@@ -80,6 +81,7 @@ export function sizeOfSvg(code) {
 export class Assets {
   /** @param {string} root folder of the project */
   constructor(root) {
+    this.root = root
     this.dir = path.join(root, '.tasweer/files')
   }
 
@@ -115,9 +117,7 @@ export class Assets {
   put(bytes, kind) {
     const kept = `${digest(bytes)}.${kind.toLowerCase().replace('jpeg', 'jpg')}`
     if (!this.has(kept)) {
-      fs.mkdirSync(this.dir, { recursive: true })
-      // The folder ignores itself, so nothing of it ends up in the developer's commits.
-      fs.writeFileSync(path.join(this.dir, '../.gitignore'), '*\n')
+      aside(this.root, 'files')
       fs.writeFileSync(this.file(kept), bytes)
     }
     return kept

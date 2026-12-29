@@ -315,7 +315,7 @@ function add(folder) {
   if (apps.length) choice = { folder, apps }
   else {
     settings.active = null
-    notice = `В папке ${path.basename(folder)} ${otherIn(folder) ?? 'нет проекта на Vite. Tasweer работает с проектами на React и Vue 3 с Vite 5 или новее.'}`
+    notice = `В папке ${path.basename(folder)} ${otherIn(folder)}`
   }
   update()
 }
