@@ -255,6 +255,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           const { template } = shown.sfc
           scripts.set(file, template ? shown.code.slice(0, template.start) + shown.code.slice(template.end) : shown.code)
         }
+        // Vite takes a source for a neighbour of the file, and an error would be said to be in `src/pages/src/pages/`.
+        made.map.sources = [file]
         return made
       },
     },

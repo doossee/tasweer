@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import vm from 'node:vm'
+import { asked as askedFor, standBefore } from '../src/asked.js'
+import { metOf } from '../src/front.js'
 import { rulesOf, states, STATE_KEY } from '../src/states.js'
 
 /** A page with the script in it, whose server always has two records. */
@@ -56,6 +58,30 @@ test('вход, файлы сайта и страница вне редакто�
   const { window, asked } = page('error', { framed: false })
   await window.fetch('/api/items')
   assert.equal(asked.length, 1)
+})
+
+test('данные могут называться как файл', async () => {
+  const { window, asked } = page('empty')
+  assert.deepEqual((await (await window.fetch('/lavka/api/teas.json')).json()).items, [])
+  assert.deepEqual([asked, window.tasweerState.caught], [['/lavka/api/teas.json'], 1])
+})
+
+test('сервер сайта сам берёт данные с тем же состоянием, а о том, что страница их ждёт, только говорит', async (t) => {
+  const own = globalThis.fetch
+  t.after(() => (globalThis.fetch = own))
+  const items = () => Response.json({ items: [{ id: 1 }] })
+  globalThis.fetch = async () => items()
+  const told = []
+  standBefore((news) => told.push(news))
+  const ask = (about) => askedFor.run(about, () => fetch('http://api.example.com/api/items'))
+  assert.deepEqual(await (await ask({ state: 'empty' })).json(), { items: [] })
+  assert.equal((await ask({ state: 'error' })).status, 500)
+  assert.deepEqual(await (await ask({ waits: true })).json(), { items: [{ id: 1 }] }, 'пока сервер ждёт, показать нечего, поэтому он не ждёт')
+  assert.deepEqual(await (await ask({})).json(), { items: [{ id: 1 }] })
+  assert.deepEqual(told, [{ caught: 0 }, { caught: 0 }, { waited: true }])
+  assert.equal(metOf({ caught: 0 }), '')
+  assert.match(metOf({ caught: 2 }), /tasweerState\.caught \+= 2, tasweerState\.waited = false/)
+  assert.match(metOf({ caught: 0, waited: true }), /tasweerState\.waited = true/)
 })
 
 test('куски страницы, которые собирает сервер сайта, он собирает с тем же состоянием', async () => {

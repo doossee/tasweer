@@ -52,7 +52,8 @@ function pageStates(key, told, failed, failing, rulesOf) {
   const seen = (window.tasweerState = { state, caught: 0 })
   const { empty, emptyText, concerns: isMeant } = rulesOf(state)
 
-  const OWN = /^\/(@|src\/|node_modules\/|__tasweer\/(?!data\/))|\/__tasweer\/(?!data\/)|\.\w{2,5}$/
+  /** Code and files of the site. Data may be called like a file too: `/api/teas.json`. */
+  const OWN = /^\/(@|src\/|node_modules\/|__tasweer\/(?!data\/))|\/__tasweer\/(?!data\/)|\.(?!json$)\w{2,5}$|^(?!.*\/api\/).*\.json$/
   /** Next and SvelteKit ask their own server for the pieces of a page and for what stands in them, and that one makes them as the state wants. */
   const isPiece = (url, headers) => url.origin === location.origin && (url.searchParams.has('_rsc') || /\/_next\/data\/|\/__data\.json$/.test(url.pathname) || ['rsc', 'next-action'].some((name) => new Headers(headers).has(name)))
   const urlOf = (input) => {

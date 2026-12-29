@@ -13,8 +13,9 @@ const NOT_KEPT = 203
 
 /**
  * @typedef {object} About
- * @property {number} id
+ * @property {number} [id] of the page, where the news of it have a long way to go
  * @property {'empty' | 'error' | 'loading'} [state]
+ * @property {boolean} [waits] nothing of the page can be shown while it waits for its data, so it only tells whether it does
  * @property {{ url: string, paths?: string[] }} [source] the server that the data are to come from
  * @property {string[]} [own] the site itself, by the addresses that it may call itself
  * @property {string} [base] the place that the site has there, `/shop`
@@ -40,7 +41,7 @@ export const toldOf = (about) => encodeURIComponent(JSON.stringify(about))
 
 /**
  * Stands before whatever the code asks others with. A framework puts its own way around it, so this has to be there first.
- * @param {(news: { caught: number } | { blocked: { method: string, path: string } }) => void} say
+ * @param {(news: { caught: number } | { waited: true } | { blocked: { method: string, path: string } }) => void} say
  */
 export function standBefore(say) {
   // Asked by what is laid around the pages of Next, see next/stage.js.
@@ -52,9 +53,10 @@ export function standBefore(say) {
     const url = about && urlOf(request ? request.url : input)
     if (!url || OF_NEXT.test(url.hostname)) return own(input, init)
     const method = init?.method ?? request?.method ?? 'GET'
-    const { state, source, own: site = [], base, others = [], writes } = about
+    const { state, waits, source, own: site = [], base, others = [], writes } = about
+    if (waits && rulesOf('loading').concerns(url, method)) say({ waited: true })
     if (state && rulesOf(state).concerns(url, method)) {
-      say({ caught: about.id })
+      say({ caught: about.id ?? 0 })
       // Next lets others who ask for the same wait together with this one, also when they are asked for a page as it is.
       const ends = [init?.signal ?? request?.signal, about.gone].filter(Boolean)
       if (state === 'loading') return new Promise((_, reject) => ends.forEach((one) => (one.aborted ? reject(one.reason) : one.addEventListener('abort', () => reject(one.reason)))))

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import MagicString from 'magic-string'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
-import { frontOf, isForPage, scriptsOf, standBefore, stateOf } from './front.js'
+import { frontOf, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
 import { isMeant, layAround, layAsk, layHere, loads } from './kit/loads.js'
 import { pagesOf } from './kit/routes.js'
 import { parseSource } from './nodes.js'
@@ -72,11 +72,6 @@ export function pluginsFor(root) {
     const others = desk.options.data?.filter((one) => one !== source).map(({ url }) => new URL(url).origin)
     asked.run({ wanted, state: null, caught: 0, at, cookie: req.headers.cookie, gone: gone.signal, ...(source && { source, others, own: [new URL(at).origin], base: base.replace(/\/$/, ''), writes: desk.sessions.data.writes }) }, answer)
   }
-  /** What the server has met on its way counts for the page. */
-  const met = () => {
-    const { caught, waited } = asked.getStore() ?? {}
-    return caught || waited ? scriptsOf([{ children: `if (window.tasweerState) tasweerState.caught += ${caught}, tasweerState.waited = ${Boolean(waited)}` }]) : ''
-  }
 
   const site = {
     platform: 'sveltekit',
@@ -93,7 +88,7 @@ export function pluginsFor(root) {
     opened(told) {
       ;({ desk, server } = told)
       standBefore(server.httpServer, (req, res, next) => front.handle(req, res, () => within(req, res, next)))
-      const here = { ...told, head: (turn) => told.head(turn) + scriptsOf([{ children: loads }]) + met() }
+      const here = { ...told, head: (turn) => told.head(turn) + scriptsOf([{ children: loads }]) + metOf(asked.getStore()) }
       server.httpServer.once('close', () => front.closed(here))
       front.opened(here)
     },

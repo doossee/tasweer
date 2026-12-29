@@ -142,6 +142,9 @@ export function stateOf({ headers }) {
   return headers.cookie?.split(/;\s*/).find((one) => one.startsWith(`${name}=`))?.slice(name.length + 1) || null
 }
 
+/** What the server has met on its way counts for the page. Goes into its head. */
+export const metOf = ({ caught = 0, waited } = {}) => (caught || waited ? scriptsOf([{ children: `if (window.tasweerState) tasweerState.caught += ${caught}, tasweerState.waited = ${Boolean(waited)}` }]) : '')
+
 const later = () => {
   let done
   const promise = new Promise((resolve) => (done = resolve))

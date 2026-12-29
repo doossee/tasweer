@@ -10,7 +10,7 @@ import { built } from './aside.js'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
 import { BORDERED, borderedModule, DRAWN, leaveBorders, leaveMarks } from './astro/marks.js'
 import { stageIn, stageOfAstro } from './astrostage.js'
-import { frontOf, isForPage, scriptsOf, standBefore, stateOf } from './front.js'
+import { frontOf, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
 import { withoutService } from './next/media.js'
 import { notePage } from './next/page.js'
 import { inOrder } from './next/pages.js'
@@ -114,8 +114,9 @@ export function settingsFor(root) {
     last: (html) => ours(scriptsOf([{ children: `(${pageMade})(${texts.put(html)})` }])),
   })
   // Astro may put its own way around `fetch`, so this has to be there before it.
-  standBeforeFetch(({ caught, blocked }) => {
+  standBeforeFetch(({ caught, waited, blocked }) => {
     if (caught !== undefined) asked.getStore().caught++
+    if (waited) asked.getStore().waited = true
     if (blocked) desk?.blocked(blocked)
   })
 
@@ -184,13 +185,8 @@ export function settingsFor(root) {
     res.on('close', () => gone.abort(new DOMException('Страницу больше никто не ждёт.', 'AbortError')))
     const others = desk.options.data?.filter((one) => one !== source).map(({ url }) => new URL(url).origin)
     // Whoever visits the site sees nothing while the server waits for the data of a page: there is nothing to show of that.
-    const state = wanted === 'loading' ? null : wanted
-    asked.run({ state, caught: 0, cookie: req.headers.cookie, gone: gone.signal, ...(source && { source, others, own: [new URL(at).origin], base: baseOf().replace(/\/$/, ''), writes: desk.sessions.data.writes }) }, answer)
-  }
-  /** What the server has met on its way counts for the page. */
-  const met = () => {
-    const { caught } = asked.getStore() ?? {}
-    return caught ? scriptsOf([{ children: `if (window.tasweerState) tasweerState.caught += ${caught}` }]) : ''
+    const waits = wanted === 'loading'
+    asked.run({ state: waits ? null : wanted, waits, caught: 0, cookie: req.headers.cookie, gone: gone.signal, ...(source && { source, others, own: [new URL(at).origin], base: baseOf().replace(/\/$/, ''), writes: desk.sessions.data.writes }) }, answer)
   }
   const handle = (req, res, next) => {
     const at = req.url.startsWith(baseOf() + TEXTS) ? req.url.slice((baseOf() + TEXTS).length) : null
@@ -292,7 +288,7 @@ export function settingsFor(root) {
       }
       standBefore(server.httpServer, handle)
       const patch = scriptsOf([{ attrs: { type: 'module', src: `${server.config.base}@id/__x00__${PATCH}` } }])
-      const here = { ...told, head: (turn) => ours(told.head(turn) + patch + met()), stage: (turn) => ours(told.stage(turn)) }
+      const here = { ...told, head: (turn) => ours(told.head(turn) + patch + metOf(asked.getStore())), stage: (turn) => ours(told.stage(turn)) }
       server.httpServer.once('close', () => {
         clearTimeout(telling)
         clearTimeout(failing)
