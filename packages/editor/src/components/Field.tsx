@@ -18,6 +18,8 @@ export function Field({ label, title, note, children }: { label: string; /** Sho
 type Words = {
   label: string
   value: string
+  /** Seen while there are none. */
+  placeholder?: string
   /** Takes the keyboard as soon as it appears. */
   focus?: boolean
   /** Left as it was. */
@@ -31,7 +33,7 @@ type Words = {
  * Words of the site. The field grows with them, so all of them are in sight. Saves on Enter or when the field loses
  * focus, so one phrase is one edit. Esc brings back what was there, and then leaves the field.
  */
-export function TextInput({ label, value, focus, onLeave, required, onCommit }: Words) {
+export function TextInput({ label, value, placeholder, focus, onLeave, required, onCommit }: Words) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   /** Only words that came in several lines may stay in several. */
@@ -54,6 +56,7 @@ export function TextInput({ label, value, focus, onLeave, required, onCommit }: 
       className="block min-h-8"
       autoFocus={focus}
       aria-label={label}
+      placeholder={placeholder}
       data-given={draft === value || undefined}
       value={draft}
       onChange={(e) => setDraft(lines ? e.target.value : e.target.value.replace(/\s*\n\s*/g, " "))}

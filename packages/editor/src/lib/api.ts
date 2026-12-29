@@ -514,7 +514,8 @@ export const findPhrases = (query: { keys: string[]; texts: string[]; files: str
 /** A string of the code: `name` is the property or attribute it belongs to. */
 export type Literal = { file: string; line: number; name: string | null; index: number }
 /** Where the code keeps words that a page shows. */
-export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[] }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
+/** `prose`: the words are a piece of a long text, and only by chance the same as others in the code. */
+export const findWords = (query: { text: string; keys: string[]; files: string[]; page: string[]; prose?: boolean }) => call<{ locale: string | null; phrases: Phrase[]; literals: Literal[]; joined?: boolean }>('words', query)
 /**
  * A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself.
  * One that is `named` has only its name in the list: what it is the code says somewhere else. `words` is the edit that calls it something else.
@@ -584,8 +585,9 @@ export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
 
-/** The weight of a picture of the site. It is unknown for one from elsewhere, and `heavy` only where a lighter one can take its place. */
-export const weighPicture = (src: string) => call<{ bytes: number | null; heavy: boolean }>('picture-weigh', { src })
+/** That of a picture from elsewhere is unknown. `heavy` is only one that a lighter one can take the place of. */
+export type Weight = { bytes: number | null; heavy: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
+export const weighPictures = (all: string[]) => call<{ weights: Weight[] }>('picture-weigh', { all }).then(({ weights }) => weights)
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>
