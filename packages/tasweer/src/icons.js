@@ -9,6 +9,7 @@ import { references } from './names.js'
 import { own, partsOf } from './packages.js'
 import { children, parseModule, tagName } from './parse.js'
 import { pascal } from './sfc.js'
+import { plainName } from './svelteset.js'
 
 /** A package that gives icons by their names: `lucide-react`, `react-icons/fa`, `@phosphor-icons/react`. */
 export const isSet = (source) => /^(?![./~#]|@\/).*(icon|lucide|feather|phosphor|heros)/i.test(source)
@@ -24,8 +25,6 @@ export function fromSet({ source, imported, typeOnly }) {
   const name = pascal(file)
   return { source: set, name: /^@tabler\//.test(set) && !/^Icon/.test(name) ? `Icon${name}` : name, apart: source }
 }
-/** What is the same for a name and for the file of an icon: `ArrowDown01` and `arrow-down-0-1`. */
-const plainName = (name) => name.toLowerCase().replace(/[^a-z\d]/g, '')
 const among = (names, name) => names.includes(name) || names.some((one) => plainName(one) === plainName(name))
 
 /** The sets that the project takes its icons from, the one that is used most first. */

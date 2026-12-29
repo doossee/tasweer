@@ -48,7 +48,7 @@ export function keepState(s, { file, code, sfc, components }) {
 }
 
 /** Runs in the page, so it may use nothing from this file. */
-function pageKeep({ onDestroy, flushSync }, hot) {
+export function pageKeep({ onDestroy, flushSync }, hot) {
   /** What those that have just gone had in them, by their files, the first one first. */
   const left = new Map()
   let isChanging = false
