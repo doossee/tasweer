@@ -14,8 +14,8 @@ const ENDS = Object.entries({ li: 'li', 'dt dd': 'dt dd', option: 'option optgro
   .map(([open, next]) => [new Set(open.split(' ')), new Set(next.split(' '))])
 /** Words after which a value begins, so what comes next divides nothing and is not less than anything. */
 const BEFORE = new Set('return typeof instanceof in of new delete void throw case do else await yield default extends'.split(' '))
-/** What makes nothing of its own on the page. */
-const UNMARKED = /^(slot|script|style|template|Fragment)$/
+/** What shows nothing of its own on the page. */
+const UNMARKED = /^(head|slot|script|style|template|Fragment)$/
 /** Attributes that tell Astro what to do with the tag. */
 const DIRECTIVE = /^(client|server|set|is|define|transition):|^slot$/
 

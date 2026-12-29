@@ -163,7 +163,7 @@ test('импорт встаёт между чертами, а файл без н
   const gem = { type: 'insert', place: { before: 'ul' }, code: '<Gem />', needs }
   change('  <ul>', '  <Gem />\n  <ul>', { type: 'insert', place: { before: 'ul' }, code: '<Gem />', needs: [] })
   assert.equal(edited(PAGE, gem), PAGE.replace("Counter';\n", "Counter';\nimport { Gem } from '@lucide/astro';\n").replace('  <ul>', '  <Gem />\n  <ul>'))
-  assert.equal(edited('---\nconst a = 1\n---\n<b>1</b>\n<ul>{a}</ul>\n', gem), "---\nimport { Gem } from '@lucide/astro'\nconst a = 1\n---\n<b>1</b>\n<Gem />\n<ul>{a}</ul>\n")
+  assert.equal(edited('---\nconst a = 1\n---\n<b>1</b>\n<ul>{a}</ul>\n', gem), "---\nimport { Gem } from '@lucide/astro'\n\nconst a = 1\n---\n<b>1</b>\n<Gem />\n<ul>{a}</ul>\n")
   const bare = '<ul>1</ul>\n<b>2</b>\n'
   assert.equal(edited(bare, gem), `---\nimport { Gem } from '@lucide/astro'\n---\n\n<Gem />\n${bare}`)
   const mod = parseModule('a.astro', bare)
@@ -181,7 +181,7 @@ test('страница Astro получает метки, а значения с
   const own = preview(parseModule('a.astro', '---\nconst a = 1\n---\n<Card>One {a}</Card>\n<title>One {a}</title>\n<b>{a}</b>\n')).code
   assert.equal(own, `---\nconst a = 1\n---\n<Card data-tsv="a.astro:4:1">One <Fragment set:html={'<!---->'} />{a}</Card>\n<title data-tsv="a.astro:5:1">One {a}</title>\n<b data-tsv="a.astro:6:1">{a}</b>\n`)
   const { code: head } = preview(parseModule('a.astro', '<html><head><meta charset="utf-8"><title>A</title></head><body><slot name="a">B</slot></body></html>'))
-  assert.equal(head, '<html data-tsv="a.astro:1:1"><head><meta charset="utf-8"><title>A</title></head><body data-tsv="a.astro:1:66"><slot name="a">B</slot></body></html>')
+  assert.equal(head, '<html data-tsv="a.astro:1:1"><head><meta charset="utf-8"><title>A</title></head><body data-tsv="a.astro:1:58"><slot name="a">B</slot></body></html>')
 })
 
 test('две версии файла Astro сравниваются по частям', () => {
