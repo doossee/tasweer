@@ -42,6 +42,8 @@ const SETTLED = 300
 const STILL = 2500
 /** What has failed to start gets another try only after a while. */
 const REST = 10_000
+/** So long it may take to learn that Next has ended, once nobody answers there. */
+const MOMENT = 2000
 /** So long somebody waits for a page of the site before saying that there is none. */
 const PATIENCE = 60_000
 /** Tells the page that it is the one with components on their own. What Next says of the rest of the site is of no use there. */
@@ -190,6 +192,17 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     waiting.get(about)?.()
   }
 
+  /** Hands a question on to Next. When Next ends by itself, that is known here a moment later, and the question goes to the one that takes its place. */
+  const hand = (req, res) =>
+    proxy.request(req, res, async (error) => {
+      await Promise.race([running?.gone, new Promise((done) => setTimeout(done, error.code === 'ECONNREFUSED' ? MOMENT : 0))])
+      await there()
+      if (!res.destroyed) proxy ? proxy.request(req, res) : noSite(res)
+    })
+  const noSite = (res) => {
+    res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(notePage('Сайт не запустился', failure?.why ?? ''))
+  }
   const noStage = (res, why) => {
     if (!res.headersSent) res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     res.end(notePage('Компоненты здесь отдельно не показать', why))
@@ -205,7 +218,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     req.url = isWhole || !search ? stage.place : `${stage.place}${stage.place.includes('?') ? '&' : '?'}${search.slice(1)}`
     req.headers[TOLD] = toldOf({ id: ++count, stage: true, ...sourceNow() })
     if (isWhole) dress(req, res, () => scriptsOf([{ children: ON_STAGE }, ...runs()]))
-    proxy.request(req, res)
+    hand(req, res)
   }
   const server = http.createServer((req, res) => {
     if (desk) void media.meet(plain(req.url))
@@ -213,14 +226,11 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     front.handle(req, res, async () => {
       await there()
       if (res.destroyed) return
-      if (!proxy) {
-        res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-        return void res.end(notePage('Сайт не запустился', failure?.why ?? ''))
-      }
+      if (!proxy) return noSite(res)
       tell(req, res)
       const { url } = req
       if (isForPage(req)) res.on('finish', () => res.statusCode === 200 && (stage.place = url))
-      proxy.request(req, res)
+      hand(req, res)
     })
   })
   server.requestTimeout = 0

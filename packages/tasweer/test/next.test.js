@@ -81,7 +81,13 @@ module.exports = ({ dir, turbopack }) => {
     },
     getRequestHandler: () => async (req, res) => {
       const at = new URL(req.url, 'http://localhost').pathname.slice(config.basePath.length) || '/'
-      if (at === '/end') process.exit(1)
+      if (at === '/end') {
+        // The door is closed a little before the end is known to others.
+        const { server } = req.socket
+        server.close()
+        server.closeAllConnections()
+        return void setTimeout(() => process.exit(1), 150)
+      }
       if (at === '/data') return res.end(await fetch(process.env.DATA).then((r) => r.text(), (error) => 'нет ответа: ' + error.message))
       if (at === '/words') return res.end(fs.readFileSync(path.join(dir, 'content/about.md'), 'utf8'))
       if (at !== '/') return res.writeHead(404).end()

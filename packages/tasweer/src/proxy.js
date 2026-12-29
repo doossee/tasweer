@@ -12,7 +12,8 @@ const OF_LINE = ['connection', 'keep-alive', 'transfer-encoding', 'proxy-connect
  */
 export function proxyTo(port, failed = (error) => error.message) {
   return {
-    request(req, res) {
+    /** @param {(error: Error) => void} [unheard] what to do with a question for a page that has not reached that server at all: it has just ended, or it has closed a line that was kept open */
+    request(req, res, unheard) {
       const out = http.request({ host: HOST, port, method: req.method, path: req.url, headers: req.headers }, (answer) => {
         // Somebody else has answered meanwhile.
         if (res.writableEnded) return void answer.destroy()
@@ -27,6 +28,8 @@ export function proxyTo(port, failed = (error) => error.message) {
       out.on('error', (error) => {
         if (res.writableEnded) return
         if (res.headersSent || res.destroyed) return void res.destroy()
+        const isLost = error.code === 'ECONNREFUSED' || (error.code === 'ECONNRESET' && out.reusedSocket)
+        if (unheard && isLost && /^(GET|HEAD)$/.test(req.method)) return unheard(error)
         res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         res.end(failed(error))
       })

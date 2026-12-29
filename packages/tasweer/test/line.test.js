@@ -79,4 +79,9 @@ test('запросы и линии уходят к серверу Next, а от�
   way = proxyTo(1, () => 'Next.js не отвечает.')
   const none = await fetch(front.url)
   assert.deepEqual([none.status, await none.text()], [502, 'Next.js не отвечает.'])
+
+  // What nobody has heard may be asked again, unless it was to change something.
+  const again = await serve(t, (req, res) => way.request(req, res, () => ((way = proxyTo(site.port)), way.request(req, res))))
+  assert.equal((await fetch(again.url, { method: 'POST', body: 'чай' })).status, 502)
+  assert.equal(await fetch(`${again.url}/teas`).then((res) => res.text()), 'GET /teas undefined ')
 })
