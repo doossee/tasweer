@@ -10,14 +10,18 @@ import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
 import { assetsIn, PUBSPEC } from './assets.js'
 import { forBrowser } from './browser.js'
+import { isForWeb, optionsIn } from './firebase.js'
 import { plainly } from './once.js'
-import { configOf } from './packages.js'
+import { configOf, packagesOf } from './packages.js'
+import { Stands } from './stands.js'
 
 /** What belongs to other platforms, to tools, or to the copy itself. */
 const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'android', 'ios', 'macos', 'windows', 'linux', 'test', 'integration_test', 'test_driver', 'node_modules'])
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
+/** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
+const OF_NOW = '// @dart=3.8\n'
 
 const PAGE = `<!DOCTYPE html>
 <html>
@@ -49,7 +53,7 @@ export function usedOn(root) {
 
 export class Shadow {
   /**
-   * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, scripts: string[] }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, and `scripts` the addresses of what the page needs
+   * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, scripts: string[], args?: string[] }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, `scripts` the addresses of what the page needs, and `args` what the project adds to `flutter run`
    */
   constructor(about) {
     Object.assign(this, about)
@@ -81,7 +85,7 @@ export class Shadow {
     this.#link()
     const packages = this.#packages()
     this.#page()
-    const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text)
+    const put = (file, text) => write(path.join(dir, 'lib', OWN, file), OF_NOW + text)
     for (const file of ['bridge.dart', 'phone.dart']) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
     // Only the widgets of a newer Flutter tell Dart itself where they were made.
     const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
@@ -97,7 +101,7 @@ export class Shadow {
     // It is there when some plugin of the app has something for browsers.
     const hasPlugins = packages.some((one) => one.name === 'flutter_web_plugins')
     // An extension works whatever name its library goes by.
-    write(this.start, `import 'package:flutter/foundation.dart';
+    write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
 ${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
 import 'bridge.dart';
@@ -133,13 +137,27 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
     for (const file of wanted) if (!fs.existsSync(path.join(dir, file))) fs.symlinkSync(path.join(root, file), path.join(dir, file))
   }
 
+  /** What stands in the place of packages that are not for browsers. */
+  #stands() {
+    const { root, entry, name, args } = this
+    const isOnlyThere = ![...filesIn(root).filter(isDart), 'web/index.html'].some((file) => isForWeb(textOf(path.join(root, file))))
+    const firebase = { options: optionsIn(root, { phone: usedOn(root).phone, args }), isOnlyThere }
+    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, firebase })
+  }
+
   /** The app takes its packages from where the project does, and its own code from here. */
   #packages() {
     const { root, dir, name } = this
     const file = configOf(root)
     const base = path.dirname(file)
     const config = JSON.parse(fs.readFileSync(file, 'utf8'))
-    const packages = config.packages.map((one) => (one.name === name ? { ...one, rootUri: '../' } : { ...one, rootUri: one.rootUri.startsWith('file:') ? one.rootUri : pathToFileURL(path.resolve(base, decodeURIComponent(one.rootUri))).href }))
+    this.stands ??= this.#stands()
+    const stands = this.stands.put()
+    const at = (uri) => (uri.startsWith('file:') ? uri : pathToFileURL(path.resolve(base, decodeURIComponent(uri))).href)
+    const packages = config.packages.map((one) => ({ ...one, rootUri: one.name === name ? '../' : stands.has(one.name) ? pathToFileURL(stands.get(one.name)).href : at(one.rootUri) }))
+    // One of the stands is for a library of Dart itself.
+    const { languageVersion } = packages.find((one) => one.name === 'flutter') ?? {}
+    for (const [one, dir] of stands) if (!packages.some((other) => other.name === one)) packages.push({ name: one, rootUri: pathToFileURL(dir).href, packageUri: 'lib/', languageVersion })
     write(path.join(dir, '.dart_tool', 'package_config.json'), JSON.stringify({ ...config, packages }, null, 2))
     const graph = path.join(base, 'package_graph.json')
     if (fs.existsSync(graph)) write(path.join(dir, '.dart_tool', 'package_graph.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(graph, 'utf8')), roots: [name] }, null, 2))
@@ -223,7 +241,7 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
   /** From now on new widgets are known to be of this version of the code. `added` is what the app has in its theme beside what Flutter has there. */
   number(version, added = {}) {
     const read = (key) => `'${key}': (dynamic one) => one.${key}`
-    write(path.join(this.dir, 'lib', OWN, 'version.dart'), `/// The number of the code that runs now: a widget is told by its place, and places change.
+    write(path.join(this.dir, 'lib', OWN, 'version.dart'), `${OF_NOW}/// The number of the code that runs now: a widget is told by its place, and places change.
 int version() => ${version};
 
 /// How to read what the app adds to its theme, by the names of the classes.

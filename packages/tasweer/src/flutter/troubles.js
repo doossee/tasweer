@@ -9,9 +9,10 @@ const short = (text, most) => (text.length > most ? `${text.slice(0, most)}…` 
  * What Claude hears of an app that has ended before its first page, or that waits there for something that does not come.
  * @param {Start} start
  * @param {boolean} isOnlyThere whether the project is made for phones alone
+ * @param {string[]} [without] packages whose part for browsers could not be built, and the app goes without it
  * @returns {{ text: string, again: string, details: string }} the words of the talk, those for the next time, and what the person does not have to read
  */
-export function stuck({ state, problem, files = [], said = [] }, isOnlyThere) {
+export function stuck({ state, problem, files = [], said = [] }, isOnlyThere, without = []) {
   const waits = state === 'waits' && !problem
   return {
     text: waits ? 'Первого экрана приложения всё нет: похоже, оно чего-то ждёт. Найди, чего, и исправь.' : 'Приложение останавливается до первого экрана. Найди причину и исправь.',
@@ -21,6 +22,7 @@ export function stuck({ state, problem, files = [], said = [] }, isOnlyThere) {
       problem && `Ошибка: ${short(String(problem), LONG)}`,
       files.length > 0 && `Место в коде, от ближнего к дальнему: ${files.slice(0, 8).join(', ')}`,
       said.length > 0 && `Что приложение написало в консоль до этого:\n${short(said.join('\n'), LONG)}`,
+      without.length > 0 && `Эти пакеты для браузера не собираются, и здесь приложение идёт без них: ${without.join(', ')}. Чаще всего их версии не подходят к остальным.`,
       'Сделай так, чтобы в браузере приложение обходилось без того, что здесь не работает, и доходило до первого экрана, а на телефоне всё осталось как было. Обычно для этого хватает проверки kIsWeb вокруг запуска одного сервиса.',
     ].filter(Boolean).join('\n\n'),
   }

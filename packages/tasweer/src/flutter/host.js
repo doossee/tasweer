@@ -202,7 +202,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     resolve: async () => null,
     makeProject: (about) => new FlutterProject(about),
     icons: new FlutterIcons(() => desk.project, () => runner.address),
-    stuck: (start) => stuck(start, usedOn(root).isOnlyThere),
+    stuck: (start) => stuck(start, usedOn(root).isOnlyThere, [...shadow.stands.mute]),
     async refresh(files) {
       if (!runner?.isOpen) return
       const { project } = desk
@@ -224,8 +224,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const entry = entryOf(root, desk.options)
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
-  shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()] })
-  shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.constants().added, drawings: project.drawings(), drawn: SVG })
+  shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()], args: desk.options.args })
+  const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.constants().added, drawings: project.drawings(), drawn: SVG })
+  make()
   const files = [...new Set([...filesIn(root), ...[...project.phrases().files].filter(isWords), ...project.created()])]
   shadow.tidy(files)
   const told = {}
@@ -246,8 +247,19 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log, starting: () => tell('starts') })
   process.once('exit', () => runner.close())
   doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
+  const begin = async () => {
+    for (;;) {
+      try {
+        return await runner.open((step) => log(step))
+      } catch (error) {
+        if (!shadow.stands.learn(error.message)) throw error
+        doing('Часть пакетов в браузере не собирается, и Flutter собирает приложение ещё раз, уже без неё.', 10 * 60_000)
+        make()
+      }
+    }
+  }
   try {
-    await runner.open((step) => log(step))
+    await begin()
     project.problem = runner.phraseProblem
     await keep(runner.address, () => runner.isOpen)
   } catch (error) {

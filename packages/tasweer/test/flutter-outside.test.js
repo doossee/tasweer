@@ -140,5 +140,6 @@ test('Claude знает, где остановился запуск, и не с�
   for (const part of ['Ошибка: Bad state: no key', 'lib/main.dart:12, lib/a.dart:3', 'до этого:\nЖду', 'только для телефона']) assert.ok(ended.details.includes(part), part)
   const waits = stuck({ state: 'waits', problem: null, files: [], said: [] }, false)
   assert.match(waits.text, /чего-то ждёт/)
-  assert.doesNotMatch(waits.details, /Ошибка|Место в коде|консоль|только для телефона/)
+  assert.doesNotMatch(waits.details, /Ошибка|Место в коде|консоль|только для телефона|не собираются/)
+  assert.match(stuck({ state: 'waits' }, true, ['firebase_auth_web', 'firebase_messaging_web']).details, /не собираются, и здесь приложение идёт без них: firebase_auth_web, firebase_messaging_web\./)
 })
