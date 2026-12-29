@@ -1,0 +1,298 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { test } from 'node:test'
+import { openDesk } from '../src/desk.js'
+import { EditError } from '../src/errors.js'
+import { FlutterProject } from '../src/flutter/project.js'
+import { placesOf, Shadow, usedOn } from '../src/flutter/shadow.js'
+import { pageWith, shop } from './flutter.js'
+
+process.env.TASWEER_OFFLINE = '1'
+const [HOME, CART, CARD, BADGE] = ['lib/pages/home_page.dart', 'lib/pages/cart_page.dart', 'lib/widgets/product_card.dart', 'lib/widgets/app_badge.dart']
+
+const lab = await shop()
+/** The code of one widget after an edit of its look, or of that of a widget in it. */
+async function dressed(widget, changes, { tag = widget.match(/^(?:const )?([\w.]+)/)[1], ...more } = {}) {
+  const file = 'lib/page.dart'
+  lab.put(file, pageWith(widget, more))
+  lab.project.load({ edits: [], sources: {} })
+  await lab.project.stage({ type: 'class', target: lab.at(file, tag), changes })
+  const code = lab.code(file)
+  return code.slice(code.indexOf('return ') + 7, code.lastIndexOf(';\n  }\n}'))
+}
+const looks = async (cases) => {
+  for (const [widget, changes, after, more] of cases) assert.equal(await dressed(widget, changes, more), after)
+}
+
+test('вид текста пишется в его стиль, а стиль темы остаётся стилем темы', () => looks([
+  [`Text('а')`, { '/color': 'text-primary' }, `Text('а', style: TextStyle(color: Theme.of(context).colorScheme.primary))`],
+  // What depends on the theme cannot be made once for the whole app.
+  [`const Text('а')`, { '/color': 'text-primary' }, `Text('а', style: TextStyle(color: Theme.of(context).colorScheme.primary))`],
+  [`const Text('а')`, { '/fontSize': 'text-20' }, `const Text('а', style: TextStyle(fontSize: 20))`],
+  [`Text('а', style: TextStyle(fontSize: 14))`, { '/fontSize': 'text-20', '/weight': 'font-semibold' }, `Text('а', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600))`],
+  [`Text('а', style: TextStyle(fontSize: 14))`, { '/fontSize': null }, `Text('а')`],
+  [`Text('а', style: Theme.of(context).textTheme.bodyMedium)`, { '/weight': 'font-bold' }, `Text('а', style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold))`],
+  [`Text('а', style: Theme.of(context).textTheme.bodyMedium)`, { '/typo': 'textstyle-titleMedium' }, `Text('а', style: Theme.of(context).textTheme.titleMedium)`],
+  [`Text('а', style: theme.textTheme.bodyMedium)`, { '/color': 'text-outline' }, `Text('а', style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline))`, { before: '    final theme = Theme.of(context);\n' }],
+  [`Text('а')`, { '/align': 'text-center', '/line': 'line-through', '/tracking': 'tracking-[0.5px]', '/leading': 'leading-1.5' }, `Text('а', textAlign: TextAlign.center, style: const TextStyle(decoration: TextDecoration.lineThrough, letterSpacing: 0.5, height: 1.5))`],
+  [`Text('а')`, { '/long': 'truncate' }, `Text('а', maxLines: 1, overflow: TextOverflow.ellipsis)`],
+  [`Text('а')`, { '/color': 'text-[#FF0000]/50' }, `Text('а', style: const TextStyle(color: Color(0x80FF0000)))`],
+]))
+
+test('вид блока пишется туда, где его держит Flutter', () => looks([
+  [`Container(child: Text('а'))`, { '/p': 'p-16', '/bg': 'bg-Colors.white' }, `Container(padding: const EdgeInsets.all(16), color: Colors.white, child: Text('а'))`],
+  [`Container(padding: const EdgeInsets.all(16), child: Text('а'))`, { '/pl': 'pl-24' }, `Container(padding: const EdgeInsets.only(left: 24, top: 16, right: 16, bottom: 16), child: Text('а'))`],
+  [`Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), child: Text('а'))`, { '/px': null }, `Container(padding: const EdgeInsets.symmetric(vertical: 2), child: Text('а'))`],
+  // A container has either a colour or a decoration, and never both.
+  [`Container(color: Colors.white, child: Text('а'))`, { '/radius': 'rounded-12' }, `Container(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)), child: Text('а'))`],
+  [`Container(child: Text('а'))`, { '/shadow': 'shadow-3' }, `Container(decoration: BoxDecoration(boxShadow: kElevationToShadow[3]), child: Text('а'))`],
+  [`Container(width: 100, height: 40, child: Text('а'))`, { '/w': 'w-full', '/h': null }, `Container(width: double.infinity, child: Text('а'))`],
+  [`Card(child: Text('а'))`, { '/bg': 'bg-surface', '/shadow': 'shadow-2' }, `Card(color: Theme.of(context).colorScheme.surface, elevation: 2, child: Text('а'))`],
+  [`const Icon(Icons.search, size: 20)`, { '/size': 'size-32', '/color': 'text-Colors.red' }, `const Icon(Icons.search, size: 32, color: Colors.red)`],
+  [`Image.asset('a.png', width: 40)`, { '/w': 'w-80', '/fit': 'object-cover' }, `Image.asset('a.png', width: 80, fit: BoxFit.cover)`],
+  // Everything around it that was made once goes on being that, piece by piece.
+  [`const Card(child: Padding(padding: EdgeInsets.all(8), child: Text('а')))`, { '/color': 'text-primary' }, `Card(child: Padding(padding: const EdgeInsets.all(8), child: Text('а', style: TextStyle(color: Theme.of(context).colorScheme.primary))))`, { tag: 'Text' }],
+]))
+
+test('раскладка меняется порядком, выравниванием и отступами', () => looks([
+  [`Row(children: [Text('а'), Text('б')])`, { '/gap': 'gap-8', '/justify': 'justify-between', '/items': 'items-start' }, `Row(spacing: 8, mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('а'), Text('б')])`],
+  [`Row(spacing: 8, children: [Text('а')])`, { '/direction': 'flex-col' }, `Column(spacing: 8, children: [Text('а')])`],
+  [`Row(children: [Text('а'), Text('б')])`, { '/stretch': 'flex-1' }, `Row(children: [Expanded(child: Text('а')), Text('б')])`, { tag: 'Text' }],
+  [`Row(children: [Expanded(child: Text('а')), Text('б')])`, { '/stretch': 'flex-2' }, `Row(children: [Expanded(flex: 2, child: Text('а')), Text('б')])`, { tag: 'Text' }],
+  [`Row(children: [Expanded(child: Text('а')), Text('б')])`, { '/stretch': null }, `Row(children: [Text('а'), Text('б')])`, { tag: 'Text' }],
+  [`Stack(children: [Positioned(top: 8, left: 8, child: Text('а'))])`, { '/top': 'top-24', '/left': null, '/right': 'right-0' }, `Stack(children: [Positioned(top: 24, right: 0, child: Text('а'))])`, { tag: 'Text' }],
+  [`SizedBox(height: 8)`, { '/h': 'h-24' }, `SizedBox(height: 24)`],
+]))
+
+test('отступы и цвета проекта берутся по именам, и файл с ними подключается сам', async () => {
+  await assert.rejects(dressed(`Container(color: isOn ? Colors.white : Colors.red)`, { '/bg': 'bg-primary' }), /собирается в коде/)
+  await dressed(`Column(children: [Text('а')])`, { '/gap': 'gap-AppSpacing.md' })
+  assert.match(lab.code('lib/page.dart'), /^import 'package:flutter\/material\.dart';\n\nimport 'theme\/colors\.dart';\n/)
+  assert.match(lab.code('lib/page.dart'), /Column\(spacing: AppSpacing\.md, children/)
+  const { theme, colors, colorValues } = await lab.project.model()
+  assert.deepEqual([theme.spacing['AppSpacing.lg'], theme.plain, theme.typo.headlineSmall], [24, true, 24])
+  assert.deepEqual(colors.slice(0, 3), ['AppColors.brand', 'AppColors.sand', 'primary'])
+  assert.equal(colorValues['AppColors.brand'], '#2E7D5B')
+})
+
+/** What an edit makes of the shop: the file it is in, what stood there, and what stands there now. */
+async function changes(edit, ...replaced) {
+  lab.project.load({ edits: [], sources: {} })
+  const done = await lab.project.stage(edit(lab.at))
+  const files = new Map()
+  for (const [file, from, to] of replaced) {
+    const before = files.get(file) ?? lab.onDisk(file)
+    assert.ok(before.includes(from), `${file} has no\n${from}`)
+    files.set(file, before.replace(from, () => to))
+  }
+  for (const [file, code] of files) assert.equal(lab.code(file), code)
+  assert.deepEqual([...new Set(lab.project.edits.map((e) => e.file))].sort(), [...files.keys()].sort())
+  return done
+}
+
+test('слова и настройки виджета меняются там, где они стоят', async () => {
+  await changes((at) => ({ type: 'text', id: at(HOME, 'Text', 1), index: 0, value: "Хлеб 'из печи' за $5" }), [HOME, `'Свежий хлеб каждый день'`, String.raw`'Хлеб \'из печи\' за \$5'`])
+  await changes((at) => ({ type: 'text', id: at(HOME, 'Text', 2), index: 0, value: 'Всего:' }), [HOME, 'В корзине: $_count', 'Всего: $_count'])
+  await changes((at) => ({ type: 'prop', id: at(HOME, 'AppButton', 1), name: 'tone', value: 'primary' }), [HOME, 'ButtonTone.quiet', 'ButtonTone.primary'])
+  await changes((at) => ({ type: 'prop', id: at(HOME, 'ProductCard', 1), name: 'isNew', value: true }), [HOME, `price: '90')`, `price: '90', isNew: true)`])
+  await changes((at) => ({ type: 'prop', id: at(HOME, 'ProductCard', 0), name: 'isNew', value: null }), [HOME, `, isNew: true)`, `)`])
+  await changes(() => ({ type: 'literal', file: CART, index: 0, was: 'Багет', value: 'Батон' }), [CART, 'Багет', 'Батон'])
+})
+
+const COUNT = `          Text(
+            'В корзине: $_count',
+            style: TextStyle(color: theme.colorScheme.outline),
+          ),
+`
+const deeper = (code, by = 4) => code.replace(/^(?=.)/gm, ' '.repeat(by))
+
+test('блоки меняются местами, входят в ряды и выходят из них', async () => {
+  await changes((at) => ({ type: 'move', id: at(HOME, 'Text', 2), place: { before: at(HOME, 'Text', 1) } }), [HOME, COUNT, ''], [HOME, `          // The first`, `${COUNT}          // The first`])
+  // Two cards change places together with what lets them share the row.
+  await changes((at) => ({ type: 'move', id: at(HOME, 'ProductCard', 1), place: { before: at(HOME, 'ProductCard', 0) } }), [HOME, `title: 'Ржаной', price: '120', isNew: true`, '§'], [HOME, `title: 'Багет', price: '90'`, `title: 'Ржаной', price: '120', isNew: true`], [HOME, '§', `title: 'Багет', price: '90'`])
+  // `Expanded` has no meaning in a list, and what was made once in the row is made once there.
+  await changes((at) => ({ type: 'move', id: at(HOME, 'ProductCard', 0), place: { after: at(HOME, 'Text', 2) } }),
+    [HOME, `              Expanded(\n                child: ProductCard(title: 'Ржаной', price: '120', isNew: true),\n              ),\n`, ''],
+    [HOME, COUNT, `${COUNT}          const ProductCard(title: 'Ржаной', price: '120', isNew: true),\n`])
+  // A row that gets something of the page is not made once any more, but its other cards are.
+  await changes((at) => ({ type: 'move', id: at(HOME, 'Text', 2), place: { after: at(HOME, 'ProductCard', 1) } }),
+    [HOME, `${COUNT}          const Row(`, '          Row('],
+    [HOME, `              Expanded(\n                child: ProductCard(title: 'Р`, `              const Expanded(\n                child: ProductCard(title: 'Р`],
+    [HOME, `              Expanded(\n                child: ProductCard(title: 'Багет', price: '90'),\n              ),\n`, `              const Expanded(\n                child: ProductCard(title: 'Багет', price: '90'),\n              ),\n${deeper(COUNT)}`])
+  await changes((at) => ({ type: 'move', id: at(CARD, 'AppBadge'), place: { after: at(CARD, 'Text', 1) } }), [CARD, `              if (isNew) const AppBadge(text: 'Новое'),\n`, ''], [CARD, `            ),\n          ),\n        ],`, `            ),\n          ),\n          if (isNew) const AppBadge(text: 'Новое'),\n        ],`])
+})
+
+test('блок можно повторить, убрать и обернуть', async () => {
+  await changes((at) => ({ type: 'duplicate', id: at(HOME, 'ProductCard', 1) }), [HOME, `price: '90'),\n              ),\n`, `price: '90'),\n              ),\n              Expanded(\n                child: ProductCard(title: 'Багет', price: '90'),\n              ),\n`])
+  await changes((at) => ({ type: 'remove', id: at(HOME, 'Text', 2) }), [HOME, COUNT, ''])
+  await changes((at) => ({ type: 'wrap', id: at(CART, 'Divider'), direction: 'box' }),
+    [CART, `import '../widgets/app_button.dart';`, `import '../theme/colors.dart';\nimport '../widgets/app_button.dart';`],
+    [CART, `            const Divider(),\n`, `            Container(\n              padding: const EdgeInsets.all(AppSpacing.md),\n              child: const Divider(),\n            ),\n`])
+  await changes((at) => ({ type: 'wrap', id: at(CART, 'Divider'), last: at(CART, 'Text', 3), direction: 'column' }),
+    [CART, `import '../widgets/app_button.dart';`, `import '../theme/colors.dart';\nimport '../widgets/app_button.dart';`],
+    [CART, `            const Divider(),\n            const Text('Итого 210 ₽', textAlign: TextAlign.end),\n`, `            Column(\n              mainAxisSize: MainAxisSize.min,\n              spacing: AppSpacing.md,\n              children: [\n                const Divider(),\n                const Text('Итого 210 ₽', textAlign: TextAlign.end),\n              ],\n            ),\n`])
+})
+
+test('новое вставляется готовым: со словами для пробы и со своим файлом', async () => {
+  await changes((at) => ({ type: 'insert', block: 'heading', place: { before: at(HOME, 'Text', 1) } }), [HOME, `          // The first`, `          Text('Заголовок', style: theme.textTheme.headlineSmall),\n          // The first`])
+  await changes((at) => ({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CART, 'Divider') } }),
+    [CART, `import '../widgets/app_button.dart';`, `import '../widgets/app_button.dart';\nimport '../widgets/product_card.dart';`],
+    [CART, `const Divider(),\n`, `const Divider(),\n            ProductCard(title: 'Заголовок', price: '1 200 ₽'),\n`])
+  await changes((at) => ({ type: 'insert', block: 'text', place: { into: at(HOME, 'Scaffold') } }), [HOME, `            ],\n          ),\n        ],\n      ),`, `            ],\n          ),\n          const Text('Текст'),\n        ],\n      ),`])
+  await assert.rejects(changes((at) => ({ type: 'insert', block: 'text', place: { after: at(HOME, 'AppBar') } })), /место только для одного блока/)
+  await assert.rejects(changes((at) => ({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CARD, 'Text', 1) } })), /внутрь него самого/)
+  assert.deepEqual((await lab.project.model()).insertable.map(({ name }) => name).sort(), ['AppBadge', 'AppButton', 'ProductCard'])
+})
+
+test('блок переходит на другую страницу вместе с тем, что ему нужно', async () => {
+  const ROW = `          const Row(
+            spacing: 16,
+            children: [
+              Expanded(
+                child: ProductCard(title: 'Ржаной', price: '120', isNew: true),
+              ),
+              Expanded(
+                child: ProductCard(title: 'Багет', price: '90'),
+              ),
+            ],
+          ),
+`
+  await changes((at) => ({ type: 'move', id: at(HOME, 'Row', 0), place: { after: at(CART, 'Divider') } }),
+    [HOME, `import '../widgets/product_card.dart';\n`, ''], [HOME, ROW, ''],
+    [CART, `import '../widgets/app_button.dart';\n`, `import '../widgets/app_button.dart';\nimport '../widgets/product_card.dart';\n`], [CART, `const Divider(),\n`, `const Divider(),\n${deeper(ROW, 2)}`])
+  // The name for the theme stays behind, and the other page has none.
+  const HEADING = `          Text(\n            'Свежий хлеб каждый день',\n            style: theme.textTheme.headlineSmall,\n          ),\n`
+  await changes((at) => ({ type: 'move', id: at(HOME, 'Text', 1), place: { after: at(CART, 'Divider') } }),
+    [HOME, `          // The first thing that people see.\n${HEADING}`, ''],
+    [CART, `const Divider(),\n`, `const Divider(),\n${deeper(HEADING, 2).replace('theme.', 'Theme.of(context).')}`])
+  await assert.rejects(changes((at) => ({ type: 'move', id: at(HOME, 'AppButton', 0), place: { after: at(CART, 'Divider') } })), /данные, которых в этом месте нет: setState, _count/)
+  await assert.rejects(changes((at) => ({ type: 'move', id: at(CART, 'ListTile'), place: { after: at(HOME, 'Row', 1) } })), /нет: name, price/)
+})
+
+test('правки складываются: новый блок можно менять, переносить и отменять', async () => {
+  const { project, at, code, onDisk } = lab
+  project.load({ edits: [], sources: {} })
+  const { select } = await project.stage({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CART, 'Divider') } })
+  await project.stage({ type: 'prop', id: select, name: 'title', value: 'Бородинский' })
+  await project.stage({ type: 'move', id: select, place: { after: at(CART, 'AppButton') } })
+  await project.stage({ type: 'text', id: at(CART, 'Text', 0), index: 0, value: 'Ваша корзина' })
+  assert.match(code(CART), /AppButton\(label: 'Оформить', onPressed: \(\) \{\}\),\n {12}ProductCard\(title: 'Бородинский', price: '1 200 ₽'\),\n/)
+  assert.match(code(CART), /const Text\('Ваша корзина'\)/)
+  assert.ok(!code(CART).includes('/*tsv'))
+  // The same string is changed twice, and that is one edit. Put back, it is none.
+  project.load({ edits: [], sources: {} })
+  for (const [was, value] of [['В корзину', 'Взять'], ['Взять', 'Беру']]) await project.stage({ type: 'literal', file: HOME, index: 0, was, value })
+  assert.deepEqual([project.edits.length, code(HOME).includes("label: 'Беру'")], [1, true])
+  await project.stage({ type: 'literal', file: HOME, index: 0, was: 'Беру', value: 'В корзину' })
+  assert.deepEqual([project.edits.length, code(HOME)], [0, onDisk(HOME)])
+})
+
+test('слова, которые виджету передаёт страница, ищутся рядом с ней', async () => {
+  const { project } = lab
+  project.load({ edits: [], sources: {} })
+  const find = async (text, files) => (await project.findWords({ text, files })).literals.map(({ file, name, line }) => [file, name, line])
+  // «Багет» stands on two pages.
+  assert.deepEqual(await find('Багет', [CARD, HOME]), [[HOME, 'title', 45]])
+  assert.deepEqual(await find('Багет', [CART]), [[CART, '_items', 5]])
+  assert.deepEqual(await find('Новое', [BADGE, CARD]), [[CARD, 'text', 31]])
+  assert.deepEqual(await find('90', [CARD, HOME]), [[HOME, 'price', 45]])
+})
+
+test('приложение собирается с каждой правкой, но не тогда, когда блок только примеряют к месту', async () => {
+  const { project, at } = lab
+  project.load({ edits: [], sources: {} })
+  const asked = []
+  project.compile = async (files) => void asked.push(files)
+  try {
+    const [first, second] = [0, 1].map((n) => at(HOME, 'ProductCard', n))
+    assert.equal(await project.refusal(() => project.stageAll([{ type: 'move', id: second, place: { before: first } }])), null)
+    assert.deepEqual([asked, project.edits], [[], []])
+    await project.stageAll([{ type: 'prop', id: second, name: 'price', value: '80' }])
+    assert.deepEqual([asked, project.edits.length], [[[HOME]], 1])
+  } finally {
+    project.compile = undefined
+  }
+})
+
+test('у каждого виджета известно его место в коде, который выполняется', async () => {
+  const { project, at, elements } = lab
+  project.load({ edits: [], sources: {} })
+  await project.stage({ type: 'insert', block: 'heading', place: { before: at(HOME, 'Text', 1) } })
+  const live = project.shown(project.read(HOME))
+  const places = placesOf(live)
+  const plain = lab.code(HOME).split('\n')
+  for (const [line, column, , tag] of places) assert.ok(plain[line - 1].slice(column - 1).startsWith(tag.split('.').at(-1)), `${line}:${column} ${tag}`)
+  const [, , id, , said] = places.find(([, , , , words]) => words?.includes(null))
+  // The id is the one that the widget has had from the beginning, though it stands a line lower now.
+  assert.deepEqual([id, said], ['lib/pages/home_page.dart:34:11', ['В корзине: ', null]])
+  assert.equal(elements(HOME).filter((e) => e.id.includes('+')).length, 1)
+})
+
+test('копия для запуска не трогает сам проект', async () => {
+  const { root, put } = await shop({ 'assets/logo.txt': 'x', 'web/index.html': '<html><head></head><body></body></html>', 'ios/x': '' })
+  const dir = path.join(root, '.tasweer', 'flutter')
+  const shadow = new Shadow({ root, dir, sdk: '/nowhere', name: 'shop', entry: 'lib/main.dart', script: '/mirror.js' })
+  shadow.make({ takesArgs: false })
+  const read = (file) => fs.readFileSync(path.join(dir, file), 'utf8')
+  assert.match(read('lib/tasweer_bridge/main.dart'), /import 'package:shop\/main\.dart' as app;[^]*TargetPlatform\.iOS, isOnlyThere: false\);\n {2}app\.main\(\);/)
+  assert.match(read('web/index.html'), /<head>\n {2}<script src="\/mirror\.js"><\/script>/)
+  assert.equal(read('assets/logo.txt'), 'x')
+  const { packages } = JSON.parse(read('.dart_tool/package_config.json'))
+  assert.equal(packages.find((p) => p.name === 'shop').rootUri, '../')
+  assert.equal(shadow.put(new Map([['lib/a.dart', 'x']])), true)
+  assert.equal(shadow.put(new Map([['lib/a.dart', 'x']])), false)
+  shadow.tidy(['lib/main.dart'])
+  assert.equal(fs.existsSync(path.join(dir, 'lib/a.dart')), false)
+  assert.equal(fs.existsSync(path.join(root, 'lib/tasweer_bridge')), false)
+  put('ios/x', null)
+  fs.rmSync(path.join(root, 'ios'), { recursive: true })
+  fs.rmSync(path.join(root, 'web'), { recursive: true })
+  assert.deepEqual(usedOn(root), { phone: 'android', isOnPhone: true, isOnlyThere: true })
+})
+
+test('стол редактора работает с проектом Flutter так же, как с сайтом', async () => {
+  const { root, onDisk } = await shop()
+  let listen
+  /** @type {import('../src/desk.js').Host} */
+  const host = {
+    platform: 'flutter', title: 'Flutter', root, base: '/', logger: { info() {}, error: console.error },
+    listening: new Promise((done) => (listen = done)), resolve: async () => null, makeProject: (about) => new FlutterProject(about),
+    refresh: async () => {}, reload() {}, send() {}, modules: () => [], loaded: () => [],
+  }
+  const desk = await openDesk(host)
+  const server = http.createServer((req, res) => desk.handle(req, res, () => res.writeHead(404).end('app')))
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  const url = `http://127.0.0.1:${server.address().port}`
+  listen(`${url}/`)
+  const call = async (name, body) => (await fetch(`${url}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: JSON.stringify(body) })).json()
+  try {
+    const model = await call('model')
+    assert.deepEqual([model.platform, model.onPhone, model.broken], ['flutter', true, []])
+    const find = (test) => Object.values(model.elements).find(test)
+    const badge = find((e) => e.file === CARD && e.tag === 'AppBadge')
+    const line = find((e) => e.file === CART && e.tag === 'Divider')
+    await call('edit', { edit: { type: 'text', id: find((e) => e.texts[0]?.value === 'Корзина').id, index: 0, value: 'Ваша корзина' } })
+    // An edit that the app cannot be made with leaves nothing behind.
+    desk.project.compile = async () => {
+      throw new EditError('С этой правкой приложение не собирается')
+    }
+    const refused = await call('edit', { edit: { type: 'remove', id: line.id } })
+    desk.project.compile = undefined
+    assert.deepEqual([refused.error, (await call('model')).edits.length], ['С этой правкой приложение не собирается', 1])
+    await call('copy', { ids: [badge.id] })
+    const pasted = await call('paste', { place: { after: line.id } })
+    assert.equal(pasted.error, undefined)
+    assert.equal(pasted.edits.length, 2)
+    await call('apply', {})
+    assert.match(onDisk(CART), /import '\.\.\/widgets\/app_badge\.dart';\n/)
+    assert.match(onDisk(CART), /const Text\('Ваша корзина'\)/)
+    assert.match(onDisk(CART), /const Divider\(\),\n {12}const AppBadge\(text: 'Новое'\),\n/)
+    await call('undo', {})
+    assert.doesNotMatch(onDisk(CART), /AppBadge|Ваша/)
+  } finally {
+    desk.close()
+    server.close()
+  }
+})

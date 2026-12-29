@@ -1,0 +1,257 @@
+// A made-up Flutter for tests: what its widgets are told, and nothing that they do.
+
+abstract class Key {
+  const Key();
+}
+
+class ValueKey<T> extends Key {
+  const ValueKey(this.value);
+  final T value;
+}
+
+abstract class BuildContext {}
+
+typedef VoidCallback = void Function();
+typedef WidgetBuilder = Widget Function(BuildContext context);
+
+abstract class Widget {
+  const Widget({this.key});
+  final Key? key;
+}
+
+abstract class StatelessWidget extends Widget {
+  const StatelessWidget({super.key});
+  Widget build(BuildContext context);
+}
+
+abstract class StatefulWidget extends Widget {
+  const StatefulWidget({super.key});
+  State createState();
+}
+
+abstract class State<T extends StatefulWidget> {
+  T get widget => throw '';
+  BuildContext get context => throw '';
+  void setState(VoidCallback fn) {}
+  Widget build(BuildContext context);
+}
+
+/// What stands at the top of a page has to tell how high it is.
+abstract class PreferredSizeWidget implements Widget {}
+
+class Color {
+  const Color(int value);
+  const Color.fromARGB(int a, int r, int g, int b);
+  Color withOpacity(double opacity) => this;
+  Color withValues({double? alpha}) => this;
+}
+
+enum MainAxisAlignment { start, end, center, spaceBetween, spaceAround, spaceEvenly }
+enum CrossAxisAlignment { start, end, center, stretch, baseline }
+enum MainAxisSize { min, max }
+enum WrapAlignment { start, end, center, spaceBetween, spaceAround, spaceEvenly }
+enum FlexFit { tight, loose }
+enum BoxFit { fill, contain, cover, none }
+enum BoxShape { rectangle, circle }
+enum FontStyle { normal, italic }
+enum TextAlign { left, right, center, justify, start, end }
+enum TextOverflow { clip, fade, ellipsis, visible }
+
+class FontWeight {
+  static const FontWeight w400 = FontWeight._(400);
+  static const FontWeight w500 = FontWeight._(500);
+  static const FontWeight w600 = FontWeight._(600);
+  static const FontWeight w700 = FontWeight._(700);
+  static const FontWeight bold = w700;
+  const FontWeight._(this.value);
+  final int value;
+}
+
+class TextDecoration {
+  static const TextDecoration underline = TextDecoration._(1);
+  static const TextDecoration lineThrough = TextDecoration._(4);
+  const TextDecoration._(int mask);
+}
+
+class EdgeInsets {
+  const EdgeInsets.fromLTRB(this.left, this.top, this.right, this.bottom);
+  const EdgeInsets.all(double value);
+  const EdgeInsets.only({this.left = 0.0, this.top = 0.0, this.right = 0.0, this.bottom = 0.0});
+  const EdgeInsets.symmetric({double vertical = 0.0, double horizontal = 0.0});
+  static const EdgeInsets zero = EdgeInsets.only();
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+}
+
+class Alignment {
+  const Alignment(this.x, this.y);
+  static const Alignment center = Alignment(0.0, 0.0);
+  final double x;
+  final double y;
+}
+
+class Offset {
+  const Offset(double dx, double dy);
+}
+
+class Radius {
+  const Radius.circular(double radius);
+}
+
+class BorderRadius {
+  BorderRadius.circular(double radius);
+  const BorderRadius.all(Radius radius);
+  const BorderRadius.only({Radius topLeft, Radius topRight, Radius bottomLeft, Radius bottomRight});
+}
+
+class BorderSide {
+  const BorderSide({Color color = const Color(0xFF000000), double width = 1.0});
+}
+
+class Border {
+  const Border({BorderSide top, BorderSide right, BorderSide bottom, BorderSide left});
+  factory Border.all({Color color = const Color(0xFF000000), double width = 1.0}) => const Border();
+}
+
+class BoxShadow {
+  const BoxShadow({Color color, Offset offset, double blurRadius = 0.0, double spreadRadius = 0.0});
+}
+
+class BoxDecoration {
+  const BoxDecoration({this.color, this.border, this.borderRadius, this.boxShadow, this.shape = BoxShape.rectangle});
+  final Color? color;
+  final Border? border;
+  final BorderRadius? borderRadius;
+  final List<BoxShadow>? boxShadow;
+  final BoxShape shape;
+}
+
+class TextStyle {
+  const TextStyle({this.color, this.fontSize, this.fontWeight, this.fontStyle, this.letterSpacing, this.height, this.decoration});
+  final Color? color;
+  final double? fontSize;
+  final FontWeight? fontWeight;
+  final FontStyle? fontStyle;
+  final double? letterSpacing;
+  final double? height;
+  final TextDecoration? decoration;
+  TextStyle copyWith({Color? color, double? fontSize, FontWeight? fontWeight, FontStyle? fontStyle, double? letterSpacing, double? height, TextDecoration? decoration}) => this;
+}
+
+class Text extends StatelessWidget {
+  const Text(String this.data, {super.key, this.style, this.textAlign, this.overflow, this.maxLines, this.semanticsLabel});
+  final String? data;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+  final TextOverflow? overflow;
+  final int? maxLines;
+  final String? semanticsLabel;
+}
+
+class Container extends StatelessWidget {
+  Container({super.key, this.alignment, this.padding, this.color, this.decoration, double? width, double? height, this.margin, this.child});
+  final Alignment? alignment;
+  final EdgeInsets? padding;
+  final Color? color;
+  final BoxDecoration? decoration;
+  final EdgeInsets? margin;
+  final Widget? child;
+}
+
+class Padding extends Widget {
+  const Padding({super.key, required this.padding, this.child});
+  final EdgeInsets padding;
+  final Widget? child;
+}
+
+class Center extends Widget {
+  const Center({super.key, this.child});
+  final Widget? child;
+}
+
+class SizedBox extends Widget {
+  const SizedBox({super.key, this.width, this.height, this.child});
+  final double? width;
+  final double? height;
+  final Widget? child;
+}
+
+class Flex extends Widget {
+  const Flex({super.key, this.mainAxisAlignment = MainAxisAlignment.start, this.mainAxisSize = MainAxisSize.max, this.crossAxisAlignment = CrossAxisAlignment.center, this.spacing = 0.0, this.children = const <Widget>[]});
+  final MainAxisAlignment mainAxisAlignment;
+  final MainAxisSize mainAxisSize;
+  final CrossAxisAlignment crossAxisAlignment;
+  final double spacing;
+  final List<Widget> children;
+}
+
+class Row extends Flex {
+  const Row({super.key, super.mainAxisAlignment, super.mainAxisSize, super.crossAxisAlignment, super.spacing, super.children});
+}
+
+class Column extends Flex {
+  const Column({super.key, super.mainAxisAlignment, super.mainAxisSize, super.crossAxisAlignment, super.spacing, super.children});
+}
+
+class Wrap extends Widget {
+  const Wrap({super.key, this.alignment = WrapAlignment.start, this.spacing = 0.0, this.runSpacing = 0.0, this.children = const <Widget>[]});
+  final WrapAlignment alignment;
+  final double spacing;
+  final double runSpacing;
+  final List<Widget> children;
+}
+
+class Stack extends Widget {
+  const Stack({super.key, this.children = const <Widget>[]});
+  final List<Widget> children;
+}
+
+class Positioned extends Widget {
+  const Positioned({super.key, this.left, this.top, this.right, this.bottom, required this.child});
+  final double? left;
+  final double? top;
+  final double? right;
+  final double? bottom;
+  final Widget child;
+}
+
+class Flexible extends Widget {
+  const Flexible({super.key, this.flex = 1, this.fit = FlexFit.loose, required this.child});
+  final int flex;
+  final FlexFit fit;
+  final Widget child;
+}
+
+class Expanded extends Flexible {
+  const Expanded({super.key, super.flex, required super.child});
+}
+
+class ListView extends StatelessWidget {
+  ListView({super.key, this.padding, this.children = const <Widget>[]});
+  ListView.builder({super.key, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  final EdgeInsets? padding;
+  final List<Widget> children;
+}
+
+class IconData {
+  const IconData(this.codePoint);
+  final int codePoint;
+}
+
+class Icon extends StatelessWidget {
+  const Icon(this.icon, {super.key, this.size, this.color, this.semanticLabel});
+  final IconData? icon;
+  final double? size;
+  final Color? color;
+  final String? semanticLabel;
+}
+
+class Image extends StatefulWidget {
+  Image.asset(String name, {super.key, this.semanticLabel, this.width, this.height, this.fit});
+  final String? semanticLabel;
+  final double? width;
+  final double? height;
+  final BoxFit? fit;
+}

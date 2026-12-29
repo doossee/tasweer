@@ -8,7 +8,7 @@ import { Libraries } from '../dart/libraries.js'
 import { isDart, knowProject } from '../dart/module.js'
 import { freeNames } from '../dart/names.js'
 import { reach } from '../dart/reach.js'
-import { contextAt } from '../dart/values.js'
+import { contextAt, themed } from '../dart/values.js'
 import { EditError } from '../errors.js'
 import { missing, unmarked } from '../ids.js'
 import { parseModule } from '../parse.js'
@@ -269,7 +269,7 @@ export class FlutterProject extends Project {
     // A block that comes from another place is ready.
     if (edit.type !== 'insert' || edit.needs) return
     edit.needs = []
-    if (edit.block) edit.code = this.block(edit.block, live.elements.get(addressOf(edit.place)))
+    if (edit.block) edit.code = this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
     else if (edit.componentKey) {
       const [file, name] = edit.componentKey.split('#')
       const component = mods.get(file)?.components.get(name)
@@ -287,17 +287,18 @@ export class FlutterProject extends Project {
   }
 
   /** The code of a plain block, as this version of Flutter has it. */
-  block(kind, goal) {
+  block(kind, live, goal) {
     const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
+    const style = () => (hasTheme ? themed(['textTheme', 'headlineSmall'], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : 'TextStyle(fontSize: 24, fontWeight: FontWeight.w600)')
     const row = this.drawn('Row')
     const gap = row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${this.nameOfRoom(ROOM)},\n` : ''
     const text = "Text('Текст')"
     return {
-      heading: hasTheme ? `Text('Заголовок', style: Theme.of(context).textTheme.headlineSmall)` : `Text('Заголовок', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600))`,
-      text,
-      row: `Row(\n  mainAxisSize: MainAxisSize.min,\n${gap}  children: [${text}],\n)`,
-      column: `Column(\n  mainAxisSize: MainAxisSize.min,\n  crossAxisAlignment: CrossAxisAlignment.start,\n${gap}  children: [${text}],\n)`,
-    }[kind]
+      heading: () => `Text('Заголовок', style: ${style()})`,
+      text: () => text,
+      row: () => `Row(\n  mainAxisSize: MainAxisSize.min,\n${gap}  children: [${text}],\n)`,
+      column: () => `Column(\n  mainAxisSize: MainAxisSize.min,\n  crossAxisAlignment: CrossAxisAlignment.start,\n${gap}  children: [${text}],\n)`,
+    }[kind]?.()
   }
 
   async packed(live, id, place, mods, bare = false) {

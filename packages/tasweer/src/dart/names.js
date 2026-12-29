@@ -95,7 +95,8 @@ const CORE = new Set(['void', 'dynamic', 'Function', 'Never'])
 export function references(node) {
   const found = []
   const visit = (n, bound, isShort = false) => {
-    const add = (name, start, more) => bound.has(name) || found.push({ name, start, end: start + name.length, type: false, short: isShort, ...more })
+    // `_` in a pattern stands for anything.
+    const add = (name, start, more) => bound.has(name) || name === '_' || found.push({ name, start, end: start + name.length, type: false, short: isShort, ...more })
     if (n.type === 'Name') return add(n.name, n.start)
     if (n.type === 'This' || n.type === 'Super') return add('this', n.start)
     if (n.type === 'Note') add(n.name.split('.')[0], n.start + 1)
