@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import './alias.js'
+
+// A canvas that knows two ways to tell a colour, and pages whose styles are nothing but lists.
+const brush = {
+  clearRect() {},
+  fillRect() {},
+  getImageData() {
+    const { fillStyle: css } = this
+    const hex = css.match(/^#([\da-f]{6})$/i)?.[1]
+    const numbers = hex ? hex.match(/../g).map((part) => Number.parseInt(part, 16)) : css.match(/^rgb\((\d+) (\d+) (\d+)\)$/)?.slice(1).map(Number)
+    return { data: numbers ? [...numbers, 255] : [0, 0, 0, 0] }
+  },
+}
+globalThis.document = { createElement: () => ({ getContext: () => brush }) }
+globalThis.MutationObserver = class {
+  constructor(run) {
+    globalThis.renewed = run
+  }
+  observe() {}
+}
+globalThis.CSS = { supports: (_, value) => /^(#|rgb)/.test(value) }
+
+const { namedOn, paintSkin, turnOf } = await import('../src/lib/skin.ts')
+const { linesOf } = await import('../src/lib/words.ts')
+
+class Style {
+  constructor(says) {
+    this.says = { ...says }
+  }
+  *[Symbol.iterator]() {
+    yield* Object.keys(this.says)
+  }
+  getPropertyValue = (name) => this.says[name] ?? ''
+  getPropertyPriority = () => ''
+  setProperty = (name, value) => void (this.says[name] = value)
+}
+const pageWith = (rules) => {
+  const made = Object.entries(rules).map(([selectorText, says]) => ({ selectorText, style: new Style(says) }))
+  return { styleSheets: [{ cssRules: made }], adoptedStyleSheets: [], head: {}, says: (selector) => made.find((rule) => rule.selectorText === selector).style.says }
+}
+
+const FILE = 'src/theme.ts'
+const at = (...way) => ({ file: FILE, way, value: way.at(-1) })
+const color = (name, dark, light) => ({ name, prop: `--${name}`, within: 'rgb', values: { dark: { color: dark, at: [at('dark', name)] }, light: { color: light, at: [at('light', name)] } } })
+const SKIN = {
+  themes: [{ id: 'dark', name: 'Тёмная' }, { id: 'light', name: 'Светлая' }],
+  colors: [color('background', '#0d1117', '#ffffff'), color('card', '#161b22', '#ffffff'), color('primary', '#edba00', '#edba00'), color('ring', '#edba00', '#edba00')],
+  raw: [{ file: FILE, way: ['palette', 'yellow-500'], value: '#edba00', name: 'yellow-500' }],
+  corners: [{ file: FILE, way: ['radii', 'card'], value: '12', name: 'card', prop: null, theme: '' }, { file: FILE, way: ['radii', 'control'], value: '8', name: 'control', prop: null, theme: '' }],
+}
+const page = () =>
+  pageWith({
+    ':root, .dark': { '--background': '13 17 23', '--card': '22 27 34', '--primary': '237 186 0', '--ring': '237 186 0' },
+    '.light': { '--background': '255 255 255', '--card': '255 255 255', '--primary': '237 186 0', '--ring': '237 186 0' },
+    '.rounded-2xl': { 'border-top-left-radius': '12px' },
+    '.box': { 'border-top-left-radius': '12px' },
+  })
+/** The skin once the drafts have another primary colour in the light theme. */
+const changed = {
+  ...SKIN,
+  colors: SKIN.colors.map((c) => (c.name === 'primary' ? { ...c, values: { ...c.values, light: { ...c.values.light, color: '#2563eb', was: '#edba00' } } } : c)),
+}
+
+test('a colour that only the code knows is shown in its own theme, and goes back to what it was', () => {
+  const doc = page()
+  paintSkin(doc, SKIN)
+  assert.equal(doc.says('.light')['--primary'], '237 186 0')
+  paintSkin(doc, changed)
+  assert.deepEqual([doc.says('.light')['--primary'], doc.says('.light')['--ring'], doc.says(':root, .dark')['--primary']], ['37 99 235', '237 186 0', '237 186 0'])
+  paintSkin(doc, SKIN)
+  assert.equal(doc.says('.light')['--primary'], '237 186 0')
+})
+
+test('a colour is tried on over the drafts, and styles that come anew are painted once more', () => {
+  const doc = page()
+  paintSkin(doc, changed, { color: '#010203', text: '#010203', on: [{ prop: '--primary', theme: 'light' }] })
+  assert.deepEqual([doc.says('.light')['--primary'], doc.says(':root, .dark')['--primary']], ['1 2 3', '237 186 0'])
+  paintSkin(doc, changed)
+  assert.equal(doc.says('.light')['--primary'], '37 99 235')
+  const again = page()
+  doc.styleSheets = again.styleSheets
+  globalThis.renewed()
+  assert.equal(again.says('.light')['--primary'], '37 99 235')
+})
+
+test('corners of the code are shown in the classes made of them, unless two of them were the same', () => {
+  const doc = page()
+  const round = (card, control = {}) => ({ ...SKIN, corners: [{ ...SKIN.corners[0], ...card }, { ...SKIN.corners[1], ...control }] })
+  paintSkin(doc, round({ value: '20', was: '12' }))
+  assert.deepEqual([doc.says('.rounded-2xl')['border-top-left-radius'], doc.says('.box')['border-top-left-radius']], ['20px', '12px'])
+  paintSkin(doc, SKIN, { text: '4', on: [{ prop: 'card', theme: null }] })
+  assert.equal(doc.says('.rounded-2xl')['border-top-left-radius'], '4px')
+  paintSkin(doc, round({ value: '20', was: '12' }, { value: '12' }))
+  assert.equal(doc.says('.rounded-2xl')['border-top-left-radius'], '12px')
+})
+
+test('an edit of the skin is said in words, with its colours before and after', () => {
+  const edit = { type: 'token', uid: 'a', file: FILE, way: ['light', 'primary'], value: 'yellow-500', was: 'yellow-500', name: 'primary', theme: 'Светлая' }
+  assert.equal(linesOf({ skin: SKIN, elements: {}, components: {} }, edit)[0].text, 'Цвет сайта «Главный», тема «Светлая»')
+  assert.deepEqual(turnOf(SKIN, edit), ['#edba00', '#edba00'])
+  assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['palette', 'yellow-500'], name: 'yellow-500', theme: undefined })[0].text, 'Цвет палитры «yellow-500»')
+  assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['radii', 'card'], name: 'card', theme: undefined })[0].text, 'Скругление углов «Карточки» на всём сайте')
+})
+
+test('colours of a page are those that its classes name', () => {
+  const doc = { querySelectorAll: () => [{ classList: ['hover:bg-primary/90', 'text-muted-foreground', 'rounded-lg'] }] }
+  assert.deepEqual([...namedOn(doc, ['background', 'primary', 'muted', 'muted-foreground', 'ring'])].sort(), ['background', 'muted-foreground', 'primary'])
+})

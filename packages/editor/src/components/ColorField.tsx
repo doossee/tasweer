@@ -1,15 +1,18 @@
-import { ChevronDown, Palette } from "lucide-react"
+import { useContext } from "react"
+import { ChevronDown, Palette, SwatchBook } from "lucide-react"
 
 import { PickList } from "@/components/StepField"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
+import { paint } from "@/lib/colors"
 import { colorWords, inCode } from "@/lib/names"
+import { SkinContext } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 import { colorName } from "tasweer/classes"
 
-export function Swatch({ color }: { color: string }) {
-  return <i className="size-4 shrink-0 rounded-sm border" style={{ background: color }} />
+export function Swatch({ color, className }: { color: string; className?: string }) {
+  return <i className={cn("size-4 shrink-0 rounded-sm border", className)} style={{ background: color }} />
 }
 
 type Props = {
@@ -33,30 +36,17 @@ type Props = {
   onChange(value: string | null): void
 }
 
-/** Any way of writing a colour as the numbers behind it, so that two of them can be compared. */
-let brush: CanvasRenderingContext2D | null = null
-const painted = new Map<string, string>()
-function paint(color: string) {
-  let found = painted.get(color)
-  if (found === undefined) {
-    brush ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!
-    brush.clearRect(0, 0, 1, 1)
-    brush.fillStyle = "transparent"
-    brush.fillStyle = color
-    brush.fillRect(0, 0, 1, 1)
-    painted.set(color, (found = String(brush.getImageData(0, 0, 1, 1).data)))
-  }
-  return found
-}
 const NOTHING = "0,0,0,0"
 
-/** Picks a colour token. There is no free colour input on purpose. */
+/** Picks a colour token. There is no free colour input on purpose: what a token looks like is changed for the whole site at once. */
 export function ColorField({ label, title, look = "field", value, now, shown, kept, fresh, colors, resolveColor, onPreview, onChange }: Props) {
+  const openSkin = useContext(SkinContext)
   const token = colorName(value)
   const known = colors.includes(token)
   // What it has from the blocks around goes by the name of its token too.
   const seen = !value && now ? paint(now) : NOTHING
   const same = seen === NOTHING ? undefined : colors.find((c) => paint(resolveColor(c)) === seen)
+  const chosen = known ? token : same
   const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : "не из дизайн-системы"
   return (
     <Popover defaultOpen={fresh} onOpenChange={(open) => open || onPreview?.(null)}>
@@ -86,6 +76,16 @@ export function ColorField({ label, title, look = "field", value, now, shown, ke
           <PopoverClose asChild>
             <RowButton onClick={() => onChange(null)}>Убрать цвет</RowButton>
           </PopoverClose>
+        )}
+        {openSkin && (
+          <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={() => onPreview?.(null)}>
+            <PopoverClose asChild>
+              <RowButton title={chosen && `Изменить «${colorWords(chosen)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(chosen)}>
+                <SwatchBook className="text-muted-foreground" />
+                {chosen ? "Изменить на всём сайте" : "Цвета всего сайта"}
+              </RowButton>
+            </PopoverClose>
+          </div>
         )}
       </PickList>
     </Popover>

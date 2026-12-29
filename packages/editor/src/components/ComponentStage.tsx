@@ -39,9 +39,10 @@ const isBlank = (doc: Document | null | undefined) => {
   return cells.length > 0 && cells.every((cell) => cell.children.length < 2)
 }
 
-export function ComponentStage({ component, look, onPick }: { component: ComponentInfo; look: Look; onPick(look: Look): void }) {
+export function ComponentStage({ component, look, onPick, onReady }: { component: ComponentInfo; look: Look; onPick(look: Look): void; onReady(): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
   const ready = useStage(iframe, sections(component, look))
+  useEffect(() => void (ready && onReady()), [ready])
   const [blank, setBlank] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setBlank(ready && isBlank(iframe.current?.contentDocument)), SETTLED)

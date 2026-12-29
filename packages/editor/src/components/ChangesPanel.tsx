@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2, X } from "lucide-react"
+import { ArrowRight, Check, ChevronRight, GitCommitHorizontal, LoaderCircle, Send as SendIcon, SplitSquareHorizontal, Trash2, X } from "lucide-react"
 
 import type { Say, Send } from "@/App"
 import { ChoicePanel } from "@/components/ChoicePanel"
+import { Swatch } from "@/components/ColorField"
 import { DiffFile } from "@/components/DiffFile"
 import { stayed, TranslateButton } from "@/components/RestNote"
 import { gistOf, SendPanel, SentNote } from "@/components/SendPanel"
@@ -16,6 +17,7 @@ import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Mo
 import type { IconChoice } from "@/lib/icons"
 import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
+import { turnOf } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 import { blockOf, isHeldUp, leftIn, linesOf, madeIn, plural, seenAt } from "@/lib/words"
 
@@ -73,6 +75,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
   const [edit] = edits
   const lines = edits.flatMap((e) => linesOf(model, e).map((line) => ({ ...line, uid: e.uid })))
   const about = aboutOf(model, edit, page)
+  const turn = turnOf(model.skin, edit)
   const drop = (label: string, icon: ReactNode, uid: string | string[], changes?: Changes) => (
     <Button variant="ghost" size="icon-sm" className="pointer-events-auto text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100" aria-label={label} title={label} onClick={() => onDrop(uid, changes)}>
       {icon}
@@ -88,6 +91,13 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
               {text}
               <Mark>{mark}</Mark>
             </p>
+            {turn && (
+              <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                <Swatch color={turn[0]} />
+                <ArrowRight className="size-3" />
+                <Swatch color={turn[1]} />
+              </span>
+            )}
             {/* Without the first words there is nothing that the others would be a translation of. */}
             {lines.length > 1 && (back || uid !== edit.uid) && drop("Убрать только это", <X />, uid, back)}
           </div>

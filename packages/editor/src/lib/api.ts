@@ -265,6 +265,8 @@ export type EditInput =
   | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
+  /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
+  | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -279,6 +281,20 @@ export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its late
 
 /** Speech to text on this computer. `loaded` is set while its model is being downloaded. */
 export type Speech = { ready: boolean; size: number; loaded: number | null; error?: string }
+
+/** Where a value of the skin is written: the names that lead to it there, and what stands there. */
+export type SkinPlace = { file: string; way: string[]; value: string }
+/** A colour of the site in one of its themes: the CSS of it, or only the numbers. `of` is the name of the colour in the palette that it points at, and `was` is what it was before the edits. */
+export type SkinValue = { color: string; of?: string; was?: string; at: SkinPlace[] }
+/** `prop` is the custom property that the page has it from, and `within` the function that takes its numbers there. Its values go by the theme. */
+export type SkinColor = { name: string; prop: string; within: string | null; values: Record<string, SkinValue> }
+/** The colours of the whole site, and how round its corners are. Those in `raw` are the ones that the others point at. */
+export type Skin = {
+  themes: { id: string; name: string }[]
+  colors: SkinColor[]
+  raw: (SkinPlace & { name: string; was?: string })[]
+  corners: (SkinPlace & { name: string; prop: string | null; theme: string; was?: string })[]
+}
 
 export type Git = {
   repo: boolean
@@ -366,6 +382,7 @@ export type Model = {
   colors: string[]
   /** The CSS behind each colour token. */
   colorValues: Record<string, string>
+  skin: Skin
   theme: Theme
   /** The sets that the project takes its icons from, the one that is used most first. */
   icons: string[]
