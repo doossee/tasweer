@@ -194,7 +194,7 @@ function Card({ model, choice, dispute: d, title, aim, away, side, onChoose, onS
           const paint = color?.name ? resolveColor(color.name) : color?.value && CSS.supports("color", color.value) ? color.value : null
           return (
             <Option key={o.side} value={o.side} whose={o.whose} title={(o.side === "theirs" && when) || undefined} picture={pictured && o.side !== "both" ? versionUrl(d.key, o.side) : undefined} color={paint || undefined} icon={o.side === "both" ? undefined : d[o.side]?.icon} drawIcon={drawIcon} aim={o.side === "theirs" ? aim : null}>
-              {o.text === null ? <Snippet>{code || "Ничего"}</Snippet> : <span className="line-clamp-6">{was === null ? o.text : <Words was={was}>{o.text}</Words>}</span>}
+              {o.text === null ? <Snippet>{code || "Ничего"}</Snippet> : <span className={cn("line-clamp-6", d.kind === "lines" && "whitespace-pre-line")}>{was === null ? o.text : <Words was={was}>{o.text}</Words>}</span>}
               {coded && o.text !== null && code && <span className="mt-1 block text-muted-foreground"><Snippet>{code}</Snippet></span>}
             </Option>
           )
