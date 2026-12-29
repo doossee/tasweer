@@ -539,14 +539,13 @@
     const weight = thick ? `${view.getInt32(thick + 4) >> 16} ${view.getInt32(thick + 12) >> 16}` : String(view.getUint16(about + 4))
     return { family: names[16] ?? names[1], weight, style: view.getUint16(about + 62) & 1 ? 'italic' : 'normal' }
   }
-  // The usual ones come from elsewhere, and so do those of google_fonts. The app has asked for them already.
+  // Those of google_fonts come from elsewhere. The app has asked for them already.
   const brought = new Set()
   new PerformanceObserver((list) => {
     for (const { name } of list.getEntries()) {
       if (brought.has(name)) continue
       brought.add(name)
-      if (/\/roboto\/[^?]+\.(woff2|ttf)/i.test(name)) document.fonts.add(new FontFace('Roboto', `url("${name}")`))
-      else if (/\/s\/a\/[^?]+\.(ttf|otf)$|\/google_fonts\/[^?]+\.(ttf|otf)$/i.test(name)) {
+      if (/\/s\/a\/[^?]+\.(ttf|otf)$|\/google_fonts\/[^?]+\.(ttf|otf)$/i.test(name)) {
         fetch(name).then((res) => res.arrayBuffer()).then((bytes) => {
           const { family, ...how } = lettersIn(bytes) ?? {}
           if (family) document.fonts.add(new FontFace(family, bytes, how))

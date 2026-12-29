@@ -9,7 +9,8 @@
     "start": "electron .",
     "package": "node scripts/package.js",
     "dmg": "node scripts/dmg.js",
-    "smoke": "node scripts/smoke.js && node scripts/smoke-update.js"
+    "smoke": "node scripts/smoke.js && node scripts/smoke-update.js",
+    "smoke:flutter": "node scripts/smoke-flutter.js"
   },
   "dependencies": {
     "tasweer": "*"
