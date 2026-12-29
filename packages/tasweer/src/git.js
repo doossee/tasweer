@@ -341,26 +341,63 @@ export function git(root) {
     },
     /**
      * The branches of a server that live on, its main one first. When this one is somebody's task, it is for one of them: the one that has the most of it already.
-     * `behind` tells how many changes of that one it does not have yet.
-     * @returns {Promise<{ lasting: string[], isTask: boolean, base: string | null, behind: number }>}
+     * `fresh` tells how much there is new in the branch that it follows, and `ahead` how much in the one that it is for.
+     * @returns {Promise<{ lasting: string[], isTask: boolean, base: string | null, fresh: number, ahead: number }>}
      */
-    async standing(branch, server) {
+    async standing(branch, server, upstream = null) {
       const at = `refs/remotes/${server}/`
-      const out = await call(['for-each-ref', '--format=%(refname) %(objectname) %(symref)', ...['HEAD', 'develop', 'dev', 'main', 'master'].map((name) => at + name), ...(branch ? [`refs/heads/${branch}`] : [])])
+      const names = [...['HEAD', 'develop', 'dev', 'main', 'master'].map((name) => at + name), ...(branch ? [`refs/heads/${branch}`] : []), ...(upstream ? [`refs/remotes/${upstream}`] : [])]
+      const out = await call(['for-each-ref', '--format=%(refname) %(objectname) %(symref)', ...names])
       if (stood.out === out) return stood
       const refs = out.split('\n').map((line) => line.split(' '))
       const main = refs.find(([ref]) => ref === `${at}HEAD`)?.[2].slice(at.length)
       const lasting = [...new Set([main, 'develop', 'dev', 'main', 'master'])].filter((name) => name && (name === main || refs.some(([ref]) => ref === at + name)))
       const isTask = Boolean(branch) && branch !== main && !LASTING.test(branch)
-      const count = async (...commits) => Number(await call(['rev-list', '--count', ...commits]))
       let [base, least] = [null, Infinity]
       // After a release both have all of it, and a task goes on to where others work.
       for (const name of isTask ? lasting.toSorted((a, b) => /^dev/.test(b) - /^dev/.test(a)) : []) {
-        const far = await count(`${at}${name}..refs/heads/${branch}`)
+        const far = Number(await call(['rev-list', '--count', `${at}${name}..refs/heads/${branch}`]))
         if (far < least) [base, least] = [name, far]
       }
-      // What only joins others is no change of its own.
-      return (stood = { out, lasting, isTask, base, behind: base ? await count('--no-merges', `refs/heads/${branch}..${at}${base}`) : 0 })
+      const [fresh, ahead] = await Promise.all([upstream, base && `${server}/${base}`].map(async (from) => (from ? (await this.changes(from)).length : 0)))
+      return (stood = { out, lasting, isTask, base, fresh, ahead })
+    },
+    /**
+     * What there is in a branch of a server that the folder's does not have yet, the newest first. A request that was merged is one change: it is called as the request was, and is by the one who has made it.
+     * What only joins others is none. The person who works here has no name.
+     * @returns {Promise<{ id: string, title: string, name: string | null, at: string }[]>}
+     */
+    async changes(from) {
+      const [out, me] = await Promise.all([call(['log', '--topo-order', '-n', '1000', '-z', '--format=%H%x1f%P%x1f%aI%x1f%ae%x1f%an%x1f%s%x1f%b', `HEAD..refs/remotes/${from}`], { raw: true }), call(['config', 'user.email']).catch(() => '')])
+      const all = new Map(out.split('\0').filter(Boolean).map((line) => {
+        const [id, parents, at, email, name, title, body] = line.split('\x1f')
+        return [id, { id, parents: parents.split(' '), at, name: email === me ? null : name, title, body }]
+      }))
+      const reach = (start) => {
+        const found = new Set()
+        for (const next = [start]; next.length; ) {
+          const id = next.pop()
+          if (!all.has(id) || found.has(id)) continue
+          found.add(id)
+          next.push(...all.get(id).parents)
+        }
+        return found
+      }
+      const [found, told] = [[], new Set()]
+      for (const { id, parents: [first, second], at, name, title, body } of all.values()) {
+        if (told.has(id)) continue
+        if (!second) {
+          found.push({ id, title, name, at })
+          continue
+        }
+        // A server says which branches it joins, and what for in the next line. Whoever has only brought a branch up to date says nothing of the kind.
+        const about = /^Merged? /.test(title) ? body.split('\n').find((line) => line.trim() && !/^(#|\*|See merge request|Merge )/.test(line))?.trim() : title
+        if (!about || !all.has(second)) continue
+        const before = reach(first)
+        for (const one of reach(second)) if (!before.has(one)) told.add(one)
+        found.push({ id, title: about, name: all.get(second).name, at })
+      }
+      return found
     },
     /** Learns what is new. Nothing in the folder or in the developer's branches changes. */
     async fetch() {

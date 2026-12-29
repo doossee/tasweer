@@ -25,13 +25,13 @@ export function SessionMenu({ model, send, say, onSwitch, onBare, onChanges }: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="max-w-72 min-w-16 shrink gap-1 px-2 text-sm" aria-label="Наборы правок" title={`${model.project.name}: ${current?.name ?? "без правок"}${model.git.behind ? `. Новых изменений в ${model.git.branch}: ${model.git.behind}` : ""}`}>
+        <Button variant="ghost" size="sm" className="max-w-72 min-w-16 shrink gap-1 px-2 text-sm" aria-label="Наборы правок" title={`${model.project.name}: ${current?.name ?? "без правок"}${model.git.fresh ? `. Новых изменений в ${model.git.branch}: ${model.git.fresh}` : ""}`}>
           <span className="truncate">{current?.name ?? model.project.name}</span>
           {model.git.branch && <span className="max-w-32 shrink-0 truncate font-normal text-muted-foreground @max-[1024px]:hidden">{model.git.branch}</span>}
-          {model.git.behind > 0 && (
+          {model.git.fresh > 0 && (
             <span className="flex shrink-0 items-center text-xs text-component tabular-nums">
               <ArrowDown className="size-3!" />
-              {model.git.behind}
+              {model.git.fresh}
             </span>
           )}
           <ChevronDown className="text-muted-foreground" />

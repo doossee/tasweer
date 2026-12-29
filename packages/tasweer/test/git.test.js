@@ -237,8 +237,8 @@ test('ветка задачи знает, для какой она и сколь
   const { colleague, mine, push, repo } = pair()
   const standing = async () => {
     const { branch, upstream, behind } = await repo.status()
-    const at = await repo.standing(branch, 'origin')
-    return [upstream, behind, at.isTask, at.base, at.behind]
+    const at = await repo.standing(branch, 'origin', upstream)
+    return [upstream, behind, at.isTask, at.base, at.ahead]
   }
   assert.deepEqual(await standing(), ['origin/develop', 0, false, null, 0])
   // Right after a release main has all of develop, and one commit more that has only joined them.
@@ -271,6 +271,41 @@ test('ветка задачи знает, для какой она и сколь
   assert.deepEqual(await standing(), ['origin/feat/cards', 0, true, 'develop', 0])
   mine.git('checkout', '-q', '--detach')
   assert.deepEqual((await standing()).slice(2), [false, null, 0])
+})
+
+test('что нового: принятый запрос это одно изменение, с его названием и автором', async () => {
+  const { colleague, mine, push, repo } = pair()
+  const by = (name) => colleague.git('config', 'user.name', name) || Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })
+  /** A branch that somebody has worked in, and what a server says when it is merged. */
+  const request = (name, branch, title, words) => {
+    colleague.git('checkout', '-q', 'develop')
+    colleague.git('checkout', '-qb', branch)
+    by(name)
+    push({ [`app/${name}.txt`]: 'a' }, 'first')
+    push({ [`app/${name}.txt`]: 'b' }, 'second')
+    colleague.git('checkout', '-q', 'develop')
+    by('server')
+    colleague.git('merge', '-q', '--no-ff', '-m', words(branch, title), branch)
+    colleague.git('push', '-q', 'origin', 'HEAD')
+  }
+  try {
+    request('maria', 'fix/a', 'Новый заголовок', (branch, title) => `Merge branch '${branch}' into 'develop'\n\n${title}\n\nSee merge request team/site!7`)
+    by('igor')
+    push({ 'app/b.tsx': text({ 1: 'их\n' }) }, 'fix: цены (#8)')
+    request('olga', 'fix/b', 'Подвал', (branch, title) => `Merge pull request #9 from team/${branch}\n\n${title}`)
+    // Nobody has said what for, so it is told by what is in it.
+    request('anna', 'fix/c', '', (branch) => `Merge branch '${branch}'\n\n# Conflicts:\n#\tapp/b.tsx`)
+    await repo.fetch()
+    assert.deepEqual((await repo.changes('origin/develop')).map(({ title, name }) => `${title} · ${name}`), ['second · anna', 'first · anna', 'Подвал · olga', 'fix: цены (#8) · igor', 'Новый заголовок · maria'])
+    // The person has made one of them on another computer.
+    mine.git('config', 'user.email', 'igor@localhost')
+    assert.deepEqual((await repo.changes('origin/develop'))[3].name, null)
+    assert.deepEqual([(await repo.standing('develop', 'origin', 'origin/develop')).fresh, (await repo.status()).behind], [5, 10])
+    await repo.update()
+    assert.deepEqual([await repo.changes('origin/develop'), (await repo.standing('develop', 'origin', 'origin/develop')).fresh], [[], 0])
+  } finally {
+    Object.assign(process.env, ME)
+  }
 })
 
 const CODE = `import { Card } from './Card'

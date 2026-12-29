@@ -303,8 +303,10 @@ export type Git = {
   upstream: string | null
   ahead: number
   behind: number
+  /** How many changes there are in what it is behind by: a request that was merged is one, however many commits it has. */
+  fresh: number
   /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. */
-  base: { name: string; behind: number } | null
+  base: { name: string; fresh: number } | null
   /** Asking the server right now. */
   checking: boolean
   failed: string | null
@@ -355,6 +357,8 @@ export type Dispute = {
 export type Choice = { about: 'update' | 'edits'; from: string | null; disputes: Dispute[] }
 /** `remote` is set for a branch that is not on this computer yet. */
 export type Branch = { name: string; remote: string | null }
+/** What somebody has done on the server. The person who works here has no name. */
+export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
 export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
@@ -470,6 +474,8 @@ export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', 
 /** Why the drafts would not take this, or null when they would. */
 export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
+/** What an update would bring, the newest first: from the branch itself, or from another one. */
+export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
