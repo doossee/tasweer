@@ -915,3 +915,16 @@ export function Page() {
   assert.match((await site.diff())['src/tea.css'], /^-.*'\/tea\.png'.*\n\+.*'\/tea-2\.png'.*$/)
   assert.match(site.read('src/tea.css'), /green/)
 })
+
+test('слова, которые человек меняет ещё раз после обновления, меняются там же, а такие же слова коллеги остаются', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': HERO, 'src/nav.ts': "export const NAV = [\n  { label: 'Войти', to: '/a' },\n  { label: 'Счета', to: '/b' },\n  { label: 'Войти', to: '/c' },\n]\n" })
+  const say = (index, was, value) => site.edit({ type: 'literal', file: 'src/nav.ts', index, was, value })
+  await say(1, 'Войти', 'Вход')
+  site.maria.push({ 'src/nav.ts': [['= [\n', "= [\n  { label: 'Вход', to: '/' },\n"], ["to: '/c'", "to: '/d'"]] })
+  await site.update()
+  const once = await say(1, 'Вход', 'Вход в кабинет')
+  assert.deepEqual(once.edits.map((e) => e.literal.value), ['Вход в кабинет'], 'это та же правка')
+  await say(0, 'Вход', 'Начало')
+  await site.call('apply', {})
+  assert.deepEqual(site.read('src/nav.ts').match(/'[^']+'/g), ["'Начало'", "'/'", "'Войти'", "'/a'", "'Счета'", "'/b'", "'Вход в кабинет'", "'/d'"])
+})
