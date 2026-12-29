@@ -313,7 +313,7 @@ export function DeviceFrame(props: Props) {
           queued = false
           if (doc() !== d) return
           const start = performance.now()
-          const next = readTree(d)
+          const next = readTree(d, latest.current.model)
           const tree = read.current && sameTree(read.current, next) ? read.current : next
           read.current = tree
           setTree(tree)

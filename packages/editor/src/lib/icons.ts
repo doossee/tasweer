@@ -65,12 +65,13 @@ export function setOn(model: Model, doc: Document, source: string): Promise<Icon
   return open.get(source)!
 }
 
-/** The components between a drawing and the element that it stands in, the nearest first. Those of the server have left their names only. */
-export function makersOf(svg: Element) {
-  const makers: { called: string[]; look: IconLook }[] = []
+/** The components between a drawing and the element that it stands in, the nearest first. Those of the server have left their names only, and those of Svelte the place of their tags. */
+export function makersOf(model: Model, svg: Element) {
+  const makers: { called: string[]; look: IconLook; id?: string }[] = []
   const add = (called: unknown[], props: Record<string, unknown> | null | undefined) => {
     const names = called.filter((name): name is string => typeof name === "string" && name !== "")
-    makers.push({ called: [...new Set(names)], look: lookFrom(props ?? null) })
+    const id = props?.["data-tsv"]
+    makers.push({ called: [...new Set(names)], look: lookFrom({ ...(typeof id === "string" && model.elements[id]?.props), ...props }), ...(typeof id === "string" && { id }) })
   }
   const own = fiberOf(svg)
   for (let fiber = own; fiber && (fiber === own || !HOST_TAGS.has(fiber.tag)); fiber = fiber.return ?? undefined) {
@@ -91,7 +92,7 @@ type Made = { source: string; set: IconSet; names: string[]; props: Record<strin
 async function madeBy(model: Model, svg: Element): Promise<Made[]> {
   const sources = model.icons
   if (model.drawsIcons) {
-    const { made } = await whichIcon({ sources, svg: svg.outerHTML, makers: makersOf(svg) })
+    const { made } = await whichIcon({ sources, svg: svg.outerHTML, makers: makersOf(model, svg) })
     return Promise.all(made.map(async ({ source, names, look }) => ({ source, set: (await setOn(model, svg.ownerDocument, source))!, names, props: look })))
   }
   const all = await Promise.all(sources.map(async (source) => ({ source, set: await setOn(model, svg.ownerDocument, source) })))

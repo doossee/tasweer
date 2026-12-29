@@ -152,7 +152,7 @@ function written(mod, draft) {
   const s = new MagicString(plain.code)
   dropImports(s, plain, mod)
   // A script that came for a block goes with it.
-  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(/^<script setup>\s*<\/script>\n\n/, '') : s.toString()
+  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(/^<script( setup)?>\s*<\/script>\n\n|\n\n<script>\s*<\/script>/, '') : s.toString()
   return sameEnds(code, mod.code)
 }
 
@@ -162,16 +162,19 @@ function written(mod, draft) {
  */
 const markOf = (id) => `${MARK}-${createHash('sha1').update(id).digest('hex').slice(0, 10)}`
 
-/** Words and a value next to them come to a page of Vue as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
+/** Words and a value next to them come to a page of Vue and of Svelte as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
 function partTexts(s, { sfc, code }, { tag, node: { children } }) {
-  if (!sfc || /^(textarea|title)$/.test(tag)) return
-  const isValue = (c) => c?.type === 'JSXExpressionContainer' && code.startsWith('{{', c.start)
+  if (!sfc || /^(textarea|title|option)$/.test(tag)) return
+  const isSvelte = sfc.lang === 'svelte'
+  const isValue = (c) => c?.type === 'JSXExpressionContainer' && (isSvelte ? /^\{[^@#]/.test(code.slice(c.start, c.start + 2)) && c.expression.type !== 'JSXEmptyExpression' : code.startsWith('{{', c.start))
   const isText = (c) => c?.type === 'JSXText' && /\S/.test(code.slice(c.start, c.end))
   children.forEach((c, i) => {
     const next = children[i + 1]
-    if ((isText(c) && isValue(next)) || (isValue(c) && isText(next))) s.appendRight(next.start, '<!---->')
+    if ((isText(c) && isValue(next)) || (isValue(c) && isText(next))) s.appendRight(next.start, isSvelte ? "{@html ''}" : '<!---->')
   })
 }
+/** What stands around a component of Svelte on the page: it is given nothing but what it asks for, so its tag cannot carry an id. */
+const shellOf = ({ id, tag }) => [`{@html '<!--tsv:${id.replace(/[%\\'>\s-]/g, (sign) => encodeURIComponent(sign).replace(/^[^%]$/, (one) => `%${one.charCodeAt(0).toString(16)}`))} ${tag}-->'}`, "{@html '<!--/tsv-->'}"]
 
 /**
  * What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone.
@@ -183,6 +186,13 @@ export function preview(mod, gate = null, alter = () => {}) {
   alter(s)
   for (const el of mod.elements.values()) {
     partTexts(s, mod, el)
+    if (el.marked && el.node.isComponent && mod.sfc.lang === 'svelte') {
+      if (el.mark) s.remove(el.mark.start - 1, el.mark.end)
+      if (el.node.slot) continue
+      const [head, tail] = shellOf(el)
+      s.appendRight(el.node.start, head).prependLeft(el.node.end, tail)
+      continue
+    }
     if (el.marked && el.node.isComponent) {
       if (el.mark) s.overwrite(el.mark.start, el.mark.end, `${markOf(el.id)}="${el.id}"`)
       else mark(s, el, el.id, markOf(el.id))

@@ -26,10 +26,14 @@ const readJson = (file) => {
     throw new Error(`${path.basename(file)}: ${error.message}`)
   }
 }
-/** Whether the project is made with Vue. One that has React too is one of React. Nuxt brings its own Vue. */
-export function isVue(root) {
+/**
+ * How the components of a project are written. One that has React too is one of React. Nuxt brings its own Vue.
+ * @returns {'jsx' | 'vue' | 'svelte'}
+ */
+export function writtenIn(root) {
   const all = asked(root)
-  return 'nuxt' in all || ('vue' in all && !('react' in all))
+  if ('nuxt' in all) return 'vue'
+  return 'react' in all ? 'jsx' : 'vue' in all ? 'vue' : 'svelte' in all ? 'svelte' : 'jsx'
 }
 const isDir = (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
 
@@ -52,8 +56,8 @@ function findUi(root, src) {
   const visit = (dir, depth) => {
     for (const entry of namesIn(dir)) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules' || (dir === root && [...RESULTS, 'public'].includes(entry.name))) continue
-      const kebab = entry.name.replace(/\.([jt]sx|vue)$/, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
-      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || /\.([jt]sx|vue)$/.test(entry.name))
+      const kebab = entry.name.replace(/\.([jt]sx|vue|svelte)$/, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
+      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || /\.([jt]sx|vue|svelte)$/.test(entry.name))
       if (primitive) found.set(dir, (found.get(dir) ?? 0) + 1)
       else if (entry.isDirectory() && depth < 6) visit(path.join(dir, entry.name), depth + 1)
     }
@@ -71,7 +75,7 @@ export function detect(root, src = ['src', 'app', 'client/src', 'client'].find((
   if (!src) return {}
   const shadcn = readJson(path.join(root, 'components.json'))
   const alias = shadcn?.aliases?.ui ?? (shadcn?.aliases?.components && `${shadcn.aliases.components}/ui`)
-  const named = alias && path.posix.join(src, alias.replace(/^[^/]*\//, '').replace(new RegExp(`^${src}/`), ''))
+  const named = alias && path.posix.join(src, alias.replace(/^[^/]*\//, (first) => (/^[$#]lib\//.test(first) ? 'lib/' : '')).replace(new RegExp(`^${src}/`), ''))
   const ui = named && isDir(path.join(root, named)) ? named : findUi(root, src)
   const css = shadcn?.tailwind?.css
   return {

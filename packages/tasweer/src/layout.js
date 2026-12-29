@@ -1,5 +1,7 @@
 // Takes blocks out of the markup and puts them elsewhere, leaving the file looking hand-written.
-import { children, isComment, parseSource, unitsOf } from './parse.js'
+import { langOf } from './dialect.js'
+import { readMarkup } from './nodes.js'
+import { children, isComment, unitsOf } from './parse.js'
 
 export const lineStart = (code, at) => code.lastIndexOf('\n', at - 1) + 1
 const lineEnd = (code, at) => {
@@ -38,19 +40,11 @@ export function cut(mod, node, start = node.start) {
     .join('\n')
 }
 
-/** Markup as a tree of its own. What JSX cannot read is a template of Vue. */
-function treeOf(text) {
-  try {
-    return parseSource(`(<>${text}</>)`).program
-  } catch {
-    return parseSource(`<template>${text}</template>`, 'a.vue').program
-  }
-}
-
-export function indented(text, indent) {
+/** @param {'jsx' | 'vue' | 'svelte'} lang how the markup is written */
+export function indented(text, indent, lang) {
   if (!text.includes('\n')) return text
   // The block is parsed on its own only to find template literals.
-  const fixed = text.includes('`') ? fixedLines(treeOf(text)) : new Set()
+  const fixed = text.includes('`') ? fixedLines(readMarkup(text, lang).program) : new Set()
   return text.split('\n').map((line, i) => (i && line.trim() && !fixed.has(i + 1) ? indent + line : line)).join('\n')
 }
 
@@ -107,13 +101,14 @@ function among(s, mod, list, node, side, text) {
   const put = (piece) => void (isBefore ? s.appendLeft(at, piece) : s.appendRight(at, piece))
   const isLong = text.includes('\n')
   const indent = indentAt(code, at)
+  const into = (margin) => indented(text, margin, langOf(mod))
   const isEdge = !(isBefore ? code.slice(lineStart(code, at), at) : code.slice(at, lineEnd(code, at))).trim()
-  if (isEdge && (isLong || node.type === 'JSXText')) return put(isBefore ? `${indented(text, indent)}\n${indent}` : `\n${indent}${indented(text, indent)}`)
+  if (isEdge && (isLong || node.type === 'JSXText')) return put(isBefore ? `${into(indent)}\n${indent}` : `\n${indent}${into(indent)}`)
   const [{ end: from }, { start: to }] = [list.openingElement ?? list.openingFragment, list.closingElement ?? list.closingFragment]
-  if (!isLong || at !== (isBefore ? from : to) || !/^\S(.*\S)?$/.test(code.slice(from, to))) return put(indented(text, indent))
+  if (!isLong || at !== (isBefore ? from : to) || !/^\S(.*\S)?$/.test(code.slice(from, to))) return put(into(indent))
   // The parent is all in one line, and opens up.
   const inner = indent + step(code)
-  const parts = [indented(text, inner), '']
+  const parts = [into(inner), '']
   if (!isBefore) parts.reverse()
   s.appendLeft(from, `\n${inner}${parts[0] && `${parts[0]}\n${inner}`}`)
   s.appendRight(to, `${parts[1] && `\n${inner}${parts[1]}`}\n${indent}`)
@@ -126,7 +121,7 @@ export function beside(s, mod, list, node, side, text) {
   if (!ownLines(code, start, node.end)) return among(s, mod, list, node, side, text)
   const indent = indentAt(code, start)
   const gap = spaced(list) ? '\n\n' : '\n'
-  const block = indent + indented(text, indent)
+  const block = indent + indented(text, indent, langOf(mod))
   if (side === 'before') s.appendLeft(lineStart(code, start), block + gap)
   else s.appendRight(lineEnd(code, node.end), gap + block)
 }
@@ -139,22 +134,23 @@ export function pair(s, mod, { whole, slot: { attr } }, side, text) {
   const block = inner + step(code)
   const both = [cut(mod, whole), text]
   if (side === 'before') both.reverse()
-  s.overwrite(attr.value.start, attr.value.end, `{\n${inner}<>\n${both.map((part) => `${block}${indented(part, block)}\n`).join('')}${inner}</>\n${indent}}`)
+  s.overwrite(attr.value.start, attr.value.end, `{\n${inner}<>\n${both.map((part) => `${block}${indented(part, block, langOf(mod))}\n`).join('')}${inner}</>\n${indent}}`)
 }
 
 /** Put `text` inside an element, as its first or last block. */
 export function inside(s, mod, node, side, text) {
   const { code } = mod
-  const units = node.closingElement ? unitsOf(node) : []
+  const [open, close] = [node.openingElement ?? node.openingFragment, node.closingElement ?? node.closingFragment]
+  const units = close ? unitsOf(node) : []
   if (units.length) return beside(s, mod, node, side === 'first' ? units[0] : units.at(-1), side === 'first' ? 'before' : 'after', text)
   const note = node.children.findLast(isComment)
   if (note) return beside(s, mod, node, note, 'after', text)
-  const indent = indentAt(code, node.start)
+  const indent = indentAt(code, open.start)
   const inner = indent + step(code)
-  const body = `\n${inner}${indented(text, inner)}\n${indent}`
-  if (node.closingElement) {
-    if (node.openingElement.end < node.closingElement.start) s.remove(node.openingElement.end, node.closingElement.start)
-    return void s.appendLeft(node.closingElement.start, body)
+  const body = `\n${inner}${indented(text, inner, langOf(mod))}\n${indent}`
+  if (close) {
+    if (open.end < close.start) s.remove(open.end, close.start)
+    return void s.appendLeft(close.start, body)
   }
   const slash = code.slice(node.start, node.end).match(/\s*\/>$/)[0]
   const { name } = node.openingElement
@@ -171,5 +167,5 @@ export function around(s, mod, node, open, close) {
     return
   }
   const inner = indent + step(code)
-  s.overwrite(node.start, node.end, `${open}\n${inner}${indented(cut(mod, node), inner)}\n${indent}${close}`)
+  s.overwrite(node.start, node.end, `${open}\n${inner}${indented(cut(mod, node), inner, langOf(mod))}\n${indent}${close}`)
 }

@@ -35,7 +35,7 @@ export const hiddenAt = (mod, place) => {
 
 /** Whether the code there runs only after the line that makes the name. */
 function isReady(way, home, name) {
-  // The whole script of a Vue file runs before its template, wherever it stands.
+  // The whole script of such a file runs before its markup, wherever it stands.
   if (home.sfc) return true
   const line = home.type === 'BlockStatement' && home.body.find((l) => /^(Variable|Class)Declaration$/.test(l.type) && madeBy({ type: 'BlockStatement', body: [l] }).has(name))
   if (!line || line.end <= way.at(-1).start) return true
@@ -203,7 +203,9 @@ export function addHooks(s, mod, place, hooks = []) {
   if (mod.sfc) {
     const { setup, importEnd } = mod.sfc
     if (!setup) throw new EditError('Блок использует данные, которых в этом месте нет.')
-    return void s.appendRight(importEnd ?? setup.start, lines.map((line) => `\n${line}${/;\s*$/m.test(mod.code.slice(setup.start, setup.end)) ? ';' : ''}`).join(''))
+    const inner = mod.code.slice(setup.start, setup.end)
+    const indent = inner.match(/^([ \t]*)\S/m)?.[1] ?? ''
+    return void s.appendRight(importEnd ?? setup.start, lines.map((line) => `\n${indent}${line}${/;\s*$/m.test(inner) ? ';' : ''}`).join(''))
   }
   const [first] = body.body
   const indent = first ? indentAt(mod.code, first.start) : `${indentAt(mod.code, body.start)}  `

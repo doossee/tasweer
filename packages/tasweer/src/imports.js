@@ -1,6 +1,6 @@
 // Adds and drops imports the way a person would: in the right group, in alphabetical order.
 import { EditError } from './errors.js'
-import { lineStart } from './layout.js'
+import { indentAt, lineStart, step } from './layout.js'
 import { parts } from './names.js'
 import { hiddenAt } from './reach.js'
 import { isPicture } from './sources.js'
@@ -27,7 +27,8 @@ function rename(name, taken) {
 
 /**
  * Make names of other files available in this module, at one place of it at least.
- * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean }[]} wanted `other` is what it goes by where its own name is taken
+ * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean, whole?: string, part?: string }[]} wanted `other` is what it goes by where its own name is taken.
+ *   One with a `part` comes with all others of its family: `import * as Card` for `<Card.Header>`, where `whole` is "Card"
  * @param {Set<string>} [taken] names that mean something else here. A component called Error or Map would take the place of the built-in one this file uses
  * @returns {Map<string, string>} the local name of each
  */
@@ -36,7 +37,12 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
   const hidden = hiddenAt(mod, place)
   const missing = new Map()
   const fresh = []
-  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false } of wanted) {
+  const families = new Map()
+  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false, whole, part } of wanted) {
+    if (part && families.has(importPath)) {
+      locals.set(component, `${families.get(importPath)}.${part}`)
+      continue
+    }
     const sources = [importPath, ...resolved]
     const alone = /^(\*|default)$/.test(imported)
     // React is the same by either of its two names.
@@ -44,8 +50,9 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
     if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
-    const local = known?.local ?? (!importPath ? own : [component, other].find((name) => name && !taken.has(name)) ?? rename(component, taken))
-    locals.set(component, local)
+    const local = known?.local ?? (!importPath ? own : [whole ?? component, other].find((name) => name && !taken.has(name)) ?? rename(whole ?? component, taken))
+    if (part) families.set(importPath, local)
+    locals.set(component, part ? `${local}.${part}` : local)
     if (known || !importPath) continue
     taken.add(local)
     if (!typeOnly) fresh.push(local)
@@ -59,15 +66,21 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
   }
   const lines = [...missing.values()].sort((a, b) => rank(a.importPath) - rank(b.importPath) || compare(a.importPath, b.importPath)).map((from) => addLine(s, mod, from)).filter(Boolean)
   if (lines.length) (mod.sfc ? addScript : addFirst)(s, mod, lines.join('\n'))
-  if (mod.sfc && !mod.sfc.setup) tellOptions(s, mod, fresh)
+  if (mod.sfc?.lang === 'vue' && !mod.sfc.setup) tellOptions(s, mod, fresh)
   return locals
 }
 
-/** The first imports of a Vue file go to its script. A file that is all template gets one. */
+/** The first imports of a file that is one component go to its script. One that is all markup gets one. */
 function addScript(s, { code, sfc }, lines) {
-  const block = sfc.setup ?? sfc.plain
-  if (!block) return void s.prependLeft(0, `<script setup>\n${lines}\n</script>\n\n`)
-  s.appendRight(block.start, `\n${lines}${code.slice(block.start, block.end).trim() ? '\n' : ''}`)
+  const isSvelte = sfc.lang === 'svelte'
+  // The module script of Svelte is for all copies of a component, and its markup has a script of its own.
+  const block = sfc.setup ?? (isSvelte ? null : sfc.plain)
+  const inner = block ? code.slice(block.start, block.end) : ''
+  const indent = inner.match(/^([ \t]*)\S/m)?.[1] ?? (isSvelte ? step(code) : '')
+  const said = lines.replace(/^(?=.)/gm, indent)
+  if (block) return void s.appendRight(block.start, `\n${said}${inner.trim() ? '\n' : /\n[ \t]*$/.test(inner) ? '' : '\n'}`)
+  const at = sfc.head ?? 0
+  s.prependLeft(at, `${at ? '\n\n' : ''}<script${isSvelte ? '' : ' setup'}>\n${said}\n</script>${at ? '' : '\n\n'}`)
 }
 /** Without `setup` a template knows only what the component names itself: `components: { Card }`. */
 function tellOptions(s, { code, sfc }, names) {
@@ -95,9 +108,11 @@ function addFirst(s, { code, ast: { program } }, lines) {
   else s.appendRight(code.startsWith('\uFEFF') ? 1 : 0, `${lines}\n\n`)
 }
 
-/** The quotes that a file is written with: those of its imports, or of its first string when it has none. Those of a Vue template say nothing about its script. */
-export const quoteOf = (code) => (code.match(/\bfrom\s+(["'])/) ?? (/^<template\b/m.test(code) ? "''" : code).match(/(["'])/))?.[1] ?? '"'
-const endOf = (code) => ((/\bfrom\s+["']/.test(code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(code) ? ';' : '')
+/** Markup and styles beside a script say nothing about how that one is written. */
+const scriptOf = ({ code, sfc }) => (sfc ? [sfc.plain, sfc.setup].flatMap((block) => (block ? code.slice(block.start, block.end) : [])).join('\n') : code)
+/** The quotes that a file is written with: those of its imports, or of its first string when it has none. */
+export const quoteOf = (mod) => (mod.code.match(/\bfrom\s+(["'])/) ?? scriptOf(mod).match(/(["'])/))?.[1] ?? (mod.sfc ? "'" : '"')
+const endOf = (mod) => ((/\bfrom\s+["']/.test(mod.code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(scriptOf(mod)) ? ';' : '')
 
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */
 function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
@@ -115,9 +130,9 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
     }
     return
   }
-  const quote = quoteOf(code)
+  const quote = quoteOf(mod)
   const names = [base, named.length && `{ ${named.map((n) => n.spec).join(', ')} }`].filter(Boolean).join(', ')
-  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${endOf(code)}`
+  const line = `import ${typeOnly ? 'type ' : ''}${names} from ${quote}${importPath}${quote}${endOf(mod)}`
   if (!nodes.length) return line
   const kin = (n) => (n.source.value.startsWith('.') === importPath.startsWith('.') ? common(n.source.value, importPath) + 1 : 0)
   const best = Math.max(...nodes.map(kin))
@@ -128,8 +143,9 @@ function addLine(s, mod, { importPath, typeOnly, base, named, sources }) {
     if (i && /\n[ \t]*\r?\n/.test(code.slice(relatives[i - 1].end, n.start))) group = relatives.slice(i)
   })
   const next = best > 0 && group.find((n) => compare(n.source.value, importPath) > 0)
-  if (next) s.appendLeft(next.start, `${line}\n`)
-  else s.appendRight(group.at(-1).end, `\n${line}`)
+  // The script of a Svelte file stands a step from the margin.
+  if (next) s.appendLeft(next.start, `${line}\n${indentAt(code, next.start)}`)
+  else s.appendRight(group.at(-1).end, `\n${indentAt(code, group.at(-1).start)}${line}`)
 }
 
 const usedIn = new WeakMap()

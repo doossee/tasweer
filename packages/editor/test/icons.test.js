@@ -150,14 +150,17 @@ test('иконка, которую собрал сервер, узнаётся �
   const star = { tag: 11, type: { displayName: 'Star', render: { name: 'render' } }, memoizedProps: { size: 16, className: 'mr-2', 'aria-hidden': true }, return: link }
   const general = { tag: 14, type: { type: { render: { name: 'Icon' } } }, memoizedProps: { iconNode: [], strokeWidth: 1.5 }, return: star, _debugInfo: [{ name: 'Promo', props: { title: 'Чай' } }, { time: 5 }, { name: 'Menu', props: { size: 20, onClick() {} } }] }
   const svg = { __reactFiber$1: { tag: 5, type: 'svg', memoizedProps: { width: 24 }, return: general, _debugInfo: [{ name: 'Leaf', props: null }] } }
-  assert.deepEqual(makersOf(svg), [
+  assert.deepEqual(makersOf({ elements: {} }, svg), [
     { called: ['Leaf'], look: {} },
     { called: ['Icon'], look: { strokeWidth: 1.5 } },
     { called: ['Menu'], look: { size: 20 } },
     { called: ['Promo'], look: {} },
     { called: ['Star', 'render'], look: { size: 16 } },
   ])
-  assert.deepEqual(makersOf({ __reactFiber$1: { tag: 5, type: 'svg', return: link } }), [])
+  assert.deepEqual(makersOf({ elements: {} }, { __reactFiber$1: { tag: 5, type: 'svg', return: link } }), [])
+  // Svelte has left nothing but the place of the tag, and the rest is in the code.
+  const marked = { tag: 0, type: { name: 'CartIcon' }, memoizedProps: { 'data-tsv': 'src/a.svelte:3:1' }, return: link }
+  assert.deepEqual(makersOf({ elements: { 'src/a.svelte:3:1': { props: { size: 16, className: 'x', title: 'Cart' } } } }, { __reactFiber$1: { tag: 5, type: 'svg', return: marked } }), [{ called: ['CartIcon'], look: { size: 16 }, id: 'src/a.svelte:3:1' }])
 })
 
 test('где страница набора не знает, его рисует сервер, и один раз на все страницы', async (t) => {

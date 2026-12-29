@@ -23,20 +23,8 @@ function looksLike(source, look) {
   return setting && !(setting in look) ? [look, ...values.map((value) => ({ ...look, [setting]: value }))] : [look]
 }
 
-/** The React of the project. */
-function drawnByReact(need) {
-  const { createElement } = need('react')
-  const { renderToStaticMarkup } = need('react-dom/server')
-  return {
-    isComponent: (one) => typeof one === 'function' || /forward_ref|memo/.test(String(one?.$$typeof)),
-    draw: (one, props) => renderToStaticMarkup(createElement(one, props)),
-  }
-}
 /** What a component calls itself. The names that a set gives it are others. */
 export const callsItself = (one) => [...new Set([one, one?.render, one?.type, one?.type?.render].flatMap((o) => (o && /^(object|function)$/.test(typeof o) ? [o.displayName, o.name] : [])).filter((name) => typeof name === 'string' && name))]
-
-/** Icons called alike. With more of them the names say nothing. */
-const FEW = 5
 
 /** Most packages have something for `require`, and with some of them only an import works out. */
 async function read(source, from) {
@@ -47,14 +35,26 @@ async function read(source, from) {
   }
 }
 
-export async function openSet(source, from) {
+/** A set for React, drawn by the React of the project. */
+async function openReact(source, from) {
   const set = await read(source, from)
-  const { isComponent, draw } = drawnByReact(createRequire(from))
+  const need = createRequire(from)
+  const { createElement } = need('react')
+  const { renderToStaticMarkup } = need('react-dom/server')
+  const isComponent = (one) => typeof one === 'function' || /forward_ref|memo/.test(String(one?.$$typeof))
   // One icon may go by several names: Home, HomeIcon, LucideHome. The plainest is the first.
   const names = new Map()
   for (const [name, one] of Object.entries(set).sort(([a], [b]) => a.length - b.length)) if (/^[A-Z]/.test(name) && isComponent(one)) names.set(one, [...(names.get(one) ?? []), name])
   const called = new Map()
   for (const one of names.keys()) for (const name of callsItself(one)) called.set(name, [...(called.get(name) ?? []), one])
+  return { names, calledSo: (all) => [...new Set(all.flatMap((name) => called.get(name) ?? []))], toldBy: () => [], draw: (one, props) => renderToStaticMarkup(createElement(one, props)) }
+}
+
+/** Icons called alike. With more of them the names say nothing. */
+const FEW = 5
+
+export async function openSet(source, from, lang = 'jsx') {
+  const { names, calledSo, toldBy, draw } = lang === 'svelte' ? (await import('./svelteset.js')).openSvelte(source, from) : await openReact(source, from)
   /** Some of what a set gives is no icon and fails on its own. */
   const markupOf = (one, look) => {
     try {
@@ -63,14 +63,16 @@ export async function openSet(source, from) {
       return null
     }
   }
+  const byName = new Map([...names].flatMap(([one, all]) => all.map((name) => [name, one])))
   const shapes = new Map()
   return {
     source,
     all: [...names.values()].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })),
-    draw: (name, look) => markupOf(set[name], look),
+    draw: (name, look) => (byName.has(name) ? markupOf(byName.get(name), look) : null),
+    toldBy,
     /** Those that a component may be, by what it calls itself. */
     calledSo(all) {
-      const found = [...new Set(all.flatMap((name) => called.get(name) ?? []))]
+      const found = calledSo(all)
       return found.length > FEW ? [] : found.map((one) => ({ names: names.get(one), draw: (look) => markupOf(one, look) }))
     },
     /** The names of the icon that has this shape. */
@@ -98,6 +100,8 @@ export function findIn(sets, { svg, makers }) {
   }
   // Some have no names of their own, and some are not known to the page by any.
   const look = makers.at(-1)?.look ?? {}
+  const told = inEach((set) => set.calledSo(set.toldBy(svg)).flatMap(({ names, draw }) => (shapeOf(draw(look) ?? '') === shape ? [{ names, look }] : []))[0])
+  if (told.length) return told
   return inEach((set) => {
     for (const told of looksLike(set.source, {})) {
       const names = set.shapedSo(shape, told)
@@ -109,8 +113,8 @@ export function findIn(sets, { svg, makers }) {
 if (!isMainThread) {
   const sets = new Map()
   /** Null for one that is not installed, or is made for browsers only. */
-  const setOf = ({ source, from }) => {
-    if (!sets.has(source)) sets.set(source, openSet(source, from).catch(() => null))
+  const setOf = ({ source, from, lang }) => {
+    if (!sets.has(source)) sets.set(source, openSet(source, from, lang).catch(() => null))
     return sets.get(source)
   }
   const answer = async ({ all, draw, find, names, look, ...about }) => {

@@ -950,7 +950,7 @@ export async function openDesk(host, settings = {}) {
     /** Sets of icons that the page does not know from the inside. */
     'icon-set': async ({ source }) => ({ all: hasSet(source) ? await host.icons.all(source) : null }),
     'icon-draw': async ({ source, names, look }) => ({ drawn: hasSet(source) ? await host.icons.draw(source, names, look) : null }),
-    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers })) ?? [] }),
+    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers: makers.map(({ id, called, look }) => ({ called: [...new Set([(id && project.iconAt(id)?.name) ?? [], called].flat())], look })) })) ?? [] }),
     'picture-weigh': ({ all }) => new Images(project).weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>

@@ -1,5 +1,5 @@
 // Which names a piece of markup needs from the code around it.
-import { children, parseSource } from './nodes.js'
+import { children, parseSource, readMarkup } from './nodes.js'
 
 function bind(pattern, into) {
   if (!pattern) return
@@ -22,6 +22,12 @@ export function madeBy(node) {
   for (const p of [...(node.params ?? []), node.param]) bind(p, names)
   for (const { name } of [node.typeParameters?.params ?? [], node.typeParameter ?? []].flat()) if (typeof name === 'string') names.add(name)
   if (/^(Function|Class)Expression$/.test(node.type) && node.id) names.add(node.id.name)
+  for (const name of node.made ?? []) names.add(name)
+  // Blocks of Svelte know the names that their markup makes: `{@const}` and `{#snippet}`.
+  for (const child of /^JSX(Element|Fragment)$/.test(node.type) ? node.children : []) {
+    for (const d of child.declarations ?? []) bind(d.id, names)
+    if (child.expression?.type === 'SnippetExpression') names.add(child.expression.name)
+  }
   const lines =
     node.type === 'BlockStatement' ? node.body
     : node.type === 'SwitchStatement' ? node.cases.flatMap((c) => c.consequent)
@@ -90,14 +96,17 @@ export function references(node) {
 /** Names used in `node` and not made in it. */
 export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
 
-/** The same code with other names for what it takes from around it. `markup` stands between tags, and it is 'vue' in a file of Vue. */
-export function renamed(code, names, markup) {
+/**
+ * The same code with other names for what it takes from around it.
+ * @param {'jsx' | 'vue' | 'svelte'} [lang] for markup: how it is written
+ */
+export function renamed(code, names, lang) {
   if (![...names].some(([name, local]) => name !== local)) return code
-  const [head, tail] = markup === 'vue' ? ['<template>', '</template>'] : markup ? ['(<>', '</>)'] : ['', '']
+  const { program, lead } = lang ? readMarkup(code, lang) : { program: parseSource(code).program, lead: 0 }
   let out = code
-  for (const { name, start, end, short } of references(parseSource(head + code + tail, markup === 'vue' ? 'a.vue' : '').program).sort((a, b) => b.start - a.start)) {
+  for (const { name, start, end, short } of references(program).sort((a, b) => b.start - a.start)) {
     const local = names.get(name) ?? name
-    if (local !== name) out = out.slice(0, start - head.length) + (short ? `${name}: ${local}` : local) + out.slice(end - head.length)
+    if (local !== name) out = out.slice(0, start - lead) + (short ? `${name}: ${local}` : local) + out.slice(end - lead)
   }
   return out
 }

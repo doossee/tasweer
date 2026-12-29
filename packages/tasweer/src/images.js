@@ -6,16 +6,16 @@ import path from 'node:path'
 import MagicString from 'magic-string'
 import { digest, isHeavy, isMoving, isSame, KEPT, nameFor, sizeOfSvg, stemOf, typeOf } from './assets.js'
 import { deafTo, drawnFrom, fileOfTag, fitted, goneFrom, inColorAround, kindOf, LARGE, linesOf, readCode, readSvg, sizeAsIcon } from './drawings.js'
+import { langOf } from './dialect.js'
 import { EditError } from './errors.js'
 import { placeless } from './exif.js'
 import { addImports, dropImports, quoteOf } from './imports.js'
 import { sameEnds, step } from './layout.js'
 import { plainText } from './literals.js'
 import { madeAround, references, topNames } from './names.js'
-import { parseModule, parseSource, tagName } from './parse.js'
+import { isSfc, parseModule, parseSource, tagName } from './parse.js'
 import { around, isText, picturesIn, seamIn, withoutPicture } from './prose.js'
 import { sourceOf } from './render.js'
-import { isSfc } from './sfc.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
 import { addressesIn, decoded, isBase, isPicture, names, partOf, placesIn, placesOf, renamed, swapped } from './sources.js'
@@ -59,11 +59,14 @@ const normal = (address) => {
 }
 /** A name in an address. The words of a style would end at a bracket. */
 const coded = (text) => encodeURI(text).replace(/[()]/g, (sign) => (sign === '(' ? '%28' : '%29'))
-/** What a template names a picture of the code by, without an import: `src="@/assets/tea.png"`. The tags are those that Vue does this for. */
-const isPath = (address) => /^(\.{1,2}\/|[~@#])/.test(address)
-const TAKES = { img: 'src', source: 'src', video: 'poster' }
+/** What markup names a picture of the code by, without an import: `src="@/assets/tea.png"`. The tags are those that Vue does this for, and one that a tool of SvelteKit has. */
+const isPath = (address) => /^(\.{1,2}\/|[~@#$])/.test(address)
+const TAKES = { vue: { img: 'src', source: 'src', video: 'poster' }, svelte: { 'enhanced:img': 'src' } }
+const takesPath = (mod, tag, name) => TAKES[langOf(mod)]?.[tag] === name
+/** Whether a file of the code may name a picture so. */
+const hasPaths = (mod) => langOf(mod) in TAKES
 /** `images/a.jpg`: the code puts something before it. */
-const isPiece = (address, mod = null) => /^[\w%~-]/.test(address) && !isFar(address) && !(mod?.sfc && isPath(address))
+const isPiece = (address, mod = null) => /^[\w%~-]/.test(address) && !isFar(address) && !(mod && hasPaths(mod) && isPath(address))
 /** A class that puts a picture behind an element. The build finds only those that stand in the code as they are. */
 const isClass = (code) => /-\[[^\]]*\burl\(/.test(code)
 /** What stands between the quotes. */
@@ -265,7 +268,7 @@ export class Images {
         if (isPicture(address.slice(at + 1).split(/[?#]/)[0])) found.push({ end: address.slice(at + 1), varies })
         continue
       }
-      const file = near && !address.startsWith('/') ? this.isHere(path.posix.join(dirOf(mod.file), decoded(address))) : mod.sfc && isPath(address) ? await this.importOf(address, mod.file) : this.fileAt(address)
+      const file = near && !address.startsWith('/') ? this.isHere(path.posix.join(dirOf(mod.file), decoded(address))) : hasPaths(mod) && isPath(address) ? await this.importOf(address, mod.file) : this.fileAt(address)
       found.push(file ? { file } : { address, full: normal(address) })
     }
     return found
@@ -705,7 +708,7 @@ export class Images {
   async srcOf(file, mod, known = [], whole = false) {
     const address = this.isShared(file) && this.addressOf(file)
     if (address) return { src: this.hasBase ? `{\`\${import.meta.env.BASE_URL}${address.slice(1)}\`}` : `"${address}"`, need: null }
-    if (mod.sfc) return { src: `"${await this.sourceOf(file, mod.file)}"`, need: null }
+    if (langOf(mod) === 'vue') return { src: `"${await this.sourceOf(file, mod.file)}"`, need: null }
     const need = known.find((n) => n.file === file) ?? { ...(await this.importFor(file, { ...mod, code: `${mod.code}\n${known.map((n) => n.component).join('\n')}` })), file }
     return { src: `{${whole ? need.component : this.addressIn(need.component)}}`, need }
   }
@@ -735,7 +738,7 @@ export class Images {
     // Beside the old one only the name of the file is another.
     const next = !isName && was && dirOf(target.file) === dirOf(file) ? swapped(text, was, near ? name : coded(name)) : null
     if (next) return { node, code: next, needs: [] }
-    const quote = node.type === 'StringLiteral' ? text[0] : quoteOf(mod.code)
+    const quote = node.type === 'StringLiteral' ? text[0] : quoteOf(mod)
     /** Words of the code, in a template only where something is put into them. */
     const quoted = (words) => ((node.type === 'StringLiteral' ? /\$\{/ : /\$\{|["'\n\\]/).test(words) ? `\`${words}\`` : quote + words + quote)
     const inner = innerOf(mod, node)
@@ -758,7 +761,7 @@ export class Images {
       const relative = path.posix.relative(dirOf(mod.file), file)
       return { node, code: `${quote}${relative.startsWith('.') ? relative : `./${relative}`}${quote}`, needs: [] }
     }
-    if (mod.sfc && attr?.value === node && TAKES[element?.tag] === tagName(attr.name)) return { node, code: `${quote}${await this.sourceOf(file, mod.file, was && { source: inner, file: target.file })}${quote}`, needs: [] }
+    if (attr?.value === node && takesPath(mod, element?.tag, tagName(attr.name))) return { node, code: `${quote}${await this.sourceOf(file, mod.file, was && { source: inner, file: target.file })}${quote}`, needs: [] }
     const like = isName && mod.imports.find((i) => i.local === named.name)
     const need = await this.importFor(file, mod, like && target.file && { ...like, file: target.file })
     const isWhole = node.type === 'Identifier' || (attr && tagName(attr.name) === 'src' && this.takesAll(mod, element))

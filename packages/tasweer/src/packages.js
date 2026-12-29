@@ -40,6 +40,30 @@ export function own(root, name) {
   }
 }
 
+const JSONS = new Map()
+/**
+ * The parts of a package that may be taken from it by a name of their own, such as `icons/house`, with their files. Most say it by a pattern: `"./icons/*": "./dist/icons/*.js"`.
+ * @param {string} dir folder of the package
+ * @param {string} folder where to look in a package that does not say what may be taken from it
+ * @returns {Map<string, string>}
+ */
+export function partsOf(dir, folder) {
+  if (!JSONS.has(dir)) JSONS.set(dir, JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).exports)
+  const exports = JSONS.get(dir)
+  const namesIn = (at) => (fs.existsSync(at) ? fs.readdirSync(at) : [])
+  if (!exports) return new Map(namesIn(path.join(dir, folder)).map((name) => [path.posix.join(folder, name), path.join(dir, folder, name)]))
+  const pick = (one) => (typeof one === 'string' ? one : one && (pick(one.svelte) ?? pick(one.import) ?? pick(one.default)))
+  return new Map(Object.entries(exports).flatMap(([key, value]) => {
+    const file = key.startsWith('./') ? pick(value) : null
+    if (!file) return []
+    if (!key.includes('*')) return [[key.slice(2), path.join(dir, file)]]
+    const [before, after = ''] = file.split('*')
+    const start = before.slice(before.lastIndexOf('/') + 1)
+    const home = path.join(dir, before.slice(0, before.lastIndexOf('/')))
+    return namesIn(home).filter((name) => name.startsWith(start) && name.endsWith(after)).map((name) => [key.slice(2).replace('*', () => name.slice(start.length, name.length - after.length)), path.join(home, name)])
+  }))
+}
+
 /** What the project says that it needs. Nothing of it may be installed yet. */
 export function asked(root) {
   try {

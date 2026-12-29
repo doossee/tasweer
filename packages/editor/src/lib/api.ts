@@ -609,8 +609,8 @@ export const findIcon = (asked: { ids: string[]; source: string; names: string[]
 /** A set of icons that the server draws, by all the names of each of them. */
 export const openIcons = (source: string) => call<{ all: string[][] | null }>('icon-set', { source })
 export const drawIcons = (source: string, names: string[], look: IconLook) => call<{ drawn: (string | null)[] | null }>('icon-draw', { source, names, look })
-/** What a drawing of the page is, in each of the sets that have it. `makers` are the components that it has come through, the nearest first, by what they call themselves and with what they were told. */
-export const whichIcon = (asked: { sources: string[]; svg: string; makers: { called: string[]; look: IconLook }[] }) => call<{ made: { source: string; names: string[]; look: IconLook }[] }>('icon-made', asked)
+/** What a drawing of the page is, in each of the sets that have it. `makers` are the components that it has come through, the nearest first, by what they call themselves and with what they were told. `id` is the place of the tag in the code. */
+export const whichIcon = (asked: { sources: string[]; svg: string; makers: { called: string[]; look: IconLook; id?: string }[] }) => call<{ made: { source: string; names: string[]; look: IconLook }[] }>('icon-made', asked)
 
 /** That of a picture from elsewhere is unknown, and it has no file. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
 export type Weight = { bytes: number | null; file?: string; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
