@@ -61,6 +61,8 @@ export function saidIn(model: Model, d: Dispute, side: One): string | null {
   if (d.kind === "tag" && blocks) return tagName(blocks[0].tag)
   if (d.kind === "added" && blocks) return blocks.map(nameIn).join(", ")
   if (typeof said === "boolean") return said ? "Да" : "Нет"
+  // A piece of an article that one of them has taken out.
+  if (said === "") return side === "base" ? null : "Убрано"
   return said === undefined ? null : d.kind === "value" && !d.phrase ? valueName(said) : String(said)
 }
 
@@ -82,6 +84,7 @@ export function titleOf(model: Model, d: Dispute): { text: string; mark?: string
       return { text: `${d.picture ? "Картинка" : "Файл"} ${fileOf(d)}` }
     case "lines":
       if (tokenOf(d)) return { text: `${/^(#|(rgb|hsl|hwb|lab|lch|oklab|oklch|color)a?\()/.test(saidIn(model, d, "mine")!) ? `Цвет ${quote(colorWords(tokenOf(d)!))}` : quote(tokenOf(d)!)} на всём сайте` }
+      if (d.mine?.said !== undefined) return { text: thing ? of("Текст") : `Текст в ${fileOf(d)}` }
       return { text: d.line ? `${fileOf(d)}, строка ${d.line}` : fileOf(d) }
     case "added":
       return { text: d.base?.blocks ? upper(d.base.blocks.map(nameIn).join(", ")) : "Новое в одном месте" }

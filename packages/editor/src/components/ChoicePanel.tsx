@@ -145,7 +145,7 @@ function Card({ model, choice, dispute: d, title, aim, away, side, onChoose, onS
   useEffect(() => void (over.current && point(shown)), [shown])
   const story = storyOf(choice, d)
   const before = story || !d.base ? null : saidIn(model, d, "base")
-  const was = (d.kind === "text" || d.phrase) && typeof d.base?.said === "string" ? d.base.said : null
+  const was = (d.kind === "text" || d.kind === "lines" || d.phrase) && typeof d.base?.said === "string" ? d.base.said : null
   const options = optionsOf(model, choice, d)
   const codeOf = (side: Side) => (side === "both" ? undefined : d[side]?.code)
   /** Without words of its own a version is told by its code. */

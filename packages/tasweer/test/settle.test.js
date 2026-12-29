@@ -246,6 +246,45 @@ test('в словаре и в стилях спорят о своём ключе
   assert.equal(joined(...sheet, always('mine'), 'index.css').text, css('blue', 'gray', '2px'))
 })
 
+test('что оба добавили в одно место, остаётся, если это о разном', () => {
+  const css = (...lines) => `@theme {\n  --primary: red;\n${lines.map((line) => `  ${line}\n`).join('')}}\n`
+  const run = (base, mine, theirs, file, pick) => {
+    const { text, disputes } = joined(base, mine, theirs, pick, file)
+    return [text, disputes.map((d) => d.kind)]
+  }
+  const colours = [css(), css('--mine: blue;'), css('--theirs: green;', '--other: gray;')]
+  assert.deepEqual(run(...colours, 'index.css'), [css('--theirs: green;', '--other: gray;', '--mine: blue;'), ['added']])
+  assert.deepEqual(run(...colours, 'index.css', always('mine')), [css('--mine: blue;'), ['added']])
+  assert.deepEqual(run(css(), css('--new: blue;'), css('--new: green;'), 'index.css'), [css('--new: green;'), ['lines']], 'у одного цвета одно значение')
+  // Rules have names, and what stands in them is their own matter.
+  const rule = (name, colour) => `\n${name} {\n  color: ${colour};\n}\n`
+  assert.deepEqual(run(css(), css() + rule('.a', 'red'), css() + rule('.b', 'blue'), 'index.css'), [css() + rule('.b', 'blue') + rule('.a', 'red'), ['added']])
+  assert.deepEqual(run(css(), css() + rule('.a', 'red'), css() + rule('.a', 'blue'), 'index.css')[1], ['lines'])
+  assert.deepEqual(run('a {\n}\n', 'a {\n  b {\n}\n', 'a {\n  c {\n}\n', 'index.css')[1], ['lines'], 'половину правила не складывают')
+  assert.deepEqual(run('Начало.\n', 'Начало.\n\nМой абзац.\n', 'Начало.\n\nИх абзац.', 'help.md'), ['Начало.\n\nИх абзац.\n\nМой абзац.\n', ['added']])
+})
+
+test('в статье спорят о предложении, а не об абзаце', () => {
+  const page = (...all) => `# Вход\n\n${all.join(' ')}\n\nКонец.\n`
+  const [open, mail, press] = ['Откройте сайт.', 'Введите почту.', 'Нажмите **Войти**.']
+  const run = (mine, theirs, side) => {
+    const { text, told, disputes } = joined(page(open, mail, press), page(...mine), page(...theirs), side && always(side), 'help.md')
+    return [text, told, disputes.map((d) => d.line)]
+  }
+  assert.deepEqual(run(['Откройте страницу.', mail, press], [open, mail, 'Нажмите **Вход**.', 'Готово.']), [page('Откройте страницу.', mail, 'Нажмите **Вход**.', 'Готово.'), [], []])
+  // Next to each other is not the same.
+  assert.deepEqual(run([open, 'Введите телефон.', press], ['Зайдите на сайт.', mail, 'Жмите **Войти**.'])[0], page('Зайдите на сайт.', 'Введите телефон.', 'Жмите **Войти**.'))
+  const near = [[open, 'Введите телефон.', press], [open, 'Введите адрес почты.', press, 'Готово.']]
+  assert.deepEqual(run(...near, 'mine'), [page(open, 'Введите телефон.', press, 'Готово.'), [['lines', 'Введите телефон.', 'Введите адрес почты.']], [3]])
+  // They have left little of the paragraph: a sentence of the person would make no sense among theirs.
+  const [mine, theirs] = [[open, 'Введите телефон.', press], ['Зайдите на сайт.', 'Введите адрес почты.', press]]
+  assert.deepEqual(run(mine, theirs), [page(...theirs), [['lines', `${mine.join(' ')}\n`, `${theirs.join(' ')}\n`]], [3]])
+  // Both have written a sentence in one place.
+  assert.equal(run([open, 'Моё.', mail, press], [open, 'Чужое.', mail, press])[0], page(open, 'Чужое.', 'Моё.', mail, press))
+  // One of them has taken the sentence out that the other has changed.
+  assert.deepEqual(run([open, press], [open, 'Введите телефон.', press])[1], [['lines', `${open} ${press}\n`, `${open} Введите телефон. ${press}\n`]])
+})
+
 test('что не складывается в код, решают файлом целиком', () => {
   // The person uses a name that the others have changed into another one.
   const three = versions(PAGE, [['<p>Сегодня</p>', '<p>{t(\'today\')}</p>']], [['const { t } = useWords()', 'const { words } = useWords()'], ['if (!t) return null', 'if (!words) return null']])

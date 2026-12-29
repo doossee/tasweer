@@ -182,6 +182,24 @@ export const readable = (text) =>
     SIGNS.reduce((all, [way, sign]) => all.replaceAll(way, sign), text.replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+)?/gm, '').replace(MARKS, (mark, sign, words, address) => sign ?? (words === undefined ? (address ?? '') : readable(words)))).replaceAll('&nbsp;', ' '),
   )
 
+/** A long text cut into sentences and what stands between them: a paragraph is often one long line. */
+export const sentencesOf = (text) => text.split(/(\n+|(?<=[.!?…]["»”’)\]*_~`]*)[ \t]+(?=["«“„(\[*_~`]*[\p{Lu}\d]))/u).filter(Boolean)
+/** The same in words, each heading, thing of a list and paragraph in a line of its own. */
+export const saidIn = (text) => text.split(/\n(?=[ \t>]*(?:\n|#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|\|))/).map(readable).filter(Boolean).join('\n')
+
+/** The heading that a line of a long text stands under, or what the text itself is called. */
+export function headingOver(code, line) {
+  let isCode = false
+  let found = null
+  const lines = code.split('\n')
+  for (const one of lines.slice(0, line - 1)) {
+    if (/^[ \t>]*(```|~~~)/.test(one)) isCode = !isCode
+    else if (!isCode && /^#{1,6}[ \t]+\S/.test(one)) found = readable(one)
+  }
+  const title = found === null && code.slice(0, aboutIn(code)).match(/^title:[ \t]*(["']?)(.*?)\1[ \t]*\r?$/m)?.[2]
+  return found ?? (title || null)
+}
+
 /** Every place of a file that says this, in order, whatever the file is. */
 export const findSaid = (file, code, text) => (isProse(file) ? findProse : findLiterals)(file, code, text)
 /** What a place of a file says, and nothing when these are no words. */
