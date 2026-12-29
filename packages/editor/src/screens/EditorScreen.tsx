@@ -55,6 +55,7 @@ import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, us
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
 import { type Behind, isFlutter, mirrorOf } from "@/lib/flutter"
+import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
@@ -692,7 +693,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const place = target && frame?.tree.byId.has(target.id) ? placeBy(target) : null
   const insert = (piece: Piece) => {
     const row = "icon" in piece && target ? rowOf(model, chosen) : null
-    if (row && "icon" in piece) return void putInto({ into: row, first: true }, sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
+    if (row && "icon" in piece) return void putInto({ into: row, first: true }, !isFlutter(model) && sizesIcons(chosen!.doms[0]) ? { icon: { ...piece.icon, props: unsized(piece.icon.props) } } : piece)
     void (place ? putInto(place, piece) : setCarried(piece))
   }
 
@@ -1271,13 +1272,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const drawn = icon && frame?.tree ? spotOf(icon.svg, frame.tree) : null
   const iconDoing: IconDoing | null = icon && {
     icon,
-    own: drawn && { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) },
+    own: drawn && !isFlutter(model) ? { choose: () => void photos.swap(drawn), put: (file) => void putPictures([file], { over: drawn }, frame!.tree) } : null,
     at: picking?.id === current ? picking.at : null,
     onOpen: (at) => setPicking(at && { id: current, at }),
     async put(choice, places) {
       if (places.length && (await actions.stage(await swapsFor(model, icon, choice, places)))) return setTimeout(() => tryIcon(null, null), LANDED)
       tryIcon(null, null)
-      if (!places.length) askClaude(`Поставь здесь иконку ${choice.name} из ${choice.source}${icon.names[0] ? ` вместо ${icon.names[0]}` : ""}`)
+      if (!places.length) askClaude(isOfDart(choice.source) ? `Поставь здесь иконку ${codeName(choice)}${icon.source ? ` вместо ${codeName({ source: icon.source, name: icon.names[0] })}` : ""}` : `Поставь здесь иконку ${choice.name} из ${choice.source}${icon.names[0] ? ` вместо ${icon.names[0]}` : ""}`)
     },
   }
   /** The icon itself is selected, and the choice is by it. */

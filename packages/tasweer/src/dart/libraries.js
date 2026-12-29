@@ -7,13 +7,13 @@ import { read } from './syntax.js'
  * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: (string | null)[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
  *   `gives` tells whether that may be nothing, and `takes` holds the names of what the function is told, with null for what is told by its place
  * @typedef {{ name: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told
- * @typedef {{ name: string, isConst: boolean, told: Told[] }} Way one way to make a thing. The usual one has the name ''
+ * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string }} Way one way to make a thing. The usual one has the name '', and `hands` is what it tells the class before: `super(code, fontFamily: 'Lucide')`
  * @typedef {{
  *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type', name: string, unit: Unit, parent?: Kind | null, isAbstract?: boolean, ways?: Map<string, Way>,
  *   values?: string[], fixed?: Map<string, { kind: Kind | null, value: string | null, isConst: boolean }>, kind?: Kind | null, value?: string | null, isConst?: boolean, note?: string,
- *   members?: string[], on?: Kind | null, says?: Map<string, Said>, fields?: Map<string, { kind: Kind | null }>, hasOf?: boolean,
+ *   members?: string[], on?: Kind | null, says?: Map<string, Said>, fields?: Map<string, { kind: Kind | null }>, hasOf?: boolean, gives?: Map<string, { told: Told[], body: string }>,
  * }} Thing `fixed` is what a class has for all of its things together, `values` the choices of an enum, `members` what an extension adds to the things that it is `on`, and `says` those of them that only stand for something else.
- *   `fields` are there for what an app adds to its theme, `class Palette extends ThemeExtension<Palette>`, and `hasOf` says that it is got by `Palette.of(context)`
+ *   `fields` are there for what an app adds to its theme, `class Palette extends ThemeExtension<Palette>`, and `hasOf` says that it is got by `Palette.of(context)`. `gives` are functions that give an icon, `PhosphorIcons.house()`
  * @typedef {{ kind: Kind | null, value: string }} Said
  * @typedef {{ uri: string, as: string | null, only: string[] | null, but: string[] }} Brought a line that brings names from another file
  * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing> }} Unit one file
@@ -50,11 +50,16 @@ function toldBy(params, fields, code) {
   }))
 }
 
+/** What a constructor says to the class before. */
+const handedBy = ({ starts }) => starts.find(({ value }) => value?.type === 'Call' && [value.callee.type, value.callee.value?.type].includes('Super'))?.value
+
 function classOf(node, code, unit) {
   const fields = new Map()
   const fixed = new Map()
   const says = new Map()
+  const gives = new Map()
   for (const m of node.list) {
+    if (m.type === 'Method' && m.words.has('static') && /Icon/.test(m.returns?.name) && m.params.list.every((p) => p.optional)) gives.set(m.name, { told: toldBy(m.params, fields, code), body: sliceOf(code, m.body) })
     const given = m.type === 'Getter' ? comesTo(m.body) : null
     if (given) (m.words.has('static') ? fixed : says).set(m.name, { kind: kindOf(m.returns), value: sliceOf(code, given), ...(m.words.has('static') && { isConst: false }) })
     if (m.type !== 'Field') continue
@@ -65,13 +70,13 @@ function classOf(node, code, unit) {
     }
   }
   const ways = new Map()
-  const add = (name, isConst, params) => ways.set(name, { name, isConst, told: toldBy(params, fields, code) })
+  const add = (name, isConst, params, hands) => ways.set(name, { name, isConst, told: toldBy(params, fields, code), ...(hands && { hands: sliceOf(code, hands) }) })
   if (node.params) add('', node.words.has('const'), node.params)
-  for (const m of node.list) if (m.type === 'Constructor' && !m.primary) add(m.name ?? '', m.words.has('const'), m.params)
+  for (const m of node.list) if (m.type === 'Constructor' && !m.primary) add(m.name ?? '', m.words.has('const'), m.params, handedBy(m))
   if (!ways.size && node.kind === 'class') add('', false, { list: [] })
   return {
     sort: node.kind === 'enum' ? 'enum' : node.kind === 'extension' ? 'extension' : 'class', name: node.name, unit, parent: kindOf(node.parent), isAbstract: node.words.has('abstract') || node.words.has('sealed'),
-    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.parent?.name === 'ThemeExtension' && { fields, hasOf: node.list.some((m) => m.type === 'Method' && m.name === 'of' && m.words.has('static')) }),
+    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.parent?.name === 'ThemeExtension' && { fields, hasOf: node.list.some((m) => m.type === 'Method' && m.name === 'of' && m.words.has('static')) }), ...(gives.size && { gives }),
   }
 }
 
@@ -200,14 +205,14 @@ export class Libraries {
     if (thing || isFirst) this.given.set(key, { thing, isFixed: this.host.isFixed(file) })
     return thing
   }
-  /** Everything that a library lets others use. */
-  *all(file, seen = new Set()) {
+  /** Everything that a library lets others use, or only what is not Flutter's own. */
+  *all(file, { isOwn = false, seen = new Set() } = {}) {
     if (!file || seen.has(file)) return
     seen.add(file)
     const unit = this.unit(file)
     if (!unit) return
     for (const { things } of this.libraryOf(unit)) for (const [name, thing] of things) if (!name.startsWith('_')) yield thing
-    for (const line of unit.exports) for (const thing of this.all(this.fileOf(line, file), seen)) if (isLet(line, thing.name)) yield thing
+    for (const line of unit.exports) if (!isOwn || !OWN.test(line.uri)) for (const thing of this.all(this.fileOf(line, file), { isOwn, seen })) if (isLet(line, thing.name)) yield thing
   }
 
   /**

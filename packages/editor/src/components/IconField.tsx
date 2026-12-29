@@ -12,6 +12,8 @@ export function IconField({ model, id, doing, onStage }: { model: Model; id: str
   const el = model.elements[id]
   const looks = icon.by === id ? looksOf(icon.source) : null
   const fixed = looks && el.dynamic.includes(looks.setting)
+  /** Where each style of an icon has a name of its own, another one is another icon. */
+  const kin = icon.places.length && icon.kin && icon.kin.length > 1 ? icon.kin : null
   return (
     <>
       <div className="flex items-center gap-3">
@@ -27,6 +29,20 @@ export function IconField({ model, id, doing, onStage }: { model: Model; id: str
           </IconSwap>
         </div>
       </div>
+      {kin && (
+        <Field label="Вид иконки" title={icon.names[0]}>
+          <Select value={icon.names[0]} onValueChange={(name) => void doing.put({ source: icon.source!, name }, icon.places)}>
+            <SelectTrigger aria-label="Вид иконки" />
+            <SelectContent>
+              {kin.map(({ title, name }) => (
+                <SelectItem key={name} value={name} title={name}>
+                  {title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
       {looks && (
         <Field label="Вид иконки" title={looks.setting}>
           <Select disabled={fixed!} value={fixed ? "" : String(el.props[looks.setting] ?? icon.look[looks.setting] ?? looks.usual)} onValueChange={(value) => onStage({ type: "prop", id, name: looks.setting, value })}>

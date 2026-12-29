@@ -2,6 +2,7 @@
 // place again even when the code around it is another one. It waits for the person only where both sides have changed the same thing.
 import { createTwoFilesPatch } from 'diff'
 import { changeClasses, tokens } from './classes.js'
+import { picturesIn } from './dart/icons.js'
 import { fold, foldText, output, play } from './draft.js'
 import { EditError } from './errors.js'
 import { iconOf, saidIn, setsOf } from './icons.js'
@@ -61,16 +62,25 @@ function* listed(edit, file, old, now) {
 
 /** The same edit where another icon stands by now, maybe one of another set. */
 const overIcon = ({ from, ...edit }, icon) => ({ ...edit, was: icon?.name ?? null, ...(icon && icon.source !== edit.source && { from: icon.source }) })
+/** A widget may be told several of them, and which one is meant its name or its place there says. */
+const overOneOf = (edit, mod) =>
+  picturesIn(mod)
+    .filter(({ holder }) => holder?.id === edit.id)
+    .sort((a, b) => (b.way === edit.way) - (a.way === edit.way))
+    .map(({ way, source, was }) => ({ ...overIcon(edit, { source, name: was }), way }))
+
+/** Icons in the data of a version, each with its set. */
+const saidBy = (mod) => (mod.dart ? picturesIn(mod).filter(({ holder }) => !holder) : setsOf([mod]).flatMap((source) => saidIn(mod, source).map((place) => ({ ...place, source }))))
 
 /** An edit of an icon in the data, `{ '/orders': Cart }`. The thing that it belongs to may stand elsewhere, and have another one. */
 function* pictured(edit, file, old, now) {
-  const [was, is] = [old, now].map((code) => parseModule(file, code))
-  const all = saidIn(was, edit.from ?? edit.source, [edit.was])
+  const [before, after] = [old, now].map((code) => saidBy(parseModule(file, code)))
+  const all = before.filter(({ source, was }) => source === (edit.from ?? edit.source) && was === edit.was)
   const { start, end } = all.find(({ way }) => way === edit.way) ?? all[0]
   const { to } = pairs(outline(file, old), outline(file, now))
   const near = [...unitsOf(outline(file, old))].findLast((u) => to.has(u) && u.start <= start && u.end >= end)
   const there = to.get(near)
-  for (const source of setsOf([is])) for (const place of saidIn(is, source)) if (place.start >= there.start && place.end <= there.end) yield { ...overIcon(edit, { source, name: place.was }), way: place.way }
+  for (const { source, was, way, start, end } of after) if (start >= there.start && end <= there.end) yield { ...overIcon(edit, { source, name: was }), way }
 }
 
 /** What an edit brings along may be there already, and be taken from another address: `@/ui/card` instead of `./card`. */
@@ -123,7 +133,7 @@ function* placesOf(edit, old, now, disputes) {
     if (Object.keys(changes).length) yield { ...next, was, changes }
     yield { ...next, was }
   } else if (edit.type === 'phrase') for (const { value } of ownKeys(element)) yield { ...next, was: value }
-  else if (edit.type === 'icon') yield overIcon(next, iconOf(now, element.tag))
+  else if (edit.type === 'icon') yield* now.dart ? overOneOf(next, now) : [overIcon(next, iconOf(now, element.tag))]
   else if (edit.type === 'remove' && edit.was !== undefined) yield { ...next, was: element.whole ? sourceOf(now, element.whole) : edit.was }
   else if (edit.place) for (const place of placesFor(edit.place, old, ids)) yield { ...next, place }
   else yield next

@@ -70,6 +70,10 @@ const REMEMBERED = 10_000
  * @property {() => Iterable<{ id: string | null, url: string }>} modules what the page is made of, as far as the host knows
  * @property {() => string[]} loaded the files that the page is made of
  * @property {(url: URL) => Promise<string | null>} [stage] the page with components on their own. A host may have none
+ * @property {{
+ *   all(source: string): Promise<string[][] | null>, used?(source: string): string[], draw(source: string, names: string[], look: object): Promise<(string | null)[] | null>,
+ *   find(asked: { sources: string[], svg: string, makers: object[] }): Promise<{ source: string, names: string[], look: object }[] | null>,
+ * }} [icons] draws the icons of the project's sets where the page itself cannot
  * @property {(about: ConstructorParameters<typeof Project>[0]) => Project} [makeProject] a project that is read and written in another way
  * @property {string[]} [tools] folders with the programs that the project is checked with, where they need not be known to the whole computer
  * @property {string[]} [rules] what Claude has to know about such code
@@ -860,6 +864,7 @@ export async function openDesk(host, settings = {}) {
     return {
       ...model,
       platform: host.platform,
+      drawsIcons: Boolean(host.icons),
       git: { ...(await stand()), ...news, back: Boolean(undoable?.print) && undoable.print === printNow() },
       written: [...written],
       told: project.told(written),
@@ -939,6 +944,8 @@ export async function openDesk(host, settings = {}) {
     return state()
   }
 
+  const hasSet = (source) => Boolean(host.icons) && project.iconsIn(source) !== null
+
   const routes = {
     model: () => state(),
     /** Several edits sent together count as one step for undo. */
@@ -958,6 +965,10 @@ export async function openDesk(host, settings = {}) {
     /** Whether another picture can take the place of this one, and where the code names it. */
     image: (asked) => project.findImage(asked),
     icon: (asked) => project.findIcon(asked),
+    /** Sets of icons that the page does not know from the inside. */
+    'icon-set': async ({ source }) => (hasSet(source) ? { all: await host.icons.all(source), used: host.icons.used?.(source) } : { all: null }),
+    'icon-draw': async ({ source, names, look }) => ({ drawn: hasSet(source) ? await host.icons.draw(source, names, look) : null }),
+    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers })) ?? [] }),
     'picture-weigh': ({ all }) => new Images(project).weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>

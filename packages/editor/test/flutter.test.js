@@ -67,6 +67,11 @@ test('a size is shown in what the app counts it in, and the next one is counted 
   assert.equal(themeFor({ ...model.theme, plain: false }, 'px', null, { units, classes: '' }).unit, undefined)
 })
 
+test('an icon is as large as it is drawn, whatever box it stands in', () => {
+  const style = (icon) => ({ width: '48px', getPropertyValue: (name) => (name === '--tasweer-icon' ? icon : '') })
+  assert.deepEqual([shownNow('size', style('24px'), model.theme), shownNow('size', style(''), model.theme), shownNow('w', style('24px'), model.theme)], ['24', '48', '48'])
+})
+
 /** A page of Flutter as the editor finds it: one canvas, and an element out of sight for each widget. */
 function page(...inside) {
   const looks = new Map()

@@ -3,6 +3,7 @@ import MagicString from 'magic-string'
 import { EditError } from '../errors.js'
 import { bornId, missing, placeOf, sourceOf, unmarked } from '../ids.js'
 import { indentAt } from '../layout.js'
+import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, lackOf, stringOf } from './imports.js'
 import { markOf, written } from './lex.js'
 import { redress } from './look.js'
@@ -10,7 +11,7 @@ import { CONTENT, librariesNow, parseDart, ways } from './module.js'
 import { freeNames, renames } from './names.js'
 import { reach } from './reach.js'
 import { insert, isTall, indented, noteOf, outdented, remove, rowOf, startOf } from './rows.js'
-import { counted, countsOf, habitOf } from './units.js'
+import { counted, countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, canBeConst, constAt, contextAt, fixedBy, fixPoints, isCounted, madeIn, saysConst, unfix, valueOf } from './values.js'
 
 /**
@@ -164,12 +165,18 @@ function beside(s, mod, edit, goal, side, block) {
   const up = [...above(way, attr), attr]
   const wasFixed = Boolean(fixedBy(up))
   const isFixed = fixedFor(s, mod, up, piece)
+  // An icon stands in one line with the words that it belongs to.
+  const [holds, told] = attr.name === 'sliver' ? ['SliverMainAxisGroup', []]
+    : edit.icon ? ['Row', ['mainAxisSize: MainAxisSize.min,', `spacing: ${sizedAs('8', 'across', unitsIn(mod))},`]]
+    : ['Column', ['mainAxisSize: MainAxisSize.min,']]
+  // Where each of the two is made once for the whole app, both are together.
+  const isOnce = !isFixed && saysConst(unitNode) && piece.isConst && !isCounted(told.join(' '))
   const old = new MagicString(mod.code)
-  sayConst(old, mod, unitNode, wasFixed, isFixed)
-  const both = [{ code: pieceOf(old, mod, unitNode.start, unitNode.end) }, { code: piece.code(isFixed), note: piece.note }]
+  sayConst(old, mod, unitNode, wasFixed, isFixed || isOnce)
+  const both = [{ code: pieceOf(old, mod, unitNode.start, unitNode.end) }, { code: piece.code(isFixed || isOnce), note: piece.note }]
   if (side === 'before') both.reverse()
-  const text = attr.name === 'sliver' ? listed(holding(mod, edit, 'SliverMainAxisGroup', 0), [], both, 'slivers') : listed(holding(mod, edit, 'Column', 0), ['mainAxisSize: MainAxisSize.min,'], both)
-  s.overwrite(unitNode.start, unitNode.end, indented(text, indentAt(mod.code, attr.start)))
+  const text = listed(holding(mod, edit, holds, 0), told, both, attr.name === 'sliver' ? 'slivers' : 'children')
+  s.overwrite(unitNode.start, unitNode.end, (isOnce ? 'const ' : '') + indented(text, indentAt(mod.code, attr.start)))
 }
 
 /** Something that takes room and shows nothing: it stands where a widget has to be told that it holds something. */
@@ -335,6 +342,29 @@ const change = {
       if (!about.named && nth > places.length) throw new EditError('Сначала задайте то, что стоит перед этим.')
       const holds = node.args.list.findIndex((a) => CONTENT.test(a.name))
       insert(s, mod, rowOf(node.args), about.named ? (holds < 0 ? node.args.list.length : holds) : places.length, about.named ? `${edit.name}: ${text}` : text)
+    })
+  },
+  /** Another icon where one stands: another name of its set, or one of another set. */
+  icon(mod, edit) {
+    const { libraries, homes } = librariesNow()
+    const set = setBy(edit.source, libraries)
+    const icon = set && iconNamed(set, edit.name, libraries)
+    if (!icon) throw new EditError('Такой иконки в наборе нет.')
+    if (edit.id) need(mod, edit.id)
+    const place = placeFor(mod, edit, libraries)
+    if (!place) throw new EditError(edit.was === null ? 'Какую иконку здесь показать, решает код. Попросите Claude.' : 'Иконка в коде уже другая.')
+    const { path, start, end, at, thing, glyph } = place
+    const top = isFixedIcon(set, edit.name) ? null : fixedBy(path)
+    if (top?.type === 'Making' || top?.type === 'Field') throw new EditError('Здесь в коде могут стоять только постоянные значения, а в этом наборе иконки не такие. Выберите из другого набора или попросите Claude.')
+    return inSteps(mod, (s) => {
+      if (top) unfix(s, mod, path)
+      if (thing === set) return s.overwrite(at.start, at.end, edit.name)
+      const [uri] = edit.source.split('#')
+      const widget = icon.kind === glyph.kind ? null : widgetOf(place, libraries)
+      const other = widget && widgetFor(icon.kind, uri, libraries, homes)
+      const locals = addImports(s, mod, [{ component: set.name, importPath: uri }, ...(other ? [{ component: other.name, importPath: other.uri }] : [])])
+      s.overwrite(start, end, `${locals.get(set.name)}.${edit.name}${set.gives?.has(edit.name) ? '()' : ''}`)
+      if (other) s.overwrite(widget.call.callee.start, widget.call.callee.end, locals.get(other.name))
     })
   },
   class(mod, edit) {

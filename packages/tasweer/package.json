@@ -7,6 +7,7 @@
     ".": "./src/plugin.js",
     "./called": "./src/called.js",
     "./classes": "./src/classes.js",
+    "./glyphs": "./src/glyphs.js",
     "./hues": "./src/hues.js",
     "./apps": "./src/apps.js",
     "./legacy": "./src/legacy.js",

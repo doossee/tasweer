@@ -344,7 +344,8 @@ export const describeChange = (key: string, value: string | null, theme: Theme) 
 /** What the page has for a property that has no class of its own, in the same words: "14" or "Обычная". */
 export function shownNow(property: string, style: CSSStyleDeclaration | null, theme: Theme): string {
   const { css, sized } = PROPERTIES[property]
-  const value = (css && style?.[css[0] as "color"]) || ""
+  // An icon of an app may stand in a box that is larger than itself.
+  const value = (property === "size" && style?.getPropertyValue("--tasweer-icon")) || (css && style?.[css[0] as "color"]) || ""
   const step = value && stepsOf(property, theme).find((s) => s.css === value)
   if (step) return step.name
   const size = value.match(/^(-?[\d.]+)px$/)

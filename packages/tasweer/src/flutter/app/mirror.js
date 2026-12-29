@@ -199,7 +199,7 @@
     const isNew = version !== last[1] || isOther
     if (isOther) leaveAll()
     last = [json, version]
-    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll, margin, fixed, over }))
+    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll, margin, fixed, over, glyph }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
     let hasMoved = false
     const seen = new Set()
@@ -234,11 +234,16 @@
       const css = standing(one, box, holder)
       if (one.css !== css) {
         hasMoved = true
-        // How a thing looks is told apart from where it is: the editor waits for the first.
-        const look = `${own};${one.kept?.css}`
         one.rule.style.cssText = css
-        if (one.look !== undefined && one.look !== look) dom.setAttribute('class', `tw${box.key} v${++one.version}`)
-        Object.assign(one, { css, look })
+        one.css = css
+      }
+      // How a thing looks is told apart from where it is: the editor waits for the first.
+      const look = `${own};${one.kept?.css};${box.glyph}`
+      if (one.look !== look) {
+        if (one.look !== undefined) dom.setAttribute('class', `tw${box.key} v${++one.version}`)
+        if (box.glyph) dom.dataset.glyph = box.glyph
+        else delete dom.dataset.glyph
+        one.look = look
       }
       dom.tasweer = one.widgets.map(({ id }) => id)
       const said = dom.tasweer.join(' ')
@@ -267,7 +272,10 @@
     clearTimeout(looking)
     looking = setTimeout(look, SOON)
     // What is tried on goes over the new code too, until the editor takes it off.
-    for (const one of known.values()) if (one.worn || one.kept) wear(one, true)
+    for (const one of known.values()) {
+      if (one.worn || one.kept) wear(one, true)
+      if (one.drawn) draw(one, true)
+    }
   }
 
   // --- What the app has kept from an older code ---------------------------------------------------------------------------------------
@@ -419,12 +427,21 @@
     one.worn = worn
     app?.wear(one.key, worn)
   }
+  /** Another icon in the place of one the editor puts into that, and marks it: see `tryIcon` in the editor. */
+  function draw(one, isAgain = false) {
+    const glyph = one.dom.hasAttribute('data-tasweer-tried') ? (one.dom.querySelector(':scope > [data-tasweer-drawn]')?.dataset.glyph ?? null) : null
+    if ((one.drawn ?? null) === glyph && !isAgain) return
+    one.drawn = glyph
+    app?.draw(one.key, glyph)
+  }
   new MutationObserver((records) => {
     for (const dom of new Set(records.map(({ target }) => target))) {
       const one = dom.className !== 'tasweer-end' && oneOf(dom)
-      if (one && one !== typed?.one) wear(one)
+      if (!one || one === typed?.one) continue
+      if (one.kind === 'svg') draw(one)
+      wear(one)
     }
-  }).observe(root, { subtree: true, attributes: true, attributeFilter: ['style'] })
+  }).observe(root, { subtree: true, attributes: true, attributeFilter: ['style', 'data-tasweer-tried'] })
 
   // --- Words while they are written -------------------------------------------------------------------------------------------------
 

@@ -15,8 +15,11 @@ abstract final class Colors {
 }
 
 abstract final class Icons {
-  static const IconData search = IconData(0xe567);
-  static const IconData star = IconData(0xe5f9);
+  static const IconData home = IconData(0xe318, fontFamily: 'MaterialIcons');
+  static const IconData home_outlined = IconData(0xf107, fontFamily: 'MaterialIcons');
+  static const IconData house = IconData(0xe318, fontFamily: 'MaterialIcons');
+  static const IconData search = IconData(0xe567, fontFamily: 'MaterialIcons');
+  static const IconData star = IconData(0xe5f9, fontFamily: 'MaterialIcons');
 }
 
 class ColorScheme {

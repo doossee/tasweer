@@ -1,12 +1,13 @@
 // Tells the editor what a dispute is about: which block of the page it is, and what each side has made of it.
 import { typeOf } from './assets.js'
 import { placed } from './carry.js'
+import { picturesIn } from './dart/icons.js'
 import { isDart } from './dart/module.js'
 import { wordsOf } from './dart/outline.js'
 import { iconOf } from './icons.js'
 import { indentAt } from './layout.js'
 import { wordsIn } from './lists.js'
-import { holdersOf, unitsOf } from './outline.js'
+import { holdersOf, outline, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
 import { headingOver, isText, saidIn } from './prose.js'
 import { CODE } from './renames.js'
@@ -40,8 +41,20 @@ function plainValue(node) {
   return undefined
 }
 
+/** The icon that a version of Dart has in this place, where all versions have one and differ in nothing else. */
+function pictureIn(d, side) {
+  const all = SIDES.filter((one) => d[one]).map((one) => {
+    const text = d.texts[one]
+    const [{ start, end }] = listOf(d[one])
+    const [icon, ...others] = picturesIn(outline(d.file, text).mod).filter((place) => place.source && place.start >= start && place.end <= end)
+    return { one, icon, rest: icon && !others.length ? text.slice(start, icon.start) + text.slice(icon.end, end) : null }
+  })
+  const { icon } = all.find(({ one }) => one === side)
+  return icon && all.every(({ rest }) => rest !== null && rest === all[0].rest) ? { source: icon.source, name: icon.was } : null
+}
 /** The icon of a set that a version has in this place: its tag, or a value like `{ icon: Cart }`. */
 function iconIn(d, side) {
+  if (isDart(d.file)) return ['value', 'code'].includes(d.kind) && listOf(d[side]).length ? pictureIn(d, side) : null
   const [unit] = listOf(d[side])
   if (!unit || !['tag', 'value'].includes(d.kind) || !CODE.test(d.file)) return null
   const value = unit.node.value?.expression ?? unit.node.value

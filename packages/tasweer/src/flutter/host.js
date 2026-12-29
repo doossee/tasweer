@@ -9,6 +9,7 @@ import { isDart } from '../dart/module.js'
 import { openDesk } from '../desk.js'
 import { BuildError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
+import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { Gone, onceIn } from './once.js'
 import { FlutterProject, SCREEN } from './project.js'
@@ -175,6 +176,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     tools: [path.join(sdk, 'bin')], rules: RULES,
     resolve: async () => null,
     makeProject: (about) => new FlutterProject(about),
+    icons: new FlutterIcons(() => desk.project, () => runner.address),
     async refresh(files) {
       if (!runner?.isOpen) return
       const { project } = desk

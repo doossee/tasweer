@@ -33,6 +33,7 @@ class _App {
   void scroll(int key, double left, double top) => _look.scroll(key, left, top);
   void say(int key, String? text) => _look.say(key, text);
   void wear(int key, String? look) => _look.wear(key, look);
+  void draw(int key, String? glyph) => _look.draw(key, glyph);
   String room(int key) => _look.room(key);
   String leave(int key) => _look.leave(key).name;
   void close(int key) => _look.close(key);
@@ -203,6 +204,9 @@ class _Box {
   /// Nothing of it can be seen so far, so what comes next in it is what it looks like.
   bool isBare = false;
   String? text;
+
+  /// Which letter an icon is, and of which font: `59470 MaterialIcons`.
+  String? glyph;
   List<num>? scroll;
 
   /// The room outside of it, and what keeps that.
@@ -236,6 +240,7 @@ class _Box {
     if (margin case final EdgeInsets m) [_short(m.top), _short(m.right), _short(m.bottom), _short(m.left)] else null,
     _fixed,
     over,
+    glyph,
   ];
 }
 
@@ -385,6 +390,7 @@ class _Look {
   final Map<Type, String> _names = {};
   final Map<int, _Tried> _tried = {};
   final Map<int, String> _said = {};
+  final Map<int, String> _drawn = {};
   final Stopwatch _clock = Stopwatch()..start();
   Map<int, _Box> _boxes = {};
   int _count = 0;
@@ -427,14 +433,16 @@ class _Look {
       _code = code;
       _fault = null;
       // What was tried on is in the code now, or it is nowhere. Of words the page knows.
-      if (_tried.isNotEmpty) {
+      if (_tried.isNotEmpty || _drawn.isNotEmpty) {
         [..._tried.keys].forEach(_undress);
+        [..._drawn.keys].forEach(_undraw);
         return SchedulerBinding.instance.ensureVisualUpdate();
       }
     }
     // A widget that was made anew in the meantime has its own look back.
     _tried.values.forEach(_put);
     _said.forEach(_write);
+    _drawn.forEach(_redraw);
     final Map<int, _Box> last = _boxes;
     _boxes = {};
     _hasTheme = false;
@@ -857,9 +865,15 @@ class _Look {
     final double size = ro.textScaler.scale(style?.fontSize ?? 14);
     say('font-size', _px(size));
     if (style?.color != null) say('color', _css(style!.color!));
-    if (box.kind == 'svg') return;
-    // Others may stand over its own words for now.
-    box.text = (e.widget is RichText ? (e.widget as RichText).text : span).toPlainText(includePlaceholders: false, includeSemanticsLabels: false);
+    // Others may stand over its own words for now, or another letter over that of an icon.
+    final InlineSpan own = e.widget is RichText ? (e.widget as RichText).text : span;
+    if (box.kind == 'svg') {
+      box.glyph = _glyphOf(own) ?? box.glyph;
+      // Its box may be larger than the icon: a field gives 48 pixels to the one before its words.
+      say('--tasweer-icon', _px(size));
+      return;
+    }
+    box.text = own.toPlainText(includePlaceholders: false, includeSemanticsLabels: false);
     say('font-weight', '${(style?.fontWeight ?? FontWeight.w400).value}');
     if (style?.fontStyle == FontStyle.italic) say('font-style', 'italic');
     if (style?.letterSpacing != null) say('letter-spacing', _px(style!.letterSpacing!));
@@ -961,6 +975,45 @@ class _Look {
   String room(int key) {
     final BoxConstraints? c = (_paragraphOf(key)?.renderObject as RenderParagraph?)?.constraints;
     return jsonEncode([c?.minWidth ?? 0, c == null || !c.hasBoundedWidth ? null : c.maxWidth]);
+  }
+
+  // --- Icons that are tried on ----------------------------------------------------------------------------------------------------
+
+  String? _glyphOf(InlineSpan span) {
+    final Runes letters = span.toPlainText(includeSemanticsLabels: false).runes;
+    final String? family = _styleOf(span)?.fontFamily;
+    return letters.length == 1 && family != null ? '${letters.first} $family' : null;
+  }
+
+  /// What an icon is painted by. One of two colours is two letters, the main one over the other.
+  List<RenderObjectElement> _lettersOf(int key) => [
+    for (final RenderObjectElement e in _boxes[key]?.parts ?? const []) if (e.mounted && e.renderObject is RenderParagraph) e,
+  ];
+
+  /// Another icon in the place of one, or its own again.
+  void draw(int key, String? glyph) {
+    if (glyph == null) return _undraw(key);
+    _drawn[key] = glyph;
+    _redraw(key, glyph);
+  }
+
+  void _redraw(int key, String glyph) {
+    final [String code, ...List<String> family] = glyph.split(' ');
+    final List<RenderObjectElement> all = _lettersOf(key);
+    for (final (int i, RenderObjectElement e) in all.indexed) {
+      final RenderParagraph ro = e.renderObject as RenderParagraph;
+      final TextStyle was = _styleOf(ro.text) ?? const TextStyle();
+      final TextSpan next = TextSpan(
+        text: i < all.length - 1 ? '' : String.fromCharCode(int.parse(code)),
+        // A copy of the style would put the name of the package before that of the font once more.
+        style: TextStyle(inherit: false, color: was.color, foreground: was.foreground, fontSize: was.fontSize, height: was.height, leadingDistribution: was.leadingDistribution, shadows: was.shadows, fontFamily: family.join(' ')),
+      );
+      if (ro.text != next) ro.text = next;
+    }
+  }
+
+  void _undraw(int key) {
+    if (_drawn.remove(key) != null) _lettersOf(key).forEach(_restore);
   }
 
   // --- Looks that are tried on ----------------------------------------------------------------------------------------------------

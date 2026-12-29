@@ -13,14 +13,17 @@ import { read } from './syntax.js'
 export const bare = (node) => (['Brackets', 'Sure', 'Const'].includes(node?.type) ? bare(node.value) : node)
 export const textOf = ({ code }, { start, end }) => code.slice(start, end)
 
-const expressions = new Map()
 /** A value of another file, read on its own. */
+export function readValue(text) {
+  const code = `final x = ${text};`
+  return { code, node: read(code).file.list[0]?.list?.[0]?.value ?? null }
+}
+const expressions = new Map()
+/** The same for one that is asked for again and again. */
 export function valueOf(text) {
   if (!expressions.has(text)) {
     if (expressions.size > 2000) expressions.clear()
-    const code = `x = ${text};`
-    const line = read(`final ${code}`).file.list[0]
-    expressions.set(text, { code: `final ${code}`, node: line?.list?.[0]?.value ?? null })
+    expressions.set(text, readValue(text))
   }
   return expressions.get(text)
 }

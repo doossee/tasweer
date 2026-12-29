@@ -52,6 +52,14 @@ export function habitOf(own, others = {}) {
   return habit.length ? Object.fromEntries(habit) : null
 }
 
+/**
+ * How a size of some kind is written. One that has a name says itself how large it is.
+ * @param {string} size
+ * @param {import('../classes.js').SizeKind} kind
+ * @param {ReturnType<typeof habitOf>} units
+ */
+export const sizedAs = (size, kind, units) => (units?.[kind] && /^\d/.test(size) ? `${size}.${units[kind]}` : size)
+
 /** A change of a look says how many, and not of what. */
 export function counted(classes, changes, units) {
   const now = new Map(tokens(classes).map((cls) => [classKey(cls), cls]))

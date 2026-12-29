@@ -236,8 +236,10 @@ class ListView extends StatelessWidget {
 }
 
 class IconData {
-  const IconData(this.codePoint);
+  const IconData(this.codePoint, {this.fontFamily, this.fontPackage});
   final int codePoint;
+  final String? fontFamily;
+  final String? fontPackage;
 }
 
 class Icon extends StatelessWidget {

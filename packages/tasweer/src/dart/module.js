@@ -18,6 +18,7 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {string} name what its package is called
  * @property {boolean} [isRelative] its files name each other by the way from one to the other, and not by the package
  * @property {(name: string) => string | null} [homes] the address of a library that has something by this name
+ * @property {(thing: import('./libraries.js').Thing) => string | null} [addressOf] how the code gets a set of icons
  * @property {(thing: import('./libraries.js').Thing) => boolean} [isSliver] whether a widget of the project is a part of a page that scrolls
  * @property {() => import('./units.js').Counts} [counts] what the sizes of the project are counted in
  */
@@ -34,6 +35,20 @@ const WHOLE = /(Button|Chip|Tile|Tab|Badge|Tooltip|Avatar|Icon|Image|Field|App)$
 /** What is called for each thing of a list. */
 const LOOPS = /^(map\w*|expand\w*|generate|builder|separated)$/
 const REPEATS = /^(item|separator|row|cell|tile|group|section|tab|page)\w*Builder$/
+
+/** What each widget looks like, by the names that are known here. */
+const kinds = new WeakMap()
+/** `FaIcon` of a package is an `Icon` with something more to it, and is told its size and colour like any other. */
+function kindOf(thing, tag, libraries) {
+  if (isDressed(tag)) return tag
+  if (!kinds.has(thing)) {
+    const isKnown = (one) => isDressed(one.name) && /\/packages\/flutter\/lib\//.test(one.unit.path)
+    let at = libraries.parentOf(thing)
+    for (let n = 0; at && !isKnown(at); n++) at = n < 5 ? libraries.parentOf(at) : null
+    kinds.set(thing, at?.name ?? null)
+  }
+  return kinds.get(thing) ?? tag
+}
 
 /** What a value may turn out to be: the ways of `a ? b : c`, of `if (a) b else c`, and what only stands in a widget that says its place. */
 export function ways(e) {
@@ -239,10 +254,11 @@ export function parseDart(file, code, draft = false) {
     }
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
     // Any widget stands somehow among others, also one that draws itself in its own way.
-    if ((isFlutter && isDressed(tag)) || inFlex) {
+    const kind = isFlutter ? kindOf(thing, tag, libraries) : ''
+    if (isDressed(kind) || inFlex) {
       const { props: up, tag: holder } = ctx.parent ?? {}
       element.look = {
-        call: node, tag: isFlutter ? tag : '', told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : []))]), around: ctx.around,
+        call: node, tag: kind, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : []))]), around: ctx.around,
         inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
         at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors,
       }

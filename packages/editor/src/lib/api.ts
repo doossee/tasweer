@@ -249,8 +249,11 @@ export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: numbe
 export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string; strokeWidth?: string }; loose: boolean }
 /** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
 export type IconLook = Record<string, string | number | boolean>
-/** Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set. */
-export type IconPlace = { file: string; line: number; was: string | null; id?: string; way?: string; by?: string; words: string[] }
+/**
+ * Where the code says which icon it is: in a tag, or in a value with these names and `words` around it. `by` is the element that is given the value. `was` is nothing for a drawing that is no icon of a set.
+ * `sources` are the sets that the place can have one of, where the server knows that.
+ */
+export type IconPlace = { file: string; line: number; was: string | null; id?: string; way?: string; by?: string; words: string[]; sources?: string[] }
 /** Where the code names it. `about` is what the data around says of itself. With `itself` the code does not say what the file is called, and it can only get another picture under its own name. */
 export type PhotoPlace = { file: string; line: number | null; name: string | null; about: string | null; itself?: true }
 
@@ -275,7 +278,7 @@ export type EditInput =
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
-  | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string } | { file: string; way: string }))
+  | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string; way?: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
   | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean; /** How high an icon is in a row of words. */ side?: number }; block?: undefined; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; seam: Seam; pictures: Photo[]; place?: undefined; look?: undefined; block?: undefined; componentKey?: undefined; from?: undefined }
@@ -424,6 +427,8 @@ export type Told = { text: string; mark?: string; about: string }
 export type Model = {
   /** The kind of the project, from packages/tasweer/src/platforms. */
   platform: string
+  /** The page does not know its icons from the inside, and the server draws them. */
+  drawsIcons: boolean
   /** An app that people have on their phones. It is shown as wide as one, until the person chooses another screen. */
   onPhone?: boolean
   elements: Record<string, ElementInfo>
@@ -618,6 +623,11 @@ export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }
 
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
+/** A set of icons that the server draws, by all the names of each of them. */
+export const openIcons = (source: string) => call<{ all: string[][] | null; used?: string[] }>('icon-set', { source })
+export const drawIcons = (source: string, names: string[], look: IconLook) => call<{ drawn: (string | null)[] | null }>('icon-draw', { source, names, look })
+/** What a drawing of the page is, in each of the sets that have it. `makers` are the components that it has come through, the nearest first, by what they call themselves and with what they were told. */
+export const whichIcon = (asked: { sources: string[]; svg: string; makers: { called: string[]; look: IconLook }[] }) => call<{ made: { source: string; names: string[]; look: IconLook }[] }>('icon-made', asked)
 
 /** That of a picture from elsewhere is unknown. `heavy` is only one that a lighter one can take the place of, and with `itself` that one has to be called the same. */
 export type Weight = { bytes: number | null; heavy: boolean; itself?: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }

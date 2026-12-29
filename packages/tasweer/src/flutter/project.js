@@ -2,15 +2,18 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { knowSizes } from '../classes.js'
+import { knowSizes, tokens } from '../classes.js'
 import { blockOf, parentAt, unitsIn } from '../dart/change.js'
+import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries } from '../dart/libraries.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { reach } from '../dart/reach.js'
-import { countsOf, sumOf } from '../dart/units.js'
+import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { contextAt, themed, UNITS } from '../dart/values.js'
 import { EditError } from '../errors.js'
+import { letterOf } from '../glyphs.js'
+import { closest, LEVELS } from '../icons.js'
 import { slotsOf } from '../icu.js'
 import { missing, unmarked } from '../ids.js'
 import { readLocales } from '../locales.js'
@@ -30,6 +33,7 @@ const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper
 const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web'])
 /** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
 const DRAWS = /^package:(flutter|material_ui|cupertino_ui)\/(material|material_ui|cupertino|cupertino_ui|widgets)\.dart$/
+const OF_FLUTTER = /\/(flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
 const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material.dart', 'package:flutter/widgets.dart']
 
 /** Sizes that grow with the screen come from here. */
@@ -39,6 +43,8 @@ export const SCREEN = 'package:flutter_screenutil/flutter_screenutil.dart'
 const PRIMITIVES = /(^|_)(button|input|text_?field|badge|card|chip|select|dropdown|checkbox|switch|dialog|modal|bottom_?sheet|tooltip|tabs?|avatar|label|radio|loader|spinner|app_?bar|divider|tile|snack_?bar|toast)$/
 
 const addressOf = (place) => place.into ?? place.before ?? place.after
+/** A package with more sets of icons than that has collected those of others, and nobody wants to look through them all. */
+const KIN = 8
 const WRAPS = { row: 'flex flex-row gap-', column: 'flex flex-col gap-', box: 'p-' }
 const ROOM = 16
 
@@ -151,7 +157,7 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
   }
   parse(rel, code) {
     this.introduce()
@@ -185,7 +191,11 @@ export class FlutterProject extends Project {
 
   scan() {
     this.learn()
-    return super.scan()
+    const { names } = this
+    const found = super.scan()
+    // A file that is gone tells nothing of the project any more.
+    if (names !== this.names) for (const file of [...this.cache.keys()]) if (!this.exists(file)) this.cache.delete(file)
+    return found
   }
 
   keyOfThing(thing) {
@@ -194,10 +204,127 @@ export class FlutterProject extends Project {
   }
 
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
-  async infoOf({ thing, how, told, around, words, pieces, nameAt, at, way, holds, look, asked, ...el }, mod, mods) {
+  async infoOf(element, mod, mods) {
+    const { thing, how, told, around, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
     const info = await super.infoOf(el, mod, mods)
     const { can, busy } = el.className ?? {}
-    return { ...info, className: info.className && { ...info.className, can, busy, units: unitsIn(mod) ?? undefined }, component: this.keyOfThing(thing), icon: undefined }
+    const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
+    return { ...info, className: info.className && { ...info.className, can, busy, units: unitsIn(mod) ?? undefined }, component: this.keyOfThing(thing), icon: (set && this.addressOfSet(set)) || undefined }
+  }
+
+  /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */
+  addressOfSet(thing) {
+    const { libraries } = this
+    const { draws, used } = this.takes
+    const known = (this.takes.sets ??= new Map())
+    if (!known.has(thing)) {
+      const has = (uri) => libraries.named(libraries.host.resolve(uri), thing.name) === thing
+      // The libraries of Flutter are large, and whatever is not from there is not looked for in them.
+      const uri = this.isInside(thing.unit.path) ? this.uriOf(this.rel(libraries.libraryOf(thing.unit)[0].path)) : (OF_FLUTTER.test(thing.unit.path) ? draws : used).find(has)
+      known.set(thing, uri ? `${uri}#${thing.name}` : null)
+    }
+    return known.get(thing)
+  }
+  /** Other sets that have come with one: its bold ones, or those that are filled. */
+  kinOfSet(source) {
+    const { libraries } = this
+    const [uri] = source.split('#')
+    const known = (this.takes.kin ??= new Map())
+    if (!known.has(uri)) {
+      const isOwn = uri.startsWith(`package:${this.name}/`) || DRAWS.test(uri)
+      const all = isOwn ? [] : [...libraries.all(libraries.host.resolve(uri), { isOwn: true })].filter((thing) => isSetOfIcons(thing, libraries))
+      known.set(uri, all.length > KIN ? [] : all)
+    }
+    return known.get(uri)
+  }
+  /**
+   * The sets that the app takes its icons from, by their addresses: the one that is used most first, and then their kin.
+   * @returns {Map<string, import('../dart/libraries.js').Thing>}
+   */
+  iconSets() {
+    const uses = new Map()
+    for (const mod of this.cache.values()) if (mod.dart) for (const { thing } of placesIn(mod, this.libraries)) if (thing) uses.set(thing, (uses.get(thing) ?? 0) + 1)
+    const used = [...uses].sort((a, b) => b[1] - a[1]).map(([thing]) => thing)
+    // An app that has no icons yet may have those of Material.
+    if (!used.length && this.drawn('Icons') && /^\s+uses-material-design:\s*true/m.test(readText(path.join(this.root, 'pubspec.yaml')) ?? '')) used.push(this.drawn('Icons'))
+    const sets = new Map(used.flatMap((thing) => (this.addressOfSet(thing) ? [[this.addressOfSet(thing), thing]] : [])))
+    for (const source of [...sets.keys()]) for (const thing of this.kinOfSet(source)) if (this.addressOfSet(thing)) sets.set(this.addressOfSet(thing), thing)
+    return sets
+  }
+  iconsIn(source) {
+    return this.iconSets().has(source) ? source : null
+  }
+  /** What the code of the app takes from a set, once for each place. */
+  usedIcons(source) {
+    const set = setBy(source, this.libraries)
+    return [...this.cache.values()].flatMap((mod) => (mod.dart ? placesIn(mod, this.libraries).flatMap(({ thing, name }) => (thing === set ? [name] : [])) : []))
+  }
+
+  /** The widgets that an icon comes through are asked first, and then the data in the files near by. The one that says it nearest has the last word, whatever set it names. */
+  async findIcon({ ids, source, names, said = [] }) {
+    const { libraries } = this
+    const set = setBy(source, libraries)
+    if (!set) return { places: [] }
+    const styles = stylesOf(set, libraries)?.values ?? [null]
+    const letters = new Set(names.flatMap((name) => styles.flatMap((style) => iconNamed(set, name, libraries, style) ?? [])).map(letterOf))
+    const isMeant = ({ glyph }) => letters.has(letterOf(glyph))
+    const sets = [...this.iconSets()]
+    const tell = (places) => ({
+      places: closest(places, said).filter(({ place }) => place.thing === set).map(({ file, place }) => ({
+        file, line: place.line, was: place.name, words: place.words, way: place.way, ...(place.holder && { id: place.holder.id }),
+        sources: sets.filter(([, other]) => takesFrom(place, other, libraries)).map(([id]) => id),
+      })),
+    })
+    const listed = (file, live, isOne) => placesIn(live, libraries).filter((place) => isOne(place) && isMeant(place)).map((place) => ({ file, place, words: place.words }))
+    const files = []
+    for (const id of ids) {
+      const { file, live, element } = this.find(id)
+      if (!element) continue
+      files.push(file)
+      const own = listed(file, live, (place) => place.holder === element)
+      if (own.length) return tell(own)
+    }
+    const seen = new Set()
+    let near = files
+    for (let level = 0; level <= LEVELS && near.length; level++) {
+      const next = []
+      const found = [...new Set(near)].flatMap((file) => {
+        const live = seen.has(file) || !this.isModule(file) ? null : this.readable(file)
+        seen.add(file)
+        if (!live) return []
+        next.push(...this.takenBy(file))
+        return listed(file, live, (place) => !place.holder)
+      })
+      if (found.length) return tell(found)
+      near = next
+    }
+    return { places: [] }
+  }
+
+  /** What most icons of the app say about their size, in the code. Often that is nothing. */
+  usualSize() {
+    const uses = new Map()
+    for (const mod of this.cache.values())
+      for (const { thing, className } of mod.dart ? mod.elements.values() : []) {
+        if (!isIconWidget(thing, this.libraries)) continue
+        const size = tokens(className?.classes ?? '').find((cls) => /^size-\d/.test(cls))?.slice(5) ?? null
+        uses.set(size, (uses.get(size) ?? 0) + 1)
+      }
+    return [...uses].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+  }
+  /** The code of a new icon, with all that it takes from elsewhere. */
+  iconCode({ name, source }) {
+    const { libraries } = this
+    const set = this.iconSets().get(source)
+    const icon = set && iconNamed(set, name, libraries)
+    const [uri] = source.split('#')
+    const widget = icon && widgetFor(icon.kind, uri, libraries, (one) => this.home(one))
+    if (!widget?.uri) throw new EditError('Такой иконки в наборе нет.')
+    const size = this.usualSize()
+    return {
+      code: `${widget.name}(${set.name}.${name}${set.gives?.has(name) ? '()' : ''}${size ? `, size: ${size}` : ''})`,
+      needs: [{ component: widget.name, importPath: widget.uri }, { component: set.name, importPath: uri }],
+    }
   }
 
   /** Flutter makes a function of a phrase that the code puts something in, and the code tells it only what it has told it until now. */
@@ -309,7 +436,7 @@ export class FlutterProject extends Project {
   async model() {
     const model = await super.model()
     const used = Object.fromEntries([...this.cache.values()].flatMap((mod) => [...this.tried(mod).colors].filter(([, value]) => value)))
-    return { ...model, colorValues: { ...used, ...model.colorValues }, onPhone: usedOn(this.root).isOnPhone }
+    return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], onPhone: usedOn(this.root).isOnPhone }
   }
 
   async prepare(edit, live, mods) {
@@ -320,6 +447,7 @@ export class FlutterProject extends Project {
     }
     // A block that comes from another place is ready.
     if (edit.type !== 'insert' || edit.needs) return
+    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon))
     edit.needs = []
     if (edit.block) edit.code = this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
     else if (edit.componentKey) {
@@ -342,7 +470,7 @@ export class FlutterProject extends Project {
   block(kind, live, goal) {
     const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
     const units = unitsIn(live)
-    const sized = (n, of) => (units?.[of] && /^\d/.test(n) ? `${n}.${units[of]}` : n)
+    const sized = (size, of) => sizedAs(size, of, units)
     const style = () => (hasTheme ? themed(['textTheme', 'headlineSmall'], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized('24', 'text')}, fontWeight: FontWeight.w600)`)
     const row = this.drawn('Row')
     const gap = (of) => (row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${sized(this.nameOfRoom(ROOM), of)},\n` : '')

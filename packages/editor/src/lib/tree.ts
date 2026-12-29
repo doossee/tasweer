@@ -20,7 +20,11 @@ export type Fiber = {
   alternate?: Fiber | null
   /** The component that has made it. */
   _debugOwner?: Fiber | null
+  /** The components that have worked on the server and have left only this, the farthest first. */
+  _debugInfo?: Remote[] | null
 }
+/** What React tells the browser of a component that has worked on the server. */
+export type Remote = { name?: string; props?: Record<string, unknown> | null; owner?: Remote | null; tag?: undefined }
 /** What React knows of a piece of the page. */
 export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? ''] ?? vueFiberOf(dom)
 

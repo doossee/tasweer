@@ -70,10 +70,12 @@ const WIDGETS: Record<string, string> = {
   AlertDialog: 'Окно', SimpleDialog: 'Окно', Dialog: 'Окно', CupertinoAlertDialog: 'Окно', BottomSheet: 'Нижнее окно', SnackBar: 'Сообщение', MaterialBanner: 'Сообщение', CircularProgressIndicator: 'Загрузка', LinearProgressIndicator: 'Полоса загрузки', CupertinoActivityIndicator: 'Загрузка',
   MaterialApp: 'Приложение', CupertinoApp: 'Приложение', WidgetsApp: 'Приложение', Theme: 'Тема', SliverToBoxAdapter: 'Часть страницы', SliverFillRemaining: 'Часть страницы',
 }
+/** Whether it is a button that holds whatever it is given. One with a place for an icon has got one there. */
+export const isButton = ({ tag }: Pick<ElementInfo, 'tag'>) => WIDGETS[tag] === 'Кнопка' || tag === 'CupertinoButton.filled'
 /** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. */
 export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasElements'>) {
   const [name] = tag.split('.')
   // Many apps have it between blocks instead of a gap.
   if (name === 'SizedBox' && !hasElements) return 'Промежуток'
-  return Object.hasOwn(WIDGETS, name) ? WIDGETS[name] : tag
+  return Object.hasOwn(WIDGETS, name) ? WIDGETS[name] : /[a-z]Icon$/.test(name) ? WIDGETS.Icon : tag
 }
