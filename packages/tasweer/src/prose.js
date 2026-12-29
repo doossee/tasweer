@@ -265,7 +265,7 @@ export function placeOf(file, before, after, { was, value }) {
 const [HEADING, RULE, LIST, QUOTE, FENCE] = [/^ {0,3}#{1,6}(\s|$)/, /^ {0,3}([-*_])[ \t]*(\1[ \t]*){2,}$/, /^ {0,3}([-+*]|\d{1,9}[.)])\s/, /^ {0,3}>/, /^[ \t>]*(`{3,}|~{3,})/]
 const kindOf = (line) => (HEADING.test(line) ? 'heading' : RULE.test(line) ? 'rule' : LIST.test(line) ? 'list' : QUOTE.test(line) ? 'quote' : /^ {0,3}(`{3,}|~{3,})/.test(line) ? 'code' : 'text')
 /** Notes, addresses for links, and code: the page does not show them. */
-const UNSEEN = /^(\s*<!--[^]*?-->|\s*\[[^\]\n]+\]:[^\n]*|(import|export)\s[^\n]*)+\s*$/
+const UNSEEN = /^(\s*<!--(?:(?!-->)[^])*-->|\s*\[[^\]\n]+\]:[^\n]*|(import|export)\s[^\n]*)+\s*$/
 /**
  * The pieces of a long text that stand one under another on the page: headings, paragraphs, lists, tables, pictures and blocks of code.
  * @returns {{ start: number, end: number }[]}
