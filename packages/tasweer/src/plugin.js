@@ -892,7 +892,9 @@ export default function tasweer(given = {}, chosen = false) {
       if (news.checking || Date.now() - looked < 15_000) return
       looked = Date.now()
       news.checking = true
-      const before = JSON.stringify([await stand(true), news.failed])
+      // A request may be taken, or lose its way, while the branch of the folder stands where it stood.
+      const told = async () => JSON.stringify([await stand(true), news.failed, sessions.list.map(({ sent }) => sent && [sent.merged, sent.needs])])
+      const before = await told()
       await knowServer()
       try {
         await repo.fetch()
@@ -902,7 +904,7 @@ export default function tasweer(given = {}, chosen = false) {
       }
       news.checking = false
       await (queue = queue.then(accept).catch(() => {}))
-      if (JSON.stringify([await stand(true), news.failed]) !== before) tell('message')
+      if ((await told()) !== before) tell('message')
     }
     /** Moves the folder to other commits. Edits follow their lines when the page reads the files again. */
     const move = async (what, run) => {

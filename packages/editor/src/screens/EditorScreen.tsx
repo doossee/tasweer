@@ -365,6 +365,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** The task is done, but the person is still in its branch. */
   const isFinished = Boolean(sent?.merged && sent.task && sent.branch === model.git.branch)
   const way = useRef({ status: delivery?.status, key: delivery?.key, at: sent?.at, needs: sent?.needs, merged: sent?.merged, session: model.session })
+  /** Whether something that the person has pressed was under way at the last drawing. What comes right after that is the answer to it, and not news. */
+  const answered = useRef(false)
   // The same with the checks and the sending: they go on while the person is busy with something else.
   useEffect(() => {
     const was = way.current
@@ -375,7 +377,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (sent && sent.at === was.at && !inSight(dock, "changes")) {
       if (sent.needs === "update" && !was.needs) return say(`В ${sent.target} изменили те же места, что и в ваших правках на проверке`, false, look)
       // An update that has brought them tells about itself.
-      if (sent.merged && !was.merged && !model.git.back) return say(`Правки приняты в ${sent.target}`, false, look)
+      if (sent.merged && !was.merged && !answered.current) return say(`Правки приняты в ${sent.target}`, false, look)
     }
     if (sent && sent.at !== was.at) {
       const { url } = sent
@@ -386,6 +388,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     } else return
     if (inDesktop) tell("ready")
   }, [delivery?.key, delivery?.status, sent?.at, sent?.needs, sent?.merged, model.session])
+  useEffect(() => void (answered.current = busy))
   const { translation } = model
   const translating = useRef(translation.busy)
   useEffect(() => {

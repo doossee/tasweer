@@ -197,6 +197,32 @@ test('запрос, который уже не сольётся, оживает:
   }
 })
 
+test('о принятых правках редактор узнаёт сам, даже если в папке от этого ничего не поменялось', async () => {
+  const site = await open(CLAUDE, { files, shared: true })
+  const maria = colleague(site)
+  const closing = new AbortController()
+  let heard = ''
+  try {
+    site.git('switch', '-qc', 'feat/x', 'origin/main')
+    await site.call('edit', { edit: { type: 'text', id: site.id('h1'), index: 0, value: 'Приходы' } })
+    await site.call('send-start', { auto: true })
+    assert.equal((await site.until((m) => m.sessions[0].sent && !m.delivery)).sessions[0].sent.merged, false)
+    const events = await fetch(`${site.url}/__tasweer/events`, { signal: closing.signal })
+    ;(async () => { for await (const piece of events.body) heard += Buffer.from(piece) })().catch(() => {})
+    // They take the branch as it is, so nobody is behind anybody.
+    maria.git('fetch', '-q')
+    maria.git('push', '-q', 'origin', 'origin/feat/x:main')
+    await site.call('git-look', {})
+    for (let i = 0; i < 100 && !heard.includes('event: message'); i++) await new Promise((done) => setTimeout(done, 20))
+    assert.match(heard, /event: message/)
+    const { git, sessions } = await site.call('model')
+    assert.deepEqual([git.base.behind, sessions[0].status], [0, 'merged'])
+  } finally {
+    closing.abort()
+    await site.close()
+  }
+})
+
 test('в ветке задачи новое из основной берут там же, и она знает, когда её приняли', async () => {
   const site = await open(CLAUDE, { files, shared: true })
   const maria = colleague(site)
