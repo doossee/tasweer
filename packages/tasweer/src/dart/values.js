@@ -1,11 +1,12 @@
 // What the values of Dart code say of a look: sizes, colours, names out of a list. And the same the other way round.
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
-import { madeBy } from './names.js'
+import { comesTo, madeBy } from './names.js'
 import { read } from './syntax.js'
 
 /**
- * @typedef {{ code: string, scope: object, libraries: import('./libraries.js').Libraries, way: object[] }} Place the code, and all that stands around a piece of it
+ * @typedef {{ code: string, scope: object, libraries: import('./libraries.js').Libraries, way: object[], abroad?: (name: string) => import('./libraries.js').Thing | null, ofContext?: boolean }} Place the code, and all that stands around a piece of it.
+ *   `abroad` finds what the file does not know yet, and code `ofContext` is that of an extension on it
  */
 
 /** What stands behind brackets, `const` and signs that there is a value. */
@@ -33,8 +34,8 @@ export function madeOnce(name, at) {
     const home = at.way[i]
     if (home.type === 'File' || !madeBy(home).has(name)) continue
     if (home.type === 'Class') {
-      const member = home.list.find((m) => (m.type === 'Getter' && m.name === name && m.body?.type === 'Gives') || (m.type === 'Field' && /final|const/.test([...m.words]) && m.list.some((f) => f.name === name && f.value)))
-      return member ? { node: member.type === 'Getter' ? member.body.value : member.list.find((f) => f.name === name).value, way: at.way.slice(0, i + 1) } : null
+      const member = home.list.find((m) => (m.type === 'Getter' && m.name === name && comesTo(m.body)) || (m.type === 'Field' && /final|const/.test([...m.words]) && m.list.some((f) => f.name === name && f.value)))
+      return member ? { node: member.type === 'Getter' ? comesTo(member.body) : member.list.find((f) => f.name === name).value, way: at.way.slice(0, i + 1) } : null
     }
     if (home.type !== 'Block') return null
     for (const line of home.list) {
@@ -47,12 +48,28 @@ export function madeOnce(name, at) {
 }
 
 /**
+ * What an extension says of the context, `context.colors`. In its own code that is `this.colors`, or `colors` alone.
+ * @returns {{ node: object, at: Place, kind: import('./libraries.js').Kind | null } | null} the value that stands for it, and where that is
+ */
+function behindContext(node, at) {
+  const e = bare(node)
+  const of = e?.type === 'Member' ? bare(e.value) : null
+  const isAsked = at.ofContext ? e?.type === 'Name' || of?.type === 'This' : of?.type === 'Name' && of.name === contextAt(at.way)
+  const said = isAsked ? at.libraries?.ofContext(at.scope).get(e.name) : null
+  if (!said) return null
+  const { code, node: value } = valueOf(said.value)
+  return value && { node: value, kind: said.kind, at: { code, libraries: at.libraries, scope: said.thing.unit, way: [], ofContext: true } }
+}
+
+/**
  * The names that lead to a value: `Theme.of(context).colorScheme.primary` is Theme, colorScheme, primary, whatever the code has called them on the way.
  * @returns {string[] | null}
  */
 export function pathOf(node, at, deep = 0) {
   const e = bare(node)
   if (deep > DEEP) return null
+  const said = behindContext(e, at)
+  if (said) return pathOf(said.node, said.at, deep + 1)
   if (e?.type === 'Name') {
     const made = madeOnce(e.name, at)
     if (made) return pathOf(made.node, { ...at, way: made.way }, deep + 1) ?? [e.name]
@@ -62,10 +79,36 @@ export function pathOf(node, at, deep = 0) {
     const path = pathOf(e.value, at, deep)
     return path && [...path, e.name]
   }
-  if (e?.type !== 'Call' || e.callee.type !== 'Member' || e.callee.value.type !== 'Name') return null
+  if (e?.type !== 'Call' || e.callee.type !== 'Member') return null
+  // What an app has added to its theme goes by the name of the class: `Theme.of(context).extension<Palette>()!`.
+  if (e.callee.name === 'extension') {
+    const [added, ...more] = e.types?.list ?? []
+    return added && !more.length && pathOf(e.callee.value, at, deep)?.join('.') === 'Theme' ? ['Theme', added.name] : null
+  }
+  if (e.callee.value.type !== 'Name') return null
   const told = e.args.list.map((a) => a.value)
   if (e.callee.name !== 'of' || told.length !== 1) return null
-  return { Theme: ['Theme'], ColorScheme: ['Theme', 'colorScheme'], TextTheme: ['Theme', 'textTheme'], CupertinoTheme: ['CupertinoTheme'] }[e.callee.value.name] ?? null
+  const { name } = e.callee.value
+  return { Theme: ['Theme'], ColorScheme: ['Theme', 'colorScheme'], TextTheme: ['Theme', 'textTheme'], CupertinoTheme: ['CupertinoTheme'] }[name] ?? (at.libraries?.find(at.scope, name)?.hasOf ? ['Theme', name] : null)
+}
+
+/** A part of the theme that the app has added itself goes by the name of its class. */
+const isAdded = (part) => /^[A-Z]/.test(part)
+/** Whether a name is that of something which an app has added to its theme, `Palette.success`, and what kind of thing it is. */
+export function addedAs(name, { libraries, scope, abroad }) {
+  const [home, key] = name.split('.')
+  return (libraries?.find(scope, home) ?? abroad?.(home))?.fields?.get(key)?.kind ?? null
+}
+
+/** Whether the code has said of a value that it is there, `titleLarge!`, maybe where it made a name for it. */
+export function isSure(node, at, deep = 0) {
+  if (node.type === 'Sure') return true
+  if (node.type === 'Brackets') return isSure(node.value, at, deep)
+  if (deep > DEEP) return false
+  const said = behindContext(node, at)
+  if (said) return said.kind ? !said.kind.maybe : isSure(said.node, said.at, deep + 1)
+  const made = node.type === 'Name' ? madeOnce(node.name, at) : null
+  return Boolean(made) && isSure(made.node, { ...at, way: made.way }, deep + 1)
 }
 
 /** A constant by its name, `AppSpacing.md` or `kGap`: where it is written, and what stands there. */
@@ -90,6 +133,34 @@ function behind(path, at, say, deep) {
   return node && say(node, inside(at, { ...found, code }), deep + 1)
 }
 
+/** What the package flutter_screenutil adds to numbers: `16.w` is as much of the screen as 16 pixels were of the one that the app was drawn for. */
+export const UNITS = new Set(['w', 'h', 'r', 'sp', 'spMin', 'spMax', 'sm', 'dm', 'dg'])
+/** Whether a file has them. */
+export const countsInUnits = ({ libraries, scope }) => /\bflutter_screenutil\b/.test(libraries?.find(scope, 'ScreenUtil')?.unit.path ?? '')
+/** Whether some code asks for them, whether it has them or not. */
+export const isCounted = (text) => [...text.matchAll(/(?<![\w$.])\d[\d.]*\.([a-z]\w*)/g)].some(([, unit]) => UNITS.has(unit))
+/** @returns {{ n: number, unit: string } | null} a size that grows with the screen */
+function countedIn(node, at) {
+  const e = bare(node)
+  if (e?.type === 'Unary' && e.sign === '-') {
+    const found = countedIn(e.value, at)
+    return found && { ...found, n: -found.n }
+  }
+  if (e?.type !== 'Member' || !UNITS.has(e.name)) return null
+  const n = ['Number', 'Unary'].includes(bare(e.value).type) ? numberOf(e.value, at) : null
+  return n !== null && countsInUnits(at) ? { n, unit: e.name } : null
+}
+
+/**
+ * Several sizes may be counted in something as one, `EdgeInsets.all(16).w`.
+ * @returns {{ made: object, sized: (said: string | null) => string | null }} what is made there, and what its sizes are then
+ */
+export function sizedAs(node, at) {
+  const e = bare(node)
+  if (e?.type !== 'Member' || !UNITS.has(e.name) || !madeIn(e.value) || !countsInUnits(at)) return { made: node, sized: (said) => said }
+  return { made: e.value, sized: (said) => (Number(said) ? `${said}.${e.name}` : said === '0' ? said : null) }
+}
+
 /** @returns {number | null} what a number of the code comes to */
 export function numberOf(node, at, deep = 0) {
   const e = bare(node)
@@ -104,6 +175,8 @@ export function numberOf(node, at, deep = 0) {
     return { '+': a + b, '-': a - b, '*': a * b, '/': a / b }[e.sign] ?? null
   }
   if (e?.type !== 'Name' && e?.type !== 'Member') return null
+  // Behind a name it is only told how large it is.
+  if (deep && e.type === 'Member' && UNITS.has(e.name)) return countedIn(e, at)?.n ?? null
   const path = pathOf(e, at)
   if (!path) return null
   if (path.join('.') === 'double.infinity') return Infinity
@@ -114,10 +187,12 @@ export function numberOf(node, at, deep = 0) {
 
 const round = (n) => String(Math.round(n * 1000) / 1000)
 /**
- * A size as the look has it: `16`, or the name of a constant. The numbers behind the names are kept in `sizes`.
+ * A size as the look has it: `16`, `16.w`, or the name of a constant. The numbers behind the names are kept in `sizes`.
  * @returns {string | null} null when only the page that runs knows it
  */
 export function sizeOf(node, at, sizes) {
+  const counted = countedIn(node, at)
+  if (counted) return counted.n ? `${round(counted.n)}.${counted.unit}` : '0'
   const n = numberOf(node, at)
   if (n === null || Number.isNaN(n)) return null
   if (n === Infinity) return 'full'
@@ -134,8 +209,15 @@ export function sizeIn(value) {
   if (value === 'full') return 'double.infinity'
   const [, exact] = value.match(/^\[(-?[\d.]+)(?:px)?\]$/) ?? []
   if (exact ?? /^-?[\d.]+$/.test(value)) return round(Number(exact ?? value))
+  const [, amount, unit] = value.match(/^(-?\d[\d.]*?)\.([a-z]\w*)$/) ?? []
+  if (UNITS.has(unit)) return `${round(Number(amount))}.${unit}`
   if (/^[A-Z_]\w*\.\w+$/.test(value)) return value
   throw new EditError('Такого размера во Flutter нет.')
+}
+/** Whether a piece of a look is known before the app runs. A size that grows with the screen is not, and what goes by a name may be made each time that it is asked for. */
+export function isSettled(text, { libraries, scope, abroad }) {
+  if (isCounted(text)) return false
+  return [...text.matchAll(/(?<![\w$.])([A-Z_]\w*)\.(\w+)(?!\w*\()/g)].every(([, home, key]) => (libraries.find(scope, home) ?? abroad?.(home))?.fixed?.get(key)?.isConst ?? true)
 }
 
 /** The name that is chosen from a list: `TextAlign.center` or `.center`. */
@@ -204,9 +286,11 @@ export function colorOf(node, at, colors, deep = 0) {
     const whole = colorOf(e.value, at, colors, deep)
     return whole && shade !== null ? `${whole}.shade${shade}` : null
   }
+  const said = behindContext(e, at)
+  if (said) return deep > DEEP ? null : colorOf(said.node, said.at, colors, deep + 1)
   const path = e?.type === 'Name' || e?.type === 'Member' ? pathOf(e, at) : null
   if (!path) return null
-  if (path[0] === 'Theme') return path[1] === 'colorScheme' && path.length === 3 ? path[2] : null
+  if (path[0] === 'Theme') return path.length !== 3 ? null : path[1] === 'colorScheme' ? path[2] : isAdded(path[1]) ? path.slice(1).join('.') : null
   if (path.join('.') === 'Colors.transparent') return 'transparent'
   if (path.length === 1) {
     const own = madeOnce(path[0], at)
@@ -260,31 +344,35 @@ export function contextAt(way) {
 export function themed(parts, at) {
   const wanted = ['Theme', ...parts]
   let best = null
+  const offer = (name, node, place = at) => {
+    const path = node && pathOf(node, place)
+    if (path && fits(path, wanted) && path.length > (best?.size ?? 0)) best = { name, size: path.length, isSure: () => isSure(node, place) }
+  }
   for (let i = at.way.length - 1; i >= 0; i--) {
     const home = at.way[i]
+    const place = { ...at, way: at.way.slice(0, i + 1) }
     if (home.type === 'Class') {
-      for (const m of home.list) {
-        if (m.type !== 'Getter' || m.body?.type !== 'Gives') continue
-        const path = pathOf(m.body.value, { ...at, way: at.way.slice(0, i + 1) })
-        if (path && fits(path, wanted) && path.length > (best?.size ?? 0)) best = { name: m.name, size: path.length }
-      }
+      for (const m of home.list) if (m.type === 'Getter') offer(m.name, comesTo(m.body), place)
       break
     }
     if (home.type !== 'Block') continue
     for (const line of home.list) {
       if (line.type !== 'Making' || !/final|const/.test([...line.words]) || line.start >= (at.way[i + 1]?.start ?? Infinity)) continue
-      for (const { name, value } of line.list) {
-        const path = value && pathOf(value, { ...at, way: at.way.slice(0, i + 1) })
-        // A name that something nearer has taken for itself means another thing there.
-        const isHidden = at.way.slice(i + 1).some((n) => madeBy(n).has(name))
-        if (path && !isHidden && fits(path, wanted) && path.length > (best?.size ?? 0)) best = { name, size: path.length }
-      }
+      // A name that something nearer has taken for itself means another thing there.
+      for (const { name, value } of line.list) if (!at.way.slice(i + 1).some((n) => madeBy(n).has(name))) offer(name, value, place)
     }
   }
-  if (best) return [best.name, ...wanted.slice(best.size)].join('.')
   const context = contextAt(at.way)
+  if (context) for (const name of at.libraries?.ofContext(at.scope).keys() ?? []) offer(`${context}.${name}`, { type: 'Member', name, value: { type: 'Name', name: context } })
+  if (best) {
+    // What an app has added may be missing, and the code has to say that it is not.
+    const isOpen = isAdded(wanted[best.size - 1]) && best.size > 1 && !best.isSure()
+    return [best.name + (isOpen ? '!' : ''), ...wanted.slice(best.size)].join('.')
+  }
   if (!context) throw new EditError('Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.')
-  return `Theme.of(${context}).${parts.join('.')}`
+  const [first, ...rest] = parts
+  if (isAdded(first) && (at.libraries?.find(at.scope, first) ?? at.abroad?.(first))?.hasOf) return [`${first}.of(${context})`, ...rest].join('.')
+  return [`Theme.of(${context})`, isAdded(first) ? `extension<${first}>()!` : first, ...rest].join('.')
 }
 const fits = (path, wanted) => path[0] === 'Theme' && path.length < wanted.length && path.every((name, i) => name === wanted[i])
 
@@ -306,6 +394,7 @@ export function colorIn(value, at) {
   const tail = share && share !== '100' ? shared(at, Number(share)) : ''
   if (isRole(name)) return { text: themed(['colorScheme', name], at) + tail, isConst: false }
   if (!/^[A-Z]\w*(\.\w+){1,2}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
+  if (addedAs(name, at)) return { text: themed(name.split('.'), at) + tail, isConst: false }
   return { text: name + tail, isConst: !tail && name.split('.').length === 2 }
 }
 

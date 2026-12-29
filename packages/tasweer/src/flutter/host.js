@@ -11,7 +11,7 @@ import { EditError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
 import { keep } from './keeper.js'
 import { Gone, onceIn } from './once.js'
-import { FlutterProject } from './project.js'
+import { FlutterProject, SCREEN } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow } from './shadow.js'
 import { isWords } from './words.js'
@@ -118,7 +118,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const version = places.version + 1
     const changes = [...texts].filter(([file]) => isDart(file)).map(([file, text]) => [file, shadow.texts.get(file) ?? null, text])
     shadow.put(texts)
-    shadow.number(version)
+    shadow.number(version, project.constants().added)
     gone = gone.after(changes.map(([, ...codes]) => codes), (words) => shadow.says(words))
     tell('places', { version, files: told, gone: [...gone.words] })
     places = { version, files: { ...places.files, ...told } }
@@ -177,7 +177,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, script: SCRIPT })
-  shadow.make({ takesArgs: Boolean(main?.params?.list?.length) })
+  shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.constants().added })
   const files = [...new Set([...filesIn(root), ...[...project.phrases().files].filter(isWords), ...project.created()])]
   shadow.tidy(files)
   const told = {}

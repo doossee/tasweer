@@ -58,10 +58,13 @@ const COLORS: Record<string, string> = {
   onSurface: "Основной текст", onSurfaceVariant: "Приглушённый текст", surfaceContainerLowest: "Поверхность 1", surfaceContainerLow: "Поверхность 2", surfaceContainer: "Поверхность 3", surfaceContainerHigh: "Поверхность 4", surfaceContainerHighest: "Поверхность 5",
   outline: "Рамка", outlineVariant: "Линии", inverseSurface: "Обратная поверхность", onInverseSurface: "Текст на обратной поверхности", inversePrimary: "Главный на обратной поверхности",
   brand: "Фирменный", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
-  white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг",
+  white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
-/** What stands after the name of a colour: `primary-foreground`, `success-bg`. */
-const SHADES: Record<string, string> = { foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент" }
+/** What stands after the name of a colour: `primary-foreground`, `success-bg`, `textSecondary`. */
+const SHADES: Record<string, string> = {
+  foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент",
+  secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
+}
 
 /** Where such corners are, or how large they are. */
 const CORNERS: Record<string, string> = {
@@ -92,9 +95,11 @@ const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^
 export function colorWords(value: string) {
   const [written, opacity] = value.split("/")
   const token = inClass(written)
-  const [first, ...rest] = token.split("-")
+  // Dart and JavaScript write such a name as one word: `textPrimary`.
+  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)+$/.test(token) ? token.split(/(?=[A-Z])/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
-  const name = known(COLORS, token) ?? (known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
+  const under = first === "on" && known(COLORS, small(token.slice(2)))
+  const name = known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
   return opacity ? `${name} ${opacity}%` : name
 }
 

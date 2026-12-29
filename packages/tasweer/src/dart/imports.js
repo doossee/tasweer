@@ -4,7 +4,7 @@ import { EditError } from '../errors.js'
 import { lineStart } from '../layout.js'
 import { written } from './lex.js'
 import { librariesNow } from './module.js'
-import { freeNames, references } from './names.js'
+import { askedOf, freeNames, references } from './names.js'
 
 /** Dart itself comes first, then packages, and the files next door last. The usual rules for its code ask for that. */
 const rank = (uri) => (uri.startsWith('dart:') ? 0 : uri.startsWith('package:') ? 1 : 2)
@@ -140,14 +140,16 @@ function isUsedInside(libraries, file, code) {
 export function dropImports(s, mod, before) {
   const { libraries } = librariesNow()
   const [was, now] = [before, mod].map((one) => new Set(references(one.ast).map(({ name }) => name)))
-  if ([...was].every((name) => now.has(name)) && mod.importNodes.length === before.importNodes.length) return
+  const [had, has] = [before, mod].map((one) => new Set(askedOf(one.ast).keys()))
+  if ([...was].every((name) => now.has(name)) && [...had].every((name) => has.has(name)) && mod.importNodes.length === before.importNodes.length) return
   const old = new Set(before.importNodes.map(uriOf))
   for (const [i, node] of mod.importNodes.entries()) {
     const line = mod.unit.imports[i]
     const file = libraries.fileOf(line, mod.unit.path)
     const gives = (names) => (line.as ? names.has(line.as) : [...names].some((name) => libraries.gives({ path: mod.unit.path, imports: [line] }, name)))
     const isNew = !old.has(uriOf(node))
-    if (gives(now) || (!isNew && !gives(was)) || !file || isUsedInside(libraries, file, mod.code)) continue
+    if (gives(now) || !file || isUsedInside(libraries, file, mod.code)) continue
+    if (!isNew && !gives(was) && !isUsedInside(libraries, file, before.code)) continue
     // Another line may give the same names, and then this one was not needed before either.
     const from = lineStart(mod.code, node.start)
     const end = lineEnd(mod.code, node.end)

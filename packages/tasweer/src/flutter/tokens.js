@@ -1,5 +1,6 @@
 // Colours, sizes and styles of text that a project of Flutter has names for: those of its theme, and the constants of its code.
-import { madeIn, numberOf, solid, valueOf } from '../dart/values.js'
+import { countOf } from '../classes.js'
+import { madeIn, numberOf, sizeOf, solid, valueOf } from '../dart/values.js'
 
 /** Colours of the theme of Material, the ones that are used most first. */
 const ROLES = [
@@ -13,28 +14,37 @@ const STYLES = {
   bodyLarge: 16, bodyMedium: 14, bodySmall: 12, labelLarge: 14, labelMedium: 12, labelSmall: 11,
 }
 
-/** What a constant is the size of, by its name or by that of the class around it. `Sizes.p16` is a padding too. */
+/** What a constant is the size of, by its name or by that of the class around it. `Sizes.p16` is a padding too, and so is `AppSizes.md`. */
 const KINDS = [['radius', /radius|round|corner/i], ['text', /font|text|typo/i], ['spacing', /spac|gap|pad|inset|margin|indent/i]]
-const kindOf = (home, key) => KINDS.find(([, name]) => name.test(key))?.[0] ?? KINDS.find(([, name]) => name.test(home))?.[0] ?? (/siz|dimen/i.test(home) && /^[a-z]{1,3}\d+$/.test(key) ? 'spacing' : null)
+const kindOf = (home, key) => KINDS.find(([, name]) => name.test(key))?.[0] ?? KINDS.find(([, name]) => name.test(home))?.[0] ?? (/siz|dimen/i.test(home) && /^([a-z]{1,3}\d+|x*[sl]|m|\d*x[sl]|sm|md|lg|small|medium|large)$/i.test(key) ? 'spacing' : null)
 
 /**
- * @param {Iterable<import('../dart/libraries.js').Unit>} units files of the project
+ * @param {Iterable<import('../dart/libraries.js').Unit>} files of the project
  * @param {import('../dart/libraries.js').Libraries} libraries
- * @returns {{ colors: Record<string, string>, sizes: Record<'spacing' | 'text' | 'radius', Record<string, number>>, styles: string[] }} by the names that the code has for them
+ * @returns {{ colors: Record<string, string>, sizes: Record<'spacing' | 'text' | 'radius', Record<string, number>>, units: Record<string, string>, styles: Record<string, string>, added: Record<string, string[]> }} by the names that the code has for them.
+ *   `units` has what those sizes are counted in that grow with the screen, `styles` how a style looks where the page tells it, and `added` what the page has to tell of the theme beside what Flutter has in it
  */
-export function constantsOf(units, libraries) {
+export function constantsOf(files, libraries) {
   const colors = {}
   const sizes = { spacing: {}, text: {}, radius: {} }
-  const styles = []
-  for (const unit of units) for (const { name: home, fixed, sort } of unit.things.values()) {
+  const units = {}
+  const styles = {}
+  const added = {}
+  for (const unit of files) for (const { name: home, fixed, fields, sort } of unit.things.values()) {
     if (sort !== 'class' || home.startsWith('_')) continue
+    for (const [key, { kind }] of fields ?? []) {
+      if (!/^[a-z]\w*$/.test(key) || !/^(Color|TextStyle)$/.test(kind?.name)) continue
+      if (kind.name === 'Color') colors[`${home}.${key}`] = `var(--color-${home}-${key})`
+      else styles[`${home}.${key}`] = `var(--type-${home}-${key})`
+      ;(added[home] ??= []).push(key)
+    }
     for (const [key, { value, kind }] of fixed) {
       if (key.startsWith('_') || !value) continue
       const name = `${home}.${key}`
       const { code, node } = valueOf(value)
       const made = madeIn(node)
       if (kind?.name === 'TextStyle' || (!kind && made?.name === 'TextStyle')) {
-        styles.push(name)
+        styles[name] = ''
         continue
       }
       const at = { code, libraries, scope: unit, way: [] }
@@ -42,10 +52,13 @@ export function constantsOf(units, libraries) {
       if (color) colors[name] = color
       const of = kind && !/^(double|int|num)$/.test(kind.name) ? null : kindOf(home, key)
       const size = of && numberOf(valueOf(name).node, at)
-      if (Number.isFinite(size) && size >= 0) sizes[of][name] = size
+      if (!Number.isFinite(size) || size < 0) continue
+      sizes[of][name] = size
+      const count = countOf(`p-${sizeOf(node, at)}`)
+      if (count?.unit) units[name] = count.unit
     }
   }
-  return { colors, sizes, styles }
+  return { colors, sizes, units, styles, added }
 }
 
 /** The colours of the theme that this version of Flutter knows. What each of them is only the app can tell, and it says so on its page. */
@@ -80,14 +93,14 @@ const shadowOf = (height) => HEIGHTS[height].map(([down, soft, larger], i) => `0
  * The steps of a look, the way the editor has them for a site. Numbers are what Flutter counts in, and there are no other looks for wider screens.
  * @param {ReturnType<typeof constantsOf>} constants
  */
-export function themeOf({ sizes, styles }, { hasMaterial }) {
+export function themeOf({ sizes, units, styles }, { hasMaterial }) {
   return {
-    any: true, max: false, pair: true, on: true, plain: true,
+    any: true, max: false, pair: true, on: true, plain: true, units,
     // A plain number is a step of one.
     spacing: { ...steps(SPACE, sizes.spacing), 1: 1 }, text: steps(LETTERS, sizes.text), radius: steps(ROUND, sizes.radius),
     leading: table([1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 2]), tracking: table(['[-0.5px]', '[-0.25px]', '[0px]', '[0.25px]', '[0.5px]', '[1px]', '[1.5px]', '[2px]'], (name) => name.slice(1, -1)),
     weight: { thin: 100, extralight: 200, light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, black: 900 },
     maxW: {}, screens: {}, font: {}, shadow: table(Object.keys(HEIGHTS), shadowOf),
-    typo: { ...table(styles, () => ''), ...(hasMaterial ? STYLES : {}) },
+    typo: { ...styles, ...(hasMaterial ? STYLES : {}) },
   }
 }

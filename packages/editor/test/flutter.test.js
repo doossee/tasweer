@@ -4,7 +4,7 @@ import { shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
 const { isDeaf, isStaged, onlyInAll, quickOf, usualOf } = await import('../src/lib/kinds.ts')
-const { propertiesOf, stepBy, stepsOf } = await import('../src/lib/properties.ts')
+const { propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, typeWords } = await import('../src/lib/names.ts')
 const { homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
 const { nameOf } = await import('../src/lib/words.ts')
@@ -46,6 +46,22 @@ test('steps are plain numbers and names of the project, without what only a site
   assert.deepEqual([stepBy('stretch', 'flex-3', theme).name, stepBy('leading', 'leading-1.35', theme).name, stepBy('gap', 'gap-7', theme).px], ['Свободное место, долей: 3', '135%', 7])
   assert.ok(propertiesOf(theme).includes('typo'))
   assert.ok(!propertiesOf({ ...theme, typo: undefined }).includes('typo'))
+})
+
+test('a size is shown in what the app counts it in, and the next one is counted in the same', () => {
+  const units = { across: 'w', along: 'h', text: 'sp', radius: 'r' }
+  const themeAt = (property, now = null) => themeFor(model.theme, property, now, { units, classes: 'flex flex-row' })
+  const { name, code, css } = stepBy('px', 'px-7.w', themeAt('px', 'px-7.w'))
+  assert.deepEqual([name, code, css], ['7', '7.w', 'calc(7px * var(--tasweer-unit-w, 1))'])
+  // A size that has a name says itself what it is.
+  assert.deepEqual(stepsOf('px', themeAt('px')).slice(0, 7).map((step) => step.util), ['px-0', 'px-1.w', 'px-2.w', 'px-4.w', 'px-6.w', 'px-AppSpacing.sm', 'px-10.w'])
+  assert.deepEqual([['fontSize', '19'], ['gap', '7'], ['radius', '13'], ['w', '333']].map(([property, typed]) => stepFor(property, typed, themeAt(property)).util), ['text-19.sp', 'gap-7.w', 'rounded-13.r', 'w-333.w'])
+  // What is counted in pixels goes on with them.
+  assert.equal(stepFor('py', '7', themeAt('py', 'py-8')).util, 'py-7')
+  // The page says how many pixels one of them is.
+  const style = { paddingLeft: '34px', getPropertyValue: (name) => (name === '--tasweer-unit-w' ? '3.4' : '') }
+  assert.deepEqual([shownNow('pl', style, themeAt('pl')), shownNow('pl', style, model.theme)], ['10', '34'])
+  assert.equal(themeFor({ ...model.theme, plain: false }, 'px', null, { units, classes: '' }).unit, undefined)
 })
 
 /** A page of Flutter as the editor finds it: one canvas, and an element out of sight for each widget. */

@@ -1,6 +1,6 @@
 // What the Dart files of a project can take from each other and from packages: classes with all that they can be told, choices and constants.
 import path from 'node:path'
-import { membersOf } from './names.js'
+import { comesTo, membersOf } from './names.js'
 import { read } from './syntax.js'
 
 /**
@@ -11,8 +11,10 @@ import { read } from './syntax.js'
  * @typedef {{
  *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type', name: string, unit: Unit, parent?: Kind | null, isAbstract?: boolean, ways?: Map<string, Way>,
  *   values?: string[], fixed?: Map<string, { kind: Kind | null, value: string | null, isConst: boolean }>, kind?: Kind | null, value?: string | null, isConst?: boolean, note?: string,
- *   members?: string[],
- * }} Thing `fixed` is what a class has once for all of its things, `values` the choices of an enum, and `members` what an extension adds to others
+ *   members?: string[], on?: Kind | null, says?: Map<string, Said>, fields?: Map<string, { kind: Kind | null }>, hasOf?: boolean,
+ * }} Thing `fixed` is what a class has for all of its things together, `values` the choices of an enum, `members` what an extension adds to the things that it is `on`, and `says` those of them that only stand for something else.
+ *   `fields` are there for what an app adds to its theme, `class Palette extends ThemeExtension<Palette>`, and `hasOf` says that it is got by `Palette.of(context)`
+ * @typedef {{ kind: Kind | null, value: string }} Said
  * @typedef {{ uri: string, as: string | null, only: string[] | null, but: string[] }} Brought a line that brings names from another file
  * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing> }} Unit one file
  */
@@ -51,7 +53,10 @@ function toldBy(params, fields, code) {
 function classOf(node, code, unit) {
   const fields = new Map()
   const fixed = new Map()
+  const says = new Map()
   for (const m of node.list) {
+    const given = m.type === 'Getter' ? comesTo(m.body) : null
+    if (given) (m.words.has('static') ? fixed : says).set(m.name, { kind: kindOf(m.returns), value: sliceOf(code, given), ...(m.words.has('static') && { isConst: false }) })
     if (m.type !== 'Field') continue
     const kind = kindOf(m.of)
     for (const { name, value } of m.list) {
@@ -66,7 +71,7 @@ function classOf(node, code, unit) {
   if (!ways.size && node.kind === 'class') add('', false, { list: [] })
   return {
     sort: node.kind === 'enum' ? 'enum' : node.kind === 'extension' ? 'extension' : 'class', name: node.name, unit, parent: kindOf(node.parent), isAbstract: node.words.has('abstract') || node.words.has('sealed'),
-    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node) }),
+    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.parent?.name === 'ThemeExtension' && { fields, hasOf: node.list.some((m) => m.type === 'Method' && m.name === 'of' && m.words.has('static')) }),
   }
 }
 
@@ -76,7 +81,8 @@ const broughtBy = (line) => ({ uri: line.address.value, as: line.as?.name ?? lin
 export function unitOf(file, code, tree = read(code).file) {
   /** @type {Unit} */
   const unit = { path: file, code, imports: [], exports: [], parts: [], of: null, things: new Map() }
-  const add = (thing) => thing.name && unit.things.set(thing.name, { ...thing, unit })
+  // An extension without a name works only in its own file.
+  const add = (thing) => unit.things.set(thing.name ?? `_${unit.things.size}`, { ...thing, unit })
   for (const line of tree.list) {
     if (line.type === 'Import') unit.imports.push(broughtBy(line))
     else if (line.type === 'Export') unit.exports.push(broughtBy(line))
@@ -94,6 +100,9 @@ export function unitOf(file, code, tree = read(code).file) {
 /** What a file has for others, and what it takes from them. What its functions do is no part of it. */
 const faceOf = ({ imports, exports, parts, of, things }) => JSON.stringify([imports, exports, parts, of, [...things.values()]], (key, value) => (key === 'unit' ? undefined : value instanceof Map ? [...value] : value))
 
+/** Flutter has very much to look through, and no extension that an app would ask for. */
+const OWN = /^(dart:|package:(flutter|material_ui|cupertino_ui)\/)/
+
 const isLet = ({ only, but }, name) => (!only || only.includes(name)) && !but.includes(name)
 
 /** All the libraries that a project can see. */
@@ -109,6 +118,8 @@ export class Libraries {
     this.units = new Map()
     this.given = new Map()
     this.sorts = new Map()
+    this.added = new Map()
+    this.contexts = new WeakMap()
     /** Goes up whenever a file of the project has something else for others, or takes something else from them. */
     this.version = 0
   }
@@ -148,7 +159,7 @@ export class Libraries {
   forget(file) {
     this.units.delete(file)
     this.version++
-    for (const kept of [this.given, this.sorts]) for (const [key, { isFixed }] of kept) if (!isFixed) kept.delete(key)
+    for (const kept of [this.given, this.sorts, this.added]) for (const [key, { isFixed }] of kept) if (!isFixed) kept.delete(key)
   }
 
   /** Where the file is that a line of another one names. */
@@ -221,6 +232,52 @@ export class Libraries {
       if (thing) return { line, thing }
     }
     return null
+  }
+
+  /**
+   * Extensions that a library lets others use. Nobody names them, so all that it has is looked through.
+   * @returns {Thing[]}
+   */
+  extensionsOf(file, seen = new Set()) {
+    if (!file || seen.has(file)) return []
+    const known = this.added.get(file)
+    if (known) return known.things
+    const isFirst = !seen.size
+    seen.add(file)
+    const unit = this.unit(file)
+    if (!unit) return []
+    const things = [
+      ...this.libraryOf(unit).flatMap((part) => [...part.things.values()].filter(({ sort, name }) => sort === 'extension' && name && !name.startsWith('_'))),
+      ...unit.exports.filter(({ uri }) => !OWN.test(uri)).flatMap((line) => this.extensionsOf(this.fileOf(line, file), seen).filter(({ name }) => isLet(line, name))),
+    ]
+    // One that is asked on the way of another may have been passed by.
+    if (isFirst) this.added.set(file, { things, isFixed: this.host.isFixed(file) })
+    return things
+  }
+  /**
+   * Those that a file has from others.
+   * @returns {{ line: Brought, thing: Thing }[]}
+   */
+  extensionsIn({ path: from, imports }) {
+    return imports.filter(({ uri }) => !OWN.test(uri)).flatMap((line) => this.extensionsOf(this.fileOf(line, from)).flatMap((thing) => (isLet(line, thing.name) ? { line, thing } : [])))
+  }
+  /**
+   * What the extensions of a file say of the context, by names: `context.colors` may be the colours of the theme.
+   * @returns {Map<string, Said & { thing: Thing }>}
+   */
+  ofContext(scope) {
+    const known = this.contexts.get(scope)
+    if (known?.version === this.version) return known.said
+    const unit = this.unit(scope.path)
+    const own = unit ? this.libraryOf(unit) : []
+    const far = this.extensionsIn(own[0] && own[0] !== unit ? own[0] : scope).map(({ thing }) => thing)
+    const said = new Map()
+    for (const thing of [scope, ...own].flatMap(({ things }) => [...(things?.values() ?? [])]).concat(far)) {
+      if (thing.sort !== 'extension' || thing.on?.name !== 'BuildContext') continue
+      for (const [name, one] of thing.says) if (!said.has(name)) said.set(name, { ...one, thing })
+    }
+    this.contexts.set(scope, { version: this.version, said })
+    return said
   }
 
   /** The class that a class is made of. */

@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { pageWith, shop } from './flutter.js'
+
+process.env.TASWEER_OFFLINE = '1'
+const PAGE = 'lib/page.dart'
+/** What such projects write once to say `context.colors` everywhere else. */
+const CONTEXT = `import 'package:flutter/material.dart';
+
+import 'colors.dart';
+
+extension ThemeOf on BuildContext {
+  ThemeData get theme => Theme.of(this);
+  ColorScheme get colors => theme.colorScheme;
+  TextTheme get letters {
+    return this.theme.textTheme;
+  }
+  TextStyle get heading => letters.headlineSmall!;
+  Color get faint => AppColors.brand;
+}
+`
+const lab = await shop({ 'lib/theme/context.dart': CONTEXT })
+const imports = `\nimport 'theme/context.dart';\n`
+const nameOf = (widget) => widget.match(/^(?:const )?([\w.]+)/)[1]
+async function lookOf(widget, { tag = nameOf(widget), ...more } = {}) {
+  lab.put(PAGE, pageWith(widget, { imports, ...more }))
+  lab.project.load({ edits: [], sources: {} })
+  return (await lab.project.model()).elements[lab.at(PAGE, tag)].className.classes
+}
+async function dressed(widget, changes, { tag = nameOf(widget), ...more } = {}) {
+  await lookOf(widget, { tag, ...more })
+  await lab.project.stage({ type: 'class', target: lab.at(PAGE, tag), changes })
+  const code = lab.code(PAGE)
+  return code.slice(code.indexOf('return ') + 7, code.lastIndexOf(';\n  }\n}'))
+}
+
+test('цвета и стили темы узнаются и там, где код берёт их у контекста коротко', async () => {
+  for (const [widget, classes, more] of [
+    [`Text('а', style: context.theme.textTheme.titleMedium)`, 'textstyle-titleMedium'],
+    [`Text('а', style: context.letters.titleMedium?.copyWith(color: context.colors.primary))`, 'textstyle-titleMedium text-primary'],
+    [`Text('а', style: context.heading)`, 'textstyle-headlineSmall'],
+    [`Container(color: context.colors.surface.withValues(alpha: 0.5))`, 'bg-surface/50'],
+    [`Container(color: colors.surface)`, 'bg-surface', { before: '    final colors = context.colors;\n' }],
+    // It may stand for a constant of the project too.
+    [`Container(color: context.faint)`, 'bg-AppColors.brand'],
+    // Nobody has said here what these are.
+    [`Container(color: context.colors.surface)`, '', { imports: '' }],
+    [`Container(color: context.other)`, ''],
+  ]) assert.equal(await lookOf(widget, more), classes, widget)
+})
+
+test('и пишутся так, как их берёт этот файл', async () => {
+  for (const [widget, changes, after, more] of [
+    [`Container(child: Text('а'))`, { '/bg': 'bg-primary' }, `Container(color: context.colors.primary, child: Text('а'))`],
+    [`Text('а')`, { '/typo': 'textstyle-titleLarge' }, `Text('а', style: context.letters.titleLarge)`],
+    [`Text('а', style: context.letters.bodyMedium)`, { '/weight': 'font-bold' }, `Text('а', style: context.letters.bodyMedium?.copyWith(fontWeight: FontWeight.bold))`],
+    // This one is there for sure, and so says the type.
+    [`Text('а', style: context.heading)`, { '/color': 'text-error' }, `Text('а', style: context.heading.copyWith(color: context.colors.error))`],
+    [`Text('а', style: big)`, { '/weight': 'font-bold' }, `Text('а', style: big.copyWith(fontWeight: FontWeight.bold))`, { before: '    final big = Theme.of(context).textTheme.titleLarge!;\n' }],
+    // What the code around has made already is as short.
+    [`Container(child: Text('а'))`, { '/bg': 'bg-primary' }, `Container(color: scheme.primary, child: Text('а'))`, { before: '    final scheme = context.colors;\n' }],
+    [`Container(child: Text('а'))`, { '/bg': 'bg-primary' }, `Container(color: Theme.of(context).colorScheme.primary, child: Text('а'))`, { imports: '' }],
+  ]) assert.equal(await dressed(widget, changes, more), after, widget)
+})
+
+test('расширение без имени работает только в своём файле', async () => {
+  const own = `\nextension on BuildContext {\n  ColorScheme get palette => Theme.of(this).colorScheme;\n}\n`
+  assert.equal(await lookOf(`Container(color: context.palette.primary)`, { imports: own }), 'bg-primary')
+  lab.put('lib/theme/hidden.dart', `import 'package:flutter/material.dart';\n${own}`)
+  assert.equal(await lookOf(`Container(color: context.palette.primary)`, { imports: `\nimport 'theme/hidden.dart';\n` }), '')
+})
+
+test('своя палитра в теме видна по именам и пишется так, как её берёт код', async () => {
+  const lab = await shop({
+    'lib/theme/palette.dart': `import 'package:flutter/material.dart';
+
+class Palette extends ThemeExtension<Palette> {
+  const Palette({required this.success, this.title, this.gap = 8});
+  final Color success;
+  final TextStyle? title;
+  final double gap;
+}
+
+class Tones extends ThemeExtension<Tones> {
+  const Tones(this.quiet);
+  final Color quiet;
+  static Tones of(BuildContext context) => Theme.of(context).extension<Tones>()!;
+}
+`,
+    'lib/theme/context.dart': `import 'package:flutter/material.dart';
+
+import 'palette.dart';
+
+extension PaletteOf on BuildContext {
+  Palette get palette => Theme.of(this).extension<Palette>()!;
+}
+`,
+  })
+  const [own, near] = [`\nimport 'theme/palette.dart';\n`, `\nimport 'theme/context.dart';\n`]
+  const put = async (widget, imports, more = {}) => {
+    lab.put(PAGE, pageWith(widget, { imports, ...more }))
+    lab.project.load({ edits: [], sources: {} })
+    const { elements } = await lab.project.model()
+    return elements[lab.at(PAGE, nameOf(widget))].className.classes
+  }
+  const { colors, theme } = await lab.project.model()
+  assert.ok(colors.includes('Palette.success'))
+  assert.deepEqual([lab.project.colors()['Palette.success'], theme.typo['Palette.title']], ['var(--color-Palette-success)', 'var(--type-Palette-title)'])
+  assert.deepEqual(lab.project.constants().added, { Palette: ['success', 'title'], Tones: ['quiet'] })
+
+  assert.equal(await put(`Container(color: Theme.of(context).extension<Palette>()!.success)`, own), 'bg-Palette.success')
+  assert.equal(await put(`Container(color: context.palette.success)`, near), 'bg-Palette.success')
+  assert.equal(await put(`Text('а', style: context.palette.title?.copyWith(fontSize: 20))`, near), 'textstyle-Palette.title text-20')
+  assert.equal(await put(`Container(color: Tones.of(context).quiet)`, own), 'bg-Tones.quiet')
+  for (const [widget, changes, after, imports, more] of [
+    [`Container(child: Text('а'))`, { '/bg': 'bg-Tones.quiet' }, `Container(color: Tones.of(context).quiet, child: Text('а'))`, ''],
+    [`Container(child: Text('а'))`, { '/bg': 'bg-Palette.success' }, `Container(color: context.palette.success, child: Text('а'))`, near],
+    [`const Text('а')`, { '/typo': 'textstyle-Palette.title' }, `Text('а', style: context.palette.title)`, near],
+    [`Text('а', style: context.palette.title)`, { '/weight': 'font-bold' }, `Text('а', style: context.palette.title?.copyWith(fontWeight: FontWeight.bold))`, near],
+    // It may be missing, says the type of this one.
+    [`Container(child: Text('а'))`, { '/bg': 'bg-Palette.success' }, `Container(color: palette!.success, child: Text('а'))`, own, { before: '    final palette = Theme.of(context).extension<Palette>();\n' }],
+    [`Container(child: Text('а'))`, { '/bg': 'bg-Palette.success/50' }, `Container(color: Theme.of(context).extension<Palette>()!.success.withValues(alpha: 0.5), child: Text('а'))`, ''],
+  ]) {
+    await put(widget, imports, more)
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, nameOf(widget)), changes })
+    assert.ok(lab.code(PAGE).includes(`return ${after};`), lab.code(PAGE))
+    if (!imports) assert.match(lab.code(PAGE), /import 'theme\/palette\.dart';/)
+  }
+})

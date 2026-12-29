@@ -4,11 +4,11 @@ import { EditError } from '../errors.js'
 import { changeClasses, classKey, knowSize, tokens } from '../classes.js'
 import { indentAt, step } from '../layout.js'
 import { cut, indented, insert, remove, rowOf, startOf } from './rows.js'
-import { argOf, bare, canBeConst, chosenIn, colorIn, colorOf, constAt, fixedBy, madeIn, numberOf, pathOf, placesOf, sizeIn, sizeOf, textOf, themed, unfix } from './values.js'
+import { addedAs, argOf, bare, canBeConst, chosenIn, colorIn, colorOf, constAt, fixedBy, isSettled, isSure, madeIn, numberOf, pathOf, placesOf, sizeIn, sizeOf, sizedAs, textOf, themed, unfix } from './values.js'
 
 /**
  * A widget with a look of its own. `told` are the names of what its constructor takes, and `around` the widgets that only say how it stands among others: `Expanded(child: …)`.
- * @typedef {{ call: object, tag: string, told: Set<string>, needs: Set<string>, around: object[], inFlex: boolean, isFixed: boolean, hasScheme: boolean, at: import('./values.js').Place, sizes: Map<string, number>, colors: Map<string, string | null> }} Dressed
+ * @typedef {{ call: object, tag: string, told: Set<string>, needs: Set<string>, around: object[], inFlex: boolean, isAcross: boolean, isFixed: boolean, hasScheme: boolean, at: import('./values.js').Place, sizes: Map<string, number>, colors: Map<string, string | null> }} Dressed
  * @typedef {{ text: string, isConst: boolean }} Written
  * @typedef {{ classes: string[], can: string[], busy?: string[] }} Read `can` are the properties that may be changed here, and `busy` those that the code picks itself
  * @typedef {{ props: string[], read(d: Dressed): Read, write(pen: Pen, d: Dressed, look: Map<string, string>, changed: string[]): void }} Part `look` are the classes that there will be, by what they are about
@@ -21,11 +21,11 @@ const needed = () => new EditError('Без этого виджет не рабо
 /** Whether a call makes what is wanted there: `BoxDecoration`, or `FilledButton.styleFrom` of any button. */
 const isMade = (made, wanted) => (wanted.startsWith('*.') ? made.way === wanted.slice(2) : (made.name ?? wanted) === wanted && made.way === '')
 
-/** Follows what a widget is told inwards: its `decoration`, then the `color` of the BoxDecoration that is there. */
+/** Follows what a widget is told inwards: its `decoration`, then the `color` of the BoxDecoration that is there. A number is the place of what is told without a name. */
 export function follow(call, path) {
   let node = call
   for (let i = 0; ; i += 2) {
-    const arg = argOf(node, path[i])
+    const arg = typeof path[i] === 'number' ? (placesOf(node)[path[i]] ?? null) : argOf(node, path[i])
     if (!arg) return { call: node, missing: path.slice(i) }
     if (i === path.length - 1) return { call: node, arg }
     const made = madeIn(arg.value)
@@ -42,9 +42,13 @@ const HOLDS = /^(child|children|sliver|slivers|body|home)$/
 
 /** Writes into the code of one widget. One pen makes one change. */
 export class Pen {
-  /** @param {import('magic-string').default} s @param {object[]} way from the file down to the widget @param {Set<string>} [needs] what the widget has to be told */
-  constructor(s, mod, way, needs = new Set()) {
-    Object.assign(this, { s, mod, way, needs })
+  /** @param {import('magic-string').default} s @param {object[]} way from the file down to the widget @param {Dressed} d `needs` of it is what the widget has to be told */
+  constructor(s, mod, way, { needs, at }) {
+    Object.assign(this, { s, mod, way, needs, at })
+  }
+  /** What the app has to work out itself cannot be made once for all of it, whatever stands around that. */
+  settled(written) {
+    return { ...written, isConst: written.isConst && isSettled(written.text, this.at) }
   }
   /** What stands around a place inside of the widget. */
   wayTo(node) {
@@ -61,13 +65,15 @@ export class Pen {
     return isConst && /^[A-Z.]\w*[.(]/.test(text) && text.endsWith(')') && !fixedBy(way) ? `const ${text}` : text
   }
   /** Puts a value in the place of another one. */
-  swap(node, written) {
+  swap(node, value) {
+    const written = this.settled(value)
     const way = this.wayTo(node)
     if (!written.isConst) unfix(this.s, this.mod, way)
     this.s.overwrite(node.start, node.end, this.worded(written, way.slice(0, -1)))
   }
   /** Tells a widget something new. What it holds stays the last. */
-  add(call, name, written) {
+  add(call, name, value) {
+    const written = this.settled(value)
     const way = this.wayTo(call)
     if (!written.isConst) unfix(this.s, this.mod, [...way, written])
     const row = rowOf(call.args)
@@ -94,6 +100,7 @@ export class Pen {
   many(call, told) {
     const row = rowOf(call.args)
     const [gone, fresh] = [[], []]
+    if (Object.values(told).some((text) => text !== undefined && !isSettled(text, this.at))) unfix(this.s, this.mod, [...this.wayTo(call), { type: 'New' }])
     for (const [name, text] of Object.entries(told)) {
       const arg = argOf(call, name)
       if (arg && text !== undefined) this.s.overwrite(arg.value.start, arg.value.end, text)
@@ -169,6 +176,20 @@ const color = {
   read: (node, { at, colors }) => colorOf(node, at, colors),
   write: (value, { at }) => colorIn(value, at),
 }
+/** So many times a size, whatever it is counted in. */
+const times = (said, n) => said.replace(/^[\d.]*\d/, (amount) => String(Math.round(amount * n * 1000) / 1000))
+/** A circle is told how far it goes from its middle, and the look says how large it is. */
+const circle = {
+  read(node, d) {
+    const said = sizeOf(node, d.at)
+    return said && (/^\d/.test(said) ? times(said, 2) : number(2).read(node, d))
+  },
+  write(value) {
+    const text = sizeIn(value)
+    if (!/^\d/.test(text)) throw alien()
+    return { text: times(text, 1 / 2), isConst: true }
+  },
+}
 /** A plain number. `by` is how many of it make one of the look. */
 const number = (by = 1, form = (n) => String(n)) => ({
   read(node, { at }) {
@@ -243,14 +264,15 @@ const NAMED = { all: SIDES, horizontal: REACH.x, vertical: REACH.y, left: ['l'],
 function insetsOf(node, d) {
   const isZero = chosenIn(node) === 'zero'
   if (isZero) return Object.fromEntries(SIDES.map((side) => [side, '0']))
-  const made = madeIn(node)
+  const whole = sizedAs(node, d.at)
+  const made = madeIn(whole.made)
   if (!made || !/^EdgeInsets(Directional|Geometry)?$/.test(made.name ?? 'EdgeInsets')) return null
   const found = {}
   const list = made.call.args.list
   const orders = { all: ['all'], fromLTRB: ['left', 'top', 'right', 'bottom'], fromSTEB: ['start', 'top', 'end', 'bottom'], symmetric: [], only: [] }[made.way]
   if (!orders) return null
   for (const [i, { name, value }] of list.entries()) {
-    const said = sizeOf(value, d.at, d.sizes)
+    const said = whole.sized(sizeOf(value, d.at, d.sizes))
     const sides = NAMED[name ?? orders[i]]
     if (said === null || !sides) return null
     for (const side of sides) found[side] = said
@@ -303,21 +325,22 @@ const ROUND = 999
 /** How round the corners are: all of them in the same way. */
 function radiusOf(node, d) {
   if (chosenIn(node) === 'zero') return '0'
-  const made = madeIn(node)
+  const whole = sizedAs(node, d.at)
+  const made = madeIn(whole.made)
   if (made && /^BorderRadius(Directional|Geometry)?$/.test(made.name ?? 'BorderRadius')) {
     const [first] = placesOf(made.call)
     const inner = made.way === 'all' && first ? madeIn(first.value) : null
     const value = made.way === 'circular' ? first?.value : inner?.way === 'circular' ? placesOf(inner.call)[0]?.value : null
-    const said = value && sizeOf(value, d.at, d.sizes)
-    return said && Number(said) >= ROUND ? 'full' : (said ?? null)
+    const said = value && whole.sized(sizeOf(value, d.at, d.sizes))
+    return said && Number.parseFloat(said) >= ROUND ? 'full' : (said ?? null)
   }
   return null
 }
 /** In a widget that is made once for the whole app they are written in the longer way, which may stand there. */
-function radiusIn(value, { isFixed }) {
+function radiusIn(value, { isFixed, at }) {
   if (value === 'none' || value === '0') return { text: 'BorderRadius.zero', isConst: true }
   const text = value === 'full' ? String(ROUND) : sizeIn(value)
-  return isFixed ? { text: `BorderRadius.all(Radius.circular(${text}))`, isConst: true } : { text: `BorderRadius.circular(${text})`, isConst: false }
+  return isFixed && isSettled(text, at) ? { text: `BorderRadius.all(Radius.circular(${text}))`, isConst: true } : { text: `BorderRadius.circular(${text})`, isConst: false }
 }
 const radius = (path) => one('radius', 'rounded', path, { read: radiusOf, write: radiusIn })
 /** The same for what has a form: `shape: RoundedRectangleBorder(borderRadius: …)`. */
@@ -430,11 +453,21 @@ function styleOf(node) {
 function typeOf(node, at) {
   const path = pathOf(node, at)
   if (path?.[0] === 'Theme' && path[1] === 'textTheme' && path.length === 3) return path[2]
-  return path?.length === 2 && /^[A-Z]/.test(path[0]) ? path.join('.') : null
+  // The rest of the theme are parts that the app has added, by their classes.
+  const own = path?.[0] === 'Theme' ? path.slice(1) : path
+  return own?.length === 2 && /^[A-Z]/.test(own[0]) ? own.join('.') : null
 }
 /** A style of the theme may be missing, and then there is nothing to change in it. */
-const isMaybe = (node, at) => pathOf(node, at)?.[0] === 'Theme' && node.type !== 'Sure'
-const typeIn = (value, at) => (/^[a-z]/.test(value) ? { text: themed(['textTheme', value], at), isConst: false, isMaybe: true } : { text: value, isConst: true, isMaybe: false })
+function isMaybe(node, at) {
+  const path = pathOf(node, at)
+  if (path?.[0] !== 'Theme' || isSure(node, at)) return false
+  return path[1] === 'textTheme' || Boolean(addedAs(path.slice(1).join('.'), at)?.maybe)
+}
+function typeIn(value, at) {
+  if (/^[a-z]/.test(value)) return { text: themed(['textTheme', value], at), isConst: false, isMaybe: true }
+  const kind = addedAs(value, at)
+  return kind ? { text: themed(value.split('.'), at), isConst: false, isMaybe: kind.maybe } : { text: value, isConst: true, isMaybe: false }
+}
 
 /** The colour of a text and its size are written in the same way, so a constant that is a size has to be known for one. */
 const named = (value) => {
@@ -624,6 +657,12 @@ const text = [letters(['style']), align, long]
 const box = [insets('p', ['padding']), insets('m', ['margin']), painted, width, tall, ...bounds(['constraints'])]
 const grid = (path) => [always('grid'), one('cols', 'grid-cols', [...path, 'crossAxisCount'], number()), one('gapX', 'gap-x', [...path, 'crossAxisSpacing'], size), one('gapY', 'gap-y', [...path, 'mainAxisSpacing'], size)]
 const padded = [insets('p', ['padding'])]
+/** What keeps two others apart in a row goes the way of the row. */
+const between = (() => {
+  const [wide, high] = [one('w', 'w', [0], size), one('h', 'h', [0], size)]
+  const partOf = ({ isAcross }) => (isAcross ? wide : high)
+  return { props: ['w', 'h'], read: (d) => partOf(d).read(d), write: (pen, d, look) => partOf(d).write(pen, d, look) }
+})()
 /** An empty box that keeps two others apart has a size of one way, and nobody would see another. */
 const apart = (part, name, other) => ({ ...part, read: (d) => (argOf(d.call, 'child') || argOf(d.call, name) || !argOf(d.call, other) ? part.read(d) : { classes: [], can: [] }) })
 
@@ -636,11 +675,11 @@ const PARTS = {
   Padding: padded, AnimatedPadding: padded, SliverPadding: padded,
   Row: flex, Column: flex,
   Wrap: [always('flex', 'flex-wrap'), pick('justify', ['alignment'], 'WrapAlignment', { ...JUSTIFY }), one('gapX', 'gap-x', ['spacing'], size), one('gapY', 'gap-y', ['runSpacing'], size)],
-  SizedBox: [apart(width, 'width', 'height'), apart(tall, 'height', 'width')], ConstrainedBox: bounds(['constraints']), LimitedBox: [], AspectRatio: [aspect], Opacity: [opacity], AnimatedOpacity: [opacity],
+  SizedBox: [apart(width, 'width', 'height'), apart(tall, 'height', 'width')], Gap: [between], SliverGap: [between], ConstrainedBox: bounds(['constraints']), LimitedBox: [], AspectRatio: [aspect], Opacity: [opacity], AnimatedOpacity: [opacity],
   ClipRRect: [radius(['borderRadius'])],
   Card: [one('bg', 'bg', ['color'], color), shape(['shape']), height(['elevation']), insets('m', ['margin'])],
   Material: [one('bg', 'bg', ['color'], color), radius(['borderRadius']), height(['elevation'])],
-  CircleAvatar: [one('size', 'size', ['radius'], number(2)), one('bg', 'bg', ['backgroundColor'], color), one('color', 'text', ['foregroundColor'], color)],
+  CircleAvatar: [one('size', 'size', ['radius'], circle), one('bg', 'bg', ['backgroundColor'], color), one('color', 'text', ['foregroundColor'], color)],
   ListView: padded, SingleChildScrollView: padded, BoxScrollView: padded,
   GridView: [...padded, ...grid([])], 'GridView.builder': [...padded, ...grid(['gridDelegate', 'SliverGridDelegateWithFixedCrossAxisCount'])],
   Scaffold: [one('bg', 'bg', ['backgroundColor'], color)],
@@ -726,7 +765,7 @@ const byProperty = (classes) => new Map(tokens(classes).map((cls) => [classKey(c
  * @returns {Record<string, string | null>} what is left for the steps after it
  */
 export function redress(s, mod, d, way, changes) {
-  const pen = new Pen(s, mod, way, d.needs)
+  const pen = new Pen(s, mod, way, d)
   const parts = partsOf(d)
   const { classes, can } = lookOf(d)
   const next = changeClasses(classes, changes)

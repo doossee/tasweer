@@ -44,11 +44,17 @@ enum _Left { nothing, closed, pressed }
 final _look = _Look();
 final _address = _Address();
 
+/// How to read the colours and styles that an app adds to its theme, by the names of the classes.
+typedef Added = Map<String, Map<String, Object? Function(dynamic)>>;
+
 /// Begins before the app does. [version] tells which code runs, [home] is the folder that it is in, and [phone] is what the app is used on.
-void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false}) {
+/// An app may count its sizes in something that grows with the screen, and [units] tell how many pixels one of each is. What it adds to its theme is read by [added].
+void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added}) {
   _look
     ..version = version
-    ..home = home;
+    ..home = home
+    ..units = units
+    ..added = added;
   WidgetsApp.debugAllowBannerOverride = false;
   // An app that has an opinion about its addresses goes on with that.
   ui_web.debugDefaultUrlStrategyOverride = _address;
@@ -368,6 +374,10 @@ String _four(double top, double right, double bottom, double left) => '${_px(top
 class _Look {
   late int Function() version;
   late String home;
+  Map<String, num Function()> units = const {};
+  Added Function()? added;
+  String _measured = '{}';
+  Timer? _resized;
 
   final Expando<int> _keys = Expando('tasweer');
   final Expando<String> _made = Expando('tasweer');
@@ -390,6 +400,9 @@ class _Look {
   int _rest = 0;
   bool _hasTheme = false;
   Object? _theme;
+  Map<Object?, Object?> _parts = const {};
+  int _painted = 0;
+  String? _saidOfTheme;
   Object? _letterTheme;
   String? _fault;
   String? _told;
@@ -437,8 +450,30 @@ class _Look {
       debugPrint('Tasweer: $error\n$stack');
     }
     if (_fault != _told) page.fault((_told = _fault)?.toJS);
+    _measure(page);
     final int now = _clock.elapsedMilliseconds;
     _rest = now + math.max(40, (now - from) * 4);
+  }
+
+  /// Another screen makes other sizes of the same numbers.
+  void _measure(_Mirror page) {
+    final Map<String, String> found = {};
+    for (final MapEntry(key: String name, value: num Function() read) in units.entries) {
+      try {
+        final double n = read().toDouble();
+        if (n.isFinite && n > 0) found['--tasweer-unit-$name'] = '${(n * 100000).round() / 100000}';
+      } catch (_) {
+        // The app has not said yet which screen it was drawn for.
+      }
+    }
+    final String said = jsonEncode(found);
+    if (said == _measured) return;
+    // What was built for another screen still has the sizes of that one.
+    if (_measured != '{}') {
+      _resized?.cancel();
+      _resized = Timer(const Duration(milliseconds: 200), WidgetsBinding.instance.reassembleApplication);
+    }
+    page.theme((_measured = said).toJS);
   }
 
   /// Something has failed while the app was drawn. What sticks out by some pixels is only a flaw, and other errors do not harm the page.
@@ -1247,16 +1282,20 @@ class _Look {
     _hasTheme = true;
     final dynamic scheme;
     final dynamic letters;
+    final Map<Object?, Object?> parts;
     try {
       final dynamic data = (theme as dynamic).data;
       // How large the letters are depends on the script, and the theme itself only says what is special about them.
-      (scheme, letters) = (data.colorScheme, data.typography.englishLike.merge(data.textTheme));
+      (scheme, letters, parts) = (data.colorScheme, data.typography.englishLike.merge(data.textTheme), data.extensions as Map<Object?, Object?>);
     } catch (_) {
       return;
     }
-    if (scheme == _theme && letters == _letterTheme) return;
+    final int now = version();
+    if (scheme == _theme && letters == _letterTheme && (parts.isEmpty || (now == _painted && mapEquals(parts, _parts)))) return;
     _theme = scheme;
     _letterTheme = letters;
+    _parts = parts;
+    _painted = now;
     final Map<String, Color Function(dynamic)> roles = {
       'primary': (dynamic s) => s.primary as Color,
       'onPrimary': (dynamic s) => s.onPrimary as Color,
@@ -1319,6 +1358,15 @@ class _Look {
     for (final MapEntry(key: String name, value: TextStyle? Function(dynamic) read) in styles.entries) {
       tell('--type-$name', () => _fontOf(read(letters)));
     }
-    _mirror?.theme(jsonEncode(found).toJS);
+    final Added ways = parts.isEmpty ? const {} : (added?.call() ?? const {});
+    for (final Object? part in parts.values) {
+      final String home = '${part.runtimeType}';
+      for (final MapEntry(key: String name, value: Object? Function(dynamic) read) in (ways[home] ?? const {}).entries) {
+        tell('--color-$home-$name', () => read(part) is Color ? _css(read(part)! as Color) : null);
+        tell('--type-$home-$name', () => read(part) is TextStyle ? _fontOf(read(part)! as TextStyle) : null);
+      }
+    }
+    final String said = jsonEncode(found);
+    if (said != _saidOfTheme) _mirror?.theme((_saidOfTheme = said).toJS);
   }
 }

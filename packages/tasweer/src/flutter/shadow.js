@@ -67,8 +67,8 @@ export class Shadow {
     return false
   }
 
-  /** Makes all that the app needs beside its own code. */
-  make({ takesArgs }) {
+  /** Makes all that the app needs beside its own code. `units` are those that it counts its sizes in, `counted` is the library that has them, and `added` is what it adds to its theme. */
+  make({ takesArgs, units = [], counted = '', added = {} }) {
     const { root, dir, name } = this
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
     for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
@@ -81,17 +81,18 @@ export class Shadow {
     const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
     const tells = fs.existsSync(framework) && fs.readFileSync(framework, 'utf8').includes('track-creation-locations')
     put('place.dart', fs.readFileSync(path.join(PARTS, tells ? 'place.dart' : 'place_before.dart'), 'utf8'))
-    put('version.dart', versionIn(0))
+    this.number(0, added)
     const args = takesArgs ? ['List<String> args', 'args'] : ['', '']
     const { phone, isOnlyThere } = usedOn(root)
+    // An extension works whatever name its library goes by.
     write(this.start, `import 'package:flutter/foundation.dart';
-import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
+${units.length ? `import '${counted}' as sizes;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
 import 'bridge.dart';
 import 'version.dart';
 
 void main(${args[0]}) {
-  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere});
+  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}, added: added${units.length ? `, units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}` : ''});
   app.main(${args[1]});
 }
 `)
@@ -203,12 +204,17 @@ void main(${args[0]}) {
     }
   }
 
-  /** From now on new widgets are known to be of this version of the code. */
-  number(version) {
-    write(path.join(this.dir, 'lib', OWN, 'version.dart'), versionIn(version))
+  /** From now on new widgets are known to be of this version of the code. `added` is what the app has in its theme beside what Flutter has there. */
+  number(version, added = {}) {
+    const read = (key) => `'${key}': (dynamic one) => one.${key}`
+    write(path.join(this.dir, 'lib', OWN, 'version.dart'), `/// The number of the code that runs now: a widget is told by its place, and places change.
+int version() => ${version};
+
+/// How to read what the app adds to its theme, by the names of the classes.
+Map<String, Map<String, Object? Function(dynamic)>> added() => {${Object.entries(added).map(([home, keys]) => `\n  '${home}': {${keys.map(read).join(', ')}},`).join('')}${Object.keys(added).length ? '\n' : ''}};
+`)
   }
 }
-const versionIn = (n) => `/// The number of the code that runs now: a widget is told by its place, and places change.\nint version() => ${n};\n`
 
 const sumOf = (code) => createHash('sha1').update(plainly(code)).digest('base64url').slice(0, 8)
 /** The function or the field that a widget is made in, and whether something inside of that makes it, which may be asked at another time. */

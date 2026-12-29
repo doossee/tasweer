@@ -23,4 +23,6 @@ test('a value of several words is told only when all of them are known', () => {
 test('a colour goes by words, and one of the palette by its own name', () => {
   assert.deepEqual(['primary', 'primary-foreground', 'primary/90', 'white', 'black/50', 'transparent'].map(colorWords), ['Главный', 'Главный, текст', 'Главный 90%', 'Белый', 'Чёрный 50%', 'Прозрачный'])
   assert.deepEqual(['blue-600', 'whiteboard', '[#ff5500]'].map(colorWords), ['blue-600', 'whiteboard', '#ff5500'])
+  // The same in one word, as code has it.
+  assert.deepEqual(['textSecondary', 'successLight', 'onSuccess', 'onSale', 'textHuge'].map(colorWords), ['Текст, второстепенный', 'Успех, светлый', 'Текст на «Успех»', 'onSale', 'textHuge'])
 })

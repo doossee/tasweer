@@ -10,7 +10,8 @@ import { CONTENT, librariesNow, parseDart, ways } from './module.js'
 import { freeNames, renames } from './names.js'
 import { reach } from './reach.js'
 import { insert, isTall, indented, noteOf, outdented, remove, rowOf, startOf } from './rows.js'
-import { argOf, bare, canBeConst, constAt, contextAt, fixedBy, fixPoints, madeIn, saysConst, unfix, valueOf } from './values.js'
+import { counted, countsOf, habitOf } from './units.js'
+import { argOf, bare, canBeConst, constAt, contextAt, fixedBy, fixPoints, isCounted, madeIn, saysConst, unfix, valueOf } from './values.js'
 
 /**
  * A block on its way to a place.
@@ -49,6 +50,9 @@ function fitsThere(call, from, to) {
   if (name === 'Positioned') return to === 'Stack'
   return isFlex(to) && (from === to || !isFlex(from))
 }
+
+/** What a size that is new in a file is counted in. */
+export const unitsIn = (mod) => habitOf(countsOf(mod), librariesNow().counts?.())
 
 /** Several changes, one after another: each of them finds the file as the one before has left it. Returns the file after all of them. */
 function inSteps(mod, ...changes) {
@@ -335,7 +339,9 @@ const change = {
   },
   class(mod, edit) {
     let now = mod
-    for (let left = edit.changes, n = 0; Object.keys(left).length; n++) {
+    const { className } = need(mod, edit.target)
+    let left = className ? counted(className.classes, edit.changes, unitsIn(mod)) : edit.changes
+    for (let n = 0; Object.keys(left).length; n++) {
       const element = need(now, edit.target)
       if (!element.look) throw new EditError(`Вид ${element.tag} меняется только внутри него. Откройте его или оберните в ряд.`)
       if (n > 40) throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
@@ -425,9 +431,9 @@ const change = {
       const outer = isWide ? (text.includes('\n') ? `Expanded(\n  child: ${indented(text, '  ')},\n)` : `Expanded(child: ${text})`) : text
       s.overwrite(from, end, indented(outer, indentAt(mod.code, from)))
     }, (s, now) => {
-      const { look, way } = need(now, id)
+      const { look, way, className } = need(now, id)
       const [, room, property] = edit.classes.match(/\b((gap|p)-[\w.]+)/) ?? []
-      if (room && look.told.has(property === 'gap' ? 'spacing' : 'padding')) redress(s, now, look, way, { [`/${property}`]: room })
+      if (room && look.told.has(property === 'gap' ? 'spacing' : 'padding')) redress(s, now, look, way, counted(className.classes, { [`/${property}`]: room }, unitsIn(mod)))
     })
   },
   insert(mod, edit) {
@@ -452,6 +458,8 @@ const change = {
 function withImports(before, now) {
   const known = new Set(freeNames(before.ast))
   const fresh = freeNames(now.ast).filter((name) => /^_?[A-Z]/.test(name) && !known.has(name))
+  // A size that grows with the screen has no name to be found by, and comes from a package all the same.
+  if (isCounted(now.code) && !isCounted(before.code) && librariesNow().homes?.('ScreenUtil')) fresh.push('ScreenUtil')
   return fresh.length ? inSteps(now, (s, mod) => void addImports(s, mod, lackOf(mod, fresh.join(' ')))) : now
 }
 

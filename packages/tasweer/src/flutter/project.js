@@ -3,12 +3,13 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes } from '../classes.js'
-import { blockOf, parentAt } from '../dart/change.js'
+import { blockOf, parentAt, unitsIn } from '../dart/change.js'
 import { Libraries } from '../dart/libraries.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
-import { freeNames } from '../dart/names.js'
+import { askedOf, freeNames } from '../dart/names.js'
 import { reach } from '../dart/reach.js'
-import { contextAt, themed } from '../dart/values.js'
+import { countsOf, sumOf } from '../dart/units.js'
+import { contextAt, themed, UNITS } from '../dart/values.js'
 import { EditError } from '../errors.js'
 import { slotsOf } from '../icu.js'
 import { missing, unmarked } from '../ids.js'
@@ -30,6 +31,9 @@ const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web']
 /** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
 const DRAWS = /^package:(flutter|material_ui|cupertino_ui)\/(material|material_ui|cupertino|cupertino_ui|widgets)\.dart$/
 const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material.dart', 'package:flutter/widgets.dart']
+
+/** Sizes that grow with the screen come from here. */
+export const SCREEN = 'package:flutter_screenutil/flutter_screenutil.dart'
 
 /** Parts that almost every design system has, whatever stands before their names: `app_button.dart`. */
 const PRIMITIVES = /(^|_)(button|input|text_?field|badge|card|chip|select|dropdown|checkbox|switch|dialog|modal|bottom_?sheet|tooltip|tabs?|avatar|label|radio|loader|spinner|app_?bar|divider|tile|snack_?bar|toast)$/
@@ -138,7 +142,7 @@ export class FlutterProject extends Project {
 
   parse(rel, code) {
     // The parser asks what is known of the project that it reads for.
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), isSliver: (thing) => this.isSliver(thing) })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
     const rev = hash(code)
     const hit = this.cache.get(rel)
     const { version } = this.libraries
@@ -146,6 +150,16 @@ export class FlutterProject extends Project {
     const mod = Object.assign(parseModule(rel, code), { rev, version })
     this.cache.set(rel, mod)
     return mod
+  }
+
+  /** What the app may count its sizes in, beside pixels. An older package does not have all of them. */
+  units() {
+    const { members = [] } = this.libraries.named(this.libraries.host.resolve(SCREEN), 'SizeExtension') ?? {}
+    return [...UNITS].filter((unit) => members.includes(unit))
+  }
+  /** How the sizes of the whole project are counted. */
+  counts() {
+    return sumOf([...this.cache.values()].filter((mod) => mod.dart).map(countsOf))
   }
 
   /** What a widget of the project shows first is a part of a page that scrolls. */
@@ -171,7 +185,7 @@ export class FlutterProject extends Project {
   async infoOf({ thing, how, told, around, words, pieces, nameAt, at, way, holds, look, asked, ...el }, mod, mods) {
     const info = await super.infoOf(el, mod, mods)
     const { can, busy } = el.className ?? {}
-    return { ...info, className: info.className && { ...info.className, can, busy }, component: this.keyOfThing(thing), icon: undefined }
+    return { ...info, className: info.className && { ...info.className, can, busy, units: unitsIn(mod) ?? undefined }, component: this.keyOfThing(thing), icon: undefined }
   }
 
   /** Flutter makes a function of a phrase that the code puts something in, and the code tells it only what it has told it until now. */
@@ -315,15 +329,17 @@ export class FlutterProject extends Project {
   /** The code of a plain block, as this version of Flutter has it. */
   block(kind, live, goal) {
     const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
-    const style = () => (hasTheme ? themed(['textTheme', 'headlineSmall'], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : 'TextStyle(fontSize: 24, fontWeight: FontWeight.w600)')
+    const units = unitsIn(live)
+    const sized = (n, of) => (units?.[of] && /^\d/.test(n) ? `${n}.${units[of]}` : n)
+    const style = () => (hasTheme ? themed(['textTheme', 'headlineSmall'], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized('24', 'text')}, fontWeight: FontWeight.w600)`)
     const row = this.drawn('Row')
-    const gap = row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${this.nameOfRoom(ROOM)},\n` : ''
+    const gap = (of) => (row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${sized(this.nameOfRoom(ROOM), of)},\n` : '')
     const text = "Text('Текст')"
     return {
       heading: () => `Text('Заголовок', style: ${style()})`,
       text: () => text,
-      row: () => `Row(\n  mainAxisSize: MainAxisSize.min,\n${gap}  children: [${text}],\n)`,
-      column: () => `Column(\n  mainAxisSize: MainAxisSize.min,\n  crossAxisAlignment: CrossAxisAlignment.start,\n${gap}  children: [${text}],\n)`,
+      row: () => `Row(\n  mainAxisSize: MainAxisSize.min,\n${gap('across')}  children: [${text}],\n)`,
+      column: () => `Column(\n  mainAxisSize: MainAxisSize.min,\n  crossAxisAlignment: CrossAxisAlignment.start,\n${gap('along')}  children: [${text}],\n)`,
     }[kind]?.()
   }
 
@@ -338,7 +354,7 @@ export class FlutterProject extends Project {
     if (!goal) throw missing(addressOf(place))
     const whole = (!bare && element.whole) || (element.around[0] ?? element.node)
     const { uses, names } = reach(live, whole, there, place)
-    const needs = [...uses.keys()].flatMap((name) => this.needed(name, live, there, goal))
+    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
     const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names)
     return { code: unmarked(block.code(false)), needs }
   }
@@ -363,6 +379,20 @@ export class FlutterProject extends Project {
     const from = own ?? libraries.gives(unit, name)?.line.uri
     // Words such as `String` come with the language itself.
     return from ? [{ component: name, importPath: own ?? this.wholeUri(from, unit.path) }] : []
+  }
+  /** Extensions that a block uses: their own names are nowhere in it, and `context.l10n` works only where they are known. */
+  extended(live, whole, there) {
+    if (live.file === there.file) return []
+    const { libraries } = this
+    const asked = askedOf(whole)
+    // What is written out tells what it is, and an extension is on one thing.
+    const KIN = { num: /^(num|int|double)$/, String: /^String$/, List: /^(List|Iterable)$/, Map: /^Map$/, BuildContext: /^BuildContext$/ }
+    const isUsed = ({ members, on }) => members.some((name) => [...(asked.get(name) ?? [])].some((of) => !of || !on || !Object.values(KIN).some((kin) => kin.test(on.name)) || KIN[of].test(on.name)))
+    const own = [...live.unit.things.values()].flatMap((thing) => (thing.sort === 'extension' && !thing.name.startsWith('_') ? { thing, line: { uri: this.uriOf(live.file) } } : []))
+    const used = [...own, ...libraries.extensionsIn(live.unit)].filter(({ thing }) => isUsed(thing))
+    if (!used.length) return []
+    const known = new Set([...there.unit.things.values(), ...libraries.extensionsIn(there.unit).map(({ thing }) => thing)].map((thing) => `${thing.unit.path}#${thing.name}`))
+    return used.filter(({ thing }) => !known.has(`${thing.unit.path}#${thing.name}`)).map(({ thing, line }) => ({ component: thing.name, importPath: this.wholeUri(line.uri, live.unit.path) }))
   }
   /** The same address from anywhere: a way from one file to another is good for one of them only. */
   wholeUri(uri, from) {

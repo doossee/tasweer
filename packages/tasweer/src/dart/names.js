@@ -23,6 +23,9 @@ export const membersOf = ({ list, constants = [], params }) => [
   ...list.flatMap((m) => (m.type === 'Field' ? m.list.map(({ name }) => name) : m.type === 'Constructor' ? [] : m.name)),
 ]
 
+/** What a getter or a function comes to, where that is all that it says. */
+export const comesTo = (body) => (body?.type === 'Gives' ? body.value : body?.type === 'Block' && body.list.length === 1 && body.list[0].type === 'Return' ? body.list[0].value : null)
+
 const own = new WeakMap()
 /** Names that a function, a block, a loop or a class makes for what is inside it. */
 export function madeBy(node) {
@@ -115,6 +118,25 @@ export function references(node) {
 
 /** Names used in `node` and not made in it. */
 export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
+
+/** What a value is that is written out, by its node. */
+const WRITTEN = { Number: 'num', String: 'String', List: 'List', Table: 'Map' }
+/**
+ * What a piece of code asks of its values, `context.l10n` or `16.w`.
+ * @returns {Map<string, Set<string | null>>} the names, and of what they are asked: a class where the code itself tells it, or null
+ */
+export function askedOf(node) {
+  const found = new Map()
+  const visit = (n) => {
+    if (n.type === 'Member') {
+      const of = n.value.type === 'Name' && n.value.name === 'context' ? 'BuildContext' : (WRITTEN[n.value.type] ?? null)
+      found.set(n.name, (found.get(n.name) ?? new Set()).add(of))
+    }
+    for (const child of children(n)) visit(child)
+  }
+  visit(node)
+  return found
+}
 
 /**
  * Other names for what a piece of code takes from around it.

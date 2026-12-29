@@ -1,0 +1,60 @@
+// What the sizes of an app are counted in: pixels, or something that grows with the screen, as `16.w` of the package flutter_screenutil does.
+import { changeClasses, classKey, countOf, inUnit, sizeKind, tokens, unitFor } from '../classes.js'
+
+/** What stands behind a number of each kind, where nobody has written one yet. */
+const USUAL = { across: 'w', along: 'h', all: 'w', text: 'sp', radius: 'r', icon: 'r' }
+
+/** @typedef {Partial<Record<import('../classes.js').SizeKind, Record<string, number>>>} Counts how often each unit stands behind a size, by its kind */
+
+const known = new WeakMap()
+/** @returns {Counts} what the looks of a file have */
+export function countsOf(mod) {
+  if (!known.has(mod)) {
+    const counts = {}
+    for (const { className } of mod.elements.values()) {
+      const classes = className?.classes ?? ''
+      for (const cls of tokens(classes)) {
+        const count = countOf(cls)
+        const kind = count?.n && sizeKind(classKey(cls)?.slice(1), classes)
+        if (kind) (counts[kind] ??= {})[count.unit] = (counts[kind][count.unit] ?? 0) + 1
+      }
+    }
+    known.set(mod, counts)
+  }
+  return known.get(mod)
+}
+/** @param {Counts[]} all @returns {Counts} */
+export function sumOf(all) {
+  const sum = {}
+  for (const counts of all) for (const [kind, units] of Object.entries(counts)) for (const [unit, n] of Object.entries(units)) (sum[kind] ??= {})[unit] = (sum[kind][unit] ?? 0) + n
+  return sum
+}
+
+const isScaled = (counts) => Object.values(counts).some((units) => Object.keys(units).some(Boolean))
+const most = (units) => Object.entries(units).sort((a, b) => b[1] - a[1])[0][0]
+/** Whether more of all the sizes grow with the screen than not. */
+const isMostly = (counts) => Object.values(counts).flatMap(Object.entries).reduce((sum, [unit, n]) => sum + (unit ? n : -n), 0) > 0
+/**
+ * What a new size is counted in, by its kind: as most of the others in the file are. A file without sizes goes by the rest of the project.
+ * @param {Counts} own
+ * @param {Counts} [others]
+ * @returns {Partial<Record<import('../classes.js').SizeKind, string>> | null} null where all is in pixels
+ */
+export function habitOf(own, others = {}) {
+  const isBare = !Object.keys(own).length
+  if (!isScaled(isBare ? others : own)) return null
+  const isUsual = isMostly(isBare ? others : own)
+  const habit = Object.entries(USUAL).flatMap(([kind, usual]) => {
+    const units = own[kind] ?? others[kind]
+    const unit = units ? most(units) : isUsual ? usual : ''
+    return unit ? [[kind, unit]] : []
+  })
+  return habit.length ? Object.fromEntries(habit) : null
+}
+
+/** A change of a look says how many, and not of what. */
+export function counted(classes, changes, units) {
+  const now = new Map(tokens(classes).map((cls) => [classKey(cls), cls]))
+  const next = changeClasses(classes, changes)
+  return Object.fromEntries(Object.entries(changes).map(([key, util]) => [key, util && inUnit(util, unitFor(key.slice(1), now.get(key), units, next))]))
+}

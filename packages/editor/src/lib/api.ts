@@ -1,4 +1,4 @@
-import { knowSizes } from 'tasweer/classes'
+import { knowSizes, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 
@@ -6,8 +6,11 @@ import type { Away } from './dragged'
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
  * it picks from, with null for one that comes from elsewhere. `picked` says which of them the page shows, and null is one that is not known.
  * `coded` are the classes on the page that come from elsewhere. Where only some properties can be changed, `can` names them, and `busy` those that the code picks itself.
+ * `units` tell what new sizes are counted in there, when that is not pixels.
  */
-export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[] }
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; units?: Units }
+/** What sizes are counted in, by their kinds: an app may have `16.w`, which grows with the screen. */
+export type Units = Partial<Record<SizeKind, string>>
 
 /** While the editor edits itself, it shows the demo site behind a proxy (scripts/self.js). */
 const API = import.meta.env.DEV ? '/demo/__tasweer/' : new URL('./', location.href).pathname
@@ -411,7 +414,7 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes. */ typo?: Record<string, number | string> } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes, or how they look where only the page knows it. */ typo?: Record<string, number | string>; /** What some of the sizes that have a name are counted in, when that is not pixels. */ units?: Record<string, string>; /** The same for all sizes without a name: a theme for one property of one element has it. */ unit?: string } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }

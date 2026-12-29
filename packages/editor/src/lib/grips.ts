@@ -1,8 +1,8 @@
 // What can be pulled with the mouse right on the selected block: the room inside and outside of it, the gaps between its blocks, its corners and its size.
-import type { Changes, Theme } from "@/lib/api"
+import type { Changes, Theme, Units } from "@/lib/api"
 import { painted } from "@/lib/corners"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, given, PROPERTIES, stepFor, stepsOf, type Step } from "@/lib/properties"
+import { acting, chainTo, conditionFor, given, PROPERTIES, stepFor, stepsOf, themeFor, unitIn, type Step } from "@/lib/properties"
 import { ALL, sideChanges, type Box, type Side } from "@/lib/sides"
 import { lookOf, type Rect } from "@/lib/tree"
 
@@ -46,6 +46,8 @@ export type Grip = {
 export type Subject = {
   dom: HTMLElement
   classes: string
+  /** What new sizes are counted in here, when that is not pixels. */
+  units?: Units
   theme: Theme
   /** Width of the screen that it is changed on. */
   width: number
@@ -116,6 +118,12 @@ function signOf(doms: Element[], look: Look, read: () => number, usual: 1 | -1) 
   return Math.abs(along) < NUDGE * 0.45 ? usual : Math.sign(along)
 }
 
+/** The steps that a property of this block goes by, and how many pixels of the page one of its sizes is. */
+function countedBy({ dom, classes, units, theme, width }: Subject, property: string, chain = chainTo(property)) {
+  const own = themeFor(theme, property, acting(classes, chain, width, theme)?.util, { units, classes })
+  return { steps: own, one: unitIn(own, lookOf(dom)) }
+}
+
 /** Writes one step for a property, for the screens that the change is meant for. */
 const written = (classes: string, property: string, chain: string[], util: string, { theme, width }: Subject): Changes => {
   const condition = conditionFor(classes, chain, width, theme)
@@ -147,6 +155,7 @@ function rooms(subject: Subject, box: Box): Grip[] {
     const property = box + side
     const way = WAY[side]
     const now = number(style[nameOfSide(box, side) as "color"])
+    const { steps, one } = countedBy(subject, property)
     const at = acting(classes, chainTo(property), width, theme)
     // What is around a block may be the doing of another one, or all that is left there.
     if (box === "m" ? now <= 0 || !at || at.util.endsWith("-auto") : !now && (!holds || size[way] * shown < ROOMY)) return []
@@ -156,12 +165,12 @@ function rooms(subject: Subject, box: Box): Grip[] {
     if (box === "p" && now * shown < ASIDE * 2) spot[way] = area[EDGE[side]] - (OUT[side] * ASIDE) / shown
     return [
       {
-        key: property, kind: "room", way, label: PROPERTIES[property].label, name: name(now), at: spot, area, kin: [property], faint: !now,
+        key: property, kind: "room", way, label: PROPERTIES[property].label, name: name(now / one), at: spot, area, kin: [property], faint: !now,
         take() {
           const sign = signOf([dom], { [nameOfSide(box, side)]: px(now + NUDGE) }, () => middle(stripOf(dom, box, side))[way], OUT[side])
           return (by, wish) => {
             const codes = wish.all ? [...ALL] : wish.both ? [side, ACROSS[side]] : [side]
-            const step = stepAt(property, now + sign * by[way], theme, wish.exact)
+            const step = stepAt(property, (now + sign * by[way]) / one, steps, wish.exact)
             return {
               name: step.name,
               look: Object.fromEntries(codes.map((code) => [nameOfSide(box, code), step.css!])),
@@ -225,15 +234,16 @@ function gaps(subject: Subject, way: Way): Grip[] {
   const lookAs = (size: string): Look => Object.fromEntries((apart ? [edges[late ? 0 : 1]] : names).map((name) => [name, size]))
   const page = pageOf(dom)
   const kin = strips.map((_, i) => `${axis}${i}`)
+  const { steps, one } = countedBy(subject, property)
   return strips.map((area, i) => ({
-    key: kin[i], kind: "gap", way, label: PROPERTIES[property].label, name: name(now), at: middleIn(area, page), area, kin, faint: now < 1, within,
+    key: kin[i], kind: "gap", way, label: PROPERTIES[property].label, name: name(now / one), at: middleIn(area, page), area, kin, faint: now < 1, within,
     take() {
       const sign = signOf(within ? within(dom) : [dom], lookAs(px(now + NUDGE)), () => {
         const next = stripsIn(dom, way)
         return next[i] ? middle(next[i])[way] : 0
       }, 1)
       return (by, wish) => {
-        const step = stepAt(property, now + sign * by[way], theme, wish.exact)
+        const step = stepAt(property, (now + sign * by[way]) / one, steps, wish.exact)
         return { name: step.name, look: lookAs(step.css!), kin, changes: (classes) => written(classes, property, apart ? [spaced] : chainTo(property === "gap" ? "gap" : axis), step.util, subject) }
       }
     },
@@ -257,12 +267,13 @@ function corners(subject: Subject): Grip[] {
   const now = Math.min(most, round.endsWith("%") ? (number(round) / 100) * Math.min(w, h) : number(round))
   const deep = Math.min(most, Math.max(now, INSIDE / shown))
   const kin = CORNERS.map(([key]) => key)
+  const { steps, one } = countedBy(subject, "radius")
   return CORNERS.map(([key, x, y]) => ({
-    key, kind: "corner", way: "both", label: PROPERTIES.radius.label, name: now === most ? "полное" : name(now), at: { x: (x > 0 ? area.left : area.right) + x * deep, y: (y > 0 ? area.top : area.bottom) + y * deep }, area, kin, faint: false,
+    key, kind: "corner", way: "both", label: PROPERTIES.radius.label, name: now === most ? "полное" : name(now / one), at: { x: (x > 0 ? area.left : area.right) + x * deep, y: (y > 0 ? area.top : area.bottom) + y * deep }, area, kin, faint: false,
     take: () => (by, wish) => {
       const size = now + (by.x * x + by.y * y) / 2
       const full = !wish.exact && size >= most && stepsOf("radius", theme).find((s) => s.util === "rounded-full")
-      const step = full || stepAt("radius", size, theme, wish.exact)
+      const step = full || stepAt("radius", size / one, steps, wish.exact)
       return { name: step.name, look: { borderRadius: step.css! }, kin, changes: (classes) => written(classes, "radius", ["radius"], step.util, subject) }
     },
   }))
@@ -345,14 +356,15 @@ function pulling(subject: Subject, side: Side, { property, by }: { property: str
     const [, one = "1", all = "1"] = step.util.match(/^w-(?:(\d)\/(\d)|full)$/) ?? []
     return /^w-(\d\/\d|full)$/.test(step.util) ? [{ step, size: (place * Number(one)) / Number(all) }] : []
   }) : []
+  const { steps, one } = countedBy(subject, property === PAIR ? "w" : property)
   /** Nothing gets lower than what is in it. */
   const least = property === "minH" ? tried([dom], { minHeight: "0px" }, () => dom.getBoundingClientRect().height) : 0
   return (hand: Point, wish: Wish): Pulled => {
     const size = now + hand[WAY[side]] * by
     const part = !wish.exact && parts.map((p) => ({ ...p, far: Math.abs(p.size - size) * shown })).filter((p) => p.far < NEAR).sort((a, b) => a.far - b.far)[0]
     if (part) return { name: `${part.step.name} · ${name(part.size)}`, look: { width: part.step.css! }, kin: [], changes: (classes) => written(classes, "w", chainTo("w"), part.step.util, subject) }
-    const step = sizeAt(property === PAIR ? "w" : property, size, theme, wish.exact)
-    if (property === "minH" && step.px! <= least) return { name: "по содержимому", look: { minHeight: "0px" }, kin: [], changes: (classes) => {
+    const step = sizeAt(property === PAIR ? "w" : property, size / one, steps, wish.exact)
+    if (property === "minH" && step.px! * one <= least) return { name: "по содержимому", look: { minHeight: "0px" }, kin: [], changes: (classes) => {
       const at = acting(classes, ["minH"], width, theme)
       const condition = conditionFor(classes, ["minH"], width, theme)
       return !at ? {} : given(classes, ["minH"], condition) ? { [`${condition}/minH`]: null } : written(classes, "minH", ["minH"], "min-h-0", subject)
@@ -371,16 +383,18 @@ function sides(subject: Subject, edges: Edges): Grip[] {
   const rect = rectOf(dom)
   const [w, h] = [rect.right - rect.left, rect.bottom - rect.top]
   const grip = (key: string, way: Grip["way"], label: string, at: Point, name: string, take: Grip["take"]): Grip => ({ key, kind: "edge", way, label, name, at, area: rect, kin: [], faint: false, take })
+  /** A size in what the block counts in. */
+  const said = (property: string, n: number) => name(n / countedBy(subject, property === PAIR ? "w" : property).one)
   const all = (Object.entries(edges) as [Side, { property: string; by: number }][]).map(([side, edge]) => {
     const x = side === "l" ? rect.left : side === "r" ? rect.right : (rect.left + rect.right) / 2
     const y = side === "t" ? rect.top : side === "b" ? rect.bottom : (rect.top + rect.bottom) / 2
-    return grip(`edge-${side}`, WAY[side], oneOf(edge.property).label, { x, y }, name(WAY[side] === "x" ? w : h), () => pulling(subject, side, edge))
+    return grip(`edge-${side}`, WAY[side], oneOf(edge.property).label, { x, y }, said(edge.property, WAY[side] === "x" ? w : h), () => pulling(subject, side, edge))
   })
   const { r, b } = edges
   if (!r || !b || Math.min(w, h) * shown < SMALL) return all
   return [
     ...all,
-    grip("edge-rb", "both", "Размер", { x: rect.right, y: rect.bottom }, `${name(w)} × ${name(h)}`, () => {
+    grip("edge-rb", "both", "Размер", { x: rect.right, y: rect.bottom }, `${said(r.property, w)} × ${said(b.property, h)}`, () => {
       const wide = pulling(subject, "r", r)
       if (r.property === b.property) return wide
       const tall = pulling(subject, "b", b)

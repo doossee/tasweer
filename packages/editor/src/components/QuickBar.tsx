@@ -20,7 +20,7 @@ import { squareOf } from "@/lib/icons"
 import { fixedLook, quickOf, slotOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
-import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
@@ -290,16 +290,17 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
               const at = sides ? decides(sides, find) : find([property])
               const condition = conditionFor(classes, sides ? [...new Set(sides.codes.flatMap((code) => chainTo(sides.box + code)))] : property === "size" ? [property, "w"] : [property], width, model.theme)
               const when = (next: string | null) => next && (condition ? `${condition}:${next}` : next)
+              const theme = themeFor(model.theme, property, at?.util, slot)
               return (
                 <ClassControl
                   key={property}
                   property={property}
                   note={conditionLabel(condition, model.theme) ?? ""}
                   util={at ? (sides ? restated(property, at.util) : at.util) : ""}
-                  shown={shownNow(property, style, model.theme)}
+                  shown={shownNow(property, style, theme)}
                   now={at && PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
                   kept={Boolean(at && at.condition !== condition)}
-                  theme={model.theme}
+                  theme={theme}
                   colors={model.colors}
                   resolveColor={actions.resolveColor}
                   look="bare"

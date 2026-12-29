@@ -11,7 +11,7 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, worksOn, type Acting, type Group } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor, unitIn, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
 import { isElsewhere, variesIn } from "@/lib/ways"
 
@@ -122,6 +122,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
       give((classes) => put(property, classes, util))
     }
     const faint = !at && !differ && style && def.icons ? ICONS[property]?.(style) : undefined
+    const own = themeFor(theme, property, at?.util, slots[0])
     return (
       <Fragment key={property}>
         <Field label={def.label} note={note}>
@@ -131,8 +132,8 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             fresh={adding.includes(property)}
             kept={slots.some(({ classes }) => (find(classes, property)?.condition ?? placeOf(classes, property)) !== placeOf(classes, property))}
             faint={faint}
-            shown={differ ? MIXED : when === null ? shownNow(property, style, theme) : undefined}
-            theme={theme}
+            shown={differ ? MIXED : when === null ? shownNow(property, style, own) : undefined}
+            theme={own}
             colors={colors}
             resolveColor={resolveColor}
             now={def.color && style && !differ && (when === null || !at) ? style[def.css![0] as "color"] : undefined}
@@ -255,7 +256,8 @@ function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview
   const all = slots.map((slot) => sidesOf(slot.classes))
   const mixed = (code: Side) => all.some((at) => stepOf(at[code])?.name !== stepOf(all[0][code])?.name)
   const step = (code: Side) => (mixed(code) ? null : stepOf(all[0][code]))
-  const now = (code: Side) => (style ? String(Math.round(Number.parseFloat(style[`${css}${CSS[code]}` as "color"]) || 0)) : "")
+  const themeOf = (code: Side, property = box + code) => themeFor(theme, property, all[0][code]?.util, slots[0])
+  const now = (code: Side) => (style ? String(Math.round((Number.parseFloat(style[`${css}${CSS[code]}` as "color"]) || 0) / unitIn(themeOf(code), style))) : "")
   const uneven = step("l")?.name !== step("r")?.name || step("t")?.name !== step("b")?.name
   const [open, setOpen] = useState(false)
   const apart = open || uneven
@@ -281,10 +283,10 @@ function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview
             icon={Icon}
             focus={fresh && i === 0}
             step={step(codes[0])}
-            steps={stepsOf(propertyFor(codes), theme)}
+            steps={stepsOf(propertyFor(codes), themeOf(codes[0], propertyFor(codes)))}
             shown={mixed(codes[0]) ? MIXED : now(codes[0])}
             kept={slots.some(({ classes }) => codes.some((code) => (find(classes, ...chainTo(box + code))?.condition ?? placed(classes, codes)) !== placed(classes, codes)))}
-            find={(typed) => stepFor(propertyFor(codes), typed, theme)}
+            find={(typed) => stepFor(propertyFor(codes), typed, themeOf(codes[0], propertyFor(codes)))}
             onPreview={(chosen) => onPreview(chosen?.css ? Object.fromEntries(codes.map((code) => [`${css}${CSS[code]}`, chosen.css!])) : null)}
             onChange={(util) => set(codes, util)}
           />

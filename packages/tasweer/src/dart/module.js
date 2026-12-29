@@ -19,6 +19,7 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {boolean} [isRelative] its files name each other by the way from one to the other, and not by the package
  * @property {(name: string) => string | null} [homes] the address of a library that has something by this name
  * @property {(thing: import('./libraries.js').Thing) => boolean} [isSliver] whether a widget of the project is a part of a page that scrolls
+ * @property {() => import('./units.js').Counts} [counts] what the sizes of the project are counted in
  */
 /** @type {Known} */
 let known = { libraries: new Libraries({ resolve: () => null, read: () => null }), root: '', name: '' }
@@ -110,6 +111,10 @@ export function parseDart(file, code, draft = false) {
     names: topNames(tree), components: new Map(), cvas: new Map(),
     /** What the constants come to that the looks of this file name. */
     sizes: new Map(), colors: new Map(),
+  }
+  const abroad = (name) => {
+    const uri = known.homes?.(name)
+    return uri ? libraries.named(libraries.host.resolve(uri), name) : null
   }
   const prefixes = new Set(unit.imports.map((i) => i.as).filter(Boolean))
   const things = new Map()
@@ -230,10 +235,11 @@ export function parseDart(file, code, draft = false) {
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
     // Any widget stands somehow among others, also one that draws itself in its own way.
     if ((isFlutter && isDressed(tag)) || inFlex) {
+      const { props: up, tag: holder } = ctx.parent ?? {}
       element.look = {
-        call: node, tag: isFlutter ? tag : '', told: new Set(told.map((t) => t.name)), needs: new Set(told.filter((t) => t.required).map((t) => t.name)), around: ctx.around,
-        inFlex, isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
-        at: { code, scope: unit, libraries, way }, sizes: mod.sizes, colors: mod.colors,
+        call: node, tag: isFlutter ? tag : '', told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : []))]), around: ctx.around,
+        inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
+        at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors,
       }
       const { classes, can, busy } = lookOf(element.look)
       element.className = { target: id, classes, parts: [{ classes }], can, busy }

@@ -12,7 +12,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, type Step } from "@/lib/properties"
+import { addable, conditionLabel, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, themeFor, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 const HERE = "на этом экране"
@@ -170,7 +170,7 @@ export function ClassFields({ slot, theme, colors, resolveColor, always = [], on
         return (
           <Fragment key={key}>
             <Field label={def.label} note={stray ? <span className="text-custom">не из дизайн-системы</span> : conditionLabel(condition, theme)}>
-              <ClassControl property={property} util={util} fresh={key === adding} theme={theme} colors={colors} resolveColor={resolveColor} onChange={set} />
+              <ClassControl property={property} util={util} fresh={key === adding} theme={themeFor(theme, property, util, slot)} colors={colors} resolveColor={resolveColor} onChange={set} />
             </Field>
             <OffScale property={property} util={util} theme={theme} onPick={set} />
           </Fragment>

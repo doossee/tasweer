@@ -80,6 +80,14 @@ class Card extends StatelessWidget {
   final Widget? child;
 }
 
+class CircleAvatar extends StatelessWidget {
+  const CircleAvatar({super.key, this.child, this.backgroundColor, this.foregroundColor, this.radius});
+  final Widget? child;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final double? radius;
+}
+
 class Divider extends StatelessWidget {
   const Divider({super.key, this.height, this.color});
   final double? height;

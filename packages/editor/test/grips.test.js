@@ -69,6 +69,22 @@ test('a padding is pulled by its side, with a key together with the others', () 
   assert.equal(pull(card, 'pr', { x: -8 }), 'bg-card pl-6 pr-8 py-4')
 })
 
+test('a hand goes by what the app counts its sizes in', () => {
+  const steps = Object.fromEntries([0, 8, 12, 16, 20, 24, 32].map((n) => [n, n]))
+  const theme = { ...old, any: true, plain: true, spacing: { ...steps, 1: 1 }, radius: steps, maxW: {}, screens: {} }
+  // One of the sizes across is two and a half pixels of the page.
+  const many = { '--tasweer-unit-w': '2.5', '--tasweer-unit-r': '2' }
+  const look = { paddingTop: '8px', paddingRight: '40px', paddingBottom: '8px', paddingLeft: '40px', borderTopLeftRadius: '16px', backgroundColor: 'rgb(255, 255, 255)', getPropertyValue: (name) => many[name] ?? '' }
+  const units = { across: 'w', along: 'h', radius: 'r' }
+  const card = subject(block(look, () => ({ width: 300, height: 200 })), 'px-16.w py-8 rounded-8.r', { theme, units })
+  const nameAt = (key) => gripsOf(card, edgesOf(card)).find((grip) => grip.key === key).name
+  assert.deepEqual([nameAt('pl'), nameAt('pt'), nameAt('tl')], ['16', '8', '8'])
+  assert.equal(pull(card, 'pl', { x: 10 }), 'pl-20.w pr-16.w py-8 rounded-8.r')
+  assert.equal(pull(card, 'pl', { x: 20 }, { both: true, exact: true }), 'px-24.w py-8 rounded-8.r')
+  assert.equal(pull(card, 'pt', { y: 4 }), 'pb-8 pt-12 px-16.w rounded-8.r')
+  assert.equal(pull(card, 'tl', { x: 8, y: 8 }), 'px-16.w py-8 rounded-12.r')
+})
+
 test('the side of a block follows the hand, also where the block grows both ways', () => {
   const inside = [block({}, () => ({ width: 0, height: 0 }))]
   const wide = (style) => ({ width: pixels(style.width) ?? 300, height: pixels(style.minHeight) ?? 200 })

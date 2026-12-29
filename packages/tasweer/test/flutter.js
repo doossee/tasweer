@@ -21,7 +21,7 @@ export async function shop(files = {}) {
     fs.writeFileSync(full, text)
   }
   put('.dart_tool/package_config.json', JSON.stringify({ configVersion: 2, packages: [
-    { name: 'flutter', rootUri: pathToFileURL(path.join(HERE, 'packages', 'flutter')).href, packageUri: 'lib/', languageVersion: '3.8' },
+    ...fs.readdirSync(path.join(HERE, 'packages')).map((name) => ({ name, rootUri: pathToFileURL(path.join(HERE, 'packages', name)).href, packageUri: 'lib/', languageVersion: '3.8' })),
     { name: 'shop', rootUri: '../', packageUri: 'lib/', languageVersion: '3.8' },
   ] }))
   for (const [file, text] of Object.entries(files)) put(file, text)
