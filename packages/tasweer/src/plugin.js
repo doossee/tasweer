@@ -27,8 +27,8 @@ import { iconsOfVue, stageOfVue } from './vue.js'
 const STAGE = 'virtual:tasweer-stage'
 /** Followed by the package that the icons come from. */
 const ICONS = 'virtual:tasweer-icons/'
-/** What the page is told by, so that the editor can read it. A page of Svelte has nothing but marks for that. */
-const MARKED = 'window.tasweerMarks = true'
+/** What the page is told by, so that the editor can read it: one of Svelte or Astro has nothing but marks for that. With Astro all of the page has them, and has them from the beginning. */
+const MARKED = { svelte: 'window.tasweerMarks = true', astro: "window.tasweerMarks = 'page'" }
 /** What a module of Vue tells the page when only its template is another one. */
 const REDRAWN = /\bexport const _rerender_only = [^;\n]+/
 /** The names that the script of a component hands to its template: only those that are used there. */
@@ -36,7 +36,7 @@ const HANDED = /\b__returned__ = (\{[^]*?\});?\s*Object\.defineProperty\(__retur
 /** The stage that stands inside the app itself. */
 const INSIDE = '-inside'
 
-const TITLES = { jsx: 'React', vue: 'Vue', svelte: 'Svelte' }
+const TITLES = { jsx: 'React', vue: 'Vue', svelte: 'Svelte', astro: 'Astro' }
 
 const posix = (full) => full.split(path.sep).join('/')
 /**
@@ -73,6 +73,7 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {Promise<string | null>} listening
  * @property {(config: import('vite').ResolvedConfig) => boolean} [isMain] of several servers of Vite, whether this is the one for the browser
  * @property {(server: import('vite').ViteDevServer, file: string) => void} [stale] what the framework keeps of a file for its pages is old now. `server` is the one for the browser
+ * @property {(client?: { send(event: string, data: object): void }) => void} [redraw] the pages can take over by themselves what the server makes otherwise now, and this tells them to. Without it they are loaded anew
  * @property {string} [taken] code that tells in a page whether its scripts have taken over what the server has made of it. Until then a change makes it start anew
  * @property {(told: { desk: Awaited<ReturnType<typeof openDesk>>, server: import('vite').ViteDevServer, turn: () => number, head: (turn: number) => string, stage: (turn: number) => string }) => void} opened the desk is there: every request goes to `desk.handle`,
  *   `head` is what each page needs in its head, and `stage` what makes any page of the site one with components on their own. Both want to know what `turn` it was when the page was asked for
@@ -149,7 +150,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       // Whatever has changed since the page was asked for, it may have come before the page could hear of it.
       server.ws.on(HERE, async (its, client) => {
         await shown
-        if (its.turn !== turn) client.send({ type: 'full-reload' })
+        if (its.turn !== turn) site?.redraw ? site.redraw(client) : client.send({ type: 'full-reload' })
       })
       server.watcher.on('all', (event, file) => isTelling || desk.seen(event, file))
       if (site) {
@@ -270,7 +271,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   const runs = (isStage = false) => {
     const source = desk?.dataSource()
     return [
-      ...(desk?.project.lang === 'svelte' ? [{ children: MARKED }] : []),
+      ...[MARKED[desk?.project.lang]].filter(Boolean).map((children) => ({ children })),
       ...(source ? [{ children: shim(base, source, desk.sessions.data.writes) }] : []),
       // After the one above, so that it is asked first.
       ...(isStage ? [] : [{ children: states(base) }, { children: launcher(base) }]),
@@ -382,7 +383,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   function hostOf(server) {
     const env = clientOf(server)
     const publicDir = site ? site.publicDir : config.publicDir
-    const reload = () => server.ws.send({ type: 'full-reload' })
+    const reload = () => server.ws.send({ type: 'full-reload', triggeredBy: 'tasweer' })
     const resolve = async (source, importer) => {
       const find = async () => (await env.pluginContainer.resolveId(source, importer))?.id ?? null
       const id = await find()
@@ -400,6 +401,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       if (writeClasses()) targets.unshift(...new Set([project.cssFile(), ...sheets].filter(Boolean)))
       if (files.some((file) => /\.(css|scss|sass|less)$/.test(file))) fs.writeFileSync(touchFile, '')
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
+      let isOther = false
       let whole = shownPage !== null && files.includes(HEAD) && restOf(project.shownText(HEAD) ?? '') !== shownPage
       const others = [...graphsOf(server), ...[...makers].flatMap((maker) => (maker.environments ? graphsOf(maker) : [maker.moduleGraph]))]
       for (const file of targets) {
@@ -424,7 +426,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           env.moduleGraph.invalidateModule(mod)
         }
         // The page has only what the server has made with this file: the data that it brings, or a component that never gets to the browser.
-        if (isThere && !said.has(rel) && !mods.length) whole = true
+        if (isThere && !said.has(rel)) site?.redraw ? (isOther = true) : (whole ||= !mods.length)
         // Vite remembers a picture that nobody imports any more, such as one that was taken back. The page has no use for it.
         const isIdle = (mod) => isPicture(rel) && !mod.importers.size
         for (const mod of mods) {
@@ -451,6 +453,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         else if (publicDir && file.startsWith(publicDir + path.sep) && !said.has(rel)) whole = true
       }
       if (whole) reload()
+      else if (isOther) site.redraw()
     }
     const refresh = (files, said) => {
       turn++

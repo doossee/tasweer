@@ -1,7 +1,8 @@
-// A framework that keeps nothing of its page to read, such as Svelte, leaves marks on it instead: each element carries its id, and
+// A framework that keeps nothing of its page to read, such as Svelte or Astro, leaves marks on it instead: each element carries its id, and
 // around what a component has drawn stand two comments. They are read into the same shape as the tree of React.
 import type { ElementInfo } from './api'
 import type { Fiber } from './tree'
+import { vueRootIn } from './vue'
 
 const [HOST, OTHER] = [5, 0]
 const ID = 'data-tsv'
@@ -13,6 +14,14 @@ const known = new WeakMap<Node, Fiber>()
 const made = (parent: Fiber | null, type: unknown, tag: number, node: Node, props: Record<string, unknown>): Fiber =>
   ({ tag, key: null, type, elementType: type, memoizedProps: props, stateNode: node, return: parent, child: null, sibling: null, _debugOwner: null })
 const idOf = (fiber: Fiber) => fiber.memoizedProps?.[ID] as string | undefined
+
+/** Where a page of Astro has a component of another framework, and where that one has a piece of the page. They only hold what is in them. */
+export const isDoorway = (node: unknown) => /^astro-(island|slot|static-slot)$/.test((node as Element | null)?.localName ?? '')
+/** What React has made in an element, or right in this document. */
+export function reactIn(at: Node): Fiber | null {
+  const key = Object.keys(at).find((k) => k.startsWith('__reactContainer$'))
+  return key ? (at as unknown as Record<string, { stateNode: { current: Fiber } }>)[key].stateNode.current.child : null
+}
 
 /** All that stands in a node, with what a component has drawn under the component. */
 function readIn(dom: Node, parent: Fiber | null): Fiber[] {
@@ -36,13 +45,21 @@ function readIn(dom: Node, parent: Fiber | null): Fiber[] {
       if (id) open.push(add(made(around, { name }, OTHER, node, { [ID]: decodeURIComponent(id) })))
       else if (said === CLOSE) open.pop()
     } else if (node.nodeType === Node.ELEMENT_NODE) {
-      const props = Object.fromEntries([...(node as Element).attributes].map(({ name, value }) => [name, value]))
-      const fiber = add(made(around, (node as Element).localName, HOST, node, props))
+      const { localName, attributes } = node as Element
+      const props = Object.fromEntries([...attributes].map(({ name, value }) => [name, value]))
+      const fiber = add(made(around, localName, isDoorway(node) ? OTHER : HOST, node, props))
       known.set(node, fiber)
-      fiber.child = readIn(node, fiber)[0] ?? null
+      if (localName !== 'head' && !isDoorway(node)) fiber.child = readIn(node, fiber)[0] ?? null
     }
   }
   return top
+}
+
+/** What stands behind such a doorway. The framework of a component knows that best, once it is there, and nothing of what the page has given to it. */
+export function beyond(doorway: Fiber): Fiber | null {
+  if (!isDoorway(doorway.stateNode)) return null
+  const dom = doorway.stateNode as Element
+  return (dom.localName === 'astro-island' ? (reactIn(dom) ?? vueRootIn(dom, doorway)) : null) ?? readIn(dom, doorway)[0] ?? null
 }
 
 function* siblingsOf(first: Fiber | null) {
@@ -111,8 +128,11 @@ const isWaiting = (doc: Document) => !(doc.defaultView as unknown as { __svelte?
  * @param elements what the code says of the blocks
  */
 export function markedRoot(doc: Document, elements: Record<string, ElementInfo> = {}): Fiber | null {
-  if (!(doc.defaultView as unknown as { tasweerMarks?: boolean } | null)?.tasweerMarks || !doc.body || isWaiting(doc)) return null
-  const [first] = readIn(doc.body, null)
+  const marks = (doc.defaultView as unknown as { tasweerMarks?: boolean | 'page' } | null)?.tasweerMarks
+  // A page of Astro is all there from the beginning, and its frame has marks too.
+  const isPage = marks === 'page'
+  if (!marks || !doc.body || (!isPage && isWaiting(doc))) return null
+  const [first] = readIn(isPage ? doc : doc.body, null)
   return first ? bringBack(first, elements) : null
 }
 

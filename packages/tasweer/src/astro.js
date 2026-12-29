@@ -1,0 +1,184 @@
+// A site on Astro. It starts a Vite of its own and answers for the pages from inside of it: so the plugin of the editor stands among those of the
+// project, and the desk before all of it. Astro makes every page on the server, and what comes to the browser is plain text: the components
+// leave marks around what they have drawn, and after a change the page takes over what is different in the new text.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { built } from './aside.js'
+import { asked, standBefore as standBeforeFetch } from './asked.js'
+import { leaveMarks, MARKS, marksModule } from './astro/marks.js'
+import { frontOf, isForPage, scriptsOf, standBefore, stateOf } from './front.js'
+import { inOrder } from './next/pages.js'
+import tasweer from './plugin.js'
+import { STATE_TOLD } from './states.js'
+
+const posix = (file) => file.split(path.sep).join('/')
+const PATCH = 'virtual:tasweer-patch'
+/** Tells a page that the server would make it otherwise now. */
+const NEWS = 'tasweer:page'
+/** Under this address the editor asks for the text of a page, as the site makes it. */
+const TEXTS = '__tasweer/text/'
+/** Texts of pages that are kept, for as long as somebody may have them open. */
+const KEPT = 60
+
+/** Runs at the end of a page, before any script that waits for that. Remembers what the page has been made of. It may use nothing from this file. */
+function pageMade(number) {
+  const all = new Map()
+  const isOurs = (node) => node.nodeType === 1 && node.hasAttribute('data-tasweer')
+  const visit = (node) => {
+    const own = [...node.childNodes].filter((one) => !isOurs(one))
+    all.set(node, own)
+    own.forEach(visit)
+  }
+  visit(document)
+  window.tasweerMade = { number, all, url: location.href }
+  document.currentScript.remove()
+}
+/** The scripts of the editor are no part of the page. */
+const ours = (scripts) => scripts.replace(/(^|<\/script>)<script/g, '$1<script data-tasweer=""')
+
+/** `/shop/[id]` is `/shop/:id`, and `[...rest]` stands for any number of parts. */
+const pathOf = (pattern) => pattern.replace(/[^/]*\[[^/]*/g, (part) => `:${[...part.matchAll(/\[(?:\.{3})?([^\]]+)\]/g)].map(([, name]) => name).join('-')}${part.includes('[...') ? '*' : ''}`)
+
+/** What a site is started with, beside its own settings, and how to know its address once it is there. */
+export function settingsFor(root) {
+  /** @type {import('astro').AstroConfig} */
+  let config = null
+  /** @type {import('astro').IntegrationResolvedRoute[]} */
+  let routes = []
+  let isSafe = false
+  /** @type {Awaited<ReturnType<typeof import('./desk.js').openDesk>> | null} */
+  let desk = null
+  /** @type {import('vite').ViteDevServer | null} */
+  let server = null
+  const texts = new Map()
+  let count = 0
+  const baseOf = () => `/${(config?.base ?? '').replace(/^\/|\/$/g, '')}/`.replace('//', '/')
+  const folderOf = (url) => fileURLToPath(url).replace(/[\\/]$/, '')
+  const front = frontOf({
+    base: baseOf,
+    last(html) {
+      texts.set(++count, html)
+      texts.delete(count - KEPT)
+      return ours(scriptsOf([{ children: `(${pageMade})(${count})` }]))
+    },
+  })
+  // Astro may put its own way around `fetch`, so this has to be there before it.
+  standBeforeFetch(({ caught, blocked }) => {
+    if (caught !== undefined) asked.getStore().caught++
+    if (blocked) desk?.blocked(blocked)
+  })
+
+  /** Those places where Astro has the code run in this process. */
+  const makers = () => Object.values(server.environments).filter((env) => env.name !== 'client' && env.runner?.evaluatedModules)
+  /**
+   * The server reads each file only once for all who ask for it at the same time. Whoever comes right after a change would share what
+   * somebody has begun to read before it, so what is under way has to end first.
+   */
+  const read = () => Promise.allSettled(makers().flatMap(({ runner }) => [...(runner.concurrentModuleNodePromises?.values() ?? [])]))
+
+  /** Answers for a page with what is wanted of its data now: a state, or another server that they are to come from. */
+  const within = async (req, res, answer) => {
+    await read()
+    const wanted = stateOf(req)
+    const source = desk.dataSource()
+    if (!wanted && !source) return answer()
+    const at = `${isSafe ? 'https' : 'http'}://${req.headers[':authority'] ?? req.headers.host}${req.url}`
+    const gone = new AbortController()
+    res.on('close', () => gone.abort(new DOMException('Страницу больше никто не ждёт.', 'AbortError')))
+    const others = desk.options.data?.filter((one) => one !== source).map(({ url }) => new URL(url).origin)
+    // Whoever visits the site sees nothing while the server waits for the data of a page: there is nothing to show of that.
+    const state = wanted === 'loading' ? null : wanted
+    asked.run({ state, caught: 0, cookie: req.headers.cookie, gone: gone.signal, ...(source && { source, others, own: [new URL(at).origin], base: baseOf().replace(/\/$/, ''), writes: desk.sessions.data.writes }) }, answer)
+  }
+  /** What the server has met on its way counts for the page. */
+  const met = () => {
+    const { caught } = asked.getStore() ?? {}
+    return caught ? scriptsOf([{ children: `if (window.tasweerState) tasweerState.caught += ${caught}` }]) : ''
+  }
+  const handle = (req, res, next) => {
+    const at = req.url.startsWith(baseOf() + TEXTS) ? req.url.slice((baseOf() + TEXTS).length) : null
+    if (at === null || !desk) return front.handle(req, res, () => (desk && isForPage(req) ? within(req, res, next) : next()))
+    const [, number] = at.match(/^\?(\d+)$/) ?? []
+    if (number) {
+      const text = texts.get(Number(number))
+      res.writeHead(text === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+      return void res.end(text)
+    }
+    req.url = baseOf() + at
+    within(req, res, next)
+  }
+
+  const site = {
+    platform: 'astro',
+    title: 'Astro',
+    root,
+    get base() {
+      return baseOf()
+    },
+    get src() {
+      return posix(path.relative(root, folderOf(config.srcDir))) || '.'
+    },
+    get publicDir() {
+      return folderOf(config.publicDir)
+    },
+    /** What has been made of a file is kept in two places, and Vite forgets it only in the one. */
+    stale() {
+      for (const { moduleGraph, runner } of makers()) {
+        for (const [id, made] of runner.evaluatedModules.idToModuleMap) {
+          const mod = moduleGraph.getModuleById(id)
+          // The styles of a page are put together from all that it is made of.
+          if (mod && id.startsWith('\0virtual:astro:dev-css')) moduleGraph.invalidateModule(mod)
+          if (mod && !mod.transformResult) runner.evaluatedModules.invalidateModule(made)
+        }
+      }
+    },
+    redraw: (client = server.ws) => client.send(NEWS, {}),
+    opened(told) {
+      ;({ desk, server } = told)
+      const { send } = server.ws
+      // After each change Astro has the page loaded anew. Whoever has another reason for that names the file.
+      server.ws.send = (...said) => (said[0]?.type === 'full-reload' && !said[0].triggeredBy ? site.redraw() : send.apply(server.ws, said))
+      standBefore(server.httpServer, handle)
+      const patch = scriptsOf([{ attrs: { type: 'module', src: `${server.config.base}@id/__x00__${PATCH}` } }])
+      const here = { ...told, head: (turn) => ours(told.head(turn) + patch + met()) }
+      server.httpServer.once('close', () => front.closed(here))
+      front.opened(here)
+    },
+    known: {
+      pages: () => routes.flatMap(({ type, origin, pattern, entrypoint }) => (type === 'page' && origin !== 'internal' && fs.existsSync(path.join(root, entrypoint)) ? [{ path: pathOf(pattern), own: [posix(entrypoint)], around: [] }] : [])).sort(inOrder),
+    },
+  }
+
+  /** Has the components leave their marks, and gives the pages what they take over the changes with. */
+  const laid = {
+    name: 'tasweer:astro',
+    apply: 'serve',
+    configResolved(its) {
+      isSafe = Boolean(its.server.https)
+    },
+    resolveId: (source) => ([MARKS, PATCH].includes(source) ? `\0${source}` : undefined),
+    load(id) {
+      if (id === `\0${MARKS}`) return marksModule
+      if (id !== `\0${PATCH}`) return
+      const code = fs.readFileSync(new URL('./astro/patch.js', import.meta.url), 'utf8')
+      return `${code}\nstart(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
+    },
+    transform(code, id) {
+      const s = id.endsWith('.astro') ? leaveMarks(code) : null
+      return s && { code: s.toString(), map: s.generateMap({ hires: true, source: id }) }
+    },
+  }
+
+  const integration = {
+    name: 'tasweer',
+    hooks: {
+      'astro:config:done': (told) => void ({ config } = told),
+      'astro:routes:resolved': (told) => void ({ routes } = told),
+    },
+  }
+  return {
+    settings: { devToolbar: { enabled: false }, integrations: [integration], vite: { cacheDir: built(root), plugins: [laid, tasweer({}, true, site)] } },
+    addressOf: ({ resolvedUrls }) => resolvedUrls.local[0].replace(/\/$/, '') + baseOf(),
+  }
+}

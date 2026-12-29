@@ -355,7 +355,8 @@ export function DeviceFrame(props: Props) {
     }
     const watcher = new MutationObserver(changed)
     watcher.observe(d, {
-      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'],
+      // An island of Astro says by "ssr" that its component has not come to life yet.
+      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style', 'ssr'],
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)

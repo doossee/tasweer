@@ -75,13 +75,13 @@ function fromNode(node: VNode, parent: Fiber | null, owner: Fiber | null): Fiber
   return fiber
 }
 
-/** What each app of Vue on the page shows. One that has come from the server in full has no mark, and is known by its place. */
-export function vueRoots(doc: Document): Fiber[] {
-  return [...doc.querySelectorAll('[data-v-app], body > *')].flatMap((el) => {
-    const root = (el as unknown as { _vnode?: VNode | null })._vnode
-    return root ? [fromNode(root, null, null)] : []
-  })
+/** What an app of Vue shows in this element. Null when there is none. */
+export function vueRootIn(el: Node, parent: Fiber | null): Fiber | null {
+  const root = (el as unknown as { _vnode?: VNode | null })._vnode
+  return root ? fromNode(root, parent, null) : null
 }
+/** What each app of Vue on the page shows. One that has come from the server in full has no mark, and is known by its place. Those of a page of Astro belong to that. */
+export const vueRoots = (doc: Document): Fiber[] => [...doc.querySelectorAll('[data-v-app], body > *')].flatMap((el) => (el.localName === 'astro-island' ? [] : (vueRootIn(el, null) ?? [])))
 
 /** What Vue knows of an element, as of the last time that the page was read. */
 export const vueFiberOf = (dom: Node) => known.get(dom)
