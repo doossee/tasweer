@@ -21,7 +21,7 @@ type Props = {
 export function PropFields({ el, props, onChange }: Props) {
   const [adding, setAdding] = useState<string | null>(null)
   const few = props.filter((p) => p.kind === "flag").length <= MANY
-  const isShown = (p: Prop) => p.name in el.props || p.name === adding || p.kind === "choice" || (p.kind === "flag" && few)
+  const isShown = (p: Prop) => p.name in el.props || p.name === adding || p.kind === "choice" || (p.kind === "flag" && few) || p === WANTED
   const missing = props.filter((p) => !isShown(p))
   const set = (p: Prop, value: Value) => {
     setAdding(null)
@@ -63,6 +63,7 @@ export function PropFields({ el, props, onChange }: Props) {
             label={label}
             title={title}
             value={String(given ?? "")}
+            placeholder={p === WANTED ? "Что на ней видно" : undefined}
             focus={p.name === adding}
             onLeave={() => setAdding(null)}
             onCommit={(v) => {
@@ -92,9 +93,11 @@ export function PropFields({ el, props, onChange }: Props) {
 
 const word = (name: string): Prop => ({ name, kind: "text", optional: true, fallback: null })
 const sign = (name: string): Prop => ({ name, kind: "flag", optional: true, fallback: null })
+/** What a picture shows, for those who cannot see it. One that says nothing of that is asked about it. */
+const WANTED = word("alt")
 /** The same for plain tags, where no type tells what there is to say. */
 const TAGS: Record<string, Prop[]> = {
-  img: [word("alt"), word("src")],
+  img: [WANTED, word("src")],
   a: [word("href"), word("title")],
   Link: [word("to"), word("title")],
   NavLink: [word("to"), word("title")],

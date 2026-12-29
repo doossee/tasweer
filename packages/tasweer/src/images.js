@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import MagicString from 'magic-string'
-import { isHeavy, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
+import { isHeavy, isMoving, isSame, KEPT, nameFor, sizeOfSvg, stemOf } from './assets.js'
 import { deafTo, drawnFrom, fileOfTag, fitted, goneFrom, inColorAround, kindOf, LARGE, linesOf, readCode, readSvg, sizeAsIcon } from './drawings.js'
 import { EditError } from './errors.js'
 import { placeless } from './exif.js'
@@ -823,12 +823,16 @@ export class Images {
     return files
   }
 
-  /** How much the file behind a picture of the page weighs, and whether a lighter one could take its place. One from elsewhere has no file here. */
-  async weigh(src) {
-    const file = this.fileAt(src)
-    if (!file) return { bytes: null, heavy: false }
-    const bytes = this.project.bytes(file)
-    return { bytes: bytes.length, heavy: isHeavy(bytes) && isOwn(file) && (!this.project.exists(file) || (await this.renaming(file, file)).length > 0) }
+  /** How much the files behind pictures of the page weigh, and whether lighter ones could take their places: of one that `moves` there is none. One from elsewhere has no file here. */
+  async weigh(all) {
+    const weights = []
+    for (const src of all) {
+      const file = this.fileAt(src)
+      const bytes = file && this.project.bytes(file)
+      const light = bytes && isHeavy(bytes) && isOwn(file) && (!this.project.exists(file) || (await this.renaming(file, file)).length > 0)
+      weights.push({ bytes: bytes ? bytes.length : null, heavy: Boolean(light), ...(bytes && isMoving(bytes) && { moves: true }) })
+    }
+    return { weights }
   }
 
   /**

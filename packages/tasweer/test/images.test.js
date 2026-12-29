@@ -843,13 +843,15 @@ test('легче предлагают сделать только ту карт�
 
   const site = await gallery(t, {
     'src/Page.tsx': `import hero from './assets/hero.jpg'\n\nexport function Page() {\n  return (\n    <main>\n      <img src={hero} alt="" />\n      <img src="/tea.jpg" alt="" />\n    </main>\n  )\n}\n`,
-    'src/assets/hero.jpg': heavy(jpg(1)), 'public/tea.jpg': jpg(2), 'public/unknown.jpg': heavy(jpg(3)),
+    'src/assets/hero.jpg': heavy(jpg(1)), 'public/tea.jpg': jpg(2), 'public/unknown.jpg': heavy(jpg(3)), 'public/steam.webp': moving[1],
   })
-  const weigh = async (src) => Object.values(await site.call('picture-weigh', { src }))
+  const weigh = async (src) => Object.values((await site.call('picture-weigh', { all: [src] })).weights[0])
   assert.deepEqual(await weigh('/src/assets/hero.jpg?t=1'), [mega.length + 8, true])
   assert.deepEqual(await weigh('/tea.jpg'), [8, false])
   assert.deepEqual(await weigh('/unknown.jpg'), [mega.length + 8, false], 'код её не называет')
   assert.deepEqual(await weigh('https://example.com/hero.jpg'), [null, false])
+  const { weights } = await site.call('picture-weigh', { all: ['/steam.webp', '/tea.jpg'] })
+  assert.deepEqual(weights, [{ bytes: moving[1].length, heavy: false, moves: true }, { bytes: 8, heavy: false }])
   // One that is only going to be there weighs too.
   await site.add({ after: site.by('img') }, [['Гора.jpg', heavy(jpg(4))]])
   assert.deepEqual(await weigh('/src/assets/gora.jpg'), [mega.length + 8, true])

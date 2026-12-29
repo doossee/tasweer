@@ -584,8 +584,9 @@ export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }
 /** Where the code says which icon this is. `said` are the words that stand with it on the page and in its data. */
 export const findIcon = (asked: { ids: string[]; source: string; names: string[]; said: string[] }) => call<{ places: IconPlace[] }>('icon', asked)
 
-/** The weight of a picture of the site. It is unknown for one from elsewhere, and `heavy` only where a lighter one can take its place. */
-export const weighPicture = (src: string) => call<{ bytes: number | null; heavy: boolean }>('picture-weigh', { src })
+/** That of a picture from elsewhere is unknown. `heavy` is only one that a lighter one can take the place of. */
+export type Weight = { bytes: number | null; heavy: boolean; /** Several pictures in one file, shown one after another. */ moves?: boolean }
+export const weighPictures = (all: string[]) => call<{ weights: Weight[] }>('picture-weigh', { all }).then(({ weights }) => weights)
 
 /** Opens the line in the developer's own editor (built into Vite). */
 export const openInEditor = (file: string, line: number) =>

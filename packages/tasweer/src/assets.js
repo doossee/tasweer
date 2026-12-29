@@ -42,13 +42,14 @@ export function kindOf(bytes) {
 
 /** From here on a picture holds the page back. */
 const HEAVY = 1 << 20
-/** Whether a picture is worth a lighter file. Drawings are code, and one that moves would stop. */
-export function isHeavy(bytes) {
-  if (bytes.length < HEAVY) return false
-  const [kind] = kindOf(bytes)
-  const moves = bytes.subarray(0, 1 << 16).includes({ png: 'acTL', webp: 'ANIM' }[kind] ?? '\0')
-  return kind === 'jpg' || (['png', 'webp'].includes(kind) && !moves)
+const MOVING = { png: 'acTL', webp: 'ANIM', gif: 'NETSCAPE' }
+/** Several pictures in one file, shown one after another. */
+export const isMoving = (bytes) => {
+  const said = MOVING[kindOf(bytes)[0]]
+  return Boolean(said) && bytes.subarray(0, 1 << 16).includes(said)
 }
+/** Whether a picture is worth a lighter file. Drawings are code, and one that moves would stop. */
+export const isHeavy = (bytes) => bytes.length >= HEAVY && ['jpg', 'png', 'webp'].includes(kindOf(bytes)[0]) && !isMoving(bytes)
 
 /** macOS opens more kinds of pictures than browsers do, and has a command that turns one into another. */
 async function converted(bytes, to) {
