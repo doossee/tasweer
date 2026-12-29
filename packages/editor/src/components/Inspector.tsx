@@ -152,10 +152,11 @@ type ElementProps = {
   onSelect(node: TreeNode): void
   onSwap(): void
   onMove(): void
+  onUnbend(): void
   onLighten(src: string, file: File): void
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onLighten }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -265,7 +266,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       {(el.texts.length > 0 || content.length > 0 || picture || icon) && (
         <PanelSection>
           <PanelTitle>Содержимое</PanelTitle>
-          {picture && <PictureField model={model} dom={picture} onSwap={onSwap} onMove={onMove} onLighten={onLighten} />}
+          {picture && <PictureField model={model} dom={picture} onSwap={onSwap} onMove={onMove} onUnbend={onUnbend} onLighten={onLighten} />}
           {icon && <IconField model={model} id={id} doing={icon} onStage={(edit) => void stage(edit)} />}
           {el.texts.map((t) => (
             <TextField key={t.index} label="Текст" value={t.value} required onCommit={(v) => stage({ type: "text", id, index: t.index, value: v.trim() })} />
