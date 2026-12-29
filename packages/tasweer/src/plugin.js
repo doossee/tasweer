@@ -9,6 +9,7 @@ import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { plainDisputes } from './disputes.js'
 import { preview } from './draft.js'
+import { pictureFrom } from './elsewhere.js'
 import { entryOf } from './gate.js'
 import { git } from './git.js'
 import { iconsModule } from './iconset.js'
@@ -1113,6 +1114,8 @@ export default function tasweer(given = {}, chosen = false) {
       paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
       /** A picture for the site. It waits until an edit puts it somewhere. */
       'picture-keep': ({ data }) => new Images(project).keep(data),
+      /** One that is dragged out of a browser: it comes with its address only. */
+      'picture-from': pictureFrom,
       /** Those that the project has, to choose one of them. */
       'picture-list': ({ src, drawn }) => ({ pictures: new Images(project).choice(src, drawn) }),
       /** Whether another picture can take the place of this one, and where the code names it. */
@@ -1618,7 +1621,7 @@ export default function tasweer(given = {}, chosen = false) {
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         // These take long and leave the drafts alone, or are not to wait for those that take long.
-        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping', 'picture-keep'].includes(name)
+        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping', 'picture-keep', 'picture-from'].includes(name)
         const run = () => {
           // The person may have opened another set of edits after the press.
           if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')

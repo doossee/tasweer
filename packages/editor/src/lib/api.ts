@@ -1,5 +1,7 @@
 import { knowSizes } from 'tasweer/classes'
 
+import type { Away } from './dragged'
+
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
  * it picks from, with null for one that comes from elsewhere. `picked` says which of them the page shows, and null is one that is not known.
@@ -532,6 +534,8 @@ export const pictureUrl = (name: string) => `${API}picture/${name}`
 export const versionUrl = (key: string, side: 'mine' | 'theirs') => `${API}version/${key}/${side}`
 /** Gives the server a picture for the site, in base64. It comes back in a kind that browsers show. */
 export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy' | 'icon'>>('picture-keep', { data })
+/** A picture of another site, from the first of the addresses that gives it. */
+export const fetchPicture = (away: Away) => call<{ name: string; type: string; data: string }>('picture-from', { ...away, agent: navigator.userAgent })
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** The pictures that the project has, the likeliest first. `src` is the address of the one that is to be replaced. */
