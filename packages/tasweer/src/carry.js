@@ -6,10 +6,10 @@ import { fold, foldText, output, play } from './draft.js'
 import { EditError } from './errors.js'
 import { iconOf, saidIn, setsOf } from './icons.js'
 import { listsIn, thingAt, thingOf } from './lists.js'
-import { findLiterals } from './literals.js'
 import { isAlike, outline, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
 import { ownKeys, parseModule } from './parse.js'
+import { placeOf } from './prose.js'
 import { rebase } from './rebase.js'
 import { classesOf, sourceOf, unmarked } from './render.js'
 import { isHarmless, settle } from './settle.js'
@@ -129,15 +129,23 @@ function* placesOf(edit, old, now, disputes) {
   else yield next
 }
 
+/** Words of an edit are known by which of the same ones in the file they are, and the others may have written more of them. */
+function told(edit, file, before, after) {
+  if (!edit.literal) return edit
+  const { literal, ...rest } = edit
+  const place = placeOf(file, before, after, literal)
+  return { ...rest, ...(place ? { literal: place } : { like: { type: 'literal', file, value: literal.value } }) }
+}
+
 /** What stands for an edit that has no place of its own any more. `like` is the edit that the person has made. */
 export function rewritten(edit, file, before, after) {
-  const { uid, pair, page, v, name = '', literal, picture, quiet } = edit
-  const at = literal ? findLiterals(file, after, literal.value) : []
-  return {
+  const { uid, pair, page, v, name = '', id, like, literal, joint, picture, quiet } = edit
+  const next = {
     type: 'patch', uid, file, name, ...(pair && { pair }), ...(page && { page }), ...(v && { v }), ...(edit.created && { created: true }), ...(picture && { picture }), ...(quiet && { quiet }),
     patch: patchOf(file, before, after),
-    ...(literal ? { ...(at.length === 1 && { literal: { ...literal, index: 0, at: 0 } }), ...(edit.id && { id: edit.id }) } : edit.type !== 'patch' && { like: edit.like ?? edit }),
+    ...(edit.type === 'patch' ? { ...(id && { id }), ...(like && { like }), ...(literal && { literal }), ...(joint && { joint }) } : { like: edit }),
   }
+  return told(next, file, before, after)
 }
 
 /**
@@ -165,6 +173,8 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
         },
         text: (_, draft) => draft.code,
       }
+  /** The code of a draft, as it is in the file. */
+  const codeOf = (draft) => (isModule ? unmarked(draft.code) : draft.code)
   const { draft: mine, drafts, failed } = kit.start(was, [...under, ...edits])
   /** The old version with all edits up to this one. */
   const upTo = new Map(edits.map((e, i) => [e, drafts[under.length + i]]))
@@ -197,14 +207,14 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
       try {
         const draft = kit.play(now, { ...form, rev })
         if (!isAlike(file, kit.text(is, draft), text)) continue
-        next = { edit: { ...form, rev }, draft }
+        next = { edit: { ...told(form, file, codeOf(now), codeOf(draft)), rev }, draft }
         break
       } catch (error) {
         if (!(error instanceof EditError)) throw error
       }
     }
     if (!next && !isMoot) {
-      const form = { ...rewritten(edit, file, isModule ? unmarked(now.code) : now.code, text), rev }
+      const form = { ...rewritten(edit, file, codeOf(now), text), rev }
       next = { edit: form, draft: kit.play(now, form) }
     }
     done.next.set(edit, next?.edit ?? null)
@@ -229,8 +239,9 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
     }
     if (!isAlike(file, kit.text(is, drafts.at(-1)), text)) return false
     list.forEach((e, i) => {
-      done.next.set(e, next[i])
-      if (drafts[i + 1].code === drafts[i].code) done.moot.add(e)
+      const [from, to] = [drafts[i], drafts[i + 1]]
+      if (from.code === to.code) done.moot.add(e)
+      done.next.set(e, e.literal && from.code !== to.code ? told(next[i], file, codeOf(from), codeOf(to)) : next[i])
     })
     old = goal
     now = drafts.at(-1)
@@ -258,6 +269,6 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
   }
   const left = kit.text(is, now)
   // Whatever happens on the way, the person gets what they have chosen.
-  if (!whole.disputes.some((d) => sides.get(d.key) === null) && !isAlike(file, left, whole.text)) done.rest = { from: isModule ? unmarked(now.code) : now.code, to: whole.text }
+  if (!whole.disputes.some((d) => sides.get(d.key) === null) && !isAlike(file, left, whole.text)) done.rest = { from: codeOf(now), to: whole.text }
   return done
 }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { carry } from '../src/carry.js'
+import { carry, rewritten } from '../src/carry.js'
 import { fold, foldText, output } from '../src/draft.js'
 import { listsIn, thingOf } from '../src/lists.js'
 import { parseModule } from '../src/parse.js'
+import { findSaid as placesIn } from '../src/prose.js'
 import { classesOf } from '../src/render.js'
 
 const FILE = 'src/Page.tsx'
@@ -259,4 +260,37 @@ test('версия файла, которую не прочитать, прав�
   // The same on the disk: the edits wait until the code can be read.
   const { code, failed } = foldText(file, after, edits)
   assert.deepEqual([code, failed.size], [after, 2])
+})
+
+test('правка, которую записали заново дважды, остаётся тем, чем была', () => {
+  const again = (edit) => rewritten(rewritten({ uid: 'e', file: 'a.css', ...edit }, 'a.css', 'a\n', 'b\n'), 'a.css', 'c\nd\n', 'c\ne\n')
+  assert.deepEqual([again({ type: 'text', value: 'Чай' }).like.value, again({ type: 'patch', joint: true }).joint, again({ type: 'patch', id: 'x' }).id], ['Чай', true, 'x'])
+})
+
+test('слова правки находятся там, где они стоят, а не там, где у других такие же', () => {
+  /** What an edit knows of its words when the others have come to the file, and what the file says then. */
+  const words = (file, before, [index, was, value], theirs, pick) => {
+    const own = placesIn(file, before, was)[index]
+    const mine = before.slice(0, own.start) + before.slice(own.start, own.end).replace(was, value) + before.slice(own.end)
+    const edit = { ...rewritten({ type: 'patch', uid: 'e', file, literal: { was, value } }, file, before, mine), rev: 'old' }
+    assert.deepEqual([edit.literal.index, edit.literal.was], [index, was])
+    const after = changed(before, theirs)
+    const { next, text } = carry([edit], { file, before, after }, { isModule: /ts$/.test(file), rev: 'new', parse: (code) => parseModule(file, code), pick: () => pick })
+    const { literal, like } = next.get(edit)
+    return [literal ? [literal.was, literal.index, literal.at] : like.value, text.split('\n').filter((line) => line.includes(value)).map((line) => line.trim())]
+  }
+  const nav = "export const NAV = [\n  { label: 'Войти', to: '/a' },\n  { label: 'Счета', to: '/b' },\n  { label: 'Войти', to: '/c' },\n]\n"
+  const top = "= [\n  { label: 'Вход', to: '/' },\n"
+  assert.deepEqual(words('nav.ts', nav, [1, 'Войти', 'Вход'], [["to: '/c'", "to: '/d'"]]), [['Войти', 1, 0], ["{ label: 'Вход', to: '/d' },"]])
+  assert.deepEqual(words('nav.ts', nav, [1, 'Войти', 'Вход'], [['= [\n', top]]), [['Войти', 1, 1], ["{ label: 'Вход', to: '/' },", "{ label: 'Вход', to: '/c' },"]])
+  // The others have said something else there, and the person's words stay.
+  assert.deepEqual(words('nav.ts', nav, [1, 'Войти', 'Вход'], [["'Войти', to: '/c'", "'Счета', to: '/c'"]], 'mine'), [['Счета', 1, 0], ["{ label: 'Вход', to: '/c' },"]])
+
+  const help = '---\ntitle: Вход\n---\n# Вход\n\nНажмите **Войти**.\n\nПотом [Войти](/a) ещё раз.\n'
+  assert.deepEqual(words('help.md', help, [1, 'Войти', 'Открыть'], [['# Вход\n', '# Вход\n\nВойти может каждый.\n']]), [['Войти', 2, 0], ['Потом [Открыть](/a) ещё раз.']])
+  assert.deepEqual(words('help.md', help, [1, 'Войти', 'Открыть'], [['[Войти](/a)', '[Нажать **сюда**](/a)']], 'mine'), ['Открыть', ['Потом [Открыть](/a) ещё раз.']], 'слова коллеги разной толщины, и вместе их на странице нет')
+  assert.deepEqual(words('help.md', help, [1, 'Войти', 'Открыть'], [['[Войти](/a)', '[Нажать](/a)']], 'mine'), [['Нажать', 0, 0], ['Потом [Открыть](/a) ещё раз.']])
+
+  const plans = JSON.stringify([{ name: 'Один', cta: 'Выбрать' }, { name: 'Два', cta: 'Выбрать' }], null, 2)
+  assert.deepEqual(words('plans.json', plans, [1, 'Выбрать', 'Взять'], [['[\n', '[\n  {\n    "name": "Ноль",\n    "cta": "Взять"\n  },\n']]), [['Выбрать', 1, 1], ['"cta": "Взять"', '"cta": "Взять"']])
 })

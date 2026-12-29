@@ -18,7 +18,7 @@ import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icon
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findProse, isProse, isText, proseAt, writeProse } from './prose.js'
+import { findSaid, isProse, isText, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
@@ -1641,18 +1641,17 @@ export class Project {
     const same = this.edits.findLast((e) => e.file === file)
     // Those words may have stood in the code before: `at` tells which of them the edit has made.
     const again = same?.literal && (same.literal.at ?? same.literal.index) === index && same.literal.value === was ? same : null
-    const find = (code, words) => (isProse(file) ? findProse(file, code, words) : findLiterals(file, code, words))
     const before = this.edits
     try {
       if (again) this.edits = this.edits.filter((e) => e !== again)
       const start = again ? again.literal : { index, was }
       if (start.was === next) return { files: [file], select: null }
       const code = this.current(file)
-      const place = find(code, start.was)[start.index]
+      const place = findSaid(file, code, start.was)[start.index]
       if (!place) throw new EditError('Этот текст в коде уже другой. Обновите страницу редактора.')
       const after = isProse(file) ? writeProse(file, code, place, next) : writeLiteral(code, place, next)
       const done = this.stagePatches([{ file, before: code, after }], null, next)
-      Object.assign(this.edits.at(-1), { literal: { index: start.index, was: start.was, value: next, at: find(after, next).findIndex((s) => s.end > place.start) }, ...(id && { id }) })
+      Object.assign(this.edits.at(-1), { literal: { index: start.index, was: start.was, value: next, at: findSaid(file, after, next).findIndex((s) => s.end > place.start) }, ...(id && { id }) })
       return done
     } catch (error) {
       this.edits = before
