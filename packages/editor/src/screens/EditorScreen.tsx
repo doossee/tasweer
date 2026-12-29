@@ -65,7 +65,7 @@ import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/past
 import { keep, usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
-import { isAmong, learnPages, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
+import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { useSlide } from "@/lib/slide"
@@ -538,7 +538,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     async show(id) {
       const { file, line, owner } = model.elements[id]
       if (frame?.tree.byId.has(id) || model.components[owner ?? ""]?.system) return reveal(id)
-      const { pages } = await getPages(file).catch(() => ({ pages: [] }))
+      const { pages, all } = await getPages(file).catch(() => ({ pages: [], all: [] }))
+      learnRoutes(all)
       if (pages.length) seek(pages, { id })
       else say("Не нашлось страницы, на которой это видно", false, { label: "Открыть код", run: () => openInEditor(file, line) })
     },

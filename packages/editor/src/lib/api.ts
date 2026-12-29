@@ -543,8 +543,8 @@ export type ThingList = { group: number; file: string; path: string; index: numb
 type ListThing = { name: string; was: string; line: number; named?: true; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
 /** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[] }) => call<{ lists: ThingList[] }>('lists', query)
-/** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first. */
-export const getPages = (file?: string) => call<{ pages: string[] }>('pages', { file })
+/** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
+export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first. */
 export type Hit = { text: string; pages: string[]; files: string[] }
 export const searchSite = (query: { text: string; page: string[] }) => call<{ found: Hit[] }>('search', query)

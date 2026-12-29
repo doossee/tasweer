@@ -29,6 +29,8 @@ export const nuxt = {
   name: 'nuxt',
   fits: 'Nuxt 3 или новее',
   isIn: (dir) => has(dir, ...CONFIGS) || ('nuxt' in asked(dir) && has(dir, 'app.vue', 'pages', 'app/app.vue', 'app/pages')),
+  configs: CONFIGS,
+  programs: ['nuxt', 'nuxi'],
 
   async check(root) {
     const [nuxt, tailwind] = ['nuxt', 'tailwindcss'].map((name) => own(root, name))

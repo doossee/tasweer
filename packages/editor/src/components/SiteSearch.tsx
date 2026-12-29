@@ -3,7 +3,7 @@ import { AppWindow, Component, FileDiff, MessageSquare, MoveHorizontal, Type } f
 
 import { Search, type Ranked } from "@/components/Search"
 import { getPages, searchSite, type Model, type Task } from "@/lib/api"
-import { asShown, excerpt, holding, isAmong, likeness, pageName, pageOf, pagesOf, pickFrom, retyped, saidOn, type Group, type Item, type Said } from "@/lib/search"
+import { asShown, excerpt, holding, isAmong, learnRoutes, likeness, pageName, pageOf, pagesOf, pickFrom, retyped, saidOn, type Group, type Item, type Said } from "@/lib/search"
 import { gist, requestsOf } from "@/lib/talks"
 import type { Tree } from "@/lib/tree"
 import { readWidth } from "@/lib/widths"
@@ -41,7 +41,10 @@ const FAR = 2.5
 export function SiteSearch({ model, start, middle, frame, path, words, actions, onWidth, onPage, onComponent, onSession, onTalk, onSaid, onSeek, onAsk, onClose }: Props) {
   const [routes, setRoutes] = useState<string[]>([])
   useEffect(() => {
-    getPages().then((r) => setRoutes(r.pages), () => {})
+    getPages().then(({ all }) => {
+      learnRoutes(all)
+      setRoutes(all)
+    }, () => {})
   }, [])
   const page = path.replace(/[?#].*$/, "")
   const toPage = (to: string): Item => ({ id: `page ${to}`, label: pageName(to) ?? to, note: pageName(to) && to, words: to, icon: AppWindow, on: to === page, run: () => onPage(to) })

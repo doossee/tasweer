@@ -11,6 +11,8 @@ export const vite = {
   name: 'vite',
   fits: 'React и Vue 3 с Vite 5 или новее',
   isIn: (dir) => CONFIGS.some((file) => fs.existsSync(path.join(dir, file))),
+  configs: CONFIGS,
+  programs: ['vite'],
 
   async check(root) {
     const [vite, react, vue, tailwind] = ['vite', 'react', 'vue', 'tailwindcss'].map((name) => own(root, name))

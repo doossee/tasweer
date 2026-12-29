@@ -5,6 +5,7 @@ import { StartError } from './errors.js'
 import { frontOf, standBefore } from './front.js'
 import { srcOf } from './platforms/nuxt.js'
 import tasweer from './plugin.js'
+import { plainParts } from './sitemap.js'
 
 const STAGE = '/__tasweer/stage'
 /** The page without anything of its own. */
@@ -29,8 +30,8 @@ function flat(pages, parent = '', around = []) {
     return [{ path: plainPath(whole), file, layout: meta?.layout, around }, ...rest]
   })
 }
-/** `/shop/:id()` as it is written in a router of React, and `/docs/:slug(.*)*`, which may be anything, without its end. */
-const plainPath = (at) => at.replace(/\/:[\w-]+\((?:\\.|[^()])*\)[*+]/g, '').replace(/\((?:\\.|[^()])*\)/g, '').replace(/\/:[\w-]+\?/g, '').replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') || '/'
+/** `/shop/:id()` as other routers write it, without what may be left out. */
+const plainPath = (at) => plainParts(at).replace(/\/:[\w-]+\?/g, '').replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') || '/'
 
 /**
  * The module for one start of a site. Nuxt starts itself anew when its settings change, and calls it once more.

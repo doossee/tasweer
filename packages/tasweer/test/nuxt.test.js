@@ -207,8 +207,8 @@ test('вложенные страницы получают адреса цели
     { path: '/old', redirect: '/docs' },
   )
   const { pages } = await site.ask('pages', {})
-  assert.deepEqual(pages.sort(), ['/docs', '/me'])
-  assert.deepEqual((await site.ask('pages', { file: 'app/pages/docs/[...slug].vue' })).pages, ['/docs'])
+  assert.deepEqual(pages.sort(), ['/docs', '/docs/:slug*', '/me'])
+  assert.deepEqual((await site.ask('pages', { file: 'app/pages/docs/[...slug].vue' })).pages, ['/docs/:slug*'])
 })
 
 test('модуль Tailwind 3 узнаёт о классах из черновиков, а чужой сборщик назван', async (t) => {

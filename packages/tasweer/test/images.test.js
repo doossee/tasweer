@@ -673,6 +673,16 @@ test('новые картинки встают на страницу и прих
   assert.deepEqual([applied.length, site.has('src/assets/page.jpg'), site.read('src/assets/gora.png')], [3, false, png(1)])
 })
 
+test('знак процента в коде рядом с адресом картинки ничему не мешает', async (t) => {
+  const page = "export const Page = ({ people = ['Анна'] }) => (\n  <main>\n    {people.map((name, i) => <img key={name} src={`/photos/${i % 3}.jpg`} alt=\"\" />)}\n    <img src=\"/sale-50%.jpg\" alt=\"\" />\n  </main>\n)\n"
+  const site = await gallery(t, { 'src/Page.tsx': page, 'public/photos/0.jpg': jpg(1), 'public/sale-50%.jpg': jpg(2) })
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/sale-50%.jpg'] })).weights.length, 1)
+  const model = await site.add({ into: site.by('main') }, [['tea.png', png(1)]], {})
+  assert.deepEqual(model.edits.filter((e) => e.type === 'asset').map((e) => e.file), ['public/tea.png'])
+  await site.replace('/sale-50%.jpg', site.by('img', 1), 'cake.png', png(2))
+  assert.match((await site.changes()).code, /\+ {4}<img src="\/cake\.png" alt="" \/>/)
+})
+
 test('новая картинка пишется так, как в проекте записаны другие', async (t) => {
   const site = await gallery(t, {
     'src/Page.tsx': PAGE,

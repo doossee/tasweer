@@ -5,7 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { openNext } from '../src/next.js'
 import { platformOf } from '../src/platforms/index.js'
-import { next, srcOf } from '../src/platforms/next.js'
+import { next, saidIn, srcOf } from '../src/platforms/next.js'
 import { lineTo } from './line.js'
 import { temp } from './site.js'
 
@@ -39,6 +39,34 @@ test('сайт на Next узнаётся по настройкам и по па
   assert.equal(kind({ 'package.json': SAYS, 'src/theme.ts': '' }), null)
   assert.equal(srcOf(folder({ 'src/app/page.tsx': '' }).root), 'src')
   assert.equal(srcOf(folder({ 'src/lib/a.ts': '', 'app/page.tsx': '' }).root), '.')
+})
+
+test('папка с настройками двух платформ открывается той, которую запускают её команды', () => {
+  const kind = (scripts, files = {}, said) => platformOf(folder({ 'vite.config.ts': '', 'package.json': JSON.stringify({ dependencies: { next: '^16', nuxt: '^4' }, scripts }), ...files, ...(said && { 'tasweer.json': JSON.stringify(said) }) }).root)?.name
+  const LEFT = { 'next.config.js': '' }
+  assert.equal(kind({ dev: 'vite', build: 'tsc && vite build' }, LEFT), 'vite')
+  assert.equal(kind({ test: 'vitest', dev: 'next dev' }, LEFT), 'next')
+  assert.equal(kind({ dev: 'concurrently "npm:dev:*"', 'dev:site': 'cross-env PORT=4000 vite --host' }, LEFT), 'vite')
+  assert.equal(kind({ lint: 'eslint .' }, LEFT), 'next', 'команды ничего не говорят, а настройки есть у обоих')
+  // A package that is only named says less than settings.
+  assert.equal(kind({ build: 'tsc' }, { 'pages/index.ts': '' }), 'vite')
+  assert.equal(kind({ dev: 'nuxi dev' }, { 'pages/index.vue': '' }), 'nuxt')
+  assert.equal(kind({ dev: 'node server.js' }, LEFT, { platform: 'vite' }), 'vite')
+})
+
+test('как запускать сайт, видно по его собственной команде', () => {
+  const said = (...lines) => {
+    const { bundler, port } = saidIn(folder({ 'package.json': JSON.stringify({ scripts: Object.fromEntries(lines.map((line, i) => [i ? `more${i}` : 'dev', line])) }) }).root)
+    return [bundler, port]
+  }
+  assert.deepEqual(said('next dev --turbopack -p 4000'), ['turbopack', 4000])
+  assert.deepEqual(said('next --webpack --port=4321'), ['webpack', 4321])
+  assert.deepEqual(said('next'), [null, undefined])
+  assert.deepEqual(said('PORT=4000 next dev'), [null, 4000])
+  assert.deepEqual(said('cross-env NODE_ENV=development PORT=4100 node_modules/.bin/next dev --turbo && echo -p 1'), ['turbopack', 4100])
+  assert.deepEqual(said('next build --webpack', 'next start -p 80', 'dotenv -- next dev -p 3100'), [null, 3100])
+  assert.deepEqual(said('next-sitemap --webpack'), [null, undefined])
+  assert.deepEqual(saidIn(folder({}).root), { bundler: null, port: undefined })
 })
 
 test('без установленных пакетов или со старым Next сайт не открывается, и сказано почему', async () => {

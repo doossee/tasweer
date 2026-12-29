@@ -12,6 +12,7 @@ import { asked } from './packages.js'
  * @property {string[]} [colors] names of the colour tokens; read from the styles when absent
  * @property {string[]} [wrap] providers the components need around them, as "file#Export", outermost first
  * @property {string} [alias] import path of the ui folder, from components.json
+ * @property {string} [platform] what opens a folder that has the settings of several platforms, when its scripts do not tell
  * @property {{ url: string, mode: string }[]} [urls] addresses besides localhost the project may be edited on
  * @property {{ name?: string, url: string, paths?: string[] }[]} [data] servers the page can take real data from; paths are sent there, "/api" by default
  */

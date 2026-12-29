@@ -4,7 +4,7 @@ import path from 'node:path'
 import { aside } from '../aside.js'
 import { readConfig } from '../config.js'
 import { StartError } from '../errors.js'
-import { asked, own } from '../packages.js'
+import { asked, own, scriptsIn } from '../packages.js'
 
 const CONFIGS = ['js', 'mjs', 'ts', 'cjs', 'mts', 'cts'].map((ext) => `next.config.${ext}`)
 const has = (dir, ...files) => files.some((file) => fs.existsSync(path.join(dir, file)))
@@ -14,17 +14,19 @@ const PATIENCE = 5 * 60_000
 /** Where the code of the site is. Next takes its pages from "src" only when there are none beside it. */
 export const srcOf = (root) => (!has(root, 'app', 'pages') && has(root, 'src/app', 'src/pages') ? 'src' : '.')
 
-/** What the project itself says of how it is started: `next dev --webpack -p 4000`. */
-function saidIn(root) {
-  try {
-    const { scripts = {} } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-    const all = Object.values(scripts).filter((line) => /\bnext dev\b/.test(line))
-    const line = [scripts.dev, ...all].find((one) => all.includes(one)) ?? ''
-    const [, words] = line.match(/\bnext dev\b([^&|;]*)/) ?? ['', '']
-    return { bundler: /--webpack\b/.test(words) ? 'webpack' : /--turbo(pack)?\b/.test(words) ? 'turbopack' : null, port: Number(words.match(/(?:-p|--port)[ =]?(\d+)/)?.[1]) || undefined }
-  } catch {
-    return { bundler: null, port: undefined }
+/** What else than a site the program can be asked for. Without any of it, `next` means `next dev`. */
+const OTHERS = /^(build|start|export|info|lint|telemetry|typegen|upgrade|analyze|internal|experimental-.+)$/
+/** What the project itself says of how it is started: `PORT=4000 next dev --webpack`, `next -p 4000`. */
+export function saidIn(root) {
+  for (const line of scriptsIn(root)) {
+    const [, before, words] = line.match(/^(.*?(?:^|[\s;&|("'/]))next(?=$|[\s;&|)"'])([^&|;)"']*)/) ?? []
+    if (words === undefined || OTHERS.test(words.trim().split(/\s+/)[0])) continue
+    return {
+      bundler: /--webpack\b/.test(words) ? 'webpack' : /--turbo(pack)?\b/.test(words) ? 'turbopack' : null,
+      port: Number(words.match(/(?:-p|--port)[ =]?(\d+)/)?.[1] ?? before.match(/\bPORT=["']?(\d+)/)?.[1]) || undefined,
+    }
   }
+  return { bundler: null, port: undefined }
 }
 
 /**
@@ -54,6 +56,8 @@ export const next = {
   name: 'next',
   fits: 'Next.js 15 или новее',
   isIn: (dir) => has(dir, ...CONFIGS) || ('next' in asked(dir) && has(dir, 'app', 'pages', 'src/app', 'src/pages')),
+  configs: CONFIGS,
+  programs: ['next'],
 
   async check(root) {
     const [next, react, tailwind] = ['next', 'react', 'tailwindcss'].map((name) => own(root, name))

@@ -165,9 +165,10 @@ import Card from './ui/Card.vue'
 `
   const site = await open('', { files: { 'package.json': SAYS, 'src/Page.vue': page, 'src/ui/Card.vue': CARD, 'src/ui/Badge.vue': CARD }, plugins: [vue] })
   t.after(() => site.close())
-  const said = async () => {
+  /** What the module says to a page that asks for it at this moment. */
+  const said = async (at = Date.now() - 1000) => {
     const code = await (await fetch(`${site.url}/src/Page.vue`)).text()
-    return [...code.matchAll(/_rerender_only = (\w+)/g)].map(([, value]) => value)
+    return [...code.matchAll(/_rerender_only = ([^;\n]+)/g)].map(([, value]) => (value === '__VUE_ONLY__' ? value : String(new Function(`return ${value.replace('import.meta.url', JSON.stringify(`${site.url}/src/Page.vue?t=${at}`))}`)())))
   }
   const { elements } = await site.call('model')
   const id = Object.values(elements).find((e) => e.tag === 'h1').id
@@ -177,6 +178,8 @@ import Card from './ui/Card.vue'
   await site.call('edit', { edit: { type: 'text', id, index: 0, value: 'Свежий чай' } })
   // The page may ask twice for one and the same change.
   assert.deepEqual([await said(), await said()], [['true'], ['true']])
+  // When a file that the script imports has changed after that, the page asks for the same code again, and what the script has made of the old one has to go.
+  assert.deepEqual(await said(Date.now() + 1000), ['false'])
   // The import has been there, but the script has not given it to the template so far.
   await add('Card')
   assert.deepEqual(await said(), ['false'])

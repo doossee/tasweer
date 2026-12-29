@@ -1503,10 +1503,11 @@ export class Project {
     return pages
   }
 
-  /** Addresses of the site. With a file, only of the pages that it is seen on, the closest to it first. */
+  /** Addresses of the site. With a file, only of the pages that it is seen on, the closest to it first, and `all` of them beside. */
   async pages({ file } = {}) {
     const pages = [...(await this.siteMap(this.codes(this.phrases())))]
-    return { pages: file ? closest(pages, [file]) : pages.map(([at]) => at) }
+    const all = pages.map(([at]) => at)
+    return { pages: file ? closest(pages, [file]) : all, all }
   }
 
   /**

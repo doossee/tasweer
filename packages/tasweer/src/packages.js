@@ -40,3 +40,17 @@ export function asked(root) {
     return {}
   }
 }
+
+/** The commands of the project itself, those that show its site first. */
+export function scriptsIn(root) {
+  try {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+    const { dev, start, ...others } = scripts ?? {}
+    return [dev, start, ...Object.values(others)].filter((line) => typeof line === 'string')
+  } catch {
+    return []
+  }
+}
+
+/** Whether a command starts one of these programs: `next dev`, `PORT=4000 next`, `node_modules/.bin/next build`, but neither `next-sitemap` nor `--from next.js`. */
+export const starts = (line, ...programs) => new RegExp(`(?:^|[\\s;&|("'/])(?:${programs.join('|')})(?=$|[\\s;&|)"'])`).test(line)
