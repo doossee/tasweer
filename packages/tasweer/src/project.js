@@ -785,6 +785,10 @@ export class Project {
       const looped = c.usages.some((id) => elements[id].loop)
       c.kind = c.system ? 'system' : c.usages.length > 1 || looped ? 'reused' : 'single'
     }
+    for (const el of Object.values(elements)) {
+      const { cva, slot } = components[el.component] ?? {}
+      if (el.props.asChild && !cva && !slot && LOOKLESS.test(el.tag)) el.bare = true
+    }
     const theme = this.theme()
     const colors = this.colors()
     const stale = this.stale(mods)
@@ -2130,6 +2134,9 @@ const about = (classes) => {
   return known
 }
 
+/** What only tells what a press does, a trigger of a window say, as the libraries call it. */
+const LOOKLESS = /(Trigger|Close|Cancel|Action|Anchor)$/
+
 /** Markup that does the job of a system component without using it. */
 function findHandWritten(elements, components) {
   const system = (name) => Object.values(components).find((c) => c.system && c.name === name)?.key
@@ -2149,7 +2156,7 @@ function findHandWritten(elements, components) {
     else if (el.tag === 'input' && !['checkbox', 'radio', 'file', 'range', 'hidden', 'color', 'submit'].includes(el.props.type)) name = 'Input'
     else if ((el.tag === 'span' || el.tag === 'div') && !clickable && !el.hasElements && has('radius') && has('px') && has('bg', 'borderWidth') && has('fontSize')) name = 'Badge'
     // A plain nested button inside a system one (asChild) is already styled by its parent.
-    if (el.parent && elements[el.parent]?.props.asChild) name = null
+    if (elements[el.parent]?.props.asChild && !elements[el.parent].bare) name = null
     const key = name && system(name)
     if (key) found.push({ id: el.id, component: key })
   }

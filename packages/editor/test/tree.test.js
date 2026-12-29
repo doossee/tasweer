@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { aroundAll, besides, homesOf, isFrame, isProse, meant, partAt } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isFrame, isProse, meant, partAt, reachable } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -174,4 +174,32 @@ test('what is read right before and after some words tells which of the same one
     }),
   }
   assert.deepEqual(besides(Object.assign(all[3], { ownerDocument }), 2), { before: ['Press', 'Help'], after: ['and wait', 'One'] })
+})
+
+test('what opens a window is the button there, not the trigger around it, and a link drawn as a button is the button', () => {
+  const of = (id, more) => [id, { id, owner: null, parent: null, component: null, tag: 'div', props: {}, ...more }]
+  const site = {
+    components: { Page: { kind: 'single', usages: [] }, Button: { kind: 'system', usages: ['save', 'go'] }, Trigger: { kind: 'system', usages: ['trigger'] } },
+    elements: Object.fromEntries([
+      of('page', { owner: 'Page' }),
+      of('trigger', { owner: 'Page', parent: 'page', component: 'Trigger', tag: 'DialogTrigger', props: { asChild: true }, bare: true }),
+      of('save', { owner: 'Page', parent: 'trigger', component: 'Button', tag: 'Button' }),
+      of('go', { owner: 'Page', parent: 'page', component: 'Button', tag: 'Button', props: { asChild: true } }),
+      of('link', { owner: 'Page', parent: 'go', tag: 'Link' }),
+      of('hint', { owner: 'Page', parent: 'page', tag: 'Tooltip.Trigger', props: { asChild: true }, bare: true }),
+      of('word', { owner: 'Page', parent: 'hint', tag: 'span' }),
+    ]),
+  }
+  const all = new Map()
+  const put = ([id, ...inside], parent = null) => {
+    const node = { id, parent, children: [], doms: [] }
+    all.set(id, node)
+    node.children = inside.map((child) => put(child, node))
+    return node
+  }
+  put(['page', ['trigger', ['save']], ['go', ['link']], ['hint', ['word']]])
+  const picked = (id) => reachable(site, all.get(id), null).id
+  assert.deepEqual(['save', 'link', 'word'].map(picked), ['save', 'go', 'word'])
+  assert.deepEqual(around(site, all.get('save'), null).map((n) => n.id), ['page'])
+  assert.deepEqual(layerRows(site, { roots: [all.get('page')] }, null, new Map(), new Set()).map(({ nodes, depth }) => ' '.repeat(depth) + nodes[0].id), ['page', ' save', ' go', ' word'])
 })
