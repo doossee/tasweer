@@ -131,6 +131,16 @@ export function isTyping(e: KeyboardEvent, press: string | null) {
   return !press || !/^(Mod\+|Shift\+Escape$|F\d+$)/.test(press)
 }
 
+/** Fields that nobody writes in. */
+const TICKS = /^(checkbox|radio|button|submit|reset|range|color|file|image)$/
+/** What a press of a letter is for on the site: for a text that is being typed, for the rows of a list that are looked for by it, or for nothing. */
+export function lettersFor(e: KeyboardEvent): "text" | "rows" | null {
+  const at = (e.composedPath()[0] ?? e.target) as HTMLElement
+  const field = at.closest?.<HTMLInputElement>("input, textarea")
+  if (at.isContentEditable || at.closest?.("iframe, [role=textbox]") || (field && !field.readOnly && !TICKS.test(field.type))) return "text"
+  return at.closest?.("select, [role=menu], [role=listbox], [role=combobox]") ? "rows" : null
+}
+
 export const KeysContext = createContext<Keys>(keysWith({}))
 /** Names the keys of a command the way they are printed on the keyboard. */
 export function useKeyName() {
