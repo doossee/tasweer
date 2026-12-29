@@ -750,7 +750,7 @@ export function DeviceFrame(props: Props) {
     for (const at of literals)
       found.push({
         title: at.name ? propName(at.name) : /\.(md|mdx|markdown)$/i.test(at.file) ? 'Текст страницы' : 'Текст в коде',
-        note: `строка ${at.line}`,
+        note: `${at.file.split('/').at(-1)}, строка ${at.line}`,
         file: at.file,
         write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),
       })
