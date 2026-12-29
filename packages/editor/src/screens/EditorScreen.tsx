@@ -715,8 +715,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     say(text, bad)
   }
   /** Before the files change, the page is tried at every common width. */
-  const check = () => checkWidths(path).catch(() => [])
+  const check = () => checkWidths(path, frame?.doc).catch(() => [])
   const tryApply = async (then: "apply" | "send" = "apply") => {
+    // Colours and corners take no room, so a page is as wide with them as it was.
+    if (model.edits.every((e) => e.stale || e.type === "token")) return finishers[then]()
     setChecking(true)
     let found = (await check()).filter((p) => !accepted.current.has(problemKey(p)))
     // The page may have been broken before: only what these edits have caused is worth a stop.
