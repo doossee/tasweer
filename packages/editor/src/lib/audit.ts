@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { findNamed, weighPictures, type Model, type Weight } from "@/lib/api"
 import { isDrawing } from "@/lib/drawings"
 import { lighter } from "@/lib/lighter"
-import { bentTo, fileName, holderOf, hostOf, isImage, isOneOfMany, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
+import { bentTo, fileName, holderOf, hostOf, isImage, isOneOfMany, seenUrl, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
 import type { Tree } from "@/lib/tree"
 
 /** In the order in which they matter to a visitor. */
@@ -70,12 +70,12 @@ export async function audit(model: Model, page: Page, again: () => void): Promis
   let waits = false
   for (const one of seen) {
     const { dom, src, id } = one
-    const { bytes = null, heavy: light = false, moves } = weights.get(src) ?? {}
+    const { bytes = null, heavy: light = false, itself, moves } = weights.get(src) ?? {}
     /** `key` is what makes two of them the same to the person: the picture itself, or its place in the code. */
     const add = (flaw: Flaw, key: string, size: Size | null = null, shown: Size | null = null) => {
       const same = found[flaw].get(key)
       if (same) same.doms.push(dom)
-      else found[flaw].set(key, { key, src, doms: [dom], size, bytes, moves, light, shown })
+      else found[flaw].set(key, { key, src, doms: [dom], size, bytes, itself, moves, light, shown })
     }
     if (isSilent(dom)) add("silent", id)
     // The page has taken one of several files, and it alone knows which one and what has come of that.
@@ -84,7 +84,8 @@ export async function audit(model: Model, page: Page, again: () => void): Promis
       if (complete && !naturalWidth) add("closed", src)
       continue
     }
-    const size = sizeOf(`${src} ${bytes}`, src, again)
+    const url = seenUrl(model, src)
+    const size = sizeOf(`${url} ${bytes}`, url, again)
     waits ||= size === undefined
     if (bytes !== null && bytes >= HEAVY) add("heavy", src, size)
     if (size === null) add("closed", src)
@@ -142,9 +143,9 @@ export type Light = { src: string; file: File; was: number }
 /** Lighter files for those that need them, each for the widest of its places. One after another: a photo takes a lot of room while it is open. */
 export async function lightenAll(heavy: Flawed[]): Promise<Light[]> {
   const all: Light[] = []
-  for (const { src, bytes, size, doms, light } of heavy) {
+  for (const { src, bytes, itself, size, doms, light } of heavy) {
     if (!light || !size) continue
-    const file = await lighter({ url: src, name: fileName(src), bytes: bytes! }, Math.max(...doms.map((dom) => widthOn(dom, size)))).catch(() => null)
+    const file = await lighter({ url: src, name: fileName(src), bytes: bytes!, itself }, Math.max(...doms.map((dom) => widthOn(dom, size)))).catch(() => null)
     if (file) all.push({ src, file, was: bytes! })
   }
   return all

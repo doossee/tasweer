@@ -598,7 +598,9 @@ export const Page = () => cups.map((cup) => <a key={cup.title} href={\`/photos/\
   })
   const { why, places } = await site.call('image', { ids: [site.by('img'), site.by('a')], src: '/thumbs/tea.jpg' })
   assert.deepEqual([why, places], ['Эта картинка приходит из данных, а не из кода сайта.', []])
-  await assert.rejects(site.lighten(['/thumbs/tea.jpg', webp(1)]), /приходит из данных/)
+  // A lighter one is still the same picture.
+  await site.lighten(['/thumbs/tea.jpg', jpg(3)])
+  assert.deepEqual(await site.changes(), { code: '', pictures: ['public/thumbs/tea.jpg'] })
 })
 
 test('из картинок проекта первыми идут самые вероятные', async (t) => {
@@ -830,8 +832,8 @@ export function Page() {
   assert.deepEqual(model.edits.map((e) => e.file).sort(), ['public/pics/tea-2.webp', 'src/data.json'])
   await site.lighten(['/pics/sky.png', webp(4)])
   assert.match((await site.changes()).code, /\+ +<main style=\{\{ backgroundImage: 'url\("\/pics\/sky\.webp"\)' \}\}>\n\+ +<h1 className="bg-\[url\(\/pics\/sky\.webp\)\] p-2">/)
-  // Nobody but the data knows of it.
-  await assert.rejects(site.lighten(['/pics/far.jpg', webp(3)]), /приходит из данных/)
+  // Nobody but the data knows of it, so it has to go on by its name.
+  await assert.rejects(site.lighten(['/pics/far.jpg', webp(3)]), /ждёт здесь файл \.jpg/)
 })
 
 test('легче предлагают сделать только ту картинку, которой это нужно', async (t) => {
@@ -848,7 +850,11 @@ test('легче предлагают сделать только ту карт�
   const weigh = async (src) => Object.values((await site.call('picture-weigh', { all: [src] })).weights[0])
   assert.deepEqual(await weigh('/src/assets/hero.jpg?t=1'), [mega.length + 8, true])
   assert.deepEqual(await weigh('/tea.jpg'), [8, false])
-  assert.deepEqual(await weigh('/unknown.jpg'), [mega.length + 8, false], 'код её не называет')
+  // The code does not name it, and a lighter one can only come under the same name.
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/unknown.jpg'] })).weights, [{ bytes: mega.length + 8, heavy: true, itself: true }])
+  const [edit] = (await site.lighten(['/unknown.jpg', jpg(5)])).edits
+  assert.deepEqual([edit.type, edit.file, edit.picture.light, await weigh('/unknown.jpg')], ['asset', 'public/unknown.jpg', true, [8, false]])
+  await assert.rejects(site.lighten(['/unknown.jpg', webp(5)]), /ждёт здесь файл \.jpg/)
   assert.deepEqual(await weigh('https://example.com/hero.jpg'), [null, false])
   const { weights } = await site.call('picture-weigh', { all: ['/steam.webp', '/tea.jpg'] })
   assert.deepEqual(weights, [{ bytes: moving[1].length, heavy: false, moves: true }, { bytes: 8, heavy: false }])
@@ -857,7 +863,8 @@ test('легче предлагают сделать только ту карт�
   assert.deepEqual(await weigh('/src/assets/gora.jpg'), [mega.length + 8, true])
 })
 
-test('адрес, который код собирает из данных, у других картинок тот же, и одной из них его не отдать', async (t) => {
+test('где код собирает адрес из данных, другая картинка ложится под прежнее имя, и остальные не меняются', async (t) => {
+  const names = ['pies/apple', 'pies/cherry', 'pies/autumn', 'posts/tea/cover', 'images/day']
   const site = await gallery(t, {
     'src/Page.tsx': `import { cdn } from './cdn'
 
@@ -874,26 +881,65 @@ export function Page({ slug, isDark }) {
       <img src={\`\${cdn}/pies/apple.jpg\`} alt="" />
       <img src={\`\${host}/pies/cherry.jpg\`} alt="" />
       <img src={\`/pies/\${season}.jpg\`} alt="" />
+      {pies.map((pie) => <img key={pie} src={\`https://photos.example.com/\${pie}.jpg\`} alt="" />)}
     </main>
   )
 }
 `,
     'src/cdn.ts': 'export const cdn = import.meta.env.VITE_CDN\n',
-    ...Object.fromEntries(['pies/apple', 'pies/cherry', 'pies/autumn', 'posts/tea/cover', 'images/day'].map((name, i) => [`public/${name}.jpg`, jpg(i)])),
+    ...Object.fromEntries(names.map((name, i) => [`public/${name}.jpg`, jpg(i)])),
   })
   const ask = async (src, tag, n) => {
     const { why, places } = await site.call('image', { src, ids: [site.by(tag, n)] })
-    return why ?? places.map(({ name, line }) => `${name} ${line}`).join()
+    return why ?? places.map(({ name, line, file, itself }) => (itself ? file : `${name} ${line}`)).join()
   }
-  const refused = /собирает из данных, и вместе с ней сменились бы другие/
-  for (const [src, tag, n] of [['/pies/apple.jpg', 'img', 0], ['/pies/cherry.jpg', 'img', 0], ['/posts/tea/cover.jpg', 'img', 1], ['/images/day.jpg', 'main', 0]]) {
-    assert.match(await ask(src, tag, n), refused)
-    await assert.rejects(site.replace(src, site.by(tag, n), 'tea.jpg', jpg(9)), refused)
-  }
+  for (const [src, tag, n] of [['/pies/apple.jpg', 'img', 0], ['/pies/cherry.jpg', 'img', 0], ['/posts/tea/cover.jpg', 'img', 1], ['/images/day.jpg', 'main', 0]]) assert.equal(await ask(src, tag, n), `public${src}`)
   // Where the site has its pictures the code may leave to the settings.
   assert.deepEqual([await ask('/pies/apple.jpg', 'img', 2), await ask('/pies/cherry.jpg', 'img', 3), await ask('/pies/autumn.jpg', 'img', 4)], ['src 13', 'src 14', 'src 15'])
-  await site.replace('/pies/apple.jpg', site.by('img', 2), 'tea.jpg', jpg(9))
-  assert.match((await site.changes()).code, /-.*\$\{cdn\}\/pies\/apple\.jpg.*\n\+ *<img src="\/images\/tea\.jpg" alt="" \/>$/)
+  // Another site keeps its files to itself.
+  const refused = /собирает из данных, и вместе с ней сменились бы другие/
+  assert.match(await ask('https://photos.example.com/apple.jpg', 'img', 5), refused)
+  await assert.rejects(site.replace('https://photos.example.com/apple.jpg', site.by('img', 5), 'tea.jpg', jpg(9)), refused)
+
+  const put = (n, bytes = jpg(n)) => site.replace('/pies/apple.jpg', site.by('img'), 'Чай.jpg', bytes)
+  const shown = async (name) => Buffer.from(await (await fetch(`${site.url}/${name}.jpg`)).arrayBuffer())
+  await put(8)
+  const { edits } = await put(9)
+  assert.deepEqual(edits.map((e) => [e.type, e.file, e.quiet, e.picture.src, e.id]), [['asset', 'public/pies/apple.jpg', undefined, '/pies/apple.jpg', site.by('img')]])
+  assert.deepEqual(await site.changes(), { code: '', pictures: ['public/pies/apple.jpg'] })
+  assert.deepEqual([await shown('pies/apple'), await shown('pies/cherry')], [jpg(9), jpg(1)])
+  // What is in a file is of the kind that its name says.
+  await assert.rejects(put(7, png(7)), /ждёт здесь файл \.jpg/)
+  assert.deepEqual((await site.call('model')).edits.map((e) => e.kept), edits.map((e) => e.kept))
+
+  await site.call('apply', {})
+  assert.deepEqual([site.read('public/pies/apple.jpg'), site.read('public/pies/cherry.jpg')], [jpg(9), jpg(1)])
+  await site.call('undo', {})
+  assert.deepEqual([site.read('public/pies/apple.jpg'), await shown('pies/apple')], [jpg(0), jpg(9)])
+  // With the picture that is there already nothing is left to change.
+  assert.deepEqual((await put(0)).edits, [])
+  assert.deepEqual(await shown('pies/apple'), jpg(0))
+})
+
+test('картинка, которую код берёт с сервера или из папки, тоже меняется под своим именем', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `const photos = Object.values(import.meta.glob('./photos/*.jpg', { eager: true, import: 'default' }))
+
+export const Page = ({ post }) => (
+  <main>
+    <img src={post.image} alt="" />
+    {photos.map((photo) => <img key={photo} src={photo} alt="" />)}
+  </main>
+)
+`,
+    'src/page.css': '.hero { background: url(/images/sky.jpg) }\n',
+    'public/images/tea.jpg': jpg(1), 'public/images/sky.jpg': jpg(2), 'src/photos/one.jpg': jpg(3), 'src/photos/two.jpg': jpg(4),
+  })
+  await site.replace('/images/tea.jpg', site.by('img'), 'Чашка.jpg', jpg(5))
+  await site.replace('/src/photos/two.jpg', site.by('img', 1), 'Мост.jpg', jpg(6))
+  assert.deepEqual(await site.changes(), { code: '', pictures: ['public/images/tea.jpg', 'src/photos/two.jpg'] })
+  // A place of the styles has this one too, and there it was not meant.
+  assert.match((await site.call('image', { src: '/images/sky.jpg', ids: [site.by('img')] })).why, /приходит из данных/)
 })
 
 test('картинки с других сайтов становятся файлами проекта все сразу', async (t) => {

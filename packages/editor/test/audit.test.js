@@ -7,7 +7,7 @@ const look = ({ look }) => ({ objectFit: 'fill', backgroundImage: 'none', ...loo
 globalThis.location = { origin: SITE.slice(0, -1), href: SITE }
 globalThis.window = { getComputedStyle: look }
 const { audit } = await import('../src/lib/audit.ts')
-const { bentTo } = await import('../src/lib/photos.ts')
+const { bentTo, seenUrl } = await import('../src/lib/photos.ts')
 
 const ownerDocument = { baseURI: SITE, defaultView: { getComputedStyle: look } }
 const FAR = 'https://example.com'
@@ -25,7 +25,7 @@ const page = (blocks) => {
     byId.get(id).forEach((node) => byDom.set(node.doms[0], node))
   }
   const all = [...byId.values()].flat()
-  return [{ elements, components: {} }, { doc: { body: { querySelectorAll: () => all.flatMap(({ doms }) => doms) } }, tree: { roots: all, all, byDom, byId } }]
+  return [{ elements, components: {}, edits: [] }, { doc: { body: { querySelectorAll: () => all.flatMap(({ doms }) => doms) } }, tree: { roots: all, all, byDom, byId } }]
 }
 
 /** Looks until all the pictures have come. */
@@ -82,4 +82,19 @@ test('a picture is out of shape only when that is seen', () => {
   // One that fills its place, or keeps its shape in it, is as it should be, and a drawing always is.
   assert.deepEqual(['cover', 'contain'].map((objectFit) => isBent(400, 400, { css: { objectFit } })), [false, false])
   assert.equal(isBent(400, 400, {}, '/a.svg'), false)
+})
+
+test('a file that gets another picture is not mistaken for the one that has been seen', () => {
+  const src = '/pies/apple.jpg'
+  const seen = (...kept) => seenUrl({ edits: kept.map((kept) => ({ type: 'asset', kept, picture: { src } })) }, src)
+  assert.equal(seen(), src)
+  const [first, second] = [seen('a.jpg'), seen('a.jpg', 'b.jpg')]
+  assert.match(`${first} ${second}`, /a\.jpg.* .*b\.jpg/)
+  assert.equal(seen('a.jpg', 'b.jpg'), second)
+  // The draft is gone: its picture is in the file now, or the one from before is there again.
+  const after = seen()
+  assert.notEqual(after, src)
+  assert.equal(seen(), after)
+  assert.notEqual((seen('a.jpg'), seen()), after)
+  assert.equal(seenUrl({ edits: [] }, '/pies/cherry.jpg'), '/pies/cherry.jpg')
 })
