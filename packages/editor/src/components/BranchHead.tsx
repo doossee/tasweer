@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { ArrowDown, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Undo2 } from "lucide-react"
+import { ArrowDown, ArrowRight, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Undo2 } from "lucide-react"
 
 import type { Say, Send } from "@/App"
 import { Button } from "@/components/ui/button"
@@ -16,12 +16,13 @@ type Props = { model: Model; send: Send; say: Say; /** Both sides have changed t
 
 const MANY = 8
 
-function news({ fresh, ahead, upstream, branch, failed }: Git) {
+function news({ fresh, ahead, upstream, branch, base, failed }: Git) {
   if (!branch) return "Открыт отдельный коммит, а не ветка"
   if (fresh) return plural(fresh, "новое изменение", "новых изменения", "новых изменений")
   if (failed) return "Не получилось узнать, есть ли новое"
+  if (base?.over) return `Всё из неё уже в ${base.name}`
   if (!upstream) return "Есть только на этом компьютере"
-  return ahead ? `Новее, чем на сервере, на ${plural(ahead, "коммит", "коммита", "коммитов")}` : "Самая свежая версия"
+  return ahead ? "Новее, чем на сервере" : "Самая свежая версия"
 }
 
 /** Where the folder goes: to another `branch`, or nowhere, and it gets what is new in the branch `from` which its own one is for. With neither of them it gets the newest version of its branch. */
@@ -143,7 +144,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
               {news(git)}
             </Count>
           ) : (
-            <PanelNote title={git.failed ?? undefined}>{news(git)}</PanelNote>
+            <PanelNote title={git.failed ?? (git.ahead ? `На сервере ещё нет ${plural(git.ahead, "коммита", "коммитов", "коммитов")} этой ветки` : undefined)}>{news(git)}</PanelNote>
           )}
         </div>
         {(git.behind > 0 || (moving && !moving.from)) && (
@@ -172,18 +173,27 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           Вернуть как было до обновления
         </RowButton>
       )}
-      {base && base.fresh > 0 && (
+      {base && (base.fresh > 0 || base.over) && (
         <>
           <div className="flex items-center">
-            <RowButton data-from={base.name} disabled={Boolean(moving)} title={`Ваша ветка получит свежий код из ${base.name}. Ваши правки и незаконченные файлы останутся.`} onClick={() => move({ from: base.name })}>
-              {moving?.from ? <LoaderCircle className="animate-spin" /> : <ArrowDown />}
-              <span className="flex-1 truncate">Взять новое из {base.name}</span>
-            </RowButton>
-            <Count open={list === "base"} className="px-2" onToggle={() => toggle("base")}>
-              {plural(base.fresh, "изменение", "изменения", "изменений")}
-            </Count>
+            {base.over ? (
+              <RowButton data-over={base.name} disabled={Boolean(moving)} title={`Откроется свежая версия ветки ${base.name}. Ваши правки и незаконченные файлы останутся.`} onClick={() => move({ branch: base.name })}>
+                {moving?.branch ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
+                <span className="flex-1 truncate">Открыть {base.name}</span>
+              </RowButton>
+            ) : (
+              <RowButton data-from={base.name} disabled={Boolean(moving)} title={`Ваша ветка получит свежий код из ${base.name}. Ваши правки и незаконченные файлы останутся.`} onClick={() => move({ from: base.name })}>
+                {moving?.from ? <LoaderCircle className="animate-spin" /> : <ArrowDown />}
+                <span className="flex-1 truncate">Взять новое из {base.name}</span>
+              </RowButton>
+            )}
+            {base.fresh > 0 && (
+              <Count open={list === "base"} className="px-2" onToggle={() => toggle("base")}>
+                {plural(base.fresh, "изменение", "изменения", "изменений")}
+              </Count>
+            )}
           </div>
-          {list === "base" && <News from={base.name} count={base.fresh} />}
+          {base.fresh > 0 && list === "base" && <News from={base.name} count={base.fresh} />}
         </>
       )}
       <RowButton aria-expanded={list === "branches"} disabled={!others.length} className="disabled:opacity-40" onClick={() => toggle("branches")}>

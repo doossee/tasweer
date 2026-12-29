@@ -901,8 +901,8 @@ export default function tasweer(given = {}, chosen = false) {
      */
     const newsFor = async ({ branch, upstream, behind }) => {
       const server = branch && (await repo.serverOf(upstream))
-      const { base, fresh, ahead } = server ? await repo.standing(branch, server, upstream) : {}
-      return { fresh: behind && Math.max(1, fresh), base: base && upstream !== `${server}/${base}` ? { name: base, fresh: ahead } : null }
+      const { base, fresh, ahead, over } = server ? await repo.standing(branch, server, upstream) : {}
+      return { fresh: behind && Math.max(1, fresh), base: base && upstream !== `${server}/${base}` ? { name: base, fresh: ahead, over } : null }
     }
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
