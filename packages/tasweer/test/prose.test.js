@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { findProse, headingOver, proseAt, saidIn, sentencesOf, writeProse } from '../src/prose.js'
+import { findProse, headingOver, picturesIn, proseAt, saidIn, sentencesOf, writeProse } from '../src/prose.js'
 import { open } from './site.js'
 
 const HELP = `---
@@ -150,4 +150,38 @@ test('текст из файла правится на сайте, виден с
   } finally {
     await site.close()
   }
+})
+
+test('картинки длинного текста читаются так, как их пишут в Markdown', () => {
+  const text = `---
+title: "Как мы варим"
+cover: /images/cover.jpg
+gallery:
+  - '/images/one.jpg'
+  - /images/two.jpg
+---
+# Кофе
+
+![Зерно \\[свежее\\]](/images/grain.jpg "Зерно") и [![](/thumbs/cup.jpg)](/photos/cup.jpg)
+
+![Чай с мятой](</images/green tea.jpg>) ![](/images/a_(1).jpg) ![](images/my\\_photo.jpg) ![][map]
+
+<figure><img alt="Карта" src="https://a.example/map?w=1&amp;h=2" /></figure>
+<Shot image='/images/shot.png' href="/images/big.png" />
+
+[map]: ../map.png "Карта"
+
+Пишется так: \`![](/images/no.jpg)\`.
+
+\`\`\`md
+![](/images/neither.jpg)
+\`\`\`
+`
+  const found = picturesIn(text)
+  assert.deepEqual(found.map((p) => [p.address, p.about]), [
+    ['/images/cover.jpg', 'Как мы варим'], ['/images/one.jpg', 'Как мы варим'], ['/images/two.jpg', 'Как мы варим'],
+    ['/images/grain.jpg', 'Зерно \\[свежее\\]'], ['/thumbs/cup.jpg', null], ['/images/green tea.jpg', 'Чай с мятой'], ['/images/a_(1).jpg', null], ['images/my_photo.jpg', null],
+    ['https://a.example/map?w=1&h=2', null], ['/images/shot.png', null], ['../map.png', null],
+  ])
+  assert.deepEqual(found.map((p) => text.slice(p.start, p.end)).filter((words, i) => words !== found[i].address), ['images/my\\_photo.jpg', 'https://a.example/map?w=1&amp;h=2'])
 })

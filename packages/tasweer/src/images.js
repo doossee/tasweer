@@ -10,8 +10,10 @@ import { EditError } from './errors.js'
 import { placeless } from './exif.js'
 import { addImports, dropImports, quoteOf } from './imports.js'
 import { sameEnds, step } from './layout.js'
+import { plainText } from './literals.js'
 import { madeAround, references, topNames } from './names.js'
 import { parseModule, parseSource, tagName } from './parse.js'
+import { around, isText, picturesIn } from './prose.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
@@ -25,6 +27,8 @@ const [UNKNOWN, VARIES] = ['\0', '\x01']
 const FOLDERS = { import: ['assets/images', 'assets/img', 'assets/pictures', 'assets', 'images', 'img'], address: ['images', 'img', 'assets/images', 'assets/img', 'pictures', 'assets'] }
 /** At the top of the public folder these stand for the site itself, in a tab of the browser or on a phone, and no page shows them. */
 const SIGNS = /^(favicon|apple-touch-icon|android-chrome|mstile|safari-pinned-tab|maskable|pwa-|icon-?\d)/i
+/** Long texts: help and articles. */
+const TEXT = /\.(md|mdx|markdown)$/i
 /** Data of the site may be large, and what is larger than this is no list of a page. */
 const MOST_DATA = 2_000_000
 /** Folders of small drawings: a photo has no place there. */
@@ -281,10 +285,10 @@ export class Images {
 
   /**
    * Where the code says which picture this is.
-   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string }} asked `ids` are the elements that the picture comes through, the nearest first, `src` is its address on the page, and `sheet` says that the styles of the site have put it there. In a list `nth` is its place in the row and how many there are, the same for the rows around, and `words` stand there with it
+   * @param {{ ids?: string[], src: string, sheet?: boolean, nth?: [number, number][], words?: string, beside?: { before: string[], after: string[] } }} asked `ids` are the elements that the picture comes through, the nearest first, `src` is its address on the page, and `sheet` says that the styles of the site have put it there. In a list `nth` is its place in the row and how many there are, the same for the rows around, and `words` stand there with it. `beside` is what is read before and after a picture that no tag of the code shows, as in an article
    * @returns {Promise<object[]>} one place, or several that only the person can tell apart
    */
-  async find({ ids = [], src, sheet = false, nth = [], words = '' }) {
+  async find({ ids = [], src, sheet = false, nth = [], words = '', beside }) {
     this.why = null
     const shown = this.shown(src)
     const [files, onWay] = [[], []]
@@ -306,6 +310,8 @@ export class Images {
       }
     }
     if (this.why) return this.itself(shown)
+    const written = beside ? this.inTexts(shown, beside, 1) : []
+    if (written.length) return written
     // One picture may stand for many things of a list. The words beside it tell which one is meant, and so does its place in the row.
     const closer = (places, test) => {
       const found = places.filter(test)
@@ -316,12 +322,52 @@ export class Images {
     /** The same file in a list that says something else and stands in another row: the page has its picture from somewhere else. */
     const isOther = (place) => Boolean(words.trim() && place.about && place.lists.length) && !isNamed(place) && !nth.some((row) => isAt(row)(place))
     const styles = sheet ? this.sheets.flatMap((file) => this.styled(file, shown)) : []
-    const all = styles.length ? styles : await this.nearest(files, shown, isOther)
+    const found = styles.length ? styles : await this.nearest(files, shown, isOther)
+    const all = found.length ? found : this.inTexts(shown, beside)
     return nth.reduce((places, row) => closer(places, isAt(row)), closer(all, isNamed))
   }
 
   get sheets() {
     return this.project.filesLike(/\.(css|scss|sass|less)$/)
+  }
+
+  /** Long texts with their contents, drafts included: those that the page has loaded, and those that lie where the code or the public folder is. */
+  get texts() {
+    const { project } = this
+    return (this.read ??= project.prose([...project.loaded(), ...project.filesLike(TEXT)], true))
+  }
+
+  /**
+   * Places of long texts that show the picture. Of several those are meant that have the same words around them as the picture on the page, which are read `before` and `after` it.
+   * One that a tag of the code shows may stand for a text itself, and then it is named where the text begins.
+   * @param {number} [least] so many of the words around have to be the same
+   */
+  inTexts(shown, { before = [], after = [] } = {}, least = 0) {
+    const found = this.texts.flatMap(([file, text]) => this.inText(file, text, shown))
+    const inside = before.length || after.length ? found.filter((place) => !place.isSign) : []
+    const all = inside.length ? inside : found
+    const [left, right] = [before, after].map((texts) => texts.map(plainText).filter(Boolean))
+    const counts = all.map((place) => around(place.file, place.text, place, left, right))
+    return all.filter((_, i) => counts[i] === Math.max(least, ...counts))
+  }
+
+  inText(file, text, shown) {
+    return picturesIn(text).flatMap(({ address, ...place }) => {
+      const target = this.targetIn(address, file, shown)
+      return this.isShown(target, shown) ? [{ ...place, file, text, target, name: null, line: text.slice(0, place.start).split('\n').length }] : []
+    })
+  }
+
+  /** What an address in a long text leads to. One that does not start at the top is meant from the file or from the page, and both may be behind it. */
+  targetIn(address, from, shown) {
+    const way = decoded(address.split(/[?#]/)[0])
+    if (address.startsWith('/') || isFar(address)) {
+      const file = this.fileAt(address)
+      return file ? { file } : { address, full: normal(address) }
+    }
+    const end = `/${way.replace(/^(\.{1,2}\/)+/, '')}`
+    const file = shown.file?.endsWith(end) ? shown.file : this.isHere(path.posix.join(dirOf(from), way))
+    return file ? { file, beside: true } : { address, full: '' }
   }
 
   /** The file itself, where the code does not say what it is called: under the same name another picture comes in the place of this one alone. */
@@ -345,7 +391,7 @@ export class Images {
     const wanted = [...this.codes].filter(([, code]) => has(code) || passed.some((one) => code.includes(one))).map(([file]) => file)
     const data = this.data().filter((file) => has(this.project.text(file) ?? ''))
     // It comes from a folder that is read as a whole, or from a server.
-    if (!wanted.length && !data.length && !this.sheets.some((file) => has(this.project.text(file) ?? ''))) return this.itself(shown)
+    if (!wanted.length && !data.length && !this.sheets.some((file) => has(this.project.text(file) ?? '')) && !this.texts.some(([, text]) => has(text))) return this.itself(shown)
     const used = await Promise.all(files.flatMap((file) => (this.plain(file)?.imports ?? []).map((i) => this.importOf(i.source, file))))
     const groups = [files, used, [...wanted, ...data]].map((group) => [...new Set(group)].filter((file) => wanted.includes(file) || data.includes(file)))
     for (const group of groups) {
@@ -417,6 +463,14 @@ export class Images {
     return found
   }
 
+  /** The same of long texts: other articles tell where a picture of one belongs. */
+  ofTexts() {
+    return this.texts.flatMap(([from, text]) => picturesIn(text).flatMap(({ address }) => {
+      const file = address.startsWith('/') ? this.fileAt(address) : null
+      return file && this.isShared(file) ? [{ from, file, source: address, form: 'address' }] : []
+    }))
+  }
+
   isShared(file) {
     const { shared } = this.project
     return Boolean(shared) && file.startsWith(`${shared}/`)
@@ -437,7 +491,7 @@ export class Images {
   async folder(from, vector, only = null) {
     const { project } = this
     const src = project.rel(project.src)
-    const examples = (await this.examples()).filter((e) => !e.file.startsWith('..') && (!only || e.form === only))
+    const examples = [...(await this.examples()), ...(isText(from) ? this.ofTexts() : [])].filter((e) => !e.file.startsWith('..') && (!only || e.form === only))
     const rated = new Map()
     for (const e of examples) {
       const alike = isVector(e.file) === vector
@@ -619,7 +673,8 @@ export class Images {
   }
 
   /** Nothing but an address will do in classes, in data that cannot import anything, and where the code makes something of the address first. */
-  takesAddress({ mod, node, near, name, given }) {
+  takesAddress({ mod, node, near, name, given, text }) {
+    if (text !== undefined) return true
     if (!mod || near || node.type === 'Identifier') return false
     const inner = innerOf(mod, node)
     return name === 'className' || Boolean(given) || /\.json$/.test(mod.file) || isClass(inner) || (!/\burl\(/.test(inner) && isPiece(inner))
@@ -847,6 +902,11 @@ export class Images {
 
   async inCode(place, file, { pair, picture, id }) {
     let after
+    if (place.text !== undefined) {
+      const { text, start, end, target } = place
+      const next = target.file && dirOf(target.file) === dirOf(file) ? swapped(text.slice(start, end), path.posix.basename(target.file), coded(path.posix.basename(file))) : null
+      return this.put(place.file, text, text.slice(0, start) + (next ?? this.addressOf(file)) + text.slice(end), { pair, picture, id })
+    }
     if (place.css !== undefined) {
       const { css, start, end, target } = place
       const address = this.isShared(file) ? this.addressOf(file) : path.posix.relative(dirOf(place.file), file).replace(/^(?!\.)/, './')
@@ -981,6 +1041,7 @@ export class Images {
       const strings = (await this.namedIn(at, code)).filter((e) => e.file === old).map(({ start, source }) => ({ start, end: start + source.length }))
       change(at, code, [...strings, ...this.styled(at, { file: old }, code)])
     }
+    for (const [at, text] of this.texts) change(at, text, this.inText(at, text, { file: old }))
     for (const at of this.sheets) change(at, project.text(at) ?? '', this.styled(at, { file: old }))
     return changes
   }
