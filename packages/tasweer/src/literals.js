@@ -1,5 +1,6 @@
 // Words on the page that the markup does not hold: `{ title: 'Orders' }` in a list, or
 // `<Header title="Orders" />`. Finds them in the code and puts other words in their place.
+import { quotedIn } from './dialect.js'
 import { children, parseSource } from './parse.js'
 
 /** Attributes and calls whose strings are never read by a visitor. */
@@ -28,7 +29,9 @@ export function stringsIn(file, code) {
   }
   const found = []
   let aside = false
-  const add = (node, value, more) => found.push({ value, start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
+  // Code of a template of Vue stands between quotes itself.
+  const inside = ({ start, end }) => ast.sfc?.quoted.some((q) => q.start <= start && q.end >= end)
+  const add = (node, value, more) => found.push({ value, ...(ast.sfc && { vue: inside(node) ? 'quoted' : 'plain' }), start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
   const visit = (node, name, attribute, own) => {
     if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
     if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, own: true, markup: true })
@@ -93,12 +96,15 @@ export function literalsBy(file, code) {
 }
 
 /** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */
-export function writeLiteral(code, { start, end, attribute, value: was }, words) {
+export function writeLiteral(code, { start, end, attribute, value: was, vue }, words) {
   const quote = code[start]
   const value = was.match(/^\s*/)[0] + words + was.match(/\s*$/)[0]
   let text
-  if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
+  if (attribute && vue) text = quotedIn(value, quote)
+  else if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
   else if (quote === '`') text = `\`${value.replace(/[`\\]|\$(?=\{)/g, '\\$&')}\``
   else text = quote + JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replaceAll(quote, `\\${quote}`) + quote
+  // The quotes around the code would end there.
+  if (vue === 'quoted' && !attribute) text = quote + text.slice(1, -1).replace(/"/g, '&quot;') + quote
   return code.slice(0, start) + text + code.slice(end)
 }

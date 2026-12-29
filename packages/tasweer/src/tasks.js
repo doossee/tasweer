@@ -174,10 +174,10 @@ const short = (text) => (text.length > 200 ? `${text.slice(0, 200)}…` : text).
 
 /**
  * What Claude is told.
- * @param {{ uiDir: string, resumed?: boolean, place?: (turn: number) => string | null, others?: { label: string, text: string, answer: string }[], given?: Given[] }} about
+ * @param {{ uiDir: string, platform?: string, resumed?: boolean, place?: (turn: number) => string | null, others?: { label: string, text: string, answer: string }[], given?: Given[] }} about
  *   `resumed` – Claude remembers the talk itself. `place` – where the changes of an earlier message are now. `others` – what was asked about other elements.
  */
-export function prompt(task, { uiDir, resumed = false, place = () => null, others = [], given = [] }) {
+export function prompt(task, { uiDir, platform = 'React', resumed = false, place = () => null, others = [], given = [] }) {
   const asked = unanswered(task)
   const earlier = task.turns.slice(0, task.turns.length - asked.length)
   const said = ({ text, details, pictures }) => text + (details ? `\n\n${details}` : '') + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
@@ -190,7 +190,7 @@ export function prompt(task, { uiDir, resumed = false, place = () => null, other
     also.length > 0 && `Вместе с ним выбраны и другие, просьба касается всех: ${also.map((o) => `${o.label} (${o.file}:${o.line})`).join(', ')}`,
   ].filter(Boolean)
   const parts = [
-    !resumed && 'Ты правишь код сайта на React вместе с человеком. Он смотрит на страницу в визуальном редакторе, выбирает на ней элемент и пишет, что изменить. Твои правки сразу появляются у него на странице.',
+    !resumed && `Ты правишь код сайта на ${platform} вместе с человеком. Он смотрит на страницу в визуальном редакторе, выбирает на ней элемент и пишет, что изменить. Твои правки сразу появляются у него на странице.`,
     resumed && `Человек пишет дальше. ${PLACED[place(earlier.length - 1)] ?? ''} Код мог измениться с прошлого раза, поэтому перед правкой прочитай файл заново.`.replace('  ', ' '),
     [...(task.element ? [`Элемент: ${task.label}`, `Место: ${task.file}:${task.line}`] : []), ...where, ...(task.element ? ['Код элемента:', task.code] : [])].join('\n'),
     !resumed && others.length > 0 && `Недавно человек просил и о другом:\n${others.map((o) => `- ${o.label}: «${short(o.text)}». Ответ: ${short(o.answer)}`).join('\n')}`,
@@ -219,6 +219,7 @@ export class Tasks {
    * @param {{
    *   root: string,
    *   uiDir: () => string,
+   *   platform?: string,
    *   drafted: (task: object) => { file: string, code: string }[],
    *   picture?: (name: string) => string,
    *   assets?: { read: (kept: string) => Buffer, put: (bytes: Buffer, kind: string) => string },
@@ -316,7 +317,7 @@ export class Tasks {
       this.hear(task, signal, { step: 'Думает' })
       // From here on a new message belongs to the next run.
       const asked = unanswered(task)
-      const about = { uiDir: this.host.uiDir(), place: (i) => this.host.place?.(task, i) ?? null, others: this.host.others?.(task), given }
+      const about = { uiDir: this.host.uiDir(), platform: this.host.platform, place: (i) => this.host.place?.(task, i) ?? null, others: this.host.others?.(task), given }
       const [whole, next] = [prompt(task, about), prompt(task, { ...about, resumed: true })]
       const again = () => ask(whole, cwd, signal, on)
       const { text: answer } = await (task.claude

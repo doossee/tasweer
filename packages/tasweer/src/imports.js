@@ -35,6 +35,7 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
   const locals = new Map()
   const hidden = hiddenAt(mod, place)
   const missing = new Map()
+  const fresh = []
   for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false } of wanted) {
     const sources = [importPath, ...resolved]
     const alone = /^(\*|default)$/.test(imported)
@@ -47,6 +48,7 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     locals.set(component, local)
     if (known || !importPath) continue
     taken.add(local)
+    if (!typeOnly) fresh.push(local)
     // A line of types takes either such a name or a list of them.
     const key = `${importPath} ${typeOnly} ${typeOnly && alone ? local : ''}`
     const from = missing.get(key) ?? { importPath, typeOnly, named: [], sources }
@@ -56,8 +58,29 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     missing.set(key, from)
   }
   const lines = [...missing.values()].sort((a, b) => rank(a.importPath) - rank(b.importPath) || compare(a.importPath, b.importPath)).map((from) => addLine(s, mod, from)).filter(Boolean)
-  if (lines.length) addFirst(s, mod, lines.join('\n'))
+  if (lines.length) (mod.sfc ? addScript : addFirst)(s, mod, lines.join('\n'))
+  if (mod.sfc && !mod.sfc.setup) tellOptions(s, mod, fresh)
   return locals
+}
+
+/** The first imports of a Vue file go to its script. A file that is all template gets one. */
+function addScript(s, { code, sfc }, lines) {
+  const block = sfc.setup ?? sfc.plain
+  if (!block) return void s.prependLeft(0, `<script setup>\n${lines}\n</script>\n\n`)
+  s.appendRight(block.start, `\n${lines}${code.slice(block.start, block.end).trim() ? '\n' : ''}`)
+}
+/** Without `setup` a template knows only what the component names itself: `components: { Card }`. */
+function tellOptions(s, { code, sfc }, names) {
+  if (!names.length || !sfc.plain) return
+  if (!sfc.options || names.some((name) => !/^[A-Z]/.test(name))) throw new EditError('Скрипт этого файла написан в старом виде Vue, и сюда это не поставить. Попросите Claude.')
+  const known = sfc.options.properties.find((p) => (p.key?.name ?? p.key?.value) === 'components')
+  if (known && known.value?.type !== 'ObjectExpression') throw new EditError('Список компонентов этого файла собирается в коде. Попросите Claude.')
+  const last = known?.value.properties.at(-1)
+  if (last) return void s.appendLeft(last.end, `, ${names.join(', ')}`)
+  if (known) return void s.appendLeft(known.value.start + 1, ` ${names.join(', ')} `)
+  const [first] = sfc.options.properties
+  const gap = first ? code.slice(sfc.options.start + 1, first.start) : ' '
+  s.appendLeft(sfc.options.start + 1, `${gap}components: { ${names.join(', ')} }${first ? ',' : ' '}`)
 }
 
 /** What has to stay above everything: `#!`, "use client", notes for tools and the license. */
@@ -72,8 +95,8 @@ function addFirst(s, { code, ast: { program } }, lines) {
   else s.appendRight(code.startsWith('\uFEFF') ? 1 : 0, `${lines}\n\n`)
 }
 
-/** The quotes that a file is written with: those of its imports, or of its first string when it has none. */
-export const quoteOf = (code) => (code.match(/\bfrom\s+(["'])/) ?? code.match(/(["'])/))?.[1] ?? '"'
+/** The quotes that a file is written with: those of its imports, or of its first string when it has none. Those of a Vue template say nothing about its script. */
+export const quoteOf = (code) => (code.match(/\bfrom\s+(["'])/) ?? (/^<template\b/m.test(code) ? "''" : code).match(/(["'])/))?.[1] ?? '"'
 const endOf = (code) => ((/\bfrom\s+["']/.test(code) ? /\bfrom\s+["'][^"']+["'];/ : /;[^\S\n]*$/m).test(code) ? ';' : '')
 
 /** Adds to a line of imports, or makes a new one. Returns it when there is no other to put it next to. */

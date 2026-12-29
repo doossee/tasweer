@@ -24,6 +24,16 @@ const readJson = (file) => {
     throw new Error(`${path.basename(file)}: ${error.message}`)
   }
 }
+/** Whether the project is made with Vue. One that has React too is one of React. */
+export function isVue(root) {
+  try {
+    const { dependencies, devDependencies, peerDependencies } = readJson(path.join(root, 'package.json')) ?? {}
+    const all = { ...peerDependencies, ...devDependencies, ...dependencies }
+    return 'vue' in all && !('react' in all)
+  } catch {
+    return false
+  }
+}
 const isDir = (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
 
 /** Parts almost every design system has. */
@@ -35,8 +45,8 @@ function findUi(root, src) {
   const visit = (dir, depth) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
-      const kebab = entry.name.replace(/\.[jt]sx$/, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
-      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || /\.[jt]sx$/.test(entry.name))
+      const kebab = entry.name.replace(/\.([jt]sx|vue)$/, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
+      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || /\.([jt]sx|vue)$/.test(entry.name))
       if (primitive) found.set(dir, (found.get(dir) ?? 0) + 1)
       else if (entry.isDirectory() && depth < 6) visit(path.join(dir, entry.name), depth + 1)
     }

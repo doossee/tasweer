@@ -4,7 +4,7 @@ import path from 'node:path'
 import { spaceAt } from './locales.js'
 
 const { posix } = path
-export const CODE = /\.[cm]?[jt]sx?$/
+export const CODE = /\.([cm]?[jt]sx?|vue)$/
 const STYLES = /\.(css|scss|sass|less)$/
 /** What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`. In a patch it looks the same. */
 const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*)(["'])([^"'\n]+)\2/g

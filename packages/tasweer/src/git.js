@@ -559,7 +559,7 @@ export function git(root) {
           else commits.set(file, { base, mine, theirs })
         }
         // Line by line two good files may make a bad one: the same import twice, or half of a tag.
-        const touched = (await touchedByBoth(tip)).filter(({ file }) => !joined.files.has(file) && /\.([cm]?[jt]sx?|json)$/i.test(file))
+        const touched = (await touchedByBoth(tip)).filter(({ file }) => !joined.files.has(file) && /\.([cm]?[jt]sx?|vue|json)$/i.test(file))
         const together = await Promise.all(touched.map(({ file, start }) => Promise.all([file, ...[start, head, tip, tree].map((at) => blob(`${at}:${file}`))])))
         for (const [file, base, mine, theirs, now] of together) {
           if (![base, mine, theirs, now].map(wordsOf).includes(null) && !isSound(file, String(now), String(mine), String(theirs))) commits.set(file, { base, mine, theirs, now })

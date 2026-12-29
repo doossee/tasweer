@@ -1,6 +1,6 @@
 {
   "name": "tasweer",
-  "version": "1.28.1",
+  "version": "1.29.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@babel/parser": "7.29.21",
+    "@vue/compiler-dom": "3.5.48",
     "diff": "8.0.4",
     "magic-string": "1.5.3"
   },

@@ -31,3 +31,26 @@ export function findApps(dir, depth = 0) {
   if (depth > 3) return []
   return foldersIn(dir).flatMap((e) => findApps(path.join(dir, e.name), depth + 1))
 }
+
+/** What a folder holds when it is no app that can be opened: the person is told so by its name. Null when nothing of it is known. */
+export function otherIn(dir) {
+  const has = (...names) => names.some((name) => fs.existsSync(path.join(dir, name)))
+  const deps = () => {
+    try {
+      const { dependencies, devDependencies } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+      return { ...devDependencies, ...dependencies }
+    } catch {
+      return {}
+    }
+  }
+  const all = deps()
+  const name =
+    has('pubspec.yaml') ? 'Flutter'
+    : 'nuxt' in all ? 'Nuxt'
+    : 'next' in all ? 'Next.js'
+    : 'react-native' in all ? 'React Native'
+    : '@angular/core' in all ? 'Angular'
+    : 'astro' in all ? 'Astro'
+    : null
+  return name && `проект на ${name}, а его Tasweer пока не открывает. Подходят React и Vue 3 с Vite 5 или новее.`
+}

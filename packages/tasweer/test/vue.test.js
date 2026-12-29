@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { markupIn } from '../src/dialect.js'
+import { fold, output, play, preview } from '../src/draft.js'
+import { outline } from '../src/outline.js'
+import { parseModule } from '../src/parse.js'
+
+const PAGE = `<script setup lang="ts">
+import { ref } from 'vue'
+import Card from './Card.vue'
+const { size = 'sm' } = defineProps<{ title: string; size?: 'sm' | 'lg' }>()
+const rows = ref([1])
+const on = ref(false)
+</script>
+
+<template>
+  <main class="p-4">
+    <!-- Start -->
+    <h1 class="text-xl" :class="{ 'font-bold': on, italic: !on }">Hi &amp; bye</h1>
+    <Card v-if="on" title="A">One</Card>
+    <p v-else>Page {{ size }}</p>
+    <li v-for="(row, i) in rows" :key="i" :class="i ? 'px-1' : 'px-2'">{{ row }}</li>
+    <my-box @click="on = !on; go()"><template #head="{ item }"><b>{{ item }}</b></template></my-box>
+    <button
+      type="button"
+    >Go "now"</button>
+  </main>
+</template>
+
+<style scoped>
+main { color: red; }
+</style>
+`
+const only = (mod, tag) => [...mod.elements.values()].find((e) => e.tag === tag)
+/** The file after edits, and what a look at the code tells about it. `id` and the place are named by tags. */
+function edited(code, ...edits) {
+  const mod = parseModule('src/Page.vue', code)
+  const id = (tag) => tag && only(mod, tag).id
+  let { draft } = fold(mod, [])
+  edits.forEach(({ place, ...edit }, i) => {
+    const at = place && Object.fromEntries(Object.entries(place).map(([k, v]) => [k, id(v)]))
+    draft = play(draft, { uid: `u${i}`, ...edit, ...(edit.id && { id: id(edit.id) }), ...(edit.target && { target: id(edit.target) }), ...(at && { place: at }) })
+  })
+  return output(mod, draft)
+}
+const change = (from, to, ...edits) => assert.equal(edited(PAGE, ...edits), PAGE.replace(from, () => to))
+
+test('файл Vue читается так же, как файл React', () => {
+  const mod = parseModule('src/Page.vue', PAGE)
+  assert.deepEqual([...mod.elements.values()].map((e) => e.tag), ['main', 'h1', 'Card', 'p', 'li', 'MyBox', 'template', 'b', 'button'])
+  const [page] = mod.components.values()
+  assert.deepEqual([page.name, page.props.map((p) => [p.name, p.kind, p.optional, p.fallback])], ['Page', [['title', 'text', false, null], ['size', 'choice', true, 'sm']]])
+  const li = only(mod, 'li')
+  assert.deepEqual([li.loop, li.moves, only(mod, 'p').moves, only(mod, 'h1').texts], [true, false, true, [{ index: 0, value: 'Hi & bye' }]])
+  // Every place is that of the file itself.
+  for (const { node, tag } of mod.elements.values()) assert.match(PAGE.slice(node.start, node.end), new RegExp(`^<${tag === 'MyBox' ? 'my-box' : tag}[\\s>]`))
+  assert.equal(edited(PAGE), PAGE)
+})
+
+test('текст пишется так, чтобы Vue не принял его за код', () => {
+  change('Hi &amp; bye', "&lt;b> {{ '{{' }}x}} &amp; \"q\"", { type: 'text', id: 'h1', index: 0, value: '<b> {{x}} & "q"' })
+})
+
+test('вид меняется в class, а выбранный кодом в :class', () => {
+  change('"text-xl"', '"text-3xl"', { type: 'class', target: 'h1', changes: { '/fontSize': 'text-3xl' } })
+  change(`'px-1' : 'px-2'`, `'px-1' : 'px-3'`, { type: 'class', target: 'li', picked: [1], changes: { '/px': 'px-3' } })
+})
+
+test('свойства получают имена и значения по правилам Vue', () => {
+  change('<Card v-if', '<Card is-open v-if', { type: 'prop', id: 'Card', name: 'isOpen', value: true })
+  change('<Card v-if', '<Card :count="3" v-if', { type: 'prop', id: 'Card', name: 'count', value: 3 })
+  change('title="A"', 'title="B"', { type: 'prop', id: 'Card', name: 'title', value: 'B' })
+})
+
+test('когда уходит одна из веток, условие остаётся верным', () => {
+  const gone = edited(PAGE, { type: 'remove', id: 'Card' })
+  assert.match(gone, /<p v-if="!\(on\)">Page/)
+  // Its import has nothing to do any more.
+  assert.doesNotMatch(gone, /Card/)
+  change('    <p v-else>Page {{ size }}</p>\n', '', { type: 'remove', id: 'p' })
+})
+
+test('ветки оборачиваются вместе, а место для содержимого стоит на месте', () => {
+  const wrapped = edited(PAGE, { type: 'wrap', id: 'p', classes: 'flex' })
+  assert.match(wrapped, /<div class="flex">\n {6}<Card v-if="on" title="A">One<\/Card>\n {6}<p v-else>Page \{\{ size \}\}<\/p>\n {4}<\/div>/)
+  for (const edit of [{ type: 'duplicate', id: 'template' }, { type: 'wrap', id: 'template', classes: 'flex' }, { type: 'move', id: 'template', place: { before: 'h1' } }]) assert.throws(() => edited(PAGE, edit), /место для содержимого/)
+  assert.throws(() => edited(PAGE, { type: 'move', id: 'h1', place: { before: 'template' } }), /Рядом с местом/)
+  assert.throws(() => edited('<template><Transition><p>Hi</p></Transition></template>', { type: 'duplicate', id: 'p' }), /только один блок/)
+})
+
+test('блок переезжает и копируется', () => {
+  const moved = edited(PAGE, { type: 'move', id: 'button', place: { before: 'h1' } })
+  assert.ok(moved.indexOf('<button') < moved.indexOf('<h1') && moved.indexOf('<!-- Start') < moved.indexOf('<h1'))
+  assert.equal(edited(PAGE, { type: 'duplicate', id: 'button' }).match(/<button/g).length, 2)
+})
+
+test('новый блок приносит свой импорт, даже если скрипта ещё нет', () => {
+  const badge = { type: 'insert', place: { into: 'main' }, code: '<Badge>x</Badge>', needs: [{ component: 'Badge', imported: 'default', importPath: '@/Badge.vue' }] }
+  const made = edited(PAGE, badge)
+  assert.match(made, /import Badge from '@\/Badge\.vue'/)
+  assert.match(made, /<\/button>\n {4}<Badge>x<\/Badge>\n {2}<\/main>/)
+  const bare = '<template>\n  <main>\n    <p>Hi</p>\n  </main>\n</template>\n'
+  const grown = edited(bare, badge)
+  assert.match(grown, /^<script setup>\nimport Badge from '@\/Badge\.vue'\n<\/script>\n\n<template>/)
+  assert.equal(edited(bare, { type: 'text', id: 'p', index: 0, value: 'Bye' }), bare.replace('Hi', 'Bye'))
+})
+
+test('на странице у компонента своё имя метки, а слова отделены от значений', () => {
+  const { code } = preview(parseModule('src/Page.vue', PAGE))
+  assert.match(code, /<Card data-tsv-[0-9a-f]{10}="src\/Page\.vue:13:5" v-if/)
+  assert.match(code, /<h1 data-tsv="src\/Page\.vue:12:5"/)
+  assert.match(code, /Page <!---->\{\{ size \}\}/)
+  assert.doesNotMatch(code, /<template [^#]*data-tsv/)
+})
+
+test('компонент с настройками вместо setup тоже понятен', () => {
+  const mod = parseModule('src/Counter.vue', `<script>
+export default {
+  name: 'Counter',
+  props: { label: { type: String, default: 'Clicks' }, big: Boolean },
+}
+</script>
+
+<template><button>{{ label }}</button></template>
+`)
+  const [counter] = mod.components.values()
+  assert.deepEqual([counter.name, counter.props.map((p) => [p.name, p.fallback])], ['Counter', [['label', 'Clicks'], ['big', null]]])
+})
+
+test('разметка из JSX становится разметкой Vue', () => {
+  assert.equal(markupIn('<label className="a" onClick={() => go("x")}><Tabs asChild defaultValue="q" n={3}>{"a < b"} {x}</Tabs></label>'),
+    `<label class="a" @click="() => go('x')"><Tabs as-child default-value="q" :n="3">a &lt; b {{ x }}</Tabs></label>`)
+})
+
+test('чужие изменения файла Vue сливаются по блокам', () => {
+  assert.ok(outline('src/Page.vue', PAGE).size > 0)
+})

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { findApps } from '../src/apps.js'
+import { findApps, otherIn } from '../src/apps.js'
 import { CONFIG, detect, writeConfig } from '../src/config.js'
 import tasweer from '../src/plugin.js'
 import { adoptProject } from '../src/legacy.js'
@@ -58,15 +58,16 @@ function entry(file) {
 const asked = path.resolve(process.env.INIT_CWD || process.cwd(), folder.replace(/^~(?=\/|$)/, process.env.HOME ?? '~'))
 if (!fs.existsSync(asked)) fail(`папки ${asked} нет.`)
 const apps = findApps(asked)
-if (!apps.length) fail(`в ${asked} не найден проект на Vite. Другие сборщики пока не поддерживаются.`)
+if (!apps.length) fail(`в ${asked} ${otherIn(asked) ?? 'не найден проект на Vite. Другие сборщики пока не поддерживаются.'}`)
 if (apps.length > 1) fail(`в ${asked} несколько проектов, укажите один:\n${apps.map((a) => `    ${a}`).join('\n')}`)
 const [root] = apps
 const open = onlyInit ? null : await editorOf(root)
 if (open) fail(`проект уже открыт: ${open}\n  Откройте этот адрес или закройте Tasweer там, где он запущен, и повторите.`)
 
-const [vite, react, tailwind] = await Promise.all(['vite', 'react', 'tailwindcss'].map((name) => own(root, name)))
+const [vite, react, vue, tailwind] = await Promise.all(['vite', 'react', 'vue', 'tailwindcss'].map((name) => own(root, name)))
 if (!vite) fail(`в ${root} не установлены зависимости. Установите их и запустите снова.`, 'install')
-if (!react) fail('пока поддерживаются только проекты на React.')
+if (!react && !vue) fail('поддерживаются проекты на React и на Vue 3.')
+if (!react && Number(vue.version.split('.')[0]) < 3) fail(`нужен Vue 3, а в проекте ${vue.version}.`)
 if (Number(vite.version.split('.')[0]) < 5) fail(`нужен Vite 5 или новее, а в проекте ${vite.version}.`)
 
 adoptProject(root)
@@ -79,7 +80,7 @@ if (!fs.existsSync(path.join(root, CONFIG))) {
   writeConfig(root, found)
   const colors = Object.keys(project.colors()).length
   console.log(`
-  Проект:      ${path.basename(root)} (React ${react.version}, Vite ${vite.version}${tailwind ? `, Tailwind ${tailwind.version}` : ''})
+  Проект:      ${path.basename(root)} (${react ? `React ${react.version}` : `Vue ${vue.version}`}, Vite ${vite.version}${tailwind ? `, Tailwind ${tailwind.version}` : ''})
   Компоненты:  ${found.ui ?? 'папка дизайн-системы не найдена, укажите её в поле "ui"'}
   Стили:       ${found.css ?? 'файл с Tailwind не найден, укажите его в поле "css"'}
   Цвета:       ${colors || 'токены не найдены'}

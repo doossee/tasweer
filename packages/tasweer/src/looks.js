@@ -11,7 +11,7 @@ import { bare, children } from './nodes.js'
  * @typedef {{ ways: (Words | null)[] }} Choice the code picks one of them, and null is one that comes from elsewhere
  * @typedef {{ target: string, classes: string, parts: (Words | Choice)[], spare?: Words }} Look `target` is the address that
  *   edits use, `classes` those that are always there, and `spare` a place for some when the code has none
- * @typedef {{ code: string, way: import('@babel/types').Node[] }} Place the code, and all that makes names around a piece of it
+ * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string }} Place the code, and all that makes names around a piece of it. `quote` is there in a template of Vue: its code stands between double quotes itself
  */
 
 /** Functions that make one string of all their classes. */
@@ -19,7 +19,7 @@ const JOINS = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge'
 
 const words = (start, raw, put) => ({ start, raw, classes: raw.trim(), put })
 /** Words that are new stand in quotes like those beside them. */
-const quoteIn = ({ start, end }, { code }) => code.slice(start, end).match(/["']/)?.[0] ?? '"'
+const quoteIn = ({ start, end }, { code, quote }) => code.slice(start, end).match(/["']/)?.[0] ?? quote ?? '"'
 const isString = ({ type, expressions }) => type === 'StringLiteral' || (type === 'TemplateLiteral' && !expressions.length)
 const isNothing = ({ type, name, value }) => type === 'NullLiteral' || name === 'undefined' || (type === 'BooleanLiteral' && !value)
 
@@ -132,12 +132,23 @@ function inTemplate({ start, quasis, expressions }, at) {
   return { parts, spare: words(start, '', (s, classes) => s.appendLeft(start + 1, /^\s/.test(texts[0]) ? classes : `${classes} `)) }
 }
 
+/** `{ 'font-bold': isOn }` of Vue: the words are there or not. */
+function switched({ type, computed, key, value, shorthand }, at) {
+  const own = computed ? null : (key?.value ?? key?.name)
+  if (type !== 'ObjectProperty' || typeof own !== 'string') return [null]
+  const quote = quoteIn(key, at)
+  const put = (s, classes) => s.overwrite(key.start, key.end, `${quote}${classes}${quote}${shorthand ? `: ${at.code.slice(value.start, value.end)}` : ''}`)
+  const without = () => { throw lost() }
+  return [words(key.start, own, put), words(key.end, '', without)]
+}
+
 /** @returns {Pick<Look, 'parts' | 'spare'>} */
 function read(node, at) {
   const e = bare(node.type === 'JSXExpressionContainer' ? node.expression : node)
   if (isString(e)) return { parts: waysOf(e, at) }
   if (e.type === 'TemplateLiteral') return inTemplate(e, at)
-  const items = e.type === 'CallExpression' && (JOINS.has(e.callee.name) ? e.arguments : itemsOf(e))
+  if (at.quote && e.type === 'ObjectExpression') return { parts: e.properties.map((p) => ({ ways: switched(p, at) })) }
+  const items = at.quote && e.type === 'ArrayExpression' ? e.elements.filter(Boolean) : e.type === 'CallExpression' && (JOINS.has(e.callee.name) ? e.arguments : itemsOf(e))
   if (!items?.length) {
     const [found, ...others] = behind(e, at)
     return found && !others.length && !isNothing(e) ? read(found.node, found) : { parts: [{ ways: waysOf(e, at) }] }
@@ -163,6 +174,21 @@ export function lookOf(node, at, target) {
   const always = parts.filter((part) => !part.ways)
   if (!always.length && !parts.some(({ ways }) => ways.some((way) => way?.classes))) return null
   return { target, classes: always.map((part) => part.classes).join(' '), parts, spare }
+}
+
+/**
+ * The same for `class` and `:class` of one tag of Vue. There is always a place for words of its own: a `class` beside the code.
+ * @param {object[]} attrs
+ */
+export function lookOfBoth(attrs, at, target) {
+  const isPlain = ({ value }) => value?.type === 'StringLiteral'
+  const all = attrs.filter(({ value }) => value).sort((a, b) => isPlain(b) - isPlain(a))
+  const parts = all.flatMap(({ value }) => read(value, at).parts)
+  const { start } = attrs[0]
+  const spare = all.some(isPlain) ? undefined : words(start, '', (s, classes) => s.appendLeft(start, `class="${classes}" `))
+  // An address is known by its start, and code may begin right there.
+  if (spare) spare.start = start - 0.5
+  return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
 }
 
 /** The classes that come with other things, `<Icon {...ICON} />`: where they are written, null when that is not known, and undefined when there are none. */

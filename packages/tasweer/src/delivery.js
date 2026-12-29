@@ -584,7 +584,7 @@ export class Delivery {
     // The same list that Claude Code goes by when it makes a worktree.
     const wanted = fs.existsSync(path.join(top, '.worktreeinclude')) ? await list('--others', '--ignored', '--exclude-from=.worktreeinclude') : []
     // Generated code often hides itself with a .gitignore of its own, and has to stay hidden from hooks that add everything.
-    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|json|gitignore)$/.test(f)), ...wanted]) {
+    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|vue|json|gitignore)$/.test(f)), ...wanted]) {
       const to = path.join(dir, file)
       if (fs.existsSync(to) || !fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })?.isFile()) continue
       fs.mkdirSync(path.dirname(to), { recursive: true })

@@ -1,5 +1,6 @@
-// Maps what is on screen to source ids by walking React's own tree inside a frame.
+// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of Vue in the same shape.
 import type { ElementInfo, Model, Place } from './api'
+import { vueFiberOf, vueRoots } from './vue'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
 export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]> }
@@ -20,7 +21,7 @@ export type Fiber = {
   _debugOwner?: Fiber | null
 }
 /** What React knows of a piece of the page. */
-export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? '']
+export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? ''] ?? vueFiberOf(dom)
 
 /** Kinds of fibers that are elements of the page. */
 export const HOST_TAGS = new Set([5, 26, 27])
@@ -81,6 +82,7 @@ export function readTree(doc: Document): Tree {
     const container = (el as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]
     walk(container.stateNode.current.child, null, [])
   }
+  for (const root of vueRoots(doc)) walk(root, null, [])
   return tree
 }
 
