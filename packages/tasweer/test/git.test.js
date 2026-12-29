@@ -456,6 +456,49 @@ test('обновление с переносом коммитов, которо�
   assert.deepEqual(await repo.stuck([there]), { by: null })
 })
 
+test('слияние, которое соединили руками посреди переноса коммитов, не теряется', async () => {
+  const { mine, push, repo } = pair()
+  const [PAGE, B, there] = ['app/страница.tsx', 'app/b.tsx', 'origin/develop']
+  push({ [PAGE]: text({ 18: 'их\n' }) })
+  const commit = (file, changes, message) => (mine.put(file, text(changes)), mine.git('commit', '-qam', message))
+  mine.git('switch', '-qc', 'aside')
+  commit(B, { 7: 'сбоку\n' }, 'сбоку')
+  mine.git('switch', '-q', 'develop')
+  commit(B, { 7: 'моё\n' }, 'моё')
+  assert.throws(() => mine.git('merge', '-q', 'aside'))
+  commit(B, { 7: 'моё и сбоку\n' }, 'вместе')
+  commit(PAGE, { 18: 'моё\n' }, 'позже')
+  mine.git('fetch', '-q')
+  assert.throws(() => mine.git('rebase', '-q', '--rebase-merges', there))
+  // Both have a mark in the folder of git now, and it is the commits that are on their way.
+  assert.deepEqual([(await repo.status()).branch, await repo.stuck([there])], ['develop', { by: there }])
+  mine.put(B, text({ 7: 'вместе и лучше\n' }))
+  mine.git('add', B)
+  assert.throws(() => mine.git('-c', 'core.editor=true', 'rebase', '--continue'))
+  assert.match(mine.get(PAGE), /^<{7} HEAD$/m)
+  await assert.rejects(repo.setAside(there), /Вы уже соединяете сами/)
+  assert.deepEqual([mine.get(B), await repo.stuck([there])], [text({ 7: 'вместе и лучше\n' }), { by: there }])
+})
+
+test('отложенное, которое не легло обратно, тоже не закончено', async () => {
+  const { mine, push, repo } = pair()
+  const [PAGE, there] = ['app/страница.tsx', 'origin/develop']
+  mine.put(PAGE, text({ 1: 'моё\n' }))
+  mine.git('stash', '-q')
+  push({ [PAGE]: text({ 1: 'их\n' }) })
+  mine.git('pull', '-q')
+  assert.throws(() => mine.git('stash', 'pop'))
+  push({ 'app/b.tsx': text({ 1: 'их\n' }) })
+  await repo.fetch()
+  assert.deepEqual(await repo.stuck([there]), { by: null })
+  const left = mine.get(PAGE)
+  await assert.rejects(repo.update(), /не закончено/)
+  assert.equal(mine.get(PAGE), left)
+  mine.put(PAGE, text({ 1: 'вместе\n' }))
+  mine.git('add', PAGE)
+  assert.equal(await repo.stuck([there]), null)
+})
+
 test('что нового: принятый запрос это одно изменение, с его названием и автором', async () => {
   const { colleague, mine, push, repo } = pair()
   const by = (name) => colleague.git('config', 'user.name', name) || Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })

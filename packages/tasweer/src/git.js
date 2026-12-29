@@ -12,8 +12,8 @@ import { fileKey, isHarmless, keyIn, settle } from './settle.js'
 /** Written by tools and not by people. The next install makes it right. */
 const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
 const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
-/** What git keeps in its own folder for as long as it is in the middle of something. */
-const MARKS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
+/** What git keeps in its own folder for as long as it is in the middle of something. To move commits it may have to merge or to pick some, so that comes first. */
+const MARKS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']
 /** Branches that live on and that nobody works in directly. Any other one is somebody's task. */
 const LASTING = /^(develop|development|dev|main|master|trunk|next|stage|staging|prod|production|release)$|^release\//
 
@@ -179,7 +179,8 @@ export function git(root) {
   const begun = async () => {
     const files = (await call(['rev-parse', ...MARKS.flatMap((mark) => ['--git-path', mark])])).split('\n').map((file) => path.resolve(root, file))
     const i = files.findIndex((file) => fs.existsSync(file))
-    if (i < 0) return null
+    // Files that were put aside and have not fitted any more leave no other mark.
+    if (i < 0) return (await call(['ls-files', '--unmerged', ':/'])) ? { mark: 'index' } : null
     const mark = MARKS[i]
     if (mark !== 'rebase-merge') return { mark, ...(mark === 'MERGE_HEAD' && { tip: mark }) }
     const said = (file) => (fs.existsSync(path.join(files[i], file)) ? fs.readFileSync(path.join(files[i], file), 'utf8').trim() : '')
@@ -279,8 +280,9 @@ export function git(root) {
   }
   /** Files that somebody has gone on with since git has stopped in the folder: they are not as it has left them there. Null when it is in commits already. */
   const byHand = async ({ start, tip, were }) => {
-    // Most of those that are in their new place say the same as before.
+    // Most of those that are in their new place say the same as before. What joins others there is never told of.
     const others = start ? (await call(['cherry', start, 'HEAD', tip])).split('\n').flatMap((line) => (line.startsWith('+') ? [line.slice(2)] : [])) : []
+    if (start && (await call(['rev-list', '--merges', '-n', '1', `${tip}..HEAD`]))) return null
     for (const commit of others) {
       const { tree, files } = were.has(commit) ? await movedOnto(`${commit}^`, were.get(commit)) : {}
       if (files?.size !== 0 || tree !== (await ref(`${commit}^{tree}`))) return null
@@ -296,8 +298,14 @@ export function git(root) {
       return isSame(now, left) || (now !== null && left !== null && plain(now) !== undefined && plain(now) === plain(left))
     }
     const files = [...new Set(found.flat())]
-    const same = await Promise.all(files.map(isAsLeft))
-    return files.filter((_, i) => !same[i])
+    const own = []
+    // There may be a lot of pictures among them, more than there is room for at once.
+    while (files.length) {
+      const row = files.splice(0, 60)
+      const same = await Promise.all(row.map(isAsLeft))
+      own.push(...row.filter((_, i) => !same[i]))
+    }
+    return own
   }
   /** Files that both sides have changed and that git has joined line by line. */
   const touchedByBoth = async (tip) => {
