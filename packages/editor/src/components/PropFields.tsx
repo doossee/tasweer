@@ -4,7 +4,7 @@ import { Field, TextField } from "@/components/Field"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import type { ElementInfo, Prop } from "@/lib/api"
-import { inCode, propName, valueName } from "@/lib/names"
+import { inCode, propName, propWords, valueName } from "@/lib/names"
 
 /** More switches than this, and those that nobody has touched wait in the list. */
 const MANY = 6
@@ -22,7 +22,8 @@ export function PropFields({ el, props, onChange }: Props) {
   const [adding, setAdding] = useState<string | null>(null)
   const few = props.filter((p) => p.kind === "flag").length <= MANY
   const isShown = (p: Prop) => p.name in el.props || p.name === adding || p.kind === "choice" || (p.kind === "flag" && few) || p === WANTED
-  const missing = props.filter((p) => !isShown(p))
+  // What has a name that says something is more likely to be looked for.
+  const missing = props.filter((p) => !isShown(p)).sort((a, b) => Number(!propWords(a.name)) - Number(!propWords(b.name)))
   const set = (p: Prop, value: Value) => {
     setAdding(null)
     onChange(p.name, value)

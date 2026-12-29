@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { reads } from './blobs.js'
 import { isAlike, outline } from './outline.js'
+import { lineMap } from './rebase.js'
 import { CODE, codeAt, loose, moves, nameOnDisk, takenBy } from './renames.js'
 import { fileKey, isHarmless, keyIn, settle } from './settle.js'
 
@@ -25,6 +26,22 @@ const isSound = (file, text, ...sides) => outline(file, text) !== null || sides.
  * A `file` that cannot be taken apart is a dispute as a whole: `by` has removed it, or else there are two versions of it.
  * @typedef {import('./settle.js').Dispute & { file: string, layer: 'commits' | 'files', texts: { base: string | null, mine: string | null, theirs: string | null }, bytes?: { mine: Buffer | null, theirs: Buffer | null } }} Dispute
  */
+
+/** The runs of lines that the others' side of a dispute stands on, from the first to the last. */
+function linesIn({ kind, theirs, texts }) {
+  if (!theirs || texts.theirs === null) return []
+  const lineOf = (place) => texts.theirs.slice(0, place).split('\n').length
+  if (typeof theirs !== 'string') return [theirs].flat().map((u) => [lineOf(u.start), lineOf(kind === 'tag' ? u.start : u.end)])
+  const at = texts.theirs.indexOf(theirs)
+  return at < 0 ? [] : [[lineOf(at), lineOf(at + theirs.trimEnd().length)]]
+}
+
+/** Code that the others have taken away. */
+function goneIn({ base, texts }) {
+  if (typeof base === 'string') return base.trim()
+  const [unit] = [base].flat()
+  return unit?.start === undefined || !texts.base ? null : texts.base.slice(unit.start, unit.end)
+}
 
 export function git(root) {
   const call = (args, { input, env, cwd = root, raw, bytes, timeout, signal } = {}) =>
@@ -99,6 +116,58 @@ export function git(root) {
       GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4`,
       GIT_HTTP_LOW_SPEED_LIMIT: '1', GIT_HTTP_LOW_SPEED_TIME: '300', LANGUAGE: 'en',
     }
+  }
+  /**
+   * What has come between two commits, the newest first. A request that was merged is one change: it is called as the request was, and is by the one who has made it.
+   * What only joins others is none. The person who works here has no name.
+   * @returns {Promise<{ changes: Change[], of: Map<string, Change>, commits: Map<string, { name: string | null, at: string }> }>} also which change each of the commits has come with
+   * @typedef {{ id: string, title: string, name: string | null, at: string }} Change
+   */
+  const changesIn = async (range) => {
+    const [out, me] = await Promise.all([call(['log', '--topo-order', '-n', '1000', '-z', '--format=%H%x1f%P%x1f%aI%x1f%ae%x1f%an%x1f%s%x1f%b', range], { raw: true }), call(['config', 'user.email']).catch(() => '')])
+    const commits = new Map(out.split('\0').filter(Boolean).map((line) => {
+      const [id, parents, at, email, name, title, body] = line.split('\x1f')
+      return [id, { id, parents: parents.split(' '), at, name: email === me ? null : name, title, body }]
+    }))
+    const reach = (start) => {
+      const found = new Set()
+      for (const next = [start]; next.length; ) {
+        const id = next.pop()
+        if (!commits.has(id) || found.has(id)) continue
+        found.add(id)
+        next.push(...commits.get(id).parents)
+      }
+      return found
+    }
+    const [changes, of] = [[], new Map()]
+    const tell = (change, ids) => {
+      changes.push(change)
+      for (const id of ids) if (!of.has(id)) of.set(id, change)
+    }
+    for (const { id, parents: [first, second], at, name, title, body } of commits.values()) {
+      if (of.has(id)) continue
+      if (!second) {
+        tell({ id, title, name, at }, [id])
+        continue
+      }
+      // A server says which branches it joins, and what for in the next line. Whoever has only brought a branch up to date says nothing of the kind.
+      const about = /^Merged? /.test(title) ? body.split('\n').find((line) => line.trim() && !/^(#|\*|See merge request|Merge )/.test(line))?.trim() : title
+      if (!about || !commits.has(second)) continue
+      const before = reach(first)
+      tell({ id, title: about, name: commits.get(second).name, at }, [id, ...[...reach(second)].filter((one) => !before.has(one))])
+    }
+    return { changes, of, commits }
+  }
+  /** The commits that lines of a file have come with, the numbers of lines first. Those from before the range are left out. */
+  const blame = async (range, file, places) => {
+    const out = await whole(['blame', '--porcelain', ...places.map(([from, to]) => `-L${from},${to}`), range, '--', file], { raw: true })
+    const [lines, before] = [[], new Set()]
+    for (const line of out.split('\n')) {
+      const [, id, at] = line.match(/^([0-9a-f]{40,}) \d+ (\d+)/) ?? []
+      if (id) lines.push([Number(at), id])
+      else if (line === 'boundary') before.add(lines.at(-1)[1])
+    }
+    return lines.filter(([, id]) => !before.has(id))
   }
   /** Nobody else is in the middle of something here. */
   const idle = async () => {
@@ -341,8 +410,8 @@ export function git(root) {
     },
     /**
      * The branches of a server that live on, its main one first. When this one is somebody's task, it is for one of them: the one that has the most of it already.
-     * `fresh` tells how much there is new in the branch that it follows, and `ahead` how much in the one that it is for.
-     * @returns {Promise<{ lasting: string[], isTask: boolean, base: string | null, fresh: number, ahead: number }>}
+     * `fresh` tells how much there is new in the branch that it follows, and `ahead` how much in the one that it is for. The task is `over` when that one has all of it.
+     * @returns {Promise<{ lasting: string[], isTask: boolean, base: string | null, fresh: number, ahead: number, over: boolean }>}
      */
     async standing(branch, server, upstream = null) {
       const at = `refs/remotes/${server}/`
@@ -360,45 +429,17 @@ export function git(root) {
         if (far < least) [base, least] = [name, far]
       }
       const [fresh, ahead] = await Promise.all([upstream, base && `${server}/${base}`].map(async (from) => (from ? (await this.changes(from)).length : 0)))
-      return (stood = { out, lasting, isTask, base, fresh, ahead })
+      return (stood = { out, lasting, isTask, base, fresh, ahead, over: Boolean(base) && (await this.isOver(`refs/heads/${branch}`, at + base, least)) })
     },
-    /**
-     * What there is in a branch of a server that the folder's does not have yet, the newest first. A request that was merged is one change: it is called as the request was, and is by the one who has made it.
-     * What only joins others is none. The person who works here has no name.
-     * @returns {Promise<{ id: string, title: string, name: string | null, at: string }[]>}
-     */
-    async changes(from) {
-      const [out, me] = await Promise.all([call(['log', '--topo-order', '-n', '1000', '-z', '--format=%H%x1f%P%x1f%aI%x1f%ae%x1f%an%x1f%s%x1f%b', `HEAD..refs/remotes/${from}`], { raw: true }), call(['config', 'user.email']).catch(() => '')])
-      const all = new Map(out.split('\0').filter(Boolean).map((line) => {
-        const [id, parents, at, email, name, title, body] = line.split('\x1f')
-        return [id, { id, parents: parents.split(' '), at, name: email === me ? null : name, title, body }]
-      }))
-      const reach = (start) => {
-        const found = new Set()
-        for (const next = [start]; next.length; ) {
-          const id = next.pop()
-          if (!all.has(id) || found.has(id)) continue
-          found.add(id)
-          next.push(...all.get(id).parents)
-        }
-        return found
-      }
-      const [found, told] = [[], new Set()]
-      for (const { id, parents: [first, second], at, name, title, body } of all.values()) {
-        if (told.has(id)) continue
-        if (!second) {
-          found.push({ id, title, name, at })
-          continue
-        }
-        // A server says which branches it joins, and what for in the next line. Whoever has only brought a branch up to date says nothing of the kind.
-        const about = /^Merged? /.test(title) ? body.split('\n').find((line) => line.trim() && !/^(#|\*|See merge request|Merge )/.test(line))?.trim() : title
-        if (!about || !all.has(second)) continue
-        const before = reach(first)
-        for (const one of reach(second)) if (!before.has(one)) told.add(one)
-        found.push({ id, title: about, name: all.get(second).name, at })
-      }
-      return found
+    /** Whether a branch has done all that it is for: `own` commits of it are not in the other one as they are, but may have been put into one there. A branch that nobody has done anything in yet is not over. */
+    async isOver(branch, there, own) {
+      if (own) return this.holds(there, { base: await call(['merge-base', there, branch]), commit: branch, tip: branch })
+      // What was merged stands beside the line of the other branch, and what has only begun stands on it.
+      const [, on] = (await call(['rev-list', '--first-parent', '--parents', `${branch}..${there}`])).split('\n').at(-1).split(' ')
+      return Boolean(on) && on !== (await ref(branch))
     },
+    /** What there is in a branch of a server that the folder's does not have yet, the newest first. */
+    changes: async (from) => (await changesIn(`HEAD..refs/remotes/${from}`)).changes,
     /** Learns what is new. Nothing in the folder or in the developer's branches changes. */
     async fetch() {
       const branch = await call(['branch', '--show-current'])
@@ -557,20 +598,49 @@ export function git(root) {
       return { head, next, before, after: merged }
     },
     /**
-     * Who has changed each of these files between two commits, when it was one person. The person who works here has no name.
+     * Who has made what the person's versions argue with, when, and what for: by the lines that the other version stands on. The person who works here has no name.
+     * What the others have taken away stands on none, and there it is the last one who has touched this code. Where not even that is known, it is whoever has worked on the file alone, without a title.
+     * @param {(import('./settle.js').Dispute & { file: string, texts: Record<'base' | 'theirs', string | null> })[]} disputes
      * @param {import('./renames.js').Moved} [moved] files that were called otherwise before
-     * @returns {Promise<Map<string, { name: string | null, at: string }>>}
+     * @returns {Promise<Map<string, { name: string | null, at: string, title: string | null }>>} by the keys of the disputes
      */
-    async authorsOf(files, from, to, { names, was } = moves(new Map())) {
-      const all = files.flatMap((file) => (was.has(file) ? [file, was.get(file)] : [file]))
-      const [out, me] = await Promise.all([whole(['log', '--no-merges', '--name-only', '--no-renames', '-z', '--format=%x01%aI%x09%ae%x09%an', `${from}..${to}`, '--', ...all], { raw: true }), call(['config', 'user.email']).catch(() => '')])
+    async authorsOf(disputes, from, to, { was } = moves(new Map())) {
+      const range = `${from}..${to}`
+      const { of, commits } = await changesIn(range)
+      const order = [...commits.keys()]
       const found = new Map()
-      for (const commit of out.split('\x01').slice(1)) {
-        const [head, ...touched] = commit.split('\0')
-        const [at, email, name] = head.split('\t')
-        for (const file of new Set(touched.map((n) => n.replace(/^\n/, '')).filter(Boolean).map((n) => names.get(n) ?? n))) found.set(file, [...(found.get(file) ?? []), { at, email, name }])
+      const inFile = async (file) => {
+        const names = [file, ...(was.has(file) ? [was.get(file)] : [])]
+        const own = disputes.filter((d) => d.file === file)
+        const text = own.some((d) => d.theirs) ? await readAt(to, file) : null
+        // What is going to be in the folder may have lines of the person's as well, and then the numbers are others.
+        const numbers = new Map([...new Set(own.map((d) => d.texts.theirs))].map((theirs) => [theirs, theirs === null || text === null || theirs === text ? null : lineMap(theirs, text)]))
+        const inTip = ({ texts }, [from, to]) => {
+          const lines = Array.from({ length: to - from + 1 }, (_, i) => numbers.get(texts.theirs)?.get(from + i) ?? (numbers.get(texts.theirs) ? [] : from + i)).flat()
+          return lines.length ? [[Math.min(...lines), Math.max(...lines)]] : []
+        }
+        const places = new Map(own.map((d) => [d, text === null ? [] : linesIn(d).flatMap((run) => inTip(d, run))]))
+        const asked = [...places.values()].flat()
+        const lines = asked.length ? await blame(range, file, asked).catch(() => []) : []
+        const log = async (...only) => (await whole(['log', '--format=%H', ...only, range, '--', ...names]).catch(() => '')).split('\n').filter((id) => commits.has(id))
+        for (const d of own) {
+          const here = new Set(lines.filter(([at]) => places.get(d).some(([a, b]) => at >= a && at <= b)).map(([, id]) => id))
+          const gone = !here.size && goneIn(d)
+          const [last] = gone ? await log('-1', `-S${gone}`) : []
+          const sure = order.find((id) => id === last || here.has(id))
+          const touched = sure ? [sure] : await log()
+          const [id] = touched
+          if (!id || (d.kind !== 'file' && new Set(touched.map((id) => commits.get(id).name)).size > 1)) continue
+          const change = of.get(id)
+          found.set(d.key, { name: commits.get(id).name, at: (change ?? commits.get(id)).at, title: ((sure || d.kind === 'file') && change?.title) || null })
+        }
       }
-      return new Map([...found].filter(([, all]) => all.every(({ email }) => email === all[0].email)).map(([file, [{ at, email, name }]]) => [file, { name: email === me ? null : name, at }]))
+      // A few files at a time: git is asked several times about each of them.
+      const files = [...new Set(disputes.map((d) => d.file))]
+      await Promise.all(Array.from({ length: 6 }, async () => {
+        for (let file; (file = files.pop()); ) await inFile(file)
+      }))
+      return found
     },
     /** Takes an update back: the folder becomes what it was, as long as nobody has gone on from there. */
     async back({ head, next, before, after }) {
@@ -616,10 +686,15 @@ export function git(root) {
       await idle()
       const branch = (await this.branches()).find((b) => b.name === name)
       if (!branch) throw new Error('Такой ветки нет.')
-      const target = branch.remote ? `refs/remotes/${branch.remote}/${name}` : `refs/heads/${name}`
+      const there = branch.remote ? `${branch.remote}/${name}` : await upstreamOf(name)
+      // Whoever goes to a branch wants it as it is now. One with commits of its own waits for an update, and so does a task that has only been begun from another branch.
+      const isOld = Boolean(there?.endsWith(`/${name}`) && !branch.remote) && (await ref(`refs/heads/${name}`)) !== (await ref(`refs/remotes/${there}`)) && (await this.isIn(`refs/heads/${name}`, `refs/remotes/${there}`))
+      const target = branch.remote || isOld ? `refs/remotes/${there}` : `refs/heads/${name}`
       const [head, { changed, mine }] = await Promise.all([ref('HEAD'), newsIn(target)])
       const clash = changed.filter((f) => mine.has(f))
       if (clash.length) return { clash, dependencies: false }
+      // git leaves a branch alone that is open in another folder, and then it is opened as it was.
+      if (isOld) await whole(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '.', `refs/remotes/${there}:refs/heads/${name}`]).catch(() => {})
       await whole(['switch', '--quiet', ...(branch.remote ? ['--create', name, '--track', `${branch.remote}/${name}`] : ['--no-guess', name])])
       await nameFolders(head, 'HEAD').catch(() => {})
       return { clash: [], dependencies: changed.some((f) => DEPENDENCIES.test(f)) }

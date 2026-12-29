@@ -273,6 +273,65 @@ test('ветка задачи знает, для какой она и сколь
   assert.deepEqual((await standing()).slice(2), [false, null, 0])
 })
 
+test('принятая ветка задачи закончена, и develop после неё открывается сразу свежим', async () => {
+  const { colleague, mine, push, repo } = pair()
+  const isOver = async () => (await repo.standing((await repo.status()).branch, 'origin')).over
+  const develop = async (...merge) => {
+    colleague.git('fetch', '-q')
+    colleague.git('merge', '-q', ...merge)
+    if (merge.includes('--squash')) colleague.git('commit', '-qm', 'feat: другая')
+    colleague.git('push', '-q', 'origin', 'HEAD')
+    await repo.fetch()
+  }
+  const task = (name, line) => {
+    mine.git('checkout', '-q', '--no-track', '-B', name, 'origin/develop')
+    mine.put('app/b.tsx', mine.get('app/b.tsx').replace(line, `${name}\n`))
+    mine.git('commit', '-qam', name)
+    mine.git('push', '-q', 'origin', `HEAD:${name}`)
+  }
+  assert.equal(await isOver(), false)
+  // Nobody has done anything in it yet, and develop goes on.
+  mine.git('checkout', '-q', '--no-track', '-b', 'feat/new')
+  assert.equal(await isOver(), false)
+  push({ 'other.txt': 'y' })
+  await repo.fetch()
+  assert.equal(await isOver(), false)
+  const [first, , , fourth] = text().match(/[^\n]*\n/g)
+  task('feat/a', first)
+  assert.equal(await isOver(), false)
+  await develop('--no-ff', '-m', 'join', 'origin/feat/a')
+  assert.equal(await isOver(), true)
+  // Its commits have become one, and somebody has gone on from there.
+  task('feat/b', fourth)
+  await develop('--squash', 'origin/feat/b')
+  push({ 'other.txt': 'z' })
+  await repo.fetch()
+  assert.equal(await isOver(), true)
+  mine.put('app/b.tsx', `${mine.get('app/b.tsx')}ещё\n`)
+  mine.git('commit', '-qam', 'more')
+  assert.equal(await isOver(), false)
+
+  assert.deepEqual(await repo.switch('develop'), { clash: [], dependencies: false })
+  assert.deepEqual([mine.git('rev-parse', 'HEAD', 'develop'), mine.get('app/b.tsx').includes('feat/b')], [`${mine.git('rev-parse', 'origin/develop')}\n`.repeat(2).trim(), true])
+  // With something of the person's own in it, it waits for an update.
+  mine.put('other.txt', 'моё')
+  mine.git('commit', '-qam', 'own')
+  const own = mine.git('rev-parse', 'HEAD')
+  mine.git('checkout', '-q', 'feat/a')
+  push({ 'other.txt': 'их' })
+  await repo.fetch()
+  assert.deepEqual(await repo.switch('develop'), { clash: [], dependencies: false })
+  assert.equal(mine.git('rev-parse', 'HEAD'), own)
+  assert.deepEqual(await repo.status(), { repo: true, branch: 'develop', upstream: 'origin/develop', ahead: 1, behind: 1 })
+  // A task that was begun from develop follows it, but it is not develop.
+  mine.git('branch', '--track', 'feat/c', 'origin/develop')
+  const begun = mine.git('rev-parse', 'feat/c')
+  push({ 'other.txt': 'ещё' })
+  await repo.fetch()
+  await repo.switch('feat/c')
+  assert.deepEqual([mine.git('rev-parse', 'HEAD'), (await repo.status()).behind], [begun, 1])
+})
+
 test('что нового: принятый запрос это одно изменение, с его названием и автором', async () => {
   const { colleague, mine, push, repo } = pair()
   const by = (name) => colleague.git('config', 'user.name', name) || Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })
@@ -413,25 +472,52 @@ test('строки сошлись, а код нет: файл соединяет
   assert.deepEqual([code.match(/import \{ Row \}/g).length, /a = Row[^]*e = Row/.test(code)], [1, true])
 })
 
-test('автора чужой версии называют, когда он один, а себя не называют', async () => {
+test('о каждом спорном месте известно, кто его поменял, когда и для чего, даже когда файл правили все', async () => {
   const { colleague, mine, push, repo } = pair()
-  const as = (name) => (colleague.git('config', 'user.name', name), colleague.git('config', 'user.email', `${name}@localhost`))
-  const env = ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'].map((name) => [name, process.env[name]])
-  for (const [name] of env) delete process.env[name]
+  const PAGE = (words, extra = '') => `export function Page() {
+  return (
+    <main className="${words.box ?? 'p-4'}">
+      <h1>${words.title ?? 'Платежи'}</h1>
+      <p>${words.text ?? 'Сегодня'}</p>
+${words.link === null ? '' : `      <a href="/all" title="${words.link ?? 'Все'}">Показать</a>\n`}      <b>${words.sum ?? 'Итого'}</b>${extra}
+    </main>
+  )
+}
+`
+  push({ 'app/Page.tsx': PAGE({}), 'app/notes.css': 'a {}\n\n\nb {}\n' })
+  await repo.fetch()
+  await repo.update()
+  const as = (name) => Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })
   try {
+    colleague.git('checkout', '-qb', 'feat/title')
     as('maria')
-    push({ 'app/b.tsx': text({ 1: 'их\n' }), 'other.txt': 'y' })
+    push({ 'app/Page.tsx': PAGE({ title: 'Приходы' }) }, 'wip')
+    colleague.git('checkout', '-q', 'develop')
     as('timur')
-    push({ 'other.txt': 'z' })
+    push({ 'app/Page.tsx': PAGE({ sum: 'Всего' }), 'app/notes.css': 'a { top: 0 }\n\n\nb {}\n' }, 'feat: сумма')
+    as('server')
+    colleague.git('merge', '-q', '--no-ff', '-m', "Merge branch 'feat/title' into 'develop'\n\nfeat(home): новый заголовок\n\nSee merge request team/site!7", 'feat/title')
+    as('olga')
+    push({ 'app/Page.tsx': PAGE({ title: 'Приходы', sum: 'Всего', link: null }) }, 'убрала ссылку')
     as('me')
-    push({ 'app/страница.tsx': text({ 1: 'с другого компьютера\n' }) })
+    push({ 'app/Page.tsx': PAGE({ title: 'Приходы', sum: 'Всего', link: null, box: 'p-8' }) }, 'с другого компьютера')
   } finally {
-    for (const [name, value] of env) process.env[name] = value
+    Object.assign(process.env, ME)
   }
   mine.git('config', 'user.email', 'me@localhost')
+  mine.put('app/Page.tsx', PAGE({ title: 'Выплаты', sum: 'Сумма', link: 'Каждая', box: 'p-6' }, '\n      <i>Новое</i>'))
+  mine.put('app/notes.css', 'a { left: 0 }\n\n\nb {}\n')
   await repo.fetch()
-  const authors = await repo.authorsOf(['app/b.tsx', 'other.txt', 'app/страница.tsx'], 'HEAD', 'origin/develop')
-  assert.deepEqual([...authors].map(([file, { name }]) => [file, name]).sort(), [['app/b.tsx', 'maria'], ['app/страница.tsx', null]])
+  const ground = await repo.ground()
+  const { disputes } = await repo.plan(ground)
+  const authors = await repo.authorsOf(disputes, ground.head, ground.tip, ground.moved)
+  assert.deepEqual(Object.fromEntries(disputes.map((d) => [d.kind === 'text' ? d.theirs.own : d.kind, Object.values({ ...authors.get(d.key), at: undefined })])), {
+    'Приходы': ['maria', undefined, 'feat(home): новый заголовок'],
+    'Всего': ['timur', undefined, 'feat: сумма'],
+    gone: ['olga', undefined, 'убрала ссылку'],
+    class: [null, undefined, 'с другого компьютера'],
+    lines: ['timur', undefined, 'feat: сумма'],
+  })
 })
 
 test('файл, который коллеги назвали иначе, получает то, что в нём поменяли в своих коммитах', async () => {
@@ -528,7 +614,8 @@ test('папка, в имени которой поменялась больша
   assert.deepEqual([mine.git('status', '--porcelain'), mine.get('app/ui/page.tsx')], ['M app/ui/page.tsx', CODE.replace('Платежи', 'Выплаты')])
   // Another branch may call it so as well.
   mine.git('checkout', '-q', '--', 'app/ui/page.tsx')
-  for (const [branch, name] of [['other', 'Ui'], ['develop', 'ui']]) {
+  mine.git('branch', 'before')
+  for (const [branch, name] of [['other', 'Ui'], ['before', 'ui']]) {
     assert.deepEqual((await repo.switch(branch)).clash, [])
     assert.ok(folders().includes(name))
     assert.deepEqual([mine.git('status', '--porcelain'), fs.readdirSync(path.join(mine.root, 'app', name)).filter((file) => file.endsWith('.tsx')).sort()], ['', ['card.tsx', 'page.tsx']])

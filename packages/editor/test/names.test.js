@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import './alias.js'
+const { propName, propWords, valueName } = await import('../src/lib/names.ts')
+
+test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
+  assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
+  assert.deepEqual(['tenantId', 'island', 'shown'].map(propName), ['tenantId', 'island', 'shown'])
+  assert.equal(propWords('tenantId'), null)
+})
+
+test('a switch that puts something in says so', () => {
+  assert.deepEqual(['showIcon', 'withTime', 'hasOldPrice', 'showFooter', 'showLabel', 'showControls'].map(propName), ['Показать иконку', 'Показать время', 'Показать старую цену', 'Показать нижнюю часть', 'Показать подпись', 'Показать кнопки управления'])
+  // "Показать не больше" would be no Russian.
+  assert.deepEqual(['showMax', 'withStatusMark', 'showroom', 'show'].map(propName), ['showMax', 'withStatusMark', 'showroom', 'show'])
+})
+
+test('a value of several words is told only when all of them are known', () => {
+  assert.deepEqual(['asc', 'icon-sm', 'icon-huge', 3].map(valueName), ['По возрастанию', 'Под иконку, маленький', 'icon-huge', '3'])
+})

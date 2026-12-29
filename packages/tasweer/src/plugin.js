@@ -665,6 +665,14 @@ export default function tasweer(given = {}, chosen = false) {
         return moved && typeof text === 'string' ? codeAt(text, now(file), file, moved) : text
       }
       const read = reader()
+      const told = new Map()
+      /** Who has made what the disputes are about. That does not change while the person chooses, so git is asked once about each of them. */
+      const authors = async (disputes) => {
+        const fresh = disputes.filter((d) => !told.has(d.key))
+        const found = fresh.length ? await repo.authorsOf(fresh, ground.head, ground.tip, ground.moved).catch(() => new Map()) : null
+        for (const { key } of fresh) told.set(key, found.get(key) ?? null)
+        return told
+      }
       const look = async (pick, isLast = false) => {
         const plan = await repo.plan(ground, { pick, shape: (file, before, after) => (inside(file) === null ? after : project.formatted(inside(file), before, after)) })
         const after = async (file) => wordsFor(file, await plan.after(prefix + file))
@@ -692,7 +700,7 @@ export default function tasweer(given = {}, chosen = false) {
             const text = drafts.texts.has(next) ? drafts.texts.get(next) : await after(next)
             return next !== file && typeof text === 'string' ? codeAt(text, next, file, backwards(moved)) : text
           },
-          authors: () => repo.authorsOf([...new Set(disputes.map((d) => d.file))], plan.head, plan.tip, plan.moved),
+          authors,
         }
       }
       return Object.assign(look, { read })
@@ -744,7 +752,7 @@ export default function tasweer(given = {}, chosen = false) {
       renew(changed)
       /** Other parts of the repository are read from the disk only. */
       const isUnseen = ({ file, side }) => (found.inside(file) === null ? side !== now : unseen.includes(found.inside(file)))
-      choice = disputes.length ? { about, from, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(), isUnseen, project.speaker()) } : null
+      choice = disputes.length ? { about, from, look, answers: { ...choices, ...answers }, bytes: new Map(disputes.map((d) => [d.key, d.bytes])), disputes: plainDisputes(disputes, (file) => shownIn(found.inside(file)), await found.authors(disputes), isUnseen, project.speaker()) } : null
     }
     /** The choice is made or put off: nothing is tried on any more. Returns the files that the page showed so. */
     const lookAway = () => {
@@ -893,8 +901,8 @@ export default function tasweer(given = {}, chosen = false) {
      */
     const newsFor = async ({ branch, upstream, behind }) => {
       const server = branch && (await repo.serverOf(upstream))
-      const { base, fresh, ahead } = server ? await repo.standing(branch, server, upstream) : {}
-      return { fresh: behind && Math.max(1, fresh), base: base && upstream !== `${server}/${base}` ? { name: base, fresh: ahead } : null }
+      const { base, fresh, ahead, over } = server ? await repo.standing(branch, server, upstream) : {}
+      return { fresh: behind && Math.max(1, fresh), base: base && upstream !== `${server}/${base}` ? { name: base, fresh: ahead, over } : null }
     }
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
@@ -1663,7 +1671,7 @@ export default function tasweer(given = {}, chosen = false) {
           body = JSON.parse(raw || '{}')
         } else if (!['model', 'diff', 'projects', 'ping'].includes(name)) return send(405, 'text/plain', 'Method not allowed')
         // These take long and leave the drafts alone, or are not to wait for those that take long.
-        const apart = ['project-open', 'speech-text', 'git-look', 'send-log', 'ping', 'picture-keep', 'picture-from'].includes(name)
+        const apart = ['project-open', 'speech-text', 'git-look', 'git-news', 'send-log', 'ping', 'picture-keep', 'picture-from'].includes(name)
         const run = () => {
           // The person may have opened another set of edits after the press.
           if (body.session && body.session !== sessions.current?.id) throw new EditError('Ничего не сделано: открыт уже другой набор правок. Вернитесь к прежнему и нажмите ещё раз.')

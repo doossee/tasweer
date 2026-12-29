@@ -333,8 +333,8 @@ export type Git = {
   behind: number
   /** How many changes there are in what it is behind by: a request that was merged is one, however many commits it has. */
   fresh: number
-  /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. */
-  base: { name: string; fresh: number } | null
+  /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. The task is `over` when all of it is there. */
+  base: { name: string; fresh: number; over: boolean } | null
   /** Asking the server right now. */
   checking: boolean
   failed: string | null
@@ -378,8 +378,8 @@ export type Dispute = {
   base: Version | null
   mine: Version | null
   theirs: Version | null
-  /** Who has made the other version, without a name when it was the person. Null when there were several. */
-  who: { name: string | null; at: string } | null
+  /** Who has made the other version, without a name when it was the person, and what for. Null when nobody knows. */
+  who: { name: string | null; at: string; title: string | null } | null
 }
 /** What the person has to choose before the branch is brought up to date, or before edits that wait find their places. `from`: it gets what is new in that branch, and not in its own one on the server. */
 export type Choice = { about: 'update' | 'edits'; from: string | null; disputes: Dispute[] }

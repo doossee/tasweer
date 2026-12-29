@@ -1,15 +1,39 @@
 // What the code names in English, in the words of the person: settings of components, their usual values and the colours of a design system.
 
-const PROPS: Record<string, string> = {
-  variant: "Вариант", size: "Размер", tone: "Тон", color: "Цвет", align: "Выравнивание", side: "Сторона", orientation: "Направление", type: "Тип",
-  title: "Заголовок", subtitle: "Подзаголовок", label: "Подпись", description: "Описание", text: "Текст", value: "Значение", hint: "Подсказка", placeholder: "Подсказка в поле", message: "Сообщение", error: "Ошибка",
-  icon: "Иконка", src: "Адрес картинки", alt: "Описание картинки", href: "Адрес ссылки", to: "Куда ведёт", "aria-label": "Имя для чтения вслух",
-  open: "Открыто", active: "Активно", selected: "Выбрано", checked: "Отмечено", loading: "Загрузка", disabled: "Недоступно", required: "Обязательно", readOnly: "Только чтение", empty: "Пусто",
-  fill: "Заливка", stroke: "Цвет линий", strokeWidth: "Толщина линий", width: "Ширина", height: "Высота", minWidth: "Ширина не меньше", maxWidth: "Ширина не больше", minHeight: "Высота не меньше", maxHeight: "Высота не больше",
-  count: "Количество", total: "Всего", percent: "Процент", progress: "Прогресс", danger: "Опасное действие",
-  heading: "Заголовок", caption: "Подпись", body: "Текст", content: "Текст", quote: "Цитата", question: "Вопрос", answer: "Ответ", price: "Цена", period: "Период", date: "Дата", time: "Время", hours: "Часы работы",
-  address: "Адрес", city: "Город", phone: "Телефон", email: "Почта", author: "Автор", image: "Картинка", photo: "Фото", link: "Ссылка", url: "Ссылка", button: "Кнопка", cta: "Кнопка",
+/** What a component may have in it. */
+const THINGS: Record<string, string> = {
+  title: "Заголовок", heading: "Заголовок", subtitle: "Подзаголовок", sub: "Подзаголовок", eyebrow: "Надзаголовок", label: "Подпись", caption: "Подпись", description: "Описание", text: "Текст", body: "Текст", content: "Текст", quote: "Цитата", question: "Вопрос", answer: "Ответ",
+  value: "Значение", hint: "Подсказка", tooltip: "Подсказка", helperText: "Подсказка", placeholder: "Подсказка в поле", message: "Сообщение", error: "Ошибка", note: "Примечание", reason: "Причина", info: "Сведения",
+  icon: "Иконка", arrow: "Стрелка", image: "Картинка", photo: "Фото", avatar: "Фото", logo: "Логотип", cover: "Обложка", video: "Видео", badge: "Метка", tag: "Метка", button: "Кнопка", cta: "Кнопка", link: "Ссылка", header: "Шапка", footer: "Нижняя часть", search: "Поиск", controls: "Кнопки управления",
+  border: "Рамка", divider: "Разделитель", shadow: "Тень", fill: "Заливка", progress: "Прогресс", percent: "Процент", count: "Количество", total: "Итог", number: "Номер", status: "Статус", state: "Состояние",
+  price: "Цена", oldPrice: "Старая цена", discount: "Скидка", amount: "Сумма", currency: "Валюта", unit: "Единица", rating: "Оценка", category: "Категория", code: "Код",
+  period: "Период", date: "Дата", time: "Время", hours: "Часы работы", year: "Год", month: "Месяц", day: "День",
+  address: "Адрес", city: "Город", phone: "Телефон", email: "Почта", author: "Автор", company: "Компания", lang: "Язык", language: "Язык",
 }
+const PROPS: Record<string, string> = {
+  ...THINGS,
+  variant: "Вариант", size: "Размер", tone: "Тон", color: "Цвет", align: "Выравнивание", side: "Сторона", orientation: "Направление", type: "Тип", mode: "Режим", kind: "Вид", layout: "Раскладка", level: "Уровень", theme: "Тема", format: "Формат",
+  src: "Адрес картинки", alt: "Описание картинки", href: "Адрес ссылки", url: "Адрес ссылки", to: "Куда ведёт", "aria-label": "Имя для чтения вслух", ariaLabel: "Имя для чтения вслух",
+  open: "Открыто", active: "Активно", selected: "Выбрано", checked: "Отмечено", loading: "Загрузка", disabled: "Недоступно", required: "Обязательно", readOnly: "Только чтение", empty: "Пусто", danger: "Опасное действие",
+  enabled: "Включено", visible: "Видно", hidden: "Скрыто", expanded: "Развёрнуто", collapsed: "Свёрнуто", pending: "Ожидание", saving: "Сохраняется", busy: "Занято", failed: "Не получилось", expired: "Истекло", blocked: "Заблокировано",
+  stroke: "Цвет линий", strokeWidth: "Толщина линий", width: "Ширина", height: "Высота", minWidth: "Ширина не меньше", maxWidth: "Ширина не больше", minHeight: "Высота не меньше", maxHeight: "Высота не больше",
+  gap: "Промежуток", padding: "Отступ внутри", radius: "Скругление", duration: "Длительность", delay: "Задержка", prefix: "Перед значением", suffix: "После значения",
+  min: "Не меньше", max: "Не больше", step: "Шаг", rows: "Строк", columns: "Колонок", cols: "Колонок", lines: "Строк", maxLines: "Строк не больше", maxLength: "Букв не больше",
+  buttonLabel: "Текст кнопки", buttonText: "Текст кнопки", actionLabel: "Текст кнопки", actionText: "Текст кнопки", ctaLabel: "Текст кнопки", ctaText: "Текст кнопки", buttonHref: "Куда ведёт кнопка", actionHref: "Куда ведёт кнопка", ctaHref: "Куда ведёт кнопка",
+  confirmLabel: "Кнопка согласия", confirmText: "Кнопка согласия", okText: "Кнопка согласия", confirmVariant: "Вид кнопки согласия", cancelLabel: "Кнопка отмены", cancelText: "Кнопка отмены",
+  submitLabel: "Кнопка отправки", submitText: "Кнопка отправки", saveLabel: "Кнопка сохранения", saveText: "Кнопка сохранения", closeLabel: "Кнопка закрытия",
+  emptyMessage: "Текст, когда пусто", emptyText: "Текст, когда пусто", emptyTitle: "Заголовок, когда пусто", loadingMessage: "Текст при загрузке", loadingText: "Текст при загрузке", errorMessage: "Текст ошибки", errorText: "Текст ошибки", searchPlaceholder: "Подсказка в поиске",
+  page: "Страница", currentPage: "Страница", pageSize: "Строк на странице", perPage: "Строк на странице", totalPages: "Всего страниц", totalItems: "Всего записей", skeletonRows: "Строк при загрузке", sortBy: "Сортировка по", sortDir: "Порядок строк", sortOrder: "Порядок строк",
+  mono: "Моноширинный шрифт", bold: "Жирный", italic: "Курсив", underline: "Подчёркнуто", struck: "Зачёркнуто", uppercase: "Заглавными", truncate: "Обрезать длинное", muted: "Приглушённый", accent: "Акцент", highlighted: "Выделено", featured: "Главное", new: "Новое",
+  small: "Маленький", large: "Большой", compact: "Компактно", dense: "Компактно", fullWidth: "Во всю ширину", full: "Во всю ширину", block: "Во всю ширину", wide: "Широко", rounded: "Скругление", bordered: "С рамкой", elevated: "С тенью", striped: "Через строку", hoverable: "Отзывается на мышь", sticky: "Не уезжает",
+  inline: "В строке", vertical: "В колонку", horizontal: "В ряд", reverse: "В обратном порядке", reversed: "В обратном порядке", inCard: "Внутри карточки", animated: "С движением",
+  collapsible: "Сворачивается", closable: "Можно закрыть", dismissible: "Можно закрыть", clearable: "Можно очистить", allowClear: "Можно очистить", searchable: "С поиском", multiple: "Можно несколько", editable: "Можно править", removable: "Можно убрать",
+  defaultOpen: "Сразу открыто", defaultValue: "Значение сначала", defaultChecked: "Сразу отмечено", autoFocus: "Сразу готово к вводу", autoPlay: "Начинается само", loop: "По кругу",
+}
+/** A switch that puts one of them in: `showIcon`, `withTime`. */
+const PUTS = /^(?:show|with|has)(?=[A-Z])/
+/** "Иконка" the way it stands after a verb. An adjective goes along with its noun, and what follows them stays. */
+const asObject = (words: string) => words.replace(/^((?:\S+(?:ая|яя) )*)(\S+)/, (_, before: string, noun: string) => before.replaceAll("ая ", "ую ").replaceAll("яя ", "юю ") + noun.replace(/а$/, "у").replace(/(?<!м)я$/, "ю"))
 
 const TONES: Record<string, string> = {
   primary: "Главный", secondary: "Второстепенный", accent: "Акцент", muted: "Приглушённый", neutral: "Нейтральный", success: "Успех", warning: "Внимание", danger: "Опасность", destructive: "Опасное действие", error: "Ошибка", info: "Сведения",
@@ -20,6 +44,9 @@ const VALUES: Record<string, string> = {
   default: "Обычный", outline: "Контурный", ghost: "Прозрачный", link: "Как ссылка", solid: "Сплошной", soft: "Мягкий",
   xs: "Очень маленький", sm: "Маленький", md: "Средний", lg: "Большой", xl: "Очень большой", icon: "Под иконку",
   left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу", start: "В начале", center: "По центру", end: "В конце", horizontal: "В ряд", vertical: "В колонку", none: "Нет", auto: "Авто",
+  small: "Маленький", medium: "Средний", large: "Большой", compact: "Компактный", full: "Целиком", short: "Короткий", long: "Длинный", dark: "Тёмный", light: "Светлый", plain: "Простой", subtle: "Едва заметный", text: "Текст", button: "Кнопка", switch: "Переключатель", underline: "Подчёркнутый", filled: "С заливкой", outlined: "Контурный", tonal: "Мягкий",
+  rounded: "Скруглённый", square: "Квадратный", circle: "Круглый", pill: "Капсула", row: "В ряд", column: "В колонку", inline: "В строке", stacked: "Друг под другом", between: "По краям", stretch: "Растянуто", cover: "Заполняет", contain: "Помещается целиком", iconOnly: "Только иконка",
+  asc: "По возрастанию", desc: "По убыванию", always: "Всегда", never: "Никогда", hover: "Под мышкой", click: "По щелчку", single: "Один", multiple: "Несколько", warn: "Внимание", good: "Хорошо", bad: "Плохо", active: "Активный", inactive: "Неактивный", loading: "Загрузка", empty: "Пусто",
 }
 
 const COLORS: Record<string, string> = {
@@ -38,8 +65,15 @@ const CORNERS: Record<string, string> = {
 
 const known = (list: Record<string, string>, name: string) => (Object.hasOwn(list, name) ? list[name] : null)
 
-/** `isLoading` is the same as `loading`. */
-export const propName = (name: string) => known(PROPS, name.replace(/^is([A-Z])/, (_, first) => first.toLowerCase())) ?? name
+const small = (name: string) => name.charAt(0).toLowerCase() + name.slice(1)
+/** What a setting is called, or null when only the developers know that. `isLoading` is the same as `loading`. */
+export function propWords(name: string): string | null {
+  const said = known(PROPS, name) ?? known(PROPS, small(name.replace(/^is(?=[A-Z])/, "")))
+  if (said || !PUTS.test(name)) return said
+  const thing = known(THINGS, small(name.replace(PUTS, "")))
+  return thing && `Показать ${asObject(small(thing))}`
+}
+export const propName = (name: string) => propWords(name) ?? name
 /** `icon-sm` is made of two known words. */
 export const valueName = (value: string | number) => {
   const words = String(value).split("-").map((part) => known(VALUES, part))
