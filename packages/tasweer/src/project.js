@@ -37,12 +37,6 @@ const newId = () => randomBytes(4).toString('hex')
 const posix = (p) => p.split(path.sep).join('/')
 const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
 
-/** What the same import may lead to, by a file that it has led to. */
-const namesakes = (file) => {
-  const at = file.replace(/(\/index)?\.\w+$/, '')
-  return ['tsx', 'ts', 'jsx', 'js'].flatMap((kind) => [`${at}.${kind}`, `${at}/index.${kind}`])
-}
-
 function* walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
@@ -151,8 +145,6 @@ export class Project {
     this.trial = new Map()
     this.cache = new Map()
     this.resolved = new Map()
-    /** Files with components, as of the last look. */
-    this.seen = new Set()
     this.palette = {}
     /** Which files of the code may tell the colours of the site. */
     this.looked = new Map()
@@ -262,9 +254,6 @@ export class Project {
       }
     }
     for (const rel of this.created()) if (this.isModule(rel)) mods.set(rel, this.read(rel))
-    // The watcher may miss a file that comes or goes while the server is starting, and imports lead elsewhere then.
-    if (mods.size !== this.seen.size || [...mods.keys()].some((rel) => !this.seen.has(rel))) this.resolved.clear()
-    this.seen = new Set(mods.keys())
     return { mods, broken }
   }
 
@@ -404,12 +393,9 @@ export class Project {
     const key = `${source}\0${path.dirname(file)}`
     if (this.resolved.has(key)) return this.resolved.get(key)
     const id = await this.resolve(source, path.join(this.root, file)).catch(() => null)
-    const told = id && !id.includes('/node_modules/') ? this.rel(id.split('?')[0]) : null
-    // Vite remembers where a file was, and may learn late or never that it has moved: `Card.tsx` to `Card/index.tsx`.
-    const has = (one) => this.exists(one) || this.created().includes(one)
-    const found = told && !has(told) ? (namesakes(told).find(has) ?? null) : told
+    const found = id && !id.includes('/node_modules/') ? this.rel(id.split('?')[0]) : null
     // A file that is not there yet may appear later.
-    if (id && found === told) this.resolved.set(key, found)
+    if (id) this.resolved.set(key, found)
     return found
   }
 
