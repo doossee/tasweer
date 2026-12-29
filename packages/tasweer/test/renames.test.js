@@ -34,6 +34,40 @@ test('тот, кого импортируют, тоже мог получить 
   assert.equal(relativeImport('src/pages/Home.tsx', 'src/pages/parts/Top.tsx'), './parts/Top')
 })
 
+test('импорты Dart ведут туда же, а похожее на них в словах остаётся как есть', () => {
+  const [old, file] = ['lib/home/home_page.dart', 'lib/features/home/home_page.dart']
+  const code = `import 'package:flutter/material.dart';
+import 'package:shop/ui/button.dart';
+import '../ui/card.dart' as ui show Card;
+import 'stub.dart'
+    if (dart.library.io) '../io/files.dart'
+    if (dart.library.js_interop) "web.dart";
+export 'parts/top.dart';
+
+part 'home_page.g.dart';
+
+final said = 'Письмо from "Мария"', note = "import 'card'";
+`
+  const moved = names({ [old]: file, 'lib/home/home_page.g.dart': 'lib/features/home/home_page.g.dart', 'lib/ui/card.dart': 'lib/design/card.dart', 'lib/ui/button.dart': 'lib/design/button.dart' }, { 'package:shop/ui/button.dart': 'package:shop/design/button.dart' })
+  const next = codeAt(code, old, file, moved)
+  assert.equal(next, `import 'package:flutter/material.dart';
+import 'package:shop/design/button.dart';
+import '../../design/card.dart' as ui show Card;
+import '../../home/stub.dart'
+    if (dart.library.io) '../../io/files.dart'
+    if (dart.library.js_interop) "../../home/web.dart";
+export '../../home/parts/top.dart';
+
+part 'home_page.g.dart';
+
+final said = 'Письмо from "Мария"', note = "import 'card'";
+`)
+  assert.equal(codeAt(next, file, old, backwards(moved)), code)
+  // A patch has a mark before each line.
+  assert.equal(codeAt(` export 'parts/top.dart';\n+part 'x.dart';\n`, old, file, moved), ` export '../../home/parts/top.dart';\n+part '../../home/x.dart';\n`)
+  assert.equal(otherwise('package:shop/ui/button.dart', moved.names).source, 'package:shop/design/button.dart')
+})
+
 test('правка переезжает вместе с файлом, а слова человека в ней остаются как есть', () => {
   const [old, file] = ['src/Home.tsx', 'src/pages/Home.tsx']
   const moved = names({ [old]: file, 'src/Card.tsx': 'src/ui/Card.tsx' })

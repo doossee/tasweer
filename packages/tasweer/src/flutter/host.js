@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { aside } from '../aside.js'
 import { isDart } from '../dart/module.js'
 import { openDesk } from '../desk.js'
-import { EditError, StartError } from '../errors.js'
+import { BuildError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
 import { keep } from './keeper.js'
 import { Gone, onceIn } from './once.js'
@@ -38,6 +38,16 @@ const freePort = (wanted = 0) =>
 /** What the app is made of. All else it asks for while it runs. */
 const isPart = (file) => file.startsWith('lib/') || isWords(file)
 const isText = (file) => /\.(arb|json|ya?ml|txt|md|html?|csv|css|js|xml|svg)$/.test(file)
+/** So much of what Flutter says about wrong code is enough to put it right. */
+const LONGEST = 4000
+
+/** What Claude has to know to write code for an app that it cannot start. */
+const RULES = [
+  '- Вид должен работать на экране любой ширины: порядок, выравнивание и промежутки задавай через Row, Column, Wrap и Expanded, без Positioned и сдвигов там, где хватает их.',
+  '- Размеры, цвета и стили текста пиши так, как в соседнем коде: через тему, константы и расширения проекта.',
+  '- Классы, которые Flutter делает из файлов перевода (.arb), обновятся сами. А *.g.dart и *.freezed.dart никто не обновит, поэтому не меняй ни их, ни то, из чего их делают.',
+  '- Запустить приложение ты не можешь, а правку, с которой оно не собирается, человек не увидит. Поэтому проверь сам, что все имена импортированы и что const стоит только там, где всё внутри неизменно.',
+]
 
 /** The first thing that is wrong, in a line. */
 const saidOf = (problem) => {
@@ -143,8 +153,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     gone = had
     tell('places', { version: places.version, files: Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), at[file.slice(4)] ?? []])), gone: [...gone.words] })
     const [first] = problemsIn(problem)
-    if (first?.phrase) throw new EditError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.')
-    throw new EditError(`С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: ${first?.message ?? problem.split('\n')[0]}`)
+    const said = problem.slice(0, LONGEST)
+    if (first?.phrase) throw new BuildError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.', said)
+    throw new BuildError(`С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: ${first?.message ?? problem.split('\n')[0]}`, said)
   }
   /** What is written down for the app and what is read of it go one after another. */
   let turn = Promise.resolve()
@@ -161,6 +172,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
 
   const host = {
     platform: 'flutter', title: `Flutter ${version}`.trim(), root, base, logger, listening,
+    tools: [path.join(sdk, 'bin')], rules: RULES,
     resolve: async () => null,
     makeProject: (about) => new FlutterProject(about),
     async refresh(files) {

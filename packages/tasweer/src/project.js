@@ -1993,6 +1993,11 @@ export class Project {
     return result
   }
 
+  /** Whether the page can be made with an edit shows only once it is there. A site always can, and tells of a mistake itself. */
+  async made(done) {
+    return done
+  }
+
   /** Why a change to the drafts would be refused, or null. Nothing stays of it. */
   async refusal(change) {
     const { edits, sources } = this

@@ -4,6 +4,7 @@ import { Dialog as Primitive } from "radix-ui"
 
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
+import { CALLED } from "@/lib/called"
 import { commandOf, KeysContext } from "@/lib/keys"
 import type { Group } from "@/lib/search"
 
@@ -105,7 +106,7 @@ export function Search({ start, middle, look, lookFurther, onClose }: Props) {
               aria-expanded
               aria-controls={list}
               aria-activedescendant={on && `${list}-${on.id}`}
-              placeholder="Страница, действие или текст на сайте"
+              placeholder={`Страница, действие или текст ${CALLED.at}`}
               className="h-full min-w-0 flex-1 bg-transparent text-row outline-none placeholder:text-muted-foreground"
               spellCheck={false}
               value={text}
@@ -130,7 +131,7 @@ export function Search({ start, middle, look, lookFurther, onClose }: Props) {
                 ))}
               </section>
             ))}
-            {!items.length && <PanelNote className="p-3">{waiting ? "Ищу на сайте" : "Ничего не нашлось"}</PanelNote>}
+            {!items.length && <PanelNote className="p-3">{waiting ? `Ищу ${CALLED.at}` : "Ничего не нашлось"}</PanelNote>}
           </div>
         </Primitive.Content>
       </Primitive.Portal>

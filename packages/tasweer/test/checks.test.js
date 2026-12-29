@@ -235,6 +235,39 @@ test('проверки проекта находятся сами', () => {
   assert.deepEqual(found('app', ['make check', { name: 'Тесты', command: 'make test', folder: '.' }]), ['app: make check', '.: make test'])
   put('other/package.json', PACKAGE({ test: 'echo "Error: no test specified" && exit 1' }))
   assert.deepEqual(found('other'), ['.: bash scripts/check.sh'])
-  const files = ['app/package.json', 'pnpm-lock.yaml', '.githooks/pre-push', 'scripts/check.sh', 'app/tools/all.js', 'app/src/package.tsx', 'src/tools/all.json']
-  assert.deepEqual(files.filter((f) => !isCommand(f, ['make check', { command: 'node ./tools/all.js' }])), files.slice(5))
+  // An app of Flutter has no scripts, and those of the repository around it are about something else.
+  put('package.json', PACKAGE({ typecheck: 'tsc', lint: 'eslint functions' }))
+  put('shop/pubspec.yaml', 'name: shop\n')
+  put('shop/test/helpers/pump.dart', '')
+  assert.deepEqual(found('shop'), ['.: bash scripts/check.sh'])
+  fs.rmSync(path.join(dir, 'scripts/check.sh'))
+  assert.deepEqual(found('shop'), ['shop: flutter analyze'])
+  put('shop/test/pages/home_test.dart', '')
+  assert.deepEqual(found('shop'), ['shop: flutter analyze', 'shop: flutter test'])
+  put('scripts/check.sh', '(cd shop && flutter analyze)')
+  assert.deepEqual(found('shop'), ['shop: flutter test', '.: bash scripts/check.sh'])
+  const files = ['app/package.json', 'pnpm-lock.yaml', '.githooks/pre-push', 'scripts/check.sh', 'app/tools/all.js', 'shop/pubspec.yaml', 'analysis_options.yaml', 'app/src/package.tsx', 'src/tools/all.json', 'shop/lib/pubspec.dart']
+  assert.deepEqual(files.filter((f) => !isCommand(f, ['make check', { command: 'node ./tools/all.js' }])), files.slice(7))
+})
+
+test('приложение на Flutter проверяют его же инструменты, а код, который они сделали, приносят с собой', async () => {
+  const { dir, mine, edit, start } = team({ 'app/pubspec.yaml': 'name: shop\n', 'app/lib/main.dart': text(), 'app/test/main_test.dart': '', 'packages/ui/lib/ui.dart': '1', '.gitignore': '*.g.dart\n.dart_tool\n.tasweer\nbuild\n' })
+  const sdk = path.join(dir, 'sdk/bin')
+  fs.mkdirSync(sdk, { recursive: true })
+  // It is not known to the whole computer.
+  fs.writeFileSync(path.join(sdk, 'flutter'), `#!/bin/sh
+echo "$1: $(cat lib/order.g.dart ../packages/ui/lib/color.g.dart | tr '\\n' ' ')$(ls -d .dart_tool .tasweer build 2>/dev/null)"
+grep -n плохо lib/main.dart && exit 1
+exit 0
+`, { mode: 0o755 })
+  mine.put('app/lib/order.g.dart', 'order\n')
+  mine.put('packages/ui/lib/color.g.dart', 'color\n')
+  for (const file of ['.dart_tool/x/lib/a.g.dart', '.tasweer/flutter/lib/a.g.dart', 'build/x/lib/a.dart']) mine.put(`app/${file}`, '')
+  const good = await start([await edit('lib/main.dart', text({ 3: 'правка\n' }))], { platform: 'flutter', tools: [sdk] })
+  assert.deepEqual([good.problem, good.passed, ...['lint', 'tests'].map((id) => [step(good, id).command, good.logs.get(step(good, id).id)])], ['', true, ['flutter analyze', 'analyze: order color'], ['flutter test', 'test: order color']])
+  assert.deepEqual(good.files, ['app/lib/main.dart'])
+  good.stop()
+  const bad = await start([await edit('lib/main.dart', text({ 3: 'плохо\n' }))], { platform: 'flutter', tools: [sdk] })
+  assert.deepEqual([step(bad, 'lint').status, bad.passed], ['failed', false])
+  bad.stop()
 })

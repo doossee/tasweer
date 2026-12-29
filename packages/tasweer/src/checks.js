@@ -16,8 +16,8 @@ const WHOLE = { scripts: ['check', 'checks', 'check:all', 'validate', 'verify', 
 /** The rest by kind. `known` tells that a bigger command already does it. */
 const KINDS = [
   { kind: 'types', label: 'Типы', names: ['typecheck', 'type-check', 'types', 'check:types', 'check-types', 'types:check', 'tsc'], known: /\btsc\b|type-?check|check-?types/ },
-  { kind: 'lint', label: 'Правила кода', names: ['lint', 'eslint', 'lint:check', 'biome'], known: /\blint\b|eslint|biome|oxlint/ },
-  { kind: 'tests', label: 'Тесты', names: ['test:unit', 'unit', 'test:ci', 'test'], known: /\b(npm|pnpm|yarn|bun) (run )?test\b|test:unit|\bvitest\b|\bjest\b/ },
+  { kind: 'lint', label: 'Правила кода', names: ['lint', 'eslint', 'lint:check', 'biome'], known: /\blint\b|eslint|biome|oxlint|\b(flutter|dart) analyze\b/ },
+  { kind: 'tests', label: 'Тесты', names: ['test:unit', 'unit', 'test:ci', 'test'], known: /\b(npm|pnpm|yarn|bun) (run )?test\b|test:unit|\bvitest\b|\bjest\b|\b(flutter|dart|very_good) test\b/ },
 ]
 /** Such scripts need a browser or a server, wait for a person, or do nothing. */
 const NOT_HERE = /playwright|cypress|\be2e\b|storybook|--watch(?!=false|All=false)|no test specified/
@@ -33,13 +33,21 @@ export function managerOf(top, folder) {
   }
 }
 
+/** An app of Flutter needs no scripts for that, its tools check it by themselves. Null when there is no such app in the folder. */
+function flutterIn(dir) {
+  if (!fs.existsSync(path.join(dir, 'pubspec.yaml'))) return null
+  const tests = path.join(dir, 'test')
+  const hasTests = fs.existsSync(tests) && fs.readdirSync(tests, { recursive: true }).some((file) => /_test\.dart$/.test(file))
+  return { lint: 'flutter analyze', ...(hasTests && { tests: 'flutter test' }) }
+}
+
 /**
  * Whether a file tells what is run here: scripts of packages, what is installed, hooks and their settings, a file that is a check itself.
  * @param {(string | { command: string })[]} [listed]
  */
 export function isCommand(file, listed = []) {
   const named = [...WHOLE.files, ...listed.flatMap((c) => String(c.command ?? c).split(/\s+/)).map((f) => path.posix.normalize(f))]
-  return /(^|\/)(\.|package\.json$|makefile$|lefthook|lint-staged)/i.test(file) || RUNNERS.some(([lock]) => path.posix.basename(file) === lock) || named.some((f) => `/${file}`.endsWith(`/${f}`))
+  return /(^|\/)(\.|package\.json$|makefile$|lefthook|lint-staged|pubspec(_overrides)?\.(yaml|lock)$|analysis_options\.yaml$|dart_test\.yaml$|build\.yaml$)/i.test(file) || RUNNERS.some(([lock]) => path.posix.basename(file) === lock) || named.some((f) => `/${file}`.endsWith(`/${f}`))
 }
 
 /**
@@ -56,6 +64,7 @@ export function checksOf(top, folder, listed) {
   }
   const found = []
   const covered = []
+  const flutter = flutterIn(path.join(top, folder))
   for (const dir of new Set([folder, '.'])) {
     const own = readJson(path.join(top, dir, 'package.json'))
     const scripts = own?.scripts ?? {}
@@ -72,6 +81,11 @@ export function checksOf(top, folder, listed) {
     }
     for (const { kind, label, names } of KINDS) {
       if (found.some((c) => c.id.startsWith(`${kind}:`))) continue
+      if (flutter) {
+        // Scripts of a package around it are about something else.
+        if (dir === folder && flutter[kind]) add(kind, label, flutter[kind])
+        continue
+      }
       const name = names.find((n) => scripts[n] && !NOT_HERE.test(scripts[n]))
       if (name) add(kind, label, run(name))
       else if (kind === 'types' && dir === folder) {
@@ -151,4 +165,10 @@ export function run(command, { cwd, signal, env, onLine }) {
 }
 
 /** The end of a log, where the tools sum up. Lines with ">" are the package manager repeating the command. */
-export const tail = (log, lines, letters = 8000) => log.split('\n').filter((l) => l.trim() && !l.startsWith('> ')).slice(-lines).join('\n').slice(-letters)
+export function tail(log, lines, letters = 8000) {
+  const text = log.split('\n').filter((l) => l.trim() && !l.startsWith('> ')).slice(-lines).join('\n')
+  if (text.length <= letters) return text
+  // A line that does not fit whole is left out, unless there is no other.
+  const cut = text.slice(-letters)
+  return cut.slice(cut.indexOf('\n') + 1)
+}

@@ -573,7 +573,7 @@ export function git(root) {
       const [{ changed, mine }, renamed] = await Promise.all([newsIn(tree), renamesIn('HEAD', tree)])
       // git goes along with files that are called otherwise by now, but only in commits. Under that name there may be something of the developer's own already.
       const names = new Map([...renamed].filter(([, file]) => !mine.has(file)))
-      const codes = names.size ? [...mine].filter((f) => CODE.test(f)).map((f) => [f, wordsOf(read(f)) ?? '']) : []
+      const codes = names.size ? [...mine].filter((f) => CODE.test(f) || isDart(f)).map((f) => [f, wordsOf(read(f)) ?? '']) : []
       const moved = moves(names, names.size ? await aliasesOf(names, codes.map(([f, code]) => [f, takenBy(code)])) : undefined)
       // Those that only take something from such files change too.
       const users = codes.filter(([f, code]) => codeAt(code, f, f, moved) !== code).map(([f]) => f)

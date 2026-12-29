@@ -133,3 +133,40 @@ test('коллега поменял то, что в черновике: прав
   assert.match(read(HOME), /'Хлеб из печи',\n {12}style: theme\.textTheme\.headlineMedium,/)
   assert.match(read(HOME), /'Наша лавка'/)
 })
+
+test('коллега разложил файлы Dart по другим папкам: черновики и то, чего нет в git, нашли их', async (t) => {
+  const CARD = 'lib/widgets/product_card.dart'
+  const { call, find, git, maria, read, root, update } = await shared(t, { 'lib/pages/list_page.dart': `import 'package:flutter/material.dart';
+import 'package:shop/widgets/app_button.dart';
+import '../widgets/product_card.dart';
+
+class ListPage extends StatelessWidget {
+  const ListPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Column(children: [ProductCard(title: 'Сыр', price: '90'), AppButton(label: 'Ещё')]);
+}
+` })
+  // A draft in the file that goes elsewhere, one that brings an import of it, and a file of the person's own that git does not know of.
+  await call('edit', { edit: { type: 'class', target: (await find((e) => e.file === CARD && e.tag === 'Container')).id, changes: { '/p': 'p-20' } } })
+  await call('edit', { edit: { type: 'insert', place: { into: (await find((e) => e.file === CART && e.tag === 'Column')).id, index: 0 }, componentKey: `${CARD}#ProductCard` } })
+  fs.writeFileSync(path.join(root, 'lib/own.dart'), "import 'widgets/product_card.dart';\nimport 'package:shop/widgets/app_button.dart';\n\nconst own = [ProductCard(title: 'Мёд', price: '1'), AppButton(label: 'Да')];\n")
+  const card = read(CARD)
+  maria.push({
+    [`app/${CARD}`]: null,
+    'app/lib/design/cards/product_card.dart': card.replace("'../theme/colors.dart'", "'../../theme/colors.dart'").replace("'app_badge.dart'", "'../../widgets/app_badge.dart'"),
+    'app/lib/widgets/app_button.dart': null,
+    'app/lib/design/app_button.dart': read('lib/widgets/app_button.dart'),
+    [`app/${HOME}`]: [["'../widgets/product_card.dart'", "'../design/cards/product_card.dart'"], ["'../widgets/app_button.dart'", "'../design/app_button.dart'"]],
+    [`app/${CART}`]: [["'../widgets/app_button.dart'", "'../design/app_button.dart'"]],
+    'app/lib/pages/list_page.dart': [["'../widgets/product_card.dart'", "'../design/cards/product_card.dart'"], ['shop/widgets/', 'shop/design/']],
+  })
+  let model = await update()
+  assert.deepEqual([model.choice, model.git.behind, model.edits.map((e) => [e.type, e.file, e.stale])], [null, 0, [['class', 'lib/design/cards/product_card.dart', false], ['insert', CART, false]]])
+  assert.match(read('lib/own.dart'), /^import 'design\/cards\/product_card\.dart';\nimport 'package:shop\/design\/app_button\.dart';\n/)
+  model = await call('apply', {})
+  assert.deepEqual(model.edits, [])
+  assert.match(read('lib/design/cards/product_card.dart'), /EdgeInsets\.all\(20\)/)
+  assert.match(read(CART), /import '\.\.\/design\/cards\/product_card\.dart';/)
+  assert.deepEqual(git('ls-files', '--modified', '--others', '--exclude-standard').split('\n').sort(), ['lib/design/cards/product_card.dart', 'lib/own.dart', CART])
+})

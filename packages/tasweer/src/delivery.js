@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { called } from './called.js'
 import { checksOf, isCommand, managerOf, run, tail } from './checks.js'
 import { ask, dataOf } from './claude.js'
 import { whyNot } from './refusal.js'
@@ -17,6 +18,8 @@ const TYPED = /^(\w+)(?:\(([^)]+)\))?!?: /
 const RESULTS = '{{checks}}'
 const TEMPLATE = /^(default|(pull|merge)_request_template)\.md$/i
 const FOLDER = 'tasweer-send-'
+/** Folders in a project of Flutter where its tools keep things for themselves, copies of packages among them. */
+const DART_TOOLS = /(^|\/)(build|\.[^/]+)\//
 /** Hooks of the project are for the person's commit and push, not for what is done here to prepare them. */
 const QUIET = ['-c', `core.hooksPath=${os.devNull}`]
 
@@ -122,6 +125,8 @@ export class Delivery {
    *   repo: ReturnType<typeof import('./git.js').git>,
    *   session: { id: string, name: string, sent?: Sent },
    *   checks?: (string | object)[],
+   *   platform?: string,
+   *   tools?: string[],
    *   off: string[],
    *   requests: string[],
    *   files: { file: string, mine: string | Buffer, base: string | Buffer | null, head: string | Buffer | null, disk?: string | Buffer | null, mixed?: boolean }[],
@@ -131,10 +136,11 @@ export class Delivery {
    *   heard(step: string, line: string): void,
    *   ready(): void,
    *   same?(): void,
-   * }} host `files` are the edits: `mine` is what they come to, for a picture its bytes, `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `same`: the open request has it all already. `typed`: words from the try before this one
+   * }} host `tools` are folders with programs of the project, for its checks. `files` are the edits: `mine` is what they come to, for a picture its bytes, `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `same`: the open request has it all already. `typed`: words from the try before this one
    */
   constructor(host) {
     this.host = host
+    this.env = host.tools?.length ? { PATH: [...host.tools, process.env.PATH].join(path.delimiter) } : {}
     /** Tells one try from another. */
     this.key = randomUUID()
     /** @type {'preparing' | 'ready' | 'sending' | 'sent' | 'same' | 'failed' | 'stopped'} */
@@ -207,7 +213,7 @@ export class Delivery {
     const { repo } = this.host
     const stash = async () => (await repo.call(['stash', 'list', '--format=%H %gs'])).split('\n').filter(Boolean)
     const kept = this.step(id)?.command ? [] : await stash()
-    const done = await run(command, { cwd: path.join(this.dir, folder), signal, env, onLine: (line) => this.host.heard(id, line) })
+    const done = await run(command, { cwd: path.join(this.dir, folder), signal, env: { ...this.env, ...env }, onLine: (line) => this.host.heard(id, line) })
     // The stash is one for the folder and its copies, and a hook that puts its own things there may take out the person's. What goes during a check the person has taken out.
     const left = kept.length ? await stash() : []
     for (const entry of kept.filter((e) => !left.includes(e)).reverse()) {
@@ -580,11 +586,13 @@ export class Delivery {
   async furnish() {
     const { top, dir } = this
     const list = async (...args) => names(await this.git(['ls-files', '-z', ...args], { cwd: top, raw: true })).filter((f) => !f.includes('node_modules/'))
-    const ignored = await list('--others', '--ignored', '--exclude-standard', '--', `${this.prefix}src`)
+    // Packages of Dart next to an app may have generated code too, and what its tools keep for themselves is not that.
+    const isFlutter = fs.existsSync(path.join(top, this.folder, 'pubspec.yaml'))
+    const ignored = (await list('--others', '--ignored', '--exclude-standard', '--', isFlutter ? ':(glob)**/lib/**/*.dart' : `${this.prefix}src`)).filter((f) => !isFlutter || !DART_TOOLS.test(f))
     // The same list that Claude Code goes by when it makes a worktree.
     const wanted = fs.existsSync(path.join(top, '.worktreeinclude')) ? await list('--others', '--ignored', '--exclude-from=.worktreeinclude') : []
     // Generated code often hides itself with a .gitignore of its own, and has to stay hidden from hooks that add everything.
-    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|vue|json|gitignore)$/.test(f)), ...wanted]) {
+    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|vue|json|dart|gitignore)$/.test(f)), ...wanted]) {
       const to = path.join(dir, file)
       if (fs.existsSync(to) || !fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })?.isFile()) continue
       fs.mkdirSync(path.dirname(to), { recursive: true })
@@ -768,7 +776,7 @@ export class Delivery {
       const checks = this.steps.filter((s) => s.command && s.status !== 'off').map((s) => s.command)
       const { requests } = this.host
       const found = await this.look('describe', DESCRIBED, 240_000, [
-        'Правки сайта уходят коллегам на проверку. Напиши к ним название ветки, название запроса на слияние (оно же текст коммита) и описание.',
+        `Правки ${called(this.host.platform).of} уходят коллегам на проверку. Напиши к ним название ветки, название запроса на слияние (оно же текст коммита) и описание.`,
         this.open && 'Это новый коммит в запрос, который уже открыт. Название должно говорить только о нём.',
         requests.length > 0 && `О чём просил человек, который их делал:\n${requests.map((r) => `- ${r}`).join('\n')}`,
         `Последние коммиты в этой части кода:\n${this.subjects.slice(0, 20).join('\n')}`,
@@ -779,7 +787,7 @@ export class Delivery {
           'Правила:',
           '- Следуй правилам этого репозитория: язык, вид названий ветки и коммита, разделы описания. Они в CLAUDE.md, CONTRIBUTING.md и в файлах, на которые те ссылаются. Чего там нет, делай как в последних коммитах и ветках.',
           '- Имя ветки короткое, латиницей, о смысле правок.',
-          '- В описании расскажи простыми словами, что изменится для человека на сайте и зачем. Коротко. Только то, что видно из правок и просьб, без выдумок.',
+          `- В описании расскажи простыми словами, что изменится для человека ${called(this.host.platform).at} и зачем. Коротко. Только то, что видно из правок и просьб, без выдумок.`,
           `- Проверки выполняет Tasweer: ${checks.join(', ') || 'их в проекте нет'}. Где место их результатам, поставь отдельной строкой ${RESULTS}, вне блока кода. Сам результатов не пиши.`,
           template && '- Сохрани заголовки шаблона. Подсказки в комментариях убери. Пункты, которых по правкам не проверить, оставь неотмеченными. Строки, которые заполняет только команда проекта, убери.',
         ],
@@ -805,7 +813,7 @@ export class Delivery {
     this.set('review', { status: 'running', note: '' })
     try {
       const found = await this.look('review', REVIEWED, 900_000, [
-        'Посмотри правки сайта, перед тем как они уйдут коллегам на проверку. Ты только смотришь и ничего не меняешь.',
+        `Посмотри правки ${called(this.host.platform).of}, перед тем как они уйдут коллегам на проверку. Ты только смотришь и ничего не меняешь.`,
         this.rules ? `Что и как проверять, написано в ${this.rules}. Прочитай его и файлы правил, на которые он ссылается, и следуй им.` : 'Проверь, что правки не ломают поведение и соблюдают правила репозитория из CLAUDE.md и файлов, на которые он ссылается.',
         `Правки:\n${await this.diff()}`,
         [

@@ -8,6 +8,7 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip } from "@/components/ui/tooltip"
+import { CALLED } from "@/lib/called"
 import type { Picture, Pictures } from "@/lib/pictures"
 import { cn } from "@/lib/utils"
 import { REPEATS, timesOf, weightOf } from "@/lib/words"
@@ -154,7 +155,7 @@ function Attached({ picture, onSite, onMove, onRemove }: AttachedProps) {
           <button
             type="button"
             aria-label={name}
-            title={onSite ? `${name}. Её можно перетащить на сайт` : name}
+            title={onSite ? `${name}. Её можно перетащить ${CALLED.to}` : name}
             className="flex h-14 max-w-32 min-w-10 items-center justify-center overflow-hidden rounded-lg border outline-none focus-visible:ring-2 focus-visible:ring-ring"
             draggable={Boolean(onSite)}
             onDragStart={(e) => {
@@ -180,7 +181,7 @@ function Attached({ picture, onSite, onMove, onRemove }: AttachedProps) {
             <PopoverClose asChild>
               <RowButton onClick={() => onSite([file])}>
                 <ImagePlus />
-                Поставить на сайт
+                Поставить {CALLED.to}
               </RowButton>
             </PopoverClose>
           )}

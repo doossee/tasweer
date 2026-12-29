@@ -142,6 +142,13 @@ export class FlutterProject extends Project {
     return `package:${this.name}/${path.posix.relative('lib', file)}`
   }
 
+  /** The file behind an address in the code. Those of other packages are none of the project. */
+  async resolveFile(source, file) {
+    const own = `package:${this.name}/`
+    const at = source.startsWith(own) ? path.posix.join('lib', source.slice(own.length)) : /^\w+:/.test(source) ? null : path.posix.join(path.posix.dirname(file), source)
+    return at && this.exists(at) ? at : null
+  }
+
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
     knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
@@ -279,12 +286,12 @@ export class FlutterProject extends Project {
 
   /** An edit that the app cannot be made with is none: `compile` is there while the app runs, and throws. */
   async stageAll(edits) {
-    return this.#made(await super.stageAll(edits))
+    return this.made(await super.stageAll(edits))
   }
   async paste(...about) {
-    return this.#made(await super.paste(...about))
+    return this.made(await super.paste(...about))
   }
-  async #made(done) {
+  async made(done) {
     if (!this.isAsked) await this.compile?.(done.files)
     return done
   }

@@ -20,6 +20,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
+import { CALLED } from "@/lib/called"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
@@ -407,7 +408,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
           <PanelTitle>Где используется</PanelTitle>
           {usages.map((u) => (
             <div key={u.id} className="group flex items-center">
-              <RowButton size="text" title="Показать на сайте" className="min-w-0 flex-1 text-xs text-muted-foreground" onClick={() => actions.show(u.id)}>
+              <RowButton size="text" title={`Показать ${CALLED.at}`} className="min-w-0 flex-1 text-xs text-muted-foreground" onClick={() => actions.show(u.id)}>
                 <span className="truncate">{[model.components[u.owner ?? ""]?.name, wordsOf(model, u.id)].filter(Boolean).join(": ")}</span>
               </RowButton>
               <Button variant="ghost" size="icon-xs" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Открыть код: ${u.file}:${u.line}`} title={`Открыть код: ${u.file}:${u.line}`} onClick={() => openInEditor(u.file, u.line)}>

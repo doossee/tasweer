@@ -1,5 +1,6 @@
 // Asks Claude for the words of other languages, when a phrase was changed in one of them only.
 import os from 'node:os'
+import { called } from './called.js'
 import { ask, dataOf } from './claude.js'
 
 const shape = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
@@ -9,19 +10,22 @@ const holes = (text) => (/\{\s*\w+\s*,/.test(text) ? '' : (text.match(/\{\{?[^{}
 
 /**
  * @param {ReturnType<import('./project.js').Project['behind']>} asked
+ * @param {AbortSignal} signal
+ * @param {string} [platform] the kind of the project
  * @returns {Promise<Record<string, string>[]>} the words by what the languages are named `as`, for each of the phrases. Those that have lost a part the code fills in are left out
  */
-export async function translate(asked, signal) {
+export async function translate(asked, signal, platform) {
+  const { of, at } = called(platform)
   const said = (words) => Object.entries(words).map(([language, text]) => `${language}: ${JSON.stringify(text)}`).join(', ')
   const near = [...new Set(asked.flatMap((p) => p.near.map(said)))].slice(0, 40)
   const text = [
-    'Человек изменил слова на сайте на одном языке. Переведи их на остальные языки сайта.',
+    `Человек изменил слова ${at} на одном языке. Переведи их на остальные языки ${of}.`,
     ...asked.map((p, i) => [`Фраза ${i + 1}, ключ ${p.key}`, ...p.own.map((e) => `${e.as}, новые слова: ${JSON.stringify(e.value)}`), ...p.left.map((l) => `${l.as}, как сейчас: ${JSON.stringify(l.value)}`)].join('\n')),
-    near.length > 0 && `Другие фразы сайта рядом с ними:\n${near.join('\n')}`,
+    near.length > 0 && `Другие фразы ${of} рядом с ними:\n${near.join('\n')}`,
     [
       'Правила:',
       '- Для каждой фразы нужен перевод новых слов на каждый язык, у которого написано «как сейчас». Если слова на этом языке и так говорят то же самое, верни их без изменений.',
-      '- Это надписи на сайте. Термины, тон, заглавные буквы и точка в конце такие же, как в словах «как сейчас» и в фразах рядом.',
+      `- Это надписи ${at}. Термины, тон, заглавные буквы и точка в конце такие же, как в словах «как сейчас» и в фразах рядом.`,
       '- Части в фигурных скобках и теги в угловых скобках перенеси без изменений.',
       asked.some((p) => p.left.some((l) => l.as !== l.locale)) && '- ru_one, ru_few, ru_many, en_other и подобные – формы одной фразы для разных чисел. Каждая нужна отдельно, со словом в форме для своего числа, и на языке новых слов тоже.',
       '- number: номер фразы, language: язык или форма так, как они названы здесь, text: только сам перевод.',

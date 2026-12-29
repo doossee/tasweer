@@ -7,6 +7,7 @@ import { RestNote } from "@/components/RestNote"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findPhrases, findWords, type EditInput, type ElementInfo, type Model, type Phrase } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { useKept } from "@/lib/kept"
 import { cn } from "@/lib/utils"
 import { leftIn, places } from "@/lib/words"
@@ -51,7 +52,7 @@ export function PhraseFields({ model, el, keys, shown, files, page, send, onStag
   if (!phrases.length)
     return el.dynamicText && shown.length > 0 ? (
       <PanelSection>
-        <PanelNote>{found.written ? "Этот текст меняется двойным щелчком прямо на сайте." : "Этот текст приходит из данных. Измените его там, где он задан."}</PanelNote>
+        <PanelNote>{found.written ? `Этот текст меняется двойным щелчком прямо ${CALLED.at}.` : "Этот текст приходит из данных. Измените его там, где он задан."}</PanelNote>
       </PanelSection>
     ) : null
   const leftOf = (p: Phrase) => leftIn(model.edits.filter((e) => e.type === "locale" && p.at[e.locale]?.space === e.space && p.at[e.locale].path.join() === e.path.join()))

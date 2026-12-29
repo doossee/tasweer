@@ -13,6 +13,7 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
 import { type Behind, mirrorOf } from "@/lib/flutter"
@@ -1008,7 +1009,7 @@ export function DeviceFrame(props: Props) {
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
-                    Нажать на сайте
+                    Нажать {CALLED.at}
                   </MenuItem>
                 )}
                 {(words || photo || button) && <MenuLine />}

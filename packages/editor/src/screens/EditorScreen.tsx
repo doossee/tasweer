@@ -44,6 +44,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
+import { CALLED, capital } from "@/lib/called"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { canReplace } from "@/lib/drawings"
@@ -490,7 +491,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const turn = turns.current
       keepPreview(dressed(), () => {
         const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
-        say("Правка записана, но на сайте она не видна: этот вид задаёт код", false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента на сайте были видны классы: ${wanted}`) : undefined)
+        say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${wanted}`) : undefined)
       })
       // What comes with another icon is about that one, and not about the one that is still there.
       const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, e, icon))
@@ -924,10 +925,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return void setTimeout(() => setTalking((n) => n + 1))
       case "check":
         return toggleCheck()
-      case "layers":
-      case "changes":
       case "skin":
       case "about":
+        return can(id) ? toggleTab(id) : false
+      case "layers":
+      case "changes":
       case "system":
       case "keys":
         return toggleTab(id)
@@ -979,6 +981,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         return Boolean(model.speech)
       case "about":
         return Boolean(model.about)
+      case "skin":
+        return !isFlutter(model)
       case "closer-selected":
       case "duplicate":
       case "remove":
@@ -1307,7 +1311,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const back = last ? await send("undo") : await send("unstage", { uid: made.edits.map((e) => e.uid).filter((uid) => !was.has(uid)) })
       if (back) pictures.add(files)
     }
-    say(files.length > 1 ? "Картинки стоят на сайте" : "Картинка стоит на сайте", false, { label: "Отдать Claude", run })
+    say(files.length > 1 ? `Картинки стоят ${CALLED.at}` : `Картинка стоит ${CALLED.at}`, false, { label: "Отдать Claude", run })
   }
   /** They have no place on the site yet, and look for one. */
   const bringPictures = (coming: File[] | Promise<File[]>) => {
@@ -1393,7 +1397,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           ...(model.git.server ? [{ id: "send", label: "Отправить на проверку", words: "запрос слияние merge request pull ветка", icon: GitPullRequestArrow, run: () => void tryApply("send") }] : []),
         ]
       : []),
-    ...(!takesPictures ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить на сайт фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(place)) }]),
+    ...(!takesPictures ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить сайт приложение фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(place)) }]),
     { id: "new", label: "Начать новый набор правок", words: "ветка сначала", icon: Plus, run: () => (leave(), void send("session-new")) },
   ]
   const tabs: Record<Tab, TabInfo> = {
@@ -1447,7 +1451,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} tree={frame?.tree} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
-                  <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
+                  <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
                   <div>
                     {model.skin.colors.length > 0 && (
                       <RowButton onClick={() => openSkin()}>
@@ -1589,7 +1593,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const modeTools = (
     <>
       <Segmented aria-label="Режим" value={tool} onValueChange={(v) => pickTool(v as Tool)}>
-        <SegmentedItem value="view" aria-label="Просмотр" title={`Просмотр: сайт работает как обычно${hint("view")}`}>
+        <SegmentedItem value="view" aria-label="Просмотр" title={`Просмотр: ${CALLED.it} работает как обычно${hint("view")}`}>
           <Eye />
           {tool === "view" && <span className="@max-[1024px]:hidden">Просмотр</span>}
         </SegmentedItem>
@@ -1648,7 +1652,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <div className="app-no-drag flex min-w-0 items-center gap-2">
                   <Button variant="component" size="sm" onClick={goBack}>
                     <ArrowLeft />
-                    На сайт
+                    {capital(CALLED.to)}
                   </Button>
                   <span className="min-w-0 truncate" title={`${component.name} · ${reachOf(component)}`}>
                     {component.name}
@@ -1920,7 +1924,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             />
             {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && frame && (
               <CanvasNote>
-                <span>{tool === "view" ? keys.edit ? `Это просмотр: сайт работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : "Это просмотр: сайт работает как обычно. Правка включается рядом со строкой чата." : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
+                <span>{tool === "view" ? keys.edit ? `Это просмотр: ${CALLED.it} работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : `Это просмотр: ${CALLED.it} работает как обычно. Правка включается рядом со строкой чата.` : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
                 <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>
                   <X />
                 </Button>
@@ -2001,7 +2005,7 @@ function AddressButton({ path, onPress }: { path: string; onPress(shown: string)
   const nameOf = useKeyName()
   const shown = onSite(path)
   return (
-    <button type="button" data-slot="address" aria-label="Адрес и поиск" title="Страницы, действия и тексты сайта" className="group flex h-7 min-w-16 flex-1 cursor-text items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onPress(shown)}>
+    <button type="button" data-slot="address" aria-label="Адрес и поиск" title={`Страницы, действия и тексты ${CALLED.of}`} className="group flex h-7 min-w-16 flex-1 cursor-text items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onPress(shown)}>
       <span className="min-w-0 flex-1 truncate text-left font-mono text-xs">{shown}</span>
       <kbd className="font-sans text-xs text-muted-foreground opacity-60 group-hover:opacity-100 @max-[800px]:hidden">{nameOf("search")}</kbd>
     </button>

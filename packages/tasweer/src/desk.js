@@ -6,11 +6,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
 import { digest, isSame, typeOf } from './assets.js'
+import { called } from './called.js'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { plainDisputes } from './disputes.js'
 import { pictureFrom } from './elsewhere.js'
+import { BuildError } from './errors.js'
 import { git } from './git.js'
 import { HEAD } from './head.js'
 import { Images } from './images.js'
@@ -34,7 +36,7 @@ import { parseModule } from './parse.js'
 import { whyNot } from './refusal.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { translate } from './translate.js'
-import { answered, DIRECTIONS, didChange, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
+import { answered, DIRECTIONS, didChange, failureOf, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -69,6 +71,8 @@ const REMEMBERED = 10_000
  * @property {() => string[]} loaded the files that the page is made of
  * @property {(url: URL) => Promise<string | null>} [stage] the page with components on their own. A host may have none
  * @property {(about: ConstructorParameters<typeof Project>[0]) => Project} [makeProject] a project that is read and written in another way
+ * @property {string[]} [tools] folders with the programs that the project is checked with, where they need not be known to the whole computer
+ * @property {string[]} [rules] what Claude has to know about such code
  */
 
 /**
@@ -180,8 +184,10 @@ export async function openDesk(host, settings = {}) {
     root,
     picture: (name) => pictures.file(name),
     assets: project.assets,
-    uiDir: () => project.uiDir,
-    platform: host.title,
+    uiDir: () => (project.exists(project.uiDir) ? project.uiDir : null),
+    title: host.title,
+    platform: host.platform,
+    rules: host.rules,
     drafted: (task) => baseOf(task).drafted(),
     waiting: (task) => baseOf(task).edits.filter((e) => e.type === 'asset'),
     given: (task) => (placing = placing.catch(() => {}).then(() => filesFor(task))),
@@ -233,15 +239,9 @@ export async function openDesk(host, settings = {}) {
   }
   /** Groups in which the person has already looked for themselves. */
   const compared = new Set()
-  const wear = (task) => {
-    const before = project.edits
-    try {
-      const files = takeOff(task.group)
-      return [...new Set([...files, ...putOn(task, answered(task)).files])]
-    } catch (error) {
-      project.edits = before
-      throw error
-    }
+  const wear = async (task) => {
+    const files = takeOff(task.group)
+    return project.made({ files: [...new Set([...files, ...putOn(task, answered(task)).files])] })
   }
   /** New edits remember the page that they were made on. */
   const signed = async (where, page, run) => {
@@ -250,31 +250,47 @@ export async function openDesk(host, settings = {}) {
     for (const e of where.edits) if (page && !known.has(e.uid)) e.page = page
     return result
   }
+  /** Claude cannot start an app, and does not see that there is none with its code. It is told so once, and does the same anew. The second time it is the person who is told. */
+  const sendBack = (task, i, error) => {
+    const { failure, patches } = task.turns[i]
+    Object.assign(task.turns[i], { answer: '', patches: [], assets: [], failure: failure ? undefined : failureOf(error, patches) })
+    if (failure) Object.assign(task, { status: 'failed', claude: null, problem: `Claude попробовал дважды. ${error.message}` })
+    else tasks.start(task)
+  }
   /** What Claude has done goes to the page at once: it is a draft, and one press takes it back. */
   async function settle(task) {
     const session = sessionOf(task)
     if (!session || task.status !== 'review') return
+    const i = answered(task)
     if (task.group) {
       // Of several variants the first one that is ready shows itself.
       const on = variantsOf(task.group).find(tried)
-      if (session === sessions.current && (on === task || (!on && !compared.has(task.group)))) await change(() => wear(task), undefined, task.where?.page)
+      if (session !== sessions.current || (on ? on !== task : compared.has(task.group))) return
+      try {
+        await together(() => wear(task), undefined, task.where?.page)
+        delete task.turns[i].failure
+      } catch (error) {
+        if (!(error instanceof BuildError)) throw error
+        sendBack(task, i, error)
+      }
       return
     }
-    const i = answered(task)
     try {
       if (session === sessions.current) {
         if (unchanged(task.turns[i])) sessions.entitle(task.turns[i].text)
-        await change(() => putOn(task, i), undefined, task.where?.page)
+        await together(() => project.made(putOn(task, i)), undefined, task.where?.page)
       } else {
         const other = projectOf(task)
         await other.track(() => signed(other, task.where?.page, () => putOn(task, i, other)))
         Object.assign(session, other.state(), { updated: new Date().toISOString() })
       }
       task.status = 'done'
+      delete task.turns[i].failure
       const waiting = deliveries.get(session.id)
       if (waiting?.fixing === task.id && session === sessions.current && waiting.print !== printOf()) await deliver(waiting.auto)
     } catch (error) {
       if (!(error instanceof EditError)) throw error
+      if (error instanceof BuildError) return sendBack(task, i, error)
       // The message stays without an answer, so it can be asked again.
       Object.assign(task.turns[i], { answer: '', patches: [], assets: [] })
       Object.assign(task, { status: 'failed', claude: null, problem: 'Пока Claude работал, это место в коде изменилось, и правка к нему уже не подходит. Повторите, и он сделает то же на новом коде.' })
@@ -316,7 +332,7 @@ export async function openDesk(host, settings = {}) {
     translation = { busy: true, problem: '' }
     let problem = ''
     try {
-      const said = await translate(asked, closing.signal)
+      const said = await translate(asked, closing.signal, host.platform)
       const put = queue.then(() => session === sessions.current && change(() => project.stageTranslations(asked, said)))
       queue = put.catch(() => {})
       await put
@@ -374,6 +390,8 @@ export async function openDesk(host, settings = {}) {
       repo,
       session,
       checks: options.checks,
+      platform: host.platform,
+      tools: host.tools,
       off: sessions.off,
       requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
       files,
@@ -1078,10 +1096,10 @@ export async function openDesk(host, settings = {}) {
     /** Takes what came of a message off the page, or puts it back. */
     'task-hide': ({ id, turn }) => change(() => project.unstage(project.edits.find((e) => e.pair === pairOf(taskOf(id), turn))?.uid)),
     'task-show': ({ id, turn }) =>
-      change(() => {
+      together(() => {
         const task = taskOf(id)
-        if (placeOf(task, turn) !== 'off') throw new EditError('Эта правка уже на сайте.')
-        return putOn(task, turn)
+        if (placeOf(task, turn) !== 'off') throw new EditError(`Эта правка уже ${called(host.platform).at}.`)
+        return project.made(putOn(task, turn))
       }, undefined, taskOf(id).where?.page),
     /** The code behind an answer is asked for only when somebody wants to read it. */
     'task-code'({ id, turn }) {
@@ -1090,11 +1108,16 @@ export async function openDesk(host, settings = {}) {
     },
     /** Puts one variant on the page in place of another, or takes them all off. */
     'variant-try': ({ group, id = null }) =>
-      change(() => {
+      together(async () => {
         compared.add(group)
         const task = id && taskOf(id)
         if (task && task.status !== 'review') throw new EditError('Этот вариант ещё не готов.')
-        return task ? wear(task) : takeOff(group)
+        if (!task) return takeOff(group)
+        return wear(task).catch((error) => {
+          if (!(error instanceof BuildError)) throw error
+          sendBack(task, answered(task), error)
+          throw new EditError('С этим вариантом приложение не собирается. Claude его исправляет.')
+        })
       }, undefined, id && taskOf(id).where?.page),
     async 'variant-keep'({ group }) {
       const chosen = keep(group)
@@ -1394,7 +1417,9 @@ export async function openDesk(host, settings = {}) {
       if (/^(index\.html|assets\/[\w.-]+)$/.test(asset)) {
         const file = path.join(EDITOR, asset)
         if (!fs.existsSync(file)) return send(503, 'text/plain; charset=utf-8', 'Интерфейс Tasweer не собран. Выполните: npm run build:editor')
-        return send(200, TYPES[path.extname(asset)] ?? 'text/html; charset=utf-8', fs.readFileSync(file))
+        if (asset !== 'index.html') return send(200, TYPES[path.extname(asset)] ?? 'application/octet-stream', fs.readFileSync(file))
+        // The texts of the editor speak of a site or of an app from the start.
+        return send(200, 'text/html; charset=utf-8', fs.readFileSync(file, 'utf8').replace('<html ', `<html data-platform="${host.platform}" `))
       }
       const picture = name.match(/^picture\/(.+)$/)?.[1]
       if (picture) {

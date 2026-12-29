@@ -59,7 +59,7 @@ export async function deskFor(t, root) {
   const url = `http://127.0.0.1:${server.address().port}`
   listen(`${url}/`)
   const call = async (name, body) => (await fetch(`${url}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin: url }, body: JSON.stringify(body) })).json()
-  return { desk, call }
+  return { desk, call, url }
 }
 
 /** One widget in a page of its own, and all that is needed to speak of it. */

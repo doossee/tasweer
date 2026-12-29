@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/plugin.js",
+    "./called": "./src/called.js",
     "./classes": "./src/classes.js",
     "./hues": "./src/hues.js",
     "./apps": "./src/apps.js",

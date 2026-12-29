@@ -8,6 +8,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { EditInput, Model } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { usualLook } from "@/lib/icons"
 import { takesPasted } from "@/lib/pasted"
 import { fits } from "@/lib/search"
@@ -100,7 +101,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
               <Input autoFocus aria-label="Что вставить" placeholder="Кнопка, таблица, Card" value={typed} onChange={(e) => setTyped(e.target.value)} />
             </form>
           )}
-          <PanelNote className="px-2 py-1.5">{where ?? "Выберите, что вставить, потом покажите место на сайте."}</PanelNote>
+          <PanelNote className="px-2 py-1.5">{where ?? `Выберите, что вставить, потом покажите место ${CALLED.at}.`}</PanelNote>
           <div className="grid grid-cols-2">
             {blocks.map(({ name, icon: Icon, on, run }) => {
               const cell = (

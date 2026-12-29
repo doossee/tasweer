@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { BuildError } from '../src/errors.js'
+import { deskFor, shop } from './flutter.js'
+import { standIn } from './site.js'
+
+process.env.TASWEER_OFFLINE = '1'
+const HOME = 'lib/pages/home_page.dart'
+const idle = (m) => m.tasks.length > 0 && m.tasks.every((t) => !['running', 'waiting'].includes(t.status))
+
+/** The shop with a stand-in for Claude. Like the real app, it cannot be made with code that names `Nothing`. */
+async function talking(t, script, files) {
+  const { root, onDisk } = await shop(files)
+  const claude = standIn(script, HOME)
+  t.after(claude.end)
+  const { call, desk } = await deskFor(t, root)
+  const { project } = desk
+  project.compile = async (files) => {
+    if (files.some((file) => project.current(file).includes('Nothing('))) throw new BuildError('С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: No Nothing', `${HOME}:30:9: Error: No Nothing\n    Nothing()\n    ^^^^^^^`)
+  }
+  const until = async (wanted) => {
+    for (let i = 0; i < 300; i++) {
+      const model = await call('model')
+      if (wanted(model)) return model
+      await new Promise((done) => setTimeout(done, 40))
+    }
+    throw new Error(`Не дождались: ${JSON.stringify((await call('model')).tasks)}`)
+  }
+  const find = async (words) => Object.values((await call('model')).elements).find((e) => e.file === HOME && e.texts[0]?.value === words)
+  return { root, call, project, until, find, onDisk, told: claude.told }
+}
+
+test('Claude знает, что перед ним приложение, а его правка ждёт среди черновиков', async (t) => {
+  const { call, find, onDisk, told, until } = await talking(t, `
+    swap("'Свежий хлеб каждый день'", "'Хлеб из печи'")
+    say('Поменял слова.')`)
+  await call('task-new', { id: (await find('Свежий хлеб каждый день')).id, text: 'Короче', label: 'Текст' })
+  const model = await until(idle)
+  assert.deepEqual([model.tasks[0].status, model.tasks[0].turns[0].place, model.edits.length], ['done', 'page', 1])
+  assert.ok(await find('Хлеб из печи'))
+  assert.match(onDisk(HOME), /Свежий хлеб каждый день/)
+  const [{ text }] = told()
+  assert.match(text, /^Ты правишь код приложения на Flutter вместе с человеком\./)
+  assert.match(text, /Используй готовые компоненты из lib\/widgets и токены проекта/)
+  assert.doesNotMatch(text, /сайт/)
+  await call('apply', {})
+  assert.match(onDisk(HOME), /'Хлеб из печи'/)
+})
+
+test('приложение не собирается с правкой Claude: он узнаёт почему и исправляет, а человек этого не видит', async (t) => {
+  const { call, find, told, until } = await talking(t, `
+    print({ type: 'system', subtype: 'init', session_id: 'talk' })
+    if (text.includes('И жирнее')) swap("'Хлеб из печи'", "'Хлеб прямо из печи'")
+    else swap("'Свежий хлеб каждый день'", text.includes('No Nothing') ? "'Хлеб из печи'" : "Nothing()")
+    say('Готово.')`)
+  const { id } = await find('Свежий хлеб каждый день')
+  await call('task-new', { id, text: 'Короче', label: 'Текст' })
+  let model = await until(idle)
+  assert.deepEqual([model.tasks[0].status, model.tasks[0].turns.map((turn) => [turn.answer, turn.place]), model.edits.length], ['done', [['Готово.', 'page']], 1])
+  const [first, second] = told()
+  assert.doesNotMatch(first.text, /не собралось/)
+  assert.ok(second.args.includes('--resume'))
+  assert.match(second.text, /Комментарий:\nКороче\n\nС твоей правкой к этому приложение не собралось[^]*home_page\.dart:30:9: Error: No Nothing[^]*\+\s+Nothing\(\)/)
+  // What was wrong is over and forgotten.
+  await call('task-more', { id: model.tasks[0].id, text: 'И жирнее' })
+  model = await until((m) => idle(m) && m.tasks[0].turns[1]?.answer)
+  assert.ok(await find('Хлеб прямо из печи'))
+  assert.doesNotMatch(told()[2].text, /не собралось/)
+})
+
+test('и со второго раза не собирается: человек узнаёт почему, а страница остаётся какой была', async (t) => {
+  const { call, find, told, until } = await talking(t, `
+    swap("'Свежий хлеб каждый день'", text.includes('Уточнение') ? "'Хлеб'" : "Nothing()")
+    say('Готово.')`)
+  const { id } = await find('Свежий хлеб каждый день')
+  await call('edit', { edit: { type: 'text', id: (await find('Лавка')).id, index: 0, value: 'Наша лавка' } })
+  await call('task-new', { id, text: 'Короче', label: 'Текст' })
+  let model = await until(idle)
+  assert.deepEqual([model.tasks[0].status, model.edits.length, told().length], ['failed', 1, 2])
+  assert.equal(model.tasks[0].problem, 'Claude попробовал дважды. С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: No Nothing')
+  // Asked in other words it works out, and begins from the beginning.
+  await call('task-more', { id: model.tasks[0].id, text: 'Просто «Хлеб»' })
+  model = await until((m) => idle(m) && m.tasks[0].status !== 'failed')
+  assert.deepEqual([model.tasks[0].status, model.edits.length], ['done', 2])
+  assert.doesNotMatch(told()[2].text, /не собралось/)
+  assert.ok(await find('Хлеб'))
+})
+
+test('вариант, с которым приложение не собирается, Claude исправляет, а остальные на месте', async (t) => {
+  const { call, find, told, until } = await talking(t, `
+    const n = Number(text.match(/вариант (\\d)/)[1])
+    await wait(n * 300)
+    swap("'Свежий хлеб каждый день'", n === 2 && !text.includes('No Nothing') ? 'Nothing()' : "'Вариант " + n + "'")
+    say('Вариант ' + n)`)
+  await call('task-new', { id: (await find('Свежий хлеб каждый день')).id, text: 'Лучше', label: 'Текст', variants: true })
+  let model = await until(idle)
+  const byNumber = (n) => model.tasks.find((task) => task.variant === n)
+  assert.ok(await find('Вариант 1'))
+  // The others are tried only when somebody looks at them.
+  const { error } = await call('variant-try', { group: byNumber(2).group, id: byNumber(2).id })
+  assert.equal(error, 'С этим вариантом приложение не собирается. Claude его исправляет.')
+  assert.ok(await find('Вариант 1'))
+  model = await until(idle)
+  await call('variant-try', { group: byNumber(2).group, id: byNumber(2).id })
+  assert.ok(await find('Вариант 2'))
+  assert.equal(told().length, 4)
+})
+
+test('новая фраза от Claude приходит вместе с файлами перевода', async (t) => {
+  const arb = (locale, more = '') => `{\n  "@@locale": "${locale}",\n  "title": "${locale}"${more}\n}\n`
+  const { call, find, onDisk, until } = await talking(t, `
+    const path = (name) => 'lib/l10n/app_' + name + '.arb'
+    for (const [name, words] of [['ru', 'Хлеб'], ['uz', 'Non']]) swap(/"title": "(..)"/, '"title": "$1",\\n  "bread": "' + words + '"', path(name))
+    swap("'Свежий хлеб каждый день'", 'AppLocalizations.of(context)!.bread')
+    say('Добавил фразу.')`, { [path.join('lib/l10n', 'app_ru.arb')]: arb('ru'), 'lib/l10n/app_uz.arb': arb('uz') })
+  await call('task-new', { id: (await find('Свежий хлеб каждый день')).id, text: 'Вынеси в перевод', label: 'Текст' })
+  const model = await until(idle)
+  assert.deepEqual([model.tasks[0].status, model.edits.map((e) => e.file).sort()], ['done', ['lib/l10n/app_ru.arb', 'lib/l10n/app_uz.arb', HOME]])
+  await call('apply', {})
+  assert.equal(onDisk('lib/l10n/app_uz.arb'), arb('uz', ',\n  "bread": "Non"'))
+  assert.match(onDisk(HOME), /AppLocalizations\.of\(context\)!\.bread/)
+})
+
+test('страница редактора с самого начала знает, что в проекте приложение', { skip: !fs.existsSync(new URL('../dist/index.html', import.meta.url)) }, async (t) => {
+  const { root } = await shop()
+  const { url } = await deskFor(t, root)
+  assert.match(await (await fetch(`${url}/__tasweer/`)).text(), /<html [^>]*data-platform="flutter"/)
+})
