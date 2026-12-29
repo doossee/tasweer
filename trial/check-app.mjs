@@ -140,9 +140,14 @@ try {
   await step('«Проверка» открывается из меню и видит картинки', async () => {
     await editor.keyboard.press('Escape'); await wait(200); await editor.keyboard.press('Escape'); await wait(300)
     const more = editor.getByRole('button', { name: 'Ещё', exact: true }).last()
-    if (!(await more.isVisible())) { click(await place(editor, editor.locator('header[data-bar] button').last())); await until('панель', () => more.isVisible(), 4000); await wait(500) }
-    click(await place(editor, more)); await wait(400)
-    click(await place(editor, editor.getByRole('button', { name: 'Проверка' }).last()))
+    if (!(await more.isVisible())) { click(await place(editor, editor.locator('header[data-bar] button').last())); await until('панель', () => more.isVisible(), 4000) }
+    // It slides in, and the button with it.
+    let was = ''
+    await until('панель на месте', async () => { const at = JSON.stringify(await more.boundingBox()); await wait(200); return at === was || void (was = at) }, 6000)
+    click(await place(editor, more))
+    const line_ = editor.getByRole('button', { name: 'Проверка' }).last()
+    await until('меню', () => line_.isVisible(), 6000); await wait(500)
+    click(await place(editor, line_))
     await until('список', async () => /heavy/.test(await list()) && /bent/.test(await list()) && /closed/.test(await list()), 9000)
     await wait(2500)
     picture('1-check')
