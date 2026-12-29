@@ -104,6 +104,26 @@ test('обновление начали в терминале, и оно вст�
   await site.call('git-look', {})
   model = await site.until((m) => !m.git.stuck)
   assert.equal(model.git.behind, 0)
+
+  // The same with what is new in the branch that a task is for, and with commits that are moved onto it.
+  site.git('push', '-q')
+  site.git('switch', '-qc', 'feat/tea')
+  site.put('src/Page.tsx', site.read('src/Page.tsx').replace('Зелёный чай с гор', 'Белый чай'))
+  site.git('commit', '-qam', 'feat: белый')
+  site.git('push', '-qu', 'origin', 'feat/tea')
+  site.maria.git('pull', '-q')
+  site.maria.push({ 'src/Page.tsx': [['Зелёный чай с гор', 'Чёрный чай']] })
+  site.git('fetch', '-q')
+  assert.throws(() => site.git('rebase', 'origin/main'))
+  model = await site.until((m) => m.git.stuck)
+  assert.deepEqual([model.git.branch, model.git.stuck], ['feat/tea', { here: true, from: 'main' }])
+  // It is not what the branch itself has to be brought up to.
+  await assert.rejects(site.call('git-update', {}), /не закончено/)
+  model = await site.call('git-update', { from: 'main' })
+  assert.deepEqual([model.git.stuck, model.choice.from, model.choice.disputes.map((d) => [d.mine.said, d.theirs.said])], [null, 'main', [['Белый чай', 'Чёрный чай']]])
+  model = await site.decide()
+  assert.deepEqual([model.choice, model.git.branch, model.git.base.fresh], [null, 'feat/tea', 0])
+  assert.match(site.read('src/Page.tsx'), /Белый чай/)
 })
 
 test('две картинки под одним именем: остаётся та, которую выбрал человек', async (t) => {
