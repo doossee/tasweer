@@ -20,6 +20,7 @@ import { askElsewhere } from './next/moved.js'
 import { LINE, notePage, pageScript } from './next/page.js'
 import { pagesIn } from './next/pages.js'
 import { TOLD, toldOf } from './next/requests.js'
+import { Sides } from './next/sides.js'
 import { openFrame, Stage, STAGE } from './next/stage.js'
 import { parseSource } from './nodes.js'
 import { srcOf } from './platforms/next.js'
@@ -141,7 +142,8 @@ function copiesOf(project, resolve, stage) {
 export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = false, env }) {
   const home = aside(root)
   fs.writeFileSync(path.join(home, 'next-loader.cjs'), `module.exports = require(${JSON.stringify(LOADER)})\n`)
-  const [classFile, touchFile] = ['tasweer-classes.txt', 'tasweer-touch.css'].map((name) => path.join(home, name))
+  // In a folder of their own: Tailwind looks after all that lies beside them, and Next writes down beside our other files whatever it makes.
+  const [classFile, touchFile] = ['tasweer-classes.txt', 'tasweer-touch.css'].map((name) => path.join(aside(root, 'styles'), name))
   if (!fs.existsSync(touchFile)) fs.writeFileSync(touchFile, '')
   const copies = new Copies(root)
 
@@ -261,6 +263,11 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     isThere: (file) => desk?.page.created().includes(desk.page.rel(file)) ?? false,
     names: () => Object.fromEntries(Object.entries(config.names).map(([name, at]) => [name, path.resolve(root, at)])),
   })
+  /** The file of the project that an import in another one leads to. Null for a package. */
+  const inside = (source, file) => {
+    const full = resolve(source, path.join(root, file))
+    return full && !full.includes('/node_modules/') ? path.relative(root, full).split(path.sep).join('/') : null
+  }
   const lay = () => {
     const { page: project } = desk
     const classes = project.draftClasses().join('\n')
@@ -290,6 +297,11 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
 
   const openHere = async (src, listening) => {
     const base = `${config.basePath}/`
+    const pages = () => pagesIn(filesNow(), { src, ends: config.pageExtensions })
+    const sides = new Sides({ codeOf: (file) => (desk.page.exists(file) ? desk.page.disk(file) : null), resolve: inside })
+    const app = src === '.' ? 'app/' : `${src}/app/`
+    /** In "pages" all goes to the browser too. */
+    const still = (file) => sides.still(pages().flatMap(({ own, around }) => [...own, ...around]).filter((one) => one.startsWith(app))).has(file)
     desk = await openDesk({
       platform: 'next',
       title: 'Next.js',
@@ -297,7 +309,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       base,
       publicDir: path.join(root, 'public'),
       src,
-      known: { loose: true, based: true, pictures: PICTURES, plain, behind: (address) => media.fileAt(address), pages: () => pagesIn(filesNow(), { src, ends: config.pageExtensions }) },
+      known: { loose: true, based: true, pictures: PICTURES, plain, behind: (address) => media.fileAt(address), pages, still },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),
@@ -319,7 +331,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       project: () => desk.page,
       about: () => ({ src, ends: config.pageExtensions, home: base, wrap: desk.options.wrap }),
       files: filesNow,
-      resolve,
+      resolve: inside,
       nameOf: (file) => beside(path.posix.dirname(addedAt(STAGE)), desk.page.created().includes(file) ? addedAt(file) : file),
       lay,
       ask,
@@ -380,12 +392,14 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     clearTimeout(timer)
     timer = setTimeout(() => start().catch((error) => console.error(`\n  Tasweer: ${error.message}\n`)).then(reload), SETTLED)
   }
-  process.on('exit', () => running?.stop())
+  const stop = () => running?.stop()
+  process.on('exit', stop)
   const url = await start()
   return {
     url,
     close() {
       clearTimeout(timer)
+      process.off('exit', stop)
       front.closed()
       watcher?.close()
       const last = running

@@ -55,9 +55,8 @@ function changed(config) {
   if (isTurbopack) {
     // New in 16.5: what nobody has asked for lately is thrown away. Once a page still needed it, and all of Next ended.
     if (config.experimental && config.experimental.turbopackGc === undefined) config.experimental.turbopackGcOptions = undefined
-    const holder = major === 15 && minor < 3 ? (config.experimental.turbo ??= {}) : (config.turbopack ??= {})
-    const { rules = {} } = holder
-    holder.rules = { ...Object.fromEntries(GLOBS.map((glob) => [glob, rules[glob] ? withOurs(rules[glob]) : plainRule])), ...Object.fromEntries(Object.entries(rules).filter(([glob]) => !GLOBS.includes(glob))) }
+    const { rules = {} } = (config.turbopack ??= {})
+    config.turbopack.rules = { ...Object.fromEntries(GLOBS.map((glob) => [glob, rules[glob] ? withOurs(rules[glob]) : plainRule])), ...Object.fromEntries(Object.entries(rules).filter(([glob]) => !GLOBS.includes(glob))) }
     return config
   }
   const { webpack } = config
@@ -81,7 +80,7 @@ async function start() {
   const config = await need('next/dist/server/config').default(PHASE_DEVELOPMENT_SERVER, root)
   if (base) config.basePath = base
   const { basePath = '', pageExtensions, i18n, images, trailingSlash, output } = config
-  const names = (isTurbopack && (config.turbopack ?? config.experimental?.turbo)?.resolveAlias) || {}
+  const names = (isTurbopack && config.turbopack?.resolveAlias) || {}
   say({ config: { basePath, pageExtensions, trailingSlash, output, locales: i18n?.locales ?? [], images: { path: images?.path, loader: images?.loader }, names: Object.fromEntries(Object.entries(names).filter(([, at]) => typeof at === 'string')) } })
   const server = http.createServer()
   const app = need('next')({ dev: true, dir: root, hostname: 'localhost', port, httpServer: server, turbo: isTurbopack, turbopack: isTurbopack, webpack: !isTurbopack })

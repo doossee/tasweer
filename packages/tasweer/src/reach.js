@@ -81,6 +81,9 @@ const hookIn = (node) => {
 /** Hooks that a piece of code calls. */
 export const hooksIn = (node) => [hookIn(node), ...[...children(node)].flatMap(hooksIn)].filter(Boolean)
 
+/** Whether something in a block answers to what a person does: `onClick={…}`. */
+export const doesAnswer = (node) => (node.type === 'JSXAttribute' && /^(on[A-Z]\w*|ref)$/.test(node.name.name) && node.value?.type === 'JSXExpressionContainer') || [...children(node)].some(doesAnswer)
+
 /**
  * Whether a hook hands out what it keeps for one component only: a ref, or a way to change its state.
  * What just follows the screen, the address or the server is the same for all.

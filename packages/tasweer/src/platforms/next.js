@@ -26,6 +26,17 @@ function saidIn(root) {
   }
 }
 
+/**
+ * What puts the site together: the one that the project says, or else the one that this version takes by itself. Before 15.5 Turbopack gave the
+ * styles to Tailwind first and to others later, so nobody could tell it of classes that are only in the drafts. Such a site can do without it:
+ * what goes to the server of its visitors was always made by webpack then.
+ */
+function bundlerOf({ version }, said) {
+  const [major, minor] = version.split('.').map(Number)
+  if (major === 15) return minor < 5 ? 'webpack' : (said ?? 'webpack')
+  return said ?? 'turbopack'
+}
+
 /** Next starts programs of its own with whatever goes by the name of "node". The app for the desktop may be the only one here that can be it. */
 function withNode(root, env) {
   if (!process.versions.electron) return { ...env, PATH: [path.dirname(process.execPath), env.PATH].filter(Boolean).join(path.delimiter) }
@@ -54,7 +65,7 @@ export const next = {
     const said = saidIn(root)
     const { openNext } = await import('../next.js')
     doing('Next.js собирает сайт', PATIENCE)
-    const { url } = await openNext(root, { bundler: said.bundler ?? (next.major > 15 ? 'turbopack' : 'webpack'), port: port ?? said.port, isOnly: Boolean(port), env: withNode(root, process.env) })
+    const { url } = await openNext(root, { bundler: bundlerOf(next, said.bundler), port: port ?? said.port, isOnly: Boolean(port), env: withNode(root, process.env) })
     if (open) (await import('../browser.js')).openBrowser(`${url}__tasweer/`)
     return url
   },

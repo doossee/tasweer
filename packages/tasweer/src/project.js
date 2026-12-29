@@ -27,7 +27,7 @@ import { isVue } from './config.js'
 import { isSfc, pascal } from './sfc.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
-import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
+import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
@@ -140,6 +140,7 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {{ address: string, tag: string, from: string, takes: RegExp }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`
  * @property {boolean} [based] whether the code itself writes the address of the site before those of the public folder, and nobody else puts it there
  * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
+ * @property {(file: string) => boolean} [still] whether the markup of a file is made on the server only. Nothing in it can answer to what a person does
  * @property {(address: string) => string} [plain] a picture may come through a service that makes it smaller: its address without that
  */
 
@@ -1158,6 +1159,7 @@ export class Project {
     if (Boolean(live.sfc) !== Boolean(there.sfc)) throw new EditError('Эти файлы написаны по-разному, и блок из одного в другом не заработает.')
     const { uses, hooks } = reach(live, node, there, place)
     await this.checkHooks(hooks, live.file, mods)
+    if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
     for (const [name, typeOnly] of uses) {
       const i = live.imports.find((x) => x.local === name)

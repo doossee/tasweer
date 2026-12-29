@@ -47,7 +47,7 @@ export function StateNote({ state, doc, problem, onBack }: { state: PageState; d
   return (
     <CanvasNote data-state-note="">
       <span title={problem ?? undefined}>
-        {problem ? "Для этого состояния у страницы нет своего вида, она ломается" : idle ? "Эта страница не запрашивает данные, другого состояния у неё нет" : `Состояние: ${STATES[state].label.toLowerCase()}`}
+        {problem ? "Для этого состояния у страницы нет своего вида, она ломается" : idle ? "Эта страница не запрашивает данные по сети, поэтому другого её состояния здесь не показать" : `Состояние: ${STATES[state].label.toLowerCase()}`}
       </span>
       <Button size="sm" variant="secondary" onClick={onBack}>
         Как есть

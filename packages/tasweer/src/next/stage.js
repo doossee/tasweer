@@ -1,11 +1,10 @@
 // Components on their own, on a page of the site itself. What the site lays around all of its pages shows them in the place of a page, so its
 // languages, its themes and its data are around them. Only the request for that page gets them: the others go on as they were.
-import { builtinModules } from 'node:module'
 import path from 'node:path'
-import { bare, children, parseSource } from '../nodes.js'
+import { bare, children } from '../nodes.js'
 import { tagName } from '../parse.js'
 import { stagePart } from '../stage.js'
-import { namesIn } from './moved.js'
+import { Sides } from './sides.js'
 
 /** The component with all the others on it, among the files that the drafts add. */
 export const STAGE = 'tasweer-stage.js'
@@ -59,47 +58,6 @@ export function openFrame(s, ast, address) {
   return isOpen
 }
 
-/** Next gives a browser something in the place of the others that come with Node. */
-const GIVEN = /^(assert|buffer|console|constants|crypto|domain|events|https?|os|path|process|punycode|querystring|stream|string_decoder|sys|timers|tty|url|util|vm|zlib)(\/|$)/
-const isOfServer = (name) => /^(node:|server-only$|next\/(headers|server|cache)$)/.test(name) || (builtinModules.includes(name) && !GIVEN.test(name))
-
-/** Tells which files the browser can take. One that needs the server, or asks for something that does, would leave the whole page without an answer. */
-export class Fitness {
-  /** @param {{ codeOf(file: string): string | null, resolve(source: string, file: string): string | null }} of `resolve` gives a file of the project, or null */
-  constructor(of) {
-    this.of = of
-    this.told = new Map()
-  }
-
-  /** What a file says of itself. */
-  about(file) {
-    const code = this.of.codeOf(file)
-    const known = this.told.get(file)
-    if (known?.code === code) return known
-    const about = { code, isMarked: false, names: [] }
-    try {
-      const ast = parseSource(code, file)
-      about.isMarked = ast.program.directives.some(({ value }) => /^use (client|server)$/.test(value.value))
-      about.names = namesIn(ast).map(({ value }) => value)
-    } catch {} // The page tells what is wrong with it.
-    this.told.set(file, about)
-    return about
-  }
-
-  isFit(file, seen = new Set()) {
-    if (seen.has(file)) return true
-    seen.add(file)
-    const { code, isMarked, names } = this.about(file)
-    // What is made for the browser, or is asked for from there, has shown that it can.
-    if (code === null || isMarked) return true
-    return names.every((name) => {
-      if (isOfServer(name)) return false
-      const next = this.of.resolve(name, file)
-      return !next || !/\.[cm]?[jt]sx?$/.test(next) || this.isFit(next, seen)
-    })
-  }
-}
-
 const PAUSE = 150
 /** So long an answer may be what Next has made before the last change. */
 const LATE = 3000
@@ -128,7 +86,7 @@ export class Stage {
    * @param {() => import('../project.js').Project} site.project
    * @param {() => { src: string, ends: string[], home: string, wrap?: string[] }} site.about `home` is the address of the site
    * @param {() => string[]} site.files
-   * @param {(source: string, importer: string) => string | null} site.resolve
+   * @param {(source: string, file: string) => string | null} site.resolve the file of the project that an import leads to, or null
    * @param {(file: string) => string} site.nameOf where the page finds a file of the project, by its way from the stage
    * @param {() => void} site.lay puts the files of the page beside the site
    * @param {(address: string, cookie: string | undefined, until: string) => Promise<{ status: number, location?: string, text: string }>} site.ask gives the page as Next makes it, up to the words `until`
@@ -136,14 +94,7 @@ export class Stage {
   constructor(site) {
     this.site = site
     this.codeOf = () => null
-    const { root } = site.project()
-    this.fitness = new Fitness({
-      codeOf: (file) => this.codeOf(file),
-      resolve: (source, file) => {
-        const full = site.resolve(source, path.join(root, file))
-        return full && !full.includes('/node_modules/') ? site.project().rel(full) : null
-      },
-    })
+    this.sides = new Sides({ codeOf: (file) => this.codeOf(file), resolve: site.resolve })
   }
 
   /** Makes it of the components that there are now. */
@@ -154,7 +105,7 @@ export class Stage {
     const { src, ends, wrap } = this.site.about()
     this.frames = framesIn(this.site.files(), { src, ends, codeOf: this.codeOf })
     const isLate = ({ file, name }) => project.readable(file)?.components.get(name)?.fn?.async
-    const { code, files } = stagePart(await project.model(), { wrap, fileAt: this.site.nameOf, isFit: (c) => !this.left.has(c.file) && !isLate(c) && this.fitness.isFit(c.file) })
+    const { code, files } = stagePart(await project.model(), { wrap, fileAt: this.site.nameOf, isFit: (c) => !this.left.has(c.file) && !isLate(c) && this.sides.isFit(c.file) })
     Object.assign(this, { code, files })
   }
 
