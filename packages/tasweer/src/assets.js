@@ -10,7 +10,7 @@ import { EditError } from './errors.js'
 import { placeless } from './exif.js'
 import { wordsOf } from './slug.js'
 
-const LIMIT = 40 << 20
+export const LIMIT = 40 << 20
 /** A picture that was put here a moment ago may not have got to its place yet. */
 const FRESH = 60 * 60_000
 export const KEPT = /^[0-9a-f]{40}\.(png|jpg|gif|webp|avif|svg)$/
@@ -22,7 +22,7 @@ export const digest = (bytes) => createHash('sha1').update(bytes).digest('hex')
 export const isSame = (bytes, kept) => digest(bytes) === kept.slice(0, 40)
 
 /** What a file is by what is in it: its name and declared type may say anything. The second is a kind that browsers do not show. */
-function kindOf(bytes) {
+export function kindOf(bytes) {
   const head = bytes.toString('latin1', 0, 12)
   if (head.startsWith('\x89PNG\r\n')) return ['png']
   if (head.startsWith('\xff\xd8\xff')) return ['jpg']
@@ -138,7 +138,8 @@ const NOISE = new Set(
     'frame group rectangle ellipse vector mask layer artboard export exported asset temp tmp pasted clipboard whatsapp telegram viber instagram facebook retina').split(' ')
 )
 const isNoise = (word) => NOISE.has(word) || word.length < 2 || !/\p{L}/u.test(word) || /^\d*x\d*$/.test(word) || /^(img|image|dsc[nf]?|pxl|mvimg|gopr|dji|photo|pic|scan|frame|screenshot)\d+$/.test(word) || /^(?=.*\d)[0-9a-f]{8,}$/.test(word)
-const speaks = (stem) => stem.normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => !isNoise(word)) && wordsOf(stem).some((word) => word.length > 1)
+/** Whether a name says what is in the picture. */
+export const speaks = (stem) => stem.normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => !isNoise(word)) && wordsOf(stem).some((word) => word.length > 1)
 
 export const stemOf = (name) => path.posix.basename(name).replace(/\.[^.]*$/, '')
 /** The marks of a copy: `hero (1)`, `hero@2x`, `hero copy 2`. */

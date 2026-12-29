@@ -23,6 +23,7 @@ import { isDeep, isRight, PRESS } from "@/lib/keys"
 import { fixedLook } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, spotOf, type Question, type Spot } from "@/lib/photos"
+import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { blockOf, chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -330,7 +331,7 @@ export function DeviceFrame(props: Props) {
       const said = latest.current.interactive && wordsAt(d, x, y)
       if (said && said.nodeType === 3 && isOn(said, x, y)) latest.current.onWish(() => (wished.current = said))
     })
-    for (const type of ['paste', 'dragover', 'drop']) d.defaultView.addEventListener(type, (e) => latest.current.onHanded(e))
+    hear(d.defaultView, (e) => latest.current.onHanded(e))
     d.defaultView.addEventListener('error', (e) => failed(e.error?.message ?? e.message, false))
     // React tells of the errors that a boundary has caught only here.
     const { console: log } = d.defaultView as unknown as { console: Console }

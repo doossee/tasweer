@@ -10,7 +10,7 @@ type Props = {
   /** The site is in use: a picture that is let go over it is for Claude. */
   viewing: boolean
   /** Nothing where the site cannot take a picture. */
-  onSite?(files: File[]): void
+  onSite?(files: Promise<File[]>): void
   /** The picture has been held long enough over the half for the site to go on to a place there. */
   onStay(): void
 }
@@ -27,7 +27,7 @@ export function HeldSign({ pictures, viewing, onSite, onStay }: Props) {
     return () => clearTimeout(timer)
   }, [viewing, held])
   if (!held || (moved && !onSite)) return null
-  const half = (use: Use, Icon: LucideIcon, words: string, onFiles: (files: File[]) => void) => (
+  const half = (use: Use, Icon: LucideIcon, words: string, onFiles: (files: Promise<File[]>) => void) => (
     <div
       data-use={use}
       data-on={held === use || undefined}

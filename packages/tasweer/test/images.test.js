@@ -694,6 +694,15 @@ test('новая картинка пишется так, как в проект�
   })
 })
 
+test('картинка не забирает в коде имя, которое есть у самого браузера', async (t) => {
+  const site = await gallery(t, { 'src/Page.tsx': 'export const Page = () => <main><p>Чай</p></main>\n', 'src/assets/hero.jpg': jpg(1) })
+  await site.add({ after: site.by('p') }, [['window.jpg', jpg(2)]])
+  await site.add({ after: site.by('p') }, [['process.png', png(3)]])
+  const { code, pictures } = await site.changes()
+  assert.deepEqual(code.match(/(?<=import )\w+/g), ['processImg', 'windowImg'])
+  assert.deepEqual(pictures, ['src/assets/process.png', 'src/assets/window.jpg'])
+})
+
 test('картинка уходит в ветку байт в байт, а чужую с тем же именем не затирает', async (t) => {
   const site = await gallery(t, { 'src/Page.tsx': `export function Page() {
   return (
