@@ -185,12 +185,16 @@ function coded(file, code, at, words, isFirst) {
   return isFirst && /^[\s>]*$/.test(line) ? safe.replace(/^(#{1,6}|[-+>=~]+)(?=\s|$)/, '\\$1').replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2') : safe
 }
 
+/** After `title: ` these are read as words without quotes too. */
+const isBare = (words) => /^\p{L}/u.test(words) && !/:(\s|$)|\s#|[\u0000-\u001f]/.test(words) && !/^(true|false|yes|no|on|off|null|y|n)$/i.test(words)
+
 /** Puts other words in a place. What is the same in both stays as it is written, so a small change is a small one in the file too. */
 export function writeProse(file, code, { text: was, name, start, end, signs, isNumber }, words) {
   if (!signs) return code.slice(0, start) + (isNumber && NUMBER.test(words) ? words : JSON.stringify(words)) + code.slice(end)
   if (name) {
-    const quoted = /["']/.test(code[start - 1])
-    return code.slice(0, quoted ? start - 1 : start) + JSON.stringify(words) + code.slice(quoted ? end + 1 : end)
+    const quote = /["']/.test(code[start - 1]) ? code[start - 1] : ''
+    const isKept = quote === "'" ? !/['\\\n]/.test(words) : !quote && isBare(words)
+    return code.slice(0, start - quote.length) + (isKept ? quote + words + quote : JSON.stringify(words)) + code.slice(end + quote.length)
   }
   const most = Math.min(was.length, words.length)
   let [from, to] = [0, 0]

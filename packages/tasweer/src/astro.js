@@ -23,6 +23,11 @@ const PATCH = 'virtual:tasweer-patch'
 const NEWS = 'tasweer:page'
 /** Before its own address the editor puts this to ask for the text of a page, as the site makes it. */
 const TEXTS = '__tasweer/text/'
+/** Stands for a picture that an article does not show any more. */
+const GONE = 'tasweer:gone'
+/** The styles of a page are put together from all that it is made of, and the pictures of articles from what all of them show. */
+const [SHEETS, SHOWN] = [/^\0virtual:astro:dev-css/, /\/(dev-)?content-assets\.mjs$/]
+const isCode = (file) => /\.(astro|vue|svelte|[cm]?[jt]sx?)$/.test(file)
 /** Texts of pages that are kept, for as long as somebody may have them open. */
 const KEPT = 60
 /** What an import of a picture is to Astro, and what takes it. The components of others know nothing of that tag. */
@@ -72,12 +77,16 @@ export function settingsFor(root) {
   let telling = null
   /** An error of a page, on its way to those who look at it, and when the last page has failed. */
   let [failing, failedAt] = [null, 0]
+  /** Which packages the page has got that was opened last. */
+  let had = null
   /** The scripts of each file, as the pages have got them. */
   const ran = new Map()
   /** What the browser has asked for. */
   const given = new Set()
   /** Articles and data that the site has read from the disk by itself, or Astro for it. */
   const read = new Set()
+  /** Pictures that have come or gone here. */
+  const turned = new Set()
   const baseOf = () => `/${(config?.base ?? '').replace(/^\/|\/$/g, '')}/`.replace('//', '/')
   const folderOf = (url) => fileURLToPath(url).replace(/[\\/]$/, '')
   const front = frontOf({
@@ -109,6 +118,7 @@ export function settingsFor(root) {
    */
   const settled = () => Promise.allSettled(makers().flatMap(({ runner }) => [...(runner.concurrentModuleNodePromises?.values() ?? [])]))
 
+  const packages = () => server.environments.client.depsOptimizer?.metadata.browserHash
   /** Answers for a page with what is wanted of its data now: a state, or another server that they are to come from. */
   const within = async (req, res, answer) => {
     await settled()
@@ -131,7 +141,10 @@ export function settingsFor(root) {
   }
   const handle = (req, res, next) => {
     const at = req.url.startsWith(baseOf() + TEXTS) ? req.url.slice((baseOf() + TEXTS).length) : null
-    if (at === null || !desk) return front.handle(req, res, () => (desk && isForPage(req) ? within(req, res, next) : next()))
+    if (at === null || !desk) {
+      if (desk && isForPage(req)) had = packages()
+      return front.handle(req, res, () => (desk && isForPage(req) ? within(req, res, next) : next()))
+    }
     const [, number] = at.match(/^\?(\d+)$/) ?? []
     if (number) {
       const text = texts.get(Number(number))
@@ -170,12 +183,13 @@ export function settingsFor(root) {
     },
     /** What has been made of a file is kept in two places, and Vite forgets it only in the one. Collections of articles are made of what is on the disk, and look at it again only when they hear of a change there. */
     stale(_, file) {
+      const isShown = Boolean(file) && isPicture(file)
+      if (isShown) turned.add(posix(file))
       if (file && read.has(desk.project.rel(file))) server.watcher.emit('change', file)
       for (const { moduleGraph, runner } of makers()) {
+        for (const [id, mod] of moduleGraph.idToModuleMap) if (SHEETS.test(id) || (isShown && SHOWN.test(id))) moduleGraph.invalidateModule(mod)
         for (const [id, made] of runner.evaluatedModules.idToModuleMap) {
           const mod = moduleGraph.getModuleById(id)
-          // The styles of a page are put together from all that it is made of.
-          if (mod && id.startsWith('\0virtual:astro:dev-css')) moduleGraph.invalidateModule(mod)
           if (mod && !mod.transformResult) runner.evaluatedModules.invalidateModule(made)
         }
       }
@@ -204,15 +218,10 @@ export function settingsFor(root) {
     opened(told) {
       ;({ desk, server } = told)
       const { send } = server.ws
-      const packages = () => server.environments.client.depsOptimizer?.metadata.browserHash
-      let had = packages()
       server.ws.send = (...said) => {
         const { type, triggeredBy } = Object(said[0])
         // After each change Astro has the page loaded anew. Whoever has another reason for that names the file, but for Vite when it has put the packages together once more.
-        if (type === 'full-reload' && !triggeredBy) {
-          if (had === packages()) return site.redraw()
-          had = packages()
-        }
+        if (type === 'full-reload' && !triggeredBy && had === packages()) return site.redraw()
         const tell = () => send.apply(server.ws, said)
         if (type !== 'error' || Date.now() - failedAt > 1000) return tell()
         // The articles of a collection are there half a second after the rest, and until then a page may miss something.
@@ -248,8 +257,13 @@ export function settingsFor(root) {
     configResolved(its) {
       isSafe = Boolean(its.server.https)
     },
-    resolveId: (source) => ([DRAWN, BORDERED, PATCH].includes(source) ? `\0${source}` : undefined),
+    resolveId(source, importer) {
+      if ([DRAWN, BORDERED, PATCH].includes(source)) return `\0${source}`
+      // Astro 5 goes on asking for each picture that an article has ever shown, and without one of them no article opens. Later ones do so for half a second.
+      if (importer && isPicture(source) && !isCode(importer) && turned.has(posix(path.resolve(path.dirname(importer), source)))) return `\0${GONE}`
+    },
     load(id) {
+      if (id.startsWith(`\0${GONE}`)) return 'export default undefined'
       if (id === `\0${BORDERED}`) return borderedModule
       if (id === `\0${DRAWN}`) return codeOf('drawn')
       if (id === `\0${PATCH}`) return `${codeOf('patch')}\nstart(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`

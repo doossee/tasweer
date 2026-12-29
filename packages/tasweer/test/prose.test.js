@@ -68,6 +68,9 @@ test('новые слова остаются словами, а разметка
   assert.deepEqual(turn(HELP, 'Помощь', 'Помощь: "всё"'), ['tag: "Помощь: \\"всё\\""'])
   const [title] = findProse('a.md', HELP, 'Первые шаги')
   assert.match(writeProse('a.md', HELP, title, 'Шаги: 1'), /^---\ntitle: "Шаги: 1"\ntag/)
+  const about = (was, words) => writeProse('a.md', `---\ntitle: ${was}\n---\n`, findProse('a.md', `---\ntitle: ${was}\n---\n`, 'Чай')[0], words).split('\n')[1]
+  assert.deepEqual(['Зелёный чай', 'Yes', 'Чай #1', '- чай', '2026', 'Чай:'].map((words) => about('Чай', words)), ['title: Зелёный чай', 'title: "Yes"', 'title: "Чай #1"', 'title: "- чай"', 'title: "2026"', 'title: "Чай:"'], 'кавычки появляются, только когда без них смысл другой')
+  assert.deepEqual([about("'Чай'", 'Мята'), about("'Чай'", "Мята 'Луг'"), about('"Чай"', 'Мята')], ["title: 'Мята'", `title: "Мята 'Луг'"`, 'title: "Мята"'], 'кавычки остаются теми же')
 })
 
 test('длинный текст читается словами, без знаков разметки', () => {
