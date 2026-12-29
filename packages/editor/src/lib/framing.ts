@@ -5,7 +5,7 @@ import type { Say } from "@/App"
 import { keptUrl, SITE, type EditInput, type Model, type Slot, type Whole } from "@/lib/api"
 import { isDrawing } from "@/lib/drawings"
 import { slotOf } from "@/lib/kinds"
-import { trimmed, type Region } from "@/lib/lighter"
+import { isWhole, trimmed, type Region } from "@/lib/lighter"
 import { arrived, fileName, isImage, isSeen, sourceOf, spotOf, type Goal, type Spot } from "@/lib/photos"
 import { keep } from "@/lib/pictures"
 import { preview } from "@/lib/preview"
@@ -159,14 +159,6 @@ export type Framing = {
 } & ({ slot: Slot; whole: null } | { slot: null; whole: Uncut; over: Spot; index: number; /** How the code lays any picture there. */ laid: At })
 /** All of a picture, from which a part is going to be cut. `at` is what was seen of it, unless the page tells that. */
 export type Uncut = Size & { file: File; src: string; kept?: string; at?: At }
-
-/** What a file with several pictures in it says at its start, by its kind. */
-const FRAMES: Record<string, string> = { "image/png": "acTL", "image/webp": "ANIM", "image/avif": "avis" }
-/** A drawing is made by its code, and one that moves would stop. */
-async function isWhole(file: Blob) {
-  const start = new TextDecoder("latin1").decode(await file.slice(0, 1 << 16).arrayBuffer())
-  return /svg|gif/.test(file.type) || (file.type in FRAMES && start.includes(FRAMES[file.type]))
-}
 
 const cssNameOf = (dom: Element) => (isImage(dom) ? "objectPosition" : "backgroundPosition")
 
