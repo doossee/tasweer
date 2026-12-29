@@ -12,7 +12,7 @@ import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { addable, conditionLabel, nearestTo, PROPERTIES, splitKey, stepBy, stepFor, stepsOf, stepsWith, type Step } from "@/lib/properties"
+import { addable, conditionLabel, nearestTo, PROPERTIES, propertiesOf, splitKey, stepBy, stepFor, stepsOf, stepsWith, type Step } from "@/lib/properties"
 import { cn } from "@/lib/utils"
 
 const HERE = "на этом экране"
@@ -154,7 +154,7 @@ export function ClassFields({ slot, theme, colors, resolveColor, always = [], on
   }
   for (const property of always) if (!rows.has(`/${property}`)) rows.set(`/${property}`, "")
   if (adding && !rows.has(adding)) rows.set(adding, "")
-  const missing = Object.keys(PROPERTIES).filter((p) => !rows.has(`${when}/${p}`))
+  const missing = propertiesOf(theme).filter((p) => !rows.has(`${when}/${p}`))
 
   return (
     <div className="flex flex-col gap-1.5">

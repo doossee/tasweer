@@ -155,6 +155,8 @@ function beside(s, mod, edit, goal, side, block) {
     const isFixed = fixedFor(s, mod, up, piece)
     return void insert(s, mod, rowOf(listNode), listNode.list.indexOf(unitNode) + (side === 'after' ? 1 : 0), piece.code(isFixed), piece.note)
   }
+  const kind = slot.holder?.told.find((t) => t.name === attr.name)?.kind?.name
+  if (kind && kind !== 'Widget') throw new EditError('Здесь есть место только для одного блока, рядом с ним ничего не поставить.')
   const up = [...above(way, attr), attr]
   const wasFixed = Boolean(fixedBy(up))
   const isFixed = fixedFor(s, mod, up, piece)
@@ -184,7 +186,12 @@ function within(s, mod, edit, goal, side, block) {
     const isFixed = fixedFor(s, mod, [...way, node.args, arg, value], piece)
     return void insert(s, mod, rowOf(value), side === 'first' ? 0 : value.list.length, piece.code(isFixed), piece.note)
   }
-  if (value && !isNothing(value)) return beside(s, mod, edit, { way: [...way, node.args, arg, arg.value], unitNode: arg.value, slot: { attr: arg } }, side === 'first' ? 'before' : 'after', block)
+  if (value && !isNothing(value)) {
+    // What takes blocks itself has a place for one more, and then nothing has to stand around both.
+    const held = [...mod.elements.values()].find((el) => el.slot?.attr === arg && el.whole && bare(el.whole) === topOf(el))
+    if (held?.takes) return within(s, mod, edit, held, side, block)
+    return beside(s, mod, edit, { way: [...way, node.args, arg, arg.value], unitNode: arg.value, slot: { attr: arg } }, side === 'first' ? 'before' : 'after', block)
+  }
   const isFixed = fixedFor(s, mod, [...way, node.args, ...(arg ? [arg] : [])], piece)
   const code = piece.code(isFixed)
   if (arg) return void s.overwrite(arg.value.start, arg.value.end, indented(code, indentAt(mod.code, arg.start)))
@@ -358,13 +365,14 @@ const change = {
   wrap(mod, edit) {
     const first = need(mod, edit.id)
     if (first.loop && !first.list && argOf(first.node, 'key')) throw new EditError('Этот блок повторяется из списка в коде.')
-    const kind = /\bflex-col\b/.test(edit.classes) ? 'Column' : 'Row'
+    const kind = /\bflex-col\b/.test(edit.classes) ? 'Column' : /\bflex\b/.test(edit.classes) ? 'Row' : 'Container'
     const id = bornId(mod.file, edit.uid)
     const name = `${kind}${markOf(id)}`
     const isAlone = !edit.last || edit.last === edit.id
     const items = isAlone ? [first.node] : run(movable(mod, edit.id), movable(mod, edit.last))
     const own = [...mod.elements.values()].filter((el) => items.includes(isAlone ? el.node : el.whole))
     if (own.some(isSliver)) throw new EditError('Части прокручиваемой страницы в ряд не собрать.')
+    if (kind === 'Container' && !isAlone) throw new EditError('В блок с отступами кладут что-то одно. Сначала соберите эти блоки в ряд или в колонку.')
     if (!isAlone && own.some((el) => el.around.some((call) => madeIn(call).name === 'Positioned'))) throw new EditError('Эти блоки стоят поверх других, каждый на своём месте. В ряд их не собрать.')
     const parent = holderOf(mod, first)?.tag ?? null
     // What takes the room that is left takes it in the row that it stands in, so the new one has to do it for them.
@@ -373,6 +381,12 @@ const change = {
       const from = isAlone ? first.node.start : startOf(mod, items[0])
       const end = items.at(-1).end
       const code = new MagicString(mod.code)
+      if (kind === 'Container') {
+        // It is the only one of them that cannot be made once for the whole app.
+        const up = above(first.way, first.node)
+        const wasFixed = Boolean(fixedBy(up))
+        sayConst(code, mod, first.node, wasFixed, fixedFor(s, mod, up, { isConst: false }))
+      }
       if (isWide && parent !== kind) {
         for (const el of own) {
           if (!el.around.length) continue
@@ -384,13 +398,14 @@ const change = {
       const list = items.map((item, i) => ({ code: pieceOf(code, mod, i ? startOf(mod, item) : from, item.end), note: i < items.length - 1 ? noteOf(mod, rowOf(first.listNode), item) : '' }))
       const inside = list.map((one) => one.code).join(', ')
       const isShort = !/\n/.test(inside + list.map((one) => one.note).join('')) && inside.length < 40
-      const text = isShort ? `${name}(mainAxisSize: MainAxisSize.min, children: [${inside}])` : listed(name, ['mainAxisSize: MainAxisSize.min,'], list)
+      const text = kind === 'Container' ? (isShort ? `${name}(child: ${inside})` : `${name}(\n  child: ${indented(inside, '  ')},\n)`)
+        : isShort ? `${name}(mainAxisSize: MainAxisSize.min, children: [${inside}])` : listed(name, ['mainAxisSize: MainAxisSize.min,'], list)
       const outer = isWide ? (text.includes('\n') ? `Expanded(\n  child: ${indented(text, '  ')},\n)` : `Expanded(child: ${text})`) : text
       s.overwrite(from, end, indented(outer, indentAt(mod.code, from)))
     }, (s, now) => {
       const { look, way } = need(now, id)
-      const gap = edit.classes.match(/\bgap-[\w.]+/)?.[0]
-      if (gap && look.told.has('spacing')) redress(s, now, look, way, { '/gap': gap })
+      const [, room, property] = edit.classes.match(/\b((gap|p)-[\w.]+)/) ?? []
+      if (room && look.told.has(property === 'gap' ? 'spacing' : 'padding')) redress(s, now, look, way, { [`/${property}`]: room })
     })
   },
   insert(mod, edit) {

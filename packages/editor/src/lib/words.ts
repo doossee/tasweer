@@ -1,4 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
+import { isFlutter, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
@@ -28,6 +29,7 @@ export const TAGS: Record<string, string> = {
 /** What a person would call this element, instead of its tag. */
 export function nameOf(model: Model, el: ElementInfo): string {
   if (el.component) return model.components[el.component].name
+  if (isFlutter(model)) return widgetName(el)
   if (el.icon) return TAGS.svg
   // `motion.div` is a block like any other.
   const tag = el.tag.replace(/^[a-z]\w*\./, "")
@@ -197,7 +199,7 @@ function describe(model: Model, e: Edit): string {
     case "list":
       return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
     case "wrap":
-      return `${e.name}: в ${e.direction === "row" ? "ряд" : "колонку"}`
+      return `${e.name}: в ${{ row: "ряд", column: "колонку", box: "блок" }[e.direction]}`
     case "insert":
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       if (shown) return added

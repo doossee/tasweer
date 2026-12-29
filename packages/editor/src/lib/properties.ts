@@ -2,7 +2,7 @@ import { ALargeSmall, AlignCenter, AlignCenterHorizontal, AlignEndHorizontal, Al
 import { changeClasses, colorName, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, Theme } from "@/lib/api"
-import { colorWords } from "@/lib/names"
+import { colorWords, typeWords } from "@/lib/names"
 
 /** One thing that can be chosen for a property. */
 export type Step = {
@@ -34,6 +34,8 @@ export type Property = {
   icon?: LucideIcon
   /** The steps are sizes: they can be typed, and one is larger than another. */
   sized?: boolean
+  /** Only some projects have it at all. */
+  isIn?(theme: Theme): boolean
 }
 
 const round = (n: number) => String(Math.round(n * 100) / 100)
@@ -98,6 +100,7 @@ const offsets = Object.fromEntries(
 
 /** Every property offers steps of the design system only. A size that is not among them can be typed. */
 export const PROPERTIES: Record<string, Property> = {
+  typo: { label: "Стиль текста", group: "text", css: ["font"], isIn: (t) => Boolean(t.typo), steps: (t) => Object.entries(t.typo ?? {}).map(([code, size]) => ({ util: `textstyle-${code}`, name: typeWords(code), css: size ? `var(--type-${code})` : undefined })) },
   fontSize: { label: "Размер", group: "text", icon: ALargeSmall, css: ["fontSize"], sized: true, steps: (t) => sizes(t.text).map(([code, px]) => ({ util: `text-${code}`, name: round(px), code, px, css: `${px}px` })) },
   weight: { label: "Жирность", group: "text", css: ["fontWeight"], steps: (t) => sizes(t.weight).map(([code, n]) => ({ util: `font-${code}`, name: WEIGHTS[code] ?? code, code: String(n), css: String(n) })) },
   color: { label: "Цвет", group: "text", color: "text", css: ["color"] },
@@ -157,7 +160,7 @@ export const PROPERTIES: Record<string, Property> = {
   borderColor: { label: "Цвет рамки", group: "look", color: "border", css: ["borderColor"] },
   borderStyle: { label: "Вид рамки", group: "look", css: ["borderStyle"], steps: words({ "border-solid": "Сплошная", "border-dashed": "Штрихи", "border-dotted": "Точки" }, { "border-solid": "solid", "border-dashed": "dashed", "border-dotted": "dotted" }) },
   ...edges,
-  shadow: { label: "Тень", group: "look", steps: (t) => [{ util: "shadow-none", name: "нет" }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: SHADOWS[code] ?? code, code }))] },
+  shadow: { label: "Тень", group: "look", css: ["boxShadow"], steps: (t) => [{ util: "shadow-none", name: "нет", css: t.plain ? "none" : undefined }, ...Object.keys(t.shadow).filter((code) => !["none", "inner", "DEFAULT"].includes(code)).map((code) => ({ util: `shadow-${code}`, name: SHADOWS[code] ?? code, code, css: t.plain ? String(t.shadow[code]) : undefined }))] },
   opacity: { label: "Непрозрачность", group: "look", css: ["opacity"], steps: () => ["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "5", "0"].map((n) => ({ util: `opacity-${n}`, name: `${n}%`, css: String(Number(n) / 100) })) },
   overflow: { label: "Что выходит за край", group: "look", css: ["overflow"], steps: words({ "overflow-visible": "Видно", "overflow-hidden": "Обрезать", "overflow-auto": "Прокручивать" }, { "overflow-visible": "visible", "overflow-hidden": "hidden", "overflow-auto": "auto" }) },
   fit: { label: "Картинка в рамке", group: "look", css: ["objectFit"], steps: words({ "object-cover": "Заполнить", "object-contain": "Целиком", "object-fill": "Растянуть", "object-none": "Как есть" }, { "object-cover": "cover", "object-contain": "contain", "object-fill": "fill", "object-none": "none" }) },
@@ -173,9 +176,21 @@ function leading(theme: Theme): Step[] {
   const rows = sizes(theme.leading)
   const share = rows.filter(([, n]) => n < 4).map(([code, n]) => ({ util: `leading-${code}`, name: `${round(n * 100)}%`, code, css: String(n) }))
   if (!share.some((s) => s.util === "leading-none")) share.unshift({ util: "leading-none", name: "100%", code: "none", css: "1" })
+  // Without words of CSS a height of a line is always a share of its letters.
+  if (theme.plain) return share
   const fixed = theme.any ? sizes(theme.spacing).filter(([, px]) => px >= 12 && px <= 48) : rows.filter(([, n]) => n >= 4)
   return [...share, ...fixed.map(([code, px]) => ({ util: `leading-${code}`, name: `${round(px)} px`, code, css: `${px}px` }))]
 }
+
+/** What this project has properties for, in the order that they are shown in. */
+export const propertiesOf = (theme: Theme) => Object.keys(PROPERTIES).filter((property) => PROPERTIES[property].isIn?.(theme) ?? true)
+
+/** Words of CSS that mean nothing where a look is only told in numbers: Flutter has no share of a width there, and nothing that is `auto`. */
+const WEBBY = /^(?!aspect-(square|video)$)(.*-(auto|fit|screen|\d\/\d)|(min|max)-[wh]-(none|full)|leading-none|flex-none|text-(balance|pretty)|whitespace-normal)$/
+const LOOSE = "flex-auto"
+
+/** The share of the room in a row is something else in Flutter: nobody grows from their own size there. */
+const PLAIN: Record<string, string> = { "flex-1": "Всё свободное место", [LOOSE]: "Не больше свободного места" }
 
 const known = new WeakMap<Theme, Map<string, { all: Step[]; list: Step[] }>>()
 function read(property: string, theme: Theme) {
@@ -183,7 +198,8 @@ function read(property: string, theme: Theme) {
   if (!kept) known.set(theme, (kept = new Map()))
   let steps = kept.get(property)
   if (!steps) {
-    const all = PROPERTIES[property].steps?.(theme) ?? []
+    const given = PROPERTIES[property].steps?.(theme) ?? []
+    const all = theme.plain ? given.filter((s) => s.util === LOOSE || !WEBBY.test(s.util)).map((s) => ({ ...s, name: PLAIN[s.util] ?? s.name })) : given
     kept.set(property, (steps = { all, list: all.filter((s, i) => all.findIndex((o) => isSame(o, s)) === i) }))
   }
   return steps
@@ -206,6 +222,8 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
     return { ...(x ? spotAt(property, Number(x), Number(y)) : { name: corner?.[1] ?? util, css: corner?.[0] }), util }
   }
   const [, sign, tail] = util.match(/^(-?)[a-z]+(?:-[a-z]+)*?-(\[.+\]|\d.*)$/) ?? []
+  if (theme.plain && property === "leading" && Number(tail)) return { util, name: `${round(Number(tail) * 100)}%`, code: tail, css: tail }
+  if (theme.plain && property === "stretch" && tail) return { util, name: `Свободное место, долей: ${tail}` }
   const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
   const named = tail && theme.spacing[tail]
   const px = size ? Number(size) * (unit === "rem" ? 16 : 1) : typeof named === "number" ? named : theme.any && tail && /^[\d.]+$/.test(tail) ? Number(tail) * Number(theme.spacing["1"]) : null

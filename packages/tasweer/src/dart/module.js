@@ -27,6 +27,8 @@ export const librariesNow = () => known
 
 /** What a widget holds, in names that it is told it by. All else that shows widgets is a part of its own: a title, an icon before the text. */
 export const CONTENT = /^(child|children|sliver|slivers|body|home)$/
+/** They are pressed or read as one thing, whatever they are made of, so nothing else is put into them. */
+const WHOLE = /(Button|Chip|Tile|Tab|Badge|Tooltip|Avatar|Icon|Image|Field|App)$/
 /** What is called for each thing of a list. */
 const LOOPS = /^(map\w*|expand\w*|generate|builder|separated)$/
 const REPEATS = /^(item|separator|row|cell|tile|group|section|tab|page)\w*Builder$/
@@ -204,6 +206,7 @@ export function parseDart(file, code, draft = false) {
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
       marked: true, node, mark, listNode: ctx.list, unitNode, whole, slot,
       thing, how, told, around: ctx.around, words, pieces, nameAt: found.nameAt, at: at.start, way, holds: ctx.holds ?? null,
+      takes: told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0]), alone: Boolean(slot) && !ctx.list,
     }
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
     // Any widget stands somehow among others, also one that draws itself in its own way.
@@ -213,8 +216,8 @@ export function parseDart(file, code, draft = false) {
         inFlex, isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
         at: { code, scope: unit, libraries, way }, sizes: mod.sizes, colors: mod.colors,
       }
-      const { classes, can } = lookOf(element.look)
-      Object.assign(element, { className: { target: id, classes, parts: [{ classes }] }, can })
+      const { classes, can, busy } = lookOf(element.look)
+      element.className = { target: id, classes, parts: [{ classes }], can, busy }
     }
     mod.elements.set(id, element)
     const inside = { ...ctx, way: { node: node.args, up: { node, up: ctx.way } } }

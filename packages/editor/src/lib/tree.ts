@@ -1,6 +1,6 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of Vue in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
-import { mirrorRoot, widgetsAt } from './flutter'
+import { mirrorRoot, placedLook, widgetsAt } from './flutter'
 import { vueFiberOf, vueRoots } from './vue'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
@@ -122,7 +122,7 @@ export function blockOf(tree: Tree | undefined, dom: Node | null): TreeNode | nu
 }
 
 /** How an element looks. A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
-export const lookOf = (dom: Element) => (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom)
+export const lookOf = (dom: Element) => placedLook(dom, (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom))
 
 /** A veil over the whole window, or a box as large as it that only holds another one. */
 const isVeil = (dom: Element, r: DOMRect) => {
@@ -400,6 +400,7 @@ const SINGLE = 'button, a, label, p, h1, h2, h3, h4, h5, h6, select, summary, sv
 /** A box made to hold other blocks. Texts, buttons and the like are not. */
 export function isBox(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
+  if (el.takes !== undefined) return el.takes && !isShell(model, node)
   const holds = !el.texts.length && (el.component ? el.hasElements && !el.dynamicText : HOLDERS.has(el.tag))
   return holds && !node.doms[0]?.matches(SINGLE) && !isShell(model, node)
 }
@@ -511,8 +512,11 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
   }
   const walk = (node: TreeNode) => {
     for (const n of node.children) {
-      if (!isOpenNode(model, n, entered) || isPlaceOfPage(model, n)) walk(n)
-      else if (model.elements[n.id].list) list(n)
+      const { list: row, alone } = model.elements[n.id] ?? {}
+      // What fills its place alone, and takes blocks itself, is where they go: nothing has to be made to hold it and another one.
+      if (!isOpenNode(model, n, entered) || isPlaceOfPage(model, n) || (alone && isShell(model, n))) walk(n)
+      else if (alone && isBox(model, n)) pages.push(n)
+      else if (row) list(n)
       else if (isBox(model, n)) pages.push(n)
     }
   }
@@ -523,7 +527,9 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
 /** Where a new block goes when a box is pressed: the frame of a site gives way to the page in it. */
 export function homeIn(model: Model, tree: Tree, box: TreeNode, entered: string | null): TreeNode {
   const { rows, pages } = insideOf(model, tree, box, entered)
-  return !rows.length && pages.length === 1 ? homeIn(model, tree, pages[0], entered) : box
+  // The header of a page is handed over to it, and is not one of the blocks that it holds.
+  const own = rows.flat().filter(({ id }) => !model.elements[id].alone || model.elements[id].parent)
+  return !own.length && pages.length === 1 ? homeIn(model, tree, pages[0], entered) : box
 }
 
 /** Which way the row goes that a single block stands in: only its box can tell. */

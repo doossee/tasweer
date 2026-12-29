@@ -35,8 +35,8 @@ type Props = {
   open: boolean
   onOpenChange(open: boolean): void
   onInsert(piece: Piece): void
-  /** A picture, of the project or from the computer. */
-  onPicture(): void
+  /** A picture, of the project or from the computer. Nothing where they cannot be put yet. */
+  onPicture?(): void
   /** One that they have copied elsewhere. */
   onPaste(file: File): void
   /** The button itself. */
@@ -56,7 +56,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
   /** `on`: the menu goes on with it. */
   const blocks: { name: string; icon: LucideIcon; on?: boolean; run(): void }[] = [
     ...BLOCKS.map(([block, name, words, icon]) => ({ name, words, icon, run: () => onInsert({ block }) })),
-    { name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, run: onPicture },
+    ...(onPicture ? [{ name: "Картинка…", words: "фото изображение логотип файл с компьютера", icon: ImagePlus, run: onPicture }] : []),
     ...(doc && model.icons.length ? [{ name: "Иконка…", words: "значок знак символ пиктограмма icon", icon: Smile, on: true, run: () => setIcons(true) }] : []),
   ].filter(({ name, words }) => fits(name, words, typed))
   const change = (open: boolean) => {

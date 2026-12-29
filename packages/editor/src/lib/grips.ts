@@ -271,7 +271,7 @@ export type Edges = Partial<Record<Side, { property: string; by: number }>>
 /** An icon is as wide as it is high, and an old Tailwind has two classes for that. */
 const PAIR = "w+h"
 /** The property that a size of the block hangs on. */
-function sizedBy({ dom, classes, theme, width }: Subject, way: Way): string {
+function sizedBy({ dom, classes, theme, width, can }: Subject, way: Way): string {
   const style = lookOf(dom)
   const at = acting(classes, chainTo(way === "x" ? "w" : "h"), width, theme)
   if (at?.property === "size") return "size"
@@ -285,7 +285,7 @@ function sizedBy({ dom, classes, theme, width }: Subject, way: Way): string {
   // A picture keeps its shape, so it gets higher when it gets wider.
   if (way === "x" || (!at && (/^(img|video)$/.test(dom.localName) || style.aspectRatio !== "auto"))) return wide
   // What holds something has to have room for it.
-  return at || !dom.hasChildNodes() || /^(textarea|input|select|svg)$/.test(dom.localName) ? "h" : "minH"
+  return at || !dom.hasChildNodes() || /^(textarea|input|select|svg)$/.test(dom.localName) || !can("minH") ? "h" : "minH"
 }
 const isTall = (property: string) => property === "h" || property === "minH"
 const oneOf = (property: string) => PROPERTIES[property === PAIR ? "size" : property]
@@ -313,7 +313,7 @@ export function edgesOf(subject: Subject): Edges {
   const [wide, tall] = [sizedBy(subject, "x"), sizedBy(subject, "y")]
   // Words are as high as they are, and more room under them is a padding.
   const flat = tall === "minH" && !dom.children.length && !/flex|grid/.test(display)
-  const known = new Map([...new Set(flat ? [wide] : [wide, tall])].filter((property) => can(property === PAIR || property === "size" ? "w" : property)).map((property) => [property, moves(property)]))
+  const known = new Map([...new Set(flat ? [wide] : [wide, tall])].filter((property) => can(property === PAIR ? "w" : property) || (property === "size" && can("w"))).map((property) => [property, moves(property)]))
   for (const side of ALL) {
     const property = WAY[side] === "x" ? wide : tall
     const by = (WAY[side] === "y" && flat ? null : known.get(property))?.[EDGE[side]] ?? 0

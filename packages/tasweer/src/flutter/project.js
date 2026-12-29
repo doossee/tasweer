@@ -29,7 +29,8 @@ const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material
 const PRIMITIVES = /(^|_)(button|input|text_?field|badge|card|chip|select|dropdown|checkbox|switch|dialog|modal|bottom_?sheet|tooltip|tabs?|avatar|label|radio|loader|spinner|app_?bar|divider|tile|snack_?bar|toast)$/
 
 const addressOf = (place) => place.into ?? place.before ?? place.after
-const WRAPS = { row: 'flex flex-row gap-16', column: 'flex flex-col gap-16' }
+const WRAPS = { row: 'flex flex-row gap-', column: 'flex flex-col gap-', box: 'p-' }
+const ROOM = 16
 
 /** The folder with the most parts of a design system, or null when none looks like one. */
 export function findUi(files) {
@@ -163,7 +164,8 @@ export class FlutterProject extends Project {
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
   async infoOf({ thing, how, told, around, words, pieces, nameAt, at, way, holds, look, ...el }, mod, mods) {
     const info = await super.infoOf(el, mod, mods)
-    return { ...info, component: this.keyOfThing(thing), icon: undefined }
+    const { can, busy } = el.className ?? {}
+    return { ...info, className: info.className && { ...info.className, can, busy }, component: this.keyOfThing(thing), icon: undefined }
   }
 
   async componentKey() {
@@ -260,8 +262,8 @@ export class FlutterProject extends Project {
   async prepare(edit, live, mods) {
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     if (edit.type === 'wrap') {
-      edit.classes = WRAPS[edit.direction]
-      if (!edit.classes) throw new EditError('Неизвестное направление.')
+      if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
+      edit.classes = WRAPS[edit.direction] + this.nameOfRoom(ROOM)
     }
     // A block that comes from another place is ready.
     if (edit.type !== 'insert' || edit.needs) return
@@ -278,11 +280,16 @@ export class FlutterProject extends Project {
     if (!edit.code) throw new EditError('Это нельзя вставить само по себе. Попросите Claude.')
   }
 
+  /** The project may have a name of its own for a size: `AppSpacing.md`. */
+  nameOfRoom(size) {
+    return Object.entries(this.constants().sizes.spacing).find(([, px]) => px === size)?.[0] ?? String(size)
+  }
+
   /** The code of a plain block, as this version of Flutter has it. */
   block(kind, goal) {
     const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
     const row = this.drawn('Row')
-    const gap = row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? '  spacing: 16,\n' : ''
+    const gap = row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${this.nameOfRoom(ROOM)},\n` : ''
     const text = "Text('Текст')"
     return {
       heading: hasTheme ? `Text('Заголовок', style: Theme.of(context).textTheme.headlineSmall)` : `Text('Заголовок', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600))`,

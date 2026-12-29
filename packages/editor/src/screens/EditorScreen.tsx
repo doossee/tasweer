@@ -42,7 +42,7 @@ import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
-import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where } from "@/lib/api"
+import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
@@ -53,7 +53,8 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { fixedLook, ownLook, PLACING, rootOf, slotOf } from "@/lib/kinds"
+import { isFlutter } from "@/lib/flutter"
+import { fixedLook, isStaged, onlyIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
@@ -332,7 +333,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const lab = useRef<HTMLIFrameElement>(null)
 
   const component = entered ? (model.components[entered] ?? null) : null
-  const staged = component?.system ? component : null
+  const staged = isStaged(model, entered) ? component : null
   const current = selected && model.elements[selected] ? selected : null
   const picks = useMemo(() => (current ? [current, ...more.filter((id) => model.elements[id])] : []), [current, more, model])
   const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
@@ -343,7 +344,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const picture = useMemo(() => {
     // A small drawing is an icon where the project has a set to take another one from.
     const draws = (svg: Element) => canReplace(model, frame!.tree, svg, entered) && !(model.icons.length && iconIn([svg]))
-    const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
+    const dom = chosen && !more.length && !isFlutter(model) ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model, entered])
   knowPage(frame?.tree, [chosen, ...more.map((id) => frame?.tree.byId.get(id)?.[moreAt?.[id] ?? 0])].filter((n) => n !== undefined))
@@ -520,7 +521,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     preview: (look, within = (dom) => [dom]) => preview(dressed().flatMap(within), look),
     open(key, cell = {}, part) {
       // One that is edited on the site starts with a part of it that can be seen, best of all in the copy that was selected.
-      const own = model.components[key].system || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
+      const own = isStaged(model, key) || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
       const first = own.find((n) => n === part) ?? own.find((n) => chosen && chainOf(n).includes(chosen)) ?? own[0]
       origin.current = { ...(entered && origin.current ? origin.current : { id: current, copy }), key, part: first?.id }
       setEntered(key)
@@ -535,7 +536,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
     async show(id) {
       const { file, line, owner } = model.elements[id]
-      if (frame?.tree.byId.has(id) || model.components[owner ?? ""]?.system) return reveal(id)
+      if (frame?.tree.byId.has(id) || isStaged(model, owner)) return reveal(id)
       const { pages } = await getPages(file).catch(() => ({ pages: [] }))
       if (pages.length) seek(pages, { id })
       else say("Не нашлось страницы, на которой это видно", false, { label: "Открыть код", run: () => openInEditor(file, line) })
@@ -628,7 +629,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     work()
     const { owner } = model.elements[id]
     // A part of the design system that this page does not show can still be seen on the stage of its component.
-    setEntered(owner && model.components[owner]?.system && !frame?.tree.byId.has(id) ? owner : null)
+    setEntered(isStaged(model, owner) && !frame?.tree.byId.has(id) ? owner : null)
     setSelected(id, copy)
   }
 
@@ -722,7 +723,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     else actions.stage(edits())
   }
   const doing = {
-    wrap: (direction: "row" | "column") => void actions.stage(wrapAll(model, blocks, direction)),
+    wrap: (direction: Around) => void actions.stage(wrapAll(model, blocks, direction)),
     duplicate: () => take(() => copyAll(model, blocks)),
     remove: () => take(() => removeAll(model, blocks)),
     move(place: Place) {
@@ -750,10 +751,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     say(text, bad)
   }
   /** Before the files change, the page is tried at every common width. */
+  /** An app of Flutter lays itself out on a canvas, and there is nothing in the page to measure. */
+  const hasWidths = !isFlutter(model)
   const check = () => checkWidths(path, frame?.doc).catch(() => [])
   const tryApply = async (then: "apply" | "send" = "apply") => {
     // Colours and corners take no room, so a page is as wide with them as it was.
-    if (model.edits.every((e) => e.stale || e.type === "token" || e.type === "head")) return finishers[then]()
+    if (!hasWidths || model.edits.every((e) => e.stale || e.type === "token" || e.type === "head")) return finishers[then]()
     setChecking(true)
     let found = (await check()).filter((p) => !accepted.current.has(problemKey(p)))
     // The page may have been broken before: only what these edits have caused is worth a stop.
@@ -898,7 +901,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "view":
         return pickTool("view")
       case "state":
-        return staged ? false : nextState()
+        return staged || isFlutter(model) ? false : nextState()
       case "original":
         return model.edits.length || model.showOriginal ? compare(!model.showOriginal) : false
       case "closer":
@@ -1132,7 +1135,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const moveLayer = useCallback((id: string, place: Place) => void latestMove.current.moveBlock(id, place), [])
   const tryLayer = useCallback((id: string, place: Place) => latestMove.current.tryMove(id, place), [])
   const sayLocked = useCallback((message: string) => latestMove.current.locked(message), [])
-  systems.current = useMemo(() => new Set(Object.values(model.components).filter((c) => c.system).map((c) => c.key)), [model.components])
+  systems.current = useMemo(() => new Set(Object.keys(model.components).filter((key) => isStaged(model, key))), [model.components])
 
   const onReady = useCallback((device: string, doc: Document, tree: Tree, texts: boolean) => setFrames((f) => (!texts && f[device]?.tree === tree && f[device].doc === doc ? f : { ...f, [device]: { doc, tree } })), [])
   const reload = () => {
@@ -1309,7 +1312,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     pickTool("select")
     void photos.put(coming, null)
   }
-  const takesPictures = !staged && !model.showOriginal
+  const takesPictures = !staged && !model.showOriginal && !isFlutter(model)
   /** A picture that comes without a place goes where it is meant: over the selected picture or icon, before the words of a button, and otherwise beside the selected block. One that is `added` leaves the others as they are. */
   const putHere = async (file: File, added = false) => {
     const tree = frame?.tree
@@ -1388,14 +1391,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           ...(model.git.server ? [{ id: "send", label: "Отправить на проверку", words: "запрос слияние merge request pull ветка", icon: GitPullRequestArrow, run: () => void tryApply("send") }] : []),
         ]
       : []),
-    ...(staged || model.showOriginal ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить на сайт фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(place)) }]),
+    ...(!takesPictures ? [] : [{ id: "picture", label: "Вставить картинку", words: "поставить добавить на сайт фото изображение логотип файл с компьютера из проекта", icon: ImagePlus, run: () => (pickTool("select"), void photos.pick(place)) }]),
     { id: "new", label: "Начать новый набор правок", words: "ветка сначала", icon: Plus, run: () => (leave(), void send("session-new")) },
   ]
   const tabs: Record<Tab, TabInfo> = {
     props: { label: "Свойства", icon: SlidersHorizontal },
     layers: { label: "Слои", icon: LayersIcon },
     changes: { label: "Изменения", icon: FileDiff },
-    skin: { label: "Цвета сайта", icon: SwatchBook },
+    skin: { label: "Цвета сайта", icon: SwatchBook, hidden: isFlutter(model) },
     about: { label: "Название и значок", icon: AppWindow, hidden: !model.about },
     check: { label: "Проверка", icon: ScanSearch },
     system: { label: "Компоненты", icon: Component },
@@ -1432,7 +1435,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         )
       case "props":
         return (
-          <SkinContext value={openSkin}>
+          <SkinContext value={isFlutter(model) ? null : openSkin}>
             <div data-inspector="" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {staged ? (
                 <ComponentInspector model={model} component={staged} look={cell} actions={actions} />
@@ -1504,34 +1507,38 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "check":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="mb-2 w-full"
-              disabled={checking}
-              onClick={async () => {
-                setChecking(true)
-                const found = await check()
-                setChecking(false)
-                if (found.length) setProblems({ found, then: "apply", session: model.session })
-                else say("Страница держится на всех ширинах: от 320 до 1536")
-              }}
-            >
-              {checking ? "Проверяю ширины" : "Проверить на всех ширинах"}
-            </Button>
-            <PictureCheck
-              model={model}
-              page={frame}
-              picture={picture}
-              onReveal={revealPicture}
-              onLighten={photos.lighten}
-              onUnbend={unbend}
-              onTake={photos.take}
-              onAsk={(text) => {
-                leave()
-                askClaude(text)
-              }}
-            />
+            {hasWidths && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="mb-2 w-full"
+                disabled={checking}
+                onClick={async () => {
+                  setChecking(true)
+                  const found = await check()
+                  setChecking(false)
+                  if (found.length) setProblems({ found, then: "apply", session: model.session })
+                  else say("Страница держится на всех ширинах: от 320 до 1536")
+                }}
+              >
+                {checking ? "Проверяю ширины" : "Проверить на всех ширинах"}
+              </Button>
+            )}
+            {!isFlutter(model) && (
+              <PictureCheck
+                model={model}
+                page={frame}
+                picture={picture}
+                onReveal={revealPicture}
+                onLighten={photos.lighten}
+                onUnbend={unbend}
+                onTake={photos.take}
+                onAsk={(text) => {
+                  leave()
+                  askClaude(text)
+                }}
+              />
+            )}
             <Findings model={model} doc={frame?.doc} matches={matches} selected={current} onReveal={reveal} onAbout={() => showTab("about")} />
           </div>
         )
@@ -1598,8 +1605,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           open={inserting}
           onOpenChange={setInserting}
           onInsert={insert}
-          onPicture={() => photos.pick(place)}
-          onPaste={(file) => void putHere(file, true)}
+          onPicture={takesPictures ? () => photos.pick(place) : undefined}
+          onPaste={(file) => (takesPictures ? void putHere(file, true) : pictures.add([file]))}
           ref={plus}
         />
       )}
@@ -1607,8 +1614,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   )
   const screenTools = (
     <>
-      <StateMenu state={pageState} onPick={pickState} />
-      <DataMenu model={model} send={send} />
+      {!isFlutter(model) && (
+        <>
+          <StateMenu state={pageState} onPick={pickState} />
+          <DataMenu model={model} send={send} />
+        </>
+      )}
       {!staged && <ZoomButton name={barOn} />}
       <ViewMenu screens={SCREENS} value={view} width={devices[0].width} turns={turnsOf(model.theme)} onPick={setView} />
     </>
@@ -1741,14 +1752,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                       (picks.length > 1 ? (
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
-                        <SkinContext value={openSkin}>
+                        <SkinContext value={isFlutter(model) ? null : openSkin}>
                           <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
                     }
                     handles={
                       slot && !staged && !model.showOriginal && device.id === barOn
-                        ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={isComponent(model, target!) ? [...PLACING, ...ownLook(slot.classes)] : null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
+                        ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={slot.can ?? onlyIn(slot, isComponent(model, target!)) ?? null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
                         : undefined
                     }
                     menu={menu}
@@ -1795,7 +1806,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     aim={
                       free && framing.now && !pictures.held && framing.now.dom.ownerDocument === frames[device.id]?.doc ? (
                         (view) => <PictureFraming view={view} framing={framing.now!} onPreview={framing.show} onPut={framing.put} onEnd={framing.end} />
-                      ) : free && (given || pictures.held || photos.busy) ? (
+                      ) : free && takesPictures && (given || pictures.held || photos.busy) ? (
                         (view) => <PictureAim view={view} pictures={pictures} files={given} busy={photos.busy} onTry={tryPicture} onPut={(files, goal) => putPictures(files, goal, view.tree)} onAsk={(files, over) => askToSwap(files, over, view.tree)} onCancel={() => setCarried(null)} />
                       ) : undefined
                     }

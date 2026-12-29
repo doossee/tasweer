@@ -660,9 +660,10 @@ export const AROUND = new Set(['Expanded', 'Flexible', 'Positioned'])
 /** The share of the room that a widget takes in its row. */
 const share = {
   props: ['stretch'],
-  read({ around, inFlex, at }) {
+  read({ around, inFlex, at, tag }) {
     const own = around.findLast((call) => /^(Expanded|Flexible)$/.test(madeIn(call).name))
-    if (!own) return { classes: [], can: inFlex ? ['stretch'] : [] }
+    // A spacer is nothing but such a share itself.
+    if (!own) return { classes: [], can: inFlex && tag !== 'Spacer' ? ['stretch'] : [] }
     const n = argOf(own, 'flex') ? numberOf(argOf(own, 'flex').value, at) : 1
     const isLoose = madeIn(own).name === 'Flexible' && chosenIn(argOf(own, 'fit')?.value) !== 'tight'
     return { classes: [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], can: ['stretch'] }
@@ -712,7 +713,8 @@ const readBy = (parts, d) => parts.map((part) => part.read(d))
  */
 export function lookOf(d) {
   const read = readBy(partsOf(d), d)
-  return { classes: read.flatMap((r) => r.classes).join(' '), can: [...new Set(read.flatMap((r) => r.can))] }
+  const [can, busy] = ['can', 'busy'].map((key) => [...new Set(read.flatMap((r) => r[key] ?? []))])
+  return { classes: read.flatMap((r) => r.classes).join(' '), can, busy }
 }
 
 const byProperty = (classes) => new Map(tokens(classes).map((cls) => [classKey(cls)?.slice(1), cls]))

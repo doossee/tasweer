@@ -62,18 +62,32 @@ function steps(plain, own) {
 }
 const table = (list, value = (name) => name) => Object.fromEntries(list.map((name) => [name, value(name)]))
 
+/** Material draws a height with three shadows, a dark, a middle and a light one: how far down each of them is, how soft and how much larger. */
+const HEIGHTS = {
+  1: [[2, 1, -1], [1, 1, 0], [1, 3, 0]],
+  2: [[3, 1, -2], [2, 2, 0], [1, 5, 0]],
+  3: [[3, 3, -2], [3, 4, 0], [1, 8, 0]],
+  4: [[2, 4, -1], [4, 5, 0], [1, 10, 0]],
+  6: [[3, 5, -1], [6, 10, 0], [1, 18, 0]],
+  8: [[5, 5, -3], [8, 10, 1], [3, 14, 2]],
+  12: [[7, 8, -4], [12, 17, 2], [5, 22, 4]],
+  16: [[8, 10, -5], [16, 24, 2], [6, 30, 5]],
+  24: [[11, 15, -7], [24, 38, 3], [9, 46, 8]],
+}
+const shadowOf = (height) => HEIGHTS[height].map(([down, soft, larger], i) => `0 ${down}px ${soft}px ${larger}px rgb(0 0 0 / ${[0.2, 0.14, 0.12][i]})`).join(', ')
+
 /**
  * The steps of a look, the way the editor has them for a site. Numbers are what Flutter counts in, and there are no other looks for wider screens.
  * @param {ReturnType<typeof constantsOf>} constants
  */
 export function themeOf({ sizes, styles }, { hasMaterial }) {
   return {
-    any: true, max: false, pair: false, on: true, plain: true,
+    any: true, max: false, pair: true, on: true, plain: true,
     // A plain number is a step of one.
     spacing: { ...steps(SPACE, sizes.spacing), 1: 1 }, text: steps(LETTERS, sizes.text), radius: steps(ROUND, sizes.radius),
     leading: table([1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 2]), tracking: table(['[-0.5px]', '[-0.25px]', '[0px]', '[0.25px]', '[0.5px]', '[1px]', '[1.5px]', '[2px]'], (name) => name.slice(1, -1)),
     weight: { thin: 100, extralight: 200, light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, black: 900 },
-    maxW: {}, screens: {}, font: {}, shadow: table([1, 2, 3, 4, 6, 8, 12, 16, 24], () => ''),
+    maxW: {}, screens: {}, font: {}, shadow: table(Object.keys(HEIGHTS), shadowOf),
     typo: { ...table(styles, () => ''), ...(hasMaterial ? STYLES : {}) },
   }
 }

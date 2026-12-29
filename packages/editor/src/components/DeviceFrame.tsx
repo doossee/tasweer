@@ -22,7 +22,7 @@ import { useCut } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
-import { fixedLook } from "@/lib/kinds"
+import { fixedLook, isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
@@ -724,7 +724,7 @@ export function DeviceFrame(props: Props) {
     const own = component ? model.components[component] : null
     const part = partAt(model, picked, hit)
     // The design system has a stage, where the look of its components is changed. The parts of any other are worked with right here.
-    const open = own && own.kind !== 'single' && (!part || (own.system && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
+    const open = own && own.kind !== 'single' && (!part || (isStaged(model, own.key) && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
     const deeper = () => (open ? open() : part && pick(part))
     if (spot) {
       pick(holderOf(model, tree!, spot.dom, entered))

@@ -34,7 +34,11 @@ class _App {
   void say(int key, String? text) => _look.say(key, text);
   void wear(int key, String? look) => _look.wear(key, look);
   String room(int key) => _look.room(key);
+  String leave(int key) => _look.leave(key).name;
 }
+
+/// What becomes of a menu when a person goes on beside it.
+enum _Left { nothing, closed, pressed }
 
 final _look = _Look();
 final _address = _Address();
@@ -140,74 +144,185 @@ class _Address implements ui_web.UrlStrategy {
 
 /// Something that the page gets an element for.
 class _Box {
-  _Box(this.key, this.parent, this.kind, this.rect, this.element);
+  _Box(this.key, this.parent, this.kind, this.rect, this.element, this.outer);
   final int key;
   final int parent;
-  final String kind;
-  final Rect rect;
-  final Element element;
+  String kind;
+  Rect rect;
+
+  /// What it is seen by: its words, or the first thing that is drawn of it.
+  Element element;
+
+  /// The outermost thing that is drawn of it. That one stands among the others.
+  final RenderObjectElement? outer;
   final List<String> made = [];
   Map<String, String> css = {};
 
   /// What draws it, the outer ones first.
   final List<RenderObjectElement> parts = [];
 
-  /// The container that it is, if it is one: that puts its margin and its frame into paddings.
-  Container? container;
+  /// The container that it is, if it is one.
+  Element? container;
+
+  /// Nothing of it can be seen so far, so what comes next in it is what it looks like.
+  bool isBare = false;
   String? text;
   List<num>? scroll;
+
+  /// The room outside of it, and what keeps that.
+  EdgeInsets? margin;
+  RenderObjectElement? keeper;
+
+  /// What keeps the room inside of it.
+  RenderObjectElement? room;
+
+  Container? get _container => container?.widget as Container?;
+
+  /// Whether it has another width, or another height, when it asks for that. Something around it may have decided already.
+  int get _fixed {
+    final RenderObject? ro = outer?.renderObject;
+    if (ro is! RenderBox || !ro.hasSize) return 3;
+    return (ro.constraints.hasTightWidth ? 1 : 0) + (ro.constraints.hasTightHeight ? 2 : 0);
+  }
 
   List<Object?> toJson() => [
     key,
     parent,
     kind,
-    [for (final double n in [rect.left, rect.top, rect.width, rect.height]) (n * 100).round() / 100],
+    [for (final double n in [rect.left, rect.top, rect.width, rect.height]) _short(n)],
     made,
     css.entries.map((MapEntry<String, String> e) => '${e.key}:${e.value}').join(';'),
     text,
     scroll,
+    if (margin case final EdgeInsets m) [_short(m.top), _short(m.right), _short(m.bottom), _short(m.left)] else null,
+    _fixed,
   ];
 }
 
 /// Where the walk is.
 class _Way {
-  const _Way({this.box, this.render, this.matrix, this.waiting = const [], this.isField = false, this.isIcon = false, this.isVeil = false, this.container});
+  const _Way({this.box, this.render, this.matrix, this.waiting = const [], this.holder, this.keeper, this.isField = false, this.isIcon = false, this.isVeil = false, this.isAlone = false, this.container});
   final _Box? box;
   final RenderObject? render;
   final Matrix4? matrix;
 
-  /// Widgets of the project that have drawn nothing themselves so far.
+  /// Widgets of the project that have drawn nothing themselves so far, and the first of them.
   final List<String> waiting;
+  final Element? holder;
+
+  /// What keeps the margin of the box that comes next.
+  final RenderObjectElement? keeper;
   final bool isField;
   final bool isIcon;
 
   /// What a window over the page darkens it with. A press there is not one on the page.
   final bool isVeil;
-  final Container? container;
 
-  _Way at(RenderObject render, Matrix4? matrix) => _Way(box: box, render: render, matrix: matrix, waiting: waiting, isField: isField, isIcon: isIcon, isVeil: isVeil, container: container);
-  _Way into(_Box box, RenderObject? render, Matrix4? matrix) => _Way(box: box, render: render, matrix: matrix, isField: isField);
-  _Way with_({List<String>? waiting, bool? isField, bool? isIcon, bool? isVeil, Container? container}) => _Way(
+  /// Since the box began, everything has held only one thing.
+  final bool isAlone;
+  final Element? container;
+
+  _Way at(RenderObject render, Matrix4? matrix, {RenderObjectElement? keeper}) => _Way(
     box: box,
     render: render,
     matrix: matrix,
-    waiting: waiting ?? this.waiting,
+    waiting: waiting,
+    holder: holder,
+    keeper: keeper ?? this.keeper,
+    isField: isField,
+    isIcon: isIcon,
+    isVeil: isVeil,
+    isAlone: isAlone && _holdsOne(render),
+    container: waiting.isEmpty ? null : container,
+  );
+  _Way into(_Box box, RenderObject? render, Matrix4? matrix) => _Way(box: box, render: render, matrix: matrix, isField: isField, isAlone: render != null && _holdsOne(render));
+  _Way with_({String? place, Element? holder, bool? isField, bool? isIcon, bool? isVeil, Element? container}) => _Way(
+    box: box,
+    render: render,
+    matrix: matrix,
+    waiting: place == null ? waiting : [...waiting, place],
+    holder: this.holder ?? holder,
+    keeper: keeper,
     isField: isField ?? this.isField,
     isIcon: isIcon ?? this.isIcon,
     isVeil: isVeil ?? this.isVeil,
+    isAlone: isAlone,
     container: container ?? this.container,
   );
+
+  static bool _holdsOne(RenderObject ro) => ro is RenderObjectWithChildMixin<RenderObject>;
 }
 
 /// A look that is tried on, and what the box was like before.
 class _Tried {
-  _Tried(this.css, this.parts);
+  _Tried(_Box box) : css = {...box.css}, margin = box.margin, parts = [...box.parts], outer = box.outer, keeper = box.keeper, room = box.room, container = box.container, isIcon = box.kind == 'svg';
   final Map<String, String> css;
+  final EdgeInsets? margin;
   final List<RenderObjectElement> parts;
+  final RenderObjectElement? outer;
+  final RenderObjectElement? keeper;
+  final RenderObjectElement? room;
+  final Element? container;
+  final bool isIcon;
   Map<String, Object?> look = const {};
+
+  /// The container as the code has it, and the one that stands there for it now.
+  Container? own;
+  Container? worn;
 }
 
-String _px(double n) => '${(n * 100).round() / 100}px';
+/// What is taken out of a look, piece by piece.
+class _Rest {
+  _Rest(Map<String, Object?> look) : _left = {...look};
+  final Map<String, Object?> _left;
+
+  bool get isEmpty => _left.isEmpty;
+  bool has(Iterable<String> names) => names.any(_left.containsKey);
+  double? size(String name) => _left[name] is num ? (_left.remove(name)! as num).toDouble() : null;
+  String? word(String name) => _left.remove(name)?.toString();
+  Color? color(String name) => _colorOf(_left.remove(name));
+
+  /// The four sides of something, each of them with what it was.
+  EdgeInsets sides(String name, EdgeInsets was) => EdgeInsets.fromLTRB(size('$name-left') ?? was.left, size('$name-top') ?? was.top, size('$name-right') ?? was.right, size('$name-bottom') ?? was.bottom);
+  BorderRadius corners(BorderRadius was) => BorderRadius.only(
+    topLeft: Radius.circular(size(_corners[0]) ?? was.topLeft.x),
+    topRight: Radius.circular(size(_corners[1]) ?? was.topRight.x),
+    bottomRight: Radius.circular(size(_corners[2]) ?? was.bottomRight.x),
+    bottomLeft: Radius.circular(size(_corners[3]) ?? was.bottomLeft.x),
+  );
+  BoxConstraints room(BoxConstraints was) {
+    final (double? w, double? h) = (size('width'), size('height'));
+    return BoxConstraints(
+      minWidth: w ?? size('min-width') ?? was.minWidth,
+      maxWidth: w ?? size('max-width') ?? was.maxWidth,
+      minHeight: h ?? size('min-height') ?? was.minHeight,
+      maxHeight: h ?? size('max-height') ?? was.maxHeight,
+    );
+  }
+
+  /// `rgba(0, 0, 0, 0.2) 0px 2px 1px -1px, …`
+  List<BoxShadow>? shadows() {
+    final String? said = word('box-shadow');
+    if (said == null) return null;
+    return [
+      for (final RegExpMatch m in RegExp(r'rgba?\(([^)]+)\) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px (-?[\d.]+)px').allMatches(said))
+        BoxShadow(
+          color: _colorOf([for (final (int i, String n) in m[1]!.split(',').indexed) i < 3 ? num.parse(n) : num.parse(n) * 255, if (m[1]!.split(',').length < 4) 255])!,
+          offset: Offset(double.parse(m[2]!), double.parse(m[3]!)),
+          blurRadius: double.parse(m[4]!),
+          spreadRadius: double.parse(m[5]!),
+        ),
+    ];
+  }
+
+  static Color? _colorOf(Object? c) => c is List<Object?> ? Color.fromARGB((c[3]! as num).round(), (c[0]! as num).round(), (c[1]! as num).round(), (c[2]! as num).round()) : null;
+}
+
+const List<String> _corners = ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'];
+List<String> _sidesOf(String name) => ['$name-top', '$name-right', '$name-bottom', '$name-left'];
+
+double _short(double n) => (n * 100).round() / 100;
+String _px(double n) => '${_short(n)}px';
 String _css(Color c) => 'rgba(${(c.r * 255).round()}, ${(c.g * 255).round()}, ${(c.b * 255).round()}, ${(c.a * 1000).round() / 1000})';
 String _four(double top, double right, double bottom, double left) => '${_px(top)} ${_px(right)} ${_px(bottom)} ${_px(left)}';
 
@@ -218,17 +333,22 @@ class _Look {
   final Expando<int> _keys = Expando('tasweer');
   final Expando<String> _made = Expando('tasweer');
   final Map<String, String?> _files = {};
-  final Map<Type, bool> _themes = {};
+  final Map<Type, String> _names = {};
   final Map<int, _Tried> _tried = {};
   final Map<int, String> _said = {};
   final Stopwatch _clock = Stopwatch()..start();
   Map<int, _Box> _boxes = {};
   int _count = 0;
+
+  /// What lies under an open menu, and how many boxes are under it. A menu that hangs on a button has a panel instead.
+  (Element, int)? _menu;
+  Element? _panel;
   int _code = -1;
   Timer? _timer;
   int _rest = 0;
   bool _hasTheme = false;
   Object? _theme;
+  Object? _letterTheme;
   String? _fault;
   String? _told;
 
@@ -264,6 +384,7 @@ class _Look {
     final Map<int, _Box> last = _boxes;
     _boxes = {};
     _hasTheme = false;
+    _menu = _panel = null;
     try {
       _visit(root, const _Way());
       page.show(jsonEncode([..._boxes.values]).toJS, code.toJS);
@@ -301,15 +422,21 @@ class _Look {
     final Widget widget = e.widget;
     final String? place = _placeOf(widget);
     _Way next = way;
-    if (place != null) next = next.with_(waiting: [...way.waiting, place]);
-    if (widget is Container) next = next.with_(container: widget);
+    if (place != null) next = next.with_(place: place, holder: e);
+    if (widget is Container) next = next.with_(container: e);
     if (widget is Icon) next = next.with_(isIcon: true);
-    if (widget is ModalBarrier && widget.color != null) next = next.with_(isVeil: true);
+    if (widget is ModalBarrier) {
+      if (widget.color != null) next = next.with_(isVeil: true);
+      _menu = widget.dismissible && widget.color == null ? (e, _boxes.length) : null;
+    }
     if (e is RenderObjectElement) next = _draw(e, next);
     if (widget is EditableText) next = next.with_(isField: true);
     if (widget is ErrorWidget) _fault ??= widget.message.split('\n').first;
     if (e is StatefulElement && e.state is ScrollableState && !next.isField) next = _scrolled(e, e.state as ScrollableState, next) ?? next;
-    if (!_hasTheme && (_themes[widget.runtimeType] ??= widget.runtimeType.toString() == 'Theme')) _paint(widget);
+    // Neither of them is a part of Flutter that this can name: an app may do without Material.
+    final String name = _names[widget.runtimeType] ??= widget.runtimeType.toString();
+    if (!_hasTheme && name == 'Theme') _paint(widget);
+    if (name == '_MenuPanel') _panel = e;
     e.debugVisitOnstageChildren((Element child) => _visit(child, next));
   }
 
@@ -335,20 +462,79 @@ class _Look {
     final Matrix4? matrix = _matrixOf(ro, way);
     final Rect? room = _roomOf(ro);
     if (matrix == null || room == null) return way.at(ro, matrix);
-    // The first padding of a box with a margin is that margin, and the box itself comes after it.
-    if (way.waiting.isNotEmpty && way.container?.margin != null && ro is RenderPadding && e.widget is Padding && (e.widget as Padding).padding == way.container!.margin) return way.at(ro, matrix);
+    final Rect rect = MatrixUtils.transformRect(matrix, room);
     final bool isText = ro is RenderParagraph || ro is RenderEditable;
-    if (way.waiting.isEmpty && (!isText || way.box?.kind == 'svg') && ro is! RenderImage && !way.isVeil) {
-      if (way.box != null) _dress(way.box!, e, ro, isOwn: false);
+    final _Box? last = way.box;
+    if (way.waiting.isEmpty && last != null && way.isAlone && last.isBare && (ro is RenderParagraph || _isGround(e, ro))) {
+      _settle(last, e, ro, rect);
       return way.at(ro, matrix);
     }
-    final Rect rect = MatrixUtils.transformRect(matrix, room);
-    final _Box box = _Box(_keyOf(e), way.box?.key ?? 0, way.isIcon ? 'svg' : _kindOf(ro), rect, e)
+    if (way.waiting.isEmpty && (!isText || last?.kind == 'svg') && ro is! RenderImage && !way.isVeil) {
+      if (last != null) _dress(last, e, ro, isOwn: false);
+      return way.at(ro, matrix);
+    }
+    // The first padding of a box with a margin is that margin, and the box itself comes after it.
+    if (way.keeper == null && ro is RenderPadding && e.widget is Padding && way.container?.widget is Container) {
+      if (identical((way.container!.widget as Container).margin, (e.widget as Padding).padding)) return way.at(ro, matrix, keeper: e);
+    }
+    final _Box box = _Box(_freeKey(way.holder ?? e, e), last?.key ?? 0, way.isIcon ? 'svg' : _kindOf(ro), _isGap(ro) ? _across(ro as RenderBox, rect) : rect, e, way.keeper ?? e)
       ..made.addAll(way.waiting)
-      ..container = way.container;
+      ..container = way.container
+      ..isBare = !way.isIcon && !isText && _placeOf(e.widget) == null;
+    if (way.keeper?.renderObject case final RenderPadding keeper) {
+      box
+        ..margin = keeper.padding.resolve(keeper.textDirection ?? TextDirection.ltr)
+        ..keeper = way.keeper;
+    }
+    if (_isGround(e, ro)) box.isBare = false;
     _boxes[box.key] = box;
     _dress(box, e, ro, isOwn: true);
     return way.into(box, ro, matrix);
+  }
+
+  /// The same widget has the same key for as long as it is there, whatever draws it.
+  int _freeKey(Object holder, Object other) => _boxes.containsKey(_keyOf(holder)) ? _keyOf(other) : _keyOf(holder);
+
+  /// `SizedBox(height: 16)` between two others of a column is as wide as nothing, and a hand could not find it.
+  bool _isGap(RenderObject ro) => ro is RenderConstrainedBox && ro.child == null && ro.parent is RenderFlex && (ro.size.width == 0 || ro.size.height == 0) && ro.size != Size.zero;
+  Rect _across(RenderBox ro, Rect rect) {
+    final RenderFlex row = ro.parent! as RenderFlex;
+    final Rect all = MatrixUtils.transformRect(row.getTransformTo(null), Offset.zero & row.size);
+    return row.direction == Axis.vertical ? Rect.fromLTRB(all.left, rect.top, all.right, rect.bottom) : Rect.fromLTRB(rect.left, all.top, rect.right, all.bottom);
+  }
+
+  /// Whether something can be seen of it all over its place.
+  bool _isGround(RenderObjectElement e, RenderObject ro) => switch (ro) {
+    RenderDecoratedBox(decoration: BoxDecoration(:final Color? color, :final Gradient? gradient, :final BoxBorder? border, :final List<BoxShadow>? boxShadow)) => (color?.a ?? 0) > 0 || gradient != null || border != null || (boxShadow?.isNotEmpty ?? false),
+    RenderDecoratedBox() => true,
+    RenderPhysicalModel(:final Color color) || RenderPhysicalShape(:final Color color) => color.a > 0,
+    _ => e.widget is ColoredBox && (e.widget as ColoredBox).color.a > 0,
+  };
+
+  /// What a widget is seen by takes the place of its box. The room around a card is its margin, and that around a dialog the rest of the window.
+  void _settle(_Box box, RenderObjectElement e, RenderObject ro, Rect rect) {
+    if (box.room?.renderObject case final RenderPadding padding when box.keeper == null) {
+      final EdgeInsets room = padding.padding.resolve(padding.textDirection ?? TextDirection.ltr);
+      final Rect inner = room.deflateRect(box.rect);
+      if ((inner.topLeft - rect.topLeft).distance < 1 && (inner.bottomRight - rect.bottomRight).distance < 1) {
+        box
+          ..margin = room
+          ..keeper = box.room;
+      }
+      box
+        ..parts.remove(box.room)
+        ..room = null
+        ..css.remove('padding');
+    }
+    box
+      ..rect = rect
+      ..isBare = false;
+    if (ro is RenderParagraph) {
+      box
+        ..kind = _kindOf(ro)
+        ..element = e;
+    }
+    _dress(box, e, ro, isOwn: false);
   }
 
   String _kindOf(RenderObject ro) {
@@ -375,13 +561,25 @@ class _Look {
     final double extent = position.maxScrollExtent - from;
     final double at = axisDirectionIsReversed(position.axisDirection) ? extent - (position.pixels - from) : position.pixels - from;
     // The widgets of the project that wait stand for the whole of it.
-    final _Box box = _Box(_keyOf(state), way.box?.key ?? 0, 'div', rect, e)
+    final _Box box = _Box(_freeKey(way.holder ?? state, state), way.box?.key ?? 0, 'div', rect, e, _firstOf(e))
       ..made.addAll(way.waiting)
       ..container = way.container
       ..css.addAll({'display': 'flex', 'flex-direction': isAcross ? 'row' : 'column'})
       ..scroll = [if (isAcross) ...[at, 0, extent, 0] else ...[0, at, 0, extent]];
     _boxes[box.key] = box;
+    _stand(box);
     return way.into(box, way.render, way.matrix);
+  }
+
+  /// What draws the outside of a widget.
+  RenderObjectElement? _firstOf(Element e) {
+    Element? at = e;
+    while (at != null && at is! RenderObjectElement) {
+      Element? next;
+      at.visitChildElements((Element child) => next ??= child);
+      at = next;
+    }
+    return at as RenderObjectElement?;
   }
 
   void scroll(int key, double left, double top) {
@@ -401,10 +599,32 @@ class _Look {
     final Map<String, String> css = box.css;
     void say(String name, String value) => css.putIfAbsent(name, () => value);
     box.parts.add(e);
+    if (isOwn) _stand(box);
     switch (ro) {
+      case RenderConstrainedBox(additionalConstraints: final BoxConstraints c):
+        // Something around it may have the last word.
+        bool isMet(double least, double most, double size) => least < size + 0.5 && most > size - 0.5;
+        if (!c.hasTightWidth && isMet(c.minWidth, c.maxWidth, box.rect.width)) {
+          if (c.minWidth > 0) say('min-width', _px(c.minWidth));
+          if (c.hasBoundedWidth) say('max-width', _px(c.maxWidth));
+        }
+        if (!c.hasTightHeight && isMet(c.minHeight, c.maxHeight, box.rect.height)) {
+          if (c.minHeight > 0) say('min-height', _px(c.minHeight));
+          if (c.hasBoundedHeight) say('max-height', _px(c.maxHeight));
+        }
+      case RenderSliverGrid():
+        final SliverGridDelegate grid = ro.gridDelegate;
+        if (grid is! SliverGridDelegateWithFixedCrossAxisCount) break;
+        css['display'] = 'grid';
+        say('grid-template-columns', 'repeat(${grid.crossAxisCount}, minmax(0, 1fr))');
+        say('column-gap', _px(grid.crossAxisSpacing));
+        say('row-gap', _px(grid.mainAxisSpacing));
       case RenderPadding() || RenderSliverPadding():
         final EdgeInsets p = _paddingOf(box, ro);
-        say('padding', _four(p.top, p.right, p.bottom, p.left));
+        // Ready widgets have several of them, and most of those are only there in case.
+        if (box.room != null || (p == EdgeInsets.zero && !isOwn)) break;
+        box.room = e;
+        css['padding'] = _four(p.top, p.right, p.bottom, p.left);
       case RenderFlex():
         if (!isOwn) break;
         say('display', 'flex');
@@ -442,7 +662,7 @@ class _Look {
       case RenderMouseRegion():
         if (ro.cursor == SystemMouseCursors.click) say('cursor', 'pointer');
       case RenderStack():
-        if (isOwn) say('position', 'absolute');
+        if (isOwn) say('--tasweer-place', 'relative');
       case RenderImage():
         say('object-fit', switch (ro.fit) {
           BoxFit.cover => 'cover',
@@ -456,10 +676,19 @@ class _Look {
       default:
         if (e.widget case ColoredBox(:final Color color)) say('background-color', _css(color));
     }
-    final Object? data = ro.parentData;
-    if (isOwn && data is FlexParentData && (data.flex ?? 0) > 0) say('flex-grow', '${data.flex}');
     // Its own look comes back as soon as the other one is off.
-    if (_tried[box.key] case final _Tried tried) box.css = {...tried.css};
+    if (_tried[box.key] case final _Tried tried) {
+      box
+        ..css = {...tried.css}
+        ..margin = tried.margin;
+    }
+  }
+
+  /// How it stands among the others: with a share of the room that is left, or over them.
+  void _stand(_Box box) {
+    final Object? data = box.outer?.renderObject.parentData;
+    if (data is FlexParentData && (data.flex ?? 0) > 0) box.css['flex'] = '${data.flex} 1 ${data.fit == FlexFit.loose ? 'auto' : '0%'}';
+    if (data is StackParentData && data.isPositioned) box.css['--tasweer-place'] = 'absolute';
   }
 
   /// What is drawn inside of a box, but not all over it, is a look of its own: the switch in a row of settings.
@@ -491,7 +720,7 @@ class _Look {
     return EdgeInsets.fromLTRB(math.max(0, all.left - frame.left), math.max(0, all.top - frame.top), math.max(0, all.right - frame.right), math.max(0, all.bottom - frame.bottom));
   }
 
-  EdgeInsets _frameOf(_Box box) => box.container?.decoration?.padding.resolve(TextDirection.ltr) ?? EdgeInsets.zero;
+  EdgeInsets _frameOf(_Box box) => box._container?.decoration?.padding.resolve(TextDirection.ltr) ?? EdgeInsets.zero;
 
   void _decorate(Decoration decoration, void Function(String, String) say) {
     if (decoration is BoxDecoration) {
@@ -526,7 +755,7 @@ class _Look {
     say('font-weight', '${(style?.fontWeight ?? FontWeight.w400).value}');
     if (style?.fontStyle == FontStyle.italic) say('font-style', 'italic');
     if (style?.letterSpacing != null) say('letter-spacing', _px(style!.letterSpacing!));
-    if (style?.fontFamily != null) say('font-family', '"${style!.fontFamily}", ${[...?style.fontFamilyFallback?.map((String f) => '"$f"'), 'Roboto', 'sans-serif'].join(', ')}');
+    if (style?.fontFamily != null) say('font-family', _familyOf(style!));
     final double? height = style?.height;
     say('line-height', height == null || height == 0 ? 'normal' : _px(size * height));
     final TextDecoration? line = style?.decoration;
@@ -534,6 +763,14 @@ class _Look {
     say('text-align', ro.textAlign.name);
     say('white-space', ro.softWrap ? 'pre-wrap' : 'pre');
     if (ro.overflow == TextOverflow.ellipsis) say('text-overflow', 'ellipsis');
+  }
+
+  String _familyOf(TextStyle style) => [for (final String name in [?style.fontFamily, ...?style.fontFamilyFallback]) '"$name"', 'Roboto', 'sans-serif'].join(', ');
+
+  /// `500 22px/1.27 "Roboto"`
+  String? _fontOf(TextStyle? style) {
+    if (style?.fontSize == null) return null;
+    return '${style!.fontStyle == FontStyle.italic ? 'italic ' : ''}${(style.fontWeight ?? FontWeight.w400).value} ${_px(style.fontSize!)}/${style.height ?? 'normal'} ${_familyOf(style)}';
   }
 
   TextStyle? _styleOf(InlineSpan span) {
@@ -556,6 +793,22 @@ class _Look {
   void _shade(List<BoxShadow> shadows, void Function(String, String) say) {
     if (shadows.isEmpty) return;
     say('box-shadow', shadows.map((BoxShadow s) => '${_px(s.offset.dx)} ${_px(s.offset.dy)} ${_px(s.blurRadius)} ${_px(s.spreadRadius)} ${_css(s.color)}').join(', '));
+  }
+
+  /// A person has gone on at some box, or beside all of them.
+  _Left leave(int key) {
+    final Element? on = _boxes[key]?.element;
+    if (_menu case (final Element e, final int under) when e.mounted) {
+      if (on != null && _boxes.keys.toList().indexOf(key) >= under) return _Left.nothing;
+      final ModalBarrier barrier = e.widget as ModalBarrier;
+      barrier.onDismiss != null ? barrier.onDismiss!() : Navigator.maybePop(e);
+      return _Left.closed;
+    }
+    final Element? panel = _panel;
+    if (panel == null || !panel.mounted) return _Left.nothing;
+    bool isIn = false;
+    on?.visitAncestorElements((Element up) => !(isIn = identical(up, panel)));
+    return isIn ? _Left.nothing : _Left.pressed;
   }
 
   // --- Words while they are written -----------------------------------------------------------------------------------------------
@@ -600,137 +853,300 @@ class _Look {
   // ignore: invalid_use_of_protected_member
   void _restore(RenderObjectElement e) => (e.widget as RenderObjectWidget).updateRenderObject(e, e.renderObject);
 
+  /// The same for how a thing stands among others: `Expanded` and `Positioned` say that from outside.
+  void _replace(RenderObjectElement e) {
+    final RenderObject ro = e.renderObject;
+    switch (ro.parentData) {
+      case final FlexParentData data:
+        data
+          ..flex = null
+          ..fit = null;
+      case final StackParentData data:
+        data
+          ..top = null
+          ..right = null
+          ..bottom = null
+          ..left = null
+          ..width = null
+          ..height = null;
+      default:
+        return;
+    }
+    e.visitAncestorElements((Element up) {
+      // ignore: invalid_use_of_protected_member
+      if (up.widget case final ParentDataWidget<ParentData> widget) widget.applyParentData(ro);
+      return up is! RenderObjectElement;
+    });
+    ro.parent?.markNeedsLayout();
+  }
+
   void wear(int key, String? look) {
     if (look == null) return _undress(key);
     final _Box? box = _boxes[key];
     if (box == null) return;
-    final _Tried tried = _tried[key] ??= _Tried({...box.css}, [...box.parts]);
-    for (final RenderObjectElement e in tried.parts) {
-      if (e.mounted) _restore(e);
-    }
+    final _Tried tried = _tried[key] ??= _Tried(box);
+    _takeOff(tried);
     tried.look = jsonDecode(look) as Map<String, Object?>;
+    // The letter that an icon is grows with its box.
+    if (tried.isIcon && tried.look['width'] is num) tried.look['font-size'] ??= tried.look['width'];
     _put(tried);
   }
 
   void _undress(int key) {
-    for (final RenderObjectElement e in _tried.remove(key)?.parts ?? const <RenderObjectElement>[]) {
+    final _Tried? tried = _tried.remove(key);
+    if (tried == null) return;
+    _takeOff(tried);
+    final Element? c = tried.container;
+    if (c != null && c.mounted && identical(c.widget, tried.worn)) _swap(c, tried.own!);
+  }
+
+  /// Everything as the widgets say it. A container stays as it is, for another look to take the place of this one.
+  void _takeOff(_Tried tried) {
+    for (final RenderObjectElement e in [...tried.parts, ?tried.keeper]) {
       if (e.mounted) _restore(e);
     }
+    if (tried.outer case final RenderObjectElement e when e.mounted && tried.look.keys.any(_isPlace)) _replace(e);
+    if (identical(tried.container?.widget, tried.worn)) return;
+    tried.worn = null;
   }
+
+  static bool _isPlace(String name) => name.startsWith('flex-') || const ['top', 'right', 'bottom', 'left'].contains(name);
 
   void _put(_Tried tried) {
-    final Map<String, Object?> left = {...tried.look};
+    final _Rest left = _Rest(tried.look);
+    final Element? c = tried.container;
+    if (c != null && c.mounted && c.widget.runtimeType == Container) {
+      final Container now = c.widget as Container;
+      // The app has made it anew in the meantime.
+      if (!identical(now, tried.worn)) tried.own = now;
+      final Container next = _remade(tried.own!, left);
+      if (!_isAlike(now, next)) _swap(c, tried.worn = next);
+    }
+    if (tried.outer case final RenderObjectElement e when e.mounted) _place(e.renderObject, left);
+    if (tried.keeper case final RenderObjectElement e when e.mounted && left.has(_sidesOf('margin'))) {
+      final RenderPadding ro = e.renderObject as RenderPadding;
+      ro.padding = left.sides('margin', ro.padding.resolve(ro.textDirection ?? TextDirection.ltr));
+    }
     for (final RenderObjectElement e in tried.parts) {
       if (left.isEmpty) return;
-      if (e.mounted) _putOn(e, left);
+      // Of several paddings only one is what the widget has been told.
+      final bool isOther = tried.room != null && !identical(e, tried.room) && (e.renderObject is RenderPadding || e.renderObject is RenderSliverPadding);
+      if (e.mounted && !isOther) _putOn(e, left);
     }
   }
 
-  /// Gives a part what it can have of a look, and takes that out of [left].
-  void _putOn(RenderObjectElement e, Map<String, Object?> left) {
-    double? size(String name) => (left.remove(name) as num?)?.toDouble();
-    Color? color(String name) {
-      final List<Object?>? c = left.remove(name) as List<Object?>?;
-      return c == null ? null : Color.fromARGB((c[3]! as num).round(), (c[0]! as num).round(), (c[1]! as num).round(), (c[2]! as num).round());
-    }
+  void _swap(Element e, Widget widget) {
+    WidgetsBinding.instance.buildOwner!.buildScope(e, () => e.update(widget));
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
 
-    bool has(List<String> names) => names.any(left.containsKey);
-    BorderRadius round(BorderRadius was) => BorderRadius.only(
-      topLeft: Radius.circular(size('border-top-left-radius') ?? was.topLeft.x),
-      topRight: Radius.circular(size('border-top-right-radius') ?? was.topRight.x),
-      bottomRight: Radius.circular(size('border-bottom-right-radius') ?? was.bottomRight.x),
-      bottomLeft: Radius.circular(size('border-bottom-left-radius') ?? was.bottomLeft.x),
+  /// A container has only those parts that it needs, so with another look it is another one: the same that the code will make.
+  Container _remade(Container was, _Rest left) {
+    final Decoration? painted = was.decoration;
+    final BoxDecoration? plain = painted is BoxDecoration ? painted : null;
+    Color? color = was.color;
+    Decoration? decoration = painted;
+    if (painted == null || plain != null) {
+      final BoxDecoration before = plain ?? BoxDecoration(color: color);
+      final Color? back = left.color('background-color') ?? before.color;
+      final BorderRadius? round = left.has(_corners) ? left.corners(before.borderRadius?.resolve(TextDirection.ltr) ?? BorderRadius.zero) : null;
+      final BoxBorder? border = _border(before.border, left);
+      final List<BoxShadow>? shadows = left.shadows();
+      if (plain != null || round != null || border != null || shadows != null) {
+        color = null;
+        decoration = BoxDecoration(
+          color: back,
+          image: before.image,
+          border: border ?? before.border,
+          borderRadius: before.shape == BoxShape.circle ? null : round ?? before.borderRadius,
+          boxShadow: shadows ?? before.boxShadow,
+          gradient: before.gradient,
+          backgroundBlendMode: before.backgroundBlendMode,
+          shape: before.shape,
+        );
+      } else {
+        color = back;
+      }
+    }
+    final bool hasRoom = left.has(const ['width', 'height', 'min-width', 'max-width', 'min-height', 'max-height']);
+    final Container next = Container(
+      key: was.key,
+      alignment: was.alignment,
+      padding: left.has(_sidesOf('padding')) ? left.sides('padding', was.padding?.resolve(TextDirection.ltr) ?? EdgeInsets.zero) : was.padding,
+      color: color,
+      decoration: decoration,
+      foregroundDecoration: was.foregroundDecoration,
+      constraints: hasRoom ? left.room(was.constraints ?? const BoxConstraints()) : was.constraints,
+      margin: left.has(_sidesOf('margin')) ? left.sides('margin', was.margin?.resolve(TextDirection.ltr) ?? EdgeInsets.zero) : was.margin,
+      transform: was.transform,
+      transformAlignment: was.transformAlignment,
+      clipBehavior: was.clipBehavior,
+      child: was.child,
     );
-    const List<String> rooms = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'];
-    const List<String> corners = ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'];
+    // It is still the widget that the code has made there.
+    _made[next] = _made[was];
+    return next;
+  }
+
+  bool _isAlike(Container a, Container b) =>
+      a.padding == b.padding && a.margin == b.margin && a.color == b.color && a.decoration == b.decoration && a.constraints == b.constraints && identical(a.child, b.child) && a.alignment == b.alignment && a.clipBehavior == b.clipBehavior;
+
+  /// A frame around a box. Where nobody says its colour, the editor writes that of lines.
+  BoxBorder? _border(BoxBorder? was, _Rest left) {
+    const List<String> sides = ['top', 'right', 'bottom', 'left'];
+    if (!left.has([for (final String side in sides) ...['border-$side-width', 'border-$side-color']])) return null;
+    final Border before = was is Border ? was : const Border();
+    final List<BorderSide> all = [before.top, before.right, before.bottom, before.left];
+    final Color line = all.where((BorderSide s) => s.style != BorderStyle.none).firstOrNull?.color ?? _lines ?? const Color(0xFF000000);
+    final bool isColored = left.has([for (final String side in sides) 'border-$side-color']);
+    final List<BorderSide> next = [
+      for (final (int i, String side) in sides.indexed)
+        switch ((all[i].style == BorderStyle.none ? null : all[i].width, left.size('border-$side-width'), left.color('border-$side-color'))) {
+          (final double? had, final double? width, final Color? color) => switch (width ?? had ?? (isColored && all.every((BorderSide s) => s.style == BorderStyle.none) ? 1.0 : 0.0)) {
+            0 => BorderSide.none,
+            final double w => BorderSide(color: color ?? (had == null ? line : all[i].color), width: w),
+          },
+        },
+    ];
+    return Border(top: next[0], right: next[1], bottom: next[2], left: next[3]);
+  }
+
+  Color? get _lines {
+    try {
+      return (_theme as dynamic).outlineVariant as Color?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A share of the room that is left in a row, or the way from an edge.
+  void _place(RenderObject ro, _Rest left) {
+    switch (ro.parentData) {
+      case final FlexParentData data when left.has(const ['flex-grow', 'flex-basis']):
+        final double? share = left.size('flex-grow');
+        final bool isLoose = left.word('flex-basis') == 'auto';
+        left.word('flex-shrink');
+        data
+          ..flex = (share ?? 0) > 0 ? share!.round() : null
+          ..fit = isLoose ? FlexFit.loose : FlexFit.tight;
+        ro.parent?.markNeedsLayout();
+      case final StackParentData data when left.has(const ['top', 'right', 'bottom', 'left']):
+        data
+          ..top = left.size('top') ?? data.top
+          ..right = left.size('right') ?? data.right
+          ..bottom = left.size('bottom') ?? data.bottom
+          ..left = left.size('left') ?? data.left;
+        ro.parent?.markNeedsLayout();
+      default:
+    }
+  }
+
+  /// Heights of the shadows that Material has, by how far the widest of the three is spread.
+  static const Map<int, double> _heights = {3: 1, 5: 2, 8: 3, 10: 4, 18: 6, 14: 8, 16: 9, 22: 12, 30: 16, 46: 24};
+
+  /// Gives a part what it can have of a look, and takes that out of [left].
+  void _putOn(RenderObjectElement e, _Rest left) {
+    double? height() => left.has(const ['box-shadow']) ? _heights[left.shadows()?.lastOrNull?.blurRadius.round()] ?? 0 : null;
     final RenderObject ro = e.renderObject;
     switch (ro) {
       case RenderPadding():
-        if (has(rooms)) ro.padding = _padded(ro.padding.resolve(ro.textDirection ?? TextDirection.ltr), size, e);
+        if (left.has(_sidesOf('padding'))) ro.padding = left.sides('padding', ro.padding.resolve(ro.textDirection ?? TextDirection.ltr));
       case RenderSliverPadding():
-        if (has(rooms)) ro.padding = _padded(ro.padding.resolve(ro.textDirection ?? TextDirection.ltr), size, e);
+        if (left.has(_sidesOf('padding'))) ro.padding = left.sides('padding', ro.padding.resolve(ro.textDirection ?? TextDirection.ltr));
       case RenderFlex():
-        final String? way = left.remove('flex-direction') as String?;
+        final String? way = left.word('flex-direction');
         if (way != null) ro.direction = way.startsWith('row') ? Axis.horizontal : Axis.vertical;
-        final double? gap = size(ro.direction == Axis.horizontal ? 'column-gap' : 'row-gap');
-        if (gap != null) ro.spacing = gap;
-        final Object? justify = left.remove('justify-content');
+        ro.spacing = left.size(ro.direction == Axis.horizontal ? 'column-gap' : 'row-gap') ?? ro.spacing;
+        final String? justify = left.word('justify-content');
         for (final MapEntry(:MainAxisAlignment key, :String value) in _justify.entries) {
           if (value == justify) ro.mainAxisAlignment = key;
         }
-        final Object? items = left.remove('align-items');
+        final String? items = left.word('align-items');
         for (final MapEntry(:CrossAxisAlignment key, :String value) in _items.entries) {
           if (value == items && key != CrossAxisAlignment.baseline) ro.crossAxisAlignment = key;
         }
       case RenderWrap():
-        final (double? x, double? y) = (size('column-gap'), size('row-gap'));
+        final (double? x, double? y) = (left.size('column-gap'), left.size('row-gap'));
         final bool isAcross = ro.direction == Axis.horizontal;
         ro.spacing = (isAcross ? x : y) ?? ro.spacing;
         ro.runSpacing = (isAcross ? y : x) ?? ro.runSpacing;
-      case RenderDecoratedBox():
-        final Decoration d = ro.decoration;
-        if (d is BoxDecoration && has(['background-color', ...corners])) {
-          final Color? back = color('background-color');
-          ro.decoration = d.copyWith(color: back, borderRadius: d.shape == BoxShape.circle ? null : round(d.borderRadius?.resolve(TextDirection.ltr) ?? BorderRadius.zero));
+        final String? justify = left.word('justify-content');
+        for (final MapEntry(:MainAxisAlignment key, :String value) in _justify.entries) {
+          if (value == justify) ro.alignment = WrapAlignment.values.byName(key.name);
         }
+      case RenderSliverGrid(gridDelegate: final SliverGridDelegateWithFixedCrossAxisCount grid):
+        if (!left.has(const ['grid-template-columns', 'column-gap', 'row-gap'])) break;
+        final String? columns = left.word('grid-template-columns');
+        ro.gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns == null ? grid.crossAxisCount : int.tryParse(RegExp(r'repeat\((\d+)').firstMatch(columns)?[1] ?? '') ?? columns.split(' ').length,
+          mainAxisSpacing: left.size('row-gap') ?? grid.mainAxisSpacing,
+          crossAxisSpacing: left.size('column-gap') ?? grid.crossAxisSpacing,
+          childAspectRatio: grid.childAspectRatio,
+          mainAxisExtent: grid.mainAxisExtent,
+        );
+      case RenderDecoratedBox(decoration: final BoxDecoration d):
+        if (!left.has(['background-color', 'box-shadow', ..._corners, for (final String side in _sidesOf('border')) ...['$side-width', '$side-color']])) break;
+        ro.decoration = d.copyWith(
+          color: left.color('background-color'),
+          borderRadius: d.shape == BoxShape.circle || !left.has(_corners) ? null : left.corners(d.borderRadius?.resolve(TextDirection.ltr) ?? BorderRadius.zero),
+          border: _border(d.border, left),
+          boxShadow: left.shadows(),
+        );
       case RenderPhysicalModel():
-        ro.color = color('background-color') ?? ro.color;
-        if (has(corners)) ro.borderRadius = round(ro.borderRadius ?? BorderRadius.zero);
+        ro.color = left.color('background-color') ?? ro.color;
+        ro.elevation = height() ?? ro.elevation;
+        if (left.has(_corners)) ro.borderRadius = left.corners(ro.borderRadius ?? BorderRadius.zero);
       case RenderPhysicalShape():
-        ro.color = color('background-color') ?? ro.color;
+        ro.color = left.color('background-color') ?? ro.color;
+        ro.elevation = height() ?? ro.elevation;
         final CustomClipper<Path>? clipper = ro.clipper;
-        if (has(corners) && clipper is ShapeBorderClipper) {
+        if (left.has(_corners) && clipper is ShapeBorderClipper) {
           final ShapeBorder shape = clipper.shape;
           final BorderRadius was = shape is RoundedRectangleBorder ? shape.borderRadius.resolve(TextDirection.ltr) : BorderRadius.circular(9999);
-          ro.clipper = ShapeBorderClipper(shape: RoundedRectangleBorder(borderRadius: round(was)), textDirection: clipper.textDirection);
+          ro.clipper = ShapeBorderClipper(shape: RoundedRectangleBorder(borderRadius: left.corners(was)), textDirection: clipper.textDirection);
         }
       case RenderClipRRect():
-        if (has(corners)) ro.borderRadius = round(ro.borderRadius.resolve(TextDirection.ltr));
+        if (left.has(_corners)) ro.borderRadius = left.corners(ro.borderRadius.resolve(TextDirection.ltr));
       case RenderOpacity():
-        ro.opacity = (size('opacity') ?? ro.opacity).clamp(0, 1);
+        ro.opacity = (left.size('opacity') ?? ro.opacity).clamp(0, 1);
       case RenderConstrainedBox():
-        final BoxConstraints c = ro.additionalConstraints;
-        final (double? w, double? h) = (size('width'), size('height'));
-        ro.additionalConstraints = c.copyWith(
-          minWidth: w ?? size('min-width'),
-          maxWidth: w ?? size('max-width'),
-          minHeight: h ?? size('min-height'),
-          maxHeight: h ?? size('max-height'),
-        );
+        ro.additionalConstraints = left.room(ro.additionalConstraints);
       case RenderImage():
-        ro.width = size('width') ?? ro.width;
-        ro.height = size('height') ?? ro.height;
+        ro.width = left.size('width') ?? ro.width;
+        ro.height = left.size('height') ?? ro.height;
+        final String? fit = left.word('object-fit');
+        ro.fit = BoxFit.values.asNameMap()[fit] ?? ro.fit;
       case RenderParagraph():
         final TextStyle was = _styleOf(ro.text) ?? const TextStyle();
-        final double letters = size('font-size') ?? was.fontSize ?? 14;
-        final double? line = size('line-height');
-        final double? weight = size('font-weight');
+        final double letters = left.size('font-size') ?? was.fontSize ?? 14;
+        final double? line = left.size('line-height');
+        final double? weight = left.size('font-weight');
+        // `"Roboto Slab", serif`
+        final String? family = left.word('font-family')?.split(',').first.replaceAll('"', '').trim();
         final TextStyle now = was.copyWith(
           fontSize: letters,
-          color: color('color'),
+          color: left.color('color'),
+          fontFamily: family,
           fontWeight: weight == null ? null : FontWeight.values.firstWhere((FontWeight w) => w.value >= weight, orElse: () => FontWeight.w900),
           height: line == null ? null : line / letters,
-          letterSpacing: size('letter-spacing'),
-          fontStyle: switch (left.remove('font-style')) {
+          letterSpacing: left.size('letter-spacing'),
+          fontStyle: switch (left.word('font-style')) {
             'italic' => FontStyle.italic,
             'normal' => FontStyle.normal,
             _ => null,
           },
-          decoration: switch (left.remove('text-decoration-line')) {
+          decoration: switch (left.word('text-decoration-line')) {
             'underline' => TextDecoration.underline,
             'line-through' => TextDecoration.lineThrough,
             'none' => TextDecoration.none,
             _ => null,
           },
         );
-        final Object? align = left.remove('text-align');
-        for (final TextAlign one in TextAlign.values) {
-          if (one.name == align) ro.textAlign = one;
-        }
+        ro.textAlign = TextAlign.values.asNameMap()[left.word('text-align')] ?? ro.textAlign;
         if (now != was) ro.text = _styled(ro.text, now);
       default:
         if (e.widget is ColoredBox) {
-          final Color? back = color('background-color');
+          final Color? back = left.color('background-color');
           if (back != null) (ro as dynamic).color = back;
         }
     }
@@ -743,33 +1159,23 @@ class _Look {
     return TextSpan(text: span.text, children: span.children, style: style, recognizer: span.recognizer, semanticsLabel: span.semanticsLabel);
   }
 
-  /// The frame of a container is in its padding, and stays there.
-  EdgeInsets _padded(EdgeInsets was, double? Function(String) size, RenderObjectElement e) {
-    EdgeInsets frame = EdgeInsets.zero;
-    e.visitAncestorElements((Element up) {
-      if (up.widget case final Container box) frame = box.decoration?.padding.resolve(TextDirection.ltr) ?? frame;
-      return up.widget is! Container && up is! ComponentElement;
-    });
-    double side(String name, double was, double frame) => switch (size(name)) {
-      final double n => n + frame,
-      _ => was,
-    };
-    return EdgeInsets.fromLTRB(side('padding-left', was.left, frame.left), side('padding-top', was.top, frame.top), side('padding-right', was.right, frame.right), side('padding-bottom', was.bottom, frame.bottom));
-  }
+  // --- The theme --------------------------------------------------------------------------------------------------------------------
 
-  // --- Colours ---------------------------------------------------------------------------------------------------------------------
-
-  /// The colours of the theme, by their names.
+  /// The colours of the theme and its styles of text, by their names.
   void _paint(Widget theme) {
     _hasTheme = true;
     final dynamic scheme;
+    final dynamic letters;
     try {
-      scheme = (theme as dynamic).data.colorScheme;
+      final dynamic data = (theme as dynamic).data;
+      // How large the letters are depends on the script, and the theme itself only says what is special about them.
+      (scheme, letters) = (data.colorScheme, data.typography.englishLike.merge(data.textTheme));
     } catch (_) {
       return;
     }
-    if (scheme == _theme) return;
+    if (scheme == _theme && letters == _letterTheme) return;
     _theme = scheme;
+    _letterTheme = letters;
     final Map<String, Color Function(dynamic)> roles = {
       'primary': (dynamic s) => s.primary as Color,
       'onPrimary': (dynamic s) => s.onPrimary as Color,
@@ -801,13 +1207,36 @@ class _Look {
       'onInverseSurface': (dynamic s) => s.onInverseSurface as Color,
       'inversePrimary': (dynamic s) => s.inversePrimary as Color,
     };
+    final Map<String, TextStyle? Function(dynamic)> styles = {
+      'displayLarge': (dynamic t) => t.displayLarge as TextStyle?,
+      'displayMedium': (dynamic t) => t.displayMedium as TextStyle?,
+      'displaySmall': (dynamic t) => t.displaySmall as TextStyle?,
+      'headlineLarge': (dynamic t) => t.headlineLarge as TextStyle?,
+      'headlineMedium': (dynamic t) => t.headlineMedium as TextStyle?,
+      'headlineSmall': (dynamic t) => t.headlineSmall as TextStyle?,
+      'titleLarge': (dynamic t) => t.titleLarge as TextStyle?,
+      'titleMedium': (dynamic t) => t.titleMedium as TextStyle?,
+      'titleSmall': (dynamic t) => t.titleSmall as TextStyle?,
+      'bodyLarge': (dynamic t) => t.bodyLarge as TextStyle?,
+      'bodyMedium': (dynamic t) => t.bodyMedium as TextStyle?,
+      'bodySmall': (dynamic t) => t.bodySmall as TextStyle?,
+      'labelLarge': (dynamic t) => t.labelLarge as TextStyle?,
+      'labelMedium': (dynamic t) => t.labelMedium as TextStyle?,
+      'labelSmall': (dynamic t) => t.labelSmall as TextStyle?,
+    };
     final Map<String, String> found = {};
-    for (final MapEntry(key: String name, value: Color Function(dynamic) read) in roles.entries) {
+    // An older Flutter does not have all of them.
+    void tell(String name, String? Function() read) {
       try {
-        found[name] = _css(read(scheme));
-      } catch (_) {
-        // An older Flutter does not have it.
-      }
+        if (read() case final String value) found[name] = value;
+      } catch (_) {}
+    }
+
+    for (final MapEntry(key: String name, value: Color Function(dynamic) read) in roles.entries) {
+      tell('--color-$name', () => _css(read(scheme)));
+    }
+    for (final MapEntry(key: String name, value: TextStyle? Function(dynamic) read) in styles.entries) {
+      tell('--type-$name', () => _fontOf(read(letters)));
     }
     _mirror?.theme(jsonEncode(found).toJS);
   }

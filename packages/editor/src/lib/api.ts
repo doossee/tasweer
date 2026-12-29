@@ -5,9 +5,9 @@ import type { Away } from './dragged'
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
  * it picks from, with null for one that comes from elsewhere. `picked` says which of them the page shows, and null is one that is not known.
- * `coded` are the classes on the page that come from elsewhere.
+ * `coded` are the classes on the page that come from elsewhere. Where only some properties can be changed, `can` names them, and `busy` those that the code picks itself.
  */
-export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string }
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[] }
 
 /** While the editor edits itself, it shows the demo site behind a proxy (scripts/self.js). */
 const API = import.meta.env.DEV ? '/demo/__tasweer/' : new URL('./', location.href).pathname
@@ -117,6 +117,10 @@ export type ElementInfo = {
   icon?: string
   /** It draws something that a file can take the place of. */
   drawing?: true
+  /** Whether other blocks are put into it, where its tag does not tell that. */
+  takes?: boolean
+  /** It is all that the block around it has room for. */
+  alone?: boolean
 }
 
 export type Cva = {
@@ -247,6 +251,9 @@ export type IconPlace = { file: string; line: number; was: string | null; id?: s
 /** Where the code names it. `about` is what the data around says of itself. With `itself` the code does not say what the file is called, and it can only get another picture under its own name. */
 export type PhotoPlace = { file: string; line: number | null; name: string | null; about: string | null; itself?: true }
 
+/** What a block is wrapped in. A `box` gives one block room and a look of its own, where a row has none. */
+export type Around = 'row' | 'column' | 'box'
+
 /** `name` is what the block is called in the list of changes, where it may be gone from the page. */
 export type EditInput =
   | { type: 'text'; id: string; index: number; value: string }
@@ -260,7 +267,7 @@ export type EditInput =
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
   | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; said: string; name: string; id?: string }
-  | { type: 'wrap'; id: string; last?: string; direction: 'row' | 'column'; name: string }
+  | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
@@ -404,7 +411,7 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean; /** A look has nothing but numbers and words: no shares of a width, no `auto`, and no other look for another screen. */ plain?: boolean; /** Styles of text that have a name, with their sizes. */ typo?: Record<string, number | string> } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }

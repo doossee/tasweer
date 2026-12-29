@@ -1,6 +1,10 @@
 // An app of Flutter paints on one canvas. Its page in Tasweer has an element for each widget of the project, out of sight: in the same place, with the same
 // words and look. What keeps them there is packages/tasweer/src/flutter/app/mirror.js.
 
+import type { ElementInfo, Model } from './api'
+
+export const isFlutter = ({ platform }: Pick<Model, 'platform'>) => platform === 'flutter'
+
 /** An element that stands for something on the canvas, and the widgets that it is, the outer ones first. */
 type Stand = Element & { tasweer?: string[] }
 
@@ -9,14 +13,61 @@ type Mirror = {
   go(path: string): void
   /** Lays a paragraph over the canvas, for its words to be written there, and the canvas shows each letter at once. What it returns ends that. */
   lift(dom: Element): (isSaved: boolean) => void
+  /** Closes the menu that is open, when what has been pressed is not in it. */
+  leave(dom: Element | null, at: { x: number; y: number }): void
   /** Why the page does not show the code as it is, or what has failed in it. */
   problem: string | null
 }
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
 
 /** Where these elements are. */
-export const mirrorRoot = (doc: Document) => doc.getElementById('tasweer-mirror')
+export const mirrorRoot = (doc: Document) => (mirrorOf(doc) ? doc.getElementById('tasweer-mirror') : null)
 export const widgetsAt = (dom: Element) => (dom as Stand).tasweer ?? []
 
 /** Whether the page only stands for what is painted on the canvas. */
 export const isMirrored = (dom: Element) => Boolean(mirrorRoot(dom.ownerDocument)?.contains(dom))
+
+const placed = new WeakMap<Element, CSSStyleDeclaration>()
+/** The look of such an element. Each of them is put in its place by hand, so the page says that all of them float, and only the app knows which of them really do. */
+export function placedLook(dom: Element, style: CSSStyleDeclaration): CSSStyleDeclaration {
+  if (!(dom as Stand).tasweer) return style
+  let look = placed.get(dom)
+  if (!look) {
+    look = new Proxy(style, {
+      get(style, name) {
+        if (name === 'position') return style.getPropertyValue('--tasweer-place') || 'static'
+        const value = Reflect.get(style, name, style)
+        return typeof value === 'function' ? value.bind(style) : value
+      },
+    })
+    placed.set(dom, look)
+  }
+  return look
+}
+
+/** What a person would call a widget, by the class that makes it. */
+const WIDGETS: Record<string, string> = {
+  Row: 'Ряд', Column: 'Колонка', Flex: 'Ряд', Wrap: 'Ряд с переносом', OverflowBar: 'Ряд с переносом', Stack: 'Слои', IndexedStack: 'Слои', Table: 'Таблица', DataTable: 'Таблица',
+  Container: 'Блок', AnimatedContainer: 'Блок', DecoratedBox: 'Блок', ColoredBox: 'Блок', Material: 'Блок', Ink: 'Блок', SizedBox: 'Блок', ConstrainedBox: 'Блок', FractionallySizedBox: 'Блок', AspectRatio: 'Блок с пропорциями',
+  Padding: 'Блок с отступом', AnimatedPadding: 'Блок с отступом', SliverPadding: 'Блок с отступом', SafeArea: 'Блок с отступом', Center: 'Блок по центру', Align: 'Блок у края', AnimatedAlign: 'Блок у края',
+  ClipRRect: 'Скруглённая рамка', ClipOval: 'Круглая рамка', ClipRect: 'Рамка', Opacity: 'Полупрозрачный блок', AnimatedOpacity: 'Полупрозрачный блок',
+  Spacer: 'Пустое место', Gap: 'Промежуток', Divider: 'Линия', VerticalDivider: 'Линия',
+  Text: 'Текст', SelectableText: 'Текст', RichText: 'Текст', Icon: 'Иконка', ImageIcon: 'Иконка', Image: 'Картинка', FadeInImage: 'Картинка', CircleAvatar: 'Аватар', Placeholder: 'Место под картинку', CustomPaint: 'Рисунок',
+  ListView: 'Список', ReorderableListView: 'Список', AnimatedList: 'Список', SliverList: 'Список', PageView: 'Страницы', GridView: 'Сетка', SliverGrid: 'Сетка', SingleChildScrollView: 'Прокрутка', CustomScrollView: 'Прокрутка', NestedScrollView: 'Прокрутка', Scrollbar: 'Прокрутка', RefreshIndicator: 'Прокрутка',
+  Scaffold: 'Страница', CupertinoPageScaffold: 'Страница', CupertinoTabScaffold: 'Страница', AppBar: 'Шапка', SliverAppBar: 'Шапка', CupertinoNavigationBar: 'Шапка', CupertinoSliverNavigationBar: 'Шапка', BottomAppBar: 'Нижняя панель',
+  BottomNavigationBar: 'Нижнее меню', NavigationBar: 'Нижнее меню', CupertinoTabBar: 'Нижнее меню', NavigationRail: 'Боковое меню', Drawer: 'Боковая панель', NavigationDrawer: 'Боковая панель', NavigationDestination: 'Пункт меню', TabBar: 'Вкладки', Tab: 'Вкладка', TabBarView: 'Страницы вкладок', DefaultTabController: 'Вкладки',
+  FilledButton: 'Кнопка', ElevatedButton: 'Кнопка', OutlinedButton: 'Кнопка', TextButton: 'Кнопка', CupertinoButton: 'Кнопка', FloatingActionButton: 'Плавающая кнопка', IconButton: 'Кнопка с иконкой', BackButton: 'Кнопка назад', CloseButton: 'Кнопка закрытия', SegmentedButton: 'Переключатель', PopupMenuButton: 'Меню', MenuAnchor: 'Меню',
+  InkWell: 'Нажимаемый блок', GestureDetector: 'Нажимаемый блок', InkResponse: 'Нажимаемый блок', Dismissible: 'Смахиваемая строка', Tooltip: 'Подсказка', Hero: 'Плавный переход',
+  TextField: 'Поле', TextFormField: 'Поле', CupertinoTextField: 'Поле', SearchBar: 'Поиск', CupertinoSearchTextField: 'Поиск', DropdownButton: 'Список выбора', DropdownButtonFormField: 'Список выбора', DropdownMenu: 'Список выбора', Autocomplete: 'Поле с подсказками', Form: 'Форма',
+  Checkbox: 'Галочка', CheckboxListTile: 'Строка с галочкой', Switch: 'Выключатель', CupertinoSwitch: 'Выключатель', SwitchListTile: 'Строка с выключателем', Radio: 'Кружок выбора', RadioListTile: 'Строка с выбором', Slider: 'Ползунок', RangeSlider: 'Ползунок', CupertinoSlider: 'Ползунок',
+  Card: 'Карточка', ListTile: 'Строка списка', CupertinoListTile: 'Строка списка', ExpansionTile: 'Раскрывающаяся строка', ExpansionPanelList: 'Раскрывающийся список', Chip: 'Метка', ActionChip: 'Метка', FilterChip: 'Метка', ChoiceChip: 'Метка', InputChip: 'Метка', Badge: 'Метка', Stepper: 'Шаги',
+  AlertDialog: 'Окно', SimpleDialog: 'Окно', Dialog: 'Окно', CupertinoAlertDialog: 'Окно', BottomSheet: 'Нижнее окно', SnackBar: 'Сообщение', MaterialBanner: 'Сообщение', CircularProgressIndicator: 'Загрузка', LinearProgressIndicator: 'Полоса загрузки', CupertinoActivityIndicator: 'Загрузка',
+  MaterialApp: 'Приложение', CupertinoApp: 'Приложение', WidgetsApp: 'Приложение', Theme: 'Тема', SliverToBoxAdapter: 'Часть страницы', SliverFillRemaining: 'Часть страницы',
+}
+/** The name of a widget that is not one of the project. `ListView.builder` is a list like any other. */
+export function widgetName({ tag, hasElements }: ElementInfo) {
+  const [name] = tag.split('.')
+  // Many apps have it between blocks instead of a gap.
+  if (name === 'SizedBox' && !hasElements) return 'Промежуток'
+  return Object.hasOwn(WIDGETS, name) ? WIDGETS[name] : tag
+}

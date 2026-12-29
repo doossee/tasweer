@@ -52,7 +52,12 @@ const VALUES: Record<string, string> = {
 const COLORS: Record<string, string> = {
   ...TONES,
   background: "Фон страницы", foreground: "Основной текст", "muted-foreground": "Приглушённый текст", card: "Карточка", popover: "Всплывающее окно", border: "Линии и рамки", input: "Поле ввода", ring: "Обводка в фокусе",
-  divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  // The theme of Material has these.
+  onPrimary: "Текст на главном", primaryContainer: "Главный, мягкий", onPrimaryContainer: "Текст на мягком главном", onSecondary: "Текст на второстепенном", secondaryContainer: "Второстепенный, мягкий", onSecondaryContainer: "Текст на мягком второстепенном",
+  tertiary: "Дополнительный", onTertiary: "Текст на дополнительном", tertiaryContainer: "Дополнительный, мягкий", onTertiaryContainer: "Текст на мягком дополнительном", onError: "Текст на ошибке", errorContainer: "Ошибка, мягкий", onErrorContainer: "Текст на мягкой ошибке",
+  onSurface: "Основной текст", onSurfaceVariant: "Приглушённый текст", surfaceContainerLowest: "Поверхность 1", surfaceContainerLow: "Поверхность 2", surfaceContainer: "Поверхность 3", surfaceContainerHigh: "Поверхность 4", surfaceContainerHighest: "Поверхность 5",
+  outline: "Рамка", outlineVariant: "Линии", inverseSurface: "Обратная поверхность", onInverseSurface: "Текст на обратной поверхности", inversePrimary: "Главный на обратной поверхности",
+  brand: "Фирменный", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг",
 }
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`. */
@@ -81,13 +86,27 @@ export const valueName = (value: string | number) => {
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
 
+/** `Colors.red.shade100` and `AppColors.brand` are colours by names that a class has for them. */
+const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/\.shade/, " ") : token)
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
-  const [token, opacity] = value.split("/")
+  const [written, opacity] = value.split("/")
+  const token = inClass(written)
   const [first, ...rest] = token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const name = known(COLORS, token) ?? (known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
   return opacity ? `${name} ${opacity}%` : name
+}
+
+/** Styles of text in the theme of Material, and which form of an adjective goes with the name. */
+const TYPES: Record<string, [name: string, form: 0 | 1]> = { display: ["Вывеска", 1], headline: ["Заголовок страницы", 0], title: ["Заголовок блока", 0], body: ["Текст", 0], label: ["Подпись", 1] }
+const LARGE: Record<string, [string, string]> = { Large: ["крупный", "крупная"], Medium: ["средний", "средняя"], Small: ["мелкий", "мелкая"] }
+/** `titleLarge` of the theme, or `AppText.title` that the project has made itself. */
+export function typeWords(code: string) {
+  const [, kind, size] = code.match(/^(display|headline|title|body|label)(Large|Medium|Small)$/) ?? []
+  if (!kind) return code.split(".").at(-1)!
+  const [name, form] = TYPES[kind]
+  return `${name}, ${LARGE[size][form]}`
 }
 
 export const cornerName = (name: string) => known(CORNERS, name) ?? (name || "Обычные")

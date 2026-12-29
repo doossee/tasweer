@@ -1,3 +1,4 @@
+import { mirrorOf } from "@/lib/flutter"
 import { lookOf } from "@/lib/tree"
 
 type Point = { x: number; y: number }
@@ -34,6 +35,8 @@ function layersOf(doc: Document) {
 
 /** Whether a menu, a list or a calendar is open over the page. `app` is something that the app itself has drawn, and not what it has opened. */
 export function hasMenu(doc: Document, app?: Element) {
+  // Flutter draws its menus itself, and they stay open whoever has the keyboard.
+  if (mirrorOf(doc)) return false
   const { layers, indexOf } = layersOf(doc)
   return layers.slice(Math.max(0, indexOf(app)) + 1).some((layer) => floats(layer) && !isWindow(layer))
 }
@@ -49,6 +52,11 @@ const isInListOf = (field: Element | null | undefined, dom: Element | null) =>
  * @returns whether they have gone on beside it
  */
 export async function leaveOpen(doc: Document, at: Point, dom: Element | null, app?: Element, field?: Element | null) {
+  const mirror = mirrorOf(doc)
+  if (mirror) {
+    mirror.leave(dom, at)
+    return false
+  }
   const { layers, indexOf } = layersOf(doc)
   const page = Math.max(0, indexOf(app))
   const own = indexOf(dom) < 0 ? page : indexOf(dom)

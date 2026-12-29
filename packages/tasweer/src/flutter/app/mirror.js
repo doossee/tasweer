@@ -15,6 +15,8 @@
     #tasweer-mirror :popover-open ::selection { color: transparent; background: rgb(64 132 255 / 0.35) }
   `)
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+  // All elements here are put in their places by hand, so how a widget stands is told apart. What is in it has a place of its own.
+  CSS.registerProperty({ name: '--tasweer-place', syntax: '*', inherits: false })
 
   /** The numbers of the code, and where its widgets were then. */
   const versions = new Map()
@@ -65,10 +67,32 @@
   }
 
   const n = (value) => `${Math.round(value * 100) / 100}px`
+  const NONE = [0, 0, 0, 0]
+  /** What is tried on there, or what there is. */
+  const triedOn = (one, name, otherwise) => (one.worn ? (JSON.parse(one.worn)[name] ?? otherwise) : otherwise)
+  /**
+   * Where an element is and how large. While a size is tried on, the element keeps the one of the code under it: that is how the editor
+   * knows whether the code has it already. What the app has really made of it may be less, and then it is only seen smaller.
+   */
+  function standing(one, box, holder) {
+    const { x, y, width, height, margin, fixed } = box
+    const [up, , , left] = margin ?? NONE
+    const still = one.still ?? box
+    const [w, h] = ['width', 'height'].map((name) => triedOn(one, name, null))
+    const shrunk = [w && Math.abs(w - width) > 1 ? width / w : 1, h && Math.abs(h - height) > 1 ? height / h : 1]
+    return [
+      `left:${n(x - holder.x + holder.left - triedOn(one, 'margin-left', left))}`, `top:${n(y - holder.y + holder.top - triedOn(one, 'margin-top', up))}`,
+      `width:${n(w === null ? width : still.width)}${fixed & 1 ? ' !important' : ''}`, `height:${n(h === null ? height : still.height)}${fixed & 2 ? ' !important' : ''}`,
+      ...(margin ? [`margin:${margin.map(n).join(' ')}`] : []), ...(shrunk.some((by) => by !== 1) ? [`transform:scale(${shrunk})`, 'transform-origin:0 0'] : []),
+      ...(box.scroll ? ['overflow:auto'] : []), box.css,
+    ].join(';')
+  }
+  let moves = 0
   function show(json, version) {
     const isNew = version !== last[1]
     last = [json, version]
-    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll }))
+    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll, margin, fixed }))
+    let hasMoved = false
     const seen = new Set()
     const places = new Map([[0, { x: 0, y: 0, left: 0, top: 0, dom: root }]])
     const after = new Map()
@@ -91,10 +115,13 @@
         lay()
         continue
       }
-      const css = `left:${n(box.x - holder.x + holder.left)};top:${n(box.y - holder.y + holder.top)};width:${n(box.width)};height:${n(box.height)};${box.scroll ? 'overflow:auto;' : ''}${box.css}`
+      // The code is another one, and nothing is tried on over it yet.
+      if (isNew || !one.worn) one.still = { width: box.width, height: box.height }
+      const css = standing(one, box, holder)
       if (one.css !== css) {
+        hasMoved = true
         // How a thing looks is told apart from where it is: the editor waits for the first.
-        const look = box.css
+        const look = `${box.css};${box.margin}`
         one.rule.style.cssText = css
         if (one.look !== undefined && one.look !== look) dom.setAttribute('class', `tw${box.key} v${++one.version}`)
         Object.assign(one, { css, look })
@@ -117,6 +144,8 @@
     }
     for (const one of [...known.values()]) if (!seen.has(one.key)) drop(one)
     if (!root.isConnected) document.body?.append(root)
+    // Rules change without a sign, and the editor follows those of the style.
+    if (hasMoved) root.style.setProperty('--moved', ++moves)
     if (!isNew) return
     clearTimeout(said)
     // What is tried on goes over the new code too, until the editor takes it off.
@@ -131,13 +160,20 @@
 
   // What presses something here means the app.
   const PRESS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']
+  const press = (type, { clientX, clientY, pointerId = 1, pointerType = 'mouse', isPrimary = true, buttons = 0 }) =>
+    document.querySelector('flutter-view')?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX, clientY, pointerId, pointerType, isPrimary, buttons, button: type === 'pointermove' ? -1 : 0 }))
   for (const type of PRESS) root.addEventListener(type, (e) => {
     if (e.isTrusted) return
     e.stopImmediatePropagation()
-    const { clientX, clientY, pointerId, pointerType, isPrimary, buttons } = e
-    const goal = document.querySelector('flutter-view')
-    goal?.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX, clientY, pointerId, pointerType, isPrimary, buttons, button: type === 'pointermove' ? -1 : 0 }))
+    press(type, e)
   }, true)
+  /** A menu closes when a person goes on beside it. One that hangs on a button hears of every press, and that is all it is told. */
+  const leave = (dom, { x: clientX, y: clientY }) => {
+    while (dom && dom !== root && !oneOf(dom)) dom = dom.parentElement
+    if (app?.leave(oneOf(dom)?.key ?? 0) !== 'pressed') return
+    press('pointerdown', { clientX, clientY, buttons: 1 })
+    press('pointercancel', { clientX, clientY })
+  }
 
   // --- Looks that are tried on ------------------------------------------------------------------------------------------------------
 
@@ -145,7 +181,7 @@
   /** What the app can read: a number of pixels, a word, or a colour in four numbers. */
   const valueOf = (value) => {
     if (/^-?[\d.]+(px)?$/.test(value)) return Number.parseFloat(value)
-    if (!/^(rgb|color|ok|hsl|hwb|lab|lch|#)/.test(value)) return value
+    if (!/^(rgb|color|ok|hsl|hwb|lab|lch|#)/.test(value) || !CSS.supports('color', value)) return value
     pen.clearRect(0, 0, 1, 1)
     pen.fillStyle = value
     pen.fillRect(0, 0, 1, 1)
@@ -260,7 +296,7 @@
   window.tasweerMirror = {
     show,
     theme(json) {
-      for (const [name, color] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(`--color-${name}`, color)
+      for (const [name, value] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(name, value)
     },
     fault: (text) => flag('app', text),
     address: (path) => history.replaceState(history.state, '', path),
@@ -269,6 +305,7 @@
     },
     go: (path) => app?.go(path),
     lift,
+    leave,
     get problem() {
       return wrong.code ?? wrong.app
     },

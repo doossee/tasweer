@@ -11,7 +11,7 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import type { Changes, Slot, Theme } from "@/lib/api"
 import type { Look } from "@/lib/preview"
-import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, shownNow, stepBy, stepFor, stepsOf, worksOn, type Acting, type Group } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, given, GROUPS, limitOf, PROPERTIES, propertiesOf, shownNow, stepBy, stepFor, stepsOf, worksOn, type Acting, type Group } from "@/lib/properties"
 import { ALL, codesOf, isBox, sideChanges, type Box, type Side } from "@/lib/sides"
 import { isElsewhere, variesIn } from "@/lib/ways"
 
@@ -101,7 +101,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     if (mod && propertyOf(util) && conditionLabel(mod, theme) !== null) others.set(mod, (others.get(mod) ?? 0) + 1)
   }
 
-  const elsewhere = (property: string) => when === null && slots.some((slot) => isElsewhere(slot, property))
+  const elsewhere = (property: string) => when === null && slots.some((slot) => isElsewhere(slot, property) || slot.busy?.includes(property))
   const varied = [...new Set(slots.flatMap(variesIn).map(calledIn))]
 
   const row = (property: string): ReactNode => {
@@ -159,7 +159,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     </Popover>
   )
   const parts = (Object.keys(GROUPS) as Group[]).map((name) => {
-    const all = (name === "space" ? [...SPACE] : Object.keys(PROPERTIES).filter((p) => PROPERTIES[p].group === name)).filter(allowed)
+    const all = (name === "space" ? [...SPACE] : propertiesOf(theme).filter((p) => PROPERTIES[p].group === name)).filter(allowed)
     const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p) || (!isBox(p) && elsewhere(p)))
     return { name, visible, missing: all.filter((p) => !visible.includes(p)) }
   })
@@ -181,7 +181,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             </Button>
           )}
       </header>
-      {visible.map((p) => (isBox(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} fresh={adding.includes(p)} find={find} placeOf={placeOf} onPreview={onPreview} give={give} /> : row(p)))}
+      {visible.map((p) => (isBox(p) && !elsewhere(p) ? <SpaceFields key={p} box={p} slots={slots} theme={theme} style={when === null ? style : null} fresh={adding.includes(p)} find={find} placeOf={placeOf} onPreview={onPreview} give={give} /> : row(p)))}
     </section>
   )
 
@@ -191,7 +191,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
     <>
       <div className="flex items-center justify-between gap-2">
         <PanelTitle>{title}</PanelTitle>
-        <WhenSelect theme={theme} value={when} others={others} onChange={look} />
+        {!theme.plain && <WhenSelect theme={theme} value={when} others={others} onChange={look} />}
       </div>
       {when === null && hidden.length > 0 && (
         <p className="-mt-1 text-xs text-pretty text-muted-foreground">

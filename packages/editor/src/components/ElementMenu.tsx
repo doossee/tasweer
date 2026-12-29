@@ -5,6 +5,7 @@ import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { openInEditor, type Model } from "@/lib/api"
 import { inOneBox, type Block } from "@/lib/blocks"
+import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
 import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
@@ -152,6 +153,7 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
           <MenuSubContent>
             <MenuItem onSelect={() => doing.wrap("row")}>В ряд</MenuItem>
             <MenuItem onSelect={() => doing.wrap("column")}>В колонку</MenuItem>
+            {one && isFlutter(model) && <MenuItem onSelect={() => doing.wrap("box")}>В блок с отступами</MenuItem>}
           </MenuSubContent>
         </MenuSub>
       ),

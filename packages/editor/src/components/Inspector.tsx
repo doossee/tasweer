@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Square, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
@@ -20,9 +20,10 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
+import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, isAfloat, isDeaf, keysOf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Within } from "@/lib/grips"
@@ -293,7 +294,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             width={width}
             style={style}
             usual={instance ? [] : usualOf(el, dom, model.theme.pair)}
-            only={instance ? [...PLACING, ...ownLook(slot.classes)] : undefined}
+            only={onlyIn(slot, Boolean(instance))}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
             onAsk={actions.ask}
@@ -302,7 +303,9 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
       )}
       {!custom && !slot && (!deaf || wraps) && (
         <PanelSection>
-          {deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
+          {isFlutter(model) ? (
+            <PanelNote>У «{nameOf(model, el)}» нет своих отступов и фона. Оберните в блок, и их можно будет задать блоку.</PanelNote>
+          ) : deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
         </PanelSection>
       )}
 
@@ -326,6 +329,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
                 <Button variant="secondary" title="Обернуть в колонку" onClick={() => doing.wrap("column")}>
                   <Rows2 />В колонку
                 </Button>
+                {isFlutter(model) && (
+                  <Button variant="secondary" title="Обернуть в блок со своими отступами и фоном" onClick={() => doing.wrap("box")}>
+                    <Square />В блок
+                  </Button>
+                )}
               </>
             )}
             <Button variant="secondary" title={keyName("duplicate")} onClick={doing.duplicate}>
