@@ -16,23 +16,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: now, ref: '' }
+          - { name: colours, run: 'skin-app.mjs - ; paste-app.mjs -' }
+          - { name: branches, run: 'behind-app.mjs 3 ; disputes-app.mjs 1' }
+          - { name: drawings, run: 'svg-app.mjs - ; chatpic.mjs -' }
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - run: cp -R trial /tmp/trial
-      - if: matrix.ref
-        run: git checkout -q ${{ matrix.ref }}
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run package -w @tasweer/desktop -- arm64
       - run: cd /tmp/trial && swiftc click.swift -o click
-      - run: node /tmp/trial/chatpic.mjs packages/desktop trial-out/chat
-      - if: always()
-        run: node /tmp/trial/disputes-app.mjs packages/desktop trial-out/two 1
-      - if: always()
-        run: node /tmp/trial/disputes-app.mjs packages/desktop trial-out/broken 2
+      - run: |
+          bad=0
+          IFS=';' read -ra all <<< "$RUN"
+          for one in "${all[@]}"; do
+            set -- $one
+            echo "== $1 $2"
+            node "/tmp/trial/$1" packages/desktop "trial-out/${1%.mjs}$2" "$2" || bad=1
+          done
+          exit $bad
+        env: { RUN: '${{ matrix.run }}' }
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: "keys-${{ matrix.name }}", path: trial-out, retention-days: 2, if-no-files-found: ignore }
