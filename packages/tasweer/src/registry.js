@@ -5,17 +5,23 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { adoptFile, oldHome } from './legacy.js'
+import { realOf } from './packages.js'
 
 const FILE = path.join(process.env.TASWEER_HOME ?? path.join(os.homedir(), '.tasweer'), 'projects.json')
 
 if (!process.env.TASWEER_HOME) adoptFile(path.join(oldHome, 'projects.json'), FILE)
 
 const read = () => {
+  let list
   try {
-    return JSON.parse(fs.readFileSync(FILE, 'utf8'))
+    list = JSON.parse(fs.readFileSync(FILE, 'utf8'))
   } catch {
     return []
   }
+  // One folder may have been opened by several names, and it is one project.
+  const found = new Map()
+  for (const p of list.map((p) => ({ ...p, root: realOf(p.root) }))) if (!found.has(p.root)) found.set(p.root, p)
+  return [...found.values()]
 }
 
 export function register(project) {

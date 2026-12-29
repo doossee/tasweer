@@ -4,18 +4,26 @@ import { STAGE } from "@/lib/api"
 import type { Cell } from "@/lib/match"
 
 export type Section = { title: string; cells: Cell[] }
-type StageWindow = Window & { tasweerStage?: { ready?: boolean; shown?: string; render(spec: { sections: Section[] }): void } }
+type StageWindow = Window & { tasweerStage?: { ready?: boolean; shown?: string; components?: Record<string, unknown>; render(spec: { sections: Section[] }): void } }
+/** "none": the server has said in the frame why it cannot show any. */
+export type Staged = "coming" | "ready" | "none"
+
+/** Whether a frame that is ready has this component. One that works only on a server is left out. */
+export const hasOnStage = (frame: HTMLIFrameElement | null, key: string) => {
+  const all = (frame?.contentWindow as StageWindow | null | undefined)?.tasweerStage?.components
+  return !all || key in all
+}
 
 /** Keeps a frame with components showing what it should. The frame is the app itself, so it may start again at any time. */
-export function useStage(frame: RefObject<HTMLIFrameElement | null>, sections: Section[], on = true): boolean {
-  const [ready, setReady] = useState(false)
+export function useStage(frame: RefObject<HTMLIFrameElement | null>, sections: Section[], on = true): Staged {
+  const [staged, setStaged] = useState<Staged>("coming")
   const spec = JSON.stringify(sections)
   useEffect(() => {
     if (!on) return
     const look = () => {
       const at = frame.current?.contentWindow as StageWindow | null
       const stage = at?.tasweerStage
-      setReady(!!stage?.ready)
+      setStaged(stage?.ready ? "ready" : at?.document.body?.dataset.tasweerNote === undefined ? "coming" : "none")
       if (stage?.ready && stage.shown !== spec) {
         stage.shown = spec
         stage.render({ sections: JSON.parse(spec) })
@@ -27,5 +35,5 @@ export function useStage(frame: RefObject<HTMLIFrameElement | null>, sections: S
     const timer = setInterval(look, 60)
     return () => clearInterval(timer)
   }, [spec, on])
-  return ready
+  return staged
 }

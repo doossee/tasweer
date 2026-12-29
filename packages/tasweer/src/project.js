@@ -9,8 +9,8 @@ import { aboutOf, stageAbout } from './about.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
-import { readCss, tailwindColors } from './styles.js'
-import { createTwoFilesPatch } from 'diff'
+import { isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
+import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
@@ -23,10 +23,11 @@ import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { markupIn } from './dialect.js'
-import { isVue } from './config.js'
+import { isVue, RESULTS } from './config.js'
 import { isSfc, pascal } from './sfc.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
-import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
+import { hasMarkup, isMarkup } from './react.js'
+import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
@@ -54,12 +55,29 @@ const grouped = (list, keyOf) => {
 
 const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
 
-function* walk(dir) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+/** All files of a folder, without those of the folders in `apart`. */
+function* walk(dir, apart = new Set(), isInner = false) {
+  let entries = []
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    // Somebody else's folder in it may not be opened, and with another branch one may be gone by now.
+    if (!isInner) throw error
+  }
+  for (const entry of entries) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) yield* walk(full)
-    else yield full
+    if (!entry.isDirectory()) yield full
+    else if (!apart.has(full)) yield* walk(full, apart, true)
+  }
+}
+/** What a file holds. Nothing, when it is gone by now. */
+const textAt = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return ''
   }
 }
 
@@ -146,9 +164,14 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {() => { path: string, own: string[], around: string[] }[]} [pages] the pages, with the files that each of them is made of and those of what it stands in
  * @property {() => boolean} [tailwind] whether the styles of Tailwind are there although no style sheet of the project says so
  * @property {Record<string, string>} [folders] what the code calls folders of the project from any place in it: `{ '~/': 'app/' }`
+ * @property {boolean} [loose] whether elements of React may stand in a plain .js too
  * @property {RegExp} [addressed] tags of components that take pictures by their address alone, and none that is imported
+ * @property {{ address: string, tag: string, from: string, takes: RegExp }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`
+ * @property {boolean} [based] whether the code itself writes the address of the site before those of the public folder, and nobody else puts it there
  * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
- * @property {(route: string) => string} [plain] a picture of the public folder may come through a service that makes it smaller: its address without that. Both without the base
+ * @property {(file: string) => boolean} [still] whether the markup of a file is made on the server only. Nothing in it can answer to what a person does
+ * @property {(address: string) => string} [plain] a picture may come through a service that makes it smaller: its address without that
+ * @property {() => string[]} [made] folders of the project that the framework puts what it makes of the site in
  */
 
 export class Project {
@@ -170,8 +193,7 @@ export class Project {
     this.loaded = () => []
     this.src = path.join(root, options.src ?? 'src')
     this.vue = isVue(root)
-    /** Files beside the components of Vue with the looks that those can have: `buttonVariants` in button/index.ts. */
-    this.styled = this.vue && fs.existsSync(this.src) ? this.findStyled([...walk(this.src)]) : new Set()
+    this.unnamed = fs.existsSync(this.src) ? this.findUnnamed(this.files()) : new Set()
     this.resolve = resolve
     this.options = options
     this.uiDir = options.ui ?? 'src/components/ui'
@@ -195,14 +217,28 @@ export class Project {
     return posix(path.relative(this.root, file))
   }
 
-  isSource(file) {
-    if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
-    if (isSfc(file)) return true
-    return this.vue ? this.styled.has(file) : /\.[jt]sx$/.test(file) && !/\.(test|spec|stories)\.[jt]sx$/.test(file)
+  /** Everything where the code is. When that is the whole project, what has been made of it and what the site gives out as it is stands there too, and is no code. */
+  files() {
+    if (path.relative(this.root, this.src)) return [...walk(this.src)]
+    return [...walk(this.src, new Set([...RESULTS, ...(this.known.made?.() ?? []), ...(this.shared ? [this.shared] : [])].map((dir) => path.join(this.root, dir))))]
   }
 
-  findStyled(files) {
-    return new Set(files.filter((file) => /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\bcva\s*\(/.test(fs.readFileSync(file, 'utf8'))))
+  /** @param {() => string} [codeOf] the code of a file that is about to be there */
+  isSource(file, codeOf) {
+    if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
+    if (isSfc(file) || this.unnamed.has(file) || (!this.vue && isMarkup(file))) return true
+    // What the drafts have added is what it was taken for when it came.
+    return this.edits.some((e) => e.created && e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
+  }
+
+  /** Whether a file holds something to edit although its name does not tell: beside the components of Vue those with the looks that a component can have, `buttonVariants` in button/index.ts, and with some frameworks a plain .js with elements in it. */
+  isUnnamed(file, codeOf) {
+    if (this.vue) return /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\bcva\s*\(/.test(codeOf())
+    return Boolean(this.known.loose) && /\.[cm]?js$/.test(file) && hasMarkup(file, codeOf())
+  }
+
+  findUnnamed(files) {
+    return new Set(files.filter((file) => this.isUnnamed(file, () => textAt(file))))
   }
 
   /** Parse with a cache keyed by content. */
@@ -222,7 +258,7 @@ export class Project {
 
   /** Contents on disk; a file that so far lives only in drafts is empty. */
   disk(rel) {
-    return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel), 'utf8') : ''
+    return textAt(path.join(this.root, rel))
   }
 
   /** A file on the disk as it is, letter for letter. Null when there is none. */
@@ -246,8 +282,8 @@ export class Project {
     return this.parse(rel, this.disk(rel))
   }
 
-  isModule(rel) {
-    return this.isSource(path.join(this.root, rel))
+  isModule(rel, codeOf) {
+    return this.isSource(path.join(this.root, rel), codeOf)
   }
 
   /** Files that drafts add to the project. */
@@ -278,7 +314,7 @@ export class Project {
 
   /** Files of the code, or of another folder, with such names. Those of the drafts too. */
   filesLike(test, dir = this.src) {
-    const there = fs.existsSync(dir) ? [...walk(dir)].map((file) => this.rel(file)) : []
+    const there = fs.existsSync(dir) ? (dir === this.src ? this.files() : [...walk(dir)]).map((file) => this.rel(file)) : []
     return [...new Set([...there, ...this.created().filter((file) => path.join(this.root, file).startsWith(dir + path.sep) && !this.asset(file))])].filter((file) => test.test(file))
   }
 
@@ -291,10 +327,10 @@ export class Project {
   scan() {
     const mods = new Map()
     const broken = []
-    const files = [...walk(this.src)]
+    const files = this.files()
     // With a file that has come or gone an import may lead elsewhere. What moves before the watcher is ready, it never tells about.
     const names = files.join('\n')
-    if (this.vue) this.styled = this.findStyled(files)
+    this.unnamed = this.findUnnamed(files)
     if (names !== this.names) Object.assign(this, { names, resolved: new Map() })
     for (const file of files) {
       if (!this.isSource(file)) continue
@@ -900,7 +936,7 @@ export class Project {
   /** The looks of a component of Vue that stand in a file beside it. */
   async stylesOf(mod, mods) {
     for (const i of mod.imports) {
-      if (i.typeOnly || !this.styled.size) continue
+      if (i.typeOnly || !this.unnamed.size) continue
       const [file, name] = (await this.keyOf(i, mod.file, mods))?.split('#') ?? []
       const cva = mods.get(file)?.cvas.get(name)
       if (cva) return cva
@@ -920,10 +956,7 @@ export class Project {
 
   cssFile() {
     if (this.options.css) return path.join(this.root, this.options.css)
-    for (const file of walk(this.src)) {
-      if (file.endsWith('.css') && /@import\s+["']tailwindcss|@tailwind\s+utilities/.test(fs.readFileSync(file, 'utf8'))) return file
-    }
-    return null
+    return this.files().find((file) => isSheet(file) && tailwindIn(textAt(file), this.root)) ?? null
   }
 
   hasTailwind() {
@@ -1165,6 +1198,7 @@ export class Project {
     if (Boolean(live.sfc) !== Boolean(there.sfc)) throw new EditError('Эти файлы написаны по-разному, и блок из одного в другом не заработает.')
     const { uses, hooks } = reach(live, node, there, place)
     await this.checkHooks(hooks, live.file, mods)
+    if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
     for (const [name, typeOnly] of uses) {
       const i = live.imports.find((x) => x.local === name)
@@ -1490,10 +1524,11 @@ export class Project {
     return pages
   }
 
-  /** Addresses of the site. With a file, only of the pages that it is seen on, the closest to it first. */
+  /** Addresses of the site. With a file, only of the pages that it is seen on, the closest to it first, and `all` of them beside. */
   async pages({ file } = {}) {
     const pages = [...(await this.siteMap(this.codes(this.phrases())))]
-    return { pages: file ? closest(pages, [file]) : pages.map(([at]) => at) }
+    const all = pages.map(([at]) => at)
+    return { pages: file ? closest(pages, [file]) : all, all }
   }
 
   /**
@@ -1715,13 +1750,13 @@ export class Project {
     for (const { file } of changes) this.writable(file)
     const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
       type: 'patch', uid: newId(), pair, name, file,
-      rev: this.isModule(file) ? this.read(file).rev : '',
+      rev: this.isModule(file, created && (() => after ?? (applyPatch('', patch) || ''))) ? this.read(file).rev : '',
       ...(created && { created: true }),
       patch: patch ?? createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
     }))
     const next = [...this.edits, ...edits]
     for (const edit of edits) {
-      if (this.isModule(edit.file)) {
+      if (edit.rev) {
         const mod = this.read(edit.file)
         this.sources[mod.rev] = mod.code
         play(fold(mod, this.editsFor(mod)).draft, edit)
@@ -1739,7 +1774,7 @@ export class Project {
   /** The project's own code by file, with drafts included and translations left out. */
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const files = [...walk(this.src)].filter((f) => /\.([jt]sx?|vue)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
+    const files = this.files().filter((f) => /\.([jt]sx?|vue)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
     const created = this.created().filter((file) => /\.([jt]sx?|vue)$/.test(file))
     return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }

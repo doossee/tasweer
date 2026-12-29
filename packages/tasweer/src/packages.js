@@ -4,6 +4,15 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+/** Where a folder is in truth. It may be a link to another one, and whoever makes the site calls its files by where they are. */
+export function realOf(dir) {
+  try {
+    return fs.realpathSync.native(dir)
+  } catch {
+    return dir
+  }
+}
+
 /** Not every package lets others read its package.json by name, so look in the folders Node would. */
 function findPackage(root, name) {
   const { resolve } = createRequire(path.join(root, 'package.json'))
@@ -40,3 +49,17 @@ export function asked(root) {
     return {}
   }
 }
+
+/** The commands of the project itself, those that show its site first. */
+export function scriptsIn(root) {
+  try {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+    const { dev, start, ...others } = scripts ?? {}
+    return [dev, start, ...Object.values(others)].filter((line) => typeof line === 'string')
+  } catch {
+    return []
+  }
+}
+
+/** Whether a command starts one of these programs: `next dev`, `PORT=4000 next`, `node_modules/.bin/next build`, but neither `next-sitemap` nor `--from next.js`. */
+export const starts = (line, ...programs) => new RegExp(`(?:^|[\\s;&|("'/])(?:${programs.join('|')})(?=$|[\\s;&|)"'])`).test(line)

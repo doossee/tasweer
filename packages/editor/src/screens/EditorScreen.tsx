@@ -65,7 +65,7 @@ import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/past
 import { keep, usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
-import { isAmong, learnPages, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
+import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { useSlide } from "@/lib/slide"
@@ -261,6 +261,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   useEffect(() => setRead((r) => [...new Set([...r, ...model.tasks.map(newsOf)])]), [model.session])
   /** What the page has stumbled over. While nothing has been done since an update, it is the update that has broken it, maybe only because it needs packages that are not here yet. */
   const [broken, setBroken] = useState<string | null>(null)
+  /** The same, on a page that was asked to show itself without its data. */
+  const [helpless, setHelpless] = useState<string | null>(null)
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
@@ -536,7 +538,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     async show(id) {
       const { file, line, owner } = model.elements[id]
       if (frame?.tree.byId.has(id) || model.components[owner ?? ""]?.system) return reveal(id)
-      const { pages } = await getPages(file).catch(() => ({ pages: [] }))
+      const { pages, all } = await getPages(file).catch(() => ({ pages: [], all: [] }))
+      learnRoutes(all)
       if (pages.length) seek(pages, { id })
       else say("Не нашлось страницы, на которой это видно", false, { label: "Открыть код", run: () => openInEditor(file, line) })
     },
@@ -1066,7 +1069,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [compared, setCompared] = useState(false)
   const comparing = labCells.length > 0 && (compared || checkOn || model.custom.some((c) => c.id === current))
   useEffect(() => void (comparing && setCompared(true)), [comparing])
-  const labReady = useStage(lab, [{ title: "", cells: labCells }], comparing)
+  const labReady = useStage(lab, [{ title: "", cells: labCells }], comparing) === "ready"
   useEffect(() => {
     const frame = Object.values(frames)[0]
     if (!labReady || !frame || !lab.current) return
@@ -1772,7 +1775,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onWriting={() => setWriting(null)}
                     onNavigate={goTo}
                     onReady={onReady}
-                    onHealth={device === devices[0] ? setBroken : ignore}
+                    onHealth={device === devices[0] ? (problem, posed) => (setBroken(posed ? null : problem), setHelpless(posed ? problem : null)) : ignore}
                     onLocked={locked}
                     onFields={(id, message) => {
                       setSelected(id)
@@ -1808,7 +1811,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   />
                 ))}
             </div>
-            {staged && <ComponentStage key={staged.key} component={staged} look={cell} onPick={setCell} onReady={paintPages} />}
+            {staged && <ComponentStage key={staged.key} component={staged} platform={model.platform} look={cell} onPick={setCell} onReady={paintPages} />}
             {comparing && (
               <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
             )}
@@ -1882,7 +1885,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 onClose={() => setChoosing(null)}
               />
             )}
-            {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} onBack={() => pickState("usual")} />}
+            {pageState !== "usual" && !choice && !carried && !model.showOriginal && !staged && <StateNote state={pageState} doc={frame?.doc} problem={helpless} onBack={() => pickState("usual")} />}
             <HeldSign
               pictures={pictures}
               viewing={!free}

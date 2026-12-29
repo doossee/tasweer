@@ -13,6 +13,7 @@ import { plainDisputes } from './disputes.js'
 import { pictureFrom } from './elsewhere.js'
 import { git } from './git.js'
 import { HEAD } from './head.js'
+import { isSet } from './icons.js'
 import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
@@ -28,7 +29,7 @@ import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
-import { isPicture } from './sources.js'
+import { decoded, isPicture } from './sources.js'
 import { FAILED } from './states.js'
 import { parseModule } from './parse.js'
 import { whyNot } from './refusal.js'
@@ -70,6 +71,7 @@ const REMEMBERED = 10_000
  * @property {() => Iterable<{ id: string | null, url: string }>} modules what the page is made of, as far as the host knows
  * @property {() => string[]} loaded the files that the page is made of
  * @property {(url: URL) => Promise<string | null>} [stage] the page with components on their own. A host may have none
+ * @property {import('./iconbook.js').IconBook} [icons] draws the icons of the project's sets where the page itself cannot
  * @property {(about: ConstructorParameters<typeof Project>[0]) => Project} [makeProject] a project that is read and written in another way
  */
 
@@ -844,6 +846,7 @@ export async function openDesk(host, settings = {}) {
     return {
       ...model,
       platform: host.platform,
+      drawsIcons: Boolean(host.icons),
       git: { ...(await stand()), ...news, back: Boolean(undoable?.print) && undoable.print === printNow() },
       written: [...written],
       told: project.told(written),
@@ -923,6 +926,8 @@ export async function openDesk(host, settings = {}) {
     return state()
   }
 
+  const hasSet = (source) => Boolean(host.icons) && isSet(source) && project.iconsIn(source) !== null
+
   const routes = {
     model: () => state(),
     /** Several edits sent together count as one step for undo. */
@@ -942,6 +947,10 @@ export async function openDesk(host, settings = {}) {
     /** Whether another picture can take the place of this one, and where the code names it. */
     image: (asked) => project.findImage(asked),
     icon: (asked) => project.findIcon(asked),
+    /** Sets of icons that the page does not know from the inside. */
+    'icon-set': async ({ source }) => ({ all: hasSet(source) ? await host.icons.all(source) : null }),
+    'icon-draw': async ({ source, names, look }) => ({ drawn: hasSet(source) ? await host.icons.draw(source, names, look) : null }),
+    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers })) ?? [] }),
     'picture-weigh': ({ all }) => new Images(project).weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>
@@ -1360,11 +1369,13 @@ export async function openDesk(host, settings = {}) {
         }
       }
       const { behind, plain = (same) => same } = project.known
-      const shared = publicDir && project.rel(path.join(publicDir, plain(decodeURIComponent(route))))
+      const [way] = plain(url.pathname + url.search).split(/[?#]/)
+      const at = decoded(way.replace(base, ''))
+      const shared = publicDir && project.rel(path.join(publicDir, at))
       /** By its place in the code. */
-      const own = behind ? behind(url.pathname) : decodeURIComponent(route).slice(1)
+      const own = behind ? behind(way) : at.slice(1)
       // A picture of the drafts. One that has just been written the site may not know yet.
-      const shown = isPicture(route) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
+      const shown = isPicture(at) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
         if (!url.searchParams.has('v')) given.set(shown, digest(bytes))
@@ -1495,10 +1506,13 @@ export async function openDesk(host, settings = {}) {
       return sessions
     },
     dataSource,
+    allowed,
     handle,
     seen,
     renew,
     isOld,
+    /** Says that a request of the site was not let through: it would have changed something where the data come from. */
+    blocked: (request) => tell('blocked', request),
     /** The page cannot change these words by itself, so it gets them in the usual way. */
     lost: ({ id }) => refresh(phrases.lost(id), false),
     close: () => ends.forEach((end) => end()),

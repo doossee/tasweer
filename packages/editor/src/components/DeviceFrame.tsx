@@ -13,6 +13,7 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
+import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
 import { canReplace, isDrawing } from "@/lib/drawings"
@@ -96,7 +97,8 @@ type Props = {
   onWriting(): void
   onNavigate(path: string): void
   /** What the page has stumbled over, or null while it is all right. */
-  onHealth(problem: string | null): void
+  /** What has broken the page. "posed": it was asked to show itself without data, and has no view for that. */
+  onHealth(problem: string | null, posed: boolean): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
@@ -158,11 +160,14 @@ type Held = {
 type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
+/** So often a page that still waits for its app is looked at again. It takes about a minute, and any change on the page begins it anew. */
+const TRIES = 20
 
-/** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. */
+/** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. A page that stumbles because it was asked to has nothing wrong with it. */
 const hush = (d: Document, { stuck }: Git) => {
-  const overlay = d.querySelector<HTMLElement>("vite-error-overlay")
-  if (overlay) overlay.style.display = stuck?.here ? "none" : ""
+  const complaint = complaintIn(d)
+  if (complaint) complaint.el.style.display = stuck?.here || !complaint.message || (isPosed(d) && !complaint.built) ? "none" : ""
+  return complaint
 }
 
 /** The background of a page, which is white when it has none. */
@@ -266,21 +271,27 @@ export function DeviceFrame(props: Props) {
   const [coming, setComing] = useState(true)
 
   const doc = () => iframe.current?.contentDocument ?? null
+  /** The page that has come. One that a server sends in pieces says so before the last of them is there, and the browser says it once more. */
+  const here = useRef<Document | null>(null)
 
   const onLoad = useCallback(() => {
     moving.current = false
     setComing(false)
     const d = doc()
-    if (!d?.defaultView) return
+    if (!d?.defaultView || here.current === d) return
+    here.current = d
     d.defaultView.addEventListener('pagehide', () => setComing(true))
     fault.current = null
     left.current = null
     const health = (tree: Tree) => {
-      hush(d, latest.current.model.git)
-      const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
+      const complaint = hush(d, latest.current.model.git)
+      if (complaint?.el.shadowRoot) watcher.observe(complaint.el.shadowRoot, COMPLAINING)
       // A click puts it away, and the page is as empty as before.
-      if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
-      latest.current.onHealth(overlay || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null))
+      if (complaint?.message && !fault.current?.caught) fault.current = { message: complaint.message, at: performance.now(), caught: false }
+      const { message = null, caught = false } = fault.current ?? {}
+      const empty = !tree.roots.length
+      if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
+      latest.current.onHealth(complaint?.message || (caught || empty ? message : null), false)
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -293,6 +304,7 @@ export function DeviceFrame(props: Props) {
     let rest = 0
     let waking = 0
     let patience = 100
+    let tries = 0
     const refresh = () => {
       if (queued) return
       queued = true
@@ -315,7 +327,8 @@ export function DeviceFrame(props: Props) {
           rest = now + Math.max(200, (now - start) * 10)
           // An app that takes over a page of the server changes nothing on it, so nothing tells of that.
           clearTimeout(waking)
-          if (isAsleep(d, tree)) waking = window.setTimeout(refresh, (patience = Math.min(patience * 1.5, 5000)))
+          // Blocks that the site has put on the page as ready markup stay unknown to its app for good.
+          if (tries++ < TRIES && isAsleep(d, tree)) waking = window.setTimeout(refresh, (patience = Math.min(patience * 1.5, 5000)))
         })
       const wait = rest - performance.now()
       if (wait > 0) setTimeout(run, wait)
@@ -337,9 +350,11 @@ export function DeviceFrame(props: Props) {
       if (typing.current || records.every((r) => r.attributeName === 'style')) return follow()
       texts ||= records.some((r) => r.type === 'characterData' || r.type === 'childList')
       patience = 100
+      tries = 0
       refresh()
     }
-    new MutationObserver(changed).observe(d, {
+    const watcher = new MutationObserver(changed)
+    watcher.observe(d, {
       childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'],
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
@@ -395,6 +410,14 @@ export function DeviceFrame(props: Props) {
       if (said.some((part) => typeof part === 'string' && part.includes('The above error occurred in'))) failed((said.find((part) => (part as Error | null)?.message) as Error | undefined)?.message, true)
       error.apply(log, said)
     }
+    const heard = () => {
+      if (faultIn(d) !== undefined) return failed(faultIn(d), true)
+      // The part that was broken is made anew.
+      fault.current = null
+      refresh()
+    }
+    d.defaultView.addEventListener(FAULT, heard)
+    if (faultIn(d) !== undefined) heard()
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()
@@ -408,7 +431,7 @@ export function DeviceFrame(props: Props) {
   useEffect(() => {
     if (!fault.current || performance.now() - fault.current.at < 1500) return
     fault.current = null
-    latest.current.onHealth(null)
+    latest.current.onHealth(null, false)
   }, [model.edits, path])
 
   // Follow links clicked in "use the site" mode, so both frames stay on one page.

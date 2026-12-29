@@ -6,6 +6,7 @@ import { states, STATE_KEY } from '../src/states.js'
 /** A page with the script in it, whose server always has two records. */
 function page(state, { framed = true } = {}) {
   const asked = []
+  const told = []
   class XMLHttpRequest {
     get responseText() { return '' }
     get response() { return '' }
@@ -14,7 +15,7 @@ function page(state, { framed = true } = {}) {
   }
   const window = {
     parent: null,
-    fetch: async (url) => (asked.push(url), Response.json({ total: 2, hasMore: true, items: [{ id: 1 }, { id: 2 }], owner: { name: 'A', roles: ['x'] } })),
+    fetch: async (url, init) => (asked.push(url), told.push(new Headers(init?.headers).get('x-tasweer-state')), Response.json({ total: 2, hasMore: true, items: [{ id: 1 }, { id: 2 }], owner: { name: 'A', roles: ['x'] } })),
   }
   window.parent = framed ? {} : window
   vm.runInNewContext(states('/'), {
@@ -22,7 +23,7 @@ function page(state, { framed = true } = {}) {
     location: { href: 'http://localhost:5173/list', origin: 'http://localhost:5173' },
     sessionStorage: { getItem: (key) => (key === STATE_KEY ? state : null) },
   })
-  return { window, asked }
+  return { window, asked, told }
 }
 
 test('пустое состояние: списки без записей, остальное на месте', async () => {
@@ -55,4 +56,19 @@ test('вход, файлы сайта и страница вне редакто�
   const { window, asked } = page('error', { framed: false })
   await window.fetch('/api/items')
   assert.equal(asked.length, 1)
+})
+
+test('куски страницы, которые собирает сервер сайта, он собирает с тем же состоянием', async () => {
+  const { window, told } = page('empty')
+  const answers = [
+    await window.fetch('/teas?_rsc=1a2b', { headers: { rsc: '1' } }),
+    await window.fetch('/_next/data/development/teas.json'),
+    await window.fetch(new Request('http://localhost:5173/teas', { method: 'POST', headers: { 'next-action': 'a1' } })),
+  ]
+  assert.deepEqual(told, ['empty', 'empty', 'empty'])
+  assert.equal((await answers[1].json()).items.length, 2, 'и второй раз их никто не меняет')
+  assert.equal(window.tasweerState.caught, 0)
+  await window.fetch('/logo.svg')
+  await window.fetch('https://other.example/teas?_rsc=1a2b')
+  assert.deepEqual(told.slice(3), [null, null], 'остальным об этом знать незачем')
 })

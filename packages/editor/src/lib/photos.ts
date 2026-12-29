@@ -2,7 +2,7 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Seam, type Shown, type Whole } from "@/lib/api"
+import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, pictureFiles, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Seam, type Shown, type Whole } from "@/lib/api"
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter, recast } from "@/lib/lighter"
@@ -57,14 +57,28 @@ export function pictureIn({ doms }: TreeNode, draws = none): Element | null {
   return found.length === 1 ? found[0] : null
 }
 
+const givenBy = (dom: Element) => (isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom))
+/** The address of a picture of the site. Null for one that is written out in the code, and for one that only lives in the memory of the page. */
+function addressIn(dom: Element): URL | null {
+  const given = givenBy(dom)
+  const url = given ? URL.parse(given, dom.ownerDocument.baseURI) : null
+  return url && /^(data|blob):$/.test(url.protocol) ? null : url
+}
+/** Next and Nuxt make a picture as large as the page wants it, and tell in its address which one it is: `/_next/image?url=%2Fphoto.png&w=640`, `/_ipx/w_640/photo.png`. */
+function made({ origin, pathname, searchParams }: URL): string | null {
+  if (origin !== location.origin) return null
+  const [, base, ours] = pathname.match(/^(.*)\/_ipx\/[^/]+\/(.+)$/) ?? []
+  if (ours) return /^https?:/.test(ours) ? ours : `${base}/${ours}`
+  return /\/_next\/image\/?$/.test(pathname) ? searchParams.get("url") : null
+}
+
 /** How the site itself calls the picture. One that only lives in the memory of the page has no address, and a drawing of the code is known by what it says. */
 export function sourceOf(dom: Element): string | null {
   if (isDrawing(dom)) return saidBy(dom)
-  const given = isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom)
-  if (!given || given.startsWith("data:")) return given || null
-  const url = URL.parse(given, dom.ownerDocument.baseURI)
-  if (!url || url.protocol === "blob:") return null
-  return url.origin === location.origin ? url.pathname + url.search : url.href
+  const url = addressIn(dom)
+  if (url) return made(url) ?? (url.origin === location.origin ? url.pathname + url.search : url.href)
+  const given = givenBy(dom)
+  return given?.startsWith("data:") ? given : null
 }
 
 /** The other site that a picture comes from. */
@@ -72,7 +86,7 @@ export const hostOf = (src: string | null) => (src && /^https?:/i.test(src) ? ne
 
 /** What the file behind an address is called. */
 export function fileName(src: string): string {
-  const name = src.startsWith("data:") ? "" : src.split(/[?#]/)[0].split("/").at(-1)!
+  const name = pictureFiles.get(src)?.split("/").at(-1) ?? (src.startsWith("data:") ? "" : src.split(/[?#]/)[0].split("/").at(-1)!)
   try {
     return decodeURIComponent(name)
   } catch {
@@ -188,8 +202,13 @@ export function bentTo(dom: Element, file: string, { width, height }: Size): Siz
   return box.width && box.height && off > Math.max(PIXELS, box.width * ROUGHLY) ? box : null
 }
 
-/** The page takes one of several files for its screen, so the one that is seen says little of the others. */
-export const isOneOfMany = (dom: Element) => dom.hasAttribute("srcset") || dom.parentElement?.localName === "picture"
+/** The page takes one of several files for its screen, so the one that is seen says little of the others. Those that the site makes itself all come from one. One that is drawn into its address only keeps the place until the others come. */
+export function isOneOfMany(dom: Element) {
+  if (dom.parentElement?.localName === "picture") return true
+  if (!dom.hasAttribute("srcset")) return false
+  const url = addressIn(dom)
+  return !url || made(url) === null
+}
 
 /** The block that something put at a place is going to be in. */
 const boxAt = (tree: Tree, place: Place) => {

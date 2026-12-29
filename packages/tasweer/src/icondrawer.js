@@ -1,0 +1,123 @@
+// The thread that iconbook.js asks: it has the sets of icons, and the framework that draws them.
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { isMainThread, parentPort } from 'node:worker_threads'
+
+/** What tells one drawing from another. How large it is, how thick its lines are and its colours do not. */
+const TELLS = /^(d|points|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|width|height|transform)$/
+/** Where the lines of a drawing go, the same for one of the page and for one that is drawn here. */
+export const shapeOf = (markup) =>
+  [...markup.matchAll(/<([a-z][\w-]*)((?:\s+[^\s=/>]+(?:="[^"]*")?)*)\s*\/?>/gi)].slice(1).flatMap(([, tag, attributes]) => {
+    const told = [...attributes.matchAll(/([^\s=]+)="([^"]*)"/g)].filter(([, name]) => TELLS.test(name)).map(([, name, value]) => `${name}=${value}`).sort()
+    return told.length ? [[tag, ...told].join(' ')] : []
+  }).join('\n')
+
+/** Some sets draw each of their icons in several ways, and the page may say in one place for all which one it is. */
+const WAYS = [
+  [/iconsax/, 'variant', ['Linear', 'Outline', 'Broken', 'Bold', 'Bulk', 'TwoTone']],
+  [/phosphor/, 'weight', ['regular', 'thin', 'light', 'bold', 'fill', 'duotone']],
+]
+/** What an icon may have been told: that which is known, and then the rest. */
+function looksLike(source, look) {
+  const [, setting, values] = WAYS.find(([set]) => set.test(source)) ?? []
+  return setting && !(setting in look) ? [look, ...values.map((value) => ({ ...look, [setting]: value }))] : [look]
+}
+
+/** The React of the project. */
+function drawnByReact(need) {
+  const { createElement } = need('react')
+  const { renderToStaticMarkup } = need('react-dom/server')
+  return {
+    isComponent: (one) => typeof one === 'function' || /forward_ref|memo/.test(String(one?.$$typeof)),
+    draw: (one, props) => renderToStaticMarkup(createElement(one, props)),
+  }
+}
+/** What a component calls itself. The names that a set gives it are others. */
+export const callsItself = (one) => [...new Set([one, one?.render, one?.type, one?.type?.render].flatMap((o) => (o && /^(object|function)$/.test(typeof o) ? [o.displayName, o.name] : [])).filter((name) => typeof name === 'string' && name))]
+
+/** Icons called alike. With more of them the names say nothing. */
+const FEW = 5
+
+/** Most packages have something for `require`, and with some of them only an import works out. */
+async function read(source, from) {
+  try {
+    return createRequire(from)(source)
+  } catch {
+    return import(import.meta.resolve(source, pathToFileURL(from)))
+  }
+}
+
+export async function openSet(source, from) {
+  const set = await read(source, from)
+  const { isComponent, draw } = drawnByReact(createRequire(from))
+  // One icon may go by several names: Home, HomeIcon, LucideHome. The plainest is the first.
+  const names = new Map()
+  for (const [name, one] of Object.entries(set).sort(([a], [b]) => a.length - b.length)) if (/^[A-Z]/.test(name) && isComponent(one)) names.set(one, [...(names.get(one) ?? []), name])
+  const called = new Map()
+  for (const one of names.keys()) for (const name of callsItself(one)) called.set(name, [...(called.get(name) ?? []), one])
+  /** Some of what a set gives is no icon and fails on its own. */
+  const markupOf = (one, look) => {
+    try {
+      return draw(one, look).match(/<svg\b[^>]*>(?!<\/svg>)[\s\S]*<\/svg>/)?.[0] ?? null
+    } catch {
+      return null
+    }
+  }
+  const shapes = new Map()
+  return {
+    source,
+    all: [...names.values()].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })),
+    draw: (name, look) => markupOf(set[name], look),
+    /** Those that a component may be, by what it calls itself. */
+    calledSo(all) {
+      const found = [...new Set(all.flatMap((name) => called.get(name) ?? []))]
+      return found.length > FEW ? [] : found.map((one) => ({ names: names.get(one), draw: (look) => markupOf(one, look) }))
+    },
+    /** The names of the icon that has this shape. */
+    shapedSo(shape, look) {
+      const key = JSON.stringify(look)
+      if (!shapes.has(key)) shapes.set(key, new Map([...names].map(([one, names]) => [shapeOf(markupOf(one, look) ?? ''), names])))
+      return shapes.get(key).get(shape) ?? null
+    },
+  }
+}
+
+/** Several sets may have the same drawing by the same name, and then only the code tells which is meant. */
+export function findIn(sets, { svg, makers }) {
+  const shape = shapeOf(svg)
+  if (!shape) return []
+  const inEach = (find) => sets.flatMap((set) => {
+    const made = find(set)
+    return made ? { source: set.source, ...made } : []
+  })
+  for (const { called, look } of makers) {
+    const found = inEach((set) => {
+      for (const one of set.calledSo(called)) for (const told of looksLike(set.source, look)) if (shapeOf(one.draw(told) ?? '') === shape) return { names: one.names, look: told }
+    })
+    if (found.length) return found
+  }
+  // Some have no names of their own, and some are not known to the page by any.
+  const look = makers.at(-1)?.look ?? {}
+  return inEach((set) => {
+    for (const told of looksLike(set.source, {})) {
+      const names = set.shapedSo(shape, told)
+      if (names) return { names, look: { ...told, ...look } }
+    }
+  })
+}
+
+if (!isMainThread) {
+  const sets = new Map()
+  /** Null for one that is not installed, or is made for browsers only. */
+  const setOf = ({ source, from }) => {
+    if (!sets.has(source)) sets.set(source, openSet(source, from).catch(() => null))
+    return sets.get(source)
+  }
+  const answer = async ({ all, draw, find, names, look, ...about }) => {
+    if (all) return (await setOf(all))?.all ?? null
+    if (find) return findIn((await Promise.all(find.map(setOf))).filter(Boolean), about)
+    const set = await setOf(draw)
+    return names.map((name) => set?.draw(name, look) ?? null)
+  }
+  parentPort.on('message', async ({ id, ...asked }) => parentPort.postMessage({ id, answer: await answer(asked) }))
+}

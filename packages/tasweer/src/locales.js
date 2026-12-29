@@ -18,7 +18,11 @@ const isPlace = (name, home) => {
 export const mayHold = (rel) => isPlace(rel.split('/').at(-1), rel.split('/').slice(0, -1).some((d) => HOME.test(d)))
 
 function* walk(dir, home = false, depth = 0) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+  let entries = []
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {} // It may not be read, or is gone by now.
+  for (const e of entries) {
     if (e.name.startsWith('.') || SKIP.has(e.name)) continue
     const full = path.join(dir, e.name)
     if (e.isDirectory() && depth < 9) yield* walk(full, home || HOME.test(e.name), depth + 1)

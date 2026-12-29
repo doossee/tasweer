@@ -5,6 +5,7 @@ import { StartError } from './errors.js'
 import { frontOf, standBefore } from './front.js'
 import { srcOf } from './platforms/nuxt.js'
 import tasweer from './plugin.js'
+import { plainParts } from './sitemap.js'
 
 const STAGE = '/__tasweer/stage'
 /** The page without anything of its own. */
@@ -16,7 +17,7 @@ const LEAVE = `export default Object.assign((event) => {
 }, { __is_handler__: true })
 `
 /** Nuxt Image makes a picture as large as the page wants it. */
-const SIZED = /^\/_ipx\/[^/]+(?=\/)/
+const SIZED = /^_ipx\/[^/]+\//
 const posix = (file) => file.split(path.sep).join('/')
 
 /** Pages one by one, with the files of those that they stand in: `[{ path: '/shop', file, children: [{ path: ':id()' }] }]`. */
@@ -29,8 +30,8 @@ function flat(pages, parent = '', around = []) {
     return [{ path: plainPath(whole), file, layout: meta?.layout, around }, ...rest]
   })
 }
-/** `/shop/:id()` as it is written in a router of React, and `/docs/:slug(.*)*`, which may be anything, without its end. */
-const plainPath = (at) => at.replace(/\/:[\w-]+\((?:\\.|[^()])*\)[*+]/g, '').replace(/\((?:\\.|[^()])*\)/g, '').replace(/\/:[\w-]+\?/g, '').replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') || '/'
+/** `/shop/:id()` as other routers write it, without what may be left out. */
+const plainPath = (at) => plainParts(at).replace(/\/:[\w-]+\?/g, '').replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') || '/'
 
 /**
  * The module for one start of a site. Nuxt starts itself anew when its settings change, and calls it once more.
@@ -115,7 +116,7 @@ export function moduleFor(root) {
       // Many versions keep the modules that pages are made of in another process, and tell it only of what the watcher has seen.
       stale: (server, file) => server.watcher.emit('all', 'change', file),
       opened: front.opened,
-      known: { tailwind: () => isTold, names: namesNow, pages: pagesNow, plain: (route) => route.replace(SIZED, ''), addressed: /^Nuxt(Img|Picture)$/, folders: { '~/': options.srcDir === root ? '' : `${rel(options.srcDir)}/` } },
+      known: { tailwind: () => isTold, names: namesNow, pages: pagesNow, plain: (address) => (address.startsWith(base) ? base + address.slice(base.length).replace(SIZED, '') : address), addressed: /^Nuxt(Img|Picture)$/, folders: { '~/': options.srcDir === root ? '' : `${rel(options.srcDir)}/` } },
     })]
   }
   return Object.assign(module, { address: null, failure: null })

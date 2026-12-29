@@ -2,6 +2,7 @@
 // page of the site gets the scripts of the editor on its way out. Vite does the latter by itself only for an index.html.
 
 import { mayHold } from './locales.js'
+import { STATE_KEY, STATE_TOLD } from './states.js'
 
 const fronts = new WeakMap()
 
@@ -118,8 +119,17 @@ export function dress(req, res, head, { instead = () => null } = {}) {
   }
 }
 
-/** The editor says so in a cookie: whoever makes the pages has to know that the data of this one are to be other than they are. In a window of its own the site is as always. */
-const inState = ({ headers }) => headers['sec-fetch-dest'] !== 'document' && /(?:^|;\s*)tasweer-state=\w/.test(headers.cookie ?? '')
+/**
+ * The data of a page are to be other than they are: "empty", "error" or "loading". Whoever makes the pages has to know that. A frame of the
+ * editor says it in a cookie, with the port in its name, since all sites of this computer have the same ones. A window of the site has it
+ * too, and there the site is as always. So what a page asks for later says it by itself.
+ */
+export function stateOf({ headers }) {
+  if (headers[STATE_TOLD]) return headers[STATE_TOLD]
+  if (headers['sec-fetch-dest'] && !/^i?frame$/.test(headers['sec-fetch-dest'])) return null
+  const name = `${STATE_KEY}-${headers.host?.match(/:(\d+)$/)?.[1] ?? ''}`
+  return headers.cookie?.split(/;\s*/).find((one) => one.startsWith(`${name}=`))?.slice(name.length + 1) || null
+}
 
 const later = () => {
   let done
@@ -156,7 +166,7 @@ export function frontOf({ base, bare = () => {} }) {
       }
       if (isForPage(req)) {
         // The words of a language the framework may take from the disk itself, while the browser gets them from the desk.
-        if (told.desk.dataSource() || inState(req) || told.desk.project.edits.some(({ file }) => mayHold(file))) bare(req)
+        if (told.desk.dataSource() || stateOf(req) || told.desk.project.edits.some(({ file }) => mayHold(file))) bare(req)
         dress(req, res, told.head)
       }
       rest()
@@ -175,3 +185,17 @@ export function frontOf({ base, bare = () => {} }) {
     },
   }
 }
+
+/** A button on the site itself that leads to the editor. */
+export const launcher = (base) => `
+if (window.top === window) {
+  const a = document.createElement('a')
+  a.textContent = 'Редактировать'
+  a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search)
+  a.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 16px;border-radius:8px;background:#1e1e1e;color:#fff;font:500 14px/20px system-ui;text-decoration:none'
+  a.onclick = () => { a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search) }
+  document.readyState === 'loading' ? addEventListener('DOMContentLoaded', () => document.body.append(a)) : document.body.append(a)
+}`
+
+/** Scripts as text, for a page that Vite does not see. */
+export const scriptsOf = (scripts) => scripts.map(({ attrs = {}, children = '' }) => `<script${Object.entries(attrs).map(([name, value]) => ` ${name}="${value}"`).join('')}>${children.replace(/<\/(?=script)/gi, '<\\/')}</script>`).join('')

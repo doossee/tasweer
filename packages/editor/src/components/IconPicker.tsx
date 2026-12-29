@@ -70,7 +70,7 @@ export function IconPicker({ model, doc, icon = null, onTry, onPick, children, f
   useEffect(() => {
     let on = true
     setSet(undefined)
-    void setOn(doc, source).then((set) => on && setSet(set))
+    void setOn(model, doc, source).then((set) => on && setSet(set))
     return () => void (on = false)
   }, [doc, source])
   const look = useMemo(() => lookIn(model, source, icon), [source])

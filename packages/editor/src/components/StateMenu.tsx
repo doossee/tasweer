@@ -37,7 +37,7 @@ export function StateMenu({ state, onPick }: { state: PageState; onPick(state: P
 const PATIENCE = 2500
 
 /** Says which state is on screen, and when the page has nothing to show it with. */
-export function StateNote({ state, doc, onBack }: { state: PageState; doc: Document | undefined; onBack(): void }) {
+export function StateNote({ state, doc, problem, onBack }: { state: PageState; doc: Document | undefined; problem: string | null; onBack(): void }) {
   const [idle, setIdle] = useState(false)
   useEffect(() => {
     setIdle(false)
@@ -46,7 +46,9 @@ export function StateNote({ state, doc, onBack }: { state: PageState; doc: Docum
   }, [doc, state])
   return (
     <CanvasNote data-state-note="">
-      <span>{idle ? "Эта страница не запрашивает данные, другого состояния у неё нет" : `Состояние: ${STATES[state].label.toLowerCase()}`}</span>
+      <span title={problem ?? undefined}>
+        {problem ? "Для этого состояния у страницы нет своего вида, она ломается" : idle ? "Эта страница не запрашивает данные по сети, поэтому другого её состояния здесь не показать" : `Состояние: ${STATES[state].label.toLowerCase()}`}
+      </span>
       <Button size="sm" variant="secondary" onClick={onBack}>
         Как есть
       </Button>

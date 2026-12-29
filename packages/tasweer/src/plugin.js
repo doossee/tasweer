@@ -5,6 +5,7 @@ import path from 'node:path'
 import { isVue } from './config.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
+import { launcher, scriptsOf } from './front.js'
 import { entryOf } from './gate.js'
 import { HEAD, restOf } from './head.js'
 import { iconsModule } from './iconset.js'
@@ -12,10 +13,10 @@ import { LOST, PAGE, pageModule } from './phrases.js'
 import { needsReload } from './reload.js'
 import { editorOf } from './registry.js'
 import { shim } from './remote.js'
-import { isPicture } from './sources.js'
+import { decoded, isPicture } from './sources.js'
 import { stageModule } from './stage.js'
 import { iconsOfVue, stageOfVue } from './vue.js'
-import { withDrafts } from './styles.js'
+import { isSheet, tailwindOf, withDrafts, withSource } from './styles.js'
 import { states } from './states.js'
 
 const STAGE = 'virtual:tasweer-stage'
@@ -38,8 +39,8 @@ const asksMore = (id) => /\?(?!import\b|t=|v=)/.test(id) && isPicture(id.split('
 /** Vite 6 and newer keep the browser's modules in an environment; before that they belonged to the server. */
 const clientOf = (server) =>
   server.environments?.client ?? { pluginContainer: server.pluginContainer, moduleGraph: server.moduleGraph, reloadModule: (mod) => server.reloadModule(mod) }
-/** What a server keeps for other places than the browser. */
-const graphsOf = (server) => (server.environments ? Object.entries(server.environments).flatMap(([name, env]) => (name === 'client' ? [] : [env.moduleGraph])) : [server.moduleGraph])
+/** What a server keeps for other places than the browser. Before Vite 6 it was one with what it keeps for the browser: whoever forgets a module there, forgets it everywhere. */
+const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap(([name, env]) => (name === 'client' ? [] : [env.moduleGraph]))
 
 /**
  * What a framework that has Vite inside knows of its site, and what it does with the desk.
@@ -70,7 +71,6 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   let desk = null
   let config
   let classFile
-  /** Tailwind reads a style sheet anew only when a file that it is made of has become newer on the disk, and drafts are not there. This one is a part of it, and is touched instead. */
   let touchFile
   /** The style sheets that Tailwind makes something of. Some come with a package. */
   const sheets = new Set()
@@ -123,7 +123,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       writeClasses()
       server.ws.on(LOST, desk.lost)
       server.watcher.on('all', (event, file) => isTelling || desk.seen(event, file))
-      if (site) return site.opened({ desk, head: () => inHead(runs()), stage: () => inHead([...runs(true), { attrs: moduleAt(STAGE + INSIDE) }]) })
+      if (site) return site.opened({ desk, head: () => scriptsOf(runs()), stage: () => scriptsOf([...runs(true), { attrs: moduleAt(STAGE + INSIDE) }]) })
       server.middlewares.use(desk.handle)
       server.httpServer?.once('close', desk.close)
     },
@@ -161,7 +161,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       if (asked) return `export default ${JSON.stringify(text)}`
       // Vite looks for the pictures of a stylesheet on the disk.
       return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
-        const file = path.posix.join(path.posix.dirname(rel), decodeURIComponent(address))
+        const file = path.posix.join(path.posix.dirname(rel), decoded(address))
         return project.drawing(file) ? `url(${quote}${draftedAt(file)}${quote})` : all
       }) : text
     },
@@ -173,14 +173,10 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const { project, phrases } = desk
         const [file, query] = id.split('?')
         if (query && !/^(t|v)=/.test(query)) return
-        const [isNew, isOld] = file.endsWith('.css') ? [/@import\s+["']tailwindcss/.test(code), /@tailwind\s+utilities/.test(code)] : []
-        if (isNew || isOld) sheets.add(path.normalize(file))
-        if (isNew) {
-          // Lets Tailwind generate classes that exist only in drafts so far.
-          const touched = path.relative(path.dirname(file), touchFile).split(path.sep).join('/')
-          return { code: `${code}\n@source ${JSON.stringify(classFile.split(path.sep).join('/'))};\n@import ${JSON.stringify(touched)};\n`, map: null }
-        }
-        if (isOld) return site?.tailwind?.() ? undefined : { code: await withDrafts(code, path.normalize(file), { root, classFile, classes: () => project.draftClasses() }), map: null }
+        const version = isSheet(file) ? tailwindOf(code, path.normalize(file), root) : null
+        if (version) sheets.add(path.normalize(file))
+        if (version === 4) return { code: withSource(code, file, { classFile, touchFile }), map: null }
+        if (version === 3) return site?.tailwind?.() ? undefined : { code: await withDrafts(code, path.normalize(file), { root, classFile, classes: () => project.draftClasses() }), map: null }
         if (!project.isSource(path.normalize(file))) return void phrases.take(project.rel(path.normalize(file)), code)
         const from = desk.page
         let mod
@@ -263,7 +259,9 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       if (spare || options?.ssr || !scripts.has(file) || (query && !/^(t|v)=/.test(query))) return
       last.set(file, `${scripts.get(file)}\0${code.match(HANDED)?.[1] ?? ''}`)
       if (!had.has(file)) return
-      return { code: `${code.replace(REDRAWN, '')}\nexport const _rerender_only = ${had.get(file) === last.get(file)}`, map: null }
+      // The page asks for the same code once more, with a later time in the address, when something that the script imports is another one. Then all of the component has to be made anew.
+      const isFirst = `!(new URL(import.meta.url).searchParams.get("t") > ${Date.now()})`
+      return { code: `${code.replace(REDRAWN, '')}\nexport const _rerender_only = ${had.get(file) === last.get(file) && isFirst}`, map: null }
     },
   }
   /** Files of Vue without their templates. */
@@ -302,7 +300,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   const behind = (address) => {
     const [route] = address.split(/[?#]/)
     if (!route.startsWith(config.base)) return null
-    const [, whole, near] = decodeURIComponent(route.slice(config.base.length)).match(/^(?:@fs\/(.+)|(.+))$/) ?? []
+    const [, whole, near] = decoded(route.slice(config.base.length)).match(/^(?:@fs\/(.+)|(.+))$/) ?? []
     const file = whole ? desk.project.rel(path.resolve('/', whole)) : near ? desk.project.rel(path.join(config.root, near)) : null
     return file?.startsWith('../') ? null : file
   }
@@ -341,7 +339,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       if (files.some((file) => /\.(css|scss|sass|less)$/.test(file))) fs.writeFileSync(touchFile, '')
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
       let whole = shownPage !== null && files.includes(HEAD) && restOf(project.shownText(HEAD) ?? '') !== shownPage
-      const others = [server, ...makers].flatMap(graphsOf)
+      const others = [...graphsOf(server), ...[...makers].flatMap((maker) => (maker.environments ? graphsOf(maker) : [maker.moduleGraph]))]
       for (const file of targets) {
         const rel = project.rel(file)
         for (const graph of others) for (const mod of graph.getModulesByFile(posix(file)) ?? []) graph.invalidateModule(mod, new Set(), Date.now(), true)
@@ -411,16 +409,3 @@ export default function tasweer(given = {}, chosen = false, site = null) {
 
   return [plugin, page, redraw]
 }
-
-const launcher = (base) => `
-if (window.top === window) {
-  const a = document.createElement('a')
-  a.textContent = 'Редактировать'
-  a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search)
-  a.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 16px;border-radius:8px;background:#1e1e1e;color:#fff;font:500 14px/20px system-ui;text-decoration:none'
-  a.onclick = () => { a.href = ${JSON.stringify(base)} + '__tasweer/?path=' + encodeURIComponent(location.pathname + location.search) }
-  document.readyState === 'loading' ? addEventListener('DOMContentLoaded', () => document.body.append(a)) : document.body.append(a)
-}`
-
-/** The same scripts as text, for a page that Vite does not see. */
-const inHead = (scripts) => scripts.map(({ attrs = {}, children = '' }) => `<script${Object.entries(attrs).map(([name, value]) => ` ${name}="${value}"`).join('')}>${children.replace(/<\/(?=script)/gi, '<\\/')}</script>`).join('')

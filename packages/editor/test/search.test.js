@@ -4,7 +4,7 @@ import './alias.js'
 
 globalThis.location = { origin: 'http://localhost:5173' }
 const { SITE } = await import('../src/lib/api.ts')
-const { learnPages, pageName, pagesOf, placeName } = await import('../src/lib/search.ts')
+const { isAmong, learnPages, learnRoutes, pageName, pageOf, pagesOf, placeName } = await import('../src/lib/search.ts')
 
 /** An element with one phrase, which is as many texts as there are parts in it. */
 const said = (phrase) => {
@@ -45,4 +45,27 @@ test('an address without a name is told without its keys', () => {
   assert.equal(placeName('/orders/120045/print'), '/orders/…/print')
   assert.equal(placeName('/settings/notifications-of-the-team/42'), '/settings/notifications-of-the-team/42')
   assert.equal(placeName('/board'), 'Main board')
+})
+
+test('страница с открытым концом адреса открывается там, где её уже видели', () => {
+  const all = (...routes) => pagesOf(routes, '/')
+  assert.ok(all('/docs/:slug*').includes('/docs'), 'начало раздела есть и без продолжения')
+  assert.ok(!all('/blog/:slug+').some((path) => path.startsWith('/blog')), 'а такой страницы самой по себе нет')
+  learnPages(page('/', ['Дом'], [['/blog/2026/tea', 'Чай'], ['/docs/start', 'Начало']]))
+  assert.ok(all('/blog/:slug+').includes('/blog/2026/tea'))
+  assert.deepEqual([pageName('/blog/2026/tea'), pageName('/docs/start')], ['Чай', 'Начало'])
+})
+
+test('адрес принадлежит той странице, которая названа точнее', () => {
+  learnPages(page('/', null, [['/contacts', 'Контакты'], ['/teas/new', 'Новый чай'], ['/about/team', 'Команда']]))
+  // Пока о сайте ничего не известно, подходит любая.
+  assert.equal(isAmong(['/teas/:id'], '/teas/new'), true)
+  learnRoutes(['/', '/contacts', '/teas/new', '/teas/:id', '/docs', '/docs/:slug*', '/:slug*'])
+  assert.deepEqual([isAmong(['/teas/:id'], '/teas/new'), isAmong(['/teas/:id'], '/teas/7'), isAmong(['/teas/:id', '/teas/new'], '/teas/new')], [false, true, true])
+  assert.deepEqual(['/', '/contacts', '/teas/7', '/about/team', '/a/b/c'].map((at) => isAmong(['/:slug*'], at)), [false, false, false, true, true])
+  assert.deepEqual([isAmong(['/docs/:slug*'], '/docs'), isAmong(['/docs/:slug*'], '/docs/a/b')], [false, true])
+  const to = pageOf(['/:slug*'], '/contacts')
+  assert.ok(to !== '/contacts' && isAmong(['/:slug*'], to), 'на странице контактов этого нет, а на той, что открывается, есть')
+  assert.equal(pageOf(['/docs/:slug*', '/docs'], '/contacts'), '/docs/start')
+  learnRoutes([])
 })

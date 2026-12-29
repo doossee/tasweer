@@ -108,23 +108,35 @@ export function learnPages(doc: Document) {
 const seen = () => [...new Set(Object.values(names).flatMap((found) => [...found.keys()]))]
 
 const isOpenPart = (part: string) => /^[:$]/.test(part)
+/** ":slug*" at the end of a route stands for as many parts as there are, and ":slug+" for one at least. */
+const OPEN_END = /\/:[\w-]+([*+])$/
 const partsOf = (path: string) => path.replace(/[?#].*$/, "").split("/").filter(Boolean)
 /** "/tenants/:id" is the address of "/tenants/42". */
 function isAt(route: string, path: string) {
-  const [asked, given] = [partsOf(route), partsOf(path)]
-  return asked.length === given.length && asked.every((part, i) => isOpenPart(part) || part === given[i])
+  const [, end] = route.match(OPEN_END) ?? []
+  const [asked, given] = [partsOf(route.replace(OPEN_END, "")), partsOf(path)]
+  const isLong = end ? given.length >= asked.length + Number(end === "+") : given.length === asked.length
+  return isLong && asked.every((part, i) => isOpenPart(part) || part === given[i])
 }
+/** Every route of the site, once they have been asked for. */
+let all: string[] = []
+export const learnRoutes = (routes: string[]) => void (all = routes)
+/** What each part of a route leaves open. Of two that fit an address a router takes the one that says more of it, and an open end is the last. */
+const openness = (route: string) => partsOf(route).map((part) => (!isOpenPart(part) ? 0 : OPEN_END.test(`/${part}`) ? 2 : 1)).join("")
+/** Whether what is open at this address is a page of one of these routes. */
+export const isAmong = (routes: string[], path: string) =>
+  routes.some((route) => isAt(route, path) && !all.some((other) => !routes.includes(other) && isAt(other, path) && openness(other) < openness(route)))
 /** Where a page of the router can be opened. One of many like it needs an address that has been seen. */
 function addressOfPage(route: string): string | null {
-  if (!partsOf(route).some(isOpenPart)) return route
-  return seen().find((path) => isAt(route, path)) ?? null
+  const least = route.endsWith("*") ? route.replace(OPEN_END, "") || "/" : route
+  if (!partsOf(least).some(isOpenPart) && isAmong([route], least)) return least
+  return seen().find((path) => isAmong([route], path)) ?? null
 }
 /** The page that leads to one of many: "/tenants" for "/tenants/:id". */
 const wayTo = (route: string) => {
   const parts = partsOf(route)
   return `/${parts.slice(0, parts.findIndex(isOpenPart)).join("/")}`
 }
-export const isAmong = (routes: string[], path: string) => routes.some((route) => isAt(route, path))
 /** Which of these to open: the page that is open already, one whose address is known, or the page that leads to them. */
 export const pageOf = (routes: string[], current: string) => (isAmong(routes, current) ? current : (routes.flatMap((route) => addressOfPage(route) ?? [])[0] ?? wayTo(routes[0])))
 export const pageName = (path: string) => {
