@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { findProse, headingOver, picturesIn, piecesOf, proseAt, saidIn, seamIn, sentencesOf, writeProse } from '../src/prose.js'
+import { findProse, headingOver, picturesIn, piecesOf, proseAt, saidIn, seamIn, sentencesOf, withoutPicture, writeProse } from '../src/prose.js'
 import { open } from './site.js'
 
 const HELP = `---
@@ -244,4 +244,21 @@ test('место между кусками текста узнаётся по с
   assert.deepEqual([at({ prev: title }), at({ prev: title, next: button }), at({ prev: words('рядом.'), next: button, before: ['рядом.', 'Войти', 'введите пароль. Кнопка'] })], [null, null, 'help.md "* рядом." "\\n\\n> Нажм"'])
   // In the middle of a piece, and between pieces that do not stand side by side, there is no place.
   assert.deepEqual([at({ prev: words('Почта'), next: words('введите выданную вам почту.') }), at({ prev: words('Меню'), next: words('Готово') }), at({}), at({ prev: {}, next: {} })], [null, null, null, null])
+})
+
+test('картинка уходит из длинного текста вместе с тем, что было только ради неё', () => {
+  const without = (code) => {
+    const place = picturesIn(code).find(({ address }) => address === '/a.jpg')
+    return place && withoutPicture(code, place)
+  }
+  // A paragraph of its own goes with one of the gaps beside it, in the middle, at the beginning and at the end.
+  assert.deepEqual(['Раз.\n\n![х](/a.jpg "т")\n\nДва.\n', '---\ntitle: х\n---\n![х](/a.jpg)\n\nДва.\n', 'Раз.\n\n![х](/a.jpg)\n', 'Раз.\r\n\r\n![х](/a.jpg)\r\n\r\nДва.\r\n'].map(without), ['Раз.\n\nДва.\n', '---\ntitle: х\n---\nДва.\n', 'Раз.\n', 'Раз.\r\n\r\nДва.\r\n'])
+  // So do a link, a frame with its words and a tag that hold nothing but the picture.
+  assert.deepEqual(['[![х](/a.jpg)](https://a.uz/b_(c))', '<figure>\n  <img src="/a.jpg" alt="х">\n  <figcaption>Слова</figcaption>\n</figure>', '<p align="center">\n  <a href="/b"><img src="/a.jpg" width="200" /></a>\n</p>', '<picture>\n<source srcset="/a.webp">\n<img src="/a.jpg">\n</picture>', '![х](/a.jpg){width=300}', '> ![х](/a.jpg)', '# ![х](/a.jpg)'].map((code) => without(`${code}\n\nДва.`)), Array(7).fill('Два.'))
+  // What stands beside it stays.
+  assert.deepEqual(['Раз ![х](/a.jpg) два.', 'Раз ![х](/a.jpg), два.', '![х](/a.jpg) Раз.', '# ![х](/a.jpg) Раз', '[![х](/a.jpg) Раз](/b)', '| ![х](/a.jpg) | раз |', '![х](/a.jpg)\n![у](/b.jpg)\n', '![у](/b.jpg)\n![х](/a.jpg)\n'].map(without), ['Раз два.', 'Раз, два.', 'Раз.', '# Раз', '[Раз](/b)', '| | раз |', '![у](/b.jpg)\n', '![у](/b.jpg)\n'])
+  // A thing of a list goes too, unless it says something under the picture.
+  assert.deepEqual(['- раз\n- ![х](/a.jpg)\n- три\n', '- раз\n- ![х](/a.jpg)\n  под ней\n- три\n', '1. ![х](/a.jpg)\n\n   Под ней.\n2. два\n', '- раз\n  ![х](/a.jpg)\n- три\n'].map(without), ['- раз\n- три\n', '- раз\n- под ней\n- три\n', '1. Под ней.\n2. два\n', '- раз\n- три\n'])
+  // A cover stands for the text itself, one address may serve several pictures, and a tag of the project's own nobody knows.
+  assert.deepEqual(['---\ncover: /a.jpg\n---\n\nРаз.', '![х][a] Раз.\n\n[a]: /a.jpg\n', '<Photo src="/a.jpg" />\n\nРаз.'].map(without), [null, null, null])
 })

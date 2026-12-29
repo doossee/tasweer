@@ -26,8 +26,8 @@ import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
-import { isPressable, pressAt } from "@/lib/press"
-import { seamAt } from "@/lib/seams"
+import { isPressable, leaveOpen, pressAt } from "@/lib/press"
+import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
@@ -117,6 +117,8 @@ type Props = {
   onSwap(over: Spot, open?: (() => void) | null): void
   /** One that its frame cuts is to be moved there. */
   onMovePicture(dom: Element): void
+  /** One in the text of an article: no tag of the code shows it. */
+  onRemovePicture(photo: Spot): void
   /** Another icon was asked for in the place of this one. */
   onIcon(svg: Element, tree: Tree): void
   /** Which place of the code a picture is meant by. */
@@ -404,7 +406,7 @@ export function DeviceFrame(props: Props) {
     iframe.current!.contentWindow!.location.replace(path)
   }, [path])
 
-  // Disabled controls ignore the pointer; while editing they must still be selectable.
+  // Disabled controls ignore the pointer, and so does the whole page beside a menu that is open; while editing they must still be selectable.
   useLayoutEffect(() => {
     const d = doc()
     if (!d) return
@@ -414,7 +416,7 @@ export function DeviceFrame(props: Props) {
     if (present) return
     const style = d.createElement('style')
     style.id = QUIET
-    style.textContent = ':disabled,[aria-disabled=true],[data-disabled]{pointer-events:auto!important}'
+    style.textContent = 'body,:disabled,[aria-disabled=true],[data-disabled]{pointer-events:auto!important}'
     d.head?.append(style)
   }, [interactive, tree])
 
@@ -516,10 +518,10 @@ export function DeviceFrame(props: Props) {
   const pick = (node: TreeNode | null, options: Picking = {}) => props.onSelect(node?.id ?? null, { copy: node ? tree!.byId.get(node.id)!.indexOf(node) : 0, ...options })
 
   /** The site is used without leaving the mode: a window opens, and what is in it can be edited. */
-  const press = ({ x, y }: { x: number; y: number }) => {
+  const press = (at: { x: number; y: number }) => {
     setHover(null)
     props.onSelect(null, { stay: true })
-    pressAt(doc()!, x, y)
+    pressAt(doc()!, at)
   }
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -536,11 +538,12 @@ export function DeviceFrame(props: Props) {
     }
     const node = under(e)
     pressed.current = { x: e.clientX, y: e.clientY }
+    const at = point(e)
+    const on = seenAt(doc()!, at.x, at.y)
+    leaveOpen(doc()!, at, on, tree?.roots[0]?.doms[0])
     if (e.shiftKey) return void (node && pick(node, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
-    const at = point(e)
-    const on = seenAt(doc()!, at.x, at.y)
     if (!kept) pick(node, { at: on })
     if (node) {
       drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
@@ -971,6 +974,7 @@ export function DeviceFrame(props: Props) {
                   </MenuItem>
                 )}
                 {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{isImage(photo.dom) ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
+                {photo?.beside && textAround(model, tree!, photo.dom) && <MenuItem onSelect={() => props.onRemovePicture(photo)}>Убрать картинку</MenuItem>}
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>

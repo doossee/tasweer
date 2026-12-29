@@ -1,15 +1,44 @@
 import { lookOf } from "@/lib/tree"
 
-/** Presses what stands at a point of the site, as the mouse would. The site does not learn that ⌥ was held: a link would be saved to the disk instead of being opened. */
-export async function pressAt(doc: Document, x: number, y: number) {
-  const dom = doc.elementFromPoint(x, y)
-  const { MouseEvent, PointerEvent } = doc.defaultView as Window & typeof globalThis
+type Point = { x: number; y: number }
+
+async function pressOn(dom: Element, { x, y }: Point) {
+  const view = dom.ownerDocument.defaultView as Window & typeof globalThis
   for (const type of ["pointermove", "pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
-    const about = { bubbles: true, cancelable: true, composed: true, view: doc.defaultView, detail: 1, clientX: x, clientY: y, buttons: type.endsWith("down") ? 1 : 0 }
-    dom?.dispatchEvent(type.startsWith("pointer") ? new PointerEvent(type, { ...about, pointerId: 1, pointerType: "mouse", isPrimary: true }) : new MouseEvent(type, about))
+    const about = { bubbles: true, cancelable: true, composed: true, view, detail: 1, clientX: x, clientY: y, buttons: type.endsWith("down") ? 1 : 0 }
+    dom.dispatchEvent(type.startsWith("pointer") ? new view.PointerEvent(type, { ...about, pointerId: 1, pointerType: "mouse", isPrimary: true }) : new view.MouseEvent(type, about))
     // React does what was asked for before the next one comes.
     await null
   }
+}
+
+/** Presses what stands at a point of the site, as the mouse would. The site does not learn that ⌥ was held: a link would be saved to the disk instead of being opened. */
+export function pressAt(doc: Document, at: Point) {
+  const dom = doc.elementFromPoint(at.x, at.y)
+  if (dom) void pressOn(dom, at)
+}
+
+const DIALOG = "[role=dialog], [role=alertdialog], dialog"
+/** Whether it lies over the page and can be seen, or holds what does: libraries put their menus and lists at the end of the page, some in a box of their own. */
+const floats = (layer: Element) =>
+  [layer, ...layer.children].some((dom) => {
+    const { width, height } = dom.getBoundingClientRect()
+    return width > 1 && height > 1 && /absolute|fixed/.test(lookOf(dom).position) && dom.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+  })
+
+/**
+ * A menu or a list that is open on the site closes when someone goes on beside it, as it does there. What they have pointed at does not hear of the press.
+ * @param dom what is at the point
+ * @param app something that the app itself has drawn, and not what it has opened
+ */
+export function leaveOpen(doc: Document, at: Point, dom: Element | null, app?: Element) {
+  const layers = [...doc.body.children]
+  const indexOf = (dom?: Element | null) => layers.findIndex((layer) => dom && layer.contains(dom))
+  const page = Math.max(0, indexOf(app))
+  const own = indexOf(dom) < 0 ? page : indexOf(dom)
+  // A menu stays with the one that it has opened.
+  if (own !== page && !layers[own].matches(DIALOG) && !layers[own].querySelector(DIALOG)) return
+  if (layers.slice(own + 1).some(floats)) void pressOn(layers[own], at)
 }
 
 /** Whether something is there to be pressed. */
