@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: safari, run: 'away-app.mjs safari' }
-          - { name: chrome, run: 'away-app.mjs chrome' }
+          - { name: about, run: 'about-app.mjs x' }
+          - { name: people, run: 'disputes-app.mjs 1 ; behind-app.mjs 5' }
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
