@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { shop } from '../../tasweer/test/flutter.js'
+import './alias.js'
+
+const { isDeaf, isStaged, onlyInAll, quickOf, usualOf } = await import('../src/lib/kinds.ts')
+const { propertiesOf, stepBy, stepsOf } = await import('../src/lib/properties.ts')
+const { colorWords, typeWords } = await import('../src/lib/names.ts')
+const { homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
+const { nameOf } = await import('../src/lib/words.ts')
+
+const [HOME, BADGE, BUTTON] = ['lib/pages/home_page.dart', 'lib/widgets/app_badge.dart', 'lib/widgets/app_button.dart']
+const { project, at } = await shop()
+const model = { ...(await project.model()), platform: 'flutter' }
+const widget = (...asked) => model.elements[at(...asked)]
+
+test('widgets go by the words of a person, and those of the project by their names', () => {
+  const named = (...asked) => nameOf(model, widget(...asked))
+  assert.deepEqual([[HOME, 'Scaffold'], [HOME, 'AppBar'], [HOME, 'ListView'], [HOME, 'Row'], [HOME, 'SizedBox'], [HOME, 'ProductCard'], [BUTTON, 'FilledButton'], [BADGE, 'Container']].map((asked) => named(...asked)), ['Страница', 'Шапка', 'Список', 'Ряд', 'Промежуток', 'ProductCard', 'Кнопка', 'Блок'])
+  assert.equal(nameOf(model, { ...widget(HOME, 'ListView'), tag: 'ListView.builder' }), 'Список')
+  assert.equal(nameOf(model, { ...widget(HOME, 'Row'), tag: 'Hopscotch' }), 'Hopscotch')
+  assert.deepEqual(['headlineSmall', 'labelLarge', 'AppText.price'].map(typeWords), ['Заголовок страницы, мелкий', 'Подпись, крупная', 'price'])
+  assert.deepEqual(['onSurfaceVariant', 'AppColors.brand', 'Colors.red.shade100', 'primary/50'].map(colorWords), ['Приглушённый текст', 'Фирменный', 'red 100', 'Главный 50%'])
+})
+
+test('of a widget only that is shown which it can be told', () => {
+  assert.deepEqual(quickOf(widget(HOME, 'Text', 1)), ['fontSize', 'weight', 'color', 'align'])
+  assert.deepEqual(quickOf(widget(HOME, 'Row')), ['direction', 'gap', 'items'])
+  // Its padding is not the same on all sides.
+  assert.deepEqual(quickOf(widget(BADGE, 'Container')), ['bg', 'px', 'py', 'radius'])
+  assert.deepEqual(quickOf(widget(BUTTON, 'Icon')), ['size', 'color'])
+  assert.deepEqual(usualOf(widget(HOME, 'Row')), ['direction', 'items', 'justify', 'gap'])
+  const [text, icon, card] = [widget(HOME, 'Text', 1), widget(BUTTON, 'Icon'), widget(HOME, 'ProductCard')].map((el) => el.className)
+  assert.deepEqual(onlyInAll([text, icon], false, false), ['color'])
+  assert.deepEqual(onlyInAll([card, card], true, true), ['stretch'])
+  assert.deepEqual([isDeaf(model, widget('lib/main.dart', 'MaterialApp')), isDeaf(model, widget(HOME, 'Text'))], [true, false])
+  assert.ok(!isStaged(model, model.insertable[0].key), 'there is no page with its variants')
+})
+
+test('steps are plain numbers and names of the project, without what only a site has', () => {
+  const { theme } = model
+  const utils = (property) => stepsOf(property, theme).map((step) => step.util)
+  assert.deepEqual(utils('p').slice(0, 7), ['p-0', 'p-1', 'p-2', 'p-4', 'p-6', 'p-AppSpacing.sm', 'p-10'])
+  assert.deepEqual(utils('w').filter((util) => /auto|fit|screen|\//.test(util)), [])
+  assert.deepEqual(stepsOf('stretch', theme).map((step) => step.name), ['Всё свободное место', 'Не больше свободного места'])
+  assert.deepEqual([stepBy('stretch', 'flex-3', theme).name, stepBy('leading', 'leading-1.35', theme).name, stepBy('gap', 'gap-7', theme).px], ['Свободное место, долей: 3', '135%', 7])
+  assert.ok(propertiesOf(theme).includes('typo'))
+  assert.ok(!propertiesOf({ ...theme, typo: undefined }).includes('typo'))
+})
+
+/** A page of Flutter as the editor finds it: one canvas, and an element out of sight for each widget. */
+function page(...inside) {
+  const looks = new Map()
+  const defaultView = { innerWidth: 400, innerHeight: 800, tasweerMirror: {}, getComputedStyle: (dom) => looks.get(dom) }
+  const doc = { defaultView, querySelectorAll: () => [], documentElement: { clientWidth: 400, clientHeight: 800 } }
+  const build = ([ids, place, ...kids]) => {
+    const top = looks.size * 50
+    const dom = { ownerDocument: doc, tasweer: ids, matches: () => false, getBoundingClientRect: () => ({ left: 0, right: 400, width: 400, top, bottom: top + 40, height: 40 }) }
+    looks.set(dom, { position: 'absolute', color: 'red', getPropertyValue: (name) => (name === '--tasweer-place' ? place : '') })
+    dom.children = kids.map(build)
+    return dom
+  }
+  const root = { children: inside.map(build) }
+  doc.getElementById = (id) => (id === 'tasweer-mirror' ? root : null)
+  return { doc, root }
+}
+
+test('what stands for the widgets is read as the tree of any page', () => {
+  const [scaffold, bar, list, title, row, card] = [at(HOME, 'Scaffold'), at(HOME, 'AppBar'), at(HOME, 'ListView'), at(HOME, 'Text', 1), at(HOME, 'Row'), at(HOME, 'ProductCard')]
+  const [box, column] = [at('lib/widgets/product_card.dart', 'Container'), at('lib/widgets/product_card.dart', 'Column')]
+  // One element can be several widgets, and one between them can be of nobody in the project.
+  const { doc, root } = page([[scaffold], '', [[bar], ''], [undefined, '', [[list], '', [[title], ''], [[row], '', [[card, box], '', [[column], '']]]]]])
+  const tree = readTree(doc)
+  assert.deepEqual(tree.all.map((node) => [node.id, node.parent?.id ?? null]), [[scaffold, null], [bar, scaffold], [list, scaffold], [title, list], [row, list], [card, row], [box, card], [column, box]])
+  const dom = root.children[0].children[1].children[0].children[1].children[0]
+  assert.equal(tree.byDom.get(dom).id, box)
+  assert.equal(tree.byId.get(card)[0].doms[0], dom)
+  // A page is pressed, and a new block goes into the list on it, not beside its header.
+  assert.equal(homeIn(model, tree, tree.roots[0], null).id, list)
+  assert.deepEqual([list, title, row].map((id) => isBox(model, tree.byId.get(id)[0])), [true, false, true])
+})
+
+test('a widget floats only when the app says so', () => {
+  const { root } = page([['a'], ''], [['b'], 'absolute'])
+  assert.deepEqual(root.children.map((dom) => [lookOf(dom).position, lookOf(dom).color]), [['static', 'red'], ['absolute', 'red']])
+})
