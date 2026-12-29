@@ -8,6 +8,7 @@ import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter } from "@/lib/lighter"
 import { keep, ownFile } from "@/lib/pictures"
 import { preview, without, type Look } from "@/lib/preview"
+import { seenAt } from "@/lib/seen"
 import { blockOf, chainOf, lookOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { weightOf } from "@/lib/words"
 
@@ -35,7 +36,8 @@ const none: Draws = () => false
 
 /** The picture under a point of the page, also through a veil that lies over it. A box with nothing in it but a picture behind is one too, and with `any` so is every other box that has one. */
 export function pictureAt(doc: Document, x: number, y: number, draws = none, any = false): Element | null {
-  for (const dom of doc.elementsFromPoint(x, y)) {
+  const seen = seenAt(doc, x, y)
+  for (const dom of [...(seen?.matches("img, svg") ? [seen] : []), ...doc.elementsFromPoint(x, y)]) {
     const svg = drawingAround(dom)
     if (svg && draws(svg)) return svg
     if (isImage(dom) || (behind(dom) && (any || isEmpty(dom)))) return dom
