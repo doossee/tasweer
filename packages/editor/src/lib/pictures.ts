@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { fetchPicture, keepPicture, keptUrl, ownUrl, type OwnPicture, type Photo } from "@/lib/api"
 import { TYPE } from "@/lib/clip"
-import { GIVEN } from "@/lib/desktop"
+import { GIVEN, tell } from "@/lib/desktop"
 import { awayIn, type Away } from "@/lib/dragged"
 import { FROM_FIGMA, isOfFigma, isWritten, picturesIn, SVG } from "@/lib/pasted"
 
@@ -171,7 +171,8 @@ export function usePictures({ say, onAdded, onPaste }: Options): Pictures {
     e.preventDefault()
     data!.dropEffect = "copy"
     if (moved) return
-    const images = isFile ? [...data!.items].filter((i) => i.type.startsWith("image/")).length : 1
+    // A browser that gives the file as well does not say of what kind it is.
+    const images = isFile && !isAway(e) ? [...data!.items].filter((i) => i.type.startsWith("image/")).length : 1
     setHeld(images ? use : null)
     setSeveral(images > 1)
     // While something is held over the window this comes again and again, even when it does not move.
@@ -184,12 +185,17 @@ export function usePictures({ say, onAdded, onPaste }: Options): Pictures {
     setHeld(null)
     setMoved(null)
     if (moved) return [moved.file]
+    // They come out of another window, and that one still has the keyboard.
+    tell("front")
     const { files, types } = e.dataTransfer!
-    if (types.includes("Files")) return [...files]
+    const given = [...files]
     const away = awayOf(e)
+    const far = away?.urls.some(isFar)
+    // Some browsers give the file too, but the one that is right for their page, and that may be a small one.
+    if (types.includes("Files") && !far) return given
     if (!away) return say("Это ссылка на страницу, а не картинка. Перетащите саму картинку", true), []
-    if (away.urls.some(isFar)) say("Скачиваю картинку")
-    return fileFrom(away).then((file) => [file], (error) => (say(error.message, true), []))
+    if (far) say("Скачиваю картинку")
+    return fileFrom(away).then((file) => [file], (error) => (given.length ? given : (say(error.message, true), [])))
   }
   const onEvent = (e: Event) => {
     if (e.type === "drag") return void (own.current = performance.now())
