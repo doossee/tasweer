@@ -942,6 +942,74 @@ export const Page = ({ post }) => (
   assert.match((await site.call('image', { src: '/images/sky.jpg', ids: [site.by('img')] })).why, /приходит из данных/)
 })
 
+test('картинка статьи меняется в её файле Markdown, рядом с теми же словами', async (t) => {
+  const far = 'https://photos.example.com/sky?w=1200'
+  const site = await gallery(t, {
+    'src/Page.tsx': `import tea from './help/tea.md?raw'\n\nexport const Page = ({ post }) => (\n  <main>\n    <article dangerouslySetInnerHTML={{ __html: tea }} />\n    <img src={post.cover} alt="" />\n    <img src="/images/cup.jpg" alt="" />\n  </main>\n)\n`,
+    'src/help/tea.md': `---\ntitle: Чай\ncover: /images/cup.jpg\n---\n# Чай\n\nСначала греем чашку.\n\n![Чашка](/images/cup.jpg "Тёплая")\n\nПотом **завариваем**.\n\n![](/images/cup.jpg)\n\nИ ждём.\n\n![Небо](${far})\n\n![](./steps/one.jpg)\n\n![](/images/mint.jpg)\n`,
+    'src/teas.ts': `export const teas = [{ photo: '/images/mint.jpg' }]\n`,
+    'src/help/coffee.md': `---\ntitle: Кофе\ncover: "/images/bean.jpg"\n---\n<img src="/images/pot.jpg" alt="">\n`,
+    'public/images/cup.jpg': jpg(1), 'public/images/bean.jpg': jpg(2), 'public/images/pot.jpg': jpg(3), 'public/images/mint.jpg': jpg(11), 'public/steps/one.jpg': jpg(4),
+  })
+  const article = site.by('article')
+  const beside = { before: ['завариваем', 'Потом'], after: ['И ждём.'] }
+  const { places } = await site.call('image', { src: '/images/cup.jpg', ids: [article], beside })
+  assert.deepEqual(places, [{ file: 'src/help/tea.md', line: 13, name: null, about: null }])
+  // The same file somewhere else on the page is not the one of the article.
+  const fileOf = async (before) => (await site.call('image', { src: '/images/mint.jpg', ids: [article], beside: { before, after: [] } })).places.map((p) => p.file)
+  assert.deepEqual([await fileOf(['И ждём.']), await fileOf(['Наши чаи'])], [['src/help/tea.md'], ['src/teas.ts']])
+  await site.replace('/images/cup.jpg', article, 'Пар.jpg', jpg(5), { beside })
+  await site.replace('/images/cup.jpg', article, 'Чай (новый).jpg', jpg(6), { beside: { before: ['Сначала греем чашку.', 'Чай'], after: ['Потом'] } })
+  await site.replace(far, article, 'Небо.jpg', jpg(7), { beside: { before: ['И ждём.'], after: [] } })
+  // An address may also be meant from the page.
+  await site.replace('/steps/one.jpg', article, 'Шаг.jpg', jpg(8), { beside: { before: ['И ждём.'], after: [] } })
+  // What an article tells of itself is shown by a tag of the code.
+  await site.replace('/images/bean.jpg', site.by('img'), 'Зёрна.jpg', jpg(9))
+  await site.replace('/images/pot.jpg', article, 'Джезва.jpg', jpg(10), { beside: { before: [], after: [] } })
+  assert.deepEqual(await site.changes(), {
+    code: `-![Чашка](/images/cup.jpg "Тёплая")
++![Чашка](/images/chay-novyy.jpg "Тёплая")
+-![](/images/cup.jpg)
++![](/images/par.jpg)
+-![Небо](${far})
++![Небо](/images/nebo.jpg)
+-![](./steps/one.jpg)
++![](./steps/shag.jpg)
+-cover: "/images/bean.jpg"
++cover: "/images/zerna.jpg"
+-<img src="/images/pot.jpg" alt="">
++<img src="/images/dzhezva.jpg" alt="">`,
+    pictures: ['chay-novyy', 'dzhezva', 'nebo', 'par', 'zerna'].map((name) => `public/images/${name}.jpg`).concat('public/steps/shag.jpg'),
+  })
+  // The page gets the new text at once.
+  assert.match(await (await fetch(`${site.url}/src/help/tea.md?raw&import`)).text(), /chay-novyy\.jpg.*nebo\.jpg/s)
+})
+
+test('тяжёлая картинка статьи становится легче, а чужая файлом проекта', async (t) => {
+  const far = 'https://photos.example.com/cup?w=1200&h=800'
+  const site = await gallery(t, {
+    'src/Page.tsx': `import tea from './help/tea.md?raw'\n\nexport const Page = () => <article dangerouslySetInnerHTML={{ __html: tea }} />\n`,
+    'src/help/tea.md': `# Чай\n\n![](/help/pot.jpg)\n\n![Чашка](${far.replace('&', '&amp;')})\n`,
+    'public/more.md': '![](/help/pot.jpg)\n',
+    'public/help/pot.jpg': Buffer.concat([jpg(1), Buffer.alloc(1 << 20)]),
+  })
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/help/pot.jpg'] })).weights, [{ bytes: (1 << 20) + 8, heavy: true }])
+  await site.lighten(['/help/pot.jpg', webp(2)])
+  const asked = { src: far, ids: [site.by('article')], beside: { before: ['Чай'], after: [] } }
+  assert.deepEqual((await site.call('picture-named', { all: [asked] })).named, [true])
+  const { kept } = await site.call('picture-keep', { data: jpg(3).toString('base64') })
+  await site.call('picture-take', { pictures: [{ ...asked, kept, name: 'cup.jpg' }], title: 'Картинка в файлах проекта' })
+  assert.deepEqual(await site.changes(), {
+    code: `-![](/help/pot.jpg)
++![](/help/pot.webp)
+-![Чашка](${far.replace('&', '&amp;')})
++![Чашка](/help/cup.jpg)
+-![](/help/pot.jpg)
++![](/help/pot.webp)`,
+    pictures: ['public/help/cup.jpg', 'public/help/pot.webp'],
+  })
+})
+
 test('картинки с других сайтов становятся файлами проекта все сразу', async (t) => {
   const far = 'https://photos.example.com'
   const site = await gallery(t, {
