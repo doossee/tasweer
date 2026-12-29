@@ -60,6 +60,8 @@ const frame = () => (window as { tasweerFrame?: Frame }).tasweerFrame ?? { sideb
 export const CAPTURING = "tasweer-shot"
 /** Pictures that were let go over the list of projects. */
 export const GIVEN = "tasweer-pictures"
+/** The person has come back to the window from another app, to whichever part of it. */
+export const BACK = "tasweer-back"
 
 /** Where menus may open: in the app the list lies over the left of the page, and would cover them. */
 export const menuRoom = () => ({ top: 8, right: 8, bottom: 8, left: inDesktop && frame().sidebar ? 264 : 8 })
