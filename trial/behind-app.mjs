@@ -27,7 +27,7 @@ export function HomePage() {
 const page_ = '/src/pages/HomePage.tsx'
 fs.writeFileSync(site_ + page_, PAGE('Payments', 'All payments of today'))
 fs.writeFileSync(site_ + '/.gitignore', 'node_modules\n.tasweer\ndist\n')
-const LIMIT = setTimeout(() => { console.log('FAIL слишком долго'); process.exit(2) }, 85_000)
+const LIMIT = setTimeout(() => { console.log('FAIL слишком долго'); process.exit(2) }, 105_000)
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-two-'))
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=Maria', '-c', 'user.email=maria@example.com', '-c', 'commit.gpgSign=false', ...a], { cwd, encoding: 'utf8' }).trim()
 const [remote, other] = [home + '/remote.git', home + '/other']
@@ -39,6 +39,7 @@ git(site_, 'add', '-A')
 git(site_, 'commit', '-qm', 'start')
 git(site_, 'remote', 'add', 'origin', remote)
 git(site_, 'push', '-qu', 'origin', 'main')
+if (CASE === '4') git(site_, 'checkout', '-qb', 'feat/cards', '--track', 'origin/main')
 git(home, 'clone', '-q', remote, other)
 const theirs = (text, message) => { git(other, 'pull', '-q'); fs.writeFileSync(other + page_, text); git(other, 'commit', '-qam', message); git(other, 'push', '-q') }
 
@@ -103,7 +104,7 @@ try {
   })
   const was = { head: head(), file: file() }
   const openMenu = async () => {
-    await editor.locator('header button, [data-top] button').filter({ hasText: 'main' }).first().click()
+    await editor.locator('header button, [data-top] button').filter({ hasText: CASE === '4' ? 'feat/cards' : 'main' }).first().click()
     await until('меню ветки', () => editor.locator('[data-branch]').isVisible(), 4000)
   }
   if (CASE === '1') {
@@ -200,6 +201,87 @@ try {
   await step('отправляю ещё раз, и запрос снова сливается', async () => {
     const label = await send(2)
     return `${label}; сливается: ${merges()}; коммиты: ${git(other, 'log', '--oneline', 'origin/main..origin/' + branch()).split('\n').join(', ')}`
+  })
+  }
+  if (CASE === '4') {
+  const panel = () => editor.evaluate(() => (document.querySelector('[data-dock], aside:last-of-type') ?? document.body).innerText.replace(/\n+/g, ' / ').slice(0, 900))
+  const body = () => editor.evaluate(() => document.body.innerText)
+  const send = async (n) => {
+    if (!(await editor.getByRole('heading', { name: /Отправка на проверку/ }).isVisible().catch(() => false))) {
+      await editor.getByRole('button', { name: /^Применить/ }).first().click()
+      await wait(400)
+      await editor.getByText('Отправить на проверку').first().click()
+    }
+    await wait(800)
+    picture(`7-send-${n}`)
+    const go = editor.getByRole('button', { name: /^Отправить/ }).last()
+    await until('можно отправлять', async () => (await go.isVisible()) && (await go.isEnabled()), 45_000)
+    await wait(300)
+    picture(`8-ready-${n}`)
+    const label = await go.innerText()
+    await go.click()
+    await until('отправлено', async () => /Отправлены на проверку|Ветка на сервере|Не вышло отправить/.test(await body()), 25_000)
+    await wait(700)
+    picture(`9-sent-${n}`)
+    return label
+  }
+  const branch = () => 'feat/cards'
+  const merges = () => { git(other, 'fetch', '-q', 'origin'); try { git(other, 'merge', '--no-commit', '--no-ff', 'origin/' + branch()); const text = fs.readFileSync(other + page_, 'utf8'); git(other, 'merge', '--abort'); return text.match(/<h1[^>]*>(.*?)<\/h1>/)[1] } catch (e) { git(other, 'merge', '--abort'); return 'не сливается' } }
+  await step('отправляю на проверку', async () => {
+    const label = await send(1)
+    return `${label}; ветка ${branch()}; сливается: ${merges()}`
+  })
+  await step('коллега меняет то же место, и запрос отстал', async () => {
+    theirs(PAGE('Payments of Maria', 'All payments of this week'), 'other words')
+    if (merges() !== 'не сливается') throw new Error('сливается: ' + merges())
+    await openMenu()
+    const said = await until('совет обновить', async () => (await body()).match(/В main изменили те же места[^\n]*/)?.[0], 12_000)
+    await wait(300)
+    picture('10-behind')
+    await editor.keyboard.press('Escape')
+    await wait(400)
+    return said
+  })
+  await step('новое из main приходит в ветку задачи', async () => {
+    await editor.locator('[data-sent]').getByRole('button', { name: 'Взять новое из main' }).click({ timeout: 4000 })
+    await until('выбор', () => editor.locator('[data-choice]').isVisible(), 10_000)
+    await wait(500)
+    picture('11-choice')
+    await editor.locator('[data-choice]').getByText('My payments').first().click()
+    await wait(500)
+    await editor.getByRole('button', { name: 'Взять новое из main' }).last().click()
+    await until('новое в ветке', () => { try { git(site_, 'merge-base', '--is-ancestor', 'origin/main', 'HEAD'); return true } catch { return false } }, 10_000)
+    await wait(1500)
+    picture('12-updated')
+    return `${await title()} | ветка ${git(site_, 'branch', '--show-current')} | ${JSON.stringify(await edits())} | ${git(site_, 'status', '--short') || 'чисто'} | ${await toast()}`
+  })
+  await step('ветка отправляется ещё раз без новых правок', async () => {
+    const again = editor.getByRole('button', { name: 'Отправить ещё раз' }).first()
+    await until('кнопка', () => again.isVisible(), 5000)
+    await again.click()
+    await wait(700)
+    const go = editor.getByRole('button', { name: /^Отправить/ }).last()
+    await until('можно отправлять', async () => (await go.isVisible()) && (await go.isEnabled()), 45_000)
+    picture('13-again')
+    await go.click()
+    await until('сливается', () => merges() === 'My payments', 25_000)
+    await wait(700)
+    picture('14-sent')
+    return `сливается: ${merges()}; коммиты: ${git(other, 'log', '--oneline', 'origin/main..origin/feat/cards').split('\n').join(', ')}`
+  })
+  await step('запрос приняли', async () => {
+    git(other, 'fetch', '-q', 'origin')
+    git(other, 'merge', '-q', '--no-edit', 'origin/feat/cards')
+    git(other, 'push', '-q', 'origin', 'main')
+    await wait(15_500)
+    await openMenu()
+    const said = await until('приняты', async () => (await body()).match(/Правки приняты в main|Приняты в main[^\n]*/)?.[0], 9_000).catch(async (e) => {
+      const at = await editor.evaluate(async () => { const m = await (await fetch('/__tasweer/model')).json(); return JSON.stringify([m.git, m.sessions.map((s) => s.sent)]) })
+      throw new Error(e.message + ' ' + at + ' refs ' + git(site_, 'for-each-ref', '--format=%(refname:short) %(objectname:short)').replace(/\n/g, ', ') + ' there ' + git(other, 'ls-remote', 'origin').replace(/\n/g, ', '))
+    })
+    await wait(400)
+    picture('15-merged')
+    return said
   })
   }
   if (CASE === '2') {

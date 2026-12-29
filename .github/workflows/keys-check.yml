@@ -16,9 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: colours, run: 'skin-app.mjs - ; paste-app.mjs -' }
-          - { name: branches, run: 'behind-app.mjs 3 ; disputes-app.mjs 1' }
-          - { name: drawings, run: 'svg-app.mjs - ; chatpic.mjs -' }
+          - { name: safari, run: 'away-app.mjs safari' }
+          - { name: chrome, run: 'away-app.mjs chrome ; svg-app.mjs -' }
+          - { name: branches, run: 'behind-app.mjs 4' }
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }

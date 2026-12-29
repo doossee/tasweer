@@ -190,7 +190,7 @@ try {
     await copy(CUP)
     await wait(300)
     const icon = site.locator('main button svg').first()
-    click(await place(editor, icon), 'double')
+    click(await place(editor, icon), 'command')
     await until('иконка', async () => /Сменить|Заменить/.test(await bar()), 5000)
     const said = await bar()
     press('mod+v')
