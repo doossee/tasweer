@@ -43,8 +43,8 @@ enum _Left { nothing, closed, pressed }
 final _look = _Look();
 final _address = _Address();
 
-/// Begins before the app does. [version] tells which code runs, and [home] is the folder that it is in.
-void begin(int Function() version, String home) {
+/// Begins before the app does. [version] tells which code runs, [home] is the folder that it is in, and [phone] is what the app is used on.
+void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false}) {
   _look
     ..version = version
     ..home = home;
@@ -57,6 +57,7 @@ void begin(int Function() version, String home) {
     _look.failed(details);
     before?.call(details);
   };
+  final _Hand hand = _Hand(phone, isOnlyThere)..look();
   // The app makes its own binding, and it may take its time before that.
   Timer.periodic(const Duration(milliseconds: 20), (Timer timer) {
     final SchedulerBinding binding;
@@ -66,9 +67,37 @@ void begin(int Function() version, String home) {
       return;
     }
     timer.cancel();
+    WidgetsBinding.instance.addObserver(hand);
     binding.addPersistentFrameCallback((_) => _look.later());
     _look.later();
   });
+}
+
+/// What is as narrow as a phone or a tablet shows the app the way it is there: larger buttons, no scrollbars, other ways from page to page.
+class _Hand with WidgetsBindingObserver {
+  _Hand(this.phone, this.isOnlyThere);
+  final TargetPlatform phone;
+  final bool isOnlyThere;
+  static const double _most = 900;
+
+  bool look() {
+    final ui.FlutterView? view = ui.PlatformDispatcher.instance.implicitView;
+    final double width = view == null ? 0 : view.physicalSize.width / view.devicePixelRatio;
+    // An app that has decided this for itself knows better.
+    final TargetPlatform? own = debugDefaultTargetPlatformOverride;
+    if (width == 0 || (own != null && own != _last)) return false;
+    final TargetPlatform? next = isOnlyThere || width < _most ? phone : null;
+    if (next == own) return false;
+    debugDefaultTargetPlatformOverride = _last = next;
+    return true;
+  }
+
+  TargetPlatform? _last;
+
+  @override
+  void didChangeMetrics() {
+    if (look()) WidgetsBinding.instance.reassembleApplication();
+  }
 }
 
 /// The addresses of the app are plain ones, `/cart`, and its steps back do not mix with those of the window that the editor is in.

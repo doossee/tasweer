@@ -133,7 +133,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [path, setPath] = useState(() => [start, pages[root]].find((p) => p?.startsWith(SITE) && !p.startsWith("//")) ?? SITE)
   useEffect(() => setPages((p) => ({ ...p, [root]: path })), [path])
   /** One of the usual screens, or a width of the person's own. */
-  const [kept, setView] = useKept("view", "desktop")
+  const [kept, setView] = useKept(model.onPhone ? "phone-view" : "view", model.onPhone ? "phone" : "desktop")
   const view = kept in VIEWS ? kept : String(readWidth(kept) ?? "desktop")
   const [tool, setTool] = useState<Tool>(start ? "select" : "view")
   const [panels, setPanels] = useState(true)

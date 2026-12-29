@@ -419,6 +419,8 @@ export type Told = { text: string; mark?: string; about: string }
 export type Model = {
   /** The kind of the project, from packages/tasweer/src/platforms. */
   platform: string
+  /** An app that people have on their phones. It is shown as wide as one, until the person chooses another screen. */
+  onPhone?: boolean
   elements: Record<string, ElementInfo>
   components: Record<string, ComponentInfo>
   insertable: Insertable[]

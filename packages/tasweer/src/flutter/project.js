@@ -17,6 +17,7 @@ import { fileOf } from '../renames.js'
 import { readSkin } from '../skin.js'
 import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
+import { usedOn } from './shadow.js'
 import { constantsOf, rolesOf, themeOf } from './tokens.js'
 
 /** What tools write by themselves. */
@@ -256,7 +257,7 @@ export class FlutterProject extends Project {
   async model() {
     const model = await super.model()
     const used = Object.fromEntries([...this.cache.values()].flatMap((mod) => [...this.tried(mod).colors].filter(([, value]) => value)))
-    return { ...model, colorValues: { ...used, ...model.colorValues } }
+    return { ...model, colorValues: { ...used, ...model.colorValues }, onPhone: usedOn(this.root).isOnPhone }
   }
 
   async prepare(edit, live, mods) {

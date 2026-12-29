@@ -34,6 +34,13 @@ function write(file, text) {
   return true
 }
 
+/** What the app is made for, by the folders that a project has for each kind of device. */
+export function usedOn(root) {
+  const has = (...names) => names.some((name) => fs.existsSync(path.join(root, name)))
+  const isOnlyThere = !has('web', 'macos', 'windows', 'linux')
+  return { phone: has('ios') ? 'iOS' : 'android', isOnPhone: isOnlyThere || has('ios', 'android'), isOnlyThere }
+}
+
 export class Shadow {
   /**
    * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, script: string }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, and `script` the address of what the page needs
@@ -59,7 +66,18 @@ export class Shadow {
     put('place.dart', fs.readFileSync(path.join(PARTS, knows ? 'place.dart' : 'place_before.dart'), 'utf8'))
     put('version.dart', versionIn(0))
     const args = takesArgs ? ['List<String> args', 'args'] : ['', '']
-    write(this.start, `import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;\n\nimport 'bridge.dart';\nimport 'version.dart';\n\nvoid main(${args[0]}) {\n  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href)});\n  app.main(${args[1]});\n}\n`)
+    const { phone, isOnlyThere } = usedOn(root)
+    write(this.start, `import 'package:flutter/foundation.dart';
+import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
+
+import 'bridge.dart';
+import 'version.dart';
+
+void main(${args[0]}) {
+  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere});
+  app.main(${args[1]});
+}
+`)
   }
   /** The file that the app starts from here. */
   get start() {
