@@ -5,6 +5,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { createServer } from 'vite'
 import { findApps, otherIn } from '../src/apps.js'
+import { aside, built } from '../src/aside.js'
 import { StartError } from '../src/errors.js'
 import { moduleFor } from '../src/nuxt.js'
 import { nuxt, srcOf } from '../src/platforms/nuxt.js'
@@ -46,6 +47,14 @@ test('без установленных пакетов или со старым 
   put('node_modules/tailwindcss/package.json', '{ "version": "4.3.5" }')
   const found = await nuxt.check(root)
   assert.deepEqual([found.madeWith, found.tailwind.version], ['Nuxt 4.7.1', '4.3.5'])
+})
+
+test('что собрано для редактора, лежит там, куда не смотрят ни git, ни проверки кода', () => {
+  const { root } = folder({ 'package.json': SAYS })
+  assert.equal(path.relative(root, built(root, 'nuxt')), 'node_modules/.cache/tasweer/nuxt')
+  assert.equal(path.relative(root, aside(root, 'files')), '.tasweer/files')
+  assert.equal(fs.readFileSync(path.join(root, '.tasweer/.gitignore'), 'utf8'), '*\n')
+  for (const dir of [built(root, 'nuxt'), aside(root, 'files')]) assert.equal(fs.existsSync(dir), true)
 })
 
 test('код сайта лежит там, где его держит Nuxt, а со слоями это весь проект', () => {
