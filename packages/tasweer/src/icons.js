@@ -4,23 +4,25 @@ import path from 'node:path'
 import MagicString from 'magic-string'
 import { dialectOf } from './dialect.js'
 import { EditError } from './errors.js'
+import { plainName } from './iconnames.js'
 import { addImports, dropImports } from './imports.js'
 import { references } from './names.js'
 import { own, partsOf } from './packages.js'
 import { children, parseModule, tagName } from './parse.js'
 import { pascal } from './sfc.js'
-import { plainName } from './svelteset.js'
 
-/** A package that gives icons by their names: `lucide-react`, `react-icons/fa`, `@phosphor-icons/react`. */
-export const isSet = (source) => /^(?![./~#]|@\/).*(icon|lucide|feather|phosphor|heros)/i.test(source)
+/** A package that gives icons by their names: `lucide-react`, `react-icons/fa`, `@phosphor-icons/react`. In "astro-icon" there is only one component, for all icons that there are. */
+export const isSet = (source) => /^(?![./~#]|@\/|astro-icon(?:\/|$)).*(icon|lucide|feather|phosphor|heros)/i.test(source)
 
-/** Sets for Svelte have a file for each of their icons too, and most take them from there: `@lucide/svelte/icons/arrow-right`. */
-const APART = /^(@[^/]+\/[^/]+|[^@/][^/]*)\/(?:[\w.-]+\/)*?([\w-]+?)(?:\.svelte|\.js)?$/
+/** Sets for Svelte and Astro have a file for each of their icons too, and many take them from there: `@lucide/svelte/icons/arrow-right`. */
+export const hasFiles = (source) => /svelte|astro/.test(source)
+const APART = /^(@[^/]+\/[^/]+|[^@/][^/]*)\/(?:[\w.-]+\/)*?([\w-]+?)(?:\.svelte|\.astro|\.js)?$/
+const ENDING = /\.(svelte|astro|js)$/
 /** What an import brings of a set: the icon, or all of them as `*`. `apart` is its file, where it comes by itself. */
 export function fromSet({ source, imported, typeOnly }) {
   if (typeOnly || !isSet(source)) return null
   if (imported !== 'default') return { source, name: imported }
-  const [, set, file] = (/svelte/.test(source) && source.match(APART)) || []
+  const [, set, file] = (hasFiles(source) && source.match(APART)) || []
   if (!set) return null
   const name = pascal(file)
   return { source: set, name: /^@tabler\//.test(set) && !/^Icon/.test(name) ? `Icon${name}` : name, apart: source }
@@ -54,8 +56,8 @@ export function apartIn(root, source, name, around) {
   const { dir } = own(root, source) ?? {}
   if (!dir) return null
   const rest = like[0].apart.slice(source.length + 1)
-  const [folder, end] = [path.posix.dirname(rest), rest.match(/\.(svelte|js)$/)?.[0] ?? '']
-  const all = [...partsOf(dir, folder).keys()].filter((part) => path.posix.dirname(part) === folder && (part.match(/\.(svelte|js)$/)?.[0] ?? '') === end)
+  const [folder, end] = [path.posix.dirname(rest), rest.match(ENDING)?.[0] ?? '']
+  const all = [...partsOf(dir, folder).keys()].filter((part) => path.posix.dirname(part) === folder && (part.match(ENDING)?.[0] ?? '') === end)
   const called = [name, name.replace(/Icon$/, ''), name.replace(/^(Icon|Lucide)(?=[A-Z\d])/, '')]
   const found = called.flatMap((one) => all.find((part) => plainName(path.posix.basename(part, end)) === plainName(one)) ?? [])[0]
   return found ? `${source}/${found}` : null

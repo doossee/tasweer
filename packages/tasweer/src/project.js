@@ -14,7 +14,7 @@ import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
-import { apartIn, changeIconIn, findIcon, fromSet, iconOf, needOf, setsOf, tagOf } from './icons.js'
+import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
 import { cut, startOf } from './layout.js'
@@ -1172,7 +1172,7 @@ export class Project {
   }
   /** The file that an icon is to come from, where the code takes them from its set one by one. Null for the set as a whole. */
   iconApart(mod, { source, name, id }) {
-    if (!/svelte/.test(source)) return null
+    if (!hasFiles(source)) return null
     const all = ({ imports }) => imports.map(fromSet).filter((icon) => icon?.source === source)
     const here = id ? iconOf(mod, mod.elements.get(id)?.tag ?? '') : null
     const near = here?.source === source ? [here] : all(mod)

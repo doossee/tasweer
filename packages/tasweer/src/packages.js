@@ -28,13 +28,13 @@ function entry(file, part) {
 
 /**
  * The project's own copy of a package. Null when it is not installed.
- * @returns {{ version: string, major: number, dir: string, load(part?: string): Promise<any> } | null}
+ * @returns {{ version: string, major: number, dir: string, at(part?: string): string, load(part?: string): Promise<any> } | null} `at` is the file that a part of it is
  */
 export function own(root, name) {
   try {
     const file = findPackage(root, name)
     const { version } = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return { version, major: Number(version.split('.')[0]), dir: path.dirname(file), load: (part = '.') => import(pathToFileURL(entry(file, part))) }
+    return { version, major: Number(version.split('.')[0]), dir: path.dirname(file), at: (part = '.') => entry(file, part), load: (part = '.') => import(pathToFileURL(entry(file, part))) }
   } catch {
     return null
   }

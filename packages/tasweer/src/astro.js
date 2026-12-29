@@ -238,6 +238,7 @@ export function settingsFor(root) {
       })
       front.opened(here)
     },
+    reads: /\.(md|markdown)$/,
     /** The settings of the project at its top are no texts of the site. */
     loaded: () => [...read].filter((file) => file.includes('/')).map((file) => path.join(root, file)),
     known: {

@@ -77,6 +77,7 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {(mod: import('vite').EnvironmentModuleNode) => boolean} [isSame] whether what a page has of a file that is another one now is still as it would get it
  * @property {(client?: { send(event: string, data: object): void }) => void} [redraw] the pages can take over by themselves what the server makes otherwise now, and this tells them to. Without it they are loaded anew
  * @property {(context: import('vite').Rollup.PluginContext, kept: string, id: string) => Promise<string | undefined>} [imported] the code of a module for a picture that so far exists only in drafts, where an import gives more than its address. `kept` is what it is kept under
+ * @property {RegExp} [reads] texts that the framework makes code of as it reads them, and so gets the drafts of them by itself
  * @property {() => string[]} [loaded] articles and data that the pages are made of beside those that the browser has got
  * @property {string} [taken] code that tells in a page whether its scripts have taken over what the server has made of it. Until then a change makes it start anew
  * @property {(told: { desk: Awaited<ReturnType<typeof openDesk>>, server: import('vite').ViteDevServer, turn: () => number, head: (turn: number) => string, stage: (turn: number) => string }) => void} opened the desk is there: every request goes to `desk.handle`,
@@ -205,7 +206,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           if (site?.imported) return site.imported(this, kept, id)
           return asksMore(id) ? undefined : `export default ${JSON.stringify(draftedAt(rel))}`
         }
-        if (site?.platform === 'astro' && /\.(md|markdown)$/.test(rel)) return
+        if (site?.reads?.test(rel)) return
         const [, asked] = id.match(/[?&](raw|url|worker)\b/) ?? []
         if (asked && (asked !== 'raw' || project.isModule(rel))) return
         const from = desk.page
@@ -489,8 +490,9 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         : `<!doctype html><html><head><meta charset="utf-8">${site ? scriptsOf(runs(true)) : ''}</head><body><div id="stage"></div>${script('')}</body></html>`
       return server.transformIndexHtml('/__tasweer/stage', html)
     }
-    // A page of Svelte does not tell which component is which icon, so they are drawn here.
-    const icons = writtenIn(root) === 'svelte' ? new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'), 'svelte') : undefined
+    // A page of Svelte or Astro does not tell which component is which icon, so they are drawn here.
+    const lang = writtenIn(root)
+    const icons = /^(svelte|astro)$/.test(lang) ? new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'), lang) : undefined
     server.httpServer?.once('close', () => icons?.close())
     // The addresses are known a moment after the server has begun to listen.
     const listening = new Promise((done) => (server.httpServer ? server.httpServer.once('listening', () => setTimeout(() => done(addressOf(server)), 50)) : done(null)))
