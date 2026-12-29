@@ -245,7 +245,7 @@ test('в ветке задачи новое из основной берут т�
     assert.deepEqual([told(await send()), page()], [['sent', false, null, 1, 0, 0], 'Приходы'])
     maria.push({ 'src/Page.tsx': [['Платежи', 'Сводка'], ['Сегодня', 'Вчера']] })
     let model = await look()
-    assert.deepEqual([told(model), model.git.base], [['sent', false, 'update', 1, 0, 1], { name: 'main', fresh: 1 }])
+    assert.deepEqual([told(model), model.git.base], [['sent', false, 'update', 1, 0, 1], { name: 'main', fresh: 1, over: false }])
     model = await site.call('git-update', { from: 'main' })
     assert.deepEqual([model.choice.from, model.choice.disputes.map((d) => [d.mine.said, d.theirs.said, d.who.name]), page()], ['main', [['Приходы', 'Сводка', 'Мария Петрова']], 'Приходы'])
     // Put off and begun anew, it is the same question.
@@ -264,6 +264,11 @@ test('в ветке задачи новое из основной берут т�
     maria.push({ 'src/Page.tsx': [['Сводка', 'Приходы']] })
     assert.deepEqual(told(await look()), ['merged', true, null, 1, 0, 1])
     await assert.rejects(site.call('git-update', { from: 'nowhere' }), /Ветки nowhere на сервере нет/)
+    // Nothing is left to do in this one, and main opens as it is by now.
+    model = await site.call('model')
+    assert.equal(model.git.base.over, true)
+    model = await site.call('git-switch', { branch: 'main' })
+    assert.deepEqual([model.git.branch, model.git.behind, page(), model.edits.length], ['main', 0, 'Приходы', 0])
   } finally {
     await site.close()
   }

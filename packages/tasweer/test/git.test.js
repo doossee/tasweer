@@ -273,6 +273,65 @@ test('ветка задачи знает, для какой она и сколь
   assert.deepEqual((await standing()).slice(2), [false, null, 0])
 })
 
+test('принятая ветка задачи закончена, и develop после неё открывается сразу свежим', async () => {
+  const { colleague, mine, push, repo } = pair()
+  const isOver = async () => (await repo.standing((await repo.status()).branch, 'origin')).over
+  const develop = async (...merge) => {
+    colleague.git('fetch', '-q')
+    colleague.git('merge', '-q', ...merge)
+    if (merge.includes('--squash')) colleague.git('commit', '-qm', 'feat: другая')
+    colleague.git('push', '-q', 'origin', 'HEAD')
+    await repo.fetch()
+  }
+  const task = (name, line) => {
+    mine.git('checkout', '-q', '--no-track', '-B', name, 'origin/develop')
+    mine.put('app/b.tsx', mine.get('app/b.tsx').replace(line, `${name}\n`))
+    mine.git('commit', '-qam', name)
+    mine.git('push', '-q', 'origin', `HEAD:${name}`)
+  }
+  assert.equal(await isOver(), false)
+  // Nobody has done anything in it yet, and develop goes on.
+  mine.git('checkout', '-q', '--no-track', '-b', 'feat/new')
+  assert.equal(await isOver(), false)
+  push({ 'other.txt': 'y' })
+  await repo.fetch()
+  assert.equal(await isOver(), false)
+  const [first, , , fourth] = text().match(/[^\n]*\n/g)
+  task('feat/a', first)
+  assert.equal(await isOver(), false)
+  await develop('--no-ff', '-m', 'join', 'origin/feat/a')
+  assert.equal(await isOver(), true)
+  // Its commits have become one, and somebody has gone on from there.
+  task('feat/b', fourth)
+  await develop('--squash', 'origin/feat/b')
+  push({ 'other.txt': 'z' })
+  await repo.fetch()
+  assert.equal(await isOver(), true)
+  mine.put('app/b.tsx', `${mine.get('app/b.tsx')}ещё\n`)
+  mine.git('commit', '-qam', 'more')
+  assert.equal(await isOver(), false)
+
+  assert.deepEqual(await repo.switch('develop'), { clash: [], dependencies: false })
+  assert.deepEqual([mine.git('rev-parse', 'HEAD', 'develop'), mine.get('app/b.tsx').includes('feat/b')], [`${mine.git('rev-parse', 'origin/develop')}\n`.repeat(2).trim(), true])
+  // With something of the person's own in it, it waits for an update.
+  mine.put('other.txt', 'моё')
+  mine.git('commit', '-qam', 'own')
+  const own = mine.git('rev-parse', 'HEAD')
+  mine.git('checkout', '-q', 'feat/a')
+  push({ 'other.txt': 'их' })
+  await repo.fetch()
+  assert.deepEqual(await repo.switch('develop'), { clash: [], dependencies: false })
+  assert.equal(mine.git('rev-parse', 'HEAD'), own)
+  assert.deepEqual(await repo.status(), { repo: true, branch: 'develop', upstream: 'origin/develop', ahead: 1, behind: 1 })
+  // A task that was begun from develop follows it, but it is not develop.
+  mine.git('branch', '--track', 'feat/c', 'origin/develop')
+  const begun = mine.git('rev-parse', 'feat/c')
+  push({ 'other.txt': 'ещё' })
+  await repo.fetch()
+  await repo.switch('feat/c')
+  assert.deepEqual([mine.git('rev-parse', 'HEAD'), (await repo.status()).behind], [begun, 1])
+})
+
 test('что нового: принятый запрос это одно изменение, с его названием и автором', async () => {
   const { colleague, mine, push, repo } = pair()
   const by = (name) => colleague.git('config', 'user.name', name) || Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })
@@ -528,7 +587,8 @@ test('папка, в имени которой поменялась больша
   assert.deepEqual([mine.git('status', '--porcelain'), mine.get('app/ui/page.tsx')], ['M app/ui/page.tsx', CODE.replace('Платежи', 'Выплаты')])
   // Another branch may call it so as well.
   mine.git('checkout', '-q', '--', 'app/ui/page.tsx')
-  for (const [branch, name] of [['other', 'Ui'], ['develop', 'ui']]) {
+  mine.git('branch', 'before')
+  for (const [branch, name] of [['other', 'Ui'], ['before', 'ui']]) {
     assert.deepEqual((await repo.switch(branch)).clash, [])
     assert.ok(folders().includes(name))
     assert.deepEqual([mine.git('status', '--porcelain'), fs.readdirSync(path.join(mine.root, 'app', name)).filter((file) => file.endsWith('.tsx')).sort()], ['', ['card.tsx', 'page.tsx']])

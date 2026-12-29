@@ -307,8 +307,8 @@ export type Git = {
   behind: number
   /** How many changes there are in what it is behind by: a request that was merged is one, however many commits it has. */
   fresh: number
-  /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. */
-  base: { name: string; fresh: number } | null
+  /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. The task is `over` when all of it is there. */
+  base: { name: string; fresh: number; over: boolean } | null
   /** Asking the server right now. */
   checking: boolean
   failed: string | null
