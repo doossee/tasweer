@@ -368,16 +368,32 @@ export function firstWords(node: TreeNode): string {
 export const line = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim()
 const SPOKEN = ['placeholder', 'title', 'alt', 'aria-label']
 
+const TEXTUAL = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th, dt, dd'
+/** Whether words are a piece of a long text that has come as one string, Markdown for example. What makes a page of it leaves its tags bare, while libraries of components give classes to theirs. */
+export function isProse(model: Model, tree: Tree, words: Node): boolean {
+  const node = blockOf(tree, words.parentElement)
+  const tag = node && model.elements[node.id]?.tag
+  for (let dom = words.parentElement; dom; dom = dom.parentElement) {
+    const isRoot = node?.doms.includes(dom)
+    // The code has put this tag here itself, or what puts nothing but these words into one only hands them on.
+    if (isRoot && (/^[a-z]/.test(tag ?? '') || (node!.doms.length === 1 && line(dom.textContent) === line(words.nodeValue)))) return false
+    if (dom.matches(TEXTUAL) && !dom.hasAttribute('class')) return true
+    if (isRoot) return false
+  }
+  return false
+}
+
 /** Texts this block puts on screen, together with what is closed inside it, but without those of the blocks that can be reached on their own. */
 export function shownBy(model: Model, tree: Tree, node: TreeNode, entered: string | null): string[] {
   const own = (dom: Node | null): TreeNode | null => (dom ? (tree.byDom.get(dom as Element) ?? own(dom.parentNode)) : null)
   const mine = (dom: Node | null) => reachable(model, own(dom), entered) === node
   const found = node.doms.flatMap((dom) => {
     const walker = dom.ownerDocument.createTreeWalker(dom, NodeFilter.SHOW_TEXT)
-    const texts: string[] = []
-    while (walker.nextNode()) if (mine(walker.currentNode.parentNode)) texts.push(walker.currentNode.nodeValue ?? '')
+    const texts: Node[] = []
+    while (walker.nextNode()) if (mine(walker.currentNode.parentNode)) texts.push(walker.currentNode)
+    const say = (texts: Node[]) => texts.map((text) => text.nodeValue ?? '')
     const spoken = [dom, ...dom.querySelectorAll(SPOKEN.map((a) => `[${a}]`).join())].filter((d) => d === dom || mine(d))
-    return [...texts, texts.join(''), ...spoken.flatMap((d) => SPOKEN.map((a) => d.getAttribute(a) ?? ''))]
+    return [...say(texts.filter((text) => !isProse(model, tree, text))), say(texts).join(''), ...spoken.flatMap((d) => SPOKEN.map((a) => d.getAttribute(a) ?? ''))]
   })
   return [...new Set(found.map(line).filter(Boolean))].slice(0, 40)
 }
