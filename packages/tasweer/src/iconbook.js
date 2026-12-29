@@ -6,9 +6,13 @@ import { Worker } from 'node:worker_threads'
 const IDLE = 5 * 60_000
 
 export class IconBook {
-  /** @param {(source: string) => string} from a file that takes icons of this set: an import leads from there to the package */
-  constructor(from) {
+  /**
+   * @param {(source: string) => string} from a file that takes icons of this set: an import leads from there to the package
+   * @param {'jsx' | 'svelte'} [lang] what the sets are written for
+   */
+  constructor(from, lang = 'jsx') {
     this.from = from
+    this.lang = lang
     this.thread = null
     this.asked = new Map()
     this.count = 0
@@ -26,11 +30,11 @@ export class IconBook {
    */
   find = ({ sources, svg, makers }) => this.ask({ find: sources.map((source) => this.placed(source)), svg, makers })
 
-  placed = (source) => ({ source, from: this.from(source) })
+  placed = (source) => ({ source, from: this.from(source), lang: this.lang })
 
   /** In a thread of its own: some sets take seconds to read, and what they say meanwhile is of no use to anybody. */
   open() {
-    const thread = (this.thread = new Worker(new URL('./icondrawer.js', import.meta.url), { execArgv: ['--experimental-import-meta-resolve'], stdout: true, stderr: true }))
+    const thread = (this.thread = new Worker(new URL('./icondrawer.js', import.meta.url), { execArgv: ['--experimental-import-meta-resolve', ...(this.lang === 'svelte' ? ['--conditions=svelte'] : [])], stdout: true, stderr: true }))
     thread.unref()
     thread.on('message', ({ id, answer }) => {
       this.asked.get(id)?.(answer)

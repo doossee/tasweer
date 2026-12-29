@@ -4,7 +4,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
 import { aside } from '../src/aside.js'
-import { detect, isVue } from '../src/config.js'
+import { detect, writtenIn } from '../src/config.js'
 import { openDesk } from '../src/desk.js'
 import { asked, own } from '../src/packages.js'
 import { platformOf, PLATFORMS } from '../src/platforms/index.js'
@@ -108,7 +108,8 @@ test('папку с кодом может назвать фреймворк, а 
   assert.deepEqual(detect(root, '.'), { src: '.', ui: 'components/ui' })
   const says = (dependencies) => {
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies }))
-    return isVue(root)
+    return writtenIn(root)
   }
-  assert.deepEqual([says({ nuxt: '^4' }), says({ vue: '^3' }), says({ vue: '^3', react: '^19' }), says({ react: '^19' })], [true, true, false, false])
+  assert.deepEqual([says({ nuxt: '^4' }), says({ vue: '^3' }), says({ vue: '^3', react: '^19' }), says({ react: '^19' })], ['vue', 'vue', 'jsx', 'jsx'])
+  assert.deepEqual([says({ svelte: '^5' }), says({ '@sveltejs/kit': '^3', svelte: '^5' }), says({ svelte: '^5', react: '^19' }), says({})], ['svelte', 'svelte', 'jsx', 'jsx'])
 })

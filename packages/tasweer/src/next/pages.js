@@ -22,7 +22,7 @@ const partOf = (name) => {
 const joined = (parts) => `/${parts.map(partOf).join('/')}`
 
 /** The home page comes first, a page before what stands deeper, and one with a name of its own before those that any name leads to. */
-const inOrder = (a, b) => {
+export const inOrder = (a, b) => {
   const [mine, other] = [a, b].map(({ path: at }) => at.split('/').filter(Boolean))
   const i = mine.findIndex((part, i) => part !== other[i])
   if (i < 0 || other[i] === undefined) return mine.length - other.length

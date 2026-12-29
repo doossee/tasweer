@@ -378,6 +378,7 @@ export async function openDesk(host, settings = {}) {
       repo,
       session,
       checks: options.checks,
+      src: options.src,
       off: sessions.off,
       requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
       files,
@@ -950,7 +951,7 @@ export async function openDesk(host, settings = {}) {
     /** Sets of icons that the page does not know from the inside. */
     'icon-set': async ({ source }) => ({ all: hasSet(source) ? await host.icons.all(source) : null }),
     'icon-draw': async ({ source, names, look }) => ({ drawn: hasSet(source) ? await host.icons.draw(source, names, look) : null }),
-    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers })) ?? [] }),
+    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers: makers.map(({ id, called, look }) => ({ called: [...new Set([(id && project.iconAt(id)?.name) ?? [], called].flat())], look })) })) ?? [] }),
     'picture-weigh': ({ all }) => new Images(project).weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>

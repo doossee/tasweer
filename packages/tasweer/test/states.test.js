@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { states, STATE_KEY } from '../src/states.js'
+import { rulesOf, states, STATE_KEY } from '../src/states.js'
 
 /** A page with the script in it, whose server always has two records. */
 function page(state, { framed = true } = {}) {
@@ -71,4 +71,17 @@ test('куски страницы, которые собирает сервер 
   await window.fetch('/logo.svg')
   await window.fetch('https://other.example/teas?_rsc=1a2b')
   assert.deepEqual(told.slice(3), [null, null], 'остальным об этом знать незачем')
+})
+
+test('данные, которые сайт взял без запроса, тоже становятся пустыми, что бы в них ни лежало', async () => {
+  const { empty } = rulesOf('empty')
+  class Money {
+    count = 3
+  }
+  const [day, money] = [new Date(0), new Money()]
+  const given = { rows: [1], total: 5, day, money, byId: new Map([[1, 'чай']]), tags: new Set(['чёрный']), bare: Object.assign(Object.create(null), { count: 2 }), later: Promise.resolve({ items: [1], hasMore: true }) }
+  const { later, ...rest } = empty(given)
+  assert.deepEqual(rest, { rows: [], total: 0, day, money, byId: new Map(), tags: new Set(), bare: { count: 0 } })
+  assert.deepEqual(await later, { items: [], hasMore: false })
+  assert.equal(given.byId.size, 1, 'у самого сайта всё осталось')
 })

@@ -153,10 +153,11 @@ export function frontOf({ base, bare = () => {} }) {
     const isOurs = route === '/__tasweer' || route.startsWith('/__tasweer/')
     const told = now ?? (isOurs ? await next.promise : null)
     if (!told) return rest()
+    const turn = told.turn?.()
     // Any page of the site will do, as long as its app starts: components are shown over it, with all that the app gives them.
     if (route === '/__tasweer/stage' && !searchParams.has('plain')) {
       bare(req)
-      dress(req, res, told.stage, { instead: () => '?plain' })
+      dress(req, res, () => told.stage(turn), { instead: () => '?plain' })
       return rest()
     }
     told.desk.handle(req, res, (error) => {
@@ -167,7 +168,7 @@ export function frontOf({ base, bare = () => {} }) {
       if (isForPage(req)) {
         // The words of a language the framework may take from the disk itself, while the browser gets them from the desk.
         if (told.desk.dataSource() || stateOf(req) || told.desk.project.edits.some(({ file }) => mayHold(file))) bare(req)
-        dress(req, res, told.head)
+        dress(req, res, () => told.head(turn))
       }
       rest()
     })
@@ -178,9 +179,11 @@ export function frontOf({ base, bare = () => {} }) {
       now = told
       next.done(told)
     },
-    closed() {
-      now?.desk.close()
-      if (now) next = later()
+    /** @param told one that has given its place to another already goes alone */
+    closed(told = now) {
+      told?.desk.close()
+      if (!now || told !== now) return
+      next = later()
       now = null
     },
   }

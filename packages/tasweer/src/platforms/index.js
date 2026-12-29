@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { scriptsIn, starts } from '../packages.js'
+import { kit } from './kit.js'
 import { next } from './next.js'
 import { nuxt } from './nuxt.js'
 import { vite } from './vite.js'
@@ -27,7 +28,7 @@ import { vite } from './vite.js'
  */
 
 /** Those that are told by more than others come first: a site of theirs may have the marks of others too. @type {Platform[]} */
-export const PLATFORMS = [nuxt, next, vite]
+export const PLATFORMS = [nuxt, next, kit, vite]
 
 /** What can be opened, in a sentence. */
 export const FITS = PLATFORMS.toReversed().map(({ fits }) => fits).join(', ')

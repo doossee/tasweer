@@ -1,7 +1,7 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
 import { changeClasses, layoutClasses, tokens } from './classes.js'
-import { attrIn, boundIn, codeIn, wordsIn } from './dialect.js'
+import { dialectOf, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { addImports } from './imports.js'
@@ -17,14 +17,6 @@ import { placesOf } from './sources.js'
 
 export { EditError }
 
-const jsxText = (value) => (/[{}<>&]/.test(value) || value !== value.trim() ? `{${JSON.stringify(value)}}` : value)
-
-const attrText = (name, value) => {
-  if (value === true) return name
-  if (typeof value !== 'string') return `${name}={${JSON.stringify(value)}}`
-  return /["&\\\n]/.test(value) ? `${name}={${JSON.stringify(value)}}` : `${name}="${value}"`
-}
-
 const attrNode = (element, name) =>
   element.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name)
 
@@ -37,7 +29,7 @@ export const sourceOf = (mod, node) => unmarked(mod.code.slice(node.start, node.
 
 function setAttr(s, mod, element, name, value) {
   const existing = attrNode(element, name)
-  const text = () => (mod.sfc ? attrIn(name, value, element.node.isComponent) : attrText(name, value))
+  const text = () => dialectOf(mod).attr(name, value, element.node.isComponent)
   // Vue may have `class` and `:class` in one tag, and what is written here takes the place of both.
   if (mod.sfc && existing) for (const other of element.node.openingElement.attributes) if (other !== existing && other.type === 'JSXAttribute' && other.name.name === name) s.remove(other.start - mod.code.slice(0, other.start).match(/\s*$/)[0].length, other.end)
   if (existing && value === null) {
@@ -103,6 +95,9 @@ function run(mod, first, last) {
   return { type: 'JSXFragment', start: first.unitNode.start, end: last.unitNode.end, loc: { start: first.unitNode.loc.start, end: last.unitNode.loc.end }, children: list.children.slice(from, to + 1) }
 }
 
+/** Where a component of Svelte has what is put into it: right between its tags, or in `{#snippet children()}`. */
+const childrenOf = ({ node }) => node.children.find((c) => c.expression?.type === 'SnippetExpression' && c.expression.name === 'children')?.expression.body ?? node.children.find((c) => c.slot === 'default') ?? node
+
 /** Vue shows only one block in these. */
 const ONE = /^(Base)?Transition$|^KeepAlive$/
 function putBeside(s, mod, element, side, text) {
@@ -113,9 +108,9 @@ function putBeside(s, mod, element, side, text) {
 
 function put(s, mod, place, text) {
   if (place.into) {
-    const { node, tag } = need(mod.elements, place.into)
-    if (VOID.has(tag)) throw new EditError('Внутрь этого элемента ничего не положить.')
-    return inside(s, mod, node.children.find((c) => c.slot === 'default') ?? node, place.first ? 'first' : 'last', text)
+    const holder = need(mod.elements, place.into)
+    if (VOID.has(holder.tag)) throw new EditError('Внутрь этого элемента ничего не положить.')
+    return inside(s, mod, childrenOf(holder), place.first ? 'first' : 'last', text)
   }
   const goal = need(mod.elements, place.before ?? place.after)
   if (goal.node.slot) throw new EditError('Рядом с местом для содержимого компонента ничего не поставить. Выберите блок внутри него.')
@@ -131,10 +126,17 @@ function takeOut(s, mod, { whole, listNode, slot }) {
 
 /** One way of `v-if` and `v-else` goes. When it is the first one, the next takes over. */
 function takeBranch(s, mod, { node, listNode }) {
+  if (langOf(mod) === 'svelte') return takePart(s, node.branch)
   const { by, next, parts, whole, node: own } = node.branch
   if (!listNode) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   remove(s, mod, { ...listNode, openingElement: listNode.openingElement, children: listNode.children.flatMap((c) => (c === whole ? parts : c)) }, own)
   if (by.name === 'if' && next) s.overwrite(next.start, next.end, next.name === 'else' ? `v-if="!(${by.exp})"` : `v-if=${mod.code.slice(next.start, next.end).replace(/^[^=]*=\s*/, '')}`)
+}
+
+/** The same for `{#if}` of Svelte: a part goes with the tag that it begins with. */
+function takePart(s, { start, end, first, test, next }) {
+  if (first && next) s.overwrite(start, next.end, `{#if ${next.test ?? `!(${test})`}}`)
+  else s.remove(start, end)
 }
 
 /** Whatever comes or goes beside a text shifts it, so it is known by its words too. */
@@ -151,7 +153,7 @@ const change = {
     if (child?.type !== 'JSXText') throw new EditError(edit.was === undefined ? 'Этот текст приходит из данных, а не из разметки.' : 'Этого текста здесь уже нет: код изменился.')
     const raw = mod.code.slice(child.start, child.end)
     const [lead, tail] = [/^(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
-    s.overwrite(child.start + lead, child.end - tail, mod.sfc ? wordsIn(edit.value) : jsxText(edit.value))
+    s.overwrite(child.start + lead, child.end - tail, dialectOf(mod).words(edit.value))
   },
   /** The element asks for another phrase. */
   phrase(s, mod, edit) {
@@ -178,11 +180,12 @@ const change = {
     const node = placesOf(value)[edit.at]?.node
     if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
     const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
+    const dialect = dialectOf(mod)
     // Only code needs the braces of `{photo}`, and in Vue the colon of `:src`.
     if (mod.sfc && (node === value || node === value.expression)) {
       const { start, end } = attrNode(element, edit.name)
-      s.overwrite(start, end, /^(["'])[^"'&\\]*\1$/.test(code) ? attrIn(edit.name, code.slice(1, -1), element.node.isComponent) : boundIn(edit.name, code, element.node.isComponent))
-    } else if (mod.sfc) s.overwrite(node.start, node.end, codeIn(code))
+      s.overwrite(start, end, /^(["'])[^"'&\\]*\1$/.test(code) ? dialect.attr(edit.name, code.slice(1, -1), element.node.isComponent) : dialect.bound(edit.name, code, element.node.isComponent))
+    } else if (mod.sfc) s.overwrite(node.start, node.end, dialect.code(code))
     else if (node === value.expression && /^(["'])[^"'&\\]*\1$/.test(code)) s.overwrite(value.start, value.end, `"${code.slice(1, -1)}"`)
     else s.overwrite(node.start, node.end, node === value && !/^["']/.test(code) ? `{${code}}` : code)
     for (const name of ['srcSet', 'srcset', 'sizes']) if (name !== edit.name && attrNode(element, name)) setAttr(s, mod, element, name, null)
@@ -247,16 +250,17 @@ const change = {
   wrap(s, mod, edit) {
     const element = need(mod.elements, edit.id)
     if (element.node.slot) standing(mod, edit.id)
-    if (attrNode(element, 'key')) throw new EditError('Этот блок повторяется из списка в коде.')
+    // `animate:flip` works only right in the list that it moves things of.
+    if (attrNode(element, 'key') || element.node.openingElement.attributes.some((a) => /^animate:/.test(a.raw))) throw new EditError('Этот блок повторяется из списка в коде.')
     // In Vue `v-else` has to stand right after its `v-if`, so they are wrapped together.
     const { branch } = element.node
-    const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch && !branch.single ? branch.whole : element.node
-    around(s, mod, node, `<div ${mod.sfc ? 'class' : 'className'}="${edit.classes}">`, '</div>')
+    const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
+    around(s, mod, node, `<div ${dialectOf(mod).classWord}="${edit.classes}">`, '</div>')
   },
   insert(s, mod, edit) {
     const locals = addImports(s, mod, edit.needs, edit.place)
     addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
-    put(s, mod, edit.place, renamed(edit.code, locals, mod.sfc ? 'vue' : 'jsx'))
+    put(s, mod, edit.place, renamed(edit.code, locals, langOf(mod)))
   },
   replace(s, mod, edit) {
     const element = need(mod.elements, edit.id)
@@ -265,7 +269,7 @@ const change = {
     setAttr(s, mod, element, 'className', keep || null)
     const props = Object.entries(edit.props).filter(([, v]) => v !== null)
     if (edit.wrap) {
-      const attrs = [...props.map(([k, v]) => ` ${mod.sfc ? attrIn(k, v, true) : attrText(k, v)}`), mod.sfc ? ' as-child' : ' asChild'].join('')
+      const attrs = [...props, ['asChild', true]].map(([name, value]) => ` ${dialectOf(mod).attr(name, value, true)}`).join('')
       s.prependRight(element.node.start, `<${local}${attrs}>`)
       s.appendLeft(element.node.end, `</${local}>`)
     } else {
@@ -308,6 +312,7 @@ function repeats(cva, changes) {
 export function apply(mod, edit) {
   const s = new MagicString(mod.code)
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Неизвестный тип правки.')
+  if (edit.typed && mod.sfc) mod.sfc.typed = true
   change[edit.type](s, mod, edit)
   return s.toString()
 }

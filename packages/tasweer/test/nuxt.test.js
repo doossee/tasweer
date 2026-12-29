@@ -34,7 +34,7 @@ test('сайт на Nuxt узнаётся по настройкам и по па
   assert.equal(kind({ 'package.json': SAYS, 'src/module.ts': '' }), null)
   const { root } = folder({ 'package.json': SAYS, 'sites/tea/nuxt.config.ts': '', 'sites/shop/vite.config.js': '' })
   assert.deepEqual(findApps(root).map((dir) => path.relative(root, dir)).sort(), ['sites/shop', 'sites/tea'])
-  assert.match(otherIn(root), /^нет проекта, .+ React и Vue 3 .+, Next\.js 15 или новее, Nuxt 3 или новее\.$/)
+  assert.match(otherIn(root), /^нет проекта, .+ React, Vue 3 и Svelte 5 .+, Next\.js 15 или новее, Nuxt 3 или новее\.$/)
   assert.match(otherIn(folder({ 'package.json': '{ "dependencies": { "astro": "6" } }' }).root), /^проект на Astro, а его Tasweer пока не открывает\. Подходят /)
 })
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { test } from 'node:test'
-import { markupIn } from '../src/dialect.js'
+import { dialects } from '../src/dialect.js'
 import { fold, output, play, preview } from '../src/draft.js'
 import { outline } from '../src/outline.js'
 import { parseModule } from '../src/parse.js'
@@ -130,7 +130,7 @@ export default {
 })
 
 test('разметка из JSX становится разметкой Vue', () => {
-  assert.equal(markupIn('<label className="a" onClick={() => go("x")}><Tabs asChild defaultValue="q" n={3}>{"a < b"} {x}</Tabs></label>'),
+  assert.equal(dialects.vue.markup('<label className="a" onClick={() => go("x")}><Tabs asChild defaultValue="q" n={3}>{"a < b"} {x}</Tabs></label>'),
     `<label class="a" @click="() => go('x')"><Tabs as-child default-value="q" :n="3">a &lt; b {{ x }}</Tabs></label>`)
 })
 

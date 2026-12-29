@@ -1,5 +1,6 @@
-// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of Vue in the same shape.
+// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape.
 import type { ElementInfo, Model, Place } from './api'
+import { markedFiberOf, markedRoot } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
@@ -25,7 +26,7 @@ export type Fiber = {
 /** What React tells the browser of a component that has worked on the server. */
 export type Remote = { name?: string; props?: Record<string, unknown> | null; owner?: Remote | null; tag?: undefined }
 /** What React knows of a piece of the page. */
-export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? ''] ?? vueFiberOf(dom)
+export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? ''] ?? vueFiberOf(dom) ?? markedFiberOf(dom)
 
 /** Kinds of fibers that are elements of the page. */
 export const HOST_TAGS = new Set([5, 26, 27])
@@ -52,7 +53,8 @@ const kindOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.name : maker.
 /** What stands behind a fiber, the farthest first: components that have worked on the server, and the fiber itself. */
 const makersOf = (fiber: Fiber): (Fiber | Remote)[] => [...(fiber._debugInfo ?? []).filter(({ name, props }) => name && props), fiber]
 
-export function readTree(doc: Document): Tree {
+/** @param model what the code says of the blocks, for a page that tells little of itself */
+export function readTree(doc: Document, model?: Model): Tree {
   const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
   const standing = new Map<Fiber | Remote, TreeNode>()
   /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
@@ -105,6 +107,7 @@ export function readTree(doc: Document): Tree {
     walk(container.stateNode.current.child, null, [])
   }
   for (const root of vueRoots(doc)) walk(root, null, [])
+  walk(markedRoot(doc, model?.elements), null, [])
   return tree
 }
 

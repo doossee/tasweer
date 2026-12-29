@@ -2,32 +2,41 @@
 // A framework may stand around Vite. Then its own server answers for the pages, and Vite only for what they are made of.
 import fs from 'node:fs'
 import path from 'node:path'
-import { isVue } from './config.js'
+import { writtenIn } from './config.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
 import { launcher, scriptsOf } from './front.js'
 import { entryOf } from './gate.js'
 import { HEAD, restOf } from './head.js'
+import { IconBook } from './iconbook.js'
+import { fileApart, fromSet } from './icons.js'
 import { iconsModule } from './iconset.js'
-import { LOST, PAGE, pageModule } from './phrases.js'
+import { KEEP, keepModule, keepState } from './keep.js'
+import { HERE, LOST, PAGE, pageModule } from './phrases.js'
 import { needsReload } from './reload.js'
 import { editorOf } from './registry.js'
 import { shim } from './remote.js'
 import { decoded, isPicture } from './sources.js'
 import { stageModule } from './stage.js'
-import { iconsOfVue, stageOfVue } from './vue.js'
-import { isSheet, tailwindOf, withDrafts, withSource } from './styles.js'
 import { states } from './states.js'
+import { isSheet, tailwindOf, withDrafts, withSource } from './styles.js'
+import { stageOfSvelte } from './svelte.js'
+import { forBrowser, isSince } from './sveltefile.js'
+import { iconsOfVue, stageOfVue } from './vue.js'
 
 const STAGE = 'virtual:tasweer-stage'
 /** Followed by the package that the icons come from. */
 const ICONS = 'virtual:tasweer-icons/'
+/** What the page is told by, so that the editor can read it. A page of Svelte has nothing but marks for that. */
+const MARKED = 'window.tasweerMarks = true'
 /** What a module of Vue tells the page when only its template is another one. */
 const REDRAWN = /\bexport const _rerender_only = [^;\n]+/
 /** The names that the script of a component hands to its template: only those that are used there. */
 const HANDED = /\b__returned__ = (\{[^]*?\});?\s*Object\.defineProperty\(__returned__/
 /** The stage that stands inside the app itself. */
 const INSIDE = '-inside'
+
+const TITLES = { jsx: 'React', vue: 'Vue', svelte: 'Svelte' }
 
 const posix = (full) => full.split(path.sep).join('/')
 /**
@@ -39,6 +48,15 @@ const asksMore = (id) => /\?(?!import\b|t=|v=)/.test(id) && isPicture(id.split('
 /** Vite 6 and newer keep the browser's modules in an environment; before that they belonged to the server. */
 const clientOf = (server) =>
   server.environments?.client ?? { pluginContainer: server.pluginContainer, moduleGraph: server.moduleGraph, reloadModule: (mod) => server.reloadModule(mod) }
+/** The address that a server is at. Vite leaves out the last stroke of it when the settings of the project do. */
+export const addressOf = (server) => server.resolvedUrls?.local[0]?.replace(/\/?$/, '/') ?? null
+/** Before Vite 6 what the server itself has asked for stood among the modules of the browser. A module that has changed does not tell any more who it was for. */
+const served = new WeakSet()
+function isServed(mod) {
+  if (mod.transformResult) served.delete(mod)
+  else if (mod.ssrTransformResult ?? mod.ssrModule) served.add(mod)
+  return served.has(mod)
+}
 /** What a server keeps for other places than the browser. Before Vite 6 it was one with what it keeps for the browser: whoever forgets a module there, forgets it everywhere. */
 const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap(([name, env]) => (name === 'client' ? [] : [env.moduleGraph]))
 
@@ -55,8 +73,9 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {Promise<string | null>} listening
  * @property {(config: import('vite').ResolvedConfig) => boolean} [isMain] of several servers of Vite, whether this is the one for the browser
  * @property {(server: import('vite').ViteDevServer, file: string) => void} [stale] what the framework keeps of a file for its pages is old now. `server` is the one for the browser
- * @property {(told: { desk: Awaited<ReturnType<typeof openDesk>>, head: (url: string) => string, stage: () => string }) => void} opened the desk is there: every request goes to `desk.handle`,
- *   `head` is what each page needs in its head, and `stage` what makes any page of the site one with components on their own
+ * @property {string} [taken] code that tells in a page whether its scripts have taken over what the server has made of it. Until then a change makes it start anew
+ * @property {(told: { desk: Awaited<ReturnType<typeof openDesk>>, server: import('vite').ViteDevServer, turn: () => number, head: (turn: number) => string, stage: (turn: number) => string }) => void} opened the desk is there: every request goes to `desk.handle`,
+ *   `head` is what each page needs in its head, and `stage` what makes any page of the site one with components on their own. Both want to know what `turn` it was when the page was asked for
  * @property {Partial<import('./project.js').Known>} [known] what the framework tells of the code
  */
 
@@ -83,6 +102,10 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   const isMain = (resolved) => !site?.isMain || site.isMain(resolved)
   /** The folder of the project, and the address that its pages stand at. */
   let [root, base] = [site?.root, site?.base]
+  /** Counts the changes of what the pages are made of, each twice: as it begins and when it is through. */
+  let turn = 0
+  /** The last of them is through. */
+  let shown = Promise.resolve()
 
   const plugin = {
     name: 'tasweer',
@@ -119,11 +142,20 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         spare = true
         return config.logger.warn(`  Tasweer: проект уже открыт в редакторе, ${other}\n  Здесь сайт работает без редактора: два сервера спорили бы за одни и те же правки.`)
       }
+      maker = server
       desk = await openDesk(hostOf(server), given)
       writeClasses()
       server.ws.on(LOST, desk.lost)
+      // Whatever has changed since the page was asked for, it may have come before the page could hear of it.
+      server.ws.on(HERE, async (its, client) => {
+        await shown
+        if (its.turn !== turn) client.send({ type: 'full-reload' })
+      })
       server.watcher.on('all', (event, file) => isTelling || desk.seen(event, file))
-      if (site) return site.opened({ desk, head: () => scriptsOf(runs()), stage: () => scriptsOf([...runs(true), { attrs: moduleAt(STAGE + INSIDE) }]) })
+      if (site) {
+        const turned = (its) => ({ children: `window.tasweerTurn = ${its}` })
+        return site.opened({ desk, server, turn: () => turn, head: (its) => scriptsOf([turned(its), ...runs()]), stage: (its) => scriptsOf([turned(its), ...runs(true), { attrs: moduleAt(STAGE + INSIDE) }]) })
+      }
       server.middlewares.use(desk.handle)
       server.httpServer?.once('close', desk.close)
     },
@@ -131,10 +163,12 @@ export default function tasweer(given = {}, chosen = false, site = null) {
     async resolveId(source, importer) {
       if (spare || !desk) return
       const { project } = desk
-      if (source === STAGE || source === STAGE + INSIDE || source === PAGE || source.startsWith(ICONS)) return `\0${source}`
+      if ([STAGE, STAGE + INSIDE, PAGE, KEEP].includes(source) || source.startsWith(ICONS)) return `\0${source}`
       // A set may belong to a package of a shared repository that the app itself knows nothing of.
       if (importer === `\0${ICONS}${source}`) return this.resolve(source, path.join(root, project.iconsIn(source) ?? 'index.html'), { skipSelf: true })
       const [plain, question] = source.split(/\?(.*)/)
+      const alone = importer && project.lang === 'svelte' ? aloneAt(source, project.rel(path.normalize(importer.split('?')[0]))) : null
+      if (alone) return alone
       const created = createdAt(plain, importer)
       if (!importer || !asksMore(source)) return created && fileAt(created)
       const file = created ?? project.rel((await this.resolve(source, importer, { skipSelf: true }))?.id.split('?')[0] ?? root)
@@ -146,9 +180,15 @@ export default function tasweer(given = {}, chosen = false, site = null) {
     async load(id) {
       if (spare || !desk) return
       const { project, options } = desk
-      if (id === `\0${PAGE}`) return pageModule(config.base)
-      if (id.startsWith(`\0${STAGE}`)) return (project.vue ? stageOfVue : stageModule)(await project.model(), { inside: id.endsWith(INSIDE), css: posix(project.cssFile() ?? ''), wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null, fileAt })
-      if (id.startsWith(`\0${ICONS}`)) return (project.vue ? iconsOfVue : iconsModule)(id.slice(ICONS.length + 1))
+      if (id === `\0${PAGE}`) return pageModule(config.base, site?.taken)
+      if (id === `\0${KEEP}`) return keepModule
+      if (id.startsWith(`\0${STAGE}`)) {
+        const inside = id.endsWith(INSIDE)
+        const about = { inside, css: posix(project.cssFile() ?? ''), wrap: options.wrap, gate: inside ? await project.gate() : null, fileAt }
+        if (project.lang === 'svelte') Object.assign(about, { compile: (code) => forBrowser(code, 'TasweerStage'), isGuarded: isSince(3) })
+        return { jsx: stageModule, vue: stageOfVue, svelte: stageOfSvelte }[project.lang](await project.model(), about)
+      }
+      if (id.startsWith(`\0${ICONS}`)) return (project.lang === 'vue' ? iconsOfVue : iconsModule)(id.slice(ICONS.length + 1))
       if (id.startsWith('\0')) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
@@ -172,7 +212,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (spare || !desk) return
         const { project, phrases } = desk
         const [file, query] = id.split('?')
-        if (query && !/^(t|v)=/.test(query)) return
+        // With `?inline` a sheet is asked for as text, such as for the head of a page that a server makes.
+        if (query && !/^(t|v)=/.test(query) && !(isSheet(file) && /^inline\b/.test(query))) return
         const version = isSheet(file) ? tailwindOf(code, path.normalize(file), root) : null
         if (version) sheets.add(path.normalize(file))
         if (version === 4) return { code: withSource(code, file, { classFile, touchFile }), map: null }
@@ -188,8 +229,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         }
         const gate = await project.gate()
         const shown = from.shown(mod)
-        const made = preview(shown, gate?.file === mod.file ? gate : null)
-        if (shown.sfc && !options?.ssr) {
+        const made = preview(shown, gate?.file === mod.file ? gate : null, (s) => shown.sfc?.lang === 'svelte' && !options?.ssr && keepState(s, shown))
+        if (shown.sfc?.lang === 'vue' && !options?.ssr) {
           const { template } = shown.sfc
           scripts.set(file, template ? shown.code.slice(0, template.start) + shown.code.slice(template.end) : shown.code)
         }
@@ -210,10 +251,13 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       },
     },
 
-    transformIndexHtml(html, { path: url }) {
-      if (spare || (url.startsWith('/__tasweer') && url !== '/__tasweer/stage')) return
-      return runs(url === '/__tasweer/stage').map(({ attrs, children }) => ({ tag: 'script', attrs, children, injectTo: attrs ? 'head' : 'head-prepend' }))
-    },
+    // A framework makes its pages without this, and some say so to whoever has it.
+    ...(!site && {
+      transformIndexHtml(html, { path: url }) {
+        if (spare || (url.startsWith('/__tasweer') && url !== '/__tasweer/stage')) return
+        return runs(url === '/__tasweer/stage').map(({ attrs, children }) => ({ tag: 'script', attrs, children, injectTo: attrs ? 'head' : 'head-prepend' }))
+      },
+    }),
   }
 
   const moduleAt = (id) => ({ type: 'module', src: `${config.base}@id/__x00__${id}` })
@@ -226,6 +270,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   const runs = (isStage = false) => {
     const source = desk?.dataSource()
     return [
+      ...(desk?.project.lang === 'svelte' ? [{ children: MARKED }] : []),
       ...(source ? [{ children: shim(base, source, desk.sessions.data.writes) }] : []),
       // After the one above, so that it is asked first.
       ...(isStage ? [] : [{ children: states(base) }, { children: launcher(base) }]),
@@ -273,6 +318,23 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   /** What the site was loaded with, but for the words and pictures that it shows only outside of itself. */
   let shownPage = null
 
+  /**
+   * An icon that comes with a draft, from a file of its own. For any new name Vite would put all packages together once more, and the page
+   * would wait for that for seconds and then start anew. So it gets the file as it is, for as long as the server runs.
+   */
+  const aloneAt = (source, importer) => {
+    if (!alone.has(source)) {
+      const { project } = desk
+      const isNew = /svelte/.test(source) && fromSet({ source, imported: 'default' }) && !project.disk(importer)?.includes(source)
+      if (!isNew || clientOf(maker).depsOptimizer?.metadata.optimized[source]) return null
+      alone.set(source, fileApart(path.join(root, path.dirname(importer)), source))
+    }
+    return alone.get(source) && posix(alone.get(source))
+  }
+  const alone = new Map()
+  /** The server of Vite that the page is made by. */
+  let maker = null
+
   /** The file that an import means, when it so far exists only in drafts. */
   const createdAt = (plain, importer) => {
     const { project } = desk
@@ -292,7 +354,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
   const askers = new Map()
 
   /** The address that Vite gives a file of the project. */
-  const addressOf = (file) => {
+  const placeOf = (file) => {
     const near = posix(path.relative(config.root, path.join(root, file)))
     return config.base + encodeURI(near.startsWith('../') ? `@fs/${fileAt(file).replace(/^\//, '')}` : near)
   }
@@ -305,7 +367,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
     return file?.startsWith('../') ? null : file
   }
   /** The address of a picture that so far exists only in drafts. It tells which one it is: another may come under the same name. */
-  const draftedAt = (file) => `${addressOf(file)}?v=${desk.project.drawing(file).slice(0, 8)}`
+  const draftedAt = (file) => `${placeOf(file)}?v=${desk.project.drawing(file).slice(0, 8)}`
 
   const writeClasses = () => {
     fs.mkdirSync(path.dirname(classFile), { recursive: true })
@@ -331,7 +393,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       server.watcher.emit('unlink', file)
       return find()
     }
-    const refresh = async (files, said) => {
+    const change = async (files, said) => {
       const { project } = desk
       const targets = [...files.map((f) => path.join(root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? [])])]
       remember(targets)
@@ -342,16 +404,32 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       const others = [...graphsOf(server), ...[...makers].flatMap((maker) => (maker.environments ? graphsOf(maker) : [maker.moduleGraph]))]
       for (const file of targets) {
         const rel = project.rel(file)
-        for (const graph of others) for (const mod of graph.getModulesByFile(posix(file)) ?? []) graph.invalidateModule(mod, new Set(), Date.now(), true)
+        let isThere = false
+        for (const graph of others) {
+          for (const mod of graph.getModulesByFile(posix(file)) ?? []) {
+            isThere ||= Boolean(mod.id)
+            // By the first word Vite drops what it is making of the file right now, by the second one it gives what it makes next another address.
+            graph.invalidateModule(mod)
+            graph.invalidateModule(mod, new Set(), Date.now(), true)
+          }
+        }
         isTelling = true
         site?.stale?.(server, file)
         isTelling = false
-        const mods = env.moduleGraph.getModulesByFile(file.split(path.sep).join('/'))
+        const all = [...(env.moduleGraph.getModulesByFile(posix(file)) ?? [])]
+        // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above.
+        const mods = all.filter((mod) => mod.id && !isServed(mod))
+        for (const mod of all.filter(isServed)) {
+          isThere = true
+          env.moduleGraph.invalidateModule(mod)
+        }
+        // The page has only what the server has made with this file: the data that it brings, or a component that never gets to the browser.
+        if (isThere && !said.has(rel) && !mods.length) whole = true
         // Vite remembers a picture that nobody imports any more, such as one that was taken back. The page has no use for it.
         const isIdle = (mod) => isPicture(rel) && !mod.importers.size
-        for (const mod of mods ?? []) {
-          // Without an id it is only a file that Tailwind reads classes from, and new classes are dealt with above. Those who ask more of a picture are told themselves.
-          if (!mod.id || asksMore(mod.id)) continue
+        for (const mod of mods) {
+          // Those who ask more of a picture are told themselves.
+          if (asksMore(mod.id)) continue
           // The page has the new phrases already, and gets the file with them the next time it is loaded.
           if (said.has(rel)) {
             env.moduleGraph.invalidateModule(mod)
@@ -369,27 +447,36 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           if (!gone && !isIdle(mod)) await env.reloadModule(mod)
         }
         // An imported one has got its new address above.
-        if (isPicture(rel)) whole ||= desk.isOld(rel) && ![...(mods ?? [])].some((mod) => mod.id && !isIdle(mod))
+        if (isPicture(rel)) whole ||= desk.isOld(rel) && mods.every(isIdle)
         else if (publicDir && file.startsWith(publicDir + path.sep) && !said.has(rel)) whole = true
       }
       if (whole) reload()
     }
+    const refresh = (files, said) => {
+      turn++
+      const done = change(files, said).finally(() => turn++)
+      shown = done.catch(() => {})
+      return done
+    }
     const stage = async (url) => {
       const { project } = desk
       const own = project.shownText(HEAD) ?? ''
-      const entry = url.searchParams.has('plain') || !(project.vue || (await project.gate())) ? null : entryOf(own)
+      const entry = url.searchParams.has('plain') || (project.lang === 'jsx' && !(await project.gate())) ? null : entryOf(own)
       const script = (inside) => `<script type="module" src="/@id/__x00__${STAGE}${inside}"></script>`
       // The page of the project as it is, with the component there before the app starts.
       const html = entry
         ? own.replace(entry.tag, () => `${script(INSIDE)}${entry.tag.replace(/(\bsrc\s*=\s*["'])[^"']+/i, (_, src) => `${src}/${entry.file}`)}`)
-        : `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage"></div>${script('')}</body></html>`
+        : `<!doctype html><html><head><meta charset="utf-8">${site ? scriptsOf(runs(true)) : ''}</head><body><div id="stage"></div>${script('')}</body></html>`
       return server.transformIndexHtml('/__tasweer/stage', html)
     }
+    // A page of Svelte does not tell which component is which icon, so they are drawn here.
+    const icons = writtenIn(root) === 'svelte' ? new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'), 'svelte') : undefined
+    server.httpServer?.once('close', () => icons?.close())
     // The addresses are known a moment after the server has begun to listen.
-    const listening = new Promise((done) => (server.httpServer ? server.httpServer.once('listening', () => setTimeout(() => done(server.resolvedUrls?.local[0] ?? null), 50)) : done(null)))
+    const listening = new Promise((done) => (server.httpServer ? server.httpServer.once('listening', () => setTimeout(() => done(addressOf(server)), 50)) : done(null)))
     return {
       platform: site?.platform ?? 'vite',
-      title: site?.title ?? (isVue(root) ? 'Vue' : 'React'),
+      title: site?.title ?? TITLES[writtenIn(root)],
       root,
       base,
       publicDir,
@@ -404,8 +491,9 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       modules: () => env.moduleGraph.idToModuleMap.values(),
       loaded: () => [...env.moduleGraph.fileToModulesMap].flatMap(([file, mods]) => ([...mods].some((mod) => mod.id) ? file : [])),
       stage,
+      icons,
     }
   }
 
-  return [plugin, page, redraw]
+  return site ? [plugin, redraw] : [plugin, page, redraw]
 }
