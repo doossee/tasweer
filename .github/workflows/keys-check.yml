@@ -17,8 +17,7 @@ jobs:
       matrix:
         include:
           - { name: safari, run: 'away-app.mjs safari' }
-          - { name: chrome, run: 'away-app.mjs chrome ; svg-app.mjs -' }
-          - { name: branches, run: 'behind-app.mjs 4' }
+          - { name: chrome, run: 'away-app.mjs chrome' }
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }

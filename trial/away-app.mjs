@@ -169,6 +169,11 @@ try {
   const words = () => editor.evaluate(() => document.body.innerText)
   const only = new RegExp(process.env.ONLY ?? '.')
   const step_ = (name, act) => (only.test(name) ? step(name, act) : null)
+  // Whoever drags out of a browser has been looking at it.
+  click(away(300, 560))
+  await wait(700)
+  const isFront = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())
+  console.log('впереди до переноса', await isFront())
   picture('0-start')
   await step_('картинка из браузера встаёт на место картинки сайта', async () => {
     const was = await src(0)
@@ -177,6 +182,9 @@ try {
     await wait(500)
     picture('1-dropped')
     return `${was} → ${said}; дошло: ${await got()}; просили: ${asked.at(-1)}`
+  })
+  await step_('окно Tasweer вышло вперёд', async () => {
+    await until('впереди', isFront, 4000)
   })
   await step_('⌘Z возвращает прежнюю', async () => {
     press('mod+z')
@@ -198,11 +206,13 @@ try {
   })
   await step_('картинка из браузера в чат', async () => {
     const field = editor.locator('[data-message]').first()
-    drag(away(200, 130), await place(editor, field))
+    click(away(300, 560)), await wait(500), drag(away(200, 130), await place(editor, field))
     await until('картинка в чате', async () => (await editor.locator('form img, [data-pictures] img, img[alt*="harbour" i]').count()) > 0, 9000).catch(async (e) => { throw new Error(`${e.message}; дошло: ${await got()}; ${asked.slice(-2)}`) })
-    await wait(500)
+    await wait(700)
+    type('look')
+    await until('слова в поле', async () => /look/.test(await field.evaluate((e) => e.value ?? e.innerText)), 4000).catch(async (e) => { throw new Error(`${e.message}; впереди ${await isFront()}; поле ${await field.evaluate((e) => (e.value ?? e.innerText) + ' ' + (e === document.activeElement))}`) })
     picture('3-chat')
-    return `дошло: ${await got()}`
+    return `дошло: ${await got()}; сразу пишется дальше`
   })
   console.log('над окном', await passed())
   if (browser) await browser.close()
