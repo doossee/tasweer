@@ -146,6 +146,7 @@ const words = {
     app.dock?.bounce('informational')
     app.dock?.setBadge('•')
   },
+  front: () => comeForward(),
   sidebar: () => calls.sidebar(),
   'list/enter': () => enterList(),
   'list/leave': () => enterEditor(),
@@ -161,6 +162,14 @@ const words = {
   'bare/off'() {
     views.get(settings.active).bare = false
   },
+}
+
+/** Something has been let go here out of another app. That one still has the keyboard, but the next key is meant for what has just come. */
+function comeForward() {
+  if (window.isFocused()) return
+  app.focus({ steal: true })
+  window.focus()
+  views.get(settings.active)?.webContents.focus()
 }
 
 /** Brings the list into sight, with the keyboard in it. */
@@ -331,6 +340,7 @@ const calls = {
   },
   /** Pictures that were let go beside the editor: wherever in the window that is, they are for Claude. */
   show({ pictures }) {
+    comeForward()
     const page = views.get(settings.active)?.webContents
     if (page && !choice) {
       const list = pictures.map(({ name, type, data }) => ({ name, type, data: Buffer.from(data).toString('base64') }))
