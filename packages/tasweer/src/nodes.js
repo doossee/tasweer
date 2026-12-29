@@ -1,11 +1,12 @@
 // Reads code into a tree, and goes through it.
 import { parse } from '@babel/parser'
+import { isSfc, parseSfc } from './sfc.js'
 
 const PLUGINS = ['jsx', 'typescript', 'decorators-legacy']
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'extra', 'leadingComments', 'trailingComments', 'innerComments', 'errors', 'tokens'])
 
 export const parseSource = (code, file = '') =>
-  parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
+  isSfc(file) ? parseSfc(code, file) : parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
 
 export function* children(node) {
   for (const key of Object.keys(node)) {

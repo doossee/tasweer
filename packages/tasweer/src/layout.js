@@ -38,10 +38,19 @@ export function cut(mod, node, start = node.start) {
     .join('\n')
 }
 
+/** Markup as a tree of its own. What JSX cannot read is a template of Vue. */
+function treeOf(text) {
+  try {
+    return parseSource(`(<>${text}</>)`).program
+  } catch {
+    return parseSource(`<template>${text}</template>`, 'a.vue').program
+  }
+}
+
 export function indented(text, indent) {
   if (!text.includes('\n')) return text
   // The block is parsed on its own only to find template literals.
-  const fixed = text.includes('`') ? fixedLines(parseSource(`(<>${text}</>)`).program) : new Set()
+  const fixed = text.includes('`') ? fixedLines(treeOf(text)) : new Set()
   return text.split('\n').map((line, i) => (i && line.trim() && !fixed.has(i + 1) ? indent + line : line)).join('\n')
 }
 

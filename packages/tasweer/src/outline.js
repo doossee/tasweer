@@ -5,6 +5,7 @@ import { parseExpression } from '@babel/parser'
 import { classKey } from './classes.js'
 import { isSet } from './icons.js'
 import { isComment, parseSource, renderedText, tagName } from './parse.js'
+import { isSfc, parseSfc } from './sfc.js'
 import { recent } from './recent.js'
 
 /**
@@ -239,8 +240,8 @@ export const outline = recent((file, code) => {
   try {
     let root
     if (/\.json$/i.test(file)) root = new Reader(code).unit(parseExpression(code), 'value')
-    else if (/\.[cm]?[jt]sx?$/i.test(file)) {
-      const ast = parseSource(code, file)
+    else if (/\.([cm]?[jt]sx?|vue)$/i.test(file)) {
+      const ast = isSfc(file) ? parseSfc(code, file, true) : parseSource(code, file)
       root = new Reader(code, ast.program).unit(ast.program, 'file')
       noted(root, ast.comments ?? [])
     } else return null

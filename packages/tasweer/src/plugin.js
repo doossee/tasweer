@@ -32,6 +32,7 @@ import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
 import { isPicture } from './sources.js'
 import { stageModule } from './stage.js'
+import { iconsOfVue, stageOfVue } from './vue.js'
 import { withDrafts } from './styles.js'
 import { FAILED, states } from './states.js'
 import { parseModule } from './parse.js'
@@ -166,8 +167,8 @@ export default function tasweer(given = {}, chosen = false) {
 
     async load(id) {
       if (id === `\0${PAGE}` && !spare) return pageModule(config.base)
-      if (id.startsWith(`\0${STAGE}`) && !spare) return stageModule(await project.model(), { css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
-      if (id.startsWith(`\0${ICONS}`) && !spare) return iconsModule(id.slice(ICONS.length + 1))
+      if (id.startsWith(`\0${STAGE}`) && !spare) return (project.vue ? stageOfVue : stageModule)(await project.model(), { inside: id.endsWith(INSIDE), css: `/${project.rel(project.cssFile() ?? '')}`, wrap: options.wrap, gate: id.endsWith(INSIDE) ? await project.gate() : null })
+      if (id.startsWith(`\0${ICONS}`) && !spare) return (project?.vue ? iconsOfVue : iconsModule)(id.slice(ICONS.length + 1))
       if (spare || !project || id.startsWith('\0')) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
@@ -207,7 +208,16 @@ export default function tasweer(given = {}, chosen = false) {
           return // A syntax error: Vite reports it better than we would.
         }
         const gate = await project.gate()
-        return preview(from.shown(mod), gate?.file === mod.file ? gate : null)
+        const shown = from.shown(mod)
+        const made = preview(shown, gate?.file === mod.file ? gate : null)
+        if (shown.sfc) {
+          const { template } = shown.sfc
+          const script = template ? shown.code.slice(0, template.start) + shown.code.slice(template.end) : shown.code
+          if (scripts.get(file) === script) redrawn.add(file)
+          else redrawn.delete(file)
+          scripts.set(file, script)
+        }
+        return made
       },
     },
 
@@ -254,6 +264,21 @@ export default function tasweer(given = {}, chosen = false) {
       },
     },
   }
+  /** Vue draws a component anew and keeps what is in it when only its template is another one. Its plugin tells so by what it has read from the disk, and drafts are not there. */
+  const redraw = {
+    name: 'tasweer:vue',
+    enforce: 'post',
+    apply: 'serve',
+    transform(code, id) {
+      const [file, query] = id.split('?')
+      if (spare || !redrawn.has(file) || (query && !/^(t|v)=/.test(query)) || code.includes('export const _rerender_only')) return
+      return { code: `${code}\nexport const _rerender_only = true`, map: null }
+    },
+  }
+  /** Files of Vue as the page has them, without their templates, and those that have only got another template since. */
+  const scripts = new Map()
+  const redrawn = new Set()
+
   /** What the site was loaded with, but for the words and pictures that it shows only outside of itself. */
   let shownPage = null
 
@@ -384,6 +409,7 @@ export default function tasweer(given = {}, chosen = false) {
       picture: (name) => pictures.file(name),
       assets: project.assets,
       uiDir: () => project.uiDir,
+      platform: project.vue ? 'Vue' : 'React',
       drafted: (task) => baseOf(task).drafted(),
       waiting: (task) => baseOf(task).edits.filter((e) => e.type === 'asset'),
       given: (task) => (placing = placing.catch(() => {}).then(() => filesFor(task))),
@@ -1663,7 +1689,7 @@ export default function tasweer(given = {}, chosen = false) {
         }
         if (name === 'stage') {
           const own = project.shownText(HEAD) ?? ''
-          const entry = url.searchParams.has('plain') || !(await project.gate()) ? null : entryOf(own)
+          const entry = url.searchParams.has('plain') || !(project.vue || (await project.gate())) ? null : entryOf(own)
           const script = (inside) => `<script type="module" src="/@id/__x00__${STAGE}${inside}"></script>`
           // The page of the project as it is, with the component there before the app starts.
           const html = entry
@@ -1724,7 +1750,7 @@ export default function tasweer(given = {}, chosen = false) {
     })
   }
 
-  return [plugin, page]
+  return [plugin, page, redraw]
 }
 
 /** Where a request goes. Null for `//` and `/50%.png`. */

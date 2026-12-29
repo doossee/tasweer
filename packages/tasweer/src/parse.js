@@ -1,5 +1,5 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
-import { classIn, lookOf } from './looks.js'
+import { classIn, lookOf, lookOfBoth } from './looks.js'
 import { bare, children, parseSource } from './nodes.js'
 
 export { bare, children, parseSource }
@@ -125,7 +125,7 @@ function keyNodes(node, out = []) {
   return out
 }
 const phraseKeys = (node) => keyNodes(node).flatMap(keyOf)
-const namesPhrase = (name, tag) => name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage')
+const namesPhrase = (name, tag) => name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage') || (name === 'keypath' && /^(I18nT|I18n)$/.test(tag))
 
 /** The keys that are written out in an element itself, so it can be given others. */
 export function ownKeys({ node, tag }) {
@@ -150,6 +150,8 @@ export function parseModule(file, code, draft = false) {
   const ast = parseSource(code, file)
   const mod = {
     file, code, ast,
+    /** Where the parts of a Vue file are. Null for any other file. */
+    sfc: ast.sfc ?? null,
     elements: new Map(),
     imports: [],
     importNodes: [],
@@ -158,6 +160,7 @@ export function parseModule(file, code, draft = false) {
     components: new Map(),
     cvas: new Map(),
   }
+  if (mod.sfc) mod.exports.set('default', mod.sfc.name)
   const at = (node) => `${file}:${node.loc.start.line}:${node.loc.start.column + 1}`
   /** A class string and the address edits use for it. Addresses are names, so they outlive edits. */
   const slotOf = (node, target) => node && { target, classes: code.slice(node.start + 1, node.end - 1), node }
@@ -212,7 +215,8 @@ export function parseModule(file, code, draft = false) {
     const phrases = node.children.flatMap(asked)
     let className = null
     let hasClassName = false
-    const here = { code, way: ctx.way }
+    const here = { code, way: ctx.way, ...(mod.sfc && { quote: "'" }) }
+    const looks = []
     for (const attr of open.attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
         // What comes later wins over what is written before it.
@@ -223,7 +227,8 @@ export function parseModule(file, code, draft = false) {
       const name = tagName(attr.name)
       if (name === 'className') {
         hasClassName = true
-        className = attr.value && lookOf(attr.value, here, id)
+        if (mod.sfc) looks.push(attr)
+        else className = attr.value && lookOf(attr.value, here, id)
         continue
       }
       const value = attr.value
@@ -237,6 +242,7 @@ export function parseModule(file, code, draft = false) {
       }
       if (typeof props[name] === 'string' && namesPhrase(name, tag)) phrases.push(props[name])
     }
+    if (looks.length) className = lookOfBoth(looks, here, id)
     const units = unitsOf(node)
     const whole = wholeOf(ctx, node)
     const slot = whole && ctx.slot
@@ -250,14 +256,14 @@ export function parseModule(file, code, draft = false) {
       list: row ? `${file}:${row.start}` : null,
       unit: ctx.unit,
       direct: ctx.unitNode === node,
-      moves: Boolean(row && whole),
+      moves: Boolean(row && whole && !node.slot),
       loop: ctx.loop,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
       texts: node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
       hasElements: node.children.some((c) => c.type !== 'JSXText'),
-      dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)),
-      marked: !UNMARKED.has(tag.split('.').at(-1)),
+      dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)) || Boolean(node.says),
+      marked: mod.sfc ? !node.unmarked : !UNMARKED.has(tag.split('.').at(-1)),
       node, mark,
       listNode: ctx.list,
       unitNode: ctx.unitNode,
@@ -270,7 +276,8 @@ export function parseModule(file, code, draft = false) {
     }
     // Attributes hold their own trees (icons, route elements): no shared parent with children.
     for (const attr of open.attributes) visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element }, unit: 0, unitNode: attr.value }) })
-    visitChildren(node, { ...ctx, parent: element })
+    // `<template v-if>` is not on the page, and what is in it stands in the block around.
+    visitChildren(node, { ...ctx, parent: mod.sfc && tag === 'template' && ctx.parent ? ctx.parent : element })
   }
 
   const visitChildren = (node, ctx) => {
@@ -317,9 +324,20 @@ export function parseModule(file, code, draft = false) {
     component.takesClass = takesClass(component.fn.params?.[0], body)
     component.takesChildren = takesChildren(component, mod)
     component.needs = requiredProps(component, types)
+    if (mod.sfc) aboutSfc(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
   }
   return mod
+}
+
+/** What is true of every component of Vue: classes from outside come to its root by themselves, and `<slot />` shows what is put into it. */
+function aboutSfc(component, mod) {
+  const slots = [...mod.elements.values()].filter((el) => el.tag === 'slot' && !el.props.name && !el.dynamic.includes('name'))
+  component.plain = !component.fn.params.length
+  component.children = slots.length > 0
+  component.takesChildren = slots.length > 0
+  component.takesClass = !/\binheritAttrs\s*:\s*false/.test(mod.code) || /\$attrs\b|useAttrs|\bclass\??\s*:/.test(mod.code)
+  component.asChild = /\basChild\b|\bas-child\b|PrimitiveProps|<Primitive\b/.test(mod.code)
 }
 
 /** Whether a className given from outside gets anywhere. */

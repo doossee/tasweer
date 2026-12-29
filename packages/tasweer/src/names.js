@@ -90,12 +90,12 @@ export function references(node) {
 /** Names used in `node` and not made in it. */
 export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
 
-/** The same code with other names for what it takes from around it. `markup` stands between tags. */
+/** The same code with other names for what it takes from around it. `markup` stands between tags, and it is 'vue' in a file of Vue. */
 export function renamed(code, names, markup) {
   if (![...names].some(([name, local]) => name !== local)) return code
-  const [head, tail] = markup ? ['(<>', '</>)'] : ['', '']
+  const [head, tail] = markup === 'vue' ? ['<template>', '</template>'] : markup ? ['(<>', '</>)'] : ['', '']
   let out = code
-  for (const { name, start, end, short } of references(parseSource(head + code + tail).program).sort((a, b) => b.start - a.start)) {
+  for (const { name, start, end, short } of references(parseSource(head + code + tail, markup === 'vue' ? 'a.vue' : '').program).sort((a, b) => b.start - a.start)) {
     const local = names.get(name) ?? name
     if (local !== name) out = out.slice(0, start - head.length) + (short ? `${name}: ${local}` : local) + out.slice(end - head.length)
   }

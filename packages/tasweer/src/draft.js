@@ -10,7 +10,8 @@ import { dropImports } from './imports.js'
 import { sameEnds } from './layout.js'
 import { changeText } from './lists.js'
 import { setPhrase } from './locales.js'
-import { parseModule } from './parse.js'
+import { createHash } from 'node:crypto'
+import { MARK, parseModule } from './parse.js'
 import { lineMap } from './rebase.js'
 import { apply, EditError, mark, unmarked } from './render.js'
 import { setValue } from './skin.js'
@@ -150,7 +151,26 @@ function written(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = new MagicString(plain.code)
   dropImports(s, plain, mod)
-  return sameEnds(s.toString(), mod.code)
+  // A script that came for a block goes with it.
+  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(/^<script setup>\s*<\/script>\n\n/, '') : s.toString()
+  return sameEnds(code, mod.code)
+}
+
+/**
+ * Vue gives whatever a component is told to the root of it, where it takes the place of what is there by the same name. So the tag
+ * of a component has its id under a name that no other has.
+ */
+const markOf = (id) => `${MARK}-${createHash('sha1').update(id).digest('hex').slice(0, 10)}`
+
+/** Words and a value next to them come to a page of Vue as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
+function partTexts(s, { sfc, code }, { tag, node: { children } }) {
+  if (!sfc || /^(textarea|title)$/.test(tag)) return
+  const isValue = (c) => c?.type === 'JSXExpressionContainer' && code.startsWith('{{', c.start)
+  const isText = (c) => c?.type === 'JSXText' && /\S/.test(code.slice(c.start, c.end))
+  children.forEach((c, i) => {
+    const next = children[i + 1]
+    if ((isText(c) && isValue(next)) || (isValue(c) && isText(next))) s.appendRight(next.start, '<!---->')
+  })
 }
 
 /** What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone. */
@@ -158,6 +178,12 @@ export function preview(mod, gate = null) {
   const s = new MagicString(mod.code)
   openGate(s, mod, gate)
   for (const el of mod.elements.values()) {
+    partTexts(s, mod, el)
+    if (el.marked && el.node.isComponent) {
+      if (el.mark) s.overwrite(el.mark.start, el.mark.end, `${markOf(el.id)}="${el.id}"`)
+      else mark(s, el, el.id, markOf(el.id))
+      continue
+    }
     if (!el.mark && el.marked) mark(s, el, el.id)
     if (el.mark && !el.marked) s.remove(el.mark.start - 1, el.mark.end)
   }

@@ -22,7 +22,7 @@ export function Welcome() {
         <FolderOpen />
         Открыть проект
       </Button>
-      <PanelNote>React и Vite 5 или новее</PanelNote>
+      <PanelNote>React или Vue 3 и Vite 5 или новее</PanelNote>
     </div>
   )
 }

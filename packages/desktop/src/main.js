@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { otherIn } from 'tasweer/apps'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readKeys } from 'tasweer/keys'
 import { adoptFile } from 'tasweer/legacy'
@@ -314,7 +315,7 @@ function add(folder) {
   if (apps.length) choice = { folder, apps }
   else {
     settings.active = null
-    notice = `В папке ${path.basename(folder)} нет проекта на Vite. Tasweer пока работает с проектами на React и Vite 5 или новее.`
+    notice = `В папке ${path.basename(folder)} ${otherIn(folder) ?? 'нет проекта на Vite. Tasweer работает с проектами на React и Vue 3 с Vite 5 или новее.'}`
   }
   update()
 }

@@ -1,6 +1,7 @@
 // Icons of the site: the sets that the project takes them from, the places of the code that say which one is shown,
 // and another one in such a place.
 import MagicString from 'magic-string'
+import { attrIn } from './dialect.js'
 import { EditError } from './errors.js'
 import { addImports, dropImports } from './imports.js'
 import { references } from './names.js'
@@ -81,7 +82,7 @@ export const STAYS = /^(key|ref|className|style|id|role|title|slot|tabIndex|on[A
 
 const attrOf = (name, value) => (value === true ? name : typeof value === 'string' && !/["\\\n]/.test(value) ? `${name}="${value}"` : `${name}={${JSON.stringify(value)}}`)
 /** The markup of an icon. */
-export const tagOf = (local, props = {}, more = []) => `<${[local, ...Object.entries(props).map(([name, value]) => attrOf(name, value)), ...more].join(' ')} />`
+export const tagOf = (local, props = {}, more = [], vue = false) => `<${[local, ...Object.entries(props).map(([name, value]) => (vue ? attrIn(name, value, true) : attrOf(name, value))), ...more].join(' ')} />`
 
 /**
  * Puts another icon where one stands. In a tag only its name changes. A drawing that is written out in the code, or is a component
@@ -112,7 +113,7 @@ export function changeIcon(s, mod, edit) {
   }
   const local = addImports(s, mod, wanted(edit), { after: edit.id }).get(edit.name)
   const kept = open.attributes.filter((a) => a.type === 'JSXAttribute' && STAYS.test(tagName(a.name))).map((a) => mod.code.slice(a.start, a.end))
-  s.overwrite(start, end, tagOf(local, edit.props, kept))
+  s.overwrite(start, end, tagOf(local, edit.props, kept, Boolean(mod.sfc)))
 }
 
 /** The same in a file without markup. */
@@ -164,7 +165,7 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
       for (const i of mod.imports) if (!isSet(i.source)) next.push(await project.resolveFile(i.source, file))
     }
     if (found.length) return closest(found, heard)
-    near = next.filter((file) => file && project.exists(file) && /\.[jt]sx?$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
+    near = next.filter((file) => file && project.exists(file) && /\.([jt]sx?|vue)$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
   }
   return []
 }

@@ -102,6 +102,7 @@ const TAGS: Record<string, Prop[]> = {
   a: [word("href"), word("title")],
   Link: [word("to"), word("title")],
   NavLink: [word("to"), word("title")],
+  RouterLink: [word("to"), word("title")],
   button: [sign("disabled"), word("title"), word("aria-label")],
   input: [word("placeholder"), sign("disabled"), sign("required")],
   textarea: [word("placeholder"), sign("disabled"), sign("required")],
