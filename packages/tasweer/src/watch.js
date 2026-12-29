@@ -7,6 +7,8 @@ const posix = (file) => file.split(path.sep).join('/')
 const isAside = (rel) => /(^|\/)(node_modules|\.[^/]+)(\/|$)/.test(rel)
 /** An editor of code may write a file in several steps. */
 const SETTLED = 30
+/** When to look at all files once more after a folder has been taken in. The system of a Mac begins to tell some time after it was asked to, and is silent about all folders while it takes in one more. */
+const AGAIN = [300, 3000]
 /** Whether the system tells of all that is inside of a folder. Where it does not, Node makes up for that, and loses sight of a file once another one has been put in its place, as git does it. */
 const TELLS_ALL = /^(darwin|win32)$/.test(process.platform)
 
@@ -44,6 +46,13 @@ export function watch(root, seen) {
       seen('unlink', one)
     }
   }
+  let looks = []
+  /** Finds what nobody has told of. */
+  const lookAgain = () => {
+    for (const file of [...known.keys()]) if (!stampOf(file)) look(file)
+    add(root, true)
+  }
+  const forget = () => looks.forEach(clearTimeout)
   const waiting = new Map()
   /** By folder: `one` watches it, and `id` is which folder it is. Another one may come under the same name. */
   const watchers = new Map()
@@ -69,6 +78,8 @@ export function watch(root, seen) {
       // A folder that is gone has nothing more to tell.
       one.on('error', () => close(dir))
       watchers.set(dir, { one, id })
+      forget()
+      looks = AGAIN.map((after) => setTimeout(lookAgain, after))
     } catch {}
     if (!recursive) for (const name of namesIn(dir)) if (!isAside(name) && stampOf(path.join(dir, name)) === 'folder') open(path.join(dir, name))
   }
@@ -86,6 +97,7 @@ export function watch(root, seen) {
     files: () => [...known.keys()],
     close() {
       for (const timer of waiting.values()) clearTimeout(timer)
+      forget()
       close(root)
     },
   }
