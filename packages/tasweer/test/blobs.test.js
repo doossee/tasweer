@@ -7,6 +7,8 @@ import { reads } from '../src/blobs.js'
 import { git } from '../src/git.js'
 import { temp } from './site.js'
 
+Object.assign(process.env, { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@localhost', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@localhost', GIT_CONFIG_GLOBAL: '/dev/null' })
+
 const FILES = {
   'страница один.tsx': 'export const A = 1\n',
   'пусто.txt': '',
