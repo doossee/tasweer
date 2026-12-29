@@ -126,7 +126,16 @@ export default function tasweer(given = {}, chosen = false) {
         options,
         base: config.base,
         publicDir: config.publicDir,
-        resolve: async (source, importer) => (await env.pluginContainer.resolveId(source, importer))?.id ?? null,
+        resolve: async (source, importer) => {
+          const find = async () => (await env.pluginContainer.resolveId(source, importer))?.id ?? null
+          const id = await find()
+          const file = id?.split('?')[0]
+          if (!file?.startsWith(config.root + path.sep) || fs.existsSync(file) || next.created().includes(next.rel(file))) return id
+          // It has moved before the watcher was ready. That one never tells about it, and Vite goes on with the old place.
+          await env.pluginContainer.watchChange?.(file, { event: 'delete' })
+          server.watcher.emit('unlink', file)
+          return find()
+        },
       })
       await next.loadPalette()
       await servers.get(config.root)?.writing
@@ -848,10 +857,12 @@ export default function tasweer(given = {}, chosen = false) {
       sessions.save()
     }
     const reopen = async () => {
-      written.clear()
       const files = sessions.current?.written ?? []
-      // Files committed meanwhile by hand are no longer ours to commit.
-      for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
+      written.clear()
+      for (const file of files) written.add(file)
+      // Files committed meanwhile by hand are no longer ours to commit. Whoever asks before git has answered hears of them all.
+      const dirty = await repo.dirty(files).catch(() => files)
+      for (const file of files) if (!dirty.includes(file)) written.delete(file)
     }
     sweepCopies(repo)
     project.assets.sweep(needed())

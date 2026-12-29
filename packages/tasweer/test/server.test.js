@@ -133,6 +133,10 @@ test('компонент, который переехал в другой фай
     fs.mkdirSync(path.join(site.root, 'src/Card'))
     fs.renameSync(path.join(site.root, 'src/Card.tsx'), path.join(site.root, 'src/Card/index.tsx'))
     await site.until((m) => cardOf(m) === 'src/Card/index.tsx#Card')
+    // What moves while the server is starting, its watcher does not tell about.
+    await site.server.watcher.close()
+    fs.renameSync(path.join(site.root, 'src/Card/index.tsx'), path.join(site.root, 'src/Card.tsx'))
+    await site.until((m) => cardOf(m) === 'src/Card.tsx#Card')
   } finally {
     await site.close()
   }
