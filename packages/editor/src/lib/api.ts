@@ -420,12 +420,22 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
 
 const SILENT = "Сервер проекта не отвечает. Возможно, он ещё запускается или остановился."
 
+/** How long the server may be away: it starts anew when a file that its settings are made of has been written. */
+const AWAY = 8000
+
+async function ask(name: string, init: RequestInit) {
+  for (const start = Date.now(); Date.now() - start < AWAY; await new Promise((done) => setTimeout(done, 250))) {
+    const res = await fetch(API + name, init).catch(() => null)
+    if (res && (res.status < 502 || res.status > 504)) return res
+  }
+  throw new Error(SILENT)
+}
+
 async function call<T>(name: string, body?: object): Promise<T> {
-  const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json' }) }
-  const res = await fetch(API + name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).catch(() => {
-    throw new Error(SILENT)
-  })
-  const data = await res.json().catch(() => ({ error: res.status >= 502 && res.status <= 504 ? SILENT : `Сервер ответил ${res.status}` }))
+  // Asked once more, a change goes by the same number, so it is not made twice.
+  const headers = { 'x-tasweer-have': String(held.number), ...(body && { 'content-type': 'application/json', 'x-tasweer-id': `${Date.now()} ${Math.random()}` }) }
+  const res = await ask(name, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) })
+  const data = await res.json().catch(() => ({ error: `Сервер ответил ${res.status}` }))
   if (!res.ok || data.error) throw new Error(data.error)
   if (!data.delta) return data
   const model = unpack(data)
@@ -483,6 +493,12 @@ type Listeners = {
 }
 export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Listeners) => {
   const events = new EventSource(`${API}events`)
+  let isBack = false
+  events.onopen = () => {
+    // Nobody has told what happened while the line was down.
+    if (isBack) onChange()
+    isBack = true
+  }
   events.onmessage = onChange
   events.addEventListener('interface', onInterface)
   events.addEventListener('blocked', (e) => onBlocked(JSON.parse(e.data)))
