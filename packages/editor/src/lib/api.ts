@@ -352,8 +352,8 @@ export type Dispute = {
   base: Version | null
   mine: Version | null
   theirs: Version | null
-  /** Who has made the other version, without a name when it was the person. Null when there were several. */
-  who: { name: string | null; at: string } | null
+  /** Who has made the other version, without a name when it was the person, and what for. Null when nobody knows. */
+  who: { name: string | null; at: string; title: string | null } | null
 }
 /** What the person has to choose before the branch is brought up to date, or before edits that wait find their places. `from`: it gets what is new in that branch, and not in its own one on the server. */
 export type Choice = { about: 'update' | 'edits'; from: string | null; disputes: Dispute[] }
