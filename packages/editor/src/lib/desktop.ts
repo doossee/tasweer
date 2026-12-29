@@ -9,6 +9,8 @@ export type DesktopProject = {
   name: string
   url: string | null
   status: "stopped" | "starting" | "installing" | "running" | "failed"
+  /** What a start that takes long is at. */
+  step: string
   error: string
   /** What has to be put right before it can start. */
   needs: "install" | "node" | null
@@ -90,8 +92,8 @@ function sample(): Desktop {
     lights: true, version: "1.4.0", sidebar: true, list: true, keys: {}, light: false, active: null, choice: null, notice: null, update: { status: "ready", version: "1.5.0" },
     claude: { installed: true, signedIn: false, busy: false },
     projects: [
-      { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },
-      { root: "/projects/cabinet", name: "cabinet", url: null, status: "failed", error: "Зависимости не установлены.", needs: "install", log: "", own: true, session: null, sessions: [] },
+      { root: "/projects/shop", name: "shop", url: null, status: "stopped", error: "", needs: null, step: "", log: "", own: true, session: "shapka", sessions: [session("shapka", "Новая шапка", "draft"), session("ceny", "Цены", "applied")] },
+      { root: "/projects/cabinet", name: "cabinet", url: null, status: "failed", error: "Зависимости не установлены.", needs: "install", step: "", log: "", own: true, session: null, sessions: [] },
     ],
   }
   const listeners = new Set<(state: DesktopState) => void>()

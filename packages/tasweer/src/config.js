@@ -1,6 +1,7 @@
 // Finds out how a project is laid out, so that nothing has to be set up by hand.
 import fs from 'node:fs'
 import path from 'node:path'
+import { asked } from './packages.js'
 
 /**
  * What tasweer.json may hold. Everything is optional.
@@ -26,13 +27,8 @@ const readJson = (file) => {
 }
 /** Whether the project is made with Vue. One that has React too is one of React. */
 export function isVue(root) {
-  try {
-    const { dependencies, devDependencies, peerDependencies } = readJson(path.join(root, 'package.json')) ?? {}
-    const all = { ...peerDependencies, ...devDependencies, ...dependencies }
-    return 'vue' in all && !('react' in all)
-  } catch {
-    return false
-  }
+  const all = asked(root)
+  return 'vue' in all && !('react' in all)
 }
 const isDir = (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
 

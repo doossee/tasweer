@@ -50,14 +50,14 @@ const Log = ({ text }: { text: string }) => (text ? <pre className="max-h-64 w-f
 
 /** What is seen until the site itself appears. */
 export function ProjectStatus({ project }: { project: DesktopProject }) {
-  const { root, name, status, error, needs, log } = project
+  const { root, name, status, step, error, needs, log } = project
   // The editor is about to cover this. Anything moving under it would keep the computer busy for nothing.
   if (status === "running") return <p className="my-auto text-muted-foreground">Открывается {name}</p>
   if (status === "starting" || status === "installing") {
     return (
       <div className="my-auto flex w-full max-w-lg flex-col items-center gap-4">
         <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
-        <p>{status === "installing" ? "Ставятся зависимости" : `Запускается ${name}`}</p>
+        <p>{status === "installing" ? "Ставятся зависимости" : step || `Запускается ${name}`}</p>
         {status === "installing" && <Log text={log} />}
       </div>
     )

@@ -9,6 +9,7 @@
     "./hues": "./src/hues.js",
     "./apps": "./src/apps.js",
     "./legacy": "./src/legacy.js",
+    "./platforms": "./src/platforms/index.js",
     "./keys": "./src/keys.js",
     "./registry": "./src/registry.js",
     "./sessions": "./src/sessions.js",
