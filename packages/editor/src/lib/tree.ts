@@ -1,16 +1,20 @@
 // Maps what is on screen to source ids by walking React's own tree inside a frame.
 import type { ElementInfo, Model, Place } from './api'
 
-export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[] }
+export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
 export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]> }
 export type Rect = { left: number; top: number; right: number; bottom: number }
 
 type Fiber = {
   tag: number
+  type: unknown
   memoizedProps: Record<string, unknown> | null
   stateNode: unknown
   child: Fiber | null
   sibling: Fiber | null
+  alternate?: Fiber | null
+  /** The component that has made it. */
+  _debugOwner?: Fiber | null
 }
 
 /** Kinds of fibers that are elements of the page. */
@@ -18,6 +22,12 @@ export const HOST_TAGS = new Set([5, 26, 27])
 
 export function readTree(doc: Document): Tree {
   const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
+  const standing = new Map<Fiber, TreeNode>()
+  /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
+  const handed = (id: string, { type, _debugOwner: by }: Fiber) => {
+    const outer = by && (standing.get(by) ?? standing.get(by.alternate!))
+    return outer?.id === id && by!.type !== type ? { of: outer.of ?? outer } : null
+  }
 
   const walk = (first: Fiber | null, parent: TreeNode | null, pending: TreeNode[]) => {
     for (let fiber = first; fiber; fiber = fiber.sibling) {
@@ -26,7 +36,7 @@ export function readTree(doc: Document): Tree {
       const id = fiber.memoizedProps?.['data-tsv']
       // A component hands its id down to its own root element: that is still the same node.
       if (typeof id === 'string' && parent?.id !== id) {
-        node = { id, parent, children: [], doms: [] }
+        node = { id, parent, children: [], doms: [], ...handed(id, fiber) }
         ;(parent ? parent.children : tree.roots).push(node)
         tree.all.push(node)
         const same = tree.byId.get(id)
@@ -34,6 +44,7 @@ export function readTree(doc: Document): Tree {
         else tree.byId.set(id, [node])
         waiting = [...pending, node]
       }
+      if (typeof id === 'string') standing.set(fiber, node!)
       if (HOST_TAGS.has(fiber.tag)) {
         const dom = fiber.stateNode as Element
         for (const n of waiting) n.doms.push(dom)
@@ -147,15 +158,18 @@ export function isOpenNode(model: Model, node: TreeNode, entered: string | null)
   return Boolean(entered && el.owner === entered) || !insideIcon(model, node)
 }
 
+/** `<Button asChild><a/></Button>` is one thing on screen, the button. In a trigger the thing is what stands there. */
+export function isDressed(model: Model, node: TreeNode): boolean {
+  const { parent } = model.elements[node.id]
+  const outer = parent !== null && node.parent?.id === parent ? model.elements[parent] : null
+  return Boolean(outer?.props.asChild && !outer.bare)
+}
+
 /** What a click on this node selects. */
 export function reachable(model: Model, node: TreeNode | null, entered: string | null): TreeNode | null {
   for (let n = node; n; n = n.parent) {
-    const el = model.elements[n.id]
-    if (!isOpenNode(model, n, entered)) continue
-    // <Button asChild><a/></Button> is one thing on screen: take the button.
-    const wrapper = el.parent && model.elements[el.parent]
-    if (wrapper && wrapper.props.asChild && n.parent?.id === wrapper.id) continue
-    return n
+    const isAround = model.elements[n.id]?.bare && n.children.length > 0
+    if (isOpenNode(model, n, entered) && !isDressed(model, n) && !isAround) return n
   }
   return null
 }
@@ -431,10 +445,10 @@ function near(r: Rect, x: number, y: number, { clientWidth, clientHeight }: Elem
   return at(r.left, r.right, clientWidth, x) || at(r.top, r.bottom, clientHeight, y)
 }
 
-/** A provider or a router: it shows what is inside it, and nothing of its own. */
+/** A provider, a router or a trigger: it shows what is inside it, and nothing of its own. */
 export function isPassage(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
-  return !el.component && /^[A-Z]/.test(el.tag) && node.children.length > 0 && node.doms.every((dom) => node.children.some((c) => c.doms.includes(dom)))
+  return (!el.component || Boolean(el.bare)) && /^[A-Z]/.test(el.tag) && node.children.length > 0 && node.doms.every((dom) => node.children.some((c) => c.doms.includes(dom)))
 }
 const isWrittenIn = (model: Model, id: string, box: string): boolean => {
   const { parent } = model.elements[id]

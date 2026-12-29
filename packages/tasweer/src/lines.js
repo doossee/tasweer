@@ -23,12 +23,13 @@ function changes(a, b) {
 }
 
 /**
- * @param {(part: { base: string, mine: string, theirs: string, line: number }) => 'mine' | 'theirs' | 'both'} [ask]
+ * @param {(part: { base: string, mine: string, theirs: string, line: number }) => 'mine' | 'theirs' | 'both' | { text: string }} [ask]
  *   says what to do with lines that both have changed, `line` is where they are in the person's text. Without it such a text is not joined, and neither is one with changes right next to each other: together they may make no sense
+ * @param {(text: string) => string[]} [split] cuts a text into other pieces than lines
  * @returns {string | null}
  */
-export function joinLines(mine, base, theirs, ask) {
-  const [a, b, c] = [mine, base, theirs].map(linesOf)
+export function joinLines(mine, base, theirs, ask, split = linesOf) {
+  const [a, b, c] = [mine, base, theirs].map(split)
   const sides = [a, c].map((side) => changes(b, side))
   const all = sides.flatMap((list, side) => list.map((change) => ({ ...change, side }))).sort((x, y) => x.from - y.from || x.to - y.to)
   const groups = []
@@ -57,8 +58,10 @@ export function joinLines(mine, base, theirs, ask) {
     else if (!one.isTouched) out += other.text
     else {
       if (!ask) return null
-      const side = ask({ base: b.slice(from, to).join(''), mine: one.text, theirs: other.text, line: one.start + 1 })
-      out += side === 'mine' ? one.text : side === 'both' ? other.text.replace(/([^\n])$/, '$1\n') + one.text : other.text
+      const side = ask({ base: b.slice(from, to).join(''), mine: one.text, theirs: other.text, line: a.slice(0, one.start).join('').split('\n').length })
+      // The last line of a file may have no end.
+      const first = split === linesOf ? other.text.replace(/([^\n])$/, '$1\n') : other.text
+      out += side.text ?? (side === 'mine' ? one.text : side === 'both' ? first + one.text : other.text)
     }
     at = to
   }

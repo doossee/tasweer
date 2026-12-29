@@ -111,6 +111,8 @@ export type ElementInfo = {
   hasElements: boolean
   dynamicText: boolean
   component: string | null
+  /** With `asChild` it is what stands in it, and it gives that no look: the trigger of a window. */
+  bare?: true
   /** The set of icons that it comes from. */
   icon?: string
   /** It draws something that a file can take the place of. */

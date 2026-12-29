@@ -928,3 +928,25 @@ test('слова, которые человек меняет ещё раз по�
   await site.call('apply', {})
   assert.deepEqual(site.read('src/nav.ts').match(/'[^']+'/g), ["'Начало'", "'/'", "'Войти'", "'/a'", "'Счета'", "'/b'", "'Вход в кабинет'", "'/d'"])
 })
+
+test('спор в справке показан словами, под своим заголовком, а новое в одном месте остаётся у обоих', async (t) => {
+  const help = '---\ntitle: Помощь\n---\nКоротко о **главном**.\n\n## Вход\n\nОткройте [сайт](/login). Нажмите **Войти**, и всё готово.\n'
+  const theme = '@theme {\n  --color-primary: #123456;\n}\n'
+  const site = await shared(t, { 'src/Page.tsx': HERO, 'src/help.md': help, 'src/index.css': theme })
+  site.put('src/help.md', help.replace('Войти', 'Вход').replace('Коротко', 'Кратко').replace('[сайт]', '[страницу]'))
+  site.put('src/index.css', theme.replace('456;\n', '456;\n  --color-mine: #111;\n'))
+  site.git('commit', '-qam', 'docs: понятнее')
+  site.maria.push({ 'src/help.md': [['**Войти**', '**Отправить**'], ['о **главном**', 'обо **всём**']], 'src/index.css': [['456;\n', '456;\n  --color-maria: #222;\n']] }, 'docs: иначе')
+  let { choice } = await site.update()
+  assert.deepEqual(choice.disputes.map((d) => [d.kind, d.line, d.thing, d.base?.said, d.mine.said, d.theirs.said]), [
+    ['lines', 4, 'Помощь', 'Коротко о главном.', 'Кратко о главном.', 'Коротко обо всём.'],
+    ['lines', 8, 'Вход', 'Нажмите Войти, и всё готово.', 'Нажмите Вход, и всё готово.', 'Нажмите Отправить, и всё готово.'],
+    ['added', 3, undefined, undefined, undefined, undefined],
+  ])
+  assert.deepEqual([choice.disputes[1].mine.code, choice.disputes[2].side], ['Нажмите **Вход**, и всё готово.', 'both'])
+  await site.choose({ [choice.disputes[0].key]: 'theirs' })
+  ;({ choice } = await site.decide())
+  assert.equal(choice, null)
+  assert.match(site.read('src/help.md'), /^Коротко обо \*\*всём\*\*\.\n\n## Вход\n\nОткройте \[страницу\]\(\/login\)\. Нажмите \*\*Вход\*\*, и всё готово\.$/m)
+  assert.equal(site.read('src/index.css'), theme.replace('456;\n', '456;\n  --color-maria: #222;\n  --color-mine: #111;\n'))
+})

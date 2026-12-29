@@ -167,10 +167,11 @@ const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(
 
 const outlineVariants = cva("pointer-events-none absolute", {
   variants: {
-    tone: { plain: "border-mark", component: "border-mark-component", custom: "border-mark-custom" },
+    tone: { plain: "border-mark outline-mark", component: "border-mark-component outline-mark-component", custom: "border-mark-custom outline-mark-custom" },
     kind: {
       hover: "border",
-      selected: "border-2",
+      // On the very edge: all of it inside would hide a part of the first and the last letter of words.
+      selected: "outline-2 -outline-offset-1",
       // The other copies of what is selected: the same code, so they change with it.
       twin: "border opacity-60",
       scope: "border border-dashed border-mark-component",
@@ -750,7 +751,7 @@ export function DeviceFrame(props: Props) {
     for (const at of literals)
       found.push({
         title: at.name ? propName(at.name) : /\.(md|mdx|markdown)$/i.test(at.file) ? 'Текст страницы' : 'Текст в коде',
-        note: `строка ${at.line}`,
+        note: `${at.file.split('/').at(-1)}, строка ${at.line}`,
         file: at.file,
         write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),
       })
@@ -840,6 +841,8 @@ export function DeviceFrame(props: Props) {
   /** All copies of an element, of which one may be meant. */
   const outline = (id: string, kind: OutlineKind, label?: string, one?: TreeNode) =>
     tree?.byId.get(id)?.map((n, i) => {
+        // The block and the part of it that has the same id are one thing.
+        if (n !== one && (n.of || n === one?.of)) return null
         const r = partOf([n], openings)
         return r && <Outline key={`${kind}${id}${i}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={(one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />
       })
@@ -921,7 +924,7 @@ export function DeviceFrame(props: Props) {
                   {!editing && !aimed && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
                   {!editing && !aimed && part && <Outline kind="selected" tone="plain" style={place(part)} inside={false} />}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
-                    const r = rectOf([n])
+                    const r = n.of ? null : rectOf([n])
                     return r && (
                       <span key={`${id}${i}`} data-pin="" className="pointer-events-none absolute flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-mark-component text-mark-foreground" style={{ left: onCanvas(r).right, top: onCanvas(r).top }}>
                         <MessageSquare className="size-3" />
