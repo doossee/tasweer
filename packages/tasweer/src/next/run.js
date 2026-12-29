@@ -67,8 +67,8 @@ function changed(config) {
   const isOwn = (file) => (file.startsWith(root + path.sep) || /\.(css|scss)$/.test(file)) && !/[\\/]node_modules[\\/]/.test(file) && GLOBS.some((glob) => file.endsWith(glob.slice(1)))
   config.webpack = (given, about) => {
     const made = webpack?.(given, about) ?? given
-    // Told by a function: from a pattern Next would think that the project has a way of its own with styles, and leave them to it.
-    made.module.rules.unshift({ test: isOwn, enforce: 'pre', use: [ours] })
+    // Under `test` or `include` Next would take it for a way of the project's own with styles, and leave them all to it.
+    made.module.rules.unshift({ resource: isOwn, enforce: 'pre', use: [ours] })
     return made
   }
   return config

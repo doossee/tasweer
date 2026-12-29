@@ -19,7 +19,7 @@ function folder(files) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
     fs.writeFileSync(path.join(root, name), text)
   }
-  for (const [name, text] of Object.entries(files)) put(name, text)
+  for (const [name, text] of Object.entries(files)) if (text !== null) put(name, text)
   return { root, put, read: (name) => fs.readFileSync(path.join(root, name), 'utf8') }
 }
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -100,7 +100,13 @@ require('./dist/lib/verify-typescript-setup').verifyTypeScriptSetup()
 module.exports = ({ dir, turbopack }) => {
   let config
   const own = (file, code) => {
-    const rules = turbopack ? config.turbopack.rules['*' + path.extname(file)].loaders : (() => { const made = config.webpack({ module: { rules: [] }, plugins: [] }, {}); return made.module.rules.flatMap(({ test, use }) => (test(file) ? use : [])) })()
+    const ofWebpack = () => {
+      const { rules } = config.webpack({ module: { rules: [] }, plugins: [] }, {}).module
+      // Where Next finds one for styles, it leaves all of them to the project.
+      if (rules.some(({ test, include }) => [test, include].some((one) => one?.('/tmp/NEXTJS_CSS_DETECTION_FILE.css')))) throw new Error('Стили остались без Next')
+      return rules.flatMap(({ resource, use }) => (resource(file) ? use : []))
+    }
+    const rules = turbopack ? config.turbopack.rules['*' + path.extname(file)].loaders : ofWebpack()
     return rules.reduceRight((code, { loader, options }) => code.then((code) => new Promise((done, fail) => require(loader).call({ resourcePath: file, getOptions: () => options, addDependency() {}, async: () => (error, made) => (error ? fail(error) : done(made)) }, code))), Promise.resolve(code))
   }
   const read = async (name) => { const file = path.join(dir, name); return own(file, fs.readFileSync(file, 'utf8')) }
@@ -123,7 +129,8 @@ module.exports = ({ dir, turbopack }) => {
       if (at === '/how') return res.end(JSON.stringify({ pid: process.pid, cache: req.headers['cache-control'] ?? null, origins: config.allowedDevOrigins ?? [] }))
       if (at === '/words') return res.end(fs.readFileSync(path.join(dir, 'content/about.md'), 'utf8'))
       if (at !== '/') return res.writeHead(404).end()
-      const [layout, page] = [await read('app/layout.jsx'), await read('app/page.jsx')]
+      const home = fs.existsSync(path.join(dir, 'app')) ? 'app' : 'src/app'
+      const [layout, page] = [await read(home + '/layout.jsx'), await read(home + '/page.jsx')]
       const stage = globalThis.tasweerStaged() ? fs.readFileSync(path.join(dir, '.tasweer/added/tasweer-stage.js'), 'utf8') : ''
       res.setHeader('content-type', 'text/html')
       res.end('<!doctype html><html><head></head><body data-bundler="' + (turbopack ? 'turbopack' : 'webpack') + '" data-dist="' + config.distDir + '">' + page + '<!--' + layout + '-->' + stage + '</body></html>')
@@ -324,6 +331,16 @@ test('сайт открывается и по адресам, которые н�
   const { url, page } = await open(t, { 'tasweer.json': JSON.stringify({ ui: 'ui', urls: [{ url: 'cms.example', mode: 'code' }, ...(here ? [{ url: `http://${here}:5173`, mode: 'code' }] : [])] }) })
   assert.deepEqual(JSON.parse(await page('how')).origins, ['cms.example', ...(here ? [here] : [])])
   if (here) assert.match(await (await fetch(`http://${here}:${new URL(url).port}/`, { headers: { accept: 'text/html' } })).text(), /<h1 data-tsv=/)
+})
+
+test('страницы находятся и тогда, когда кодом сайта в настройках назван весь проект', async (t) => {
+  const inside = Object.fromEntries(Object.entries(SITE).map(([name, text]) => [/^(app|ui)\//.test(name) ? `src/${name}` : name, text]))
+  const beside = Object.fromEntries(Object.keys(SITE).filter((name) => /^(app|ui)\//.test(name)).map((name) => [name, null]))
+  const { api, page } = await open(t, { ...inside, ...beside, 'tasweer.json': '{ "ui": "src/ui", "src": "." }' })
+  const { elements } = await api('model')
+  assert.ok(Object.values(elements).some(({ file }) => file === 'src/app/page.jsx'))
+  assert.match(await page(), /Чай/)
+  assert.deepEqual((await api('pages')).all, ['/', '/shop/:id'])
 })
 
 test('когда весь проект это код сайта, собранное из него и открытые файлы к нему не относятся', async (t) => {

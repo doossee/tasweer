@@ -358,9 +358,11 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
 
   const openHere = async (src, listening) => {
     const base = `${config.basePath}/`
-    const pages = () => pagesIn(filesNow(), { src, ends: config.pageExtensions })
+    // The settings may say that more than this folder is code of the site. Next takes its pages from here in any case.
+    const home = srcOf(root)
+    const pages = () => pagesIn(filesNow(), { src: home, ends: config.pageExtensions })
     const sides = new Sides({ codeOf: (file) => (desk.page.exists(file) ? desk.page.disk(file) : null), resolve: inside })
-    const app = src === '.' ? 'app/' : `${src}/app/`
+    const app = home === '.' ? 'app/' : `${home}/app/`
     /** In "pages" all goes to the browser too. */
     const still = (file) => sides.still(pages().flatMap(({ own, around }) => [...own, ...around]).filter((one) => one.startsWith(app))).has(file)
     desk = await openDesk({
@@ -391,7 +393,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     })
     stage = new Stage({
       project: () => desk.page,
-      about: () => ({ src, ends: config.pageExtensions, home: base, wrap: desk.options.wrap }),
+      about: () => ({ src: home, ends: config.pageExtensions, home: base, wrap: desk.options.wrap }),
       files: filesNow,
       resolve: inside,
       nameOf: (file) => beside(path.posix.dirname(addedAt(STAGE)), desk.page.created().includes(file) ? addedAt(file) : file),
