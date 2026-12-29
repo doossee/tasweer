@@ -217,7 +217,7 @@ export type Place = { before: string } | { after: string } | { into: string; fir
 export const addressOf = (place: Place) => ("into" in place ? place.into : "before" in place ? place.before : place.after)
 
 /** A picture for the site that the server keeps until an edit puts it somewhere: under the name of its file, and in its own size. One that is `heavy` holds the page back, and `file` is where the project has it already. */
-export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string }
+export type Photo = { kept: string; name: string; width: number; height: number; bytes: number; heavy: boolean; file?: string; /** A drawing that may stand in a row of words. */ icon?: true; /** The person has it as code, and not as a file. */ written?: true }
 /** A picture that the project has. `now`: the page shows it in the place that another one is looked for. */
 export type OwnPicture = { file: string; version: string; bytes: number; now?: true }
 /** The picture that another one was cut from, so that its frame shows this part of it: shares of what is cut off, in per cent, on the left and at the top. */
@@ -256,7 +256,7 @@ export type EditInput =
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
   | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string } | { file: string; way: string }))
   /** `look` is what the page does to a picture there: it may `stretch` it, and is `fluid` when it keeps pictures from getting wider than their place. */
-  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean }; block?: undefined; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; pictures: Photo[]; look?: { stretch: boolean; fluid: boolean; /** How high an icon is in a row of words. */ side?: number }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** `index` is what the person has chosen when the code names the picture in several places. */
   | (Shown & Photo & { type: 'picture'; index?: number; whole?: Whole; drawn?: undefined })
   /** A file in the place of a drawing that the code holds itself. */
@@ -496,7 +496,7 @@ export const pictureUrl = (name: string) => `${API}picture/${name}`
 /** One of two pictures that the person is choosing between. */
 export const versionUrl = (key: string, side: 'mine' | 'theirs') => `${API}version/${key}/${side}`
 /** Gives the server a picture for the site, in base64. It comes back in a kind that browsers show. */
-export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy'>>('picture-keep', { data })
+export const keepPicture = (data: string) => call<Pick<Photo, 'kept' | 'bytes' | 'heavy' | 'icon'>>('picture-keep', { data })
 /** Where the page finds it. */
 export const keptUrl = (kept: string) => `${API}kept/${kept}`
 /** The pictures that the project has, the likeliest first. `src` is the address of the one that is to be replaced. */

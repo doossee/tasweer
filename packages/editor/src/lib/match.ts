@@ -1,23 +1,12 @@
 // Compares a hand-written element with every look of a system component, by computed style.
 import type { ComponentInfo } from './api'
+import { rgba } from './rgba'
 import { lookOf } from './tree'
 
 export type Cell = { id: string; component: string; props: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
 export type Match = { props: Record<string, string>; score: number; differs: string[] }
 
 type Look = { bg: number[]; backdrop: number[]; color: number[]; border: number[] | null; radius: number; height: number; padding: number; font: number; weight: number }
-
-const canvas = document.createElement('canvas')
-canvas.width = canvas.height = 1
-const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-
-function rgba(color: string): number[] {
-  ctx.clearRect(0, 0, 1, 1)
-  ctx.fillStyle = color
-  ctx.fillRect(0, 0, 1, 1)
-  const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
-  return [r, g, b, a / 255]
-}
 
 /** What shows through an element without a background of its own. */
 function backdrop(el: Element): number[] {

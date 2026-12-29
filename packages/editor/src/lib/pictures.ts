@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from "react"
 
 import { keepPicture, keptUrl, ownUrl, type OwnPicture, type Photo } from "@/lib/api"
+import { TYPE } from "@/lib/clip"
 import { GIVEN } from "@/lib/desktop"
+import { FROM_FIGMA, isOfFigma, isWritten, picturesIn, SVG } from "@/lib/pasted"
 
 /** `url` is what Claude looks at, a data: address, and `photo` the file itself: the person may ask to put it on the site, or do that without Claude. */
 export type Picture = { id: number; name: string; url: string; photo: Photo | null; file: File }
@@ -55,7 +57,7 @@ export function keep(file: File): Promise<Photo> {
 async function bring(file: File): Promise<Photo> {
   const about = await keepPicture(bytesOf(await urlOf(file)))
   const { naturalWidth, naturalHeight } = await imageAt(keptUrl(about.kept))
-  return { ...about, name: file.name, width: naturalWidth, height: naturalHeight, file: homes.get(file) }
+  return { ...about, name: file.name, width: naturalWidth, height: naturalHeight, file: homes.get(file), written: isWritten(file) }
 }
 
 /** A drawing may be as small as an icon, and Claude has to see what is in it. */
@@ -69,7 +71,7 @@ async function read(file: File, photo: Promise<Photo | null>): Promise<string> {
     return imageAt(keptUrl(kept.kept))
   })
   const [width, height] = image instanceof ImageBitmap ? [image.width, image.height] : [image.naturalWidth, image.naturalHeight]
-  const isDrawing = file.type === "image/svg+xml"
+  const isDrawing = file.type === SVG
   const by = isDrawing ? DRAWING / Math.max(width, height) : Math.min(1, SIDE / Math.max(width, height))
   if (by === 1 && file.size <= SMALL && /^image\/(png|jpeg|gif|webp)$/.test(file.type)) return urlOf(file)
   const canvas = new OffscreenCanvas(Math.round(width * by), Math.round(height * by))
@@ -102,8 +104,18 @@ export type Pictures = {
   onEvent(e: Event): void
 }
 
+/** The field of a message, and any field where text is only text. */
+const [MESSAGE, FIELD] = ["[data-message]", "input, textarea, [contenteditable]"]
+
+type Options = {
+  say(text: string, bad?: boolean): void
+  onAdded(): void
+  /** They have been pasted, and not into a field. Returns whether something else than showing them to Claude has come of that. */
+  onPaste(files: File[]): boolean
+}
+
 /** Wherever in the window a picture is dropped or pasted, it joins the next message to Claude, unless what is there takes it for itself. */
-export function usePictures(say: (text: string, bad?: boolean) => void, onAdded: () => void): Pictures {
+export function usePictures({ say, onAdded, onPaste }: Options): Pictures {
   const [list, setList] = useState<Picture[]>([])
   const [held, setHeld] = useState<Use | null>(null)
   const [several, setSeveral] = useState(false)
@@ -149,11 +161,21 @@ export function usePictures(say: (text: string, bad?: boolean) => void, onAdded:
   const onEvent = (e: Event) => {
     if (e.defaultPrevented || moved) return
     if (e.type === "paste") {
-      const files = (e as ClipboardEvent).clipboardData?.files
-      // A picture copied from a page comes with its address as text, and the picture is what was meant.
-      if (!files?.length || ![...files].some((f) => f.type.startsWith("image/"))) return
+      const { clipboardData: data, target } = e as ClipboardEvent
+      const inField = (target as Element).closest?.(FIELD)
+      const inMessage = inField?.matches(MESSAGE)
+      // Blocks of the site have their own way back to it.
+      if (!data || (!inMessage && data.types.includes(TYPE))) return
+      const files = picturesIn(data)
+      // In another field a drawing is the text that it is.
+      if (files.length && !(inField && !inMessage && isWritten(files[0]))) {
+        e.preventDefault()
+        if (inField || !onPaste(files)) add(files)
+        return
+      }
+      if (inField || !isOfFigma(data.getData("text/html"))) return
       e.preventDefault()
-      return void add(files)
+      return say(FROM_FIGMA)
     }
     if (e.type === "dragover") return hold(e as DragEvent, "claude")
     if ((e as DragEvent).dataTransfer?.types.includes("Files")) add(take(e as DragEvent))

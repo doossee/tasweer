@@ -1076,7 +1076,7 @@ export default function tasweer(given = {}, chosen = false) {
       },
       paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
       /** A picture for the site. It waits until an edit puts it somewhere. */
-      'picture-keep': ({ data }) => project.assets.keep(data),
+      'picture-keep': ({ data }) => new Images(project).keep(data),
       /** Those that the project has, to choose one of them. */
       'picture-list': ({ src, drawn }) => ({ pictures: new Images(project).choice(src, drawn) }),
       /** Whether another picture can take the place of this one, and where the code names it. */

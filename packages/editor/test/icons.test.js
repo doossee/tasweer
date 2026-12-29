@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 
 globalThis.window = {}
-const { calledIn, hasWordsInRow, nameIn, settledIn, squareOf, swapsFor, titlesOf, told, usualLook } = await import('../src/lib/icons.ts')
+const { calledIn, hasWordsInRow, nameIn, rowOf, settledIn, squareOf, swapsFor, titlesOf, told, usualLook } = await import('../src/lib/icons.ts')
 
 const SET = 'iconsax-react'
 const theme = { any: true, pair: true, spacing: { 4: 16, 5: 20, 6: 24 } }
@@ -136,4 +136,10 @@ test('an icon has a place before words only where they stand in a row', () => {
   assert.equal(hasWordsInRow(button, dom('inline-flex')), true)
   assert.equal(hasWordsInRow({ texts: [{ index: 0, value: 'Save' }] }, dom('flex')), true)
   for (const [el, at] of [[button, dom('block')], [button, dom('flex', 'column')], [button, dom('flex', 'row', '')], [{ texts: [] }, dom('flex')], [button, undefined]]) assert.equal(hasWordsInRow(el, at), false)
+  // A link that is drawn as a button has the words, and the button around it only its look.
+  const link = { id: 'link', props: {}, texts: [{ index: 0, value: 'Save' }] }
+  const elements = { link, button: { id: 'button', props: { asChild: true }, texts: [] }, row: { id: 'row', props: {}, texts: [] } }
+  const doms = [dom('inline-flex')]
+  const nodeOf = (id) => ({ id, doms, children: [{ id: 'link', doms, children: [] }] })
+  assert.deepEqual(['link', 'button', 'row', 'gone'].map((id) => rowOf({ elements }, nodeOf(id))), ['link', 'link', null, null])
 })

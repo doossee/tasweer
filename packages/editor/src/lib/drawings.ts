@@ -1,6 +1,7 @@
 // Drawings that are written in the code itself, as `<svg>`: which of them a file can take the place of, and how the old one is seen there.
 import type { Model, Standing } from "@/lib/api"
 import { isLarge, untried } from "@/lib/icons"
+import { rgba } from "@/lib/rgba"
 import { blockOf, chainOf, isOpenNode, lookOf, type Tree } from "@/lib/tree"
 
 export const isDrawing = (dom: Element) => dom.localName === "svg"
@@ -86,6 +87,38 @@ export function likenessOf(svg: Element): string {
   copy.setAttribute("width", String(Math.round(width)))
   copy.setAttribute("height", String(Math.round(height)))
   return `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`
+}
+
+/** What tells a design program how a shape is painted. The usual of these need not be said. */
+const PAINTED: Record<string, string> = { fill: "", stroke: "none", "stroke-width": "1", "stroke-linecap": "butt", "stroke-linejoin": "miter", opacity: "1" }
+/** What a drawing says to the page, and to nobody else. */
+const FOR_PAGE = /^(class|role|focusable|tabindex|(data|aria)-.*)$/
+/** The code of a drawing for the clipboard, as large and in the same colours as it is on the page: other programs know nothing of its styles, and read only plain colours. */
+export function codeOf(svg: Element): string {
+  const copy = untried(svg) as SVGElement
+  const { width, height } = svg.getBoundingClientRect()
+  const [parts, copies] = [svg, copy].map((one) => [one, ...one.querySelectorAll<SVGElement>("*")])
+  for (const [i, part] of (copies as SVGElement[]).entries()) {
+    const look = lookOf(parts[i])
+    const isDressed = !i || part.hasAttribute("class") || part.hasAttribute("style")
+    for (const [name, usual] of Object.entries(PAINTED)) {
+      const value = look.getPropertyValue(name).replace(/px$/, "")
+      const said = part.getAttribute(name)
+      if (value.startsWith("url(") || !(isDressed ? said !== null || value !== usual : said?.toLowerCase() === "currentcolor")) continue
+      part.style.removeProperty(name)
+      if (!/^(fill|stroke)$/.test(name) || value === "none") part.setAttribute(name, value)
+      else {
+        const [r, g, b, a] = rgba(value)
+        part.setAttribute(name, `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`)
+        if (a < 1) part.setAttribute(`${name}-opacity`, a.toFixed(2))
+      }
+    }
+    for (const { name } of [...part.attributes]) if (FOR_PAGE.test(name)) part.removeAttribute(name)
+    if (!part.getAttribute("style")) part.removeAttribute("style")
+  }
+  copy.setAttribute("width", String(Math.round(width)))
+  copy.setAttribute("height", String(Math.round(height)))
+  return new XMLSerializer().serializeToString(copy)
 }
 
 /** A picture as a drawing, to be tried in the place of another one. */

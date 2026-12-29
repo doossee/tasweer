@@ -964,6 +964,33 @@ test('код и примечания вокруг правки остаются'
   assert.match(run(page('<b\n        // why\n        id="b"\n      />'), 'prop', 'b', () => ({ name: 'title', value: 'x' })), /<b\n {8}title="x"\n {8}\/\/ why\n {8}id="b"\n/)
 })
 
+test('блок из нескольких строк встаёт среди слов ровно, а пробелы между словами остаются', () => {
+  const put = (inside, place, code = '<svg>\n  <path />\n</svg>') => {
+    const mod = parseModule('a.tsx', `export const A = () => (\n  <main>\n    ${inside}\n  </main>\n)\n`)
+    const at = (tag) => [...mod.elements.values()].find((e) => e.tag === tag).id
+    return render(mod, [{ type: 'insert', place: Object.fromEntries(Object.entries(place).map(([side, tag]) => [side, tag === true || at(tag)])), code, needs: [] }]).code.split('  <main>\n')[1].split('\n  </main>')[0].replace(/^ {4}/gm, '')
+  }
+  const [first, last] = [{ into: 'button', first: true }, { into: 'button' }]
+  // A parent in one line opens up.
+  assert.equal(put('<button>Меню</button>', first), '<button>\n  <svg>\n    <path />\n  </svg>\n  Меню\n</button>')
+  assert.equal(put('<button><X /> Меню</button>', last), '<button>\n  <X /> Меню\n  <svg>\n    <path />\n  </svg>\n</button>')
+  assert.equal(put('<button>Меню</button>', first, '<X />'), '<button><X />Меню</button>')
+  // In one of several lines there is room for more.
+  assert.equal(put('<button>\n      Меню\n    </button>', first), '<button>\n  <svg>\n    <path />\n  </svg>\n  Меню\n</button>')
+  assert.equal(put('<button>\n      Меню\n    </button>', last, '<X />'), '<button>\n  Меню\n  <X />\n</button>')
+  assert.equal(put('<button>\n      <X /> Меню\n    </button>', first), '<button>\n  <svg>\n    <path />\n  </svg>\n  <X /> Меню\n</button>')
+  assert.equal(put('<button>\n      Меню <X />\n    </button>', last), '<button>\n  Меню <X />\n  <svg>\n    <path />\n  </svg>\n</button>')
+  // A line break here would take away a space.
+  assert.equal(put('<p>Раз <b>два</b> три</p>', { after: 'b' }), '<p>Раз <b>два</b><svg>\n  <path />\n</svg> три</p>')
+  assert.equal(put('<button>Меню </button>', first), '<button><svg>\n  <path />\n</svg>Меню </button>')
+  // What leaves such a line takes the space beside it along only from the edge.
+  const drop = (inside) => {
+    const mod = parseModule('a.tsx', `export const A = () => (\n  <p>\n    ${inside}\n  </p>\n)\n`)
+    return render(mod, [{ type: 'remove', id: [...mod.elements.values()].find((e) => e.tag === 'X').id }]).code.split('<p>\n')[1].split('\n  </p>')[0]
+  }
+  assert.deepEqual([drop('<X /> Меню'), drop('Меню <X />'), drop('Раз <X /> два'), drop('Раз <X />\n    два')], ['    Меню', '    Меню', '    Раз  два', '    Раз\n    два'])
+})
+
 test('без обязательных данных компонент не предлагается, готовый виджет вставляется без текста', () => {
   const mod = parseModule('a.tsx', `import { DayPicker } from 'react-day-picker'
 type P = { options: string[]; label?: string }

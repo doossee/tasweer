@@ -4,7 +4,7 @@ import { useState } from "react"
 import type { Say } from "@/App"
 import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Shown, type Whole } from "@/lib/api"
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
-import { drawingAround, tryIcon } from "@/lib/icons"
+import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter } from "@/lib/lighter"
 import { keep, ownFile } from "@/lib/pictures"
 import { preview, without, type Look } from "@/lib/preview"
@@ -178,8 +178,10 @@ export function lookAt(tree: Tree, place: Place, photos: Photo[]) {
   const { display, alignItems, flexDirection } = lookOf(box)
   const room = roomIn(box)
   const stretches = display.includes("flex") && /^(normal|stretch)$/.test(alignItems)
+  // An icon that goes before the words of a button is as large as they are.
+  const inRow = "into" in place && place.first && photos.every((p) => p.icon)
   // One that is wider than the column anyway takes all of it.
-  return { fluid, stretch: stretches && (flexDirection.startsWith("row") || photos.some((p) => p.width < room)) }
+  return { fluid, stretch: stretches && (flexDirection.startsWith("row") || photos.some((p) => p.width < room)), ...(inRow && { side: sideBeside(box) }) }
 }
 
 /** The dialog would have nobody to answer to if the field were gone by then. */
@@ -197,8 +199,8 @@ const pickFiles = (several = false) =>
 export type Goal = { place: Place; over?: undefined } | { over: Spot; index?: number; whole?: Whole }
 /** The code names a picture in several places, and only the person knows which one is meant. Nothing is an answer too. */
 export type Question = { over: Spot; places: PhotoPlace[]; answer(index: number | null): void }
-/** The project has pictures of its own. The answer is one of them, or `file` for one from the computer. `over` is the one that it takes the place of. */
-export type Choice = { own: OwnPicture[]; over: Spot | null; answer(picture: OwnPicture | "file" | null): void }
+/** The project has pictures of its own. The answer is one of them, one from the clipboard, or `file` for one from the computer. `over` is the one that it takes the place of. */
+export type Choice = { own: OwnPicture[]; over: Spot | null; answer(picture: OwnPicture | File | "file" | null): void }
 
 type Options = {
   tree: Tree | undefined
@@ -231,8 +233,9 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onStuck }: Opt
   /** The files that the person takes. When the project has nothing to offer they are asked for right away. */
   const choose = async (over: Spot | null): Promise<File[]> => {
     const { pictures: own } = await listPictures(over).catch(() => ({ pictures: [] }))
-    const chosen = own.every((one) => one.now) ? "file" : await new Promise<OwnPicture | "file" | null>((answer) => setChoice({ own, over, answer })).finally(() => setChoice(null))
-    return chosen === "file" ? pickFiles(!over) : chosen ? [await ownFile(chosen)] : []
+    const chosen = own.every((one) => one.now) ? "file" : await new Promise<Parameters<Choice["answer"]>[0]>((answer) => setChoice({ own, over, answer })).finally(() => setChoice(null))
+    if (chosen === "file") return pickFiles(!over)
+    return chosen instanceof File ? [chosen] : chosen ? [await ownFile(chosen)] : []
   }
   const editOf = async (goal: Goal, photos: Photo[], files: File[]): Promise<EditInput | null> => {
     if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos) }

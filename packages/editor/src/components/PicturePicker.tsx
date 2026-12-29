@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
-import { ImageUp } from "lucide-react"
+import { ClipboardPaste, ImageUp } from "lucide-react"
 
+import type { Say } from "@/App"
 import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
@@ -9,6 +10,8 @@ import { ownUrl, type OwnPicture } from "@/lib/api"
 import { menuRoom } from "@/lib/desktop"
 import { learn, type Size } from "@/lib/framing"
 import { OUT, stepFrom } from "@/lib/grid"
+import { nameKeys } from "@/lib/keys"
+import { askClipboard, canAsk, takesPasted } from "@/lib/pasted"
 import { isSeen, onScreens, seenOf, tryPicture, type Choice } from "@/lib/photos"
 import { fits } from "@/lib/search"
 import type { Tree } from "@/lib/tree"
@@ -54,10 +57,11 @@ type Props = {
   plus: RefObject<HTMLButtonElement | null>
   /** What becomes of a new one. */
   note: string
+  say: Say
 }
 
 /** Pictures that the project has, to put one of them on the page. While one of them is pointed at, the page shows it. */
-export function PicturePicker({ choice: { own, over, answer }, trees, plus, note }: Props) {
+export function PicturePicker({ choice: { own, over, answer }, trees, plus, note, say }: Props) {
   const [typed, setTyped] = useState("")
   const [pointed, setPointed] = useState<OwnPicture | null>(null)
   const [size, setSize] = useState<Size | null>(null)
@@ -95,9 +99,10 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
   }, [on])
 
   const take = (one: OwnPicture) => answer(one.now ? null : one)
+  const paste = () => askClipboard().then((file) => (file ? answer(file) : say("В буфере нет картинки. Скопируйте её и нажмите ещё раз")), (error) => say(error.message, true))
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return
-    if (e.key === "Enter" && on && e.target !== other.current) {
+    if (e.key === "Enter" && on && !(e.target as Element).closest("[data-slot=row-button]")) {
       e.preventDefault()
       return take(on)
     }
@@ -124,6 +129,7 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
           if (!isLong) list.current!.focus()
         }}
         onKeyDown={onKeyDown}
+        onPaste={takesPasted(answer)}
       >
         {isLong && (
           <Input
@@ -142,6 +148,13 @@ export function PicturePicker({ choice: { own, over, answer }, trees, plus, note
         <RowButton ref={other} onClick={() => answer("file")}>
           <ImageUp />С компьютера…
         </RowButton>
+        {canAsk() && (
+          <RowButton onClick={paste}>
+            <ClipboardPaste />
+            <span className="flex-1">Из буфера обмена</span>
+            <kbd className="font-sans text-xs text-muted-foreground">{nameKeys("Mod+KeyV")}</kbd>
+          </RowButton>
+        )}
         <div ref={list} id={id} role="listbox" tabIndex={0} aria-label="Картинки проекта" aria-activedescendant={active} className="mt-1.5 grid max-h-80 grid-cols-3 gap-1.5 overflow-y-auto outline-none" onPointerLeave={() => setPointed(null)}>
           {shown.map((one, i) => (
             <button

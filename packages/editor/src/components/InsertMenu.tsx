@@ -9,6 +9,7 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import type { EditInput, Model } from "@/lib/api"
 import { usualLook } from "@/lib/icons"
+import { takesPasted } from "@/lib/pasted"
 import { fits } from "@/lib/search"
 import { calledOf } from "@/lib/words"
 
@@ -36,6 +37,8 @@ type Props = {
   onInsert(piece: Piece): void
   /** A picture, of the project or from the computer. */
   onPicture(): void
+  /** One that they have copied elsewhere. */
+  onPaste(file: File): void
   /** The button itself. */
   ref?: Ref<HTMLButtonElement>
 }
@@ -44,7 +47,7 @@ type Props = {
 const LONG = 6
 
 /** New blocks for the page: the plain ones, which any page is made of, and then the components of the project, those of its system first. */
-export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture, ref }: Props) {
+export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onInsert, onPicture, onPaste, ref }: Props) {
   const [typed, setTyped] = useState("")
   /** An icon is being chosen. */
   const [icons, setIcons] = useState(false)
@@ -61,6 +64,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
     setIcons(false)
     onOpenChange(open)
   }
+  const pasted = takesPasted((file) => (change(false), onPaste(file)))
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
@@ -69,7 +73,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
         </Button>
       </PopoverTrigger>
       {icons ? (
-        <PopoverContent className="w-80">
+        <PopoverContent className="w-80" onPaste={pasted}>
           <IconPicker
             model={model}
             doc={doc!}
@@ -80,7 +84,7 @@ export function InsertMenu({ model, doc, owner, where, open, onOpenChange, onIns
           />
         </PopoverContent>
       ) : (
-        <PopoverContent className="max-h-112 w-64 overflow-y-auto">
+        <PopoverContent className="max-h-112 w-64 overflow-y-auto" onPaste={pasted}>
           {all.length > LONG && (
             <form
               className="sticky -top-1.5 -m-1.5 mb-0 bg-popover p-1.5"
