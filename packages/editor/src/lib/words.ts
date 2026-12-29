@@ -218,7 +218,7 @@ function describe(model: Model, e: Edit): string {
       if (e.joint) return "Соединено с правками коллег"
       return `Claude: ${quote(e.name)}`
     case "asset":
-      if (shown) return `Другая картинка: ${shown}`
+      if (shown) return `${e.picture!.light ? "Картинка легче" : "Другая картинка"}: ${shown}`
       return `Claude: ${quote(e.name ?? "")}`
     case "variant":
       return `Новый вариант ${e.name}`

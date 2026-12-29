@@ -5,7 +5,7 @@ import type { Say } from "@/App"
 import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Shown, type Whole } from "@/lib/api"
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
-import { lighter } from "@/lib/lighter"
+import { lighter, recast } from "@/lib/lighter"
 import { fileFrom, keep, ownFile } from "@/lib/pictures"
 import { preview, without, type Look } from "@/lib/preview"
 import { seenAt } from "@/lib/seen"
@@ -228,8 +228,10 @@ const pickFiles = (several = false) =>
     asked.click()
   })
 
+/** Which of the places in the code is meant, or the file that gets another picture under its own name. */
+type Found = { index: number; itself?: string }
 /** Where pictures go: between the blocks, or in the place of another one. `index` is known when the code has been asked about that one, and `whole` is what the new one was cut from. */
-export type Goal = { place: Place; over?: undefined } | { over: Spot; index?: number; whole?: Whole }
+export type Goal = { place: Place; over?: undefined } | ({ over: Spot; whole?: Whole } & Partial<Found>)
 /** The code names a picture in several places, and only the person knows which one is meant. Nothing is an answer too. */
 export type Question = { over: Spot; places: PhotoPlace[]; answer(index: number | null): void }
 /** The project has pictures of its own. The answer is one of them, one from the clipboard, or `file` for one from the computer. `over` is the one that it takes the place of, and `near` the button that asks for one that is not for the page. */
@@ -254,6 +256,27 @@ type Options = {
   onStuck(why: string, over: Spot, files: File[]): void
 }
 
+const endOf = (name: string) => name.split(".").at(-1)!.toLowerCase().replace("jpeg", "jpg")
+/** The same picture for a file that keeps its name: of the kind that the name says, and no heavier than the page needs. Null when there can be none. */
+async function under(name: string, photo: Photo, dom: Element): Promise<Photo | null> {
+  const isAlike = endOf(name) === endOf(photo.kept)
+  if (isAlike && !photo.heavy) return photo
+  const from = await (await fetch(keptUrl(photo.kept))).blob()
+  const file = await recast(from, name.split("/").at(-1)!, widthOn(dom, photo))
+  return file ? keep(file) : isAlike ? photo : null
+}
+
+/** Pictures that have got others in their files since the editor was opened, by their addresses. */
+const renewed = new Map<string, { kept: string | undefined; times: number }>()
+/** Where the editor finds a picture of the page. By the address alone the browser would go on with the one that it has seen there before. */
+export function seenUrl({ edits }: Model, src: string): string {
+  const kept = edits.flatMap((e) => (e.type === "asset" && e.picture?.src === src ? e.kept : [])).at(-1)
+  const last = renewed.get(src)
+  if (kept !== last?.kept) renewed.set(src, { kept, times: (last?.times ?? 0) + 1 })
+  if (kept) return keptUrl(kept)
+  return last ? `${src}${src.includes("?") ? "&" : "?"}v=${renewed.get(src)!.times}` : src
+}
+
 /** So many pictures are fetched from other sites at a time. */
 const AT_ONCE = 4
 
@@ -266,12 +289,12 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
   const fail = (error: Error) => void say(error.message, true)
 
   /** Which of the places in the code is meant, and out of how many. Null when there is none, or when the person has thought better of it. */
-  const locate = async (over: Spot, files: File[], instead?: ((why: string) => void) | null): Promise<{ index: number; of: number } | null> => {
+  const locate = async (over: Spot, files: File[], instead?: ((why: string) => void) | null): Promise<(Found & { of: number }) | null> => {
     const { why, places } = await findPicture(over)
     if (why) return (instead ?? (() => onStuck(why, over, files)))(why), null
     const of = places.length
     const index = of === 1 ? 0 : await new Promise<number | null>((answer) => setQuestion({ over, places, answer })).finally(() => setQuestion(null))
-    return index === null ? null : { index, of }
+    return index === null ? null : { index, of, ...(places[0].itself && { itself: places[0].file }) }
   }
   /** The files that the person takes. When the project has nothing to offer they are asked for right away. */
   const choose = async (over: Spot | null, aside?: Aside): Promise<File[]> => {
@@ -288,9 +311,12 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
       const { why } = await fitDrawing(edit)
       return why ? (onStuck(why, goal.over, files), null) : edit
     }
-    const { dom: _, ...shown } = goal.over
-    const index = goal.index ?? (await locate(goal.over, files))?.index
-    return index === undefined ? null : { type: "picture", ...shown, ...photos[0], index, whole: goal.whole }
+    const { dom, ...shown } = goal.over
+    const at = goal.index === undefined ? await locate(goal.over, files) : { index: goal.index, itself: goal.itself }
+    if (!at) return null
+    const photo = at.itself ? await under(at.itself, photos[0], dom) : photos[0]
+    if (!photo) return onStuck(`Код ждёт здесь файл .${endOf(at.itself!)}, а из этой картинки его не сделать`, goal.over, files), null
+    return { type: "picture", ...shown, ...photo, index: at.index, whole: goal.whole, itself: at.itself }
   }
   /** The same pictures in lighter files. */
   const lighten = async (all: { src: string; file: File }[]) => {
@@ -357,6 +383,11 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
       const box = !goal.over && tree ? boxAt(tree, goal.place) : null
       const heavy = photos.filter((p) => p.heavy).map((photo) => ({ photo, shown: goal.over ? widthOn(goal.over.dom, photo) : box ? roomIn(box) : photo.width }))
       const edit = await editOf(goal, photos, files)
+      if (edit?.type === "picture" && !edit.drawn && edit.itself) {
+        const made = await stage(edit)
+        if (made) say(`Файл ${fileName(edit.itself)} заменён. Новая картинка будет везде, где стояла прежняя`)
+        return made && { model: made, files, told: true }
+      }
       // Whether it is blurred or out of shape shows only when the page has it: its place may follow the size of the picture.
       const [first] = photos
       const isBent = (dom: Element) => bentTo(dom, first.kept, first) !== null
@@ -384,7 +415,8 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
     lighten,
     take,
     /** The same for a picture that is only going to be moved. */
-    locate: (over: Spot, instead: (why: string) => void) => locate(over, [], instead).then((at) => at && at.index, (error) => (fail(error), null)),
+    locate: (over: Spot, instead: (why: string) => void) =>
+      locate(over, [], instead).then((at) => (at?.itself ? (instead("Код не называет эту картинку по имени, и здесь её не сдвинуть"), null) : (at?.index ?? null)), (error) => (fail(error), null)),
     /** Asks for one that is not for the page. */
     one: (aside: Aside) => choose(null, aside).then(([file]) => file ?? null, (error) => (fail(error), null)),
     /** Asks for new ones. */
@@ -397,7 +429,7 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
       try {
         const at = await locate(over, [], instead)
         const [file] = at ? await choose(over) : []
-        const made = file && (await put([file], { over, index: at!.index }))
+        const made = file && (await put([file], { over, index: at!.index, itself: at!.itself }))
         // Out of several places it may have been the one of another picture on the page, and then this one stays as it was.
         if (made && at!.of === 1) await arrived(over.dom, over.src)
       } catch (error) {
