@@ -18,6 +18,7 @@ import { ComponentInspector, ElementInspector, type Actions } from "@/components
 import { Layers } from "@/components/Layers"
 import { ComponentList, Findings } from "@/components/LeftPanel"
 import { PictureAim } from "@/components/PictureAim"
+import { PictureCheck } from "@/components/PictureCheck"
 import { PictureFraming } from "@/components/PictureFraming"
 import { PicturePicker } from "@/components/PicturePicker"
 import { QuickBar } from "@/components/QuickBar"
@@ -58,7 +59,7 @@ import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { aroundAll, blockOf, chainOf, homeIn, homeOf, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
-import { holderOf, pictureIn, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
+import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
@@ -628,7 +629,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setSearching((open) => (open ? null : { start, middle: left + width / 2 }))
   }
   useEffect(() => void (frame && learnPages(frame.doc)), [frame])
-  const pickSaid = ({ node }: Said) => reveal(node.id, frame!.tree.byId.get(node.id)!.indexOf(node))
+  const revealNode = (node: TreeNode) => reveal(node.id, frame!.tree.byId.get(node.id)!.indexOf(node))
+  const pickSaid = ({ node }: Said) => revealNode(node)
   /** Opens a page that has it, or one that leads there, and waits until it is seen. */
   const seek = (pages: string[], what: Sought, to = pageOf(pages, onSite(path))) => {
     const here = to === onSite(path)
@@ -1183,12 +1185,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (text) setAsked(text)
   }
   const pictures = usePictures({ say, onAdded: () => askClaude(), onPaste: (files) => pastePictures(files) })
+  const latestUnbend = useRef<(doms: Element[]) => void>(() => {})
   const photos = usePhotos({
     tree: frame?.tree,
     say,
     stage: actions.stage,
     onLighten: (pictures) => send("picture-lighten", { pictures, title: here("картинка"), page: onSite(path) }),
     onCarry: (files) => setCarried({ files }),
+    onUnbend: (dom) => latestUnbend.current([dom]),
     onStuck: (why, over, files) => say(why, false, { label: "Поручить Claude", run: () => askToSwap(files, over) }),
   })
   /** Where a picture of the data comes from, Claude has to find out. It gets the files that are to take its place, if they have been chosen. */
@@ -1221,6 +1225,23 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const node = frames[barOn]?.tree.byId.get(current!)?.[copy]
     void framing.start((node && pictureIn(node)) ?? picture!)
   }
+  const revealPicture = (dom: Element) => {
+    const node = frame && holderOf(model, frame.tree, dom, null)
+    if (node) revealNode(node)
+  }
+  /** Pictures fill their places without being pulled out of shape. What the code dresses in a way of its own is a matter for Claude. */
+  const unbend = (doms: Element[]) => {
+    const slots = doms.flatMap((dom) => {
+      const holder = holderOf(model, frame!.tree, dom, null)
+      const own = frame!.tree.byDom.get(dom)
+      return [holder?.doms.includes(dom) ? holder : null, own].flatMap((node) => (node && model.elements[node.id] && slotOf(model, model.elements[node.id], dom)) || []).slice(0, 1)
+    })
+    const edit = [...new Map(slots.map(({ target, picked }) => [`${target} ${picked}`, { type: "class" as const, target, picked, changes: { "/fit": "object-cover" } }])).values()]
+    if (edit.length && model.theme.on) return void send("edit", { edit, title: here("картинка"), page: onSite(path) })
+    leave()
+    askClaude(`Верни пропорции картинкам, которые страница растягивает: ${[...new Set(doms.map((dom) => fileName(sourceOf(dom)!)))].join(", ")}. Пусть они заполняют своё место, а лишнее обрезается.`)
+  }
+  latestUnbend.current = unbend
   const icon = useIcon(more.length ? null : chosen, thing?.inner ? itemOf(thing) : null, model, frame?.tree, entered)
   /** Where another icon is being chosen, and for which block. */
   const [picking, setPicking] = useState<{ id: string | null; at: "bar" | "panel" } | null>(null)
@@ -1405,7 +1426,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
@@ -1485,6 +1506,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
             >
               {checking ? "Проверяю ширины" : "Проверить на всех ширинах"}
             </Button>
+            <PictureCheck
+              model={model}
+              page={frame}
+              picture={picture}
+              onReveal={revealPicture}
+              onLighten={photos.lighten}
+              onUnbend={unbend}
+              onAsk={(text) => {
+                leave()
+                askClaude(text)
+              }}
+            />
             <Findings model={model} doc={frame?.doc} matches={matches} selected={current} onReveal={reveal} onAbout={() => showTab("about")} />
           </div>
         )
