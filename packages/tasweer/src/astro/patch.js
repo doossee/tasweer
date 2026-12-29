@@ -368,11 +368,19 @@ export function start(hot, { news, texts, told }) {
     if (!from) throw new Error('The text of the page is not kept any more.')
     taken(from, bind(from, document, (node) => children.get(node) ?? []), url)
   }
+  const wait = (time) => new Promise((done) => setTimeout(done, time))
   const once = async () => {
     if (!made) await first()
     const { from, live, url } = made
     const { pathname, search } = new URL(url)
-    const to = await ask(`${pathname.slice(1)}${search}`)
+    const next = () => ask(`${pathname.slice(1)}${search}`)
+    let to = await next()
+    // The server may not have all of a change yet, such as the articles of a collection. Then it tells of the rest in a moment.
+    for (let tried = 0; !to && tried < 3; tried++) {
+      await wait(500)
+      if (isMore) return
+      to = await next()
+    }
     // Somebody has gone to another page meanwhile, and that one was made after the change.
     if (made.from !== from) return
     const found = to && compare(from, to, (node) => isAwake(live.get(node)))
@@ -382,10 +390,14 @@ export function start(hot, { news, texts, told }) {
     made = { from: to, live: change(from, to, live, { found, told }), url }
     document.querySelectorAll('vite-error-overlay').forEach((one) => one.remove())
     // An island takes its time, and puts there what its slots were when it has begun.
-    if (told.length) await new Promise((done) => setTimeout(done, 100))
+    if (told.length) await wait(100)
   }
   let going = null
   let isMore = false
+  /** Whoever leaves the page has nothing to wait for any more. */
+  let isLeft = false
+  addEventListener('pagehide', () => (isLeft = true))
+  addEventListener('pageshow', () => (isLeft = false))
   const update = async () => {
     isMore = true
     going ??= (async () => {
@@ -394,6 +406,7 @@ export function start(hot, { news, texts, told }) {
         await once()
       }
     })().catch((error) => {
+      if (isLeft) return
       console.warn('[tasweer]', error)
       location.reload()
     }).finally(() => (going = null))

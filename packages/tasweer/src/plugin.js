@@ -76,6 +76,8 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {(s: import('magic-string').default, mod: object, isServer: boolean) => void} [alter] what else is to be another in a module than the ids that it gets
  * @property {(mod: import('vite').EnvironmentModuleNode) => boolean} [isSame] whether what a page has of a file that is another one now is still as it would get it
  * @property {(client?: { send(event: string, data: object): void }) => void} [redraw] the pages can take over by themselves what the server makes otherwise now, and this tells them to. Without it they are loaded anew
+ * @property {(context: import('vite').Rollup.PluginContext, kept: string, id: string) => Promise<string | undefined>} [imported] the code of a module for a picture that so far exists only in drafts, where an import gives more than its address. `kept` is what it is kept under
+ * @property {() => string[]} [loaded] articles and data that the pages are made of beside those that the browser has got
  * @property {string} [taken] code that tells in a page whether its scripts have taken over what the server has made of it. Until then a change makes it start anew
  * @property {(told: { desk: Awaited<ReturnType<typeof openDesk>>, server: import('vite').ViteDevServer, turn: () => number, head: (turn: number) => string, stage: (turn: number) => string }) => void} opened the desk is there: every request goes to `desk.handle`,
  *   `head` is what each page needs in its head, and `stage` what makes any page of the site one with components on their own. Both want to know what `turn` it was when the page was asked for
@@ -180,33 +182,43 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       return kept && posix(`${project.assets.file(kept)}?${question}`)
     },
 
-    async load(id) {
-      if (spare || !desk) return
-      const { project, options } = desk
-      if (id === `\0${PAGE}`) return pageModule(config.base, site?.taken)
-      if (id === `\0${KEEP}`) return keepModule
-      if (id.startsWith(`\0${STAGE}`)) {
-        const inside = id.endsWith(INSIDE)
-        const about = { inside, css: posix(project.cssFile() ?? ''), wrap: options.wrap, gate: inside ? await project.gate() : null, fileAt }
-        if (project.lang === 'svelte') Object.assign(about, { compile: (code) => forBrowser(code, 'TasweerStage'), isGuarded: isSince(3) })
-        return { jsx: stageModule, vue: stageOfVue, svelte: stageOfSvelte }[project.lang](await project.model(), about)
-      }
-      if (id.startsWith(`\0${ICONS}`)) return (project.lang === 'vue' ? iconsOfVue : iconsModule)(id.slice(ICONS.length + 1))
-      if (id.startsWith('\0')) return
-      const rel = project.rel(path.normalize(id.split('?')[0]))
-      if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
-      const [, asked] = id.match(/[?&](raw|url|worker)\b/) ?? []
-      if (asked && (asked !== 'raw' || project.isModule(rel))) return
-      const from = desk.page
-      if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
-      if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
-      const text = from.shownText(rel)
-      if (asked) return `export default ${JSON.stringify(text)}`
-      // Vite looks for the pictures of a stylesheet on the disk.
-      return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
-        const file = path.posix.join(path.posix.dirname(rel), decoded(address))
-        return project.drawing(file) ? `url(${quote}${draftedAt(file)}${quote})` : all
-      }) : text
+    /** Before anybody reads the file from the disk. */
+    load: {
+      order: 'pre',
+      async handler(id) {
+        if (spare || !desk) return
+        const { project, options } = desk
+        if (id === `\0${PAGE}`) return pageModule(config.base, site?.taken)
+        if (id === `\0${KEEP}`) return keepModule
+        if (id.startsWith(`\0${STAGE}`)) {
+          const inside = id.endsWith(INSIDE)
+          const about = { inside, css: posix(project.cssFile() ?? ''), wrap: options.wrap, gate: inside ? await project.gate() : null, fileAt }
+          if (project.lang === 'svelte') Object.assign(about, { compile: (code) => forBrowser(code, 'TasweerStage'), isGuarded: isSince(3) })
+          return { jsx: stageModule, vue: stageOfVue, svelte: stageOfSvelte }[project.lang](await project.model(), about)
+        }
+        if (id.startsWith(`\0${ICONS}`)) return (project.lang === 'vue' ? iconsOfVue : iconsModule)(id.slice(ICONS.length + 1))
+        if (id.startsWith('\0')) return
+        const rel = project.rel(path.normalize(id.split('?')[0]))
+        if (isPicture(rel)) {
+          const kept = project.drawing(rel)
+          if (!kept) return
+          if (site?.imported) return site.imported(this, kept, id)
+          return asksMore(id) ? undefined : `export default ${JSON.stringify(draftedAt(rel))}`
+        }
+        if (site?.platform === 'astro' && /\.(md|markdown)$/.test(rel)) return
+        const [, asked] = id.match(/[?&](raw|url|worker)\b/) ?? []
+        if (asked && (asked !== 'raw' || project.isModule(rel))) return
+        const from = desk.page
+        if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
+        if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
+        const text = from.shownText(rel)
+        if (asked) return `export default ${JSON.stringify(text)}`
+        // Vite looks for the pictures of a stylesheet on the disk.
+        return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
+          const file = path.posix.join(path.posix.dirname(rel), decoded(address))
+          return project.drawing(file) ? `url(${quote}${draftedAt(file)}${quote})` : all
+        }) : text
+      },
     },
 
     transform: {
@@ -497,7 +509,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       reload,
       send: (event, data) => server.ws.send(event, data),
       modules: () => env.moduleGraph.idToModuleMap.values(),
-      loaded: () => [...env.moduleGraph.fileToModulesMap].flatMap(([file, mods]) => ([...mods].some((mod) => mod.id) ? file : [])),
+      loaded: () => [...[...env.moduleGraph.fileToModulesMap].flatMap(([file, mods]) => ([...mods].some((mod) => mod.id) ? file : [])), ...(site?.loaded?.() ?? [])],
       stage,
       icons,
     }

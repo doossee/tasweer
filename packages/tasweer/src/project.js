@@ -180,7 +180,8 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {Record<string, string>} [folders] what the code calls folders of the project from any place in it: `{ '~/': 'app/' }`
  * @property {boolean} [loose] whether elements of React may stand in a plain .js too
  * @property {RegExp} [addressed] tags of components that take pictures by their address alone, and none that is imported
- * @property {{ address: string, tag: string, from: string, takes: RegExp }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`
+ * @property {{ address: string, tag: string, from: string, takes: RegExp, imported?: string, only?: string }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`.
+ *   It is what the package gives by default unless `imported` names it, and with `only` there is none for code in other languages than that
  * @property {boolean} [based] whether the code itself writes the address of the site before those of the public folder, and nobody else puts it there
  * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
  * @property {(file: string) => boolean} [still] whether the markup of a file is made on the server only. Nothing in it can answer to what a person does

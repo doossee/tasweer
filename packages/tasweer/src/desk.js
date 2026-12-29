@@ -1370,7 +1370,7 @@ export async function openDesk(host, settings = {}) {
         }
       }
       const { behind, plain = (same) => same } = project.known
-      const [way] = plain(url.pathname + url.search).split(/[?#]/)
+      const [way, said] = plain(url.pathname + url.search).split(/[?#]/)
       const at = decoded(way.replace(base, ''))
       const shared = publicDir && project.rel(path.join(publicDir, at))
       /** By its place in the code. */
@@ -1379,7 +1379,7 @@ export async function openDesk(host, settings = {}) {
       const shown = isPicture(at) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
-        if (!url.searchParams.has('v')) given.set(shown, digest(bytes))
+        if (!new URLSearchParams(said).has('v')) given.set(shown, digest(bytes))
         if (project.drawing(shown) || project.asset(shown) || written.has(shown)) {
           res.writeHead(200, { 'content-type': typeOf(shown), 'cache-control': 'no-store', ...ALONE })
           return res.end(bytes)

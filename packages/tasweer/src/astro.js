@@ -8,9 +8,11 @@ import { built } from './aside.js'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
 import { BORDERED, borderedModule, DRAWN, leaveBorders, leaveMarks } from './astro/marks.js'
 import { frontOf, isForPage, scriptsOf, standBefore, stateOf } from './front.js'
+import { withoutService } from './next/media.js'
 import { inOrder } from './next/pages.js'
 import { asked as needed } from './packages.js'
 import tasweer from './plugin.js'
+import { readThrough } from './reads.js'
 import { isPicture } from './sources.js'
 import { STATE_TOLD } from './states.js'
 import { isSheet } from './styles.js'
@@ -23,6 +25,10 @@ const NEWS = 'tasweer:page'
 const TEXTS = '__tasweer/text/'
 /** Texts of pages that are kept, for as long as somebody may have them open. */
 const KEPT = 60
+/** What an import of a picture is to Astro, and what takes it. The components of others know nothing of that tag. */
+const PICTURES = { address: 'src', tag: 'Image', imported: 'Image', from: 'astro:assets', takes: /^astro:assets$/, only: 'astro' }
+/** Astro notes in the address of a picture how large it is. A browser keeps it for a year, so the address has to tell one version from another as well. */
+const withVersion = (code, version) => code.replaceAll('?origWidth=', `?v=${version}&origWidth=`)
 
 /** Runs at the end of a page, before any script that waits for that. Remembers what the page has been made of. It may use nothing from this file. */
 function pageMade(number) {
@@ -37,6 +43,8 @@ function pageMade(number) {
   window.tasweerMade = { number, all, url: location.href }
   document.currentScript.remove()
 }
+const versionOf = (file) => Math.round(fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0).toString(36)
+
 /** The scripts of the editor are no part of the page. */
 const ours = (scripts) => scripts.replace(/(^|<\/script>)<script/g, '$1<script data-tasweer=""')
 
@@ -62,10 +70,14 @@ export function settingsFor(root) {
   let count = 0
   /** @type {NodeJS.Timeout | null} */
   let telling = null
+  /** An error of a page, on its way to those who look at it, and when the last page has failed. */
+  let [failing, failedAt] = [null, 0]
   /** The scripts of each file, as the pages have got them. */
   const ran = new Map()
   /** What the browser has asked for. */
   const given = new Set()
+  /** Articles and data that the site has read from the disk by itself, or Astro for it. */
+  const read = new Set()
   const baseOf = () => `/${(config?.base ?? '').replace(/^\/|\/$/g, '')}/`.replace('//', '/')
   const folderOf = (url) => fileURLToPath(url).replace(/[\\/]$/, '')
   const front = frontOf({
@@ -82,17 +94,25 @@ export function settingsFor(root) {
     if (blocked) desk?.blocked(blocked)
   })
 
+  readThrough(root, (file) => {
+    if (!desk) return null
+    read.add(file)
+    const { page } = desk
+    return page.trial.has(file) || page.edits.some((e) => e.file === file) ? page.shownText(file) : null
+  })
+
   /** Those places where Astro has the code run in this process. */
   const makers = () => Object.values(server.environments).filter((env) => env.name !== 'client' && env.runner?.evaluatedModules)
   /**
    * The server reads each file only once for all who ask for it at the same time. Whoever comes right after a change would share what
    * somebody has begun to read before it, so what is under way has to end first.
    */
-  const read = () => Promise.allSettled(makers().flatMap(({ runner }) => [...(runner.concurrentModuleNodePromises?.values() ?? [])]))
+  const settled = () => Promise.allSettled(makers().flatMap(({ runner }) => [...(runner.concurrentModuleNodePromises?.values() ?? [])]))
 
   /** Answers for a page with what is wanted of its data now: a state, or another server that they are to come from. */
   const within = async (req, res, answer) => {
-    await read()
+    await settled()
+    res.on('finish', () => (res.statusCode < 500 ? clearTimeout(failing) : (failedAt = Date.now())))
     const wanted = stateOf(req)
     const source = desk.dataSource()
     if (!wanted && !source) return answer()
@@ -148,8 +168,9 @@ export function settingsFor(root) {
     get publicDir() {
       return folderOf(config.publicDir)
     },
-    /** What has been made of a file is kept in two places, and Vite forgets it only in the one. */
-    stale() {
+    /** What has been made of a file is kept in two places, and Vite forgets it only in the one. Collections of articles are made of what is on the disk, and look at it again only when they hear of a change there. */
+    stale(_, file) {
+      if (file && read.has(desk.project.rel(file))) server.watcher.emit('change', file)
       for (const { moduleGraph, runner } of makers()) {
         for (const [id, made] of runner.evaluatedModules.idToModuleMap) {
           const mod = moduleGraph.getModuleById(id)
@@ -160,6 +181,16 @@ export function settingsFor(root) {
       }
     },
     isSame,
+    /** Astro makes more of a picture than an address, and of a drawing a component. It does so from what lies on the disk. */
+    async imported({ environment }, kept, id) {
+      const [file, asked] = id.split('?')
+      // One that an article shows is asked for like this.
+      if (asked && !asked.startsWith('astroContentImageFlag')) return
+      const from = posix(desk.project.assets.file(kept))
+      const made = await environment.pluginContainer.load(asked ? `${from}?${asked}` : from)
+      const code = typeof made === 'string' ? made : made?.code
+      return code && withVersion(code, kept.slice(0, 8)).replaceAll(from, file)
+    },
     alter: (s, mod, isServer) => void (isServer && !mod.sfc && hasReact && leaveBorders(s, mod)),
     /** Several may say so for one change. */
     redraw(client) {
@@ -173,15 +204,37 @@ export function settingsFor(root) {
     opened(told) {
       ;({ desk, server } = told)
       const { send } = server.ws
-      // After each change Astro has the page loaded anew. Whoever has another reason for that names the file.
-      server.ws.send = (...said) => (said[0]?.type === 'full-reload' && !said[0].triggeredBy ? site.redraw() : send.apply(server.ws, said))
+      const packages = () => server.environments.client.depsOptimizer?.metadata.browserHash
+      let had = packages()
+      server.ws.send = (...said) => {
+        const { type, triggeredBy } = Object(said[0])
+        // After each change Astro has the page loaded anew. Whoever has another reason for that names the file, but for Vite when it has put the packages together once more.
+        if (type === 'full-reload' && !triggeredBy) {
+          if (had === packages()) return site.redraw()
+          had = packages()
+        }
+        const tell = () => send.apply(server.ws, said)
+        if (type !== 'error' || Date.now() - failedAt > 1000) return tell()
+        // The articles of a collection are there half a second after the rest, and until then a page may miss something.
+        clearTimeout(failing)
+        failing = setTimeout(tell, 800)
+      }
       standBefore(server.httpServer, handle)
       const patch = scriptsOf([{ attrs: { type: 'module', src: `${server.config.base}@id/__x00__${PATCH}` } }])
       const here = { ...told, head: (turn) => ours(told.head(turn) + patch + met()) }
-      server.httpServer.once('close', () => front.closed(here))
+      server.httpServer.once('close', () => {
+        clearTimeout(telling)
+        clearTimeout(failing)
+        front.closed(here)
+      })
       front.opened(here)
     },
+    /** The settings of the project at its top are no texts of the site. */
+    loaded: () => [...read].filter((file) => file.includes('/')).map((file) => path.join(root, file)),
     known: {
+      based: true,
+      pictures: PICTURES,
+      plain: (address) => withoutService(address, baseOf().replace(/\/$/, '') + config.image.endpoint.route, 'href'),
       pages: () => routes.flatMap(({ type, origin, pattern, entrypoint }) => (type === 'page' && origin !== 'internal' && fs.existsSync(path.join(root, entrypoint)) ? [{ path: pathOf(pattern), own: [posix(entrypoint)], around: [] }] : [])).sort(inOrder),
     },
   }
@@ -210,6 +263,8 @@ export function settingsFor(root) {
       site.redraw()
     },
     transform(code, id) {
+      const [file] = id.split('?')
+      if (isPicture(file)) return code.includes('?origWidth=') ? { code: withVersion(code, versionOf(file)), map: null } : undefined
       const s = id.endsWith('.astro') ? leaveMarks(code) : null
       return s && { code: s.toString(), map: s.generateMap({ hires: true, source: id }) }
     },
