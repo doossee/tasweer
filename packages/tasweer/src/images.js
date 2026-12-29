@@ -13,7 +13,7 @@ import { sameEnds, step } from './layout.js'
 import { plainText } from './literals.js'
 import { madeAround, references, topNames } from './names.js'
 import { parseModule, parseSource, tagName } from './parse.js'
-import { around, isText, picturesIn } from './prose.js'
+import { around, isText, picturesIn, seamIn } from './prose.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
@@ -34,6 +34,7 @@ const MOST_DATA = 2_000_000
 /** Folders of small drawings: a photo has no place there. */
 const DRAWINGS = /(^|\/)(icons?|svgs?|logos?|flags|sprites?)$/i
 const FROM_DATA = 'Эта картинка приходит из данных, а не из кода сайта.'
+const ELSEWHERE = 'Этот текст приходит не из файлов проекта, и картинку сюда не поставить.'
 const PUT_TOGETHER = 'Адрес этой картинки код собирает из данных, и вместе с ней сменились бы другие.'
 /** How a place of the code may say which picture it shows: by all of its address, or by the end of it. */
 const WAYS = ['shows', 'ends']
@@ -1085,6 +1086,7 @@ export class Images {
    */
   async add({ pictures, look = {}, ...input }) {
     const { project } = this
+    if (input.seam) return this.addToText(pictures, input.seam)
     const { file: from, live, element } = project.find(input.place.into ?? input.place.before ?? input.place.after)
     if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
     if (!pictures.length) return project.stage({ ...input, code: '<img src="" alt="" />', needs: [] })
@@ -1116,6 +1118,44 @@ export class Images {
     const picture = shown.length ? { files: shown } : { name: path.posix.basename(pictures[0].name ?? pictures[0].file ?? 'drawing.svg') }
     const done = await project.stage({ ...input, code: lines.join('\n'), needs: needs.map(({ file: _, ...need }) => need), pair, picture })
     return { ...done, files: [...done.files, ...brought] }
+  }
+
+  /**
+   * Puts new pictures between two pieces of a long text, such as an article in Markdown. Without any it only tells whether there is a place for one.
+   * @param {Parameters<typeof seamIn>[1]} seam
+   */
+  async addToText(pictures, seam) {
+    const { project } = this
+    const found = seamIn(this.texts, seam, (file, address, src) => {
+      const shown = this.shown(src)
+      return this.isShown(this.targetIn(address, file, shown), shown)
+    })
+    if (!found) throw new EditError(ELSEWHERE)
+    const { file, code, at, isFirst } = found
+    // Where the pictures of a text lie beside it, the new one does too.
+    const near = picturesIn(code).flatMap(({ address }) => {
+      const target = !address.startsWith('/') && this.targetIn(address, file, {})
+      return target?.file && isOwn(target.file) ? [{ address, file: target.file }] : []
+    })[0]
+    if (!near && !project.shared) throw new EditError('У проекта нет папки для файлов, которые статья может назвать по адресу.')
+    if (!pictures.length) return { files: [], select: null }
+    const pair = newId()
+    const [shown, brought, lines] = [[], [], []]
+    for (const { kept, name, file: chosen } of pictures) {
+      const { file: to, fresh } = await this.place({ kept, name, file: chosen }, { from: file, owner: null, only: near ? 'beside' : 'address', folder: near ? dirOf(near.file) : null })
+      shown.push(to)
+      lines.push(`![](${near ? near.address.replace(/[^/]*$/, coded(path.posix.basename(to))) : this.addressOf(to)})`)
+      if (!fresh || brought.includes(to)) continue
+      brought.push(to)
+      // The next one of them must not take the same name.
+      project.bring({ file: to, kept, pair })
+    }
+    const end = code.includes('\r\n') ? '\r\n' : '\n'
+    const [before, after, words] = [code.slice(0, at), code.slice(at), lines.join(end + end)]
+    // An empty line is what tells one piece from another.
+    const next = isFirst ? before + words + end + end + after : before + end + end + words + (/^[ \t]*\r?\n[ \t]*(\r?\n|$)/.test(after) || !after.trim() ? '' : end) + after
+    const files = this.put(file, code, next, { pair, picture: { files: shown, name: path.posix.basename(shown[0]) } })
+    return { files: [...files, ...brought], select: null }
   }
 }
 

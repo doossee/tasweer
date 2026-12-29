@@ -5,20 +5,40 @@ export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode
 export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]> }
 export type Rect = { left: number; top: number; right: number; bottom: number }
 
-type Fiber = {
+export type Fiber = {
   tag: number
+  key: string | null
   type: unknown
+  elementType: unknown
   memoizedProps: Record<string, unknown> | null
   stateNode: unknown
+  return: Fiber | null
   child: Fiber | null
   sibling: Fiber | null
   alternate?: Fiber | null
   /** The component that has made it. */
   _debugOwner?: Fiber | null
 }
+/** What React knows of a piece of the page. */
+export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? '']
 
 /** Kinds of fibers that are elements of the page. */
 export const HOST_TAGS = new Set([5, 26, 27])
+/** What stands in one place of the code and is shown in another place of the page. */
+const PORTAL = 4
+
+/** The blocks that some words come from, the nearest first, when a library shows them somewhere else: the option that is chosen stands in the field too. */
+export function sentFrom(words: Node): string[] {
+  const ids: string[] = []
+  let isSent = false
+  for (let fiber = fiberOf(words); fiber; fiber = fiber.return ?? undefined) {
+    if (!isSent && HOST_TAGS.has(fiber.tag)) break
+    isSent ||= fiber.tag === PORTAL
+    const id = isSent && fiber.memoizedProps?.['data-tsv']
+    if (typeof id === 'string') ids.push(id)
+  }
+  return ids
+}
 
 export function readTree(doc: Document): Tree {
   const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }

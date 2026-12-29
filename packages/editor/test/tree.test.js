@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isFrame, isProse, meant, partAt, reachable, readTree } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isFrame, isProse, meant, partAt, reachable, readTree, sentFrom } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -227,4 +227,14 @@ test('a part that a component has given its own id is no copy of it, and a compo
   assert.deepEqual([question, part].map(({ doms }) => doms.map((dom) => dom.name)), [['head'], ['button']])
   assert.equal(byDom.get(part.doms[0]), part)
   assert.deepEqual(['reply', 'li', 'head'].map((id) => byId.get(id).map((n) => Boolean(n.of))), [[false, false], [false, false, false], [false]])
+})
+
+test('the chosen option in a field is known by the option that it comes from', () => {
+  /** Words of the page with all that React has them in, from the nearest: `[kind, id]`. */
+  const words = (...around) => ({ __reactFiber$1: around.toReversed().reduce((inside, [tag, id]) => ({ tag, memoizedProps: id ? { 'data-tsv': id } : null, return: inside }), null) })
+  const [component, tag, portal, text] = [0, 5, 4, 6]
+  assert.deepEqual(sentFrom(words([text], [component], [portal], [component, 'option'], [tag], [component, 'list'], [component, 'field'])), ['option', 'list', 'field'])
+  assert.deepEqual(sentFrom(words([text], [tag], [portal], [component, 'window'])), [], 'a window of the site holds words of its own')
+  assert.deepEqual(sentFrom(words([text], [component, 'button'], [tag, 'button'])), [])
+  assert.deepEqual(sentFrom({}), [], 'not made by React')
 })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react"
 
-import { findPicture, type Place } from "@/lib/api"
+import { findPicture, type Place, type Seam } from "@/lib/api"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { isRight } from "@/lib/keys"
 import { pictureAt, seenOf, spotOf, type Goal, type Spot } from "@/lib/photos"
@@ -24,6 +24,8 @@ export type PageView = {
   place(r: Rect): { left: number; top: number; width: number; height: number }
   /** Where something new can go from there, the likeliest first. */
   dropsAt(at: Point): Drop[]
+  /** The nearest place between the pieces of a long text, when the point is in one. */
+  seamAt(at: Point): { line: Rect; seam: Seam } | null
   /** Returns whether anything has moved. */
   scrollAt(at: Point, dx: number, dy: number): boolean | undefined
   /** Whether a file can take the place of this drawing. */
@@ -40,7 +42,7 @@ type Props = {
   files: File[] | null
   /** They are on their way, and until they are there the page keeps showing where. */
   busy: boolean
-  onTry(place: Place): Promise<string | null>
+  onTry(at: { place: Place } | { seam: Seam }): Promise<string | null>
   onPut(files: File[] | Promise<File[]>, goal: Goal): void
   /** Claude is to put them in the place of this one. */
   onAsk(files: File[], over: Spot): void
@@ -60,24 +62,26 @@ const STAY = 350
 
 /** Pictures look for their place on the page: between its blocks, or in the place of another one. */
 export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, onCancel }: Props) {
-  const { doc, tree, shown, point, place, dropsAt, scrollAt, draws } = view
+  const { doc, tree, shown, point, place, dropsAt, seamAt, scrollAt, draws } = view
   const [to, setTo] = useState<Landing | null>(null)
   const box = useRef<HTMLDivElement>(null)
   /** The pointer while it is over the page, whether nobody knows yet what fits there, and since when it is at an end of the page. */
   const now = useRef<{ at: Pointer | null; waiting: boolean; since: number }>({ at: null, waiting: false, since: 0 })
-  const fits = useRef(judge(onTry))
+  const fits = useRef(judge((place) => onTry({ place })))
   const answers = useRef(new Map<string, boolean | undefined>())
   const several = files ? files.length > 1 : pictures.several
 
-  /** Whether the code names this picture. Each is asked about once. */
-  const canGo = (spot: Spot) => {
-    const key = JSON.stringify([spot.ids[0], spot.nth, spot.src])
+  /** Each thing is asked about once. */
+  const know = (about: unknown[], ask: () => Promise<string | null>) => {
+    const key = JSON.stringify(about)
     if (!answers.current.has(key)) {
       answers.current.set(key, undefined)
-      findPicture(spot).then(({ why }) => !why, () => false).then((can) => answers.current.set(key, can))
+      ask().then((why) => !why, () => false).then((can) => answers.current.set(key, can))
     }
     return answers.current.get(key)
   }
+  /** Whether the code names this picture. */
+  const canGo = (spot: Spot) => know([spot.ids[0], spot.nth, spot.src, spot.beside], () => findPicture(spot).then(({ why }) => why))
   /** What is likely, and whether it is certain. */
   const find = (at: Point): { landing: Landing | null; sure: boolean } => {
     const dom = several ? null : pictureAt(doc, at.x, at.y, draws)
@@ -87,6 +91,10 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, o
       const can = canGo(over)
       return { landing: { line: line!, goal: { over }, ...(can === false && { asks: over }) }, sure: can !== undefined }
     }
+    const between = seamAt(at)
+    const can = between && know([between.seam], () => onTry({ seam: between.seam }))
+    // A text that is not in the files of the project is a block like any other.
+    if (between && can !== false) return { landing: { line: between.line, goal: { seam: between.seam, wide: between.line.right - between.line.left } }, sure: can !== undefined }
     const found = dropsAt(at)
     const drop = fits.current(found)
     const likely = drop === undefined ? found[0] : drop
@@ -166,4 +174,4 @@ export function PictureAim({ view, pictures, files, busy, onTry, onPut, onAsk, o
   )
 }
 
-const isLine = ({ goal }: Landing) => !goal.over && !("into" in goal.place)
+const isLine = ({ goal }: Landing) => !goal.over && (goal.seam !== undefined || !("into" in goal.place))

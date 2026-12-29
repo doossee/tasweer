@@ -985,6 +985,35 @@ test('картинка статьи меняется в её файле Markdown
   assert.match(await (await fetch(`${site.url}/src/help/tea.md?raw&import`)).text(), /chay-novyy\.jpg.*nebo\.jpg/s)
 })
 
+test('новая картинка встаёт между абзацами статьи, в её файле Markdown', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import tea from './help/tea.md?raw'\nimport pot from './help/pot.md?raw'\n\nexport const Page = () => (\n  <main>\n    <article dangerouslySetInnerHTML={{ __html: tea + pot }} />\n  </main>\n)\n`,
+    'src/help/tea.md': '# Чай\nГреем чашку.\n- раз\n- два\n\nИ ждём.',
+    'src/help/pot.md': '![](./steps/one.jpg)\n\nПробуем.\n',
+    'public/images/cup.jpg': jpg(1), 'public/steps/one.jpg': jpg(2), 'src/help/steps/one.jpg': jpg(3),
+  })
+  const words = (words) => ({ words })
+  const put = async (seam, ...files) => {
+    const pictures = await Promise.all(files.map(async ([name, bytes]) => ({ name, ...(await site.call('picture-keep', { data: bytes.toString('base64') })), width: 400, height: 300 })))
+    return site.call('edit', { edit: [{ type: 'insert', seam, pictures }], title: 'Картинка', page: '/' })
+  }
+  const fits = async (seam) => (await site.call('fits', { edit: [{ type: 'insert', seam, pictures: [] }] })).why
+  assert.deepEqual([await fits({ prev: words('Греем чашку.'), next: words('раз') }), await fits({ prev: words('Чай'), next: words('раз') })], [null, 'Этот текст приходит не из файлов проекта, и картинку сюда не поставить.'])
+  assert.deepEqual((await site.call('model')).edits, [])
+  const { edits } = await put({ prev: words('Греем чашку.'), next: words('раз') }, ['Чашка.jpg', jpg(4)], ['Чашка.jpg', jpg(5)])
+  assert.deepEqual(edits.filter((e) => !e.quiet).map((e) => [e.type, e.file, e.picture.files]), [['patch', 'src/help/tea.md', ['public/images/chashka.jpg', 'public/images/chashka-2.jpg']]])
+  await put({ prev: words('И ждём.'), before: ['И ждём.', 'два'] }, ['Часы.jpg', jpg(6)])
+  await put({ next: words('Чай'), after: ['Чай', 'Греем чашку.'] }, ['Сад.jpg', jpg(7)])
+  // Pictures of this text lie beside it.
+  await put({ prev: { src: '/src/help/steps/one.jpg' }, next: words('Пробуем.') }, ['Глоток.jpg', jpg(8)])
+  await site.call('apply', {})
+  assert.equal(site.read('src/help/tea.md').toString(), '![](/images/sad.jpg)\n\n# Чай\nГреем чашку.\n\n![](/images/chashka.jpg)\n\n![](/images/chashka-2.jpg)\n\n- раз\n- два\n\nИ ждём.\n\n![](/images/chasy.jpg)')
+  assert.equal(site.read('src/help/pot.md').toString(), '![](./steps/one.jpg)\n\n![](./steps/glotok.jpg)\n\nПробуем.\n')
+  assert.deepEqual([site.read('public/images/chasy.jpg'), site.read('src/help/steps/glotok.jpg')], [jpg(6), jpg(8)])
+  await site.call('undo', {})
+  assert.deepEqual([site.has('public/images/chasy.jpg'), site.read('src/help/pot.md').toString()], [false, '![](./steps/one.jpg)\n\nПробуем.\n'])
+})
+
 test('тяжёлая картинка статьи становится легче, а чужая файлом проекта', async (t) => {
   const far = 'https://photos.example.com/cup?w=1200&h=800'
   const site = await gallery(t, {
