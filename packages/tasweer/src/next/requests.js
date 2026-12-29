@@ -20,16 +20,20 @@ const NOT_KEPT = 203
  * @property {string[]} [others] servers that the source takes the place of
  * @property {boolean} [writes] whether something may be changed there
  * @property {boolean} [stage] components on their own are to stand in the place of the page
+ * @property {AbortSignal} [gone] tells when nobody waits for the page any more
  */
 /** @type {AsyncLocalStorage<About>} */
 export const asked = new AsyncLocalStorage()
 
 /** Answers a request with all that is known of its page. */
-export function within(req, run) {
+export function within(req, res, run) {
   const said = req.headers[TOLD]
   if (said === undefined) return run()
   delete req.headers[TOLD]
-  return asked.run(JSON.parse(decodeURIComponent(said)), run)
+  const gone = new AbortController()
+  // By this name Next knows that nobody waits any more, and says nothing of it.
+  res.on('close', () => gone.abort(new DOMException('Страницу больше никто не ждёт.', 'AbortError')))
+  return asked.run({ ...JSON.parse(decodeURIComponent(said)), gone: gone.signal }, run)
 }
 export const toldOf = (about) => encodeURIComponent(JSON.stringify(about))
 
@@ -50,8 +54,9 @@ export function standBefore(say) {
     const { state, source, own: site = [], others = [], writes } = about
     if (state && rulesOf(state).concerns(url, method)) {
       say({ caught: about.id })
-      const signal = init?.signal ?? request?.signal
-      if (state === 'loading') return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
+      // Next lets others who ask for the same wait together with this one, also when they are asked for a page as it is.
+      const ends = [init?.signal ?? request?.signal, about.gone].filter(Boolean)
+      if (state === 'loading') return new Promise((_, reject) => ends.forEach((one) => (one.aborted ? reject(one.reason) : one.addEventListener('abort', () => reject(one.reason)))))
       if (state === 'error') return Response.json(FAILED, { status: 500, statusText: 'Internal Server Error' })
       return emptied(await go(), rulesOf(state))
     }

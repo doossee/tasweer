@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { asked } from './packages.js'
+import { CONFIG } from './config.js'
+import { asked, realOf } from './packages.js'
 import { FITS, platformOf } from './platforms/index.js'
 
 const foldersIn = (dir) => {
@@ -16,20 +17,26 @@ const isApp = (dir) => Boolean(platformOf(dir))
 /** A monorepo may say in its tasweer.json which of its apps is meant: { "app": "packages/web" }. */
 function chosenApp(dir) {
   try {
-    const { app } = JSON.parse(fs.readFileSync(path.join(dir, 'tasweer.json'), 'utf8'))
+    const { app } = JSON.parse(fs.readFileSync(path.join(dir, CONFIG), 'utf8'))
     return app && isApp(path.join(dir, app)) ? path.join(dir, app) : null
   } catch {
     return null
   }
 }
 
+const appsIn = (dir, depth) => (isApp(dir) ? [dir] : depth > 3 ? [] : foldersIn(dir).flatMap((e) => appsIn(path.join(dir, e.name), depth + 1)))
+
 /** Folders that hold a project that can be opened: this one, or the ones below it in a monorepo. */
-export function findApps(dir, depth = 0) {
-  if (isApp(dir)) return [dir]
-  const chosen = depth === 0 && chosenApp(dir)
-  if (chosen) return [chosen]
-  if (depth > 3) return []
-  return foldersIn(dir).flatMap((e) => findApps(path.join(dir, e.name), depth + 1))
+export function findApps(folder) {
+  const dir = realOf(folder)
+  const chosen = !isApp(dir) && chosenApp(dir)
+  return chosen ? [chosen] : appsIn(dir, 0)
+}
+
+/** Of several projects in one folder, the one that has been opened here before, when there is no other such. */
+export function openedIn(apps) {
+  const known = apps.filter((dir) => fs.existsSync(path.join(dir, CONFIG)))
+  return known.length === 1 ? known[0] : null
 }
 
 /** What to say of a folder that holds nothing to open: what is in it, as far as that is known, and what would do. */

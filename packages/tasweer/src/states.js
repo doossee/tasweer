@@ -2,6 +2,8 @@
 // Only the page inside the editor is affected: the chosen state lives in the editor's tab.
 
 export const STATE_KEY = 'tasweer-state'
+/** What a page tells its server in, when that one makes a part of it anew. */
+export const STATE_TOLD = 'x-tasweer-state'
 export const FAILED = { error: 'Tasweer: так выглядит ошибка сервера', message: 'Tasweer: так выглядит ошибка сервера' }
 
 /**
@@ -37,7 +39,7 @@ export function rulesOf(state) {
 }
 
 /** Runs in the page before the app, so it may use nothing from this file. */
-function pageStates(key, failed, failing, rulesOf) {
+function pageStates(key, told, failed, failing, rulesOf) {
   if (window.parent === window) return
   let state = null
   try {
@@ -48,16 +50,17 @@ function pageStates(key, failed, failing, rulesOf) {
   const { empty, emptyText, concerns: isMeant } = rulesOf(state)
 
   const OWN = /^\/(@|src\/|node_modules\/|__tasweer\/(?!data\/))|\/__tasweer\/(?!data\/)|\.\w{2,5}$/
-  /** Next asks its own server for the pieces of a page, and that one knows of the state too. */
-  const isPiece = (url, headers) => url.searchParams.has('_rsc') || ['rsc', 'next-action'].some((name) => new Headers(headers).has(name))
-  const concerns = (input, method, headers) => {
-    let url
+  /** Next asks its own server for the pieces of a page and for what stands in them, and that one makes them as the state wants. */
+  const isPiece = (url, headers) => url.origin === location.origin && (url.searchParams.has('_rsc') || /\/_next\/data\//.test(url.pathname) || ['rsc', 'next-action'].some((name) => new Headers(headers).has(name)))
+  const urlOf = (input) => {
     try {
-      url = new URL(input, location.href)
+      return new URL(input, location.href)
     } catch {
-      return false
+      return null
     }
-    if (!isMeant(url, method) || (url.origin === location.origin && (OWN.test(url.pathname) || isPiece(url, headers)))) return false
+  }
+  const concerns = (url, method) => {
+    if (!url || !isMeant(url, method) || (url.origin === location.origin && OWN.test(url.pathname))) return false
     seen.caught++
     return true
   }
@@ -65,15 +68,21 @@ function pageStates(key, failed, failing, rulesOf) {
   const { fetch } = window
   window.fetch = async (input, init) => {
     const request = input instanceof Request ? input : null
-    if (!concerns(request ? request.url : input, init?.method ?? request?.method, init?.headers ?? request?.headers)) return fetch(input, init)
+    const [url, headers] = [urlOf(request ? request.url : input), init?.headers ?? request?.headers]
+    if (url && isPiece(url, headers)) {
+      const more = new Headers(headers)
+      more.set(told, state)
+      return fetch(input, { ...init, headers: more })
+    }
+    if (!concerns(url, init?.method ?? request?.method)) return fetch(input, init)
     const signal = init?.signal ?? request?.signal
     if (state === 'loading') return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
     if (state === 'error') return new Response(JSON.stringify(failed), { status: 500, statusText: 'Internal Server Error', headers: { 'content-type': 'application/json' } })
     const answer = await fetch(input, init)
     if (!/json/.test(answer.headers.get('content-type') ?? '')) return answer
-    const headers = new Headers(answer.headers)
-    for (const h of ['content-length', 'content-encoding']) headers.delete(h)
-    const next = new Response(emptyText(await answer.text()), { status: answer.status, statusText: answer.statusText, headers })
+    const own = new Headers(answer.headers)
+    for (const h of ['content-length', 'content-encoding']) own.delete(h)
+    const next = new Response(emptyText(await answer.text()), { status: answer.status, statusText: answer.statusText, headers: own })
     Object.defineProperty(next, 'url', { value: answer.url })
     return next
   }
@@ -85,7 +94,7 @@ function pageStates(key, failed, failing, rulesOf) {
   const response = own('response')
   const held = new WeakSet()
   proto.open = function (method, url, ...rest) {
-    if (!concerns(url, method)) return open.call(this, method, url, ...rest)
+    if (!concerns(urlOf(url), method)) return open.call(this, method, url, ...rest)
     if (state === 'error') return open.call(this, method, failing, ...rest)
     if (state === 'loading') held.add(this)
     else {
@@ -106,4 +115,4 @@ function pageStates(key, failed, failing, rulesOf) {
   }
 }
 
-export const states = (base) => `(${pageStates})(${JSON.stringify(STATE_KEY)}, ${JSON.stringify(FAILED)}, ${JSON.stringify(`${base.replace(/\/$/, '')}/__tasweer/failing`)}, ${rulesOf})`
+export const states = (base) => `(${pageStates})(${JSON.stringify(STATE_KEY)}, ${JSON.stringify(STATE_TOLD)}, ${JSON.stringify(FAILED)}, ${JSON.stringify(`${base.replace(/\/$/, '')}/__tasweer/failing`)}, ${rulesOf})`

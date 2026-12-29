@@ -3,6 +3,8 @@
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import MagicString from 'magic-string'
@@ -29,7 +31,7 @@ import { shim } from './remote.js'
 import { resolver } from './resolve.js'
 import { linesTo } from './socket.js'
 import { isPicture, names } from './sources.js'
-import { states } from './states.js'
+import { STATE_TOLD, states } from './states.js'
 import { watch } from './watch.js'
 
 const LOADER = fileURLToPath(new URL('./next/loader.cjs', import.meta.url))
@@ -38,6 +40,8 @@ const { version } = createRequire(import.meta.url)('../package.json')
 const [FIRST, TRIED] = [3000, 50]
 /** Settings are often saved several times in a row. */
 const SETTLED = 300
+/** Files too: with another branch hundreds of them come and go at once. What is gone in the middle of it is looked for again so many times. */
+const [TOGETHER, AGAIN] = [20, 5]
 /** A page that has not begun so long after its data were asked for is not going to. */
 const STILL = 2500
 /** What has failed to start gets another try only after a while. */
@@ -56,10 +60,21 @@ const isStyle = (file) => /\.(css|scss|sass|less)$/.test(file)
 const beside = (dir, file) => path.posix.relative(dir, file).replace(/^(?!\.\.?\/)/, './')
 const isCode = (file) => /\.[cm]?[jt]sx?$/.test(file)
 
+/** Somebody may be at a port at all addresses of the computer. A Mac would still give us the one of "localhost", and take it from them. */
+async function isTaken(port) {
+  for (const host of ['0.0.0.0', '::']) {
+    const probe = net.createServer()
+    const code = await new Promise((done) => probe.once('error', ({ code }) => done(code)).listen({ port, host, exclusive: true }, () => probe.close(() => done(null))))
+    if (code === 'EADDRINUSE') return true
+  }
+  return false
+}
+
 /** Takes the first port that is free. */
 async function listen(server, wanted, isOnly) {
   for (let port = wanted; ; port++) {
     try {
+      if (await isTaken(port)) throw Object.assign(new Error('taken'), { code: 'EADDRINUSE' })
       await new Promise((done, fail) => server.once('error', fail).listen(port, 'localhost', () => (server.off('error', fail), done())))
       return port
     } catch (error) {
@@ -150,6 +165,8 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   // In a folder of their own: Tailwind looks after all that lies beside them, and Next writes down beside our other files whatever it makes.
   const [classFile, touchFile] = ['tasweer-classes.txt', 'tasweer-touch.css'].map((name) => path.join(aside(root, 'styles'), name))
   if (!fs.existsSync(touchFile)) fs.writeFileSync(touchFile, '')
+  // What Next has kept of the data the last time may be from another server. Next 16 has a folder of its own for work on a site.
+  for (const at of ['', 'dev']) fs.rmSync(path.join(dist, at, 'cache/fetch-cache'), { recursive: true, force: true })
   const copies = new Copies(root)
 
   /** The Next that runs, or is about to, with what it says of its settings. */
@@ -178,6 +195,8 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     if (event === 'listening') answer('moved', { at: movedAt })
   })
   const reload = () => lines.send('reload')
+  /** Whether Next may have kept something that is not the truth: what another server has said, or a state. It has several places for that. */
+  let isOther = false
   /** Texts that the code of the site has read from the disk by itself. */
   const read = new Set()
   /** Requests that are being answered, by their numbers: what to do when the server waits for data that never come. */
@@ -216,11 +235,11 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     if (why !== null) return noStage(res, why)
     const { search } = new URL(req.url, 'http://localhost')
     req.url = isWhole || !search ? stage.place : `${stage.place}${stage.place.includes('?') ? '&' : '?'}${search.slice(1)}`
-    req.headers[TOLD] = toldOf({ id: ++count, stage: true, ...sourceNow() })
+    Object.assign(req.headers, told({ id: ++count, stage: true }))
     if (isWhole) dress(req, res, () => scriptsOf([{ children: ON_STAGE }, ...runs()]))
     hand(req, res)
   }
-  const server = http.createServer((req, res) => {
+  const answer = (req, res) => {
     if (desk) void media.meet(plain(req.url))
     if (new URL(req.url.replace(/^\/+/, '/'), 'http://localhost').pathname === `${config?.basePath ?? ''}/__tasweer/stage`) return void showStage(req, res).catch((error) => noStage(res, error.message))
     front.handle(req, res, async () => {
@@ -232,29 +251,42 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       if (isForPage(req)) res.on('finish', () => res.statusCode === 200 && (stage.place = url))
       hand(req, res)
     })
-  })
-  server.requestTimeout = 0
-  server.on('upgrade', async (req, socket, head) => {
-    if (req.url === (config?.basePath ?? '') + LINE) return lines.accept(req, socket, head)
+  }
+  const upgrade = async (req, socket, head) => {
+    // Whoever is gone before anybody listens to the line would end all of this.
+    socket.on('error', () => {})
+    if (req.url === (config?.basePath ?? '') + LINE) return lines.accept(req, socket, head, (host) => desk?.allowed(host) ?? false)
     await there()
     proxy ? proxy.upgrade(req, socket, head) : socket.destroy()
-  })
+  }
+  const serve = () => Object.assign(http.createServer(answer).on('upgrade', upgrade), { requestTimeout: 0 })
+  const server = serve()
   const port = await listen(server, wanted, isOnly)
+  /** Names besides localhost that the site may be edited at. Where one is an address of this computer, that has to be listened at too. */
+  const hosts = (readConfig(root, {}, srcOf(root)).urls ?? []).filter(({ mode }) => mode === 'code').map(({ url }) => new URL(url).hostname)
+  const ours = Object.values(os.networkInterfaces()).flat().filter(({ internal }) => !internal).map(({ address }) => address)
+  const servers = [server, ...hosts.filter((host) => ours.includes(host)).map((host) => serve().on('error', (error) => console.error(`  Tasweer: сайт не открыть по адресу ${host}: ${error.message}`)).listen(port, host))]
 
   /** The server that the data are to come from, if it is another one, as Next has to know it. */
   const sourceNow = () => {
     const source = desk.dataSource()
-    const others = (desk.options.data ?? []).filter((one) => one !== source).map(({ url }) => new URL(url).origin)
-    return source && { source, writes: desk.sessions.data.writes, others, own: ['localhost', '127.0.0.1'].map((host) => `http://${host}:${port}`) }
+    if (!source) return null
+    const others = desk.options.data.filter((one) => one !== source).map(({ url }) => new URL(url).origin)
+    return { source, writes: desk.sessions.data.writes, others, own: ['localhost', '127.0.0.1'].map((host) => `http://${host}:${port}`) }
+  }
+  /** What Next has to know of the page that is asked for, as a part of the request. What it has kept of an earlier one may not be what is asked for now. */
+  const told = (about) => {
+    const source = sourceNow()
+    if (about.state || source) isOther = true
+    return { [TOLD]: toldOf({ ...about, ...source }), ...((isOther || read.size > 0) && { 'cache-control': 'no-cache' }) }
   }
   /** Tells Next what the page is to be like: with the data of another server, or without any. */
   const tell = (req, res) => {
     if (/\/_next\/(?!data\/)/.test(req.url)) return
-    const [state, source] = [stateOf(req), sourceNow()]
+    const state = stateOf(req)
     const id = ++count
-    req.headers[TOLD] = toldOf({ id, ...(state && { state }), ...source })
-    // What Next has kept of an earlier page is not what is asked for now.
-    if (state || source || read.size) req.headers['cache-control'] = 'no-cache'
+    delete req.headers[STATE_TOLD]
+    Object.assign(req.headers, told({ id, ...(state && { state }) }))
     if (state !== 'loading' || !isForPage(req)) return
     let timer
     waiting.set(id, () => {
@@ -290,6 +322,19 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     if (!fs.existsSync(classFile) || fs.readFileSync(classFile, 'utf8') !== classes) fs.writeFileSync(classFile, classes)
     copies.keep(copiesOf(project, resolve, stage?.isOn ? stage : null))
   }
+  let laying = null
+  /** The same once somebody else has changed something. */
+  const layLater = (tries = AGAIN, wait = TOGETHER) => {
+    laying ??= setTimeout(() => {
+      laying = null
+      try {
+        // With the last draft written down nothing has to lie beside the site any more.
+        if (desk && (desk.project.edits.length || copies.there.size)) lay()
+      } catch (error) {
+        tries ? layLater(tries - 1, wait * 2) : console.error(error)
+      }
+    }, wait)
+  }
   const icons = new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'))
   /** Data and articles that the page may be made of: those that the code has read, and those that it asks for by name. */
   const loaded = () => {
@@ -301,7 +346,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   /** Asks Next for a page, as a browser would, and reads it as far as these words. */
   const ask = (address, cookie, until) =>
     new Promise((done, fail) => {
-      const headers = { host: `localhost:${port}`, accept: 'text/html', 'sec-fetch-dest': 'iframe', ...(cookie && { cookie }), [TOLD]: toldOf({ id: 0, stage: true, ...sourceNow() }) }
+      const headers = { host: `localhost:${port}`, accept: 'text/html', 'sec-fetch-dest': 'iframe', ...(cookie && { cookie }), ...told({ id: 0, stage: true }) }
       const asked = http.get({ host: '127.0.0.1', port: nextPort, path: address, headers }, (answer) => {
         const to = answer.headers.location && new URL(answer.headers.location, `http://localhost:${port}${address}`)
         let text = ''
@@ -325,7 +370,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       base,
       publicDir: path.join(root, 'public'),
       src,
-      known: { loose: true, based: true, pictures: PICTURES, plain, behind: (address) => media.fileAt(address), pages, still },
+      known: { loose: true, based: true, pictures: PICTURES, plain, behind: (address) => media.fileAt(address), pages, still, made: () => config.made },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),
@@ -361,8 +406,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       if (/^[tj]sconfig\b.*\.json$/.test(rel)) resolve.renew()
       desk.seen(event, file)
       if (isPicture(rel)) desk.renew([rel])
-      // With the last draft written down nothing has to lie beside the site any more.
-      if (desk.project.edits.length || copies.there.size) lay()
+      layLater()
       if (isCode(rel)) stage.renew(rel)
       if (read.has(rel)) lines.send('again')
     })
@@ -371,12 +415,14 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   /** What every page of the site runs before its own code. */
   const runs = () => [{ children: pageScript(`${config.basePath}/`) }, ...(desk.dataSource() ? [{ children: shim(`${config.basePath}/`, desk.dataSource(), desk.sessions.data.writes) }] : [])]
 
+  /** Tells the desk that the site answers. It may take more than one start until then. */
+  let arrived = () => {}
   /** Starts Next, in the place of the one that runs. */
   const begin = async () => {
     const { src = 'src' } = readConfig(root, {}, srcOf(root))
     running?.stop()
     proxy = null
-    const mine = (running = launch({ root, src, port, bundler, dist: path.relative(root, dist), loader, options: { version, classFile, touchFile }, hosts: [] }, { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) }, heard))
+    const mine = (running = launch({ root, src, port, bundler, dist: path.relative(root, dist), loader, options: { version, classFile, touchFile }, hosts }, { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) }, heard))
     mine.gone.then((isLost) => {
       if (running === mine && isLost) [running, proxy] = [null, null]
     })
@@ -384,8 +430,9 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     config = await mine.config
     const url = `http://localhost:${port}${config.basePath}/`
     if (desk && was !== config.basePath) front.closed(), (desk = null)
-    if (!desk) await openHere(src, mine.ready.then(() => url))
+    if (!desk) await openHere(src, new Promise((done) => (arrived = done)))
     nextPort = await mine.ready
+    arrived(url)
     proxy = proxyTo(nextPort, (error) => `Next.js не отвечает. ${error.message}`)
     front.opened({ desk, head: () => scriptsOf([...runs(), { children: states(`${config.basePath}/`) }, { children: launcher(`${config.basePath}/`) }]) })
     return url
@@ -425,7 +472,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       last?.stop()
       icons.close()
       lines.close()
-      server.close()
+      for (const one of servers) one.close()
     },
   }
 }

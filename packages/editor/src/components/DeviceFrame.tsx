@@ -160,6 +160,8 @@ type Held = {
 type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
+/** So often a page that still waits for its app is looked at again. It takes about a minute, and any change on the page begins it anew. */
+const TRIES = 20
 
 /** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. A page that stumbles because it was asked to has nothing wrong with it. */
 const hush = (d: Document, { stuck }: Git) => {
@@ -302,6 +304,7 @@ export function DeviceFrame(props: Props) {
     let rest = 0
     let waking = 0
     let patience = 100
+    let tries = 0
     const refresh = () => {
       if (queued) return
       queued = true
@@ -324,7 +327,8 @@ export function DeviceFrame(props: Props) {
           rest = now + Math.max(200, (now - start) * 10)
           // An app that takes over a page of the server changes nothing on it, so nothing tells of that.
           clearTimeout(waking)
-          if (isAsleep(d, tree)) waking = window.setTimeout(refresh, (patience = Math.min(patience * 1.5, 5000)))
+          // Blocks that the site has put on the page as ready markup stay unknown to its app for good.
+          if (tries++ < TRIES && isAsleep(d, tree)) waking = window.setTimeout(refresh, (patience = Math.min(patience * 1.5, 5000)))
         })
       const wait = rest - performance.now()
       if (wait > 0) setTimeout(run, wait)
@@ -346,6 +350,7 @@ export function DeviceFrame(props: Props) {
       if (typing.current || records.every((r) => r.attributeName === 'style')) return follow()
       texts ||= records.some((r) => r.type === 'characterData' || r.type === 'childList')
       patience = 100
+      tries = 0
       refresh()
     }
     const watcher = new MutationObserver(changed)

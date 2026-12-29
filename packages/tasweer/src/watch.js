@@ -7,6 +7,8 @@ const posix = (file) => file.split(path.sep).join('/')
 const isAside = (rel) => /(^|\/)(node_modules|\.[^/]+)(\/|$)/.test(rel)
 /** An editor of code may write a file in several steps. */
 const SETTLED = 30
+/** Whether the system tells of all that is inside of a folder. Where it does not, Node makes up for that, and loses sight of a file once another one has been put in its place, as git does it. */
+const TELLS_ALL = /^(darwin|win32)$/.test(process.platform)
 
 /** What tells one version of a file from another. A link to a folder may lead back to where it stands, so it is not followed. */
 const stampOf = (file) => {
@@ -43,38 +45,48 @@ export function watch(root, seen) {
     }
   }
   const waiting = new Map()
+  /** By folder: `one` watches it, and `id` is which folder it is. Another one may come under the same name. */
   const watchers = new Map()
-  /** Everything but the files right in the project, and what is not of the site, stands in a folder that is watched as a whole. */
-  const open = (dir, recursive) => {
-    if (watchers.has(dir)) return
+  /** The project itself is watched without what is inside of its folders, since not all of that is of the site. */
+  const open = (dir) => {
+    const { ino, birthtimeMs } = fs.statSync(dir, { throwIfNoEntry: false }) ?? {}
+    const id = `${ino} ${birthtimeMs}`
+    if (!ino || watchers.get(dir)?.id === id) return
+    close(dir)
+    const recursive = TELLS_ALL && dir !== root
     try {
-      const watcher = fs.watch(dir, { recursive }, (_, name) => {
+      const one = fs.watch(dir, { recursive }, (_, name) => {
         if (name === null || isAside(posix(name))) return
         const file = path.join(dir, name)
         clearTimeout(waiting.get(file))
         waiting.set(file, setTimeout(() => {
           waiting.delete(file)
-          if (!recursive && stampOf(file) === 'folder') open(file, true)
+          if (stampOf(file) === null) close(file)
+          else if (!recursive && stampOf(file) === 'folder') open(file)
           look(file)
         }, SETTLED))
       })
       // A folder that is gone has nothing more to tell.
-      watcher.on('error', () => close(dir))
-      watchers.set(dir, watcher)
+      one.on('error', () => close(dir))
+      watchers.set(dir, { one, id })
     } catch {}
+    if (!recursive) for (const name of namesIn(dir)) if (!isAside(name) && stampOf(path.join(dir, name)) === 'folder') open(path.join(dir, name))
   }
+  /** Lets go of a folder with all that is in it. */
   const close = (dir) => {
-    watchers.get(dir)?.close()
-    watchers.delete(dir)
+    for (const [at, { one }] of [...watchers]) {
+      if (at !== dir && !at.startsWith(dir + path.sep)) continue
+      one.close()
+      watchers.delete(at)
+    }
   }
   add(root, false)
-  open(root, false)
-  for (const name of namesIn(root)) if (!isAside(name) && stampOf(path.join(root, name)) === 'folder') open(path.join(root, name), true)
+  open(root)
   return {
     files: () => [...known.keys()],
     close() {
       for (const timer of waiting.values()) clearTimeout(timer)
-      for (const dir of [...watchers.keys()]) close(dir)
+      close(root)
     },
   }
 }

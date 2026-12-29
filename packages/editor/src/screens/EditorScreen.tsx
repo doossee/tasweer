@@ -1811,7 +1811,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   />
                 ))}
             </div>
-            {staged && <ComponentStage key={staged.key} component={staged} look={cell} onPick={setCell} onReady={paintPages} />}
+            {staged && <ComponentStage key={staged.key} component={staged} platform={model.platform} look={cell} onPick={setCell} onReady={paintPages} />}
             {comparing && (
               <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />
             )}

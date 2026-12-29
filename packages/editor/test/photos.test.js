@@ -44,6 +44,7 @@ test('картинка, которую сайт подгоняет под раз
   // All sizes that the site makes itself come from one file.
   assert.equal(isOneOfMany(image('/_next/image?url=%2Ftea.png&w=640', { srcset: '' })), false)
   assert.equal(isOneOfMany(image('/tea-640.png', { srcset: '' })), true)
+  assert.equal(isOneOfMany(image('data:image/gif;base64,R0lGODlhAQABAAAAACH5', { srcset: '' })), true, 'точка вместо картинки, пока та не пришла')
   assert.equal(isOneOfMany(image('/tea.png')), false)
   assert.equal(isOneOfMany(image('/tea.png', { parent: { localName: 'picture' } })), true)
 

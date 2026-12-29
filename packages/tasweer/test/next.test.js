@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { openNext } from '../src/next.js'
@@ -106,6 +108,7 @@ module.exports = ({ dir, turbopack }) => {
     async prepare() {
       config = await settings.default('dev', dir)
       if (config.broken) throw new Error('Нет такой настройки')
+      if (config.stays) process.on('SIGTERM', () => {})
     },
     getRequestHandler: () => async (req, res) => {
       const at = new URL(req.url, 'http://localhost').pathname.slice(config.basePath.length) || '/'
@@ -117,6 +120,7 @@ module.exports = ({ dir, turbopack }) => {
         return void setTimeout(() => process.exit(1), 150)
       }
       if (at === '/data') return res.end(await fetch(process.env.DATA).then((r) => r.text(), (error) => 'нет ответа: ' + error.message))
+      if (at === '/how') return res.end(JSON.stringify({ pid: process.pid, cache: req.headers['cache-control'] ?? null, origins: config.allowedDevOrigins ?? [] }))
       if (at === '/words') return res.end(fs.readFileSync(path.join(dir, 'content/about.md'), 'utf8'))
       if (at !== '/') return res.writeHead(404).end()
       const [layout, page] = [await read('app/layout.jsx'), await read('app/page.jsx')]
@@ -212,17 +216,22 @@ test('сервер сайта спрашивает данные так, как �
   const [own, other] = [await server('свой'), await server('другой')]
   process.env.DATA = `${own}/api/teas`
   t.after(() => delete process.env.DATA)
-  const { page, api } = await open(t, { 'tasweer.json': JSON.stringify({ ui: 'ui', data: [{ url: own, paths: ['/api'] }, { url: other, paths: ['/api'] }] }) })
-  const posed = (state) => page('data', { cookie: `tasweer-state=${state}` })
+  const { url, page, api } = await open(t, { 'tasweer.json': JSON.stringify({ ui: 'ui', data: [{ url: own, paths: ['/api'] }, { url: other, paths: ['/api'] }] }) })
+  const posed = (state) => page('data', { cookie: `tasweer-state-${new URL(url).port}=${state}` })
+  const cache = async () => JSON.parse(await page('how')).cache
 
   assert.equal(await page('data'), '[{"from":"свой"}]')
+  assert.equal(await cache(), null)
   assert.equal(await posed('empty'), '[]')
   assert.match(await posed('error'), /error|Internal/i)
   assert.equal(asked.length, 2, 'ошибка до сервера не доходит')
+  assert.equal(await cache(), 'no-cache', 'Next мог оставить себе неправду, и больше на это не полагается')
   // Data that never come: what the server cannot show is told in its place.
   assert.match(await posed('loading'), /Пока данные не придут, сервер не показывает ничего/)
-  // In a window of its own the site is as always.
-  assert.equal(await page('data', { cookie: 'tasweer-state=empty', 'sec-fetch-dest': 'document' }), '[{"from":"свой"}]')
+  // In a window of its own the site is as always, also what it asks for later: there only a frame of the editor says how it is to be.
+  const cookie = `tasweer-state-${new URL(url).port}=empty`
+  for (const dest of ['document', 'empty']) assert.equal(await page('data', { cookie, 'sec-fetch-dest': dest }), '[{"from":"свой"}]')
+  assert.equal(await page('data', { 'x-tasweer-state': 'empty', 'sec-fetch-dest': 'empty' }), '[]')
 
   await api('data', { url: other })
   assert.equal(await page('data'), '[{"from":"другой"}]')
@@ -260,6 +269,72 @@ test('с webpack всё то же самое', async (t) => {
   const h1 = Object.values((await api('model')).elements).find((e) => e.tag === 'h1')
   await api('edit', { edit: { type: 'text', id: h1.id, index: 0, value: 'Кофе' } })
   await until(async () => /Кофе/.test(await page()), 'слов на странице')
+})
+
+test('другая ветка, пока открыт черновик, ничего не ломает', async (t) => {
+  const some = (dir) => Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`${dir}/part${i % 30}/one${i}.js`, `export function One${i}() {\n  return <p>Слово ${i}</p>\n}\n`]))
+  const { root, page, api, put } = await open(t, some('parts'))
+  const h1 = Object.values((await api('model')).elements).find((e) => e.tag === 'h1')
+  await api('edit', { edit: { type: 'text', id: h1.id, index: 0, value: 'Кофе' } })
+  await until(async () => /Кофе/.test(await page()), 'слов на странице')
+  for (const [gone, come] of [['parts', 'blocks'], ['blocks', 'parts']]) {
+    fs.rmSync(path.join(root, gone), { recursive: true })
+    for (const [name, text] of Object.entries(some(come))) put(name, text)
+    const isThere = ({ elements }) => Object.values(elements).filter(({ file }) => file.startsWith(`${come}/`)).length === 150
+    await until(async () => isThere(await api('model')), 'файлов другой ветки')
+  }
+  assert.match(await page(), /Кофе/)
+})
+
+test('настройки, которые сохранили дважды подряд, и страница, которая ушла раньше ответа, ничего не ломают', async (t) => {
+  const { url, page, put } = await open(t)
+  const { port } = new URL(url)
+  const { pid } = JSON.parse(await page('how'))
+  put('next.config.js', 'module.exports = { basePath: "/tea", stays: true }')
+  await wait(400)
+  // Somebody asks for a line while there is no Next, and leaves at once.
+  const line = net.connect(port, 'localhost', () => line.write(`GET /_next/webpack-hmr HTTP/1.1\r\nHost: localhost:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: a\r\n\r\n`))
+  setTimeout(() => line.resetAndDestroy(), 50)
+  await wait(100)
+  put('next.config.js', 'module.exports = { basePath: "/shop", stays: true }')
+  await until(async () => (await fetch(`${url}shop`)).status === 200, 'второго адреса')
+  // The one before is gone, also when the site has its own way to take leave.
+  const isAlive = (pid) => { try { return process.kill(pid, 0) } catch { return false } }
+  assert.equal(isAlive(pid), false)
+  const { pid: last } = JSON.parse(await page('shop/how'))
+  put('next.config.js', 'module.exports = { basePath: "/shop" }')
+  await until(() => !isAlive(last), 'конца прежнего Next')
+})
+
+test('порт, который занят на всех адресах компьютера, остаётся за тем, кто его занял', async (t) => {
+  const other = http.createServer((req, res) => res.end('чужой'))
+  const port = 5890 + (process.pid % 90)
+  await new Promise((done) => other.listen(port, done))
+  t.after(() => other.close())
+  const { root } = folder(SITE)
+  const { url, close } = await openNext(root, { bundler: 'turbopack', port, env: process.env })
+  t.after(close)
+  assert.ok(Number(new URL(url).port) > port)
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), 'чужой')
+  await assert.rejects(openNext(root, { bundler: 'turbopack', port, isOnly: true, env: process.env }), /порт \d+ занят другой программой/)
+})
+
+test('сайт открывается и по адресам, которые назвали в настройках', async (t) => {
+  const here = Object.values(os.networkInterfaces()).flat().find(({ internal, family }) => !internal && family === 'IPv4')?.address
+  const { url, page } = await open(t, { 'tasweer.json': JSON.stringify({ ui: 'ui', urls: [{ url: 'cms.example', mode: 'code' }, ...(here ? [{ url: `http://${here}:5173`, mode: 'code' }] : [])] }) })
+  assert.deepEqual(JSON.parse(await page('how')).origins, ['cms.example', ...(here ? [here] : [])])
+  if (here) assert.match(await (await fetch(`http://${here}:${new URL(url).port}/`, { headers: { accept: 'text/html' } })).text(), /<h1 data-tsv=/)
+})
+
+test('когда весь проект это код сайта, собранное из него и открытые файлы к нему не относятся', async (t) => {
+  const BLOCK = 'export function Extra() {\n  return <p>Лишнее</p>\n}\n'
+  const { root, api, page } = await open(t, { 'out/a.js': BLOCK, 'made/a.js': BLOCK, 'public/widget.js': BLOCK, 'parts/a.js': BLOCK, 'next.config.js': 'module.exports = { distDir: "made/site" }' })
+  const locked = path.join(root, 'base')
+  fs.mkdirSync(locked, { mode: 0 })
+  t.after(() => fs.chmodSync(locked, 0o700))
+  const files = new Set(Object.values((await api('model')).elements).map(({ file }) => file))
+  assert.deepEqual([...files].sort(), ['app/layout.jsx', 'app/page.jsx', 'app/shop/[id]/page.jsx', 'parts/a.js', 'ui/badge.jsx'])
+  assert.match(await page(), /Чай/)
 })
 
 test('когда Next не запустился или закончился сам, об этом сказано, и он запускается снова', async (t) => {

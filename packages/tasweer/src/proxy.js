@@ -45,6 +45,7 @@ export function proxyTo(port, failed = (error) => error.message) {
         out.pipe(socket)
         socket.pipe(out)
       })
+      socket.on('end', () => out.destroy())
       for (const [one, other] of [[out, socket], [socket, out]]) for (const event of ['error', 'close']) one.on(event, () => other.destroy())
     },
   }

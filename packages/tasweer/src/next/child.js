@@ -34,5 +34,11 @@ export function launch(settings, env, heard) {
       done(!isStopped)
     })
   })
-  return { config, ready, gone, stop: () => ((isStopped = true), void child.kill()) }
+  const stop = () => {
+    isStopped = true
+    // The site may have a way of its own to take leave, and stay. Without a line to here Next ends in any case.
+    if (child.connected) child.disconnect()
+    child.kill()
+  }
+  return { config, ready, gone, stop }
 }

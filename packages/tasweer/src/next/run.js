@@ -46,7 +46,7 @@ const plainRule = major >= 16 ? { condition: { not: 'foreign' }, loaders: [ours]
 function changed(config) {
   // Next reads its settings more than once, and some versions give the same ones.
   if (config.tasweer) return config
-  Object.defineProperty(config, 'tasweer', { value: true })
+  Object.defineProperty(config, 'tasweer', { value: { dist: config.distDir } })
   // The person may have the same site running in a terminal. What this one makes lies apart, so neither is in the way of the other.
   config.distDir = dist
   // Its button would lie over the page.
@@ -64,7 +64,7 @@ function changed(config) {
     return config
   }
   const { webpack } = config
-  const isOwn = (file) => file.startsWith(root + path.sep) && !/[\\/]node_modules[\\/]/.test(file) && GLOBS.some((glob) => file.endsWith(glob.slice(1)))
+  const isOwn = (file) => (file.startsWith(root + path.sep) || /\.(css|scss)$/.test(file)) && !/[\\/]node_modules[\\/]/.test(file) && GLOBS.some((glob) => file.endsWith(glob.slice(1)))
   config.webpack = (given, about) => {
     const made = webpack?.(given, about) ?? given
     // Told by a function: from a pattern Next would think that the project has a way of its own with styles, and leave them to it.
@@ -85,12 +85,14 @@ async function start() {
   if (base) config.basePath = base
   const { basePath = '', pageExtensions, i18n, images, trailingSlash, output } = config
   const names = (isTurbopack && config.turbopack?.resolveAlias) || {}
-  say({ config: { basePath, pageExtensions, trailingSlash, output, locales: i18n?.locales ?? [], images: { path: images?.path, loader: images?.loader }, names: Object.fromEntries(Object.entries(names).filter(([, at]) => typeof at === 'string')) } })
+  // The folder that the site is made in without us. With another one around it, that one.
+  const made = [String(config.tasweer.dist ?? '').split(/[\\/]/).find((part) => part && part !== '.')].filter((dir) => dir && dir !== '..')
+  say({ config: { basePath, made, pageExtensions, trailingSlash, output, locales: i18n?.locales ?? [], images: { path: images?.path, loader: images?.loader }, names: Object.fromEntries(Object.entries(names).filter(([, at]) => typeof at === 'string')) } })
   const server = http.createServer()
   const app = need('next')({ dev: true, dir: root, hostname: 'localhost', port, httpServer: server, turbo: isTurbopack, turbopack: isTurbopack, webpack: !isTurbopack })
   await app.prepare()
   const handle = app.getRequestHandler()
-  server.on('request', (req, res) => within(req, () => handle(req, res)))
+  server.on('request', (req, res) => within(req, res, () => handle(req, res)))
   // Pages may take as long as they need, and so may lines that stay open.
   server.requestTimeout = 0
   server.listen(0, '127.0.0.1', () => say({ ready: server.address().port }))

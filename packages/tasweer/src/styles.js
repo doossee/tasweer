@@ -2,13 +2,26 @@
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { own } from './packages.js'
 
-/** A stylesheet with the local files it imports. */
-export function readCss(file, seen = new Set()) {
-  if (seen.has(file) || !fs.existsSync(file)) return ''
-  seen.add(file)
-  return fs.readFileSync(file, 'utf8').replace(/@import\s+(?:url\()?["'](\.[^"']+)["']\)?[^;]*;/g, (_, to) => readCss(path.resolve(path.dirname(file), to), seen))
+/** The file of the project that a stylesheet means by the name of a part. Sass leaves out the end of it, and the line that it begins with. Null for a package. */
+function partAt(dir, name) {
+  if (/^([a-z]+:|\/|~|tailwindcss(\/|$))/i.test(name)) return null
+  const full = path.resolve(dir, name)
+  const [home, last] = [path.dirname(full), path.basename(full)]
+  const names = ['', '.scss', '.css', '.sass'].flatMap((end) => [`${last}${end}`, `_${last}${end}`]).map((one) => path.join(home, one))
+  return [...names, path.join(full, '_index.scss'), path.join(full, 'index.scss')].find((one) => fs.statSync(one, { throwIfNoEntry: false })?.isFile()) ?? null
 }
+/** The code of a stylesheet with the files of the project in it that it is made of. */
+const withParts = (code, file, seen = new Set([file])) =>
+  code.replace(/@(?:import|use|forward)\s+(?:url\()?["']([^"']+)["']\)?[^;]*;/g, (line, name) => {
+    const part = partAt(path.dirname(file), name)
+    if (!part) return line
+    if (seen.has(part)) return ''
+    return withParts(fs.readFileSync(part, 'utf8'), part, seen.add(part))
+  })
+/** A stylesheet with the local files it imports. */
+export const readCss = (file) => (fs.existsSync(file) ? withParts(fs.readFileSync(file, 'utf8'), file) : '')
 
 const CONFIGS = ['js', 'cjs', 'mjs', 'ts', 'cts', 'mts'].map((ext) => `tailwind.config.${ext}`)
 
@@ -50,8 +63,14 @@ async function rulesFor({ require, config }, classes) {
 
 /** Whether a file can be the one that Tailwind makes something of. */
 export const isSheet = (file) => /\.(css|scss|pcss|postcss)$/.test(file)
-/** Which version of Tailwind makes something of a style sheet. Null when none does. */
-export const tailwindIn = (code) => (/@import\s+["']tailwindcss/.test(code) ? 4 : /@tailwind\s+utilities/.test(code) ? 3 : null)
+/** Which version of Tailwind makes something of a style sheet, 3 or 4. Null when none does. Both can be asked for with `@import "tailwindcss/utilities"`. */
+export function tailwindIn(code, root) {
+  const guess = /@import\s+["']tailwindcss/.test(code) ? 4 : /@tailwind\s+utilities/.test(code) ? 3 : null
+  const mine = guess && own(root, 'tailwindcss')
+  return mine ? (mine.major < 4 ? 3 : 4) : guess
+}
+/** The same for a sheet with all the parts that it is made of. Whoever makes it takes those from the disk, and nobody else gets to see them. */
+export const tailwindOf = (code, file, root) => tailwindIn(code, root) ?? tailwindIn(withParts(code, file), root)
 
 const posix = (file) => file.split(path.sep).join('/')
 /**

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -21,9 +22,9 @@ const said = []
 standBefore((news) => said.push(news))
 
 /** Runs it as the code of a page about which this is known. */
-const as = (about, run) => {
+const as = (about, run, res = new EventEmitter()) => {
   const req = { headers: about ? { [TOLD]: toldOf({ id: 7, ...about }) } : {} }
-  return within(req, async () => {
+  return within(req, res, async () => {
     assert.equal(TOLD in req.headers, false, 'сайту об этом знать незачем')
     return run()
   })
@@ -42,6 +43,12 @@ test('код сервера получает данные такими, како
   setTimeout(() => stop.abort(new Error('долго')), 20)
   await assert.rejects(as({ state: 'loading' }, () => fetch(URL_, { signal: stop.signal })), /долго/)
   assert.deepEqual([got, said], [[], [{ caught: 7 }, { caught: 7 }]], 'до сервера не дошло ничего')
+  // Others may wait for the same data, so it ends with the page that nobody waits for any more.
+  const page = new EventEmitter()
+  const waits = as({ state: 'loading' }, () => fetch(URL_), page)
+  assert.equal(await Promise.race([waits, new Promise((done) => setTimeout(done, 20, 'ждёт'))]), 'ждёт')
+  page.emit('close')
+  await assert.rejects(waits, { name: 'AbortError' })
   // Without the visitor there would be a sign-in page, and without its fonts Next would not make the page at all.
   await as({ state: 'error' }, () => json('https://api.tea.ru/auth/me'))
   await as({ state: 'error' }, () => fetch('https://fonts.googleapis.com/css2?family=Inter'))

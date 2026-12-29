@@ -39,10 +39,10 @@ function nextIn(bytes) {
   return { kind: bytes[0] & 0x0f, said, rest: bytes.subarray(at + size) }
 }
 
-/** Pages of other sites may not listen. */
-function isOwn({ headers: { origin, host } }) {
+/** Pages of other sites may not listen, whatever address they have found for this computer. */
+function isOwn({ headers: { origin, host } }, isAllowed) {
   try {
-    return !origin || new URL(origin).host === host
+    return isAllowed(host) && (!origin || new URL(origin).host === host)
   } catch {
     return false
   }
@@ -52,10 +52,10 @@ function isOwn({ headers: { origin, host } }) {
 export function linesTo(heard) {
   const open = new Set()
   return {
-    /** Answers a request to go over to the other protocol. */
-    accept(req, socket, head = Buffer.alloc(0)) {
+    /** Answers a request to go over to the other protocol. `isAllowed` tells whether the site may be edited at an address. */
+    accept(req, socket, head = Buffer.alloc(0), isAllowed = () => true) {
       const key = req.headers['sec-websocket-key']
-      if (!key || !isOwn(req)) return void socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      if (!key || !isOwn(req, isAllowed)) return void socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       const answer = createHash('sha1').update(key + KEY).digest('base64')
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${answer}\r\n\r\n`)
       socket.setTimeout?.(0)

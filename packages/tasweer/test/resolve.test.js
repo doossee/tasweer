@@ -59,3 +59,15 @@ test('файл за импортом находится по правилам п
   find.renew()
   assert.equal(at('@/button'), 'kit/button.tsx')
 })
+
+test('${configDir} в общих настройках это папка проекта, который их берёт', () => {
+  const root = folder({
+    'packages/tsconfig/base.json': '{ "compilerOptions": { "baseUrl": "${configDir}", "paths": { "@/*": ["${configDir}/src/*"] } } }',
+    'apps/web/tsconfig.json': '{ "extends": "../../packages/tsconfig/base.json" }',
+    'apps/web/src/card.tsx': '', 'apps/web/lib/a.ts': '',
+  })
+  const web = path.join(root, 'apps/web')
+  const find = resolver(web)
+  assert.equal(find('@/card', path.join(web, 'src/page.tsx')), path.join(web, 'src/card.tsx'))
+  assert.equal(find('lib/a', path.join(web, 'src/page.tsx')), path.join(web, 'lib/a.ts'))
+})

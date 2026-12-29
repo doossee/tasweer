@@ -202,11 +202,12 @@ export function bentTo(dom: Element, file: string, { width, height }: Size): Siz
   return box.width && box.height && off > Math.max(PIXELS, box.width * ROUGHLY) ? box : null
 }
 
-/** The page takes one of several files for its screen, so the one that is seen says little of the others. Those that the site makes itself all come from one. */
+/** The page takes one of several files for its screen, so the one that is seen says little of the others. Those that the site makes itself all come from one. One that is drawn into its address only keeps the place until the others come. */
 export function isOneOfMany(dom: Element) {
   if (dom.parentElement?.localName === "picture") return true
-  const url = dom.hasAttribute("srcset") && addressIn(dom)
-  return Boolean(url) && made(url as URL) === null
+  if (!dom.hasAttribute("srcset")) return false
+  const url = addressIn(dom)
+  return !url || made(url) === null
 }
 
 /** The block that something put at a place is going to be in. */

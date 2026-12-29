@@ -3,10 +3,11 @@
 // tasweer init [folder]   only look at the project and write tasweer.json
 import fs from 'node:fs'
 import path from 'node:path'
-import { findApps, otherIn } from '../src/apps.js'
+import { findApps, openedIn, otherIn } from '../src/apps.js'
 import { CONFIG } from '../src/config.js'
 import { StartError } from '../src/errors.js'
 import { adoptProject } from '../src/legacy.js'
+import { realOf } from '../src/packages.js'
 import { platformOf } from '../src/platforms/index.js'
 import { editorOf } from '../src/registry.js'
 
@@ -36,8 +37,10 @@ const asked = path.resolve(process.env.INIT_CWD || process.cwd(), folder.replace
 if (!fs.existsSync(asked)) fail(`папки ${asked} нет.`)
 const apps = findApps(asked)
 if (!apps.length) fail(`в ${asked} ${otherIn(asked)}`)
-if (apps.length > 1) fail(`в ${asked} несколько проектов, укажите один:\n${apps.map((a) => `    ${a}`).join('\n')}`)
-const [root] = apps
+const known = apps.length > 1 ? openedIn(apps) : null
+if (apps.length > 1 && !known) fail(`в ${asked} несколько проектов, укажите один:\n${apps.map((a) => `    ${a}`).join('\n')}\n  Чтобы эта папка всегда открывала один из них, положите в неё ${CONFIG} с его местом: { "app": "${path.relative(realOf(asked), apps[0])}" }`)
+if (known) console.log(`  В ${asked} несколько проектов, открывается тот, что уже открывали: ${known}`)
+const root = known ?? apps[0]
 const open = onlyInit ? null : await editorOf(root)
 if (open) fail(`проект уже открыт: ${open}\n  Откройте этот адрес или закройте Tasweer там, где он запущен, и повторите.`)
 

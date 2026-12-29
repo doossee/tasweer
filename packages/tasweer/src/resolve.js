@@ -15,8 +15,8 @@ export function looseJson(text) {
   return JSON.parse(without(',(?=\\s*[}\\]])', without('\\/\\/[^\\n]*|\\/\\*[^]*?\\*\\/', text.replace(/^\uFEFF/, ''))))
 }
 
-/** What the settings of TypeScript tell about names of folders: `paths`, each with the folder that it is told from, and the folder that names without a dot may begin in. */
-function pathsIn(file, seen = new Set()) {
+/** What the settings of TypeScript tell about names of folders: `paths`, each with the folder that it is told from, and the folder that names without a dot may begin in. `home` is the folder of those that take these over: by "${configDir}" that one is meant. */
+function pathsIn(file, home = path.dirname(file), seen = new Set()) {
   if (seen.has(file) || !fs.existsSync(file)) return {}
   seen.add(file)
   let own
@@ -27,11 +27,11 @@ function pathsIn(file, seen = new Set()) {
   }
   const dir = path.dirname(file)
   const found = {}
-  for (const from of [own.extends ?? []].flat()) Object.assign(found, pathsIn(extended(from, file), seen))
+  for (const from of [own.extends ?? []].flat()) Object.assign(found, pathsIn(extended(from, file), home, seen))
   const { baseUrl, paths } = own.compilerOptions ?? {}
-  const full = (at) => path.resolve(dir, at.replace('${configDir}', dir))
+  const full = (at, from = dir) => path.resolve(from, at.replace('${configDir}', home))
   if (baseUrl) found.base = full(baseUrl)
-  if (paths) found.paths = Object.entries(paths).map(([name, places]) => ({ name, places: places.map((at) => (baseUrl ? path.resolve(full(baseUrl), at) : full(at))) }))
+  if (paths) found.paths = Object.entries(paths).map(([name, places]) => ({ name, places: places.map((at) => full(at, baseUrl ? found.base : dir)) }))
   return found
 }
 function extended(from, file) {

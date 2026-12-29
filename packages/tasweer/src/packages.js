@@ -4,6 +4,15 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+/** Where a folder is in truth. It may be a link to another one, and whoever makes the site calls its files by where they are. */
+export function realOf(dir) {
+  try {
+    return fs.realpathSync.native(dir)
+  } catch {
+    return dir
+  }
+}
+
 /** Not every package lets others read its package.json by name, so look in the folders Node would. */
 function findPackage(root, name) {
   const { resolve } = createRequire(path.join(root, 'package.json'))

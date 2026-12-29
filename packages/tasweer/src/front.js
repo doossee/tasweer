@@ -2,6 +2,7 @@
 // page of the site gets the scripts of the editor on its way out. Vite does the latter by itself only for an index.html.
 
 import { mayHold } from './locales.js'
+import { STATE_KEY, STATE_TOLD } from './states.js'
 
 const fronts = new WeakMap()
 
@@ -118,8 +119,17 @@ export function dress(req, res, head, { instead = () => null } = {}) {
   }
 }
 
-/** The editor says in a cookie that the data of a page are to be other than they are: "empty", "error" or "loading". Whoever makes the pages has to know that. In a window of its own the site is as always. */
-export const stateOf = ({ headers }) => (headers['sec-fetch-dest'] === 'document' ? null : (headers.cookie?.match(/(?:^|;\s*)tasweer-state=(\w+)/)?.[1] ?? null))
+/**
+ * The data of a page are to be other than they are: "empty", "error" or "loading". Whoever makes the pages has to know that. A frame of the
+ * editor says it in a cookie, with the port in its name, since all sites of this computer have the same ones. A window of the site has it
+ * too, and there the site is as always. So what a page asks for later says it by itself.
+ */
+export function stateOf({ headers }) {
+  if (headers[STATE_TOLD]) return headers[STATE_TOLD]
+  if (headers['sec-fetch-dest'] && !/^i?frame$/.test(headers['sec-fetch-dest'])) return null
+  const name = `${STATE_KEY}-${headers.host?.match(/:(\d+)$/)?.[1] ?? ''}`
+  return headers.cookie?.split(/;\s*/).find((one) => one.startsWith(`${name}=`))?.slice(name.length + 1) || null
+}
 
 const later = () => {
   let done

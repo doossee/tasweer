@@ -46,7 +46,10 @@ const StageNote = ({ children }: { children: React.ReactNode }) => (
   </p>
 )
 
-export function ComponentStage({ component, look, onPick, onReady }: { component: ComponentInfo; look: Look; onPick(look: Look): void; onReady(): void }) {
+/** Why a component is not among the samples: its file keeps it to itself, or Next runs it only on a server. */
+const missing = ({ name, exported }: ComponentInfo, platform: string) => (!exported ? `${name} нужен только внутри своего файла, ` : platform === "next" ? `${name} работает только на сервере, ` : `${name}: `)
+
+export function ComponentStage({ component, platform, look, onPick, onReady }: { component: ComponentInfo; platform: string; look: Look; onPick(look: Look): void; onReady(): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
   const staged = useStage(iframe, sections(component, look))
   const ready = staged === "ready"
@@ -69,7 +72,7 @@ export function ComponentStage({ component, look, onPick, onReady }: { component
       <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} onWheel={(e) => iframe.current?.contentDocument?.querySelector("[data-scroll]")?.scrollBy(e.deltaX, e.deltaY)} />
       {staged === "coming" && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Готовлю компонент…</p>}
       {blank && <StageNote>{component.name} открывается поверх страницы, отдельно от неё его не видно. Откройте его на сайте: {PRESS} по кнопке, которая его показывает.</StageNote>}
-      {ready && !hasOnStage(iframe.current, component.key) && <StageNote>{component.name} работает только на сервере, отдельно от страницы его не показать. Откройте страницу, на которой он стоит.</StageNote>}
+      {ready && !hasOnStage(iframe.current, component.key) && <StageNote>{missing(component, platform)}отдельно от страницы его не показать. Откройте страницу, на которой он стоит.</StageNote>}
     </div>
   )
 }

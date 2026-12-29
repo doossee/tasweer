@@ -16,7 +16,7 @@ import { shim } from './remote.js'
 import { decoded, isPicture } from './sources.js'
 import { stageModule } from './stage.js'
 import { iconsOfVue, stageOfVue } from './vue.js'
-import { isSheet, tailwindIn, withDrafts, withSource } from './styles.js'
+import { isSheet, tailwindOf, withDrafts, withSource } from './styles.js'
 import { states } from './states.js'
 
 const STAGE = 'virtual:tasweer-stage'
@@ -173,7 +173,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const { project, phrases } = desk
         const [file, query] = id.split('?')
         if (query && !/^(t|v)=/.test(query)) return
-        const version = isSheet(file) ? tailwindIn(code) : null
+        const version = isSheet(file) ? tailwindOf(code, path.normalize(file), root) : null
         if (version) sheets.add(path.normalize(file))
         if (version === 4) return { code: withSource(code, file, { classFile, touchFile }), map: null }
         if (version === 3) return site?.tailwind?.() ? undefined : { code: await withDrafts(code, path.normalize(file), { root, classFile, classes: () => project.draftClasses() }), map: null }

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { forPage } from '../src/next/marks.js'
-import { withDrafts } from '../src/styles.js'
+import { readCss, tailwindOf, withDrafts } from '../src/styles.js'
 
 const STYLES = '@tailwind base;\n@tailwind utilities;\n'
 
@@ -81,5 +81,38 @@ test('Next собирает стили в другой программе и у�
   write(path.relative(root, classFile), 'p-40\nmt-2')
   assert.equal((await css()).code, `${STYLES}\n.p-40{}\n.mt-2{}`)
   assert.ok(asked.includes(classFile))
+  remove()
+})
+
+test('версия Tailwind видна и по стилям, которые собраны из частей', () => {
+  const three = project('{}')
+  const of = ({ root }, code, file = 'src/styles/index.scss') => tailwindOf(code, path.join(root, file), root)
+  assert.equal(of(three, STYLES), 3)
+  // The same words mean another version where that one is installed.
+  const whole = "@import 'tailwindcss/base';\n@import 'tailwindcss/utilities';\n"
+  assert.equal(of(three, whole), 3)
+  const four = project('{}', '4.1.0')
+  assert.equal(of(four, whole), 4)
+  assert.equal(of(four, '@import "tailwindcss/theme";\n@tailwind utilities;\n'), 4)
+  fs.rmSync(path.join(four.root, 'node_modules/tailwindcss'), { recursive: true })
+  assert.equal(of(four, '@import "tailwindcss";'), 4, 'пакет может лежать там, откуда его отсюда не видно')
+  // Sass leaves out the end of a name and the line before it. Nobody but the one who makes the sheet sees such a part.
+  three.write('src/styles/parts/_tailwind.scss', `$gap: 4px;\n${STYLES}`)
+  three.write('src/styles/_index-of.scss', "@forward 'parts/tailwind';\n@use 'sass:math';\n")
+  assert.equal(of(three, "@use 'index-of' as *;\n.a { gap: $gap }"), 3)
+  assert.equal(of(three, "@use 'gone';\n@import url('https://fonts.example/a.css');\n"), null)
+  three.write('src/a.css', '@import "./b.css";\n:root { --a: 1 }')
+  three.write('src/b.css', '@import "./a.css";\n@import "tailwindcss";\n:root { --b: 2 }')
+  assert.equal(readCss(path.join(three.root, 'src/a.css')).trim(), '@import "tailwindcss";\n:root { --b: 2 }\n:root { --a: 1 }')
+  for (const { remove } of [three, four]) remove()
+})
+
+test('Next узнаёт о классах черновика и из стилей, общих для нескольких сайтов', async () => {
+  const { root, classFile, remove } = project('{}', '4.1.0')
+  const site = path.join(root, 'apps/web')
+  const touchFile = path.join(site, 'touch.css')
+  const css = async (file, code) => (await forPage({ resourcePath: path.join(root, file), addDependency() {}, getOptions: () => ({ root: site, src: 'src', classFile, touchFile }) }, code)).code
+  assert.match(await css('packages/ui/globals.css', '@import "tailwindcss";'), /@source "[^"]*tasweer-classes\.txt";\n@import "\.\.\/\.\.\/apps\/web\/touch\.css";/)
+  for (const [file, code] of [['packages/ui/card.css', '.card {}'], ['packages/ui/card.tsx', 'export const Card = () => <b>Чай</b>'], ['node_modules/kit/a.css', '@import "tailwindcss";']]) assert.equal(await css(file, code), code)
   remove()
 })

@@ -43,6 +43,9 @@ test('страница и сервер говорят друг с другом �
   await wait(20)
   assert.equal(two.raw.at(-1).kind, 8)
   await assert.rejects(lineTo(url, { origin: 'https://other.site' }), /ответ 403/, 'чужая страница не слушает')
+  // Anybody may give a name of their own the address of this computer, and then the page and the server agree.
+  const named = await serve(t, null, (req, socket, head) => lines.accept(req, socket, head, (host) => host.startsWith('localhost')))
+  await assert.rejects(lineTo(named.url, { origin: named.url }), /ответ 403/)
 })
 
 test('запросы и линии уходят к серверу Next, а ответы приходят как есть и сразу', async (t) => {

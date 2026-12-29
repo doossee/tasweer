@@ -120,7 +120,7 @@ export class Stage {
     // It may be right by now.
     this.left.delete(file)
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.draw().then(this.site.lay, () => {}), PAUSE)
+    this.timer = setTimeout(() => this.draw().then(this.site.lay).catch(() => {}), PAUSE)
   }
 
   async prepare(cookie) {

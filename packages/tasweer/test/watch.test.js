@@ -32,6 +32,18 @@ test('о каждом файле сайта известно, когда он п
   assert.deepEqual(await said(() => put('content/about.md', 'О нас и чае')), ['change content/about.md'])
   assert.deepEqual(await said(() => fs.renameSync(path.join(root, 'src/ui'), path.join(root, 'src/parts'))), ['add src/parts/card.tsx', 'unlink src/ui/card.tsx'])
   assert.deepEqual(await said(() => fs.rmSync(path.join(root, 'content'), { recursive: true })), ['unlink content/about.md'])
+  // The same folder comes back with another branch, and is another one.
+  assert.deepEqual(await said(() => put('content/about.md', 'О нас')), ['add content/about.md'])
+  assert.deepEqual(await said(() => put('content/about.md', 'О нас и кофе')), ['change content/about.md'])
+  assert.deepEqual(await said(() => (fs.rmSync(path.join(root, 'content'), { recursive: true }), put('content/about.md', 'Мы'))), ['change content/about.md'])
+  assert.deepEqual(await said(() => put('content/teas/green.md', 'Зелёный')), ['add content/teas/green.md'])
+  assert.deepEqual(await said(() => put('content/teas/green.md', 'Белый чай')), ['change content/teas/green.md'])
+  // Git and many editors of code put another file in the place of one, and do so again and again.
+  for (const text of ['Чёрный чай', 'Красный чай!']) {
+    put('../beside.md', text)
+    assert.deepEqual(await said(() => fs.renameSync(path.join(root, '../beside.md'), path.join(root, 'content/teas/green.md'))), ['change content/teas/green.md'])
+  }
+  assert.deepEqual(await said(() => fs.rmSync(path.join(root, 'content'), { recursive: true })), ['unlink content/about.md', 'unlink content/teas/green.md'])
   assert.deepEqual(await said(() => (put('node_modules/a/index.js', '1'), put('.next/build.js', '1'), put('src/.cache/a.js', '1'))), [], 'это не сайт')
   assert.deepEqual(files(), ['next.config.mjs', 'package.json', 'src/new.tsx', 'src/page.tsx', 'src/parts/card.tsx'])
   watcher.close()

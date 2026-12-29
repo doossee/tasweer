@@ -23,7 +23,7 @@ import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { markupIn } from './dialect.js'
-import { isVue } from './config.js'
+import { isVue, RESULTS } from './config.js'
 import { isSfc, pascal } from './sfc.js'
 import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
@@ -55,12 +55,29 @@ const grouped = (list, keyOf) => {
 
 const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
 
-function* walk(dir) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+/** All files of a folder, without those of the folders in `apart`. */
+function* walk(dir, apart = new Set(), isInner = false) {
+  let entries = []
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    // Somebody else's folder in it may not be opened, and with another branch one may be gone by now.
+    if (!isInner) throw error
+  }
+  for (const entry of entries) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) yield* walk(full)
-    else yield full
+    if (!entry.isDirectory()) yield full
+    else if (!apart.has(full)) yield* walk(full, apart, true)
+  }
+}
+/** What a file holds. Nothing, when it is gone by now. */
+const textAt = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return ''
   }
 }
 
@@ -154,6 +171,7 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
  * @property {(file: string) => boolean} [still] whether the markup of a file is made on the server only. Nothing in it can answer to what a person does
  * @property {(address: string) => string} [plain] a picture may come through a service that makes it smaller: its address without that
+ * @property {() => string[]} [made] folders of the project that the framework puts what it makes of the site in
  */
 
 export class Project {
@@ -175,7 +193,7 @@ export class Project {
     this.loaded = () => []
     this.src = path.join(root, options.src ?? 'src')
     this.vue = isVue(root)
-    this.unnamed = fs.existsSync(this.src) ? this.findUnnamed([...walk(this.src)]) : new Set()
+    this.unnamed = fs.existsSync(this.src) ? this.findUnnamed(this.files()) : new Set()
     this.resolve = resolve
     this.options = options
     this.uiDir = options.ui ?? 'src/components/ui'
@@ -199,6 +217,12 @@ export class Project {
     return posix(path.relative(this.root, file))
   }
 
+  /** Everything where the code is. When that is the whole project, what has been made of it and what the site gives out as it is stands there too, and is no code. */
+  files() {
+    if (path.relative(this.root, this.src)) return [...walk(this.src)]
+    return [...walk(this.src, new Set([...RESULTS, ...(this.known.made?.() ?? []), ...(this.shared ? [this.shared] : [])].map((dir) => path.join(this.root, dir))))]
+  }
+
   /** @param {() => string} [codeOf] the code of a file that is about to be there */
   isSource(file, codeOf) {
     if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
@@ -214,7 +238,7 @@ export class Project {
   }
 
   findUnnamed(files) {
-    return new Set(files.filter((file) => this.isUnnamed(file, () => fs.readFileSync(file, 'utf8'))))
+    return new Set(files.filter((file) => this.isUnnamed(file, () => textAt(file))))
   }
 
   /** Parse with a cache keyed by content. */
@@ -234,7 +258,7 @@ export class Project {
 
   /** Contents on disk; a file that so far lives only in drafts is empty. */
   disk(rel) {
-    return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel), 'utf8') : ''
+    return textAt(path.join(this.root, rel))
   }
 
   /** A file on the disk as it is, letter for letter. Null when there is none. */
@@ -290,7 +314,7 @@ export class Project {
 
   /** Files of the code, or of another folder, with such names. Those of the drafts too. */
   filesLike(test, dir = this.src) {
-    const there = fs.existsSync(dir) ? [...walk(dir)].map((file) => this.rel(file)) : []
+    const there = fs.existsSync(dir) ? (dir === this.src ? this.files() : [...walk(dir)]).map((file) => this.rel(file)) : []
     return [...new Set([...there, ...this.created().filter((file) => path.join(this.root, file).startsWith(dir + path.sep) && !this.asset(file))])].filter((file) => test.test(file))
   }
 
@@ -303,7 +327,7 @@ export class Project {
   scan() {
     const mods = new Map()
     const broken = []
-    const files = [...walk(this.src)]
+    const files = this.files()
     // With a file that has come or gone an import may lead elsewhere. What moves before the watcher is ready, it never tells about.
     const names = files.join('\n')
     this.unnamed = this.findUnnamed(files)
@@ -932,10 +956,7 @@ export class Project {
 
   cssFile() {
     if (this.options.css) return path.join(this.root, this.options.css)
-    for (const file of walk(this.src)) {
-      if (isSheet(file) && tailwindIn(fs.readFileSync(file, 'utf8'))) return file
-    }
-    return null
+    return this.files().find((file) => isSheet(file) && tailwindIn(textAt(file), this.root)) ?? null
   }
 
   hasTailwind() {
@@ -1753,7 +1774,7 @@ export class Project {
   /** The project's own code by file, with drafts included and translations left out. */
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const files = [...walk(this.src)].filter((f) => /\.([jt]sx?|vue)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
+    const files = this.files().filter((f) => /\.([jt]sx?|vue)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
     const created = this.created().filter((file) => /\.([jt]sx?|vue)$/.test(file))
     return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }

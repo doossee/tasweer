@@ -132,9 +132,11 @@ test('редактор ждёт, пока сайт запустится зано
   assert.deepEqual([broken.status, await broken.text()], [500, 'Сломалось'])
 
   // Other data than the site has can only be given in the browser.
-  assert.match(await page({ cookie: 'a=b; tasweer-state=empty' }), /yes/)
-  assert.match(await page({ cookie: 'a=b; tasweer-state=' }), /whole/)
-  assert.match(await page({ cookie: 'tasweer-state=empty', 'sec-fetch-dest': 'document' }), /whole/)
+  const { port } = new URL((await site.get('/shop/')).url)
+  assert.match(await page({ cookie: `a=b; tasweer-state-${port}=empty` }), /yes/)
+  assert.match(await page({ cookie: `a=b; tasweer-state-${port}=` }), /whole/)
+  assert.match(await page({ cookie: `tasweer-state-${port}=empty`, 'sec-fetch-dest': 'document' }), /whole/)
+  assert.match(await page({ cookie: 'tasweer-state-1=empty; tasweer-state=empty' }), /whole/, 'это состояние другого сайта')
   edits = [{ file: 'src/Page.vue' }]
   assert.match(await page(), /whole/)
   edits = [{ file: 'locales/ru.json' }]
