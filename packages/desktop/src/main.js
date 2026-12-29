@@ -315,7 +315,7 @@ function add(folder) {
   if (apps.length) choice = { folder, apps }
   else {
     settings.active = null
-    notice = `В папке ${path.basename(folder)} ${otherIn(folder) ?? 'нет проекта на Vite. Tasweer работает с проектами на React и Vue 3 с Vite 5 или новее.'}`
+    notice = `В папке ${path.basename(folder)} ${otherIn(folder)}`
   }
   update()
 }
@@ -415,6 +415,7 @@ const calls = {
   },
   about: () => appMenu({ claude, light: settings.light, version: app.getVersion() }, menuActions).popup({ window }),
   node: () => shell.openExternal('https://nodejs.org/'),
+  flutter: () => shell.openExternal('https://docs.flutter.dev/install'),
   async claude() {
     if (claude && !claude.installed) return shell.openExternal('https://code.claude.com/docs/en/setup')
     if (claude?.busy) return

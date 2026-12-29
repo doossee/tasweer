@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { asked } from './packages.js'
-import { platformOf } from './platforms/index.js'
+import { FITS, platformOf } from './platforms/index.js'
 
 const foldersIn = (dir) => {
   try {
@@ -32,9 +32,8 @@ export function findApps(dir, depth = 0) {
   return foldersIn(dir).flatMap((e) => findApps(path.join(dir, e.name), depth + 1))
 }
 
-/** What a folder holds when it is no app that can be opened: the person is told so by its name. Null when nothing of it is known. */
+/** What to say of a folder that holds nothing to open: what is in it, as far as that is known, and what would do. */
 export function otherIn(dir) {
-  const has = (...names) => names.some((name) => fs.existsSync(path.join(dir, name)))
   const all = asked(dir)
   const name =
     'nuxt' in all ? 'Nuxt'
@@ -43,5 +42,9 @@ export function otherIn(dir) {
     : '@angular/core' in all ? 'Angular'
     : 'astro' in all ? 'Astro'
     : null
-  return name && `проект на ${name}, а его Tasweer пока не открывает. Подходят React и Vue 3 с Vite 5 или новее.`
+  const found =
+    fs.existsSync(path.join(dir, 'pubspec.yaml')) ? 'нет файла lib/main.dart, с которого начинается приложение на Flutter'
+    : name ? `проект на ${name}, а его Tasweer пока не открывает`
+    : 'нет проекта, который Tasweer умеет открывать'
+  return `${found}. Подходят ${FITS}.`
 }

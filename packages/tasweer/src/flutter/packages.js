@@ -14,6 +14,14 @@ export function configOf(root) {
   }
 }
 
+/** The version of a Flutter that stands in a folder. */
+function versionOf(sdk) {
+  if (!sdk) return null
+  const [told, plain] = [path.join(sdk, 'bin', 'cache', 'flutter.version.json'), path.join(sdk, 'version')]
+  if (fs.existsSync(told)) return JSON.parse(fs.readFileSync(told, 'utf8')).frameworkVersion ?? null
+  return fs.existsSync(plain) ? fs.readFileSync(plain, 'utf8').trim() : null
+}
+
 /**
  * @param {string} root
  * @returns {{ file: string, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string, isNear: boolean }>, resolve(uri: string): string | null } | null} null when nobody has brought them yet.
@@ -29,6 +37,8 @@ export function packagesOf(root) {
     const dir = at(rootUri, base).replace(/[\\/]$/, '')
     return [name, { root: dir, lib: path.join(dir, decodeURIComponent(packageUri)).replace(/[\\/]$/, ''), isNear: !rootUri.startsWith('file:') }]
   }))
+  // Older versions do not name the place of Flutter, but its first package is always in it.
+  const sdk = config.flutterRoot ? at(config.flutterRoot, base) : dirs.has('flutter') ? path.resolve(dirs.get('flutter').root, '..', '..') : null
   /** The libraries of Dart itself come with one more package. */
   const core = dirs.get('sky_engine')?.lib
   let own = null
@@ -37,7 +47,7 @@ export function packagesOf(root) {
     return path.join(core, own.get(name) ?? path.join(name, `${name}.dart`))
   }
   return {
-    file, dirs, sdk: config.flutterRoot ? at(config.flutterRoot, base) : null, version: config.flutterVersion ?? null,
+    file, dirs, sdk, version: config.flutterVersion ?? versionOf(sdk),
     resolve(uri) {
       if (uri.startsWith('dart:')) return core ? coreOf(uri.slice(5)) : null
       const [, name, rest] = uri.match(/^package:([^/]+)\/(.+)$/) ?? []

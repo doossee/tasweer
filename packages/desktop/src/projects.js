@@ -12,6 +12,12 @@ import { find, nodeFor } from './environment.js'
 const LOCKS = { 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'bun.lock': 'bun', 'bun.lockb': 'bun', 'package-lock.json': 'npm' }
 const plainText = (text) => text.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '')
 
+/** What cannot be found and where to get it, for tools that a person installs themselves. */
+const MISSING = {
+  npm: ['node', 'На компьютере не найден Node.js. Без него зависимости не установить.'],
+  flutter: ['flutter', 'На компьютере не найден Flutter. Без него проект не открыть.'],
+}
+
 /** The command that brings what a project needs, and the folder it is run from. For a package manager that is above the app in a monorepo. */
 function installerOf(root) {
   const own = platformOf(root)?.install?.(root)
@@ -101,9 +107,12 @@ export class Projects {
     const project = this.map.get(root)
     if (!project || project.status === 'installing') return
     const env = await this.host.env
-    const { name, args, dir } = installerOf(root)
-    const file = find(name, env)
-    if (!file) return this.set(project, { status: 'failed', needs: 'node', error: name === 'npm' ? 'На компьютере не найден Node.js. Без него зависимости не установить.' : `Проект ставит зависимости через ${name}, а он не найден на компьютере.` })
+    const { name, args, dir, near = [] } = installerOf(root)
+    const file = find(name, { PATH: [...near, env.PATH].join(path.delimiter) })
+    if (!file) {
+      const [needs, error] = MISSING[name] ?? ['node', `Проект ставит зависимости через ${name}, а он не найден на компьютере.`]
+      return this.set(project, { status: 'failed', needs, error })
+    }
     this.set(project, { status: 'installing', error: '', needs: null, log: [name, ...args].join(' ') })
     const child = spawn(file, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
     project.child = child

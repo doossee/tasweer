@@ -57,3 +57,22 @@ test('набор правок меняют в файле, а в работающ
   await projects.changeSet(root, 'remove', { id })
   assert.deepEqual(names(), [])
 })
+
+test('зависимости приложения на Flutter ставит его собственный Flutter, а если его нет, об этом сказано', async () => {
+  const root = temp()
+  fs.mkdirSync(path.join(root, 'lib'))
+  fs.writeFileSync(path.join(root, 'lib/main.dart'), '')
+  fs.writeFileSync(path.join(root, 'pubspec.yaml'), 'dependencies:\n  flutter:\n    sdk: flutter\n')
+  register({ name: 'app', root, url: 'http://127.0.0.1:1/' })
+  const projects = new Projects({ env: Promise.resolve({ PATH: '/nowhere' }), changed() {} })
+  await projects.install(root)
+  const { status, needs, error } = projects.map.get(root)
+  assert.deepEqual([status, needs], ['failed', 'flutter'])
+  assert.match(error, /не найден Flutter/)
+
+  const own = path.join(root, '.fvm/flutter_sdk/bin')
+  fs.mkdirSync(own, { recursive: true })
+  fs.writeFileSync(path.join(own, 'flutter'), '#!/bin/sh\necho "$@" > asked.txt\nexit 1\n', { mode: 0o755 })
+  await projects.install(root)
+  assert.deepEqual([projects.map.get(root).needs, fs.readFileSync(path.join(root, 'asked.txt'), 'utf8')], ['install', 'pub get\n'])
+})

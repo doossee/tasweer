@@ -4,6 +4,7 @@ import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { aside } from '../aside.js'
 import { isDart } from '../dart/module.js'
 import { openDesk } from '../desk.js'
 import { EditError, StartError } from '../errors.js'
@@ -119,7 +120,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
 
   const host = {
-    platform: 'flutter', title: `Flutter ${version}`, root, base, logger, listening,
+    platform: 'flutter', title: `Flutter ${version}`.trim(), root, base, logger, listening,
     resolve: async () => null,
     makeProject: (about) => new FlutterProject(about),
     async refresh(files) {
@@ -139,7 +140,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const entry = entryOf(root, desk.options)
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
-  shadow = new Shadow({ root, sdk, dir: path.join(root, '.tasweer', 'flutter'), name: project.name, entry, script: SCRIPT })
+  shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, script: SCRIPT })
   shadow.make({ takesArgs: Boolean(main?.params?.list?.length) })
   const files = [...new Set([...filesIn(root), ...project.created()])]
   shadow.tidy(files)

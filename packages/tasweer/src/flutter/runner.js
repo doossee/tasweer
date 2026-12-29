@@ -3,6 +3,16 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 
 const isWindows = process.platform === 'win32'
+/**
+ * The tool stays when the one who has started it is gone, and it takes a gigabyte. So a line is held open to something that waits beside
+ * it: whatever way this process ends, the line ends with it, and then the tool is stopped.
+ */
+const BESIDE = `exec 4<&0
+"$@" <&4 3<&- 4<&- &
+tool=$!
+{ cat <&3; kill $tool; sleep 3; kill -9 $tool; } >/dev/null 2>&1 4<&- &
+exec 3<&- 4<&-
+wait $tool`
 /** Words of the tool that say nothing about the code. */
 const NOISE = /^(Waiting for|Launching|Performing|Recompile complete|Restarted|Reloaded|This app is linked|Debug service|lib[\\/]\S+ is being served|To hot|A Dart VM|The Flutter DevTools|For a more detailed|Flutter run key|Try again after|Failed to (re)?compile)/
 
@@ -41,7 +51,10 @@ export class Runner {
     const flutter = path.join(this.sdk, 'bin', isWindows ? 'flutter.bat' : 'flutter')
     const args = ['--no-version-check', '--suppress-analytics', 'run', '--machine', '-d', 'web-server', '--web-port', String(this.port), '--web-hostname', '127.0.0.1', '--no-pub', ...this.args, '-t', path.relative(this.dir, this.start)]
     this.said = []
-    const child = spawn(flutter, args, { cwd: this.dir, env: { ...process.env, FLUTTER_SUPPRESS_ANALYTICS: 'true' }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const [file, all] = isWindows ? [flutter, args] : ['/bin/sh', ['-c', BESIDE, 'sh', flutter, ...args]]
+    // Someone may have turned the web off in the settings of their Flutter.
+    const env = { ...process.env, FLUTTER_SUPPRESS_ANALYTICS: 'true', FLUTTER_WEB: 'true' }
+    const child = spawn(file, all, { cwd: this.dir, env, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] })
     this.child = child
     let rest = ''
     return new Promise((done, failed) => {
@@ -72,6 +85,7 @@ export class Runner {
       })
       child.once('error', failed)
       child.once('exit', () => {
+        child.stdio[3].destroy()
         if (this.child === child) Object.assign(this, { child: null, app: null })
         for (const answer of this.asked.values()) answer({ error: 'closed' })
         this.asked.clear()
@@ -127,9 +141,8 @@ export class Runner {
     const { child } = this
     if (!child) return
     this.child = null
-    child.kill('SIGTERM')
-    // What does not listen is stopped a little later.
-    setTimeout(() => child.exitCode === null && child.signalCode === null && child.kill('SIGKILL'), 3000).unref()
+    if (isWindows) child.kill()
+    child.stdio[3].destroy()
   }
 }
 

@@ -10,8 +10,8 @@ import { CODE, codeAt, loose, moves, nameOnDisk, takenBy } from './renames.js'
 import { fileKey, isHarmless, keyIn, settle } from './settle.js'
 
 /** Written by tools and not by people. The next install makes it right. */
-const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
-const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pubspec\.lock)$/
+const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pubspec\.(yaml|lock))$/
 /** What git keeps in its own folder for as long as it is in the middle of something. To move commits it may have to merge or to pick some, so that comes first. */
 const MARKS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']
 /** Branches that live on and that nobody works in directly. Any other one is somebody's task. */

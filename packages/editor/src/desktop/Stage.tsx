@@ -17,12 +17,12 @@ export function Welcome() {
   return (
     <div className="my-auto flex max-w-md flex-col items-center gap-5 text-center">
       <h1 className="text-4xl font-light tracking-tight">Что меняем?</h1>
-      <p className="text-pretty text-muted-foreground">Выберите папку проекта или перетащите её сюда. Tasweer сам запустит сайт и откроет его для правки.</p>
+      <p className="text-pretty text-muted-foreground">Выберите папку проекта или перетащите её сюда. Tasweer сам запустит его и откроет для правки.</p>
       <Button size="lg" onClick={() => desktop.call("pick")}>
         <FolderOpen />
         Открыть проект
       </Button>
-      <PanelNote>React или Vue 3 и Vite 5 или новее</PanelNote>
+      <PanelNote>Сайт на React или Vue либо приложение на Flutter</PanelNote>
     </div>
   )
 }
@@ -71,10 +71,10 @@ export function ProjectStatus({ project }: { project: DesktopProject }) {
           <Download />
           Установить зависимости
         </Button>
-      ) : needs === "node" ? (
-        <Button onClick={() => desktop.call("node")}>
+      ) : needs ? (
+        <Button onClick={() => desktop.call(needs)}>
           <ExternalLink />
-          Скачать Node.js
+          {needs === "node" ? "Скачать Node.js" : "Как установить Flutter"}
         </Button>
       ) : null}
       <Button variant={needs ? "secondary" : "default"} onClick={() => desktop.call("open", { root })}>
