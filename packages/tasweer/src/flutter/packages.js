@@ -1,0 +1,47 @@
+// Where the packages are that a project of Dart has: pub writes it down when it brings them.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const CONFIG = path.join('.dart_tool', 'package_config.json')
+
+/** The list of packages stands beside `pubspec.yaml`, or higher up where several projects share it. */
+export function configOf(root) {
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    const file = path.join(dir, CONFIG)
+    if (fs.existsSync(file)) return file
+    if (dir === path.dirname(dir)) return null
+  }
+}
+
+/**
+ * @param {string} root
+ * @returns {{ file: string, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string }>, resolve(uri: string): string | null } | null} null when nobody has brought them yet
+ */
+export function packagesOf(root) {
+  const file = configOf(root)
+  if (!file) return null
+  const config = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const base = path.dirname(file)
+  const at = (uri, from) => (uri.startsWith('file:') ? fileURLToPath(uri) : path.resolve(from, decodeURIComponent(uri)))
+  const dirs = new Map(config.packages.map(({ name, rootUri, packageUri = 'lib/' }) => {
+    const dir = at(rootUri, base).replace(/[\\/]$/, '')
+    return [name, { root: dir, lib: path.join(dir, decodeURIComponent(packageUri)).replace(/[\\/]$/, '') }]
+  }))
+  /** The libraries of Dart itself come with one more package. */
+  const core = dirs.get('sky_engine')?.lib
+  let own = null
+  const coreOf = (name) => {
+    own ??= new Map([...(fs.existsSync(path.join(core, '_embedder.yaml')) ? fs.readFileSync(path.join(core, '_embedder.yaml'), 'utf8') : '').matchAll(/"dart:([\w.]+)"\s*:\s*"([^"]+)"/g)].map(([, lib, where]) => [lib, where]))
+    return path.join(core, own.get(name) ?? path.join(name, `${name}.dart`))
+  }
+  return {
+    file, dirs, sdk: config.flutterRoot ? at(config.flutterRoot, base) : null, version: config.flutterVersion ?? null,
+    resolve(uri) {
+      if (uri.startsWith('dart:')) return core ? coreOf(uri.slice(5)) : null
+      const [, name, rest] = uri.match(/^package:([^/]+)\/(.+)$/) ?? []
+      const dir = dirs.get(name)
+      return dir ? path.join(dir.lib, decodeURIComponent(rest)) : null
+    },
+  }
+}

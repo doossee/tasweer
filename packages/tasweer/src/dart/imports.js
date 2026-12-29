@@ -1,0 +1,150 @@
+// Imports of a Dart file: adds those that new code needs, and drops those that nothing uses any more.
+import path from 'node:path'
+import { EditError } from '../errors.js'
+import { lineStart } from '../layout.js'
+import { written } from './lex.js'
+import { librariesNow } from './module.js'
+import { freeNames, references } from './names.js'
+
+/** Dart itself comes first, then packages, and the files next door last. The usual rules for its code ask for that. */
+const rank = (uri) => (uri.startsWith('dart:') ? 0 : uri.startsWith('package:') ? 1 : 2)
+/** What the first word of a line of imports ends with. */
+const lineEnd = (code, at) => {
+  const end = code.indexOf('\n', at)
+  return end < 0 ? code.length : end + 1
+}
+const uriOf = (node) => node.address.value
+
+/** The quotes that a file is written with: those of its imports, or of its first string. */
+export const quoteOf = (code) => code.match(/\b(?:import|export|part)\s+(["'])/)?.[1] ?? code.match(/(["'])/)?.[1] ?? "'"
+/** A string of code that says these words. */
+export const stringOf = (value, code) => {
+  const quote = quoteOf(code)
+  return quote + written(value, { raw: false, quote }) + quote
+}
+
+/** How a file names a library: a file of the same project by the way from one to the other, where it does so with others. */
+function addressFor(mod, uri) {
+  const { root, name, isRelative } = librariesNow()
+  const own = `package:${name}/`
+  if (!uri.startsWith(own) || !mod.file.startsWith('lib/')) return uri
+  const lines = mod.importNodes.map(uriOf)
+  if (lines.some((line) => rank(line) === 2) || (isRelative && !lines.some((line) => line.startsWith(own)))) return path.posix.relative(path.posix.dirname(`${root}/${mod.file}`), `${root}/lib/${uri.slice(own.length)}`)
+  return uri
+}
+
+/** Puts a line where it belongs among the others. */
+function addLine(s, mod, uri, tail = '') {
+  const { code, importNodes: nodes } = mod
+  if (mod.unit.of) throw new EditError(`Этот файл – часть другого, ${mod.unit.of}, и импорты хранятся там. Попросите Claude.`)
+  const address = addressFor(mod, uri)
+  const line = `import ${stringOf(address, code)}${tail};`
+  const kin = nodes.filter((node) => rank(uriOf(node)) === rank(address))
+  const next = kin.find((node) => uriOf(node) > address)
+  if (next) return void s.appendLeft(lineStart(code, next.start), `${line}\n`)
+  if (kin.length) return void s.appendRight(kin.at(-1).end, `\n${line}`)
+  const before = nodes.findLast((node) => rank(uriOf(node)) < rank(address))
+  if (before) return void s.appendRight(before.end, `\n\n${line}`)
+  if (nodes.length) return void s.appendLeft(lineStart(code, nodes[0].start), `${line}\n\n`)
+  const top = mod.ast.list.find((node) => node.type === 'Library' || node.type === 'PartOf')
+  if (top) return void s.appendRight(top.end, `\n\n${line}`)
+  // A note about the whole file is set apart from the code by a blank line.
+  const [note] = mod.notes
+  const head = note && !code.slice(0, note.s).trim() && /^[^\S\n]*\n[^\S\n]*\n/.test(code.slice(note.e)) ? lineEnd(code, note.e) : 0
+  s.appendRight(head, `${head ? '\n' : ''}${line}\n${head ? '' : '\n'}`)
+}
+
+const isSame = (a, b) => a && b && a.name === b.name && a.unit.path === b.unit.path
+
+/**
+ * Makes names of other libraries known in this file.
+ * @param {{ component: string, importPath: string | null }[]} wanted `importPath` is the address of the library, and null is this very file
+ * @returns {Map<string, string>} what each of them is called here
+ */
+export function addImports(s, mod, wanted = []) {
+  const { libraries } = librariesNow()
+  const { unit } = mod
+  const locals = new Map()
+  const lines = new Map()
+  for (const { component: name, importPath: uri } of wanted) {
+    locals.set(name, name)
+    if (!uri || locals.has(`${uri} ${name}`)) continue
+    const thing = libraries.named(libraries.where(uri, unit.path), name)
+    const there = libraries.find(unit, name)
+    if (isSame(there, thing) || (there && !thing)) continue
+    const known = unit.imports.find((line) => line.as && isSame(libraries.gives({ path: unit.path, imports: [line] }, name, line.as)?.thing, thing))
+    if (known) {
+      locals.set(name, `${known.as}.${name}`)
+      continue
+    }
+    // Two things of one name cannot stand side by side, so one of them goes by the name of its library too.
+    const isTaken = Boolean(there) || mod.names.has(name)
+    const line = lines.get(uri) ?? { isTaken: false, names: [] }
+    lines.set(uri, { isTaken: line.isTaken || isTaken, names: [...line.names, name] })
+  }
+  for (const [uri, { isTaken, names }] of [...lines].sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1))) {
+    const file = libraries.where(uri, unit.path)
+    const node = mod.importNodes.find((n) => !n.as && n.only.length && libraries.where(uriOf(n), unit.path) === file)
+    if (!isTaken && node) {
+      s.appendLeft(node.only.at(-1).end, names.map((name) => `, ${name}`).join(''))
+      continue
+    }
+    if (!isTaken) {
+      addLine(s, mod, uri)
+      continue
+    }
+    const base = path.posix.basename(uri, '.dart').replace(/\W+/g, '_')
+    const as = [base, `${base}_1`, `${base}_2`].find((one) => !mod.names.has(one) && !freeNames(mod.ast).includes(one))
+    addLine(s, mod, uri, ` as ${as}`)
+    for (const name of names) locals.set(name, `${as}.${name}`)
+  }
+  return locals
+}
+
+/** Names of classes in a piece of code that is written here. Words in quotes are no names. */
+const namesIn = (text) => new Set([...text.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, "''").matchAll(/(?<![\w$.])_?[A-Z]\w*/g)].map(([name]) => name))
+
+/** What a piece of new code takes from libraries that this file does not have yet. */
+export function lackOf(mod, text) {
+  const { libraries, homes } = librariesNow()
+  return [...namesIn(text)].flatMap((name) => {
+    if (mod.names.has(name) || libraries.find(mod.unit, name)) return []
+    const importPath = homes?.(name)
+    if (!importPath) throw new EditError(`В этом файле нет ${name}, и где это взять, неизвестно.`)
+    return [{ component: name, importPath }]
+  })
+}
+
+/** A library whose things are used without a name: `list.firstOrNull` comes with `package:collection`. */
+function isUsedInside(libraries, file, code) {
+  for (const thing of libraries.all(file)) {
+    if (thing.members?.some((name) => new RegExp(`\\.\\s*${name}\\b`).test(code))) return true
+  }
+  return false
+}
+
+/** Removes the lines that the drafts have left without use. Those that were already unused stay. */
+export function dropImports(s, mod, before) {
+  const { libraries } = librariesNow()
+  const [was, now] = [before, mod].map((one) => new Set(references(one.ast).map(({ name }) => name)))
+  if ([...was].every((name) => now.has(name)) && mod.importNodes.length === before.importNodes.length) return
+  const old = new Set(before.importNodes.map(uriOf))
+  for (const [i, node] of mod.importNodes.entries()) {
+    const line = mod.unit.imports[i]
+    const file = libraries.fileOf(line, mod.unit.path)
+    const gives = (names) => (line.as ? names.has(line.as) : [...names].some((name) => libraries.gives({ path: mod.unit.path, imports: [line] }, name)))
+    const isNew = !old.has(uriOf(node))
+    if (gives(now) || (!isNew && !gives(was)) || !file || isUsedInside(libraries, file, mod.code)) continue
+    // Another line may give the same names, and then this one was not needed before either.
+    const from = lineStart(mod.code, node.start)
+    const end = lineEnd(mod.code, node.end)
+    const isAlone = !mod.code.slice(from, node.start).trim() && !mod.code.slice(node.end, end).trim()
+    if (!isAlone) {
+      s.remove(node.start, node.end)
+      continue
+    }
+    // Of two blank lines that would meet, one stays.
+    const isApart = /(^|\n)[ \t]*\r?\n$/.test(mod.code.slice(0, from)) && /^[ \t]*\r?\n/.test(mod.code.slice(end))
+    s.remove(from, isApart ? lineEnd(mod.code, end) : end)
+  }
+}

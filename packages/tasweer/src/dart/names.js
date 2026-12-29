@@ -1,0 +1,143 @@
+// Which names a piece of Dart code makes, and which it takes from around it.
+import { children } from '../nodes.js'
+
+/** Names that every state of a widget has from the class it is made of. */
+const OF_STATE = ['widget', 'context', 'mounted', 'setState']
+
+/** Names that a pattern makes: `final (a, :b)`. */
+function brought(shape, into) {
+  if (!shape) return
+  if (shape.type === 'NewName') into.add(shape.name)
+  else for (const child of children(shape)) brought(child, into)
+}
+function madeIn(making, into) {
+  if (making?.type !== 'Making') return
+  brought(making.shape, into)
+  for (const { name } of making.list) if (name) into.add(name)
+}
+
+/** What a member of a class is called. A constructor has the name of its class. */
+export const membersOf = ({ list, constants = [], params }) => [
+  ...constants.map(({ name }) => name),
+  ...(params?.list.filter((p) => p.field).map(({ name }) => name) ?? []),
+  ...list.flatMap((m) => (m.type === 'Field' ? m.list.map(({ name }) => name) : m.type === 'Constructor' ? [] : m.name)),
+]
+
+const own = new WeakMap()
+/** Names that a function, a block, a loop or a class makes for what is inside it. */
+export function madeBy(node) {
+  if (own.has(node)) return own.get(node)
+  const names = new Set()
+  const add = (list) => list?.list.forEach(({ name }) => names.add(name))
+  switch (node.type) {
+    case 'File':
+      for (const name of topNames(node)) names.add(name)
+      break
+    case 'Class':
+      add(node.makes)
+      for (const name of membersOf(node)) names.add(name)
+      for (const name of ['this', 'super']) names.add(name)
+      if (/State$/.test(node.parent?.name) && node.parent.args) for (const name of OF_STATE) names.add(name)
+      break
+    case 'Function': case 'NamedFunction': case 'Method': case 'Setter': case 'Constructor':
+      add(node.makes)
+      add(node.params)
+      break
+    case 'Block': case 'CaseLines':
+      for (const line of node.list) {
+        const inner = line.type === 'Labeled' ? line.body : line
+        madeIn(inner, names)
+        if (inner.type === 'NamedFunction') names.add(inner.name)
+      }
+      node.shapes?.forEach((shape) => brought(shape, names))
+      break
+    case 'For': case 'ForElement':
+      madeIn(node.made, names)
+      break
+    case 'If': case 'IfElement': case 'Case':
+      brought(node.shape, names)
+      break
+    case 'Catch':
+      for (const { name } of node.names) names.add(name)
+      break
+    case 'Alias': case 'Shape':
+      add(node.makes)
+  }
+  own.set(node, names)
+  return names
+}
+
+/** Names that a file has at its top, without those that come from others. */
+export function topNames(file) {
+  const names = new Set()
+  for (const line of file.list) {
+    if (line.type === 'Field') for (const { name } of line.list) names.add(name)
+    else if (!['Import', 'Export', 'Part', 'PartOf', 'Library', 'Unknown'].includes(line.type) && line.name) names.add(line.name)
+    if (line.type === 'Import' && line.as) names.add(line.as)
+  }
+  return names
+}
+
+/** What is inside a node, without the names that it makes. */
+function* parts(node) {
+  for (const child of children(node)) {
+    if (child === node.at || (node.type === 'Catch' && node.names.includes(child))) continue
+    yield child
+  }
+}
+
+/** Types that need nothing from anywhere. */
+const CORE = new Set(['void', 'dynamic', 'Function', 'Never'])
+/**
+ * Every place in `node` where something made outside of it is used.
+ * @returns {{ name: string, start: number, end: number, type: boolean, short: boolean }[]} `type` is set where only a type is meant, and `short` for a name in a string, `$name`
+ */
+export function references(node) {
+  const found = []
+  const visit = (n, bound, isShort = false) => {
+    const add = (name, start, more) => bound.has(name) || found.push({ name, start, end: start + name.length, type: false, short: isShort, ...more })
+    if (n.type === 'Name') return add(n.name, n.start)
+    if (n.type === 'This' || n.type === 'Super') return add('this', n.start)
+    if (n.type === 'Note') add(n.name.split('.')[0], n.start + 1)
+    if (n.type === 'Type') {
+      const name = n.prefix ?? n.name
+      if (!CORE.has(name)) add(name, n.start, { type: true })
+    }
+    const names = madeBy(n)
+    const inner = names.size ? new Set([...bound, ...names]) : bound
+    const short = n.type === 'Slot' && n.end - n.start === n.value.end - n.value.start + 1
+    for (const child of parts(n)) visit(child, inner, short)
+  }
+  visit(node, new Set())
+  return found
+}
+
+/** Names used in `node` and not made in it. */
+export const freeNames = (node) => [...new Set(references(node).map((r) => r.name))]
+
+/**
+ * Other names for what a piece of code takes from around it.
+ * @param {Map<string, string>} names
+ * @returns {{ start: number, end: number, text: string }[]} the places in the code, and what stands there then
+ */
+export function renames(node, names) {
+  return references(node).flatMap(({ name, start, end, short }) => {
+    const next = names.get(name) ?? name
+    if (next === name) return []
+    return [{ start, end, text: short && !/^\w+$/.test(next) ? `{${next}}` : next }]
+  })
+}
+
+/** What a node stands in, from the whole file down to itself. */
+export function wayTo(file, node) {
+  const way = [file]
+  while (way.at(-1) !== node) {
+    const next = [...children(way.at(-1))].find((child) => child.start <= node.start && child.end >= node.end)
+    if (!next) break
+    way.push(next)
+  }
+  return way
+}
+
+/** The function, block, loop or class that a name belongs to at the end of the way. The whole file is one too, and null is somewhere else. */
+export const homeOf = (way, name) => way.findLast((n) => madeBy(n).has(name)) ?? null

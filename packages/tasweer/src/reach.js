@@ -1,4 +1,5 @@
 // What a block takes from the code around it, and whether another place has the same.
+import { reach as reachOfDart } from './dart/reach.js'
 import { EditError } from './errors.js'
 import { indentAt } from './layout.js'
 import { freeNames, madeBy, namesOf, references, topNames } from './names.js'
@@ -142,6 +143,7 @@ function guardsOf(mod, way) {
  * @returns {{ uses: Map<string, boolean>, hooks: { name: string, line: string }[] }} what the block takes from its file, with true where only a type is meant, and the hooks that it needs in another component
  */
 export function reach(from, node, to, place) {
+  if (from.dart) return reachOfDart(from, node, to, place)
   const top = topNames(from.ast)
   const here = wayTo(from.ast, node)
   const there = wayToPlace(to, place)

@@ -1,4 +1,5 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
+import { isDart, parseDart } from './dart/module.js'
 import { classIn, lookOf, lookOfBoth } from './looks.js'
 import { bare, children, parseSource } from './nodes.js'
 
@@ -147,6 +148,7 @@ const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
 /** @param {boolean} [draft] every known element carries a mark, so one without it is new */
 export function parseModule(file, code, draft = false) {
+  if (isDart(file)) return parseDart(file, code, draft)
   const ast = parseSource(code, file)
   const mod = {
     file, code, ast,
