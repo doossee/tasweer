@@ -20,6 +20,7 @@
 
   /** The numbers of the code, and where its widgets were then. */
   const versions = new Map()
+  const MANY = 200
   /** The elements by the keys of what they stand for. */
   const known = new Map()
   const oneOf = (dom) => [...known.values()].find((one) => one.dom === dom)
@@ -31,15 +32,24 @@
   /** `12 pages/home.dart:4:7 Text` → what the project knows of the widget that is made there. */
   const widgetAt = (made) => {
     const [, version, file, place, name] = made.match(/^(\d+) (.+?\.dart):(\d+:\d+) (\S+)/) ?? []
-    const found = versions.get(Number(version))?.[file]?.get(place)
+    // What has not changed for that long is still at the place where it was.
+    const found = (versions.get(Number(version)) ?? versions.values().next().value)?.[file]?.get(place)
     // Something that was kept from an older code may point at another widget by now.
-    return found && found.tag.split('.')[0] === name.replace(/<.*/, '') ? found : null
+    return found && found.tag.split('.')[0] === name.replace(/<.*/, '') ? { ...found, file, from: Number(version) } : null
+  }
+  const byId = new WeakMap()
+  /** The same widget in the code that runs now. */
+  const nowOf = ({ id, file }) => {
+    const places = versions.get(last[1])?.[file]
+    if (!places) return null
+    if (!byId.has(places)) byId.set(places, new Map([...places.values()].map((one) => [one.id, one])))
+    return byId.get(places).get(id) ?? null
   }
 
   const make = ({ key, kind }) => {
     const dom = kind === 'svg' ? document.createElementNS(APART, 'svg') : document.createElement(kind)
     const index = sheet.insertRule(`.tw${key} {}`, sheet.cssRules.length)
-    const one = { key, kind, dom, rule: sheet.cssRules[index], css: '', text: null, version: 0, end: null }
+    const one = { key, kind, dom, rule: sheet.cssRules[index], css: '', words: null, version: 0, end: null }
     dom.classList.add(`tw${key}`)
     known.set(key, one)
     return one
@@ -52,14 +62,32 @@
   }
 
   /** Words that the code writes out and those that it puts in are apart, as they are on any other page. */
-  const piecesOf = (text, said) => {
-    if (!said) return text ? [text] : []
+  const partsOf = (text, said) => {
     const escaped = said.map((words) => (words === null ? '([\\s\\S]*?)' : `(${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`))
-    const found = text.match(new RegExp(`^${escaped.join('')}$`))
-    return (found ? found.slice(1) : [text]).filter(Boolean)
+    return text.match(new RegExp(`^${escaped.join('')}$`))?.slice(1) ?? null
+  }
+  /** A menu that is open was made once, and the app does not go through its code again. What it would say by now, or null when it says that already. */
+  const saidNow = (text, widget) => {
+    const now = widget?.said && widget.from < last[1] ? nowOf(widget) : null
+    if (!now?.said || String(now.said) === String(widget.said)) return null
+    const values = partsOf(text, widget.said)?.filter((_, i) => widget.said[i] === null)
+    const isSame = values?.length === now.said.filter((words) => words === null).length
+    return isSame ? now.said.map((words) => words ?? values.shift()).join('') : null
+  }
+  /** `words` are those that the app shows for a paragraph instead of its `own`. Those that have been written by hand wait for the next code. */
+  const read = (one, { text, made }, widget, isNew) => {
+    const isSame = one.made === made.at(-1)
+    one.made = made.at(-1)
+    if (!one.isWaiting || isNew) {
+      one.isWaiting = false
+      if (one.words === null) one.own = text
+      const words = isSame ? saidNow(one.own, widget) : null
+      if (words !== one.words) app?.say(one.key, (one.words = words))
+    }
+    write(one, one.words ?? text, (one.words === null ? widget : nowOf(widget ?? {}))?.said)
   }
   const write = (one, text, said) => {
-    const pieces = piecesOf(text, said)
+    const pieces = (said?.length > 1 && partsOf(text, said)?.filter(Boolean)) || (text ? [text] : [])
     const now = [...one.dom.childNodes].filter((n) => n.nodeType === 3)
     if (now.length === pieces.length && now.every((n, i) => n.nodeValue === pieces[i])) return
     for (const n of now) n.remove()
@@ -130,7 +158,7 @@
       dom.tasweer = widgets.map(({ id }) => id)
       const said = dom.tasweer.join(' ')
       if (dom.getAttribute('data-tsv') !== said) said ? dom.setAttribute('data-tsv', said) : dom.removeAttribute('data-tsv')
-      if (box.text !== null) write(one, box.text, widgets.at(-1)?.said)
+      if (box.text !== null) read(one, box, widgets.at(-1), isNew)
       if (box.scroll) {
         const [x, y, right, bottom] = box.scroll
         one.end ??= Object.assign(document.createElement('div'), { className: 'tasweer-end' })
@@ -233,8 +261,12 @@
       one.dom.removeAttribute('popover')
       one.css = ''
       typed = null
-      if (isSaved) said = setTimeout(() => app.say(one.key, null), LATE)
-      else app.say(one.key, null)
+      if (!isSaved) return app.say(one.key, one.words)
+      Object.assign(one, { words: one.dom.textContent, isWaiting: true })
+      said = setTimeout(() => {
+        one.isWaiting = false
+        show(...last)
+      }, LATE)
     }
   }
   /** The app hears nothing of the keys that words are written with. Functions of the editor come from another window. */
@@ -281,10 +313,8 @@
   /** The page hears of every code that is going to run a moment before it does. */
   const learn = ({ version, files }) => {
     const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map(([line, column, id, tag, said]) => [`${line}:${column}`, { id, tag, said }]))]))
-    const before = versions.get(Math.max(-1, ...versions.keys())) ?? {}
-    versions.set(version, { ...before, ...told })
-    // Widgets from long ago are gone.
-    for (const old of [...versions.keys()].sort((a, b) => a - b).slice(0, -40)) versions.delete(old)
+    versions.set(version, { ...[...versions.values()].at(-1), ...told })
+    for (const old of [...versions.keys()].slice(0, -MANY)) versions.delete(old)
     show(...last)
   }
   const news = new EventSource('/__tasweer/flutter/news')

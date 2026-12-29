@@ -1,5 +1,7 @@
 // Words on the page that the markup does not hold: `{ title: 'Orders' }` in a list, or
 // `<Header title="Orders" />`. Finds them in the code and puts other words in their place.
+import { isDart } from './dart/module.js'
+import { stringsInDart, writeString } from './dart/words.js'
 import { quotedIn } from './dialect.js'
 import { children, parseSource } from './parse.js'
 
@@ -21,6 +23,7 @@ const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
  * `aside` are the hints and labels of a plain tag, which never become words on the page.
  */
 export function stringsIn(file, code) {
+  if (isDart(file)) return stringsInDart(code)
   let ast
   try {
     ast = parseSource(code, file)
@@ -96,7 +99,8 @@ export function literalsBy(file, code) {
 }
 
 /** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */
-export function writeLiteral(code, { start, end, attribute, value: was, vue }, words) {
+export function writeLiteral(code, { start, end, attribute, value: was, vue, dart }, words) {
+  if (dart) return writeString(code, { start, end, value: was, dart }, words)
   const quote = code[start]
   const value = was.match(/^\s*/)[0] + words + was.match(/\s*$/)[0]
   let text

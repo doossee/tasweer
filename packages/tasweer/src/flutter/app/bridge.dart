@@ -371,10 +371,9 @@ class _Look {
     if (code != _code) {
       _code = code;
       _fault = null;
-      // What was tried on is in the code now, or it is nowhere.
-      if (_tried.isNotEmpty || _said.isNotEmpty) {
+      // What was tried on is in the code now, or it is nowhere. Of words the page knows.
+      if (_tried.isNotEmpty) {
         [..._tried.keys].forEach(_undress);
-        [..._said.keys].forEach(_unsay);
         return SchedulerBinding.instance.ensureVisualUpdate();
       }
     }
@@ -387,6 +386,7 @@ class _Look {
     _menu = _panel = null;
     try {
       _visit(root, const _Way());
+      _said.removeWhere((int key, String text) => !_boxes.containsKey(key));
       page.show(jsonEncode([..._boxes.values]).toJS, code.toJS);
     } catch (error, stack) {
       // The app is in the middle of something, and the next frame tells the rest.
@@ -420,6 +420,7 @@ class _Look {
 
   void _visit(Element e, _Way way) {
     final Widget widget = e.widget;
+    if (_isHidden(e)) return;
     final String? place = _placeOf(widget);
     _Way next = way;
     if (place != null) next = next.with_(place: place, holder: e);
@@ -438,6 +439,16 @@ class _Look {
     if (!_hasTheme && name == 'Theme') _paint(widget);
     if (name == '_MenuPanel') _panel = e;
     e.debugVisitOnstageChildren((Element child) => _visit(child, next));
+  }
+
+  /// What cannot be seen at all is not on the page: the hint of a field under its label, or the other side of two that fade into each other.
+  bool _isHidden(Element e) {
+    if (e.widget case Visibility(visible: false, maintainState: true)) return true;
+    return switch (e is RenderObjectElement ? e.renderObject : null) {
+      RenderOpacity(:final double opacity) || RenderSliverOpacity(:final double opacity) => opacity == 0,
+      RenderAnimatedOpacityMixin(:final Animation<double> opacity) => opacity.value == 0,
+      _ => false,
+    };
   }
 
   Matrix4? _matrixOf(RenderObject ro, _Way way) {

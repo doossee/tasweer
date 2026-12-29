@@ -148,7 +148,7 @@ const versionIn = (n) => `/// The number of the code that runs now: a widget is 
 /**
  * Where the widgets of a file stand in the code that runs, the way Flutter tells of them. That code has no marks.
  * @param {object} mod a file with its drafts
- * @returns {[number, number, string, string, (string | null)[]?][]} line and column, the id, the name of the widget, and the pieces of its words when the code puts some of them in
+ * @returns {[number, number, string, string, (string | null)[]?][]} line and column, the id, the name of the widget, and its words in pieces: `null` for one that the code puts in
  */
 export function placesOf(mod) {
   const marks = [...mod.code.matchAll(new RegExp(MARKED.source, 'g'))].map((m) => ({ start: m.index, end: m.index + m[0].length }))
@@ -160,7 +160,7 @@ export function placesOf(mod) {
     while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
     const place = at - gone
     while (line + 1 < starts.length && starts[line + 1] <= place) line++
-    const said = pieces?.some((piece) => piece.slot) ? [pieces.map((piece) => piece.words ?? null)] : []
+    const said = pieces?.length ? [pieces.map((piece) => piece.words ?? null)] : []
     return [line + 1, place - starts[line] + 1, id, tag, ...said]
   })
 }

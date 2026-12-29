@@ -357,7 +357,7 @@ export class FlutterProject extends Project {
 
   /** Each of these files with those of the project that it takes things from. */
   async waysOut(files) {
-    return files.filter((file) => this.isModule(file)).map((file) => [[file], this.takenBy(file)])
+    return files.filter((file) => this.isModule(file)).flatMap((file) => [[file], this.takenBy(file)])
   }
   takenBy(file) {
     const full = path.join(this.root, file)
