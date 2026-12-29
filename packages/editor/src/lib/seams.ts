@@ -26,24 +26,31 @@ function following(dom: Element): Node | null {
   return null
 }
 
+/** The code has put this tag on the page itself. */
+const isTag = (model: Model, tree: Tree, dom: Element) => /^[a-z]/.test(model.elements[tree.byDom.get(dom)?.id ?? '']?.tag ?? '')
+
+/** The long text that something on the page belongs to: the box whose children are its pieces. */
+export function textAround(model: Model, tree: Tree, inside: Element): Element | null {
+  if (!blockOf(tree, inside)) return null
+  // What makes a page of a long text leaves its tags bare, while libraries of components give classes to theirs.
+  const holds = (box: Element) => [...box.children].some((dom) => dom.matches(TEXTUAL) && !dom.hasAttribute('class') && !isTag(model, tree, dom))
+  let box: Element | null = null
+  // A list and a quote are pieces of the text around them.
+  for (let dom: Element | null = inside; dom; dom = isTag(model, tree, dom) ? null : dom.parentElement) if (holds(dom)) box = dom
+  return box
+}
+
 /** The place between two pieces of a long text that is the closest to a point, when there is such a text. `addressOf` tells how the site itself calls a picture. */
 export function seamAt(model: Model, tree: Tree, doc: Document, { x, y }: { x: number; y: number }, addressOf: (img: Element) => string | null): { line: Rect; seam: Seam } | null {
   const hit = doc.elementFromPoint(x, y)
-  if (!hit || !blockOf(tree, hit)) return null
-  /** The code has put this tag here itself. */
-  const isTag = (dom: Element) => /^[a-z]/.test(model.elements[tree.byDom.get(dom)?.id ?? '']?.tag ?? '')
-  // What makes a page of a long text leaves its tags bare, while libraries of components give classes to theirs.
-  const holds = (box: Element) => [...box.children].some((dom) => dom.matches(TEXTUAL) && !dom.hasAttribute('class') && !isTag(dom))
-  let box: Element | null = null
-  // A list and a quote are pieces of the text around them.
-  for (let dom: Element | null = hit; dom; dom = isTag(dom) ? null : dom.parentElement) if (holds(dom)) box = dom
+  const box = hit && textAround(model, tree, hit)
   if (!box) return null
   const pieces = [...box.children].map((dom) => ({ dom, rect: dom.getBoundingClientRect() })).filter(({ rect }) => rect.width && rect.height)
   const away = pieces.map(({ rect }) => Math.max(rect.top - y, 0, y - rect.bottom))
   const nearest = away.indexOf(Math.min(...away))
   const { top, bottom } = pieces[nearest].rect
   const index = nearest + Number(y > (top + bottom) / 2)
-  const [prev, next] = [pieces[index - 1], pieces[index]].map((piece) => (piece && !isTag(piece.dom) ? piece : undefined))
+  const [prev, next] = [pieces[index - 1], pieces[index]].map((piece) => (piece && !isTag(model, tree, piece.dom) ? piece : undefined))
   if (!prev && !next) return null
   const sides = [prev, next].flatMap((piece) => piece?.rect ?? [])
   const middle = prev && next ? (prev.rect.bottom + next.rect.top) / 2 : prev ? prev.rect.bottom + NEAR : next!.rect.top - NEAR

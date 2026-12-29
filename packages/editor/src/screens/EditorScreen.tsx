@@ -1798,6 +1798,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     }
                     onSwap={photos.swap}
                     onMovePicture={(dom) => void framing.start(dom)}
+                    onRemovePicture={photos.remove}
                     onIcon={askIcon}
                     question={device.id === barOn ? photos.question : null}
                     on={panels && area === "site"}

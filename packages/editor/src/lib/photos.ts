@@ -419,6 +419,16 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
     /** The same for a picture that is only going to be moved. */
     locate: (over: Spot, instead: (why: string) => void) =>
       locate(over, [], instead).then((at) => (at?.itself ? (instead("Код не называет эту картинку по имени, и здесь её не сдвинуть"), null) : (at?.index ?? null)), (error) => (fail(error), null)),
+    /** Takes a picture out of the text of an article. */
+    async remove(over: Spot) {
+      try {
+        const at = await locate(over, [], (why) => say(why, true))
+        const { dom: _, ...shown } = over
+        if (at) await stage({ type: "picture", ...shown, gone: true, index: at.index })
+      } catch (error) {
+        fail(error as Error)
+      }
+    },
     /** Asks for one that is not for the page. */
     one: (aside: Aside) => choose(null, aside).then(([file]) => file ?? null, (error) => (fail(error), null)),
     /** Asks for new ones. */

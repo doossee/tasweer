@@ -27,7 +27,7 @@ import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, 
 import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
-import { seamAt } from "@/lib/seams"
+import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
@@ -117,6 +117,8 @@ type Props = {
   onSwap(over: Spot, open?: (() => void) | null): void
   /** One that its frame cuts is to be moved there. */
   onMovePicture(dom: Element): void
+  /** One in the text of an article: no tag of the code shows it. */
+  onRemovePicture(photo: Spot): void
   /** Another icon was asked for in the place of this one. */
   onIcon(svg: Element, tree: Tree): void
   /** Which place of the code a picture is meant by. */
@@ -950,6 +952,7 @@ export function DeviceFrame(props: Props) {
                   </MenuItem>
                 )}
                 {photo && cut && <MenuItem onSelect={() => props.onMovePicture(photo.dom)}>{isImage(photo.dom) ? "Сдвинуть картинку" : "Сдвинуть фон"}</MenuItem>}
+                {photo?.beside && textAround(model, tree!, photo.dom) && <MenuItem onSelect={() => props.onRemovePicture(photo)}>Убрать картинку</MenuItem>}
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
