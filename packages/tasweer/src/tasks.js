@@ -63,7 +63,11 @@ export function adopt({ text, more = [], pictures = [], answer = '', changes = [
 }
 
 function* walk(root, dir = '') {
-  for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+  let entries = []
+  try {
+    entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true })
+  } catch {} // It may not be read.
+  for (const e of entries) {
     if (SKIP.has(e.name) || /^\.env/.test(e.name)) continue
     const rel = path.posix.join(dir, e.name)
     if (e.isDirectory()) yield* walk(root, rel)

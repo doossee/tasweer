@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
+import { aside } from '../src/aside.js'
+import { detect, writtenIn } from '../src/config.js'
 import { openDesk } from '../src/desk.js'
 import { asked, own } from '../src/packages.js'
 import { platformOf, PLATFORMS } from '../src/platforms/index.js'
@@ -82,4 +84,32 @@ test('вид проекта узнаётся по его папке', () => {
   fs.writeFileSync(path.join(root, 'vite.config.mts'), '')
   assert.equal(platformOf(root).name, 'vite')
   assert.equal(new Set(PLATFORMS.map((p) => p.name)).size, PLATFORMS.length)
+})
+
+test('то, что редактор держит рядом с сайтом, не попадает в коммиты', () => {
+  const root = temp('aside')
+  const home = path.join(root, '.tasweer')
+  assert.equal(aside(root, 'nuxt'), path.join(home, 'nuxt'))
+  assert.equal(fs.readFileSync(path.join(home, '.gitignore'), 'utf8'), '*\n')
+  // What the person has written there stays.
+  fs.writeFileSync(path.join(home, '.gitignore'), 'drafts\n')
+  assert.equal(aside(root), home)
+  assert.deepEqual(fs.readdirSync(home).sort(), ['.gitignore', 'nuxt'])
+  assert.equal(fs.readFileSync(path.join(home, '.gitignore'), 'utf8'), 'drafts\n')
+})
+
+test('папку с кодом может назвать фреймворк, а Nuxt приносит Vue с собой', () => {
+  const root = temp('detect')
+  for (const file of ['components/ui/Button.vue', 'components/ui/Card.vue', 'src/readme.md']) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    fs.writeFileSync(path.join(root, file), '')
+  }
+  assert.deepEqual(detect(root), {})
+  assert.deepEqual(detect(root, '.'), { src: '.', ui: 'components/ui' })
+  const says = (dependencies) => {
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ dependencies }))
+    return writtenIn(root)
+  }
+  assert.deepEqual([says({ nuxt: '^4' }), says({ vue: '^3' }), says({ vue: '^3', react: '^19' }), says({ react: '^19' })], ['vue', 'vue', 'jsx', 'jsx'])
+  assert.deepEqual([says({ svelte: '^5' }), says({ '@sveltejs/kit': '^3', svelte: '^5' }), says({ svelte: '^5', react: '^19' }), says({})], ['svelte', 'svelte', 'jsx', 'jsx'])
 })

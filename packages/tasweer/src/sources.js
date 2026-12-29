@@ -5,7 +5,8 @@ const ENDS = '(?:png|apng|jpe?g|jfif|gif|webp|avif|svg|ico|bmp)'
 /** A file that a page can show as a picture. */
 export const isPicture = (file) => new RegExp(`\\.${ENDS}$`, 'i').test(file)
 
-const decoded = (text) => {
+/** An address as a person reads it. One that has a sign of its own in it stays as it is: `100%.jpg`. */
+export const decoded = (text) => {
   try {
     return decodeURIComponent(text)
   } catch {

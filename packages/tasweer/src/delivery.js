@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { called } from './called.js'
-import { checksOf, isCommand, managerOf, run, tail } from './checks.js'
+import { checksOf, isCommand, makerOf, managerOf, run, tail } from './checks.js'
 import { ask, dataOf } from './claude.js'
 import { whyNot } from './refusal.js'
 import { slug } from './slug.js'
@@ -93,6 +93,11 @@ function linkPackages(top, copy, folder) {
   }
   fs.mkdirSync(to, { recursive: true })
   for (const name of fs.readdirSync(from)) {
+    // No package has such a name. SvelteKit keeps there what it makes of the code, and through a link the copy would write that into the folder itself.
+    if (name.startsWith('$')) {
+      fs.cpSync(path.join(from, name), path.join(to, name), { recursive: true })
+      continue
+    }
     if (name.startsWith('@')) {
       fs.mkdirSync(path.join(to, name))
       for (const inner of fs.readdirSync(path.join(from, name))) link(path.join(name, inner))
@@ -125,6 +130,7 @@ export class Delivery {
    *   repo: ReturnType<typeof import('./git.js').git>,
    *   session: { id: string, name: string, sent?: Sent },
    *   checks?: (string | object)[],
+   *   src?: string,
    *   platform?: string,
    *   tools?: string[],
    *   off: string[],
@@ -586,13 +592,17 @@ export class Delivery {
   async furnish() {
     const { top, dir } = this
     const list = async (...args) => names(await this.git(['ls-files', '-z', ...args], { cwd: top, raw: true })).filter((f) => !f.includes('node_modules/'))
+    const { src = 'src' } = this.host
+    // Where the code has no one folder, what is made of it lies in those that git knows.
+    const folders = src === 'src' ? [src] : [...new Set((await list('--', this.folder)).map((f) => f.slice(this.prefix.length).match(/^([^./][^/]*)\//)?.[1]).filter(Boolean))]
     // Packages of Dart next to an app may have generated code too, and what its tools keep for themselves is not that.
     const isFlutter = fs.existsSync(path.join(top, this.folder, 'pubspec.yaml'))
-    const ignored = (await list('--others', '--ignored', '--exclude-standard', '--', isFlutter ? ':(glob)**/lib/**/*.dart' : `${this.prefix}src`)).filter((f) => !isFlutter || !DART_TOOLS.test(f))
+    const places = isFlutter ? [':(glob)**/lib/**/*.dart'] : [...folders.map((name) => this.prefix + name), `:(glob)${this.prefix}*.d.ts`]
+    const ignored = (await list('--others', '--ignored', '--exclude-standard', '--', ...places)).filter((f) => !isFlutter || !DART_TOOLS.test(f))
     // The same list that Claude Code goes by when it makes a worktree.
     const wanted = fs.existsSync(path.join(top, '.worktreeinclude')) ? await list('--others', '--ignored', '--exclude-from=.worktreeinclude') : []
     // Generated code often hides itself with a .gitignore of its own, and has to stay hidden from hooks that add everything.
-    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|vue|json|dart|gitignore)$/.test(f)), ...wanted]) {
+    for (const file of [...ignored.filter((f) => /\.([cm]?[jt]sx?|vue|svelte|json|dart|gitignore)$/.test(f)), ...wanted]) {
       const to = path.join(dir, file)
       if (fs.existsSync(to) || !fs.lstatSync(path.join(top, file), { throwIfNoEntry: false })?.isFile()) continue
       fs.mkdirSync(path.dirname(to), { recursive: true })
@@ -622,6 +632,8 @@ export class Delivery {
     const has = (name) => fs.existsSync(path.join(path.basename(at) === '_' ? path.dirname(at) : at, name))
     this.hooks = ['pre-commit', 'prepare-commit-msg', 'commit-msg'].filter(has)
     this.guarded = has('pre-push')
+    const maker = this.hooks.length || checksOf(this.dir, this.folder, this.host.checks).length ? makerOf(path.join(this.dir, this.folder)) : null
+    if (maker) await this.run('copy', maker, this.folder)
     if (!this.files.length) return
     let done = null
     const free = !this.commands.length

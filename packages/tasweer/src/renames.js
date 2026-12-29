@@ -5,7 +5,7 @@ import { isDart } from './dart/module.js'
 import { spaceAt } from './locales.js'
 
 const { posix } = path
-export const CODE = /\.([cm]?[jt]sx?|vue)$/
+export const CODE = /\.([cm]?[jt]sx?|vue|svelte)$/
 const STYLES = /\.(css|scss|sass|less)$/
 /**
  * What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`, and in Dart also `export 'a.dart'`, `part 'a.g.dart'`

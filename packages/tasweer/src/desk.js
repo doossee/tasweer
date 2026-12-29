@@ -29,7 +29,7 @@ import { EditError, unmarked } from './render.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
-import { isPicture } from './sources.js'
+import { decoded, isPicture } from './sources.js'
 import { FAILED } from './states.js'
 import { parseModule } from './parse.js'
 import { whyNot } from './refusal.js'
@@ -62,6 +62,8 @@ const STARTING = 'Запуск приложения'
  * @property {string} root folder of the project
  * @property {string} base the address that the site stands at, "/" as a rule
  * @property {string} [publicDir] folder with files that the site gives out as they are
+ * @property {string} [src] folder with the code, "." for the whole project, where the host knows it. tasweer.json may name another one
+ * @property {import('./project.js').Known} [known] what a framework tells of the project that its code does not say
  * @property {{ info(text: string): void, error(text: string): void }} logger
  * @property {Promise<string | null>} listening the address of the site, once it answers there. Null when it has none of its own
  * @property {(source: string, importer: string) => Promise<string | null>} resolve the file that an import leads to
@@ -89,8 +91,8 @@ const STARTING = 'Запуск приложения'
 export async function openDesk(host, settings = {}) {
   const { root, logger, publicDir = '' } = host
   adoptProject(root)
-  const options = readConfig(root, settings)
-  const project = (host.makeProject ?? ((about) => new Project(about)))({ root, options, base: host.base, publicDir, resolve: host.resolve })
+  const options = readConfig(root, settings, host.src)
+  const project = (host.makeProject ?? ((about) => new Project(about)))({ root, options, base: host.base, publicDir, resolve: host.resolve, known: host.known })
   await project.loadPalette()
   await servers.get(root)?.writing
   let sessions = new Sessions(root)
@@ -399,6 +401,7 @@ export async function openDesk(host, settings = {}) {
       checks: options.checks,
       platform: host.platform,
       tools: host.tools,
+      src: options.src,
       off: sessions.off,
       requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
       files,
@@ -947,7 +950,7 @@ export async function openDesk(host, settings = {}) {
     return state()
   }
 
-  const hasSet = (source) => Boolean(host.icons) && project.iconsIn(source) !== null
+  const hasSet = (source) => Boolean(host.icons) && project.hasSet(source)
 
   const routes = {
     model: () => state(),
@@ -971,7 +974,7 @@ export async function openDesk(host, settings = {}) {
     /** Sets of icons that the page does not know from the inside. */
     'icon-set': async ({ source }) => (hasSet(source) ? { all: await host.icons.all(source), used: host.icons.used?.(source) } : { all: null }),
     'icon-draw': async ({ source, names, look }) => ({ drawn: hasSet(source) ? await host.icons.draw(source, names, look) : null }),
-    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers })) ?? [] }),
+    'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers: makers.map(({ id, called, look }) => ({ called: [...new Set([(id && project.iconAt(id)?.name) ?? [], called].flat())], look })) })) ?? [] }),
     'picture-weigh': ({ all }) => project.images().weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>
@@ -1337,8 +1340,8 @@ export async function openDesk(host, settings = {}) {
       }
     },
   }
-  /** What there is to do when the server is closed. */
-  const ends = [() => closing.abort(), () => deliveries.forEach((d) => d.stop())]
+  /** What there is to do when the server is closed. Whoever listens comes back by themselves, and finds the next one. */
+  const ends = [() => closing.abort(), () => deliveries.forEach((d) => d.stop()), () => listeners.forEach((res) => res.end())]
   if (!process.env.TASWEER_OFFLINE) {
     const timer = setInterval(() => listeners.size && look(), 10 * 60_000)
     host.listening.then(look)
@@ -1412,9 +1415,14 @@ export async function openDesk(host, settings = {}) {
           return next(error)
         }
       }
-      const shared = publicDir && project.rel(path.join(publicDir, decodeURIComponent(route)))
-      // A picture of the drafts, by its address on the site or by its place in the code. One that has just been written the site may not know yet.
-      const shown = isPicture(route) && !url.searchParams.has('import') && [shared, decodeURIComponent(route).slice(1)].find((file) => file && project.holds(file))
+      const { behind, plain = (same) => same } = project.known
+      const [way] = plain(url.pathname + url.search).split(/[?#]/)
+      const at = decoded(way.replace(base, ''))
+      const shared = publicDir && project.rel(path.join(publicDir, at))
+      /** By its place in the code. */
+      const own = behind ? behind(way) : at.slice(1)
+      // A picture of the drafts. One that has just been written the site may not know yet.
+      const shown = isPicture(at) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
         if (!url.searchParams.has('v')) given.set(shown, digest(bytes))
@@ -1425,8 +1433,7 @@ export async function openDesk(host, settings = {}) {
       }
       if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
       // The page may also have asked for the address of a text in the code, and then for the text.
-      const own = decodeURIComponent(route).slice(1)
-      const text = [shared, isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
+      const text = [shared, own && isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
       if (text) {
         res.writeHead(200, { 'content-type': text.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         return res.end(project.shownText(text))
@@ -1548,11 +1555,14 @@ export async function openDesk(host, settings = {}) {
       return sessions
     },
     dataSource,
+    allowed,
     handle,
     allowed,
     seen,
     renew,
     isOld,
+    /** Says that a request of the site was not let through: it would have changed something where the data come from. */
+    blocked: (request) => tell('blocked', request),
     /** The page cannot change these words by itself, so it gets them in the usual way. */
     lost: ({ id }) => refresh(phrases.lost(id), false),
     close: () => ends.forEach((end) => end()),

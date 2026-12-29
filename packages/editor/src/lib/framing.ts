@@ -2,7 +2,7 @@
 import { useEffect, useReducer, useRef, useState } from "react"
 
 import type { Say } from "@/App"
-import { keptUrl, SITE, type EditInput, type Model, type Slot, type Whole } from "@/lib/api"
+import { keptUrl, pictureFiles, SITE, type EditInput, type Model, type Slot, type Whole } from "@/lib/api"
 import { isDrawing } from "@/lib/drawings"
 import { fileUrl } from "@/lib/flutter"
 import { slotOf } from "@/lib/kinds"
@@ -121,7 +121,7 @@ export function roundOf(dom: Element, seen: Rect): number[] {
 }
 
 /** Whether an address of the page is that of a file of the project. */
-const isAt = (src: string, file: string) => encodeURI(fileUrl(file)).endsWith(src.split("?")[0].slice(SITE.length - 1))
+const isAt = (src: string, file: string) => pictureFiles.get(src) === file || encodeURI(fileUrl(file)).endsWith(src.split("?")[0].slice(SITE.length - 1))
 /** What a picture of the page has been cut from, until that is in the files. */
 const wholeOf = (model: Model, src: string | null): Whole | null => (src && model.edits.find((e) => e.picture?.whole && isAt(src, e.picture.file!))?.picture!.whole) || null
 

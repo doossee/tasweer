@@ -1,6 +1,12 @@
 // Kinds of projects that Tasweer opens. Each has a file here that tells how to know such a project and how to start it, and
 // asks for all the rest only when it is started: the app for the desktop reads this list too, and it is not to wait for that.
+import fs from 'node:fs'
+import path from 'node:path'
+import { scriptsIn, starts } from '../packages.js'
 import { flutter } from './flutter.js'
+import { kit } from './kit.js'
+import { next } from './next.js'
+import { nuxt } from './nuxt.js'
 import { vite } from './vite.js'
 
 /**
@@ -8,6 +14,8 @@ import { vite } from './vite.js'
  * @property {string} name the editor gets it with the model, and hides what such projects do not have
  * @property {string} fits what has to be in such a project, for the person to read
  * @property {(dir: string) => boolean} isIn whether a folder holds such a project
+ * @property {string[]} [configs] names that the file with its settings may have
+ * @property {string[]} [programs] what the scripts of such a project start
  * @property {(root: string) => Promise<Found>} check looks whether it can be started, and throws a StartError that tells what is missing. What it finds goes to the two below
  * @property {(root: string, found: Found) => Promise<string>} begin writes tasweer.json when a project is opened for the first time. Returns what to tell the person about the project
  * @property {(root: string, found: Found, how: How) => Promise<string>} start returns the address of the site
@@ -22,10 +30,29 @@ import { vite } from './vite.js'
  */
 
 /** Those that are told by more than others come first: a site of theirs may have the marks of others too. @type {Platform[]} */
-export const PLATFORMS = [flutter, vite]
+export const PLATFORMS = [flutter, nuxt, next, kit, vite]
 
 /** What can be opened, in a sentence. */
 export const FITS = PLATFORMS.toReversed().map(({ fits }) => fits).join(', ')
 
-/** What kind of project a folder holds. */
-export const platformOf = (dir) => PLATFORMS.find((platform) => platform.isIn(dir)) ?? null
+/** What tasweer.json says of it. */
+function saidIn(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, 'tasweer.json'), 'utf8')).platform
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * What kind of project a folder holds. It may have the marks of several: settings that are left from another time, or that only its tests need.
+ * Then it is the one that its own scripts start.
+ */
+export function platformOf(dir) {
+  const found = PLATFORMS.filter((platform) => platform.isIn(dir))
+  if (found.length < 2) return found[0] ?? null
+  const said = saidIn(dir)
+  const started = () => scriptsIn(dir).flatMap((line) => found.find(({ programs = [] }) => programs.length && starts(line, ...programs)) ?? [])[0]
+  const isSet = ({ configs = [] }) => configs.some((file) => fs.existsSync(path.join(dir, file)))
+  return found.find(({ name }) => name === said) ?? started() ?? found.find(isSet) ?? found[0]
+}

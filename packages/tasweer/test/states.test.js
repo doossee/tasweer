@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import vm from 'node:vm'
-import { states, STATE_KEY } from '../src/states.js'
+import { rulesOf, states, STATE_KEY } from '../src/states.js'
 
 /** A page with the script in it, whose server always has two records. */
 function page(state, { framed = true } = {}) {
   const asked = []
+  const told = []
   class XMLHttpRequest {
     get responseText() { return '' }
     get response() { return '' }
@@ -14,7 +15,7 @@ function page(state, { framed = true } = {}) {
   }
   const window = {
     parent: null,
-    fetch: async (url) => (asked.push(url), Response.json({ total: 2, hasMore: true, items: [{ id: 1 }, { id: 2 }], owner: { name: 'A', roles: ['x'] } })),
+    fetch: async (url, init) => (asked.push(url), told.push(new Headers(init?.headers).get('x-tasweer-state')), Response.json({ total: 2, hasMore: true, items: [{ id: 1 }, { id: 2 }], owner: { name: 'A', roles: ['x'] } })),
   }
   window.parent = framed ? {} : window
   vm.runInNewContext(states('/'), {
@@ -22,7 +23,7 @@ function page(state, { framed = true } = {}) {
     location: { href: 'http://localhost:5173/list', origin: 'http://localhost:5173' },
     sessionStorage: { getItem: (key) => (key === STATE_KEY ? state : null) },
   })
-  return { window, asked }
+  return { window, asked, told }
 }
 
 test('пустое состояние: списки без записей, остальное на месте', async () => {
@@ -55,4 +56,32 @@ test('вход, файлы сайта и страница вне редакто�
   const { window, asked } = page('error', { framed: false })
   await window.fetch('/api/items')
   assert.equal(asked.length, 1)
+})
+
+test('куски страницы, которые собирает сервер сайта, он собирает с тем же состоянием', async () => {
+  const { window, told } = page('empty')
+  const answers = [
+    await window.fetch('/teas?_rsc=1a2b', { headers: { rsc: '1' } }),
+    await window.fetch('/_next/data/development/teas.json'),
+    await window.fetch(new Request('http://localhost:5173/teas', { method: 'POST', headers: { 'next-action': 'a1' } })),
+  ]
+  assert.deepEqual(told, ['empty', 'empty', 'empty'])
+  assert.equal((await answers[1].json()).items.length, 2, 'и второй раз их никто не меняет')
+  assert.equal(window.tasweerState.caught, 0)
+  await window.fetch('/logo.svg')
+  await window.fetch('https://other.example/teas?_rsc=1a2b')
+  assert.deepEqual(told.slice(3), [null, null], 'остальным об этом знать незачем')
+})
+
+test('данные, которые сайт взял без запроса, тоже становятся пустыми, что бы в них ни лежало', async () => {
+  const { empty } = rulesOf('empty')
+  class Money {
+    count = 3
+  }
+  const [day, money] = [new Date(0), new Money()]
+  const given = { rows: [1], total: 5, day, money, byId: new Map([[1, 'чай']]), tags: new Set(['чёрный']), bare: Object.assign(Object.create(null), { count: 2 }), later: Promise.resolve({ items: [1], hasMore: true }) }
+  const { later, ...rest } = empty(given)
+  assert.deepEqual(rest, { rows: [], total: 0, day, money, byId: new Map(), tags: new Set(), bare: { count: 0 } })
+  assert.deepEqual(await later, { items: [], hasMore: false })
+  assert.equal(given.byId.size, 1, 'у самого сайта всё осталось')
 })

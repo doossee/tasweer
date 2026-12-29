@@ -1,6 +1,7 @@
-// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of Vue in the same shape, or what stands for the widgets of Flutter.
+// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
 import { mirrorRoot, placedLook, widgetsAt } from './flutter'
+import { markedFiberOf, markedRoot } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
@@ -19,14 +20,14 @@ export type Fiber = {
   sibling: Fiber | null
   alternate?: Fiber | null
   /** The component that has made it. */
-  _debugOwner?: Fiber | null
+  _debugOwner?: Fiber | Remote | null
   /** The components that have worked on the server and have left only this, the farthest first. */
   _debugInfo?: Remote[] | null
 }
 /** What React tells the browser of a component that has worked on the server. */
 export type Remote = { name?: string; props?: Record<string, unknown> | null; owner?: Remote | null; tag?: undefined }
 /** What React knows of a piece of the page. */
-export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? ''] ?? vueFiberOf(dom)
+export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | undefined>)[Object.keys(dom).find((key) => key.startsWith('__reactFiber$')) ?? ''] ?? vueFiberOf(dom) ?? markedFiberOf(dom)
 
 /** Kinds of fibers that are elements of the page. */
 export const HOST_TAGS = new Set([5, 26, 27])
@@ -46,7 +47,15 @@ export function sentFrom(words: Node): string[] {
   return ids
 }
 
-export function readTree(doc: Document): Tree {
+const isWithin = (node: TreeNode | null, outer: TreeNode): boolean => node === outer || Boolean(node && isWithin(node.parent, outer))
+const isRemote = (maker: Fiber | Remote): maker is Remote => maker.tag === undefined
+/** What tells one kind of components from another. */
+const kindOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.name : maker.type)
+/** What stands behind a fiber, the farthest first: components that have worked on the server, and the fiber itself. */
+const makersOf = (fiber: Fiber): (Fiber | Remote)[] => [...(fiber._debugInfo ?? []).filter(({ name, props }) => name && props), fiber]
+
+/** @param model what the code says of the blocks, for a page that tells little of itself */
+export function readTree(doc: Document, model?: Model): Tree {
   const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
   const add = (node: TreeNode) => {
     ;(node.parent ? node.parent.children : tree.roots).push(node)
@@ -56,24 +65,31 @@ export function readTree(doc: Document): Tree {
     else tree.byId.set(node.id, [node])
     return node
   }
-  const standing = new Map<Fiber, TreeNode>()
+  const standing = new Map<Fiber | Remote, TreeNode>()
   /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
-  const handed = (id: string, { type, _debugOwner: by }: Fiber) => {
-    const outer = by && (standing.get(by) ?? standing.get(by.alternate!))
-    return outer?.id === id && by!.type !== type ? { of: outer.of ?? outer } : null
+  const handed = (id: string, maker: Fiber | Remote) => {
+    const by = isRemote(maker) ? maker.owner : maker._debugOwner
+    const outer = by && (standing.get(by) ?? (isRemote(by) ? undefined : standing.get(by.alternate!)))
+    return outer?.id === id && kindOf(by!) !== kindOf(maker) ? { of: outer.of ?? outer } : null
   }
 
   const walk = (first: Fiber | null, parent: TreeNode | null, pending: TreeNode[]) => {
     for (let fiber = first; fiber; fiber = fiber.sibling) {
       let node = parent
       let waiting = pending
-      const id = fiber.memoizedProps?.['data-tsv']
-      // A component hands its id down to its own root element: that is still the same node.
-      if (typeof id === 'string' && parent?.id !== id) {
-        node = add({ id, parent, children: [], doms: [], ...handed(id, fiber) })
-        waiting = [...pending, node]
+      for (const maker of makersOf(fiber)) {
+        const id = isRemote(maker) ? maker.props?.['data-tsv'] : maker.memoizedProps?.['data-tsv']
+        if (typeof id !== 'string') continue
+        // What has worked on the server may have left several things that stand side by side, and each of them tells of it.
+        const own = isRemote(maker) ? standing.get(maker) : undefined
+        if (own && isWithin(node, own)) continue
+        // A component hands its id down to its own root element: that is still the same node.
+        if (own || node?.id !== id) {
+          node = own ?? add({ id, parent: node, children: [], doms: [], ...handed(id, maker) })
+          waiting = [...waiting, node]
+        }
+        standing.set(maker, node!)
       }
-      if (typeof id === 'string') standing.set(fiber, node!)
       if (HOST_TAGS.has(fiber.tag)) {
         const dom = fiber.stateNode as Element
         for (const n of waiting) n.doms.push(dom)
@@ -84,13 +100,15 @@ export function readTree(doc: Document): Tree {
     }
   }
 
-  for (const el of doc.querySelectorAll('body, body > *')) {
-    const key = Object.keys(el).find((k) => k.startsWith('__reactContainer$'))
+  // An app may be the whole page.
+  for (const at of [doc, ...doc.querySelectorAll('body, body > *')]) {
+    const key = Object.keys(at).find((k) => k.startsWith('__reactContainer$'))
     if (!key) continue
-    const container = (el as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]
+    const container = (at as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]
     walk(container.stateNode.current.child, null, [])
   }
   for (const root of vueRoots(doc)) walk(root, null, [])
+  walk(markedRoot(doc, model?.elements), null, [])
 
   const plant = (holder: Element, parent: TreeNode | null) => {
     for (const dom of holder.children) {
@@ -104,6 +122,9 @@ export function readTree(doc: Document): Tree {
   if (mirror) plant(mirror, null)
   return tree
 }
+
+/** Whether some of the page has come from the server and still waits for its app to take it over: until then nothing is known of its blocks but how they look. */
+export const isAsleep = (doc: Document, tree: Tree) => [...doc.querySelectorAll('[data-tsv]')].some((dom) => !tree.byDom.has(dom))
 
 /** Whether the page still consists of the same blocks, whatever happened to their looks and texts. */
 export const sameTree = (a: Tree, b: Tree) =>

@@ -28,5 +28,8 @@
   },
   "bin": {
     "tasweer": "./bin/tasweer.js"
+  },
+  "devDependencies": {
+    "svelte": "5.63.0"
   }
 }

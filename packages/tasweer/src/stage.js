@@ -4,19 +4,14 @@
 /** An app that never gets to its pages, say without a sign-in, gives way to the bare stage. */
 const PATIENCE = 5000
 
-export function stageModule(model, { css, wrap = [], gate }) {
-  const components = Object.values(model.components).filter((c) => c.system && c.exported)
-  const files = [...new Set(components.map((c) => c.file))]
-  return `
-import * as React from 'react'
-import { createRoot } from 'react-dom/client'
-${css.endsWith('.css') ? `import ${JSON.stringify(css)}` : ''}
-${files.map((file, i) => `import * as m${i} from ${JSON.stringify(`/${file}`)}`).join('\n')}
-${gate?.router ? `import { MemoryRouter } from ${JSON.stringify(gate.router)}` : ''}
-${wrap.map((w, i) => `import { ${w.split('#')[1]} as Wrap${i} } from ${JSON.stringify(`/${w.split('#')[0]}`)}`).join('\n')}
+const shownIn = (model) => Object.values(model.components).filter((c) => c.system && c.exported)
+const importsOf = (files, fileAt) => files.map((file, i) => `import * as m${i} from ${JSON.stringify(fileAt(file))}`).join('\n')
+const wrapsOf = (wrap, fileAt) => wrap.map((w, i) => `import { ${w.split('#')[1]} as Wrap${i} } from ${JSON.stringify(fileAt(w.split('#')[0]))}`).join('\n')
 
-const wrappers = [${[...(gate?.router ? ['MemoryRouter'] : []), ...wrap.map((_, i) => `Wrap${i}`)].join(', ')}]
-const store = (window.tasweerStage ??= { spec: { sections: [] }, listeners: new Set() })
+/** What stands on the stage. The editor tells it through the window. */
+const pieces = (components, files, wrappers) => `
+const wrappers = [${wrappers.join(', ')}]
+const store = typeof window === 'undefined' ? { spec: { sections: [] }, listeners: new Set() } : (window.tasweerStage ??= { spec: { sections: [] }, listeners: new Set() })
 store.components = {
 ${components.map((c) => `  ${JSON.stringify(c.key)}: m${files.indexOf(c.file)}[${JSON.stringify(c.name)}],`).join('\n')}
 }
@@ -40,8 +35,9 @@ function Cell({ cell }) {
 }
 
 const listen = (f) => (store.listeners.add(f), () => store.listeners.delete(f))
+const specNow = () => store.spec
 function Stage() {
-  const spec = React.useSyncExternalStore(listen, () => store.spec)
+  const spec = React.useSyncExternalStore(listen, specNow, specNow)
   React.useEffect(() => void (store.ready = true), [])
   // Over whatever the app lays out for its pages, with a scroll of its own.
   return h('div', { 'data-scroll': '', style: { position: 'fixed', inset: 0, overflow: 'auto', textAlign: 'start' } }, h('div', { style: { padding: 32, display: 'grid', gap: 32 } }, spec.sections.map((s) =>
@@ -53,10 +49,48 @@ const Inside = () => wrappers.reduceRight((inner, W) => h(W, null, inner), h(Sta
 store.render = (spec) => {
   store.spec = spec
   for (const f of store.listeners) f()
-}
+}`
+
+export function stageModule(model, { css, wrap = [], gate, fileAt = (file) => `/${file}` }) {
+  const components = shownIn(model)
+  const files = [...new Set(components.map((c) => c.file))]
+  return `
+import * as React from 'react'
+import { createRoot } from 'react-dom/client'
+${css ? `import ${JSON.stringify(css)}` : ''}
+${importsOf(files, fileAt)}
+${gate?.router ? `import { MemoryRouter } from ${JSON.stringify(gate.router)}` : ''}
+${wrapsOf(wrap, fileAt)}
+${pieces(components, files, [...(gate?.router ? ['MemoryRouter'] : []), ...wrap.map((_, i) => `Wrap${i}`)])}
 ${gate ? `globalThis.tasweerInside = Inside
 setTimeout(() => store.ready || location.replace('?plain'), ${PATIENCE})` : `store.root ??= createRoot(document.getElementById('stage'))
 store.root.render(h(Inside))`}
 import.meta.hot?.accept()
 `
+}
+
+/**
+ * The same as a component, for a framework that builds the page around it by itself.
+ * @param {{ wrap?: string[], fileAt(file: string): string, isFit(component: { key: string, file: string, name: string }): boolean }} how `isFit` tells whether the browser can take this one
+ * @returns {{ code: string, files: string[] }}
+ */
+export function stagePart(model, { wrap = [], fileAt, isFit }) {
+  const components = shownIn(model).filter(isFit)
+  const files = [...new Set(components.map((c) => c.file))]
+  const code = `'use client'
+import * as React from 'react'
+${importsOf(files, fileAt)}
+${wrapsOf(wrap, fileAt)}
+${pieces(components, files, wrap.map((_, i) => `Wrap${i}`))}
+
+export default function TasweerStage() {
+  const at = React.useRef(null)
+  React.useEffect(() => {
+    // The menus of the site would lie over it, and are nothing that it shows.
+    for (let el = at.current; el && el !== document.body; el = el.parentElement) for (const other of el.parentElement.children) if (other !== el && other.style) other.style.display = 'none'
+  }, [])
+  return h('div', { ref: at, 'data-tasweer-stage': '' }, h(Inside))
+}
+`
+  return { code, files }
 }

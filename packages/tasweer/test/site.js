@@ -53,9 +53,10 @@ import('node:fs').then(async ({ default: fs }) => {
 
 /**
  * A project with the editor's server and a stand-in for Claude Code that runs `script`. A shared
- * project is in git and has a server that others work with too. `plugins` are those of the project itself.
+ * project is in git and has a server that others work with too. `plugins` are those of the project itself,
+ * and `pluginsFor` makes all of them for a site of a framework.
  */
-export async function open(script, { inside = '', files = {}, shared = false, plugins = [] } = {}) {
+export async function open(script, { inside = '', files = {}, shared = false, plugins = [], pluginsFor = () => [...plugins, tasweer({}, true)] } = {}) {
   const top = temp('talk')
   const root = path.join(top, inside)
   const put = (name, text, at = root) => {
@@ -77,7 +78,7 @@ export async function open(script, { inside = '', files = {}, shared = false, pl
   }
   const claude = standIn(script)
   process.env.TASWEER_OFFLINE = '1'
-  const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: [...plugins, tasweer({}, true)], server: { port: 0, host: '127.0.0.1' }, optimizeDeps: { noDiscovery: true } })
+  const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: pluginsFor(root), server: { port: 0, host: '127.0.0.1' }, optimizeDeps: { noDiscovery: true } })
   await server.listen()
   const url = `http://127.0.0.1:${server.httpServer.address().port}`
   const call = async (name, body) => {

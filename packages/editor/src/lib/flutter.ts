@@ -32,6 +32,14 @@ type Mirror = {
 export type Behind = 'opens' | 'closes'
 /** An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. `files` are the places of the project that have led to that, and `said` is what the app has written down so far. */
 export type Start = { state: 'comes' | 'failed' | 'waits'; problem: string | null; files: string[]; said: string[] }
+/** How an app is, beside its page. One that is `unbuilt` shows an older code. */
+export type Condition = { unbuilt: boolean; behind: Behind | null; start: Start | null }
+export const WELL: Condition = { unbuilt: false, behind: null, start: null }
+/** The condition that the page has told of, or the one before when nothing in it is new. A site tells of none. */
+export const conditionNow = (was: Condition, told: Condition | null = null): Condition => {
+  const now = told ?? WELL
+  return was.unbuilt === now.unbuilt && was.behind === now.behind && was.start === now.start ? was : now
+}
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
 
 /** Where these elements are. */

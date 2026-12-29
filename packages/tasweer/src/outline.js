@@ -6,7 +6,6 @@ import { isDart, librariesNow } from './dart/module.js'
 import { outlineDart } from './dart/outline.js'
 import { isSet } from './icons.js'
 import { isComment, parseSource, renderedText, tagName } from './parse.js'
-import { isSfc, parseSfc } from './sfc.js'
 import { recent } from './recent.js'
 import { noted, seated, summed, unitAt } from './tree.js'
 
@@ -180,8 +179,8 @@ export const outline = recent((file, code) => {
     let root
     if (isDart(file)) return outlineDart(file, code)
     if (isData(file)) root = new Reader(code).unit(parseExpression(code), 'value')
-    else if (/\.([cm]?[jt]sx?|vue)$/i.test(file)) {
-      const ast = isSfc(file) ? parseSfc(code, file, true) : parseSource(code, file)
+    else if (/\.([cm]?[jt]sx?|vue|svelte)$/i.test(file)) {
+      const ast = parseSource(code, file, true)
       root = new Reader(code, ast.program).unit(ast.program, 'file')
       noted(root, ast.comments ?? [])
     } else return null

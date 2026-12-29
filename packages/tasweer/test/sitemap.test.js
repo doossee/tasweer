@@ -80,6 +80,14 @@ export const router = createBrowserRouter([{ element: <Shell />, children: [
   return new Project({ root, resolve })
 }
 
+test('адреса Vue Router записаны так же, как у остальных', () => {
+  const routes = (code) => routesIn('src/router.ts', `import Tea from './Tea.vue'\nexport default createRouter({ routes: [${code}] })`).map((r) => r.path)
+  assert.deepEqual(routes("{ path: '/teas/:id(\\\\d+)', component: Tea }, { path: '/me/:tab(all|new)?', component: Tea }, { path: '/docs/:slug(.*)*', component: Tea }, { path: '/files/:name(.+)', component: Tea }"), ['/teas/:id', '/me', '/docs/:slug*', '/files/:name+'])
+  // Страница о том, что такой страницы нет, адреса не имеет, а сайт с одной страницей на все адреса так и записан.
+  assert.deepEqual(routes("{ path: '/', component: Tea }, { path: '/:pathMatch(.*)*', component: () => import('./views/NotFound.vue') }"), ['/'])
+  assert.deepEqual(routes("{ path: '/:slug(.*)*', component: Tea }"), ['/:slug*'])
+})
+
 test('words are found on the pages that say them', async () => {
   const project = site()
   const find = async (text, page) => (await project.search({ text, page })).found.map((f) => [f.text, f.pages])

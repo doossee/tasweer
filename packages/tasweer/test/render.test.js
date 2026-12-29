@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { createTwoFilesPatch } from 'diff'
 import { changeClasses, classKey, isToken, knowSizes, layoutClasses } from '../src/classes.js'
 import { parseModule } from '../src/parse.js'
 import { git } from '../src/git.js'
@@ -522,6 +523,36 @@ test('rewritten code keeps the ids of what stayed', async () => {
   assert.equal(fs.existsSync(path.join(p.root, 'src/Extra.tsx')), false)
   p.unstage(p.edits.at(-1).uid)
   assert.deepEqual(p.edits.map((e) => e.type), ['text'])
+})
+
+test('правка кода встаёт на место и там, где рядом ушли импорты, которые больше не нужны', async () => {
+  const code = `import a from './a.png'
+import b from './b.png'
+import c from './c.png'
+
+const items = ['чай', 'кофе']
+
+export function Page() {
+  return (
+    <main>
+      <img src={a} />
+      <img src={b} />
+      <p>{items.join()}</p>
+    </main>
+  )
+}
+`
+  const mod = parseModule('src/Page.tsx', code)
+  const [a, b] = [...mod.elements.values()].filter((e) => e.tag === 'img').map((e) => e.id)
+  const removed = [a, b].map((id, i) => ({ type: 'remove', id, uid: `r${i}` }))
+  const before = output(mod, fold(mod, removed).draft)
+  assert.doesNotMatch(before, /[ab]\.png/)
+  // It is made of what goes into the file, and played over a draft that still has the imports.
+  const patch = createTwoFilesPatch('a', 'a', before, before.replace("'кофе'", "'какао'"), '', '', { context: 3 })
+  const { draft, failed } = fold(mod, [...removed, { type: 'patch', uid: 'p', patch }])
+  assert.equal(failed.size, 0)
+  assert.equal(output(mod, draft), before.replace("'кофе'", "'какао'"))
+  assert.match(output(mod, draft), /c\.png/, 'этот не был нужен и раньше, а чужое остаётся')
 })
 
 test('phrases are found and changed in every kind of translation file', async () => {

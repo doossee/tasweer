@@ -14,9 +14,10 @@ import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { CALLED } from "@/lib/called"
+import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
-import { type Behind, isApp, mirrorOf, type Start } from "@/lib/flutter"
+import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -31,7 +32,7 @@ import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -97,8 +98,8 @@ type Props = {
   writing: string | null
   onWriting(): void
   onNavigate(path: string): void
-  /** What the page has stumbled over, or null while it is all right. An app that cannot be made with the code of now is `unbuilt`: the page shows an older one. A window of it may be `behind` the code. One that does not come to its first page is stuck at its `start`. */
-  onHealth(problem: string | null, unbuilt?: boolean, behind?: Behind | null, start?: Start | null): void
+  /** What the page has stumbled over, or null while it is all right. It is `posed` when it was asked to show itself without its data, and has no view for that. An app tells of itself too. */
+  onHealth(problem: string | null, posed: boolean, app?: Condition | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
@@ -160,11 +161,14 @@ type Held = {
 type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
+/** So often a page that still waits for its app is looked at again. It takes about a minute, and any change on the page begins it anew. */
+const TRIES = 20
 
-/** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. */
+/** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. A page that stumbles because it was asked to has nothing wrong with it. */
 const hush = (d: Document, { stuck }: Git) => {
-  const overlay = d.querySelector<HTMLElement>("vite-error-overlay")
-  if (overlay) overlay.style.display = stuck?.here ? "none" : ""
+  const complaint = complaintIn(d)
+  if (complaint) complaint.el.style.display = stuck?.here || !complaint.message || (isPosed(d) && !complaint.built) ? "none" : ""
+  return complaint
 }
 
 /** The background of a page, which is white when it has none. */
@@ -268,6 +272,8 @@ export function DeviceFrame(props: Props) {
   const [coming, setComing] = useState(true)
 
   const doc = () => iframe.current?.contentDocument ?? null
+  /** The page that has come. One that a server sends in pieces says so before the last of them is there, and the browser says it once more. */
+  const here = useRef<Document | null>(null)
 
   const onLoad = useCallback(() => {
     moving.current = false
@@ -275,18 +281,22 @@ export function DeviceFrame(props: Props) {
     // The page of an app is there long before the app has something to show on it.
     const isComing = () => mirrorOf(d)?.start?.state === 'comes'
     setComing(isComing())
-    if (!d?.defaultView) return
+    if (!d?.defaultView || here.current === d) return
+    here.current = d
     d.defaultView.addEventListener('pagehide', () => setComing(true))
     fault.current = null
     left.current = null
     const health = (tree: Tree) => {
-      hush(d, latest.current.model.git)
-      const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
+      const complaint = hush(d, latest.current.model.git)
+      if (complaint?.el.shadowRoot) watcher.observe(complaint.el.shadowRoot, COMPLAINING)
       // A click puts it away, and the page is as empty as before.
-      if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
+      if (complaint?.message && !fault.current?.caught) fault.current = { message: complaint.message, at: performance.now(), caught: false }
+      const { message = null, caught = false } = fault.current ?? {}
+      const empty = !tree.roots.length
+      if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
       const mirror = mirrorOf(d)
       setComing(isComing())
-      latest.current.onHealth(overlay || mirror?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null), mirror?.isUnbuilt, mirror?.behind, isComing() ? null : mirror?.start)
+      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror && { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start })
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -297,6 +307,9 @@ export function DeviceFrame(props: Props) {
     let texts = false
     /** The page is not read again before this moment, however often it changes. */
     let rest = 0
+    let waking = 0
+    let patience = 100
+    let tries = 0
     const refresh = () => {
       if (queued) return
       queued = true
@@ -305,7 +318,7 @@ export function DeviceFrame(props: Props) {
           queued = false
           if (doc() !== d) return
           const start = performance.now()
-          const next = readTree(d)
+          const next = readTree(d, latest.current.model)
           const tree = read.current && sameTree(read.current, next) ? read.current : next
           read.current = tree
           setTree(tree)
@@ -317,6 +330,10 @@ export function DeviceFrame(props: Props) {
           follow()
           const now = performance.now()
           rest = now + Math.max(200, (now - start) * 10)
+          // An app that takes over a page of the server changes nothing on it, so nothing tells of that.
+          clearTimeout(waking)
+          // Blocks that the site has put on the page as ready markup stay unknown to its app for good.
+          if (tries++ < TRIES && isAsleep(d, tree)) waking = window.setTimeout(refresh, (patience = Math.min(patience * 1.5, 5000)))
         })
       const wait = rest - performance.now()
       if (wait > 0) setTimeout(run, wait)
@@ -337,9 +354,12 @@ export function DeviceFrame(props: Props) {
       // While someone types, the page is not what it will be. The end of typing counts as a change.
       if (typing.current || records.every((r) => r.attributeName === 'style')) return follow()
       texts ||= records.some((r) => r.type === 'characterData' || r.type === 'childList')
+      patience = 100
+      tries = 0
       refresh()
     }
-    new MutationObserver(changed).observe(d, {
+    const watcher = new MutationObserver(changed)
+    watcher.observe(d, {
       childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'],
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
@@ -395,6 +415,14 @@ export function DeviceFrame(props: Props) {
       if (said.some((part) => typeof part === 'string' && part.includes('The above error occurred in'))) failed((said.find((part) => (part as Error | null)?.message) as Error | undefined)?.message, true)
       error.apply(log, said)
     }
+    const heard = () => {
+      if (faultIn(d) !== undefined) return failed(faultIn(d), true)
+      // The part that was broken is made anew.
+      fault.current = null
+      refresh()
+    }
+    d.defaultView.addEventListener(FAULT, heard)
+    if (faultIn(d) !== undefined) heard()
     keepKeys()
     d.fonts.ready.then(refresh)
     refresh()
@@ -408,7 +436,7 @@ export function DeviceFrame(props: Props) {
   useEffect(() => {
     if (!fault.current || performance.now() - fault.current.at < 1500) return
     fault.current = null
-    latest.current.onHealth(null)
+    latest.current.onHealth(null, false)
   }, [model.edits, path])
 
   // Follow links clicked in "use the site" mode, so both frames stay on one page.

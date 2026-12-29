@@ -9,24 +9,26 @@ import { aboutOf, stageAbout } from './about.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
-import { readCss, tailwindColors } from './styles.js'
-import { createTwoFilesPatch } from 'diff'
+import { isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
+import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
-import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icons.js'
+import { apartIn, changeIconIn, findIcon, fromSet, iconOf, isSet, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
+import { isTyped } from './imports.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findSaid, isProse, isText, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
-import { markupIn } from './dialect.js'
-import { isVue } from './config.js'
-import { isSfc } from './sfc.js'
-import { ownKeys, parseModule, parseSource, readExports } from './parse.js'
-import { functionOf, handsOwn, hooksIn, reach } from './reach.js'
+import { dialectOf, langOf } from './dialect.js'
+import { RESULTS, writtenIn } from './config.js'
+import { pascal } from './sfc.js'
+import { isSfc, ownKeys, parseModule, parseSource, readExports } from './parse.js'
+import { hasMarkup, isMarkup } from './react.js'
+import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
@@ -35,6 +37,7 @@ import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, va
 import { isPicture, names } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
+import { readAs } from './sveltefile.js'
 import { stockOf, themeOf } from './theme.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
@@ -54,12 +57,29 @@ const grouped = (list, keyOf) => {
 
 const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
 
-function* walk(dir) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+/** All files of a folder, without those of the folders in `apart`. */
+function* walk(dir, apart = new Set(), isInner = false) {
+  let entries = []
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    // Somebody else's folder in it may not be opened, and with another branch one may be gone by now.
+    if (!isInner) throw error
+  }
+  for (const entry of entries) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) yield* walk(full)
-    else yield full
+    if (!entry.isDirectory()) yield full
+    else if (!apart.has(full)) yield* walk(full, apart, true)
+  }
+}
+/** What a file holds. Nothing, when it is gone by now. */
+const textAt = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return ''
   }
 }
 
@@ -136,14 +156,35 @@ const askIn = (name, pick, run) => {
 /** What the person has chosen and no edit of theirs reaches. */
 const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: patchOf(file, rest.from, rest.to) }] : [])
 
+/** Folders inside of the code that are not a part of it. */
+const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
+
+/**
+ * What a framework tells of a project that its code does not say. It may change at any time.
+ * @typedef {object} Known
+ * @property {() => Map<string, { file: string, imported: string }>} [names] components that every file may use without an import, by the names they have there
+ * @property {() => { path: string, own: string[], around: string[] }[]} [pages] the pages, with the files that each of them is made of and those of what it stands in
+ * @property {() => boolean} [tailwind] whether the styles of Tailwind are there although no style sheet of the project says so
+ * @property {Record<string, string>} [folders] what the code calls folders of the project from any place in it: `{ '~/': 'app/' }`
+ * @property {boolean} [loose] whether elements of React may stand in a plain .js too
+ * @property {RegExp} [addressed] tags of components that take pictures by their address alone, and none that is imported
+ * @property {{ address: string, tag: string, from: string, takes: RegExp }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`
+ * @property {boolean} [based] whether the code itself writes the address of the site before those of the public folder, and nobody else puts it there
+ * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
+ * @property {(file: string) => boolean} [still] whether the markup of a file is made on the server only. Nothing in it can answer to what a person does
+ * @property {(address: string) => string} [plain] a picture may come through a service that makes it smaller: its address without that
+ * @property {() => string[]} [made] folders of the project that the framework puts what it makes of the site in
+ */
+
 export class Project {
   /**
-   * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options, base?: string, publicDir?: string }} options
+   * @param {{ root: string, resolve: (source: string, importer: string) => Promise<string | null>, options?: import('./config.js').Options, base?: string, publicDir?: string, known?: Known }} options
    *   `base` is the address that the site stands at, and `publicDir` the folder with files that it gives out as they are
    */
-  constructor({ root, resolve, options = {}, base = '/', publicDir = '' }) {
+  constructor({ root, resolve, options = {}, base = '/', publicDir = '', known = {} }) {
     this.root = root
     this.base = base
+    this.known = known
     /** The public folder from the project, when it is in it. */
     this.shared = publicDir.startsWith(root + path.sep) ? this.rel(publicDir) : null
     /** Pictures that wait for the edits to be written. */
@@ -153,9 +194,10 @@ export class Project {
     /** Files with long texts and data that the page is made of. */
     this.loaded = () => []
     this.src = path.join(root, options.src ?? 'src')
-    this.vue = isVue(root)
-    /** Files beside the components of Vue with the looks that those can have: `buttonVariants` in button/index.ts. */
-    this.styled = this.vue && fs.existsSync(this.src) ? this.findStyled([...walk(this.src)]) : new Set()
+    /** How its components are written. Those of Vue and Svelte have a file each. */
+    this.lang = writtenIn(root)
+    if (this.lang === 'svelte') readAs(root)
+    this.unnamed = fs.existsSync(this.src) ? this.findUnnamed(this.files()) : new Set()
     this.resolve = resolve
     this.options = options
     this.uiDir = options.ui ?? 'src/components/ui'
@@ -179,14 +221,28 @@ export class Project {
     return posix(path.relative(this.root, file))
   }
 
-  isSource(file) {
-    if (!file.startsWith(this.src + path.sep)) return false
-    if (isSfc(file)) return true
-    return this.vue ? this.styled.has(file) : /\.[jt]sx$/.test(file) && !/\.(test|spec|stories)\.[jt]sx$/.test(file)
+  /** Everything where the code is. When that is the whole project, what has been made of it and what the site gives out as it is stands there too, and is no code. */
+  files() {
+    if (path.relative(this.root, this.src)) return [...walk(this.src)]
+    return [...walk(this.src, new Set([...RESULTS, ...(this.known.made?.() ?? []), ...(this.shared ? [this.shared] : [])].map((dir) => path.join(this.root, dir))))]
   }
 
-  findStyled(files) {
-    return new Set(files.filter((file) => /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\bcva\s*\(/.test(fs.readFileSync(file, 'utf8'))))
+  /** @param {() => string} [codeOf] the code of a file that is about to be there */
+  isSource(file, codeOf) {
+    if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
+    if (isSfc(file) || this.unnamed.has(file) || (this.lang === 'jsx' && isMarkup(file))) return true
+    // What the drafts have added is what it was taken for when it came.
+    return this.edits.some((e) => e.created && e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
+  }
+
+  /** Whether a file holds something to edit although its name does not tell: beside the components of Vue and Svelte those with the looks that a component can have, `buttonVariants` in button/index.ts, and with some frameworks a plain .js with elements in it. */
+  isUnnamed(file, codeOf) {
+    if (this.lang !== 'jsx') return /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\b(cva|tv)\s*\(/.test(codeOf())
+    return Boolean(this.known.loose) && /\.[cm]?js$/.test(file) && hasMarkup(file, codeOf())
+  }
+
+  findUnnamed(files) {
+    return new Set(files.filter((file) => this.isUnnamed(file, () => textAt(file))))
   }
 
   /** Parse with a cache keyed by content. */
@@ -206,7 +262,7 @@ export class Project {
 
   /** Contents on disk; a file that so far lives only in drafts is empty. */
   disk(rel) {
-    return this.exists(rel) ? fs.readFileSync(path.join(this.root, rel), 'utf8') : ''
+    return textAt(path.join(this.root, rel))
   }
 
   /** A file on the disk as it is, letter for letter. Null when there is none. */
@@ -230,8 +286,8 @@ export class Project {
     return this.parse(rel, this.disk(rel))
   }
 
-  isModule(rel) {
-    return this.isSource(path.join(this.root, rel))
+  isModule(rel, codeOf) {
+    return this.isSource(path.join(this.root, rel), codeOf)
   }
 
   /** Files that drafts add to the project. */
@@ -262,7 +318,7 @@ export class Project {
 
   /** Files of the code, or of another folder, with such names. Those of the drafts too. */
   filesLike(test, dir = this.src) {
-    const there = fs.existsSync(dir) ? [...walk(dir)].map((file) => this.rel(file)) : []
+    const there = fs.existsSync(dir) ? (dir === this.src ? this.files() : [...walk(dir)]).map((file) => this.rel(file)) : []
     return [...new Set([...there, ...this.created().filter((file) => path.join(this.root, file).startsWith(dir + path.sep) && !this.asset(file))])].filter((file) => test.test(file))
   }
 
@@ -275,10 +331,10 @@ export class Project {
   scan() {
     const mods = new Map()
     const broken = []
-    const files = [...walk(this.src)]
+    const files = this.files()
     // With a file that has come or gone an import may lead elsewhere. What moves before the watcher is ready, it never tells about.
     const names = files.join('\n')
-    if (this.vue) this.styled = this.findStyled(files)
+    this.unnamed = this.findUnnamed(files)
     if (names !== this.names) Object.assign(this, { names, resolved: new Map() })
     for (const file of files) {
       if (!this.isSource(file)) continue
@@ -291,8 +347,20 @@ export class Project {
     }
     for (const rel of this.created()) if (this.isModule(rel)) mods.set(rel, this.read(rel))
     /** Components of Vue by their names: a tool or the app itself may make them known everywhere, and then no file imports them. */
-    this.byName = grouped([...mods.values()].filter((mod) => mod.sfc), (mod) => mod.sfc.name)
+    this.byName = grouped([...mods.values()].filter((mod) => langOf(mod) === 'vue'), (mod) => mod.sfc.name)
     return { mods, broken }
+  }
+
+  /** The component that a name means where nothing is imported under it. */
+  async calledSo(name, mods, any = false) {
+    if (this.known.names) {
+      const names = this.known.names()
+      // Nuxt loads a component later when its name begins so.
+      const { file, imported } = names.get(name) ?? names.get(name.replace(/^Lazy(?=[A-Z])/, '')) ?? {}
+      return this.exported(file, imported, mods, any)
+    }
+    const same = this.byName?.get(name) ?? []
+    return same.length === 1 ? `${same[0].file}#${name}` : null
   }
 
   /** Edits of this file that still stand on its current code. */
@@ -431,7 +499,9 @@ export class Project {
     const { resolved } = this
     const key = `${source}\0${path.dirname(file)}`
     if (resolved.has(key)) return resolved.get(key)
-    const id = await this.resolve(source, path.join(this.root, file)).catch(() => null)
+    const find = (source) => this.resolve(source, path.join(this.root, file)).catch(() => null)
+    // TypeScript has people write `./card.js` for card.ts, and not every tool goes along with that before it has read the file.
+    const id = (await find(source)) ?? (/\.js$/.test(source) ? await find(source.replace(/js$/, 'ts')) : null)
     const found = id && !id.includes('/node_modules/') ? this.rel(id.split('?')[0]) : null
     // A file that is not there yet may appear later.
     if (id) resolved.set(key, found)
@@ -477,7 +547,7 @@ export class Project {
 
   /** Where a component may take the place of the app's pages. Null when that cannot be told, or the project says itself what goes around components. */
   async gate() {
-    if (this.options.wrap || this.vue) return null
+    if (this.options.wrap || this.lang !== 'jsx') return null
     const entry = entryOf(this.disk('index.html'))?.file
     if (!entry) return null
     const seen = new Map()
@@ -544,11 +614,10 @@ export class Project {
     const isOwn = !mod.sfc || !mod.imports.some((i) => i.local === name && !i.typeOnly)
     if ((isOwn && mod.components.has(name)) || (any && [...mod.exports.values()].includes(name) && !mod.imports.some((i) => i.local === name))) return `${mod.file}#${name}`
     const imported = mod.imports.find((i) => i.local === name)
-    if (!imported) {
-      const same = (mod.sfc && this.byName?.get(name)) || []
-      return same.length === 1 ? `${same[0].file}#${name}` : null
-    }
-    return this.exported(await this.resolveFile(imported.source, mod.file), imported.imported, mods, any)
+    if (!imported) return langOf(mod) === 'vue' ? this.calledSo(name, mods, any) : null
+    // `<Card.Root>` is what the file behind `import * as Card` calls "Root".
+    const part = imported.imported === '*' ? tag.split('.')[1] : null
+    return this.exported(await this.resolveFile(imported.source, mod.file), part ?? imported.imported, mods, any)
   }
 
   /** Load the drafts of a session. Returns the files whose preview changes. */
@@ -796,6 +865,12 @@ export class Project {
         if (styles) Object.assign(components[`${mod.file}#${c.name}`], { cva: plainCva(styles), slot: null })
       }
     }
+    /** Names of components that need no import. */
+    this.called = new Map()
+    for (const [name, { file, imported }] of this.known.names?.() ?? []) {
+      const key = await this.exported(file, imported, lives)
+      if (key && !this.called.has(key)) this.called.set(key, name)
+    }
     /** How the project itself imports each component. */
     this.importedAs = new Map()
     for (const mod of lives.values()) {
@@ -804,8 +879,9 @@ export class Project {
         elements[el.id] = info
         if (info.component) {
           components[info.component]?.usages.push(el.id)
-          const i = mod.imports.find((x) => x.local === el.tag.split('.')[0])
-          if (i && !i.source.startsWith('.') && !this.importedAs.has(info.component)) this.importedAs.set(info.component, i)
+          const [local, part] = el.tag.split('.')
+          const i = mod.imports.find((x) => x.local === local)
+          if (i && !i.source.startsWith('.') && !this.importedAs.has(info.component)) this.importedAs.set(info.component, part ? { ...i, part } : i)
         }
       }
     }
@@ -870,7 +946,7 @@ export class Project {
         const system = mod.file.startsWith(`${this.uiDir}/`)
         if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
         const family = this.familyOf(mod, lives)
-        const made = template(name, family, this.buttonFor(lives))
+        const made = template(name, family, this.buttonFor(lives), langOf(mod))
         return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${family.home?.get(p) ?? mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
       })
     )
@@ -879,7 +955,7 @@ export class Project {
   /** The looks of a component of Vue that stand in a file beside it. */
   async stylesOf(mod, mods) {
     for (const i of mod.imports) {
-      if (i.typeOnly || !this.styled.size) continue
+      if (i.typeOnly || !this.unnamed.size) continue
       const [file, name] = (await this.keyOf(i, mod.file, mods))?.split('#') ?? []
       const cva = mods.get(file)?.cvas.get(name)
       if (cva) return cva
@@ -887,7 +963,7 @@ export class Project {
     return null
   }
 
-  /** Parts that only work together stand in one file in React, and in one folder in Vue. `home` tells where each of them is. */
+  /** Parts that only work together stand in one file in React, and in one folder in Vue and Svelte. `home` tells where each of them is. */
   familyOf(mod, mods) {
     if (!mod.sfc) return mod
     const dir = path.posix.dirname(mod.file)
@@ -899,18 +975,20 @@ export class Project {
 
   cssFile() {
     if (this.options.css) return path.join(this.root, this.options.css)
-    for (const file of walk(this.src)) {
-      if (file.endsWith('.css') && /@import\s+["']tailwindcss|@tailwind\s+utilities/.test(fs.readFileSync(file, 'utf8'))) return file
-    }
-    return null
+    return this.files().find((file) => isSheet(file) && tailwindIn(textAt(file), this.root)) ?? null
+  }
+
+  hasTailwind() {
+    return Boolean(this.cssFile() || this.known.tailwind?.())
   }
 
   /** The steps of spacing, text and the rest that this project has. */
   theme() {
     const file = this.cssFile()
     const css = file ? readCss(file) : ''
-    if (this.steps?.css !== css) {
-      const value = { ...themeOf(this.root, css), on: Boolean(file) }
+    const on = this.hasTailwind()
+    if (this.steps?.css !== css || this.steps.value.on !== on) {
+      const value = { ...themeOf(this.root, css), on }
       knowSizes(Object.keys(value.text))
       // With other names of sizes a class may mean something else.
       seen.clear()
@@ -1087,9 +1165,27 @@ export class Project {
     return placesFor(this, asked)
   }
 
+  /** Whether this is a set of icons that the code takes some from. The page may name any package, and only such ones are looked into. */
+  hasSet(source) {
+    return isSet(source) && this.iconsIn(source) !== null
+  }
   /** A file that takes icons from this package. */
   iconsIn(source) {
-    return [...this.scan().mods.values()].find((mod) => mod.imports.some((i) => i.source === source))?.file ?? null
+    return [...this.scan().mods.values()].find((mod) => mod.imports.some((i) => fromSet(i)?.source === source))?.file ?? null
+  }
+  /** The file that an icon is to come from, where the code takes them from its set one by one. Null for the set as a whole. */
+  iconApart(mod, { source, name, id }) {
+    if (!/svelte/.test(source)) return null
+    const all = ({ imports }) => imports.map(fromSet).filter((icon) => icon?.source === source)
+    const here = id ? iconOf(mod, mod.elements.get(id)?.tag ?? '') : null
+    const near = here?.source === source ? [here] : all(mod)
+    return apartIn(path.join(this.root, path.dirname(mod.file)), source, name, near.length ? near : [...this.scan().mods.values()].flatMap(all))
+  }
+
+  /** The icon that a tag of the code is. Null for any other tag. */
+  iconAt(id) {
+    const { live, element } = this.find(id)
+    return element ? iconOf(live, element.tag) : null
   }
 
   /** Where the code says which icon this is. */
@@ -1141,9 +1237,10 @@ export class Project {
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
-    if (Boolean(live.sfc) !== Boolean(there.sfc)) throw new EditError('Эти файлы написаны по-разному, и блок из одного в другом не заработает.')
+    if (langOf(live) !== langOf(there)) throw new EditError('Эти файлы написаны по-разному, и блок из одного в другом не заработает.')
     const { uses, hooks } = reach(live, node, there, place)
     await this.checkHooks(hooks, live.file, mods)
+    if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
     for (const [name, typeOnly] of uses) {
       const i = live.imports.find((x) => x.local === name)
@@ -1165,7 +1262,7 @@ export class Project {
     // Without its condition: in Vue that stands in the tag itself.
     const { by } = element.node.branch ?? {}
     const code = bare && by ? text.replace(new RegExp(`\\s+${live.code.slice(by.start, by.end).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '') : text
-    return { code, ...(live.sfc && { vue: true }), needs, ...(hooks.length && { hooks }) }
+    return { code, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
   }
 
   /** Remember blocks as they are now. They can be put elsewhere even when they are gone from here by then. */
@@ -1208,8 +1305,11 @@ export class Project {
   buttonFor(lives) {
     const [file, name] = this.button?.split('#') ?? []
     const component = lives.get(file)?.components.get(name)
-    // Without variants it is not known to look like a button.
-    return component ? { name } : null
+    if (!component) return null
+    if (langOf(lives.get(file)) !== 'svelte') return { name }
+    // There a trigger is no other element. It is given the looks of a button.
+    const looks = component.cva && lives.get(file).exports.get(component.cva) === component.cva ? component.cva : null
+    return looks && { name, looks }
   }
 
   phrases(read = (rel) => this.text(rel)) {
@@ -1334,7 +1434,7 @@ export class Project {
       const fresh = next.map((file) => ({ far, ...listsOf(file) }))
       read.push(...fresh)
       const sources = await Promise.all(fresh.flatMap(({ file, sources }) => sources.map((source) => this.resolveFile(source, file))))
-      next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
+      next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
       if (far || !next.length) best = this.matchLists(shown, read, says, locale)
     }
     return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
@@ -1427,6 +1527,13 @@ export class Project {
     return { phrases, literals }
   }
 
+  /** Files of the components that a template shows without an import. */
+  shownIn(code) {
+    const names = this.known.names?.()
+    if (!names) return []
+    return [...new Set([...code.matchAll(/<([A-Za-z][\w-]*)/g)].map(([, tag]) => pascal(tag)))].flatMap((name) => (names.get(name) ?? names.get(name.replace(/^Lazy(?=[A-Z])/, '')))?.file ?? [])
+  }
+
   /** Every page of the site, and how far from it each file is that it is made of. */
   async siteMap(codes) {
     const named = (name) => {
@@ -1444,7 +1551,7 @@ export class Project {
     const code = new Map(codes)
     const asked = new Map()
     const askedIn = (file) => {
-      if (!asked.has(file)) asked.set(file, Promise.all([...new Set(askedBy(code.get(file) ?? ''))].map((source) => this.resolveFile(source, file))))
+      if (!asked.has(file)) asked.set(file, Promise.all([...[...new Set(askedBy(code.get(file) ?? ''))].map((source) => this.resolveFile(source, file)), ...(isSfc(file) ? this.shownIn(code.get(file) ?? '') : [])]))
       return asked.get(file)
     }
     /** A router knows every page there is, so the way does not lead through it. */
@@ -1457,6 +1564,7 @@ export class Project {
       return reach
     }
     const pages = new Map()
+    for (const { path: at, own, around } of this.known.pages?.() ?? []) pages.set(at, await spread(around, 100, await spread(own, 0, pages.get(at) ?? new Map())))
     for (const [file, found] of routes) {
       const resolved = (sources) => Promise.all(sources.map((source) => this.resolveFile(source, file)))
       for (const { path: at, own, around } of found) {
@@ -1470,10 +1578,11 @@ export class Project {
     return pages
   }
 
-  /** Addresses of the site. With a file, only of the pages that it is seen on, the closest to it first. */
+  /** Addresses of the site. With a file, only of the pages that it is seen on, the closest to it first, and `all` of them beside. */
   async pages({ file } = {}) {
     const pages = [...(await this.siteMap(this.codes(this.phrases())))]
-    return { pages: file ? closest(pages, [file]) : pages.map(([at]) => at) }
+    const all = pages.map(([at]) => at)
+    return { pages: file ? closest(pages, [file]) : all, all }
   }
 
   /**
@@ -1695,13 +1804,13 @@ export class Project {
     for (const { file } of changes) this.writable(file)
     const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
       type: 'patch', uid: newId(), pair, name, file,
-      rev: this.isModule(file) ? this.read(file).rev : '',
+      rev: this.isModule(file, created && (() => after ?? (applyPatch('', patch) || ''))) ? this.read(file).rev : '',
       ...(created && { created: true }),
       patch: patch ?? createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
     }))
     const next = [...this.edits, ...edits]
     for (const edit of edits) {
-      if (this.isModule(edit.file)) {
+      if (edit.rev) {
         const mod = this.read(edit.file)
         this.sources[mod.rev] = mod.code
         play(fold(mod, this.editsFor(mod)).draft, edit)
@@ -1718,13 +1827,13 @@ export class Project {
 
   /** Whether people write the code of the site in this file. */
   isCode(file) {
-    return /\.([jt]sx?|vue)$/.test(file) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(file)
+    return /\.([jt]sx?|vue|svelte)$/.test(file) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(file)
   }
 
   /** The project's own code by file, with drafts included and translations left out. */
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const files = [...walk(this.src)].map((f) => this.rel(f)).filter((file) => this.isCode(file))
+    const files = this.files().map((f) => this.rel(f)).filter((file) => this.isCode(file))
     const created = this.created().filter((file) => this.isCode(file))
     return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
@@ -1791,8 +1900,9 @@ export class Project {
     const last = this.edits.findLast((e) => e.file === file)
     const again = last?.type === 'icon' && last.way === way && last.source === (from ?? source) && last.name === was ? last : null
     const rest = this.edits.filter((e) => e !== again)
-    const edit = { type, uid: newId(), file, rev: '', way, was, name, source, from, ...(again && { uid: again.uid, v: (again.v ?? 0) + 1, was: again.was, from: again.from ?? again.source }) }
-    changeIconIn(file, foldText(file, this.disk(file), rest.filter((e) => e.file === file)).code, edit)
+    const { code } = foldText(file, this.disk(file), rest.filter((e) => e.file === file))
+    const edit = { type, uid: newId(), file, rev: '', way, was, name, source, from, apart: this.iconApart(parseModule(file, code), { source, name }), ...(again && { uid: again.uid, v: (again.v ?? 0) + 1, was: again.was, from: again.from ?? again.source }) }
+    changeIconIn(file, code, edit)
     // The one that was there at first is back.
     this.edits = edit.was === edit.name && (edit.from ?? source) === source ? rest : [...rest, edit]
     return { files: [file], select: null }
@@ -1901,6 +2011,8 @@ export class Project {
 
   /** Fill in what the server knows and the editor does not. */
   async prepare(edit, live, mods) {
+    // The first import of a page gives it a script, and that is to be one like those of the other files.
+    if (live.sfc && !live.sfc.setup && this.isTyped(mods)) edit.typed = live.sfc.typed = true
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
@@ -1912,7 +2024,8 @@ export class Project {
       const [file, name] = (await this.componentKey(holder.tag, live, mods))?.split('#') ?? []
       if (mods.get(file)?.components.get(name)?.takesChildren === false) throw new EditError(`Внутрь ${name} ничего не положить: он показывает только своё.`)
     }
-    if (edit.type === 'picture' && edit.drawn && live.sfc) edit.code = markupIn(edit.code)
+    if (edit.type === 'picture' && edit.drawn) edit.code = dialectOf(live).markup(edit.code)
+    if (edit.type === 'icon') edit.apart = this.iconApart(live, edit)
     if (edit.type === 'variant') {
       const cva = [...live.cvas.values()].find((c) => c.id === edit.cva)
       if (cva?.groups[edit.group]?.[edit.name]) throw new EditError(`Вариант «${edit.name}» уже есть.`)
@@ -1929,43 +2042,101 @@ export class Project {
       const element = live.elements.get(edit.id)
       if (!element || !component) throw new EditError('Элемент или компонент не найден.')
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
-      edit.wrap = name === 'Button' && !['button', 'div', 'span'].includes(element.tag)
+      // A button of shadcn-svelte is a link by itself as soon as it has an address.
+      const isLink = langOf(live) === 'svelte' && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a')
+      edit.wrap = name === 'Button' && !isLink && !['button', 'div', 'span'].includes(element.tag)
       if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не бывает ссылкой, поэтому заменить её на него нельзя.`)
     }
     if (edit.type === 'insert') {
       // A block carried over from another file comes ready.
       if (edit.needs) {
-        if (live.sfc && !edit.vue) edit.code = markupIn(edit.code)
+        if (!edit.lang) edit.code = dialectOf(live).markup(edit.code)
         return
       }
       edit.needs = []
       if (edit.icon) {
         const { name, source, props } = edit.icon
-        edit.needs.push({ component: name, imported: name, importPath: source, other: otherName(name) })
+        edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }))
         edit.code = tagOf(name, props)
       } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
       else {
         const [file, name] = edit.componentKey.split('#')
         const home = mods.has(file) ? this.familyOf(mods.get(file), mods) : null
         if (!this.importedAs) await this.model()
-        const made = home ? template(name, home, this.buttonFor(mods)) : null
+        const button = this.buttonFor(mods)
+        const made = home ? template(name, home, button, langOf(live)) : null
         edit.code = made?.code
-        if (made?.button) edit.needs.push(await this.wanted(this.button, live, mods))
+        if (made?.button) edit.needs.push({ ...(await this.wanted(this.button, live, mods)), ...(button.looks && { component: button.looks, imported: button.looks }) })
         for (const part of made?.parts ?? []) edit.needs.push(await this.wanted(`${home.home?.get(part) ?? file}#${part}`, live, mods))
       }
       if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
-      if (live.sfc) edit.code = markupIn(edit.code)
+      edit.code = dialectOf(live).markup(edit.code)
     }
+  }
+
+  /** A file by the name that the framework gives to a folder: `~/lib/a.ts`. Null when there is none, and then it is called from where it is needed. */
+  shortest(file) {
+    const [name, folder] = Object.entries(this.known.folders ?? {}).filter(([, folder]) => file.startsWith(folder)).sort((a, b) => b[1].length - a[1].length)[0] ?? []
+    return name ? name + file.slice(folder.length) : null
+  }
+
+  /** Whether most components of Vue or Svelte here are written in TypeScript. */
+  isTyped(mods) {
+    const scripted = [...mods.values()].filter(({ sfc }) => sfc?.setup ?? sfc?.plain)
+    return scripted.filter((mod) => isTyped(mod)).length * 2 > scripted.length
+  }
+
+  /** How a folder with an index is imported. Where a script is no TypeScript, not every version of Vite knows that `index.js` may mean index.ts. */
+  *waysTo(folder, index, live) {
+    const end = langOf(live) === 'svelte' && (index.endsWith('.js') || isTyped(live)) ? '/index.js' : ''
+    const near = relativeImport(live.file, folder)
+    if (this.options.alias && `${folder}/`.startsWith(`${this.uiDir}/`)) yield this.options.alias + folder.slice(this.uiDir.length) + end
+    const named = near.startsWith('../') && this.shortest(`${folder}/`)
+    if (named) yield named.slice(0, -1) + end
+    yield near + end
+  }
+
+  /** The file that gives all parts of a component of Vue or Svelte by their names. */
+  indexOf(file, mods) {
+    const folder = path.posix.dirname(file)
+    return (mods.get(file)?.sfc && ['ts', 'js'].map((end) => `${folder}/index.${end}`).find((one) => this.exists(one))) || null
+  }
+
+  /** `<Card.Header>`: how shadcn-svelte calls a part of a component that has several. Null for one that stands alone, and where nobody calls it so. */
+  async partOf(key, mods) {
+    const [file] = key.split('#')
+    const index = langOf(mods.get(file) ?? {}) === 'svelte' ? this.indexOf(file, mods) : null
+    const given = index ? this.moduleOf(index, mods)?.exports : null
+    if (!given?.has('Root')) return null
+    const folder = path.posix.dirname(file)
+    if ([...mods.keys()].filter((one) => path.posix.dirname(one) === folder && isSfc(one)).length < 2) return null
+    // The whole of it has the longest name of all: "Card" of "Card", "CardHeader" and "CardTitle".
+    const root = await this.exported(index, 'Root', mods)
+    const whole = root ? mods.get(root.split('#')[0])?.sfc.name : pascal(path.posix.basename(folder))
+    for (const [part, local] of given) if (part === local && /^[A-Z]/.test(part) && (await this.exported(index, part, mods)) === key) return { index, whole, part }
+    return null
   }
 
   /** How to import a component into this module. */
   async wanted(key, live, mods) {
     const [file, name] = key.split('#')
     if (file === live.file) return { component: name, importPath: null }
+    if (!this.importedAs) await this.model()
+    const said = this.importedAs.get(key)
+    const whole = said && said.imported !== '*' ? null : await this.partOf(key, mods)
+    if (whole) {
+      const here = []
+      for (const i of live.imports) if (i.imported === '*' && (await this.resolveFile(i.source, live.file)) === whole.index) here.push(i.source)
+      let importPath = said?.source
+      if (!importPath) for (const source of this.waysTo(path.posix.dirname(file), whole.index, live)) if ((await this.resolveFile((importPath = source), live.file)) === whole.index) break
+      return { component: name, imported: '*', part: whole.part, whole: said?.local ?? whole.whole, importPath, resolved: here }
+    }
     const resolved = []
     for (const i of live.imports) if ((await this.componentKey(i.local, live, mods, true)) === key) resolved.push(i.source)
-    if (!this.importedAs) await this.model()
-    const known = this.importedAs.get(key)
+    // Under this name every file has it already.
+    const called = live.sfc && this.called.get(key)
+    if (called) return { component: name, importPath: null, local: called }
+    const known = said
     // Without an example in the project: the alias it uses for the folder next door, or a relative path.
     const cousin = [...this.importedAs].find(([k]) => path.posix.dirname(k.split('#')[0]) === path.posix.dirname(file))
     const base = (f) => path.posix.basename(f).replace(/\.[jt]sx?$/, '')
@@ -1973,14 +2144,13 @@ export class Project {
     const exports = mods.get(file).exports
     const imported = known?.imported ?? (exports.get(name) === name ? name : [...exports].find(([, local]) => local === name)?.[0]) ?? name
     const guesses = [known?.source, cousin && `${path.posix.dirname(cousin[1].source)}/${base(file)}`, cousin && `${cousin[1].source}/${base(file)}`, alias]
-    // The folder of a component of Vue gives all its parts by their names.
-    const folder = path.posix.dirname(file)
-    const index = mods.get(file).sfc && ['ts', 'js'].map((end) => `${folder}/index.${end}`).find((one) => this.exists(one))
+    // The folder of a component of Vue or Svelte gives all its parts by their names.
+    const index = this.indexOf(file, mods)
     if (index && known?.imported !== name) {
-      const short = this.options.alias && file.startsWith(`${this.uiDir}/`) && this.options.alias + folder.slice(this.uiDir.length)
-      for (const source of [short, relativeImport(live.file, folder)]) if (source && (await this.exported(await this.resolveFile(source, live.file), name, mods, true)) === key) return { component: name, imported: name, importPath: source, resolved }
+      for (const source of this.waysTo(path.posix.dirname(file), index, live)) if ((await this.exported(await this.resolveFile(source, live.file), name, mods, true)) === key) return { component: name, imported: name, importPath: source, resolved }
     }
-    let importPath = relativeImport(live.file, file)
+    const near = relativeImport(live.file, file)
+    let importPath = (near.startsWith('../') && this.shortest(file)?.replace(/\.[jt]sx?$/, '')) || near
     // A guess counts only if it leads to this very component.
     for (const source of guesses.filter(Boolean)) {
       if ((await this.exported(await this.resolveFile(source, live.file), imported, mods, true)) !== key) continue

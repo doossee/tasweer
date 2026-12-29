@@ -224,7 +224,7 @@ test('«Уменьшить»: лёгкая картинка встаёт вез�
   const at = (files = {}) => gallery(t, { ...PICTURES, 'assets/photos/tea.png': LARGE, 'pubspec.yaml': `${PUBSPEC}    - assets/photos/tea.png\n`, [PAGE]: page, ...files })
   const lighten = async (site) => site.call('picture-lighten', { pictures: [{ src: '/assets/assets/photos/tea.png', kept: await site.keep(webp(1)) }], title: 'Картинка легче' })
   const site = await at()
-  assert.deepEqual((await site.call('picture-weigh', { all: ['/assets/assets/photos/tea.png'] })).weights, [{ bytes: LARGE.length, heavy: true }])
+  assert.deepEqual((await site.call('picture-weigh', { all: ['/assets/assets/photos/tea.png'] })).weights, [{ bytes: LARGE.length, file: 'assets/photos/tea.png', heavy: true }])
   await lighten(site)
   const CODE = [`-return Column(children: [Image.asset('assets/photos/tea.png'), CircleAvatar(backgroundImage: AssetImage('assets/photos/tea.png'))]);`, `+return Column(children: [Image.asset('assets/photos/tea.webp'), CircleAvatar(backgroundImage: AssetImage('assets/photos/tea.webp'))]);`]
   const LIST = ['-- assets/photos/tea.png', '+- assets/photos/tea.webp']
@@ -249,10 +249,10 @@ test('«Уменьшить»: лёгкая картинка встаёт вез�
 
   // Where the code puts the name together, the file keeps it, and so its kind too.
   const asked = await at({ 'lib/more.dart': pageWith(`Image.asset('assets/photos/\${kind}.png')`) })
-  assert.deepEqual((await asked.call('picture-weigh', { all: ['/assets/assets/photos/tea.png'] })).weights, [{ bytes: LARGE.length, heavy: true, itself: true }])
+  assert.deepEqual((await asked.call('picture-weigh', { all: ['/assets/assets/photos/tea.png'] })).weights, [{ bytes: LARGE.length, file: 'assets/photos/tea.png', heavy: true, itself: true }])
   // One with copies for sharper screens is not made lighter alone.
   const copied = await at({ 'assets/photos/2.0x/tea.png': LARGE })
-  assert.deepEqual((await copied.call('picture-weigh', { all: ['/assets/assets/photos/tea.png'] })).weights, [{ bytes: LARGE.length, heavy: false }])
+  assert.deepEqual((await copied.call('picture-weigh', { all: ['/assets/assets/photos/tea.png'] })).weights, [{ bytes: LARGE.length, file: 'assets/photos/tea.png', heavy: false }])
   assert.match((await lighten(copied)).error, /есть копии для чётких экранов/)
 })
 

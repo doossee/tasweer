@@ -1,5 +1,5 @@
 // Opens the page out of sight and looks how it holds at every common width.
-import { readTree } from './tree'
+import { isAsleep, readTree } from './tree'
 
 export type Problem = { width: number; kind: 'wide' | 'cut'; id: string | null; text: string }
 
@@ -85,9 +85,11 @@ export async function checkWidths(path: string, open?: Document): Promise<Proble
     const doc = frame.contentDocument!
     // The app draws after the page has loaded, and its data comes later still: wait until there is as much as on the screen, and for it to calm down.
     const most = open ? sizeOf(open) * 0.9 : 0
+    // Some blocks may never be known to the app: those that the site puts on the page as ready markup.
+    const wakes = !open || !isAsleep(open, readTree(open))
     for (let i = 0, size = -1; i < 15; i++) {
       const next = sizeOf(doc)
-      if (next === size && i > 2 && next >= most) break
+      if (next === size && i > 2 && next >= most && !(wakes && isAsleep(doc, readTree(doc)))) break
       size = next
       await wait(150)
     }

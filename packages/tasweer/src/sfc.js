@@ -5,7 +5,7 @@ import { parse, parseExpression } from '@babel/parser'
 import { parse as parseVue } from '@vue/compiler-dom'
 import { freeNames, topNames } from './names.js'
 
-export const isSfc = (file) => /\.vue$/i.test(file ?? '')
+export const isVueFile = (file) => /\.vue$/i.test(file ?? '')
 
 /** Kinds of nodes and tags, as the compiler of Vue numbers them. */
 const [ELEMENT, TEXT, COMMENT, INTERPOLATION, ATTRIBUTE] = [1, 2, 3, 5, 6]
@@ -20,14 +20,16 @@ const slotOf = ({ tag, props }) => {
 /** Names that every template knows without the script. */
 const KNOWN = new Set('undefined Infinity NaN isFinite isNaN parseFloat parseInt decodeURI decodeURIComponent encodeURI encodeURIComponent Math Number Date Array Object Boolean String RegExp Map Set JSON Intl BigInt console Error Symbol'.split(' '))
 
-const hidden = (node, more) => {
+/** Something that the tree knows of a node, and that nobody meets who only goes through it. */
+export const hidden = (node, more) => {
   for (const [name, value] of Object.entries(more)) Object.defineProperty(node, name, { value, enumerable: false, writable: true })
   return node
 }
 export const camel = (name) => name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
 export const pascal = (name) => camel(name).replace(/^./, (letter) => letter.toUpperCase()).replace(/[^\w$]/g, '')
-/** The names that attributes go by in the tree. */
-const attrName = (name) => (name === 'class' ? 'className' : /^(data|aria)-/.test(name) ? name : camel(name))
+/** The names that attributes go by in the tree: those that React has for them. */
+const THEIRS = { class: 'className', tabindex: 'tabIndex' }
+export const attrName = (name) => THEIRS[name] ?? (/^(data|aria)-/.test(name) ? name : camel(name))
 
 /** What a component is called: by its file, or by the folder of an `index.vue`. */
 export function nameOfSfc(file) {
@@ -38,7 +40,7 @@ export function nameOfSfc(file) {
 }
 
 /** Code of one script, with everything else blank, so that each letter stands where it does in the file. */
-const alone = (code, from, to) => code.slice(0, from).replace(/[^\r\n]/g, ' ') + code.slice(from, to)
+export const alone = (code, from, to) => code.slice(0, from).replace(/[^\r\n]/g, ' ') + code.slice(from, to)
 
 const attrOf = (block, name) => block.props.find((p) => p.type === ATTRIBUTE && p.name === name)
 const errorOf = (error, line = error.loc?.start.line) => Object.assign(new SyntaxError(error.message), { loc: error.loc?.start, line })
@@ -366,7 +368,7 @@ export function parseSfc(code, file, flat = false) {
   const inside = (block) => block && { start: block.innerLoc.start.offset, end: block.innerLoc.end.offset }
   return hidden(ast, {
     sfc: {
-      name, options, quoted: reader.quoted, setup: inside(setup), plain: inside(plain), template: inside(template),
+      lang: 'vue', name, options, quoted: reader.quoted, setup: inside(setup), plain: inside(plain), template: inside(template),
       importEnd: own.findLast((n) => n.type === 'ImportDeclaration')?.end ?? null,
     },
   })

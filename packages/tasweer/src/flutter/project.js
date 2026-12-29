@@ -269,6 +269,13 @@ export class FlutterProject extends Project {
   iconsIn(source) {
     return this.iconSets().has(source) ? source : null
   }
+  hasSet(source) {
+    return this.iconsIn(source) !== null
+  }
+  /** An icon is told by its letter here, never by a tag. */
+  iconAt() {
+    return null
+  }
   /** What the code of the app takes from a set, once for each place. */
   usedIcons(source) {
     const set = setBy(source, this.libraries)

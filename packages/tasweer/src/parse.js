@@ -1,9 +1,10 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
 import { isDart, parseDart } from './dart/module.js'
-import { classIn, lookOf, lookOfBoth } from './looks.js'
-import { bare, children, parseSource } from './nodes.js'
+import { classIn, lookOf, lookOfBoth, lookOfTag } from './looks.js'
+import { langOf } from './dialect.js'
+import { bare, children, isSfc, parseSource } from './nodes.js'
 
-export { bare, children, parseSource }
+export { bare, children, isSfc, parseSource }
 
 /** Attribute that carries an element's id: into the browser, and from one draft edit to the next. */
 export const MARK = 'data-tsv'
@@ -33,8 +34,15 @@ const isBlank = (node) => node.type === 'JSXText' && node.value.trim() === ''
 /** Whether an expression among the children may put words there, and not only other blocks: a condition around a block does not. */
 function givesText(node) {
   switch (node?.type) {
-    case 'JSXElement': case 'JSXFragment': case 'JSXEmptyExpression': case 'NullLiteral': case 'BooleanLiteral':
+    case 'JSXElement': case 'JSXEmptyExpression': case 'NullLiteral': case 'BooleanLiteral': case 'RenderExpression': case 'SnippetExpression':
       return false
+    // A block of Svelte may have words of its own.
+    case 'JSXFragment':
+      return node.children.some((c) => (c.loose && !isBlank(c)) || (node.isBlock && c.type === 'JSXExpressionContainer' && givesText(c.expression)))
+    case 'KeyedExpression':
+      return givesText(node.body)
+    case 'AwaitedExpression':
+      return node.ways.some(({ body }) => givesText(body))
     case 'LogicalExpression':
       return givesText(node.right) || (node.operator !== '&&' && givesText(node.left))
     case 'ConditionalExpression':
@@ -71,7 +79,7 @@ export function renderedText(value) {
 export const isComment = (node) => node.type === 'JSXExpressionContainer' && node.expression.type === 'JSXEmptyExpression'
 
 /** Children that can change places: elements, expressions and text, without blank gaps. */
-export const unitsOf = (node) => node.children.filter((c) => !isBlank(c) && !isComment(c))
+export const unitsOf = (node) => node.children.filter((c) => !isBlank(c) && !isComment(c) && c.type !== 'VariableDeclaration')
 
 /** What a file makes available to others, including names it only passes on. */
 export function readExports(ast) {
@@ -119,7 +127,7 @@ function keyNodes(node, out = []) {
   if (node.type === 'CallExpression') {
     const name = node.callee.name ?? node.callee.property?.name
     const [first] = node.arguments
-    if (/^(t|tr|\$t|translate)$/.test(name)) out.push(...keysIn(first))
+    if (/^(t|tr|\$t|translate)$/.test(name) || (name === '_' && node.callee.isStore)) out.push(...keysIn(first))
     if (name === 'formatMessage' && first?.type === 'ObjectExpression') out.push(...keysIn(first.properties.find((p) => p.key?.name === 'id')?.value))
   }
   for (const child of children(node)) keyNodes(child, out)
@@ -137,14 +145,17 @@ export function ownKeys({ node, tag, asked }) {
 }
 
 /** What a condition may show: the ways of `a ? b : c`, and the end of `a && b`. */
-export const ways = (e) => (e.type === 'LogicalExpression' ? [...(e.operator === '&&' ? [] : [e.left]), e.right] : e.type === 'ConditionalExpression' ? [e.consequent, e.alternate] : [])
+export const ways = (e) => (e.type === 'LogicalExpression' ? [...(e.operator === '&&' ? [] : [e.left]), e.right] : e.type === 'ConditionalExpression' ? [e.consequent, e.alternate] : e.type === 'KeyedExpression' ? [e.body] : [])
 const leadsTo = (e, node) => e === node || ways(e).some((way) => leadsTo(way, node))
 /** What stands among the neighbours for a block. `{user && <Card />}` goes anywhere together with its condition, and one of a loop goes nowhere. */
 const wholeOf = ({ unitNode: unit, slot }, node) =>
   unit === node || (slot && unit.expression === node) ? node : unit?.type === 'JSXExpressionContainer' && leadsTo(unit.expression, node) ? unit : null
 
 /** Code that makes names for what is inside it. */
-const MAKES = /Function|^(Program|BlockStatement|CatchClause|SwitchStatement|For\w*Statement|ObjectMethod|ClassMethod)$/
+const MAKES = /Function|^(Program|BlockStatement|CatchClause|SwitchStatement|For\w*Statement|ObjectMethod|ClassMethod|SnippetExpression)$/
+const makesNames = (node) => MAKES.test(node.type) || Boolean(node.children?.some((c) => c.type === 'VariableDeclaration' || c.expression?.type === 'SnippetExpression'))
+/** Whether a call makes the looks that a component can have. One that makes them for several parts at once says of none which one it is. */
+const isLooks = ({ callee, arguments: [first] }) => callee.name === 'cva' || (callee.name === 'tv' && first?.type === 'ObjectExpression' && first.properties.some((p) => p.key?.name === 'variants') && !first.properties.some((p) => /^(slots|extend)$/.test(p.key?.name)))
 /** Context of an element that has no siblings to change places with. */
 const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
@@ -184,10 +195,11 @@ export function parseModule(file, code, draft = false) {
   }
 
   const readCva = (name, call) => {
-    const [base, options] = call.arguments
+    const prop = (obj, key) => obj?.properties?.find((p) => (p.key?.name ?? p.key?.value) === key)?.value
+    // `tv` has them all in one: `tv({ base: "…", variants: {…} })`.
+    const [base, options] = call.callee.name === 'tv' ? [prop(call.arguments[0], 'base'), call.arguments[0]] : call.arguments
     const id = `${file}#${name}`
     const cva = { id, name, base: slotOf(stringNode(base), `${id}/base`), groups: {}, defaults: {} }
-    const prop = (obj, key) => obj?.properties?.find((p) => (p.key?.name ?? p.key?.value) === key)?.value
     for (const g of prop(options, 'variants')?.properties ?? []) {
       const key = g.key?.name ?? g.key?.value
       if (!key) continue
@@ -227,6 +239,7 @@ export function parseModule(file, code, draft = false) {
         const given = classIn(attr.argument, here)
         if (given !== undefined) [className, hasClassName] = [given && lookOf(given.node, given, id), true]
       }
+      if (attr.toggles) looks.push(attr)
       if (attr.type !== 'JSXAttribute' || attr === mark) continue
       const name = tagName(attr.name)
       if (name === 'className') {
@@ -246,7 +259,7 @@ export function parseModule(file, code, draft = false) {
       }
       if (typeof props[name] === 'string' && namesPhrase(name, tag)) phrases.push(props[name])
     }
-    if (looks.length) className = lookOfBoth(looks, here, id)
+    if (looks.length) className = (langOf(mod) === 'svelte' ? lookOfTag : lookOfBoth)(looks, here, id)
     const units = unitsOf(node)
     const whole = wholeOf(ctx, node)
     const slot = whole && ctx.slot
@@ -280,8 +293,8 @@ export function parseModule(file, code, draft = false) {
     }
     // Attributes hold their own trees (icons, route elements): no shared parent with children.
     for (const attr of open.attributes) visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element }, unit: 0, unitNode: attr.value }) })
-    // `<template v-if>` is not on the page, and what is in it stands in the block around.
-    visitChildren(node, { ...ctx, parent: mod.sfc && tag === 'template' && ctx.parent ? ctx.parent : element })
+    // `<template v-if>` is not on the page, and what is in it stands in the block around. The same goes for `<svelte:boundary>`.
+    visitChildren(node, { ...ctx, parent: ((mod.sfc && tag === 'template') || node.passes) && ctx.parent ? ctx.parent : element })
   }
 
   const visitChildren = (node, ctx) => {
@@ -290,13 +303,13 @@ export function parseModule(file, code, draft = false) {
   }
 
   const visit = (node, ctx) => {
-    let next = MAKES.test(node.type) ? { ...ctx, way: [...ctx.way, node] } : ctx
-    if (node.type === 'JSXElement') return visitElement(node, ctx)
-    if (node.type === 'JSXFragment') return visitChildren(node, ctx)
+    let next = makesNames(node) ? { ...ctx, way: [...ctx.way, node] } : ctx
+    if (node.type === 'JSXElement') return visitElement(node, next)
+    if (node.type === 'JSXFragment') return visitChildren(node, next)
     if (node.type === 'VariableDeclarator' && node.id.name) {
       mod.names.add(node.id.name)
       values.set(node.id.name, node.init)
-      if (node.init?.type === 'CallExpression' && node.init.callee.name === 'cva') readCva(node.id.name, node.init)
+      if (node.init?.type === 'CallExpression' && isLooks(node.init)) readCva(node.id.name, node.init)
       const init = node.init?.type === 'CallExpression' ? node.init.arguments.find((a) => /Function/.test(a.type)) : node.init
       if (/^[A-Z]/.test(node.id.name) && init && /Function/.test(init.type)) next = enter(node.id.name, init, ctx)
     }
@@ -328,14 +341,30 @@ export function parseModule(file, code, draft = false) {
     component.takesClass = takesClass(component.fn.params?.[0], body)
     component.takesChildren = takesChildren(component, mod)
     component.needs = requiredProps(component, types)
-    if (mod.sfc) aboutSfc(component, mod)
+    if (mod.sfc) (langOf(mod) === 'svelte' ? aboutSvelte : aboutVue)(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
   }
   return mod
 }
 
+/** What a component of Svelte takes: only that which its script says. What is put into it comes as `children`, or to `<slot />` as it was before. */
+function aboutSvelte(component, mod) {
+  const pattern = patternOf(component)
+  const isObject = pattern?.type === 'ObjectPattern'
+  const [named, rest] = [(name) => isObject && pattern.properties.some((p) => p.key?.name === name), isObject ? pattern.properties.some((p) => p.type === 'RestElement') : Boolean(pattern)]
+  const elements = [...mod.elements.values()]
+  const isOpen = (el) => el.tag === 'slot' && !el.props.name
+  // `<Primitive {...rest} />` hands them on together with everything else.
+  const isHanded = !named('children') && (rest || /\$\$(restProps|props)\b/.test(mod.code)) && elements.some(({ node }) => node.isComponent && !unitsOf(node).length && node.openingElement.attributes.some((a) => a.type === 'JSXSpreadAttribute'))
+  component.plain = !component.fn.params.length
+  component.children = /\{@render\s+[^}]*\bchildren\b/.test(mod.code) || elements.some(isOpen)
+  component.takesChildren = component.children || isHanded
+  component.takesClass = named('class') || rest || /\$\$(restProps\b|props\b)/.test(mod.code)
+  component.asChild = false
+}
+
 /** What is true of every component of Vue: classes from outside come to its root by themselves, and `<slot />` shows what is put into it. */
-function aboutSfc(component, mod) {
+function aboutVue(component, mod) {
   const slots = [...mod.elements.values()].filter((el) => el.tag === 'slot' && !el.props.name && !el.dynamic.includes('name'))
   component.plain = !component.fn.params.length
   component.children = slots.length > 0

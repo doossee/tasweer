@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { CanvasNote, PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
-import { caught, ORDER, STATES, type PageState } from "@/lib/states"
+import { ORDER, STATES, whyIdle, type PageState } from "@/lib/states"
 
 /** Lists without records, a failed request and a wait are parts of the design too, and rarely seen on live data. */
 export function StateMenu({ state, onPick }: { state: PageState; onPick(state: PageState): void }) {
@@ -37,16 +37,18 @@ export function StateMenu({ state, onPick }: { state: PageState; onPick(state: P
 const PATIENCE = 2500
 
 /** Says which state is on screen, and when the page has nothing to show it with. */
-export function StateNote({ state, doc, onBack }: { state: PageState; doc: Document | undefined; onBack(): void }) {
-  const [idle, setIdle] = useState(false)
+export function StateNote({ state, doc, problem, onBack }: { state: PageState; doc: Document | undefined; problem: string | null; onBack(): void }) {
+  const [idle, setIdle] = useState<string | null>(null)
   useEffect(() => {
-    setIdle(false)
-    const timer = setTimeout(() => setIdle(caught(doc, state) === 0), PATIENCE)
+    setIdle(null)
+    const timer = setTimeout(() => setIdle(whyIdle(doc, state)), PATIENCE)
     return () => clearTimeout(timer)
   }, [doc, state])
   return (
     <CanvasNote data-state-note="">
-      <span>{idle ? "Эта страница не запрашивает данные, другого состояния у неё нет" : `Состояние: ${STATES[state].label.toLowerCase()}`}</span>
+      <span title={problem ?? undefined}>
+        {problem ? "Для этого состояния у страницы нет своего вида, она ломается" : (idle ?? `Состояние: ${STATES[state].label.toLowerCase()}`)}
+      </span>
       <Button size="sm" variant="secondary" onClick={onBack}>
         Как есть
       </Button>
