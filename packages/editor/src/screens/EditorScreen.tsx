@@ -53,7 +53,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { isFlutter } from "@/lib/flutter"
+import { type Behind, isFlutter, mirrorOf } from "@/lib/flutter"
 import { fixedLook, isStaged, onlyIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
@@ -263,6 +263,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** What the page has stumbled over. While nothing has been done since an update, it is the update that has broken it, maybe only because it needs packages that are not here yet. */
   const [broken, setBroken] = useState<string | null>(null)
   const [unbuilt, setUnbuilt] = useState(false)
+  const [behind, setBehind] = useState<Behind | null>(null)
   const lacks = model.git.back && model.git.dependencies && inDesktop
   /** A file that cannot be read. Its name says more than the words of what has stumbled over it. */
   const flawed = model.broken.find(({ file }) => broken?.includes(file))
@@ -1784,7 +1785,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     onWriting={() => setWriting(null)}
                     onNavigate={goTo}
                     onReady={onReady}
-                    onHealth={device === devices[0] ? (problem, unbuilt = false) => (setBroken(problem), setUnbuilt(unbuilt)) : ignore}
+                    onHealth={device === devices[0] ? (problem, unbuilt = false, behind = null) => (setBroken(problem), setUnbuilt(unbuilt), setBehind(behind)) : ignore}
                     onLocked={locked}
                     onFields={(id, message) => {
                       setSelected(id)
@@ -1856,6 +1857,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <span className="max-w-120 min-w-0" title={broken}>
                   Приложение не собирается, поэтому на экране прежний код. <span className="line-clamp-3 text-muted-foreground">{broken}</span>
                 </span>
+              </CanvasNote>
+            )}
+            {behind && !broken && !model.showOriginal && !staged && !checking && (
+              <CanvasNote data-behind="" className={cn("bottom-auto", model.git.back ? "top-18" : "top-4")}>
+                <span>Это окно открыто до правки. Откройте его заново, чтобы её увидеть.</span>
+                <Button size="sm" onClick={() => mirrorOf(frame?.doc)?.reopen()}>
+                  {behind === "opens" ? "Открыть заново" : "Закрыть окно"}
+                </Button>
               </CanvasNote>
             )}
             {broken && !unbuilt && !stuck && (model.edits.length > 0 || model.git.back) && !model.showOriginal && !staged && !checking && (

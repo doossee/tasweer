@@ -146,6 +146,26 @@ test('блок можно повторить, убрать и обернуть',
     [CART, `            const Divider(),\n            const Text('Итого 210 ₽', textAlign: TextAlign.end),\n`, `            Column(\n              mainAxisSize: MainAxisSize.min,\n              spacing: AppSpacing.md,\n              children: [\n                const Divider(),\n                const Text('Итого 210 ₽', textAlign: TextAlign.end),\n              ],\n            ),\n`])
 })
 
+test('вместе с последним, что в нём было, уходит и то, без чего его не видно', async () => {
+  const file = 'lib/page.dart'
+  const without = async (tag, widget) => {
+    lab.put(file, pageWith(widget))
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.stage({ type: 'remove', id: lab.at(file, tag) })
+    const code = lab.code(file)
+    return code.slice(code.indexOf('return ') + 7, code.lastIndexOf(';\n  }\n}')).replace(/\s+/g, ' ')
+  }
+  // A button without its words cannot be seen, and a place for something that is gone holds nothing.
+  assert.equal(await without('Text', `Row(children: [FilledButton(onPressed: () {}, child: const Text('Да')), const Divider()])`), 'Row(children: [const Divider()])')
+  assert.equal(await without('Text', `Column(children: [Center(child: Padding(padding: EdgeInsets.all(8), child: Text('Да'))), const Divider()])`), 'Column(children: [const Divider()])')
+  // A card is seen when it is empty, and so may a component of the project be.
+  assert.equal(await without('Text', `Column(children: [Card(child: Text('Да')), const Divider()])`), 'Column(children: [Card(), const Divider()])')
+  // Something else is still there.
+  assert.equal(await without('Text', `Column(children: [Center(child: Row(children: [Text('Да'), const Divider()]))])`), 'Column(children: [Center(child: Row(children: [const Divider()]))])')
+  // The page itself stays, whatever stood on it.
+  assert.equal(await without('Text', `Center(child: Text('Да'))`), 'Center()')
+})
+
 test('новое вставляется готовым: со словами для пробы и со своим файлом', async () => {
   await changes((at) => ({ type: 'insert', block: 'heading', place: { before: at(HOME, 'Text', 1) } }), [HOME, `          // The first`, `          Text('Заголовок', style: theme.textTheme.headlineSmall),\n          // The first`])
   await changes((at) => ({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CART, 'Divider') } }),
@@ -234,11 +254,40 @@ test('у каждого виджета известно его место в к�
   const live = project.shown(project.read(HOME))
   const places = placesOf(live)
   const plain = lab.code(HOME).split('\n')
-  for (const [line, column, , tag] of places) assert.ok(plain[line - 1].slice(column - 1).startsWith(tag.split('.').at(-1)), `${line}:${column} ${tag}`)
-  const [, , id, , said] = places.find(([, , , , words]) => words?.includes(null))
+  for (const { at, tag } of places) {
+    const [line, column] = at.split(':').map(Number)
+    assert.ok(plain[line - 1].slice(column - 1).startsWith(tag.split('.').at(-1)), `${at} ${tag}`)
+  }
+  const { id, said } = places.find(({ said }) => said?.includes(null))
   // The id is the one that the widget has had from the beginning, though it stands a line lower now.
   assert.deepEqual([id, said], ['lib/pages/home_page.dart:34:11', ['В корзине: ', null]])
   assert.equal(elements(HOME).filter((e) => e.id.includes('+')).length, 1)
+})
+
+test('виджет узнаётся по своему коду и по тому, кто его строит', async () => {
+  const { project, put } = lab
+  const placesIn = async (widget, before = '', imports = '') => {
+    put('lib/page.dart', pageWith(widget, { before, imports }))
+    project.load({ edits: [], sources: {} })
+    return Object.fromEntries(placesOf(project.shown(project.read('lib/page.dart'))).map((place) => [place.tag, place]))
+  }
+  const [was, is] = [await placesIn(`Column(children: [Text('Да'), Card(child: Text('Нет'))])`), await placesIn(`Column(\n      children: [\n        Text('Да'),\n        Card(child: Text('Нет')),\n      ],\n    )`)]
+  // Another layout of the same code makes the same widget.
+  assert.equal(was.Column.sum, is.Column.sum)
+  // One with something else in it is another one, though its own code is the same.
+  const other = await placesIn(`Column(children: [Text('Да'), Card(child: Text('Другое'))])`)
+  assert.notEqual(was.Column.sum, other.Column.sum)
+  assert.deepEqual([was.Column.own, was.Card.own, was.Text.own], [other.Column.own, other.Card.own, other.Text.own])
+  const large = await placesIn(`Column(children: [Text('Да'), Card(child: Text('Нет', textAlign: TextAlign.center))])`)
+  assert.deepEqual([large.Card.own === was.Card.own, large.Text.own === was.Text.own], [true, false])
+  // Words that a widget is told are apart from the rest of what it is told.
+  const [mine, its] = [await placesIn(`AppButton(label: 'Да', onPressed: () {})`, '', `import 'widgets/app_button.dart';`), await placesIn(`AppButton(label: 'Нет', onPressed: () {})`, '', `import 'widgets/app_button.dart';`)]
+  assert.deepEqual([mine.AppButton.words, its.AppButton.words, mine.AppButton.own], [['Да'], ['Нет'], its.AppButton.own])
+  assert.deepEqual([was.Text.inside, was.Text.words, was.Text.said], ['', undefined, ['Нет']])
+  // What a button does when it is pressed is asked at another time than the page around it.
+  const { Center, Card, Text } = await placesIn(`Center(child: FilledButton(onPressed: () => showDialog(context: context, builder: (_) => Card()), child: Text('Да')))`)
+  assert.equal(Text.home, Center.home)
+  assert.equal(Card.home, -Center.home)
 })
 
 test('копия для запуска не трогает сам проект', async () => {

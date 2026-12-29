@@ -35,6 +35,7 @@ class _App {
   void wear(int key, String? look) => _look.wear(key, look);
   String room(int key) => _look.room(key);
   String leave(int key) => _look.leave(key).name;
+  void close(int key) => _look.close(key);
 }
 
 /// What becomes of a menu when a person goes on beside it.
@@ -205,6 +206,9 @@ class _Box {
   /// What keeps the room inside of it.
   RenderObjectElement? room;
 
+  /// The window over the page that it is in, or 0. The code that has opened that is not asked again.
+  int over = 0;
+
   Container? get _container => container?.widget as Container?;
 
   /// Whether it has another width, or another height, when it asks for that. Something around it may have decided already.
@@ -225,12 +229,13 @@ class _Box {
     scroll,
     if (margin case final EdgeInsets m) [_short(m.top), _short(m.right), _short(m.bottom), _short(m.left)] else null,
     _fixed,
+    over,
   ];
 }
 
 /// Where the walk is.
 class _Way {
-  const _Way({this.box, this.render, this.matrix, this.waiting = const [], this.holder, this.keeper, this.isField = false, this.isIcon = false, this.isVeil = false, this.isAlone = false, this.container});
+  const _Way({this.box, this.render, this.matrix, this.waiting = const [], this.holder, this.keeper, this.isField = false, this.isIcon = false, this.isVeil = false, this.over = 0, this.isAlone = false, this.container});
   final _Box? box;
   final RenderObject? render;
   final Matrix4? matrix;
@@ -247,6 +252,9 @@ class _Way {
   /// What a window over the page darkens it with. A press there is not one on the page.
   final bool isVeil;
 
+  /// The window, the menu or the message over the page that this is in, or 0.
+  final int over;
+
   /// Since the box began, everything has held only one thing.
   final bool isAlone;
   final Element? container;
@@ -261,11 +269,12 @@ class _Way {
     isField: isField,
     isIcon: isIcon,
     isVeil: isVeil,
+    over: over,
     isAlone: isAlone && _holdsOne(render),
     container: waiting.isEmpty ? null : container,
   );
-  _Way into(_Box box, RenderObject? render, Matrix4? matrix) => _Way(box: box, render: render, matrix: matrix, isField: isField, isAlone: render != null && _holdsOne(render));
-  _Way with_({String? place, Element? holder, bool? isField, bool? isIcon, bool? isVeil, Element? container}) => _Way(
+  _Way into(_Box box, RenderObject? render, Matrix4? matrix) => _Way(box: box, render: render, matrix: matrix, isField: isField, over: over, isAlone: render != null && _holdsOne(render));
+  _Way with_({String? place, Element? holder, bool? isField, bool? isIcon, bool? isVeil, int? over, Element? container}) => _Way(
     box: box,
     render: render,
     matrix: matrix,
@@ -275,6 +284,7 @@ class _Way {
     isField: isField ?? this.isField,
     isIcon: isIcon ?? this.isIcon,
     isVeil: isVeil ?? this.isVeil,
+    over: over ?? this.over,
     isAlone: isAlone,
     container: container ?? this.container,
   );
@@ -372,6 +382,9 @@ class _Look {
   /// What lies under an open menu, and how many boxes are under it. A menu that hangs on a button has a panel instead.
   (Element, int)? _menu;
   Element? _panel;
+
+  /// What is open over the page, by the keys that the page knows it by.
+  final Map<int, Element> _over = {};
   int _code = -1;
   Timer? _timer;
   int _rest = 0;
@@ -413,6 +426,7 @@ class _Look {
     _boxes = {};
     _hasTheme = false;
     _menu = _panel = null;
+    _over.clear();
     try {
       _visit(root, const _Way());
       _said.removeWhere((int key, String text) => !_boxes.containsKey(key));
@@ -465,8 +479,13 @@ class _Look {
     if (widget is EditableText) next = next.with_(isField: true);
     if (widget is ErrorWidget) _fault ??= widget.message.split('\n').first;
     if (e is StatefulElement && e.state is ScrollableState && !next.isField) next = _scrolled(e, e.state as ScrollableState, next) ?? next;
-    // Neither of them is a part of Flutter that this can name: an app may do without Material.
+    // None of them is a part of Flutter that this can name: an app may do without Material.
     final String name = _names[widget.runtimeType] ??= widget.runtimeType.toString();
+    if (name == 'SnackBar' || (name.startsWith('_ModalScope<') && (widget as dynamic).route is PopupRoute)) {
+      final int key = _keyOf(e);
+      _over[key] = e;
+      next = next.with_(over: key);
+    }
     if (!_hasTheme && name == 'Theme') _paint(widget);
     if (name == '_MenuPanel') _panel = e;
     e.debugVisitOnstageChildren((Element child) => _visit(child, next));
@@ -531,6 +550,7 @@ class _Look {
     final _Box box = _Box(_freeKey(way.holder ?? e, e), last?.key ?? 0, way.isIcon ? 'svg' : _kindOf(ro), _isGap(ro) ? _across(ro as RenderBox, rect) : rect, e, way.keeper ?? e)
       ..made.addAll(way.waiting)
       ..container = way.container
+      ..over = way.over
       ..isBare = !way.isIcon && !isText && _placeOf(e.widget) == null;
     if (way.keeper?.renderObject case final RenderPadding keeper) {
       box
@@ -615,6 +635,7 @@ class _Look {
     final _Box box = _Box(_freeKey(way.holder ?? state, state), way.box?.key ?? 0, 'div', rect, e, _firstOf(e))
       ..made.addAll(way.waiting)
       ..container = way.container
+      ..over = way.over
       ..css.addAll({'display': 'flex', 'flex-direction': isAcross ? 'row' : 'column'})
       ..scroll = [if (isAcross) ...[at, 0, extent, 0] else ...[0, at, 0, extent]];
     _boxes[box.key] = box;
@@ -723,7 +744,7 @@ class _Look {
           _ => 'contain',
         });
       case RenderParagraph():
-        _letters(box, ro, say);
+        _letters(box, e, ro, say);
       default:
         if (e.widget case ColoredBox(:final Color color)) say('background-color', _css(color));
     }
@@ -795,14 +816,15 @@ class _Look {
     }
   }
 
-  void _letters(_Box box, RenderParagraph ro, void Function(String, String) say) {
+  void _letters(_Box box, RenderObjectElement e, RenderParagraph ro, void Function(String, String) say) {
     final InlineSpan span = ro.text;
     final TextStyle? style = _styleOf(span);
     final double size = ro.textScaler.scale(style?.fontSize ?? 14);
     say('font-size', _px(size));
     if (style?.color != null) say('color', _css(style!.color!));
     if (box.kind == 'svg') return;
-    box.text = span.toPlainText(includePlaceholders: false, includeSemanticsLabels: false);
+    // Others may stand over its own words for now.
+    box.text = (e.widget is RichText ? (e.widget as RichText).text : span).toPlainText(includePlaceholders: false, includeSemanticsLabels: false);
     say('font-weight', '${(style?.fontWeight ?? FontWeight.w400).value}');
     if (style?.fontStyle == FontStyle.italic) say('font-style', 'italic');
     if (style?.letterSpacing != null) say('letter-spacing', _px(style!.letterSpacing!));
@@ -860,6 +882,14 @@ class _Look {
     bool isIn = false;
     on?.visitAncestorElements((Element up) => !(isIn = identical(up, panel)));
     return isIn ? _Left.nothing : _Left.pressed;
+  }
+
+  /// Closes a window the way that a step back does.
+  void close(int key) {
+    final Element? e = _over[key];
+    if (e == null || !e.mounted || e.widget.runtimeType.toString() == 'SnackBar') return;
+    final Object? route = (e.widget as dynamic).route;
+    if (route is PopupRoute && route.isCurrent) route.navigator?.pop();
   }
 
   // --- Words while they are written -----------------------------------------------------------------------------------------------

@@ -19,7 +19,11 @@ type Mirror = {
   problem: string | null
   /** The app cannot be made with the code as it is now, so the page still shows the one before. No edit does that: one that would is refused. */
   isUnbuilt: boolean
+  /** A window over the page was opened before the last edit of what is in it, and cannot show it. It can be opened again, or only be closed. */
+  behind: Behind | null
+  reopen(): void
 }
+export type Behind = 'opens' | 'closes'
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
 
 /** Where these elements are. */

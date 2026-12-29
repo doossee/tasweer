@@ -15,7 +15,7 @@ import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
-import { mirrorOf } from "@/lib/flutter"
+import { type Behind, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
@@ -96,9 +96,8 @@ type Props = {
   writing: string | null
   onWriting(): void
   onNavigate(path: string): void
-  /** What the page has stumbled over, or null while it is all right. */
-  /** What the page has stumbled over. An app that cannot be made with the code of now is `unbuilt`: the page shows an older one. */
-  onHealth(problem: string | null, unbuilt?: boolean): void
+  /** What the page has stumbled over, or null while it is all right. An app that cannot be made with the code of now is `unbuilt`: the page shows an older one. A window of it may be `behind` the code. */
+  onHealth(problem: string | null, unbuilt?: boolean, behind?: Behind | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
@@ -283,7 +282,7 @@ export function DeviceFrame(props: Props) {
       // A click puts it away, and the page is as empty as before.
       if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
       const mirror = mirrorOf(d)
-      latest.current.onHealth(overlay || mirror?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null), mirror?.isUnbuilt)
+      latest.current.onHealth(overlay || mirror?.problem || (fault.current && (fault.current.caught || !tree.roots.length) ? fault.current.message : null), mirror?.isUnbuilt, mirror?.behind)
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }

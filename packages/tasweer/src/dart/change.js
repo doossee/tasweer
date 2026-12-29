@@ -221,6 +221,19 @@ function takeOut(s, mod, { whole, listNode, slot, way }) {
   s.overwrite(attr.value.start, attr.value.end, word + (attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING))
 }
 
+/** What only stands around something else: without that nobody sees it. */
+const HOLLOW = /^((Sliver|Animated)?Padding|Center|(Animated)?Align|(Sliver)?SafeArea|GestureDetector|InkWell|InkResponse|SliverToBoxAdapter|(Sliver|Animated)?Opacity|Clip(RRect|Oval|Rect|Path)|FittedBox|AspectRatio|FractionallySizedBox|Intrinsic(Width|Height)|RepaintBoundary|Transform|Tooltip|MouseRegion|Listener|Semantics)$/
+/** A button without its words, or a place for something that is gone, is of no use either: the outermost of all that goes together with a widget. */
+function withHolders(mod, element) {
+  const { slot, listNode } = element
+  const { attr, holder } = slot ?? {}
+  if (listNode || !holder || holder.thing.unit.path.startsWith(`${librariesNow().root}/`) || !holder.list || !holder.whole) return element
+  const [tag] = holder.tag.split('.')
+  const isNeeded = holder.told.find((t) => t.name === attr.name)?.required
+  const isAll = attr.name === 'child' ? isNeeded || HOLLOW.test(tag) : isNeeded && (/^(IconButton|\w*Chip)$/.test(tag))
+  return isAll ? withHolders(mod, holder) : element
+}
+
 /** Whether a condition still has something to show when this block is gone. */
 const shows = (e, node) => e !== node && !isNothing(bare(e)) && (!ways(e).length || ways(e).some((way) => shows(way, node)))
 
@@ -354,8 +367,9 @@ const change = {
     const element = movable(mod, edit.id)
     const top = topOf(element)
     if (edit.was !== undefined && sourceOf(mod, element.whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
-    // One that goes to another file takes all of the condition along.
-    return inSteps(mod, (s) => (edit.to || !shows(element.whole, top) ? takeOut(s, mod, element) : takeWay(s, mod, element, top)))
+    if (!edit.to && shows(element.whole, top)) return inSteps(mod, (s) => takeWay(s, mod, element, top))
+    // One that goes to another file takes all of the condition along, and leaves what it stood in.
+    return inSteps(mod, (s) => takeOut(s, mod, edit.to ? element : withHolders(mod, element)))
   },
   duplicate(mod, edit) {
     const first = movable(mod, edit.id)

@@ -27,16 +27,76 @@
   const oneOf = (dom) => [...known.values()].find((one) => one.dom === dom)
   let last = ['[]', 0]
   let app = null
+  /** The app has started again, and what it tells next is about another one. */
+  let isOther = false
   /** The page has been told to scroll by the app, so the app is not told in return. */
   const quiet = new WeakSet()
 
-  /** `12 pages/home.dart:4:7 Text` → what the project knows of the widget that is made there. */
-  const widgetAt = (made) => {
+  /** `12 pages/home.dart:4:7 Text` → what the project knows of the widget that is made there. `text` are the words that it has, if it has any, and `win` is the window that it is in. */
+  const widgetAt = (made, text, win) => {
     const [, version, file, place, name] = made.match(/^(\d+) (.+?\.dart):(\d+:\d+) (\S+)/) ?? []
-    // What has not changed for that long is still at the place where it was.
-    const found = (versions.get(Number(version)) ?? versions.values().next().value)?.[file]?.get(place)
-    // Something that was kept from an older code may point at another widget by now.
-    return found && found.tag.split('.')[0] === name.replace(/<.*/, '') ? { ...found, file, from: Number(version) } : null
+    const at = (from) => {
+      // What has not changed for that long is still at the place where it was.
+      const found = (versions.get(from) ?? versions.values().next().value)?.[file]?.get(place)
+      // Something that was kept from an older code may point at another widget by now.
+      return found && found.tag.split('.')[0] === name.replace(/<.*/, '') ? { ...found, file, from } : null
+    }
+    const found = at(Number(version))
+    if (win) {
+      const first = at(win.from)
+      // What runs in the window itself is new when the code is, and all else in it was made by the code that has opened it.
+      if (first?.home > 0) Number(version) === win.from && win.homes.add(`${file} ${first.home}`)
+      else if (first && !win.homes.has(`${file} ${-first.home}`)) return first
+    }
+    if (text === null || (found && (!found.said || partsOf(text, found.said)))) return found
+    for (const from of [...versions.keys()].reverse()) {
+      const older = from < Number(version) ? at(from) : null
+      if (older?.said && partsOf(text, older.said)) return older
+    }
+    return found
+  }
+  /**
+   * What is open over the page: a window, a menu, a message. `from` is the code that has opened it, `homes` are the functions of that code that make parts of
+   * it by themselves, and `opener` is what was pressed for it.
+   */
+  const windows = new Map()
+  const windowOf = (key) => {
+    if (!windows.has(key)) windows.set(key, { from: last[1], homes: new Set(), opener: Date.now() - (pressed?.at ?? 0) < LATE ? pressed : null })
+    return windows.get(key)
+  }
+  /** What has been pressed last, for a window to be opened by it once more. */
+  let pressed = null
+  addEventListener('pointerup', ({ clientX, clientY }) => {
+    const [dom] = [...known.values()].filter((one) => one.widgets?.length && isIn(one.dom.getBoundingClientRect(), clientX, clientY)).map(({ dom }) => dom).reverse()
+    if (!dom) return void (pressed = null)
+    const { x, y, width, height } = dom.getBoundingClientRect()
+    pressed = { at: Date.now(), what: dom.dataset.tsv, nth: alike(dom.dataset.tsv).indexOf(dom), across: (clientX - x) / width, down: (clientY - y) / height }
+  }, true)
+  const isIn = ({ left, top, right, bottom }, x, y) => x >= left && x < right && y >= top && y < bottom
+  const alike = (what) => [...known.values()].map(({ dom }) => dom).filter((dom) => dom.dataset.tsv === what)
+  /** Whether a widget in a window was made by the code that has opened that, and there is another code by now. The app does not ask the old one again. */
+  const isOld = ({ from, home }, over) => from === over.from && !(home > 0) && from !== last[1]
+  /** A window that shows less than the code has by now, or something else. It has to be opened anew. */
+  const behind = () => [...known.values()].find(({ over, kept, widgets }) => over && (kept?.isShort || widgets.some((widget) => {
+    if (!isOld(widget, over)) return false
+    const now = nowOf(widget)
+    return !now || now.inside !== widget.inside
+  })))?.over ?? null
+  async function reopen() {
+    const old = behind()
+    const [key] = [...windows].find(([, win]) => win === old) ?? []
+    if (!key) return
+    app?.close(key)
+    for (const from = Date.now(); windows.has(key); ) {
+      if (Date.now() - from > LATE) return
+      await new Promise((done) => setTimeout(done, 30))
+    }
+    const { what, nth, across, down } = old.opener ?? {}
+    const box = what && alike(what)[nth]?.getBoundingClientRect()
+    if (!box) return
+    const at = { clientX: box.x + box.width * across, clientY: box.y + box.height * down }
+    press('pointerdown', { ...at, buttons: 1 })
+    press('pointerup', at)
   }
   const byId = new WeakMap()
   /** The same widget in the code that runs now. */
@@ -67,6 +127,19 @@
     const escaped = said.map((words) => (words === null ? '([\\s\\S]*?)' : `(${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`))
     return text.match(new RegExp(`^${escaped.join('')}$`))?.slice(1) ?? null
   }
+  /** Words that the app may have from an older code, each with those that stand there now, or null when nobody knows that. */
+  let gone = new Map()
+  const alone = (words) => new RegExp(`(?<![\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u')
+  /** What of a text has gone from the code. A short word is one only when it is all of the text. */
+  const goneFrom = (text) => {
+    if (gone.has(text)) return [text, gone.get(text)]
+    return [...gone].find(([was]) => was.length > 3 && text.includes(was) && alone(was).test(text)) ?? null
+  }
+  /** A list of data that the app keeps has the words of the code that made it. The same words as they are now, or null when they are the same. */
+  const renamed = (text) => {
+    const [was, is = null] = goneFrom(text) ?? []
+    return is === null ? null : text.replace(alone(was), () => is)
+  }
   /** A menu that is open was made once, and the app does not go through its code again. What it would say by now, or null when it says that already. */
   const saidNow = (text, widget) => {
     const now = widget?.said && widget.from < last[1] ? nowOf(widget) : null
@@ -75,17 +148,22 @@
     const isSame = values?.length === now.said.filter((words) => words === null).length
     return isSame ? now.said.map((words) => words ?? values.shift()).join('') : null
   }
-  /** `words` are those that the app shows for a paragraph instead of its `own`. Those that have been written by hand wait for the next code. */
-  const read = (one, { text, made }, widget, isNew) => {
-    const isSame = one.made === made.at(-1)
-    one.made = made.at(-1)
-    if (!one.isWaiting || isNew) {
-      one.isWaiting = false
-      if (one.words === null) one.own = text
-      const words = isSame ? saidNow(one.own, widget) : null
-      if (words !== one.words) app?.say(one.key, (one.words = words))
+  /**
+   * `words` are those that the app shows for a paragraph instead of its `own`. Those that a person has `saved` stay until the code has them,
+   * and longer when the app goes on with what it had: then only a new start brings them.
+   */
+  const read = (one, text, widget) => {
+    one.own = text
+    const now = saidNow(text, widget) ?? renamed(text)
+    const { saved } = one
+    if (saved) {
+      const isNewer = last[1] > saved.version
+      if (isNewer) saved.since ??= last[1]
+      if (text !== saved.own || (isNewer && (now !== null || last[1] > saved.since))) one.saved = null
     }
-    write(one, one.words ?? text, (one.words === null ? widget : nowOf(widget ?? {}))?.said)
+    const words = one.saved?.words ?? now
+    if (words !== one.words) app?.say(one.key, (one.words = words))
+    write(one, words ?? text, (words === null ? widget : nowOf(widget ?? {}))?.said)
   }
   const write = (one, text, said) => {
     const pieces = (said?.length > 1 && partsOf(text, said)?.filter(Boolean)) || (text ? [text] : [])
@@ -113,14 +191,16 @@
       `left:${n(x - holder.x + holder.left - triedOn(one, 'margin-left', left))}`, `top:${n(y - holder.y + holder.top - triedOn(one, 'margin-top', up))}`,
       `width:${n(w === null ? width : still.width)}${fixed & 1 ? ' !important' : ''}`, `height:${n(h === null ? height : still.height)}${fixed & 2 ? ' !important' : ''}`,
       ...(margin ? [`margin:${margin.map(n).join(' ')}`] : []), ...(shrunk.some((by) => by !== 1) ? [`transform:scale(${shrunk})`, 'transform-origin:0 0'] : []),
-      ...(box.scroll ? ['overflow:auto'] : []), box.css,
+      ...(box.scroll ? ['overflow:auto'] : []), box.css, ...(one.kept ? [one.kept.css] : []),
     ].join(';')
   }
   let moves = 0
   function show(json, version) {
-    const isNew = version !== last[1]
+    const isNew = version !== last[1] || isOther
+    if (isOther) leaveAll()
     last = [json, version]
-    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll, margin, fixed }))
+    const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over]) => ({ key, parent, kind, x, y, width, height, made, css, text, scroll, margin, fixed, over }))
+    for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
     let hasMoved = false
     const seen = new Set()
     const places = new Map([[0, { x: 0, y: 0, left: 0, top: 0, dom: root }]])
@@ -139,27 +219,31 @@
       const next = before ? before.nextSibling : [...holder.dom.childNodes].find((node) => node.nodeType === 1) ?? null
       if (dom.parentNode !== holder.dom || (before ? dom.previousSibling !== before : dom !== next)) holder.dom.insertBefore(dom, next)
       after.set(holder.dom, dom)
+      one.over = box.over ? windowOf(box.over) : null
+      one.widgets = box.made.map((made) => widgetAt(made, box.text, one.over)).filter(Boolean)
       if (typed?.one === one) {
         typed.box = box
+        one.own = box.text
         lay()
         continue
       }
       // The code is another one, and nothing is tried on over it yet.
       if (isNew || !one.worn) one.still = { width: box.width, height: box.height }
+      const own = `${box.css};${box.margin}`
+      if (one.over) keep(one, own, isNew)
       const css = standing(one, box, holder)
       if (one.css !== css) {
         hasMoved = true
         // How a thing looks is told apart from where it is: the editor waits for the first.
-        const look = `${box.css};${box.margin}`
+        const look = `${own};${one.kept?.css}`
         one.rule.style.cssText = css
         if (one.look !== undefined && one.look !== look) dom.setAttribute('class', `tw${box.key} v${++one.version}`)
         Object.assign(one, { css, look })
       }
-      const widgets = box.made.map(widgetAt).filter(Boolean)
-      dom.tasweer = widgets.map(({ id }) => id)
+      dom.tasweer = one.widgets.map(({ id }) => id)
       const said = dom.tasweer.join(' ')
       if (dom.getAttribute('data-tsv') !== said) said ? dom.setAttribute('data-tsv', said) : dom.removeAttribute('data-tsv')
-      if (box.text !== null) read(one, box, widgets.at(-1), isNew)
+      if (box.text !== null) read(one, box.text, one.widgets.at(-1))
       if (box.scroll) {
         const [x, y, right, bottom] = box.scroll
         one.end ??= Object.assign(document.createElement('div'), { className: 'tasweer-end' })
@@ -175,10 +259,115 @@
     if (!root.isConnected) document.body?.append(root)
     // Rules change without a sign, and the editor follows those of the style.
     if (hasMoved) root.style.setProperty('--moved', ++moves)
+    if (scrolls.length) scrollBack()
+    const old = behind()
+    if (wrong.old !== old) flag('old', old)
     if (!isNew) return
     clearTimeout(said)
+    clearTimeout(looking)
+    looking = setTimeout(look, SOON)
     // What is tried on goes over the new code too, until the editor takes it off.
-    for (const one of known.values()) if (one.worn) wear(one, true)
+    for (const one of known.values()) if (one.worn || one.kept) wear(one, true)
+  }
+
+  // --- What the app has kept from an older code ---------------------------------------------------------------------------------------
+
+  const sums = new WeakMap()
+  /** Whether the code that has made a widget is still there. */
+  const isMade = ({ file, sum }) => {
+    const places = versions.get(last[1])?.[file]
+    if (!places || !sum) return true
+    if (!sums.has(places)) sums.set(places, new Set([...places.values()].map((one) => one.sum)))
+    return sums.get(places).has(sum)
+  }
+  /**
+   * A window that is open was made by the code that has opened it, and the app does not ask for that code again. So a look that has come into the code
+   * stays on it as it was tried on, until the window is closed or the code says something else.
+   */
+  function keep(one, own, isNew) {
+    const now = one.widgets.map(nowOf)
+    const code = now.map((at) => [at?.own, at?.words, at?.said?.length]).join(';')
+    // The app has taken the code in by itself: only what stands in the handler that opens the window is out of its reach.
+    if (!one.looks || (isNew && one.last !== own)) Object.assign(one, { looks: new Map([[code, null]]), kept: null, now })
+    one.last = own
+    if (!isNew) return
+    if (!one.looks.has(code)) {
+      const tried = triedNow(one)
+      const css = [one.kept?.css, ...tried.map(([name, value]) => `${name}:${value}`)].filter(Boolean).join(';')
+      const isShort = !tried.length && one.widgets.some((widget, i) => isOld(widget, one.over) && !isSeen(one.now[i], now[i]))
+      one.looks.set(code, tried.length ? { ...one.kept, css, worn: { ...one.kept?.worn, ...wornBy(tried) } } : isShort ? { ...one.kept, isShort } : one.kept)
+    }
+    Object.assign(one, { now, kept: one.looks.get(code) })
+  }
+  /** Whether other words in the place of the old ones are all that has changed. */
+  const isSeen = (was, is) => !was || !is || (was.own === is.own && valuesOf(was) === valuesOf(is) && (was.words ?? []).every((words, i) => words === is.words[i] || gone.get(words) === is.words[i]))
+  const valuesOf = ({ said = [] }) => said.filter((words) => words === null).length
+  let looking = 0
+  const SOON = 600
+  const asked = new Set()
+  /** Looks whether the page shows something that no code makes any more, once all that moves has come to its place. Then the app has to start again. */
+  function look() {
+    if (wrong.code) return
+    // A person who is writing goes first.
+    if (typed) return void (looking = setTimeout(look, SOON))
+    const found = [...known.values()].map((one) => {
+      // A window that is open would only close. It shows the new code the next time that it is opened.
+      if (one.over) return null
+      if (one.saved?.since) return `${one.saved.since} ${one.saved.words}`
+      const [was, is] = (one.own !== undefined && goneFrom(one.own)) || []
+      if (is === null) return was
+      return one.widgets.find((widget) => widget.from < last[1] && !isMade(widget))?.sum
+    }).filter((what) => what && !asked.has(what))
+    if (!found.length) return
+    for (const what of found) asked.add(what)
+    fetch(`/__tasweer/flutter/again?version=${last[1]}`, { method: 'POST' }).catch(() => {}) // The words stay as they are then, and the code has them.
+  }
+  /** What was there before lies over the page while the app starts again. */
+  let cover = null
+  let covered = 0
+  const drawnIn = (root) => [...root.querySelectorAll('*')].flatMap((e) => (e.localName === 'canvas' ? [e] : e.shadowRoot ? drawnIn(e.shadowRoot) : []))
+  function hide() {
+    clearTimeout(covered)
+    if (!cover) {
+      cover = document.createElement('div')
+      cover.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147482999'
+      for (const canvas of drawnIn(document)) {
+        const { x, y, width, height } = canvas.getBoundingClientRect()
+        if (!width || !height || !canvas.width || !canvas.height) continue
+        const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height })
+        copy.getContext('2d').drawImage(canvas, 0, 0)
+        copy.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;height:${height}px`
+        cover.append(copy)
+      }
+      document.body.append(cover)
+    }
+    covered = setTimeout(bare, 2 * LATE)
+  }
+  function bare() {
+    clearTimeout(covered)
+    cover = cover && void cover.remove()
+  }
+  /** Where the page was scrolled to before the app has started again. */
+  let scrolls = []
+  function leaveAll() {
+    isOther = false
+    typed = null
+    // The new one tells only of what fails in itself.
+    flag('app')
+    clearTimeout(covered)
+    // The first picture of an app has its lists still empty.
+    covered = setTimeout(bare, SOON)
+    scrolls = [...known.values()].filter((one) => one.end && (one.dom.scrollLeft || one.dom.scrollTop)).map(({ dom }) => ({ what: dom.dataset.tsv, left: dom.scrollLeft, top: dom.scrollTop, until: Date.now() + LATE }))
+    for (const one of [...known.values()]) drop(one)
+  }
+  /** What is far down may take its time to come. */
+  function scrollBack() {
+    scrolls = scrolls.filter(({ what, left, top, until }) => {
+      const one = [...known.values()].find((one) => one.end && one.dom.dataset.tsv === what)
+      if (one && (one.dom.scrollLeft || one.dom.scrollTop)) return false
+      if (one) app?.scroll(one.key, left, top)
+      return Date.now() < until
+    })
   }
 
   root.addEventListener('scroll', ({ target }) => {
@@ -216,11 +405,16 @@
     pen.fillRect(0, 0, 1, 1)
     return [...pen.getImageData(0, 0, 1, 1).data]
   }
-  /** The editor writes a look that is not in the code yet straight on an element, and the app shows it on the canvas. */
+  /** The editor writes a look that is not in the code yet straight on an element. */
+  const triedNow = ({ dom }) => {
+    const style = getComputedStyle(dom)
+    return [...dom.style].filter((name) => !name.startsWith('transition')).map((name) => [name, style.getPropertyValue(name)])
+  }
+  const wornBy = (tried) => Object.fromEntries(tried.map(([name, value]) => [name, valueOf(value)]))
+  /** The app shows it on the canvas. */
   function wear(one, isAgain = false) {
-    const names = [...one.dom.style].filter((name) => !name.startsWith('transition'))
-    const style = getComputedStyle(one.dom)
-    const worn = names.length ? JSON.stringify(Object.fromEntries(names.map((name) => [name, valueOf(style.getPropertyValue(name))]))) : null
+    const all = { ...one.kept?.worn, ...wornBy(triedNow(one)) }
+    const worn = Object.keys(all).length ? JSON.stringify(all) : null
     if (one.worn === worn && !isAgain) return
     one.worn = worn
     app?.wear(one.key, worn)
@@ -243,7 +437,7 @@
     const { one, box, least, most, color } = typed
     one.rule.style.cssText = `${box.css};left:${n(box.x)};top:${n(box.y)};min-width:${n(least)};max-width:${most === null ? 'none' : n(most)};caret-color:${color}`
   }
-  const tell = () => app?.say(typed.one.key, typed.one.dom.textContent)
+  const tell = () => app?.say(typed.one.key, (typed.words = typed.one.dom.textContent))
   /** @returns {(isSaved: boolean) => void} what ends it. Words that are saved stay until they come from the code */
   const lift = (dom) => {
     const one = oneOf(dom)
@@ -257,15 +451,17 @@
     one.dom.showPopover()
     one.dom.addEventListener('input', tell)
     return (isSaved) => {
+      const words = typed?.one === one ? typed.words : null
       one.dom.removeEventListener('input', tell)
       one.dom.hidePopover()
       one.dom.removeAttribute('popover')
       one.css = ''
       typed = null
-      if (!isSaved) return app.say(one.key, one.words)
-      Object.assign(one, { words: one.dom.textContent, isWaiting: true })
+      if (!isSaved || !words) return app.say(one.key, one.words)
+      Object.assign(one, { words, saved: { words, own: one.own, version: last[1] } })
+      write(one, words)
       said = setTimeout(() => {
-        one.isWaiting = false
+        one.saved = null
         show(...last)
       }, LATE)
     }
@@ -334,24 +530,30 @@
   // --- What the server and the app tell ----------------------------------------------------------------------------------------------
 
   /** Why the page does not show the code as it is, or shows something broken. */
-  const wrong = { code: null, app: null }
+  const wrong = { code: null, app: null, old: null }
   const flag = (what, text) => {
     wrong[what] = text ?? null
     // The editor looks again when a class has changed.
-    root.className = wrong.code || wrong.app ? `wrong${Date.now()}` : ''
+    root.className = wrong.code || wrong.app || wrong.old ? `wrong${Date.now()}` : ''
   }
 
   /** The page hears of every code that is going to run a moment before it does. */
-  const learn = ({ version, files }) => {
-    const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map(([line, column, id, tag, said]) => [`${line}:${column}`, { id, tag, said }]))]))
+  const learn = ({ version, files, gone: words = [] }) => {
+    bare()
+    gone = new Map(words)
+    const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map((place) => [place.at, place]))]))
     versions.set(version, { ...[...versions.values()].at(-1), ...told })
     for (const old of [...versions.keys()].slice(0, -MANY)) versions.delete(old)
     show(...last)
   }
   const news = new EventSource('/__tasweer/flutter/news')
   news.addEventListener('places', (e) => learn(JSON.parse(e.data)))
-  news.addEventListener('problem', (e) => flag('code', JSON.parse(e.data).text))
+  news.addEventListener('problem', (e) => {
+    bare()
+    flag('code', JSON.parse(e.data).text)
+  })
   news.addEventListener('reload', () => location.reload())
+  news.addEventListener('starts', hide)
   /** The newest code that is known to run. A page that has lost the tool, after a long sleep of the computer for instance, hears nothing of it and has to begin anew. */
   let newest = 0
   let late = 0
@@ -377,6 +579,7 @@
     fault: (text) => flag('app', text),
     address: (path) => history.replaceState(history.state, '', path),
     set app(next) {
+      isOther = Boolean(app)
       app = next
     },
     go: (path) => app?.go(path),
@@ -388,5 +591,10 @@
     get isUnbuilt() {
       return wrong.code !== null
     },
+    /** Whether a window over the page was opened before the last edit of it, and whether it is known how to open it again. */
+    get behind() {
+      return wrong.old && (wrong.old.opener ? 'opens' : 'closes')
+    },
+    reopen,
   }
 })()

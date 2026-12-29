@@ -30,13 +30,15 @@ export function problemsIn(text) {
 }
 
 export class Runner {
-  /** @param {{ sdk: string, dir: string, start: string, port: number, args?: string[], log?(line: string): void }} about */
-  constructor({ sdk, dir, start, port, args = [], log = () => {} }) {
-    Object.assign(this, { sdk, dir, start, port, args, log })
+  /** @param {{ sdk: string, dir: string, start: string, port: number, args?: string[], log?(line: string): void, starting?(): void }} about `starting` is called when the app is about to begin from the beginning */
+  constructor({ sdk, dir, start, port, args = [], log = () => {}, starting = () => {} }) {
+    Object.assign(this, { sdk, dir, start, port, args, log, starting })
     this.child = null
     this.app = null
     this.asked = new Map()
     this.count = 0
+    /** How many times the app has started from the beginning since it is open. */
+    this.starts = 0
     /** All that has been said since the last question. */
     this.said = []
     this.busy = null
@@ -139,6 +141,10 @@ export class Runner {
   async #reload({ isFull = false }) {
     if (!this.isOpen) return null
     this.said = []
+    if (isFull) {
+      this.starts++
+      this.starting()
+    }
     const { result, error } = await this.#ask('app.restart', { appId: this.app, fullRestart: isFull, pause: false, reason: 'save' })
     if (!error && result?.code === 0) return this.phraseProblem
     const problem = this.heard() || result?.message || String(error)

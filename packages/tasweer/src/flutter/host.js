@@ -10,6 +10,7 @@ import { openDesk } from '../desk.js'
 import { EditError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
 import { keep } from './keeper.js'
+import { Gone, onceIn } from './once.js'
 import { FlutterProject } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow } from './shadow.js'
@@ -18,6 +19,7 @@ import { isWords } from './words.js'
 const MIRROR = fileURLToPath(new URL('./app/mirror.js', import.meta.url))
 const NEWS = '/__tasweer/flutter/news'
 const SCRIPT = '/__tasweer/flutter/mirror.js'
+const AGAIN = '/__tasweer/flutter/again'
 /** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
 const NAMES = /^\/(main_module\.bootstrap\.js|reloaded_sources\.json)(\?|$)/
 
@@ -62,6 +64,10 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const listeners = new Set()
   /** What the page has to know when it is loaded, and what it hears later. */
   let places = { version: 0, files: {} }
+  /** What the app may still say, though the code does not any more. */
+  let gone = new Gone()
+  /** The code that the app has begun with, the last time that it did. */
+  let startedWith = 0
   const tell = (event, data = {}, to = listeners) => {
     for (const res of to) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
   }
@@ -77,6 +83,21 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     return { text: unmarked(live.code), places: placesOf(live) }
   }
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
+  /** Whether some code that has run once is another one now. */
+  const isOther = ({ libraries }, file, before, after) => {
+    if (before === null || after === null) return false
+    const { things } = libraries.unit(path.join(root, file)) ?? {}
+    const [was, is] = [before, after].map((code) => onceIn(code, (name) => libraries.sortOf(things?.get(name))))
+    return was !== null && is !== null && was !== is
+  }
+  /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
+  const run = async (version, isFull = false) => {
+    const { starts } = runner
+    const problem = await runner.reload({ isFull })
+    if (runner.starts !== starts) [gone, startedWith] = [new Gone(), version]
+    if (!problem) tell('ran', { version })
+    return problem
+  }
   /**
    * Shows these files as they are now.
    * @returns {Promise<string | null>} what is wrong with them, when the app cannot be made with that code
@@ -95,13 +116,13 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     }
     if (!hasOther && ![...texts].some(([file, text]) => shadow.texts.get(file) !== text)) return project.problem
     const version = places.version + 1
+    const changes = [...texts].filter(([file]) => isDart(file)).map(([file, text]) => [file, shadow.texts.get(file) ?? null, text])
     shadow.put(texts)
     shadow.number(version)
-    tell('places', { version, files: told })
+    gone = gone.after(changes.map(([, ...codes]) => codes), (words) => shadow.says(words))
+    tell('places', { version, files: told, gone: [...gone.words] })
     places = { version, files: { ...places.files, ...told } }
-    const problem = await runner.reload()
-    if (!problem) tell('ran', { version })
-    return problem
+    return run(version, changes.some((change) => isOther(project, ...change)))
   }
   /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
   const compile = async (changed) => {
@@ -110,12 +131,13 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     // Code that was wrong before says nothing about this edit.
     if (!runner.isOpen || project.showOriginal || project.problem) return
     const before = new Map(files.map((file) => [file, shadow.texts.get(file) ?? null]))
-    const { files: at } = places
+    const [{ files: at }, had] = [places, gone]
     const problem = await show(files)
     if (!problem) return
     shadow.put(before)
     places = { ...places, files: at }
-    tell('places', { version: places.version, files: Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), at[file.slice(4)] ?? []])) })
+    gone = had
+    tell('places', { version: places.version, files: Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), at[file.slice(4)] ?? []])), gone: [...gone.words] })
     const [first] = problemsIn(problem)
     if (first?.phrase) throw new EditError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.')
     throw new EditError(`С этой правкой приложение не собирается, поэтому её здесь нет. Flutter пишет: ${first?.message ?? problem.split('\n')[0]}`)
@@ -127,6 +149,11 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     turn = mine.catch(() => {})
     return mine
   }
+
+  /** Asked by a page that goes on with something that no code makes any more. It is enough that one of them asks. */
+  const again = (version) => inTurn(async () => {
+    if (runner.isOpen && startedWith < version) await run(places.version, true)
+  })
 
   const host = {
     platform: 'flutter', title: `Flutter ${version}`.trim(), root, base, logger, listening,
@@ -168,7 +195,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   project.compile = (files) => inTurn(() => compile(files))
 
   const log = process.env.TASWEER_LOG ? (line) => fs.appendFileSync(process.env.TASWEER_LOG, `${line}\n`) : () => {}
-  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log })
+  runner = new Runner({ sdk, dir: shadow.dir, start: shadow.start, port: await freePort(), args: desk.options.args ?? [], log, starting: () => tell('starts') })
   process.once('exit', () => runner.close())
   doing('Flutter собирает приложение. В первый раз это может занять несколько минут.', 10 * 60_000)
   try {
@@ -204,6 +231,9 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       tell('places', places, [res])
       if (project.problem) tell('problem', { text: saidOf(project.problem) }, [res])
       return
+    }
+    if (route === AGAIN && req.method === 'POST' && req.headers.origin === `http://${req.headers.host}`) {
+      return void again(Number(new URL(req.url, 'http://localhost').searchParams.get('version'))).then(() => res.writeHead(204).end(), () => res.writeHead(500).end())
     }
     void desk.handle(req, res, (error) => {
       if (error) return void res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end(String(error.stack))

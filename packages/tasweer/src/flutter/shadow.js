@@ -1,11 +1,14 @@
 // A copy of the project that the app is started from. The code in it has the drafts, and everything else is the project's own: nothing
 // is written into the project while the person only tries things.
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MARKED } from '../dart/lex.js'
 import { isDart } from '../dart/module.js'
+import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
+import { plainly } from './once.js'
 import { configOf } from './packages.js'
 
 /** What belongs to other platforms, to tools, or to the copy itself. */
@@ -49,6 +52,19 @@ export class Shadow {
     Object.assign(this, about)
     /** What was written last, by the names of files. */
     this.texts = new Map()
+    this.strings = new Map()
+  }
+
+  /** Whether the code has a string with exactly these words anywhere. */
+  says(words) {
+    for (const [file, text] of this.texts) {
+      if (text === null || !isDart(file)) continue
+      const known = this.strings.get(file)
+      const all = known?.text === text ? known.all : new Set([...text.matchAll(/'([^'\\\n]*)'|"([^"\\\n]*)"/g)].map(([, one, other]) => one ?? other))
+      if (known?.text !== text) this.strings.set(file, { text, all })
+      if (all.has(words)) return true
+    }
+    return false
   }
 
   /** Makes all that the app needs beside its own code. */
@@ -194,23 +210,66 @@ void main(${args[0]}) {
 }
 const versionIn = (n) => `/// The number of the code that runs now: a widget is told by its place, and places change.\nint version() => ${n};\n`
 
+const sumOf = (code) => createHash('sha1').update(plainly(code)).digest('base64url').slice(0, 8)
+/** The function or the field that a widget is made in, and whether something inside of that makes it, which may be asked at another time. */
+function homeOf(way) {
+  const at = way.findLastIndex(({ type }) => type === 'Class' || type === 'File') + 1
+  return { home: way[at], isLater: way.slice(at + 1).some(({ type }) => type === 'Function' || type === 'NamedFunction') }
+}
+/**
+ * What the page knows of a widget.
+ * @typedef {object} Place
+ * @property {string} at line and column
+ * @property {string} id
+ * @property {string} tag
+ * @property {string} sum a sum of all its code
+ * @property {string} own the same without the widgets in it and without words
+ * @property {string} inside a sum of the widgets right in it
+ * @property {number} home the function that makes it, below zero when something inside of that function does
+ * @property {string[]} [words] those that it is told, apart from its text
+ * @property {(string | null)[]} [said] its text in pieces: `null` for one that the code puts in
+ */
+
 /**
  * Where the widgets of a file stand in the code that runs, the way Flutter tells of them. That code has no marks.
  * @param {object} mod a file with its drafts
- * @returns {[number, number, string, string, (string | null)[]?][]} line and column, the id, the name of the widget, and its words in pieces: `null` for one that the code puts in
+ * @returns {Place[]}
  */
 export function placesOf(mod) {
-  const marks = [...mod.code.matchAll(new RegExp(MARKED.source, 'g'))].map((m) => ({ start: m.index, end: m.index + m[0].length }))
-  const plain = unmarked(mod.code)
+  const { code } = mod
+  const marks = [...code.matchAll(new RegExp(MARKED.source, 'g'))].map((m) => ({ start: m.index, end: m.index + m[0].length }))
+  const plain = unmarked(code)
   const starts = [0]
   for (let i = plain.indexOf('\n'); i >= 0; i = plain.indexOf('\n', i + 1)) starts.push(i + 1)
   let [gone, next, line] = [0, 0, 0]
-  return [...mod.elements.values()].sort((a, b) => a.at - b.at).map(({ id, at, tag, pieces }) => {
+  const all = [...mod.elements.values()].sort((a, b) => a.at - b.at)
+  /** What is right in each of them: widgets, and words that are not in one of those. */
+  const parts = new Map(all.map((el) => [el, []]))
+  const open = []
+  for (const part of [...all.map((el) => ({ start: el.at, end: el.node.end, el })), ...stringsInDart(code)].sort((a, b) => a.start - b.start)) {
+    while (open.length && open.at(-1).node.end <= part.start) open.pop()
+    const words = open.at(-1)?.words
+    // The text of a widget is told by its pieces.
+    if (open.length && !(words && !part.el && part.start >= words.start && part.end <= words.end)) parts.get(open.at(-1)).push(part)
+    if (part.el) open.push(part.el)
+  }
+  const homes = new Map()
+  return all.map((el) => {
+    const { id, at, tag, pieces, node, way } = el
     while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
     const place = at - gone
     while (line + 1 < starts.length && starts[line + 1] <= place) line++
-    const said = pieces?.length ? [pieces.map((piece) => piece.words ?? null)] : []
-    return [line + 1, place - starts[line] + 1, id, tag, ...said]
+    const { home, isLater } = homeOf(way)
+    if (!homes.has(home)) homes.set(home, homes.size + 1)
+    let [own, from] = ['', node.start]
+    for (const { start, end } of [...parts.get(el), ...(el.words ? [el.words] : [])].sort((a, b) => a.start - b.start)) [own, from] = [`${own}${code.slice(from, start)}''`, end]
+    const [inside, words] = [parts.get(el).flatMap((part) => part.el?.id ?? []), parts.get(el).flatMap((part) => (part.el ? [] : part.value))]
+    return {
+      at: `${line + 1}:${place - starts[line] + 1}`, id, tag,
+      sum: sumOf(unmarked(code.slice(node.start, node.end))), own: sumOf(unmarked(own + code.slice(from, node.end))), inside: inside.length ? sumOf(inside.join()) : '',
+      home: isLater ? -homes.get(home) : homes.get(home),
+      ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}),
+    }
   })
 }
 
