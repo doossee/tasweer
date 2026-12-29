@@ -16,6 +16,7 @@ import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
 import { apartIn, changeIconIn, findIcon, fromSet, iconOf, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
+import { isTyped } from './imports.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
 import { findSaid, isProse, isText, proseAt, writeProse } from './prose.js'
@@ -1977,6 +1978,8 @@ export class Project {
 
   /** Fill in what the server knows and the editor does not. */
   async prepare(edit, live, mods) {
+    // The first import of a page gives it a script, and that is to be one like those of the other files.
+    if (live.sfc && !live.sfc.setup && this.isTyped(mods)) edit.typed = live.sfc.typed = true
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
@@ -2044,6 +2047,22 @@ export class Project {
     return name ? name + file.slice(folder.length) : null
   }
 
+  /** Whether most components of Vue or Svelte here are written in TypeScript. */
+  isTyped(mods) {
+    const scripted = [...mods.values()].filter(({ sfc }) => sfc?.setup ?? sfc?.plain)
+    return scripted.filter((mod) => isTyped(mod)).length * 2 > scripted.length
+  }
+
+  /** How a folder with an index is imported. Where a script is no TypeScript, not every version of Vite knows that `index.js` may mean index.ts. */
+  *waysTo(folder, index, live) {
+    const end = langOf(live) === 'svelte' && (index.endsWith('.js') || isTyped(live)) ? '/index.js' : ''
+    const near = relativeImport(live.file, folder)
+    if (this.options.alias && `${folder}/`.startsWith(`${this.uiDir}/`)) yield this.options.alias + folder.slice(this.uiDir.length) + end
+    const named = near.startsWith('../') && this.shortest(`${folder}/`)
+    if (named) yield named.slice(0, -1) + end
+    yield near + end
+  }
+
   /** The file that gives all parts of a component of Vue or Svelte by their names. */
   indexOf(file, mods) {
     const folder = path.posix.dirname(file)
@@ -2075,10 +2094,8 @@ export class Project {
     if (whole) {
       const here = []
       for (const i of live.imports) if (i.imported === '*' && (await this.resolveFile(i.source, live.file)) === whole.index) here.push(i.source)
-      const alias = this.options.alias && file.startsWith(`${this.uiDir}/`) && `${this.options.alias}${path.posix.dirname(file).slice(this.uiDir.length)}/index.js`
-      const near = `${relativeImport(live.file, path.posix.dirname(file))}/index.js`
-      const isIt = async (source) => source && (await this.resolveFile(source, live.file)) === whole.index
-      const importPath = said?.source ?? ((await isIt(alias)) ? alias : near)
+      let importPath = said?.source
+      if (!importPath) for (const source of this.waysTo(path.posix.dirname(file), whole.index, live)) if ((await this.resolveFile((importPath = source), live.file)) === whole.index) break
       return { component: name, imported: '*', part: whole.part, whole: said?.local ?? whole.whole, importPath, resolved: here }
     }
     const resolved = []
@@ -2095,11 +2112,9 @@ export class Project {
     const imported = known?.imported ?? (exports.get(name) === name ? name : [...exports].find(([, local]) => local === name)?.[0]) ?? name
     const guesses = [known?.source, cousin && `${path.posix.dirname(cousin[1].source)}/${base(file)}`, cousin && `${cousin[1].source}/${base(file)}`, alias]
     // The folder of a component of Vue or Svelte gives all its parts by their names.
-    const folder = path.posix.dirname(file)
-    if (this.indexOf(file, mods) && known?.imported !== name) {
-      const end = langOf(live) === 'svelte' ? '/index.js' : ''
-      const short = this.options.alias && file.startsWith(`${this.uiDir}/`) && this.options.alias + folder.slice(this.uiDir.length) + end
-      for (const source of [short, relativeImport(live.file, folder) + end]) if (source && (await this.exported(await this.resolveFile(source, live.file), name, mods, true)) === key) return { component: name, imported: name, importPath: source, resolved }
+    const index = this.indexOf(file, mods)
+    if (index && known?.imported !== name) {
+      for (const source of this.waysTo(path.posix.dirname(file), index, live)) if ((await this.exported(await this.resolveFile(source, live.file), name, mods, true)) === key) return { component: name, imported: name, importPath: source, resolved }
     }
     const near = relativeImport(live.file, file)
     let importPath = (near.startsWith('../') && this.shortest(file)?.replace(/\.[jt]sx?$/, '')) || near

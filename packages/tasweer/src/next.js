@@ -9,6 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import MagicString from 'magic-string'
 import { aside, built } from './aside.js'
+import { TOLD, toldOf } from './asked.js'
 import { readConfig } from './config.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
@@ -21,7 +22,6 @@ import { Media, withoutService } from './next/media.js'
 import { askElsewhere } from './next/moved.js'
 import { LINE, notePage, pageScript } from './next/page.js'
 import { pagesIn } from './next/pages.js'
-import { TOLD, toldOf } from './next/requests.js'
 import { Sides } from './next/sides.js'
 import { openFrame, Stage, STAGE } from './next/stage.js'
 import { parseSource } from './nodes.js'
@@ -272,7 +272,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     const source = desk.dataSource()
     if (!source) return null
     const others = desk.options.data.filter((one) => one !== source).map(({ url }) => new URL(url).origin)
-    return { source, writes: desk.sessions.data.writes, others, own: ['localhost', '127.0.0.1'].map((host) => `http://${host}:${port}`) }
+    return { source, writes: desk.sessions.data.writes, others, own: ['localhost', '127.0.0.1'].map((host) => `http://${host}:${port}`), base: config.basePath }
   }
   /** What Next has to know of the page that is asked for, as a part of the request. What it has kept of an earlier one may not be what is asked for now. */
   const told = (about) => {

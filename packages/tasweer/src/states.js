@@ -19,7 +19,10 @@ export function rulesOf(state) {
   const MORE = /^has(Next|More|Previous)/i
   const empty = (value, name = '') => {
     if (Array.isArray(value)) return []
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, empty(v, k)]))
+    // Data that a framework has got by itself may hold more than what JSON does.
+    if (typeof value?.then === 'function') return value.then((one) => empty(one, name))
+    if (value instanceof Map || value instanceof Set) return new value.constructor()
+    if (value && typeof value === 'object') return [Object.prototype, null].includes(Object.getPrototypeOf(value)) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, empty(v, k)])) : value
     if (typeof value === 'number' && TOTAL.test(name)) return 0
     if (value === true && MORE.test(name)) return false
     return value
@@ -50,8 +53,8 @@ function pageStates(key, told, failed, failing, rulesOf) {
   const { empty, emptyText, concerns: isMeant } = rulesOf(state)
 
   const OWN = /^\/(@|src\/|node_modules\/|__tasweer\/(?!data\/))|\/__tasweer\/(?!data\/)|\.\w{2,5}$/
-  /** Next asks its own server for the pieces of a page and for what stands in them, and that one makes them as the state wants. */
-  const isPiece = (url, headers) => url.origin === location.origin && (url.searchParams.has('_rsc') || /\/_next\/data\//.test(url.pathname) || ['rsc', 'next-action'].some((name) => new Headers(headers).has(name)))
+  /** Next and SvelteKit ask their own server for the pieces of a page and for what stands in them, and that one makes them as the state wants. */
+  const isPiece = (url, headers) => url.origin === location.origin && (url.searchParams.has('_rsc') || /\/_next\/data\/|\/__data\.json$/.test(url.pathname) || ['rsc', 'next-action'].some((name) => new Headers(headers).has(name)))
   const urlOf = (input) => {
     try {
       return new URL(input, location.href)

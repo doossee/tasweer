@@ -26,6 +26,8 @@ const read = async (req) => {
 export const isHarmless = (method, pathname, body) => READS.has(method.toUpperCase()) || SIGN_IN.test(pathname) || (/^post$/i.test(method) && typeof body === 'string' && isQuery(body))
 /** Whether an address of the site is one that the other server answers. */
 export const isFrom = ({ paths = ['/api'] }, pathname) => paths.some((p) => pathname === p || pathname.startsWith(`${p.replace(/\/$/, '')}/`))
+/** What an address of the site is without the place that the site has on its server. The other server knows nothing of that place. */
+export const routeIn = (base = '', pathname) => (base && pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname)
 export const FORBIDDEN = 'Tasweer: запросы, которые меняют данные, выключены'
 
 /** Cookies of the other server must be accepted from a local address. */

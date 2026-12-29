@@ -312,6 +312,7 @@ function repeats(cva, changes) {
 export function apply(mod, edit) {
   const s = new MagicString(mod.code)
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Неизвестный тип правки.')
+  if (edit.typed && mod.sfc) mod.sfc.typed = true
   change[edit.type](s, mod, edit)
   return s.toString()
 }

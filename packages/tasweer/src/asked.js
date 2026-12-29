@@ -1,8 +1,8 @@
 // What the code of a site asks for on the server. In the browser the scripts of the editor see to it that a page is shown empty, failing or
-// waiting, or with the data of another server. A page of Next gets most of its data before that.
+// waiting, or with the data of another server. A page that a framework makes on its server gets most of its data before that.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { FORBIDDEN, isFrom, isHarmless } from '../remote.js'
-import { FAILED, rulesOf } from '../states.js'
+import { FORBIDDEN, isFrom, isHarmless, routeIn } from './remote.js'
+import { FAILED, rulesOf } from './states.js'
 
 /** How the one that stands in front tells what the page behind a request is to be like. */
 export const TOLD = 'x-tasweer'
@@ -17,6 +17,7 @@ const NOT_KEPT = 203
  * @property {'empty' | 'error' | 'loading'} [state]
  * @property {{ url: string, paths?: string[] }} [source] the server that the data are to come from
  * @property {string[]} [own] the site itself, by the addresses that it may call itself
+ * @property {string} [base] the place that the site has there, `/shop`
  * @property {string[]} [others] servers that the source takes the place of
  * @property {boolean} [writes] whether something may be changed there
  * @property {boolean} [stage] components on their own are to stand in the place of the page
@@ -38,11 +39,11 @@ export function within(req, res, run) {
 export const toldOf = (about) => encodeURIComponent(JSON.stringify(about))
 
 /**
- * Stands before whatever the code asks others with. Next puts its own way around it, so this has to be there first.
+ * Stands before whatever the code asks others with. A framework puts its own way around it, so this has to be there first.
  * @param {(news: { caught: number } | { blocked: { method: string, path: string } }) => void} say
  */
 export function standBefore(say) {
-  // Asked by what is laid around the pages, see stage.js.
+  // Asked by what is laid around the pages of Next, see next/stage.js.
   globalThis.tasweerStaged = () => Boolean(asked.getStore()?.stage)
   const own = globalThis.fetch
   globalThis.fetch = async function fetch(input, init) {
@@ -51,7 +52,7 @@ export function standBefore(say) {
     const url = about && urlOf(request ? request.url : input)
     if (!url || OF_NEXT.test(url.hostname)) return own(input, init)
     const method = init?.method ?? request?.method ?? 'GET'
-    const { state, source, own: site = [], others = [], writes } = about
+    const { state, source, own: site = [], base, others = [], writes } = about
     if (state && rulesOf(state).concerns(url, method)) {
       say({ caught: about.id })
       // Next lets others who ask for the same wait together with this one, also when they are asked for a page as it is.
@@ -65,13 +66,14 @@ export function standBefore(say) {
     async function go() {
       if (!source) return own(input, init)
       const isOurs = site.includes(url.origin)
-      const goes = others.includes(url.origin) || (isOurs && isFrom(source, url.pathname))
-      if (!writes && (goes || !isOurs) && !isHarmless(method, url.pathname, init?.body ?? undefined)) {
-        say({ blocked: { method, path: url.pathname } })
+      const route = isOurs ? routeIn(base, url.pathname) : url.pathname
+      const goes = others.includes(url.origin) || (isOurs && isFrom(source, route))
+      if (!writes && (goes || !isOurs) && !isHarmless(method, route, init?.body ?? undefined)) {
+        say({ blocked: { method, path: route } })
         throw new TypeError(FORBIDDEN)
       }
       if (!goes) return own(input, init)
-      const there = new URL(url.pathname + url.search, source.url)
+      const there = new URL(route + url.search, source.url)
       return own(request ? new Request(there, request) : there, init)
     }
   }
@@ -81,7 +83,7 @@ function urlOf(input) {
   try {
     return new URL(input)
   } catch {
-    return null // Next says better what is wrong with it.
+    return null // The framework says better what is wrong with it.
   }
 }
 

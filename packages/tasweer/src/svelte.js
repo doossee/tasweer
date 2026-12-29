@@ -1,7 +1,7 @@
 // The page of the editor that is drawn by the Svelte of the project: components on their own.
 
 /** Source of a component that shows others side by side. `store` is how the editor tells it which. */
-const stage = (components, wraps) => `<script module>
+const stage = (components, wraps, isGuarded) => `<script module>
 ${components.map((c, i) => `import * as m${i} from ${c.from}`).join('\n')}
 ${wraps.map((from, i) => `import Wrap${i} from ${from}`).join('\n')}
 const components = {
@@ -27,10 +27,9 @@ ${wraps.map((_, i) => `<Wrap${i}>`).join('')}
 {#if Component}
 <div data-cell={cell.id} style="display: grid; gap: 8px; justify-items: start; padding: 12px; border-radius: 6px">
 {#key JSON.stringify(cell.props)}
-<svelte:boundary>
+${isGuarded ? '<svelte:boundary>' : ''}
 {#if cell.children === null}<Component {...cell.props} />{:else}<Component {...cell.props}>{#if cell.icon}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>{:else}{cell.children}{/if}</Component>{/if}
-{#snippet failed()}<span style={caption}>Не показать без данных</span>{/snippet}
-</svelte:boundary>
+${isGuarded ? '{#snippet failed()}<span style={caption}>Не показать без данных</span>{/snippet}</svelte:boundary>' : ''}
 {/key}
 {#if cell.label}<span style={caption}>{cell.label}</span>{/if}
 </div>
@@ -46,12 +45,13 @@ ${wraps.map((_, i) => `</Wrap${wraps.length - 1 - i}>`).join('')}
 
 /**
  * Source of the page with system components. The app itself may be on it too, for the sake of its styles.
- * @param {{ css: string, wrap?: string[], fileAt?(file: string): string, compile(code: string): string }} how `compile` makes a module for the browser of a component
+ * @param {{ css: string, wrap?: string[], fileAt?(file: string): string, compile(code: string): string, isGuarded: boolean }} how `compile` makes a module for the browser of a component,
+ *   and with `isGuarded` one that breaks leaves the others as they are
  */
-export function stageOfSvelte(model, { css, wrap = [], fileAt = (file) => `/${file}`, compile }) {
+export function stageOfSvelte(model, { css, wrap = [], fileAt = (file) => `/${file}`, compile, isGuarded }) {
   const at = (file) => JSON.stringify(fileAt(file))
   const components = Object.values(model.components).filter((c) => c.system && c.exported).map((c) => ({ key: c.key, from: at(c.file) }))
-  const code = compile(stage(components, wrap.map((one) => at(one.split('#')[0]))))
+  const code = compile(stage(components, wrap.map((one) => at(one.split('#')[0])), isGuarded))
   const [exported, made, name] = code.match(/\bexport default (function )?(\w+)/)
   return `
 ${css.endsWith('.css') ? `import ${JSON.stringify(css)}` : ''}

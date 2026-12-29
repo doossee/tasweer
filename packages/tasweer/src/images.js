@@ -63,6 +63,10 @@ const coded = (text) => encodeURI(text).replace(/[()]/g, (sign) => (sign === '('
 const isPath = (address) => /^(\.{1,2}\/|[~@#$])/.test(address)
 const TAKES = { vue: { img: 'src', source: 'src', video: 'poster' }, svelte: { 'enhanced:img': 'src' } }
 const takesPath = (mod, tag, name) => TAKES[langOf(mod)]?.[tag] === name
+/** A tag that makes several pictures of one, in other sizes and kinds. It gives them addresses of its own, takes only what the build sees, and an import has to say that it is for this tag. */
+const isRemade = (mod, tag) => langOf(mod) === 'svelte' && tag === 'enhanced:img'
+/** What an import asks of a picture besides its address: `?enhanced`. */
+const askedOf = (source) => source?.match(/\?.*$/)?.[0] ?? ''
 /** Whether a file of the code may name a picture so. */
 const hasPaths = (mod) => langOf(mod) in TAKES
 /** `images/a.jpg`: the code puts something before it. */
@@ -280,6 +284,18 @@ export class Images {
     return { address: src, full: normal(src), file, drawn: drawnIn(src) }
   }
 
+  /** The picture that a tag has made others of. Their addresses do not tell that. */
+  async madeOf(id) {
+    const { live, element } = id ? this.project.find(id) : {}
+    const attr = element && isRemade(live, element.tag) && element.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && tagName(a.name) === 'src')
+    for (const said of attr ? placesOf(attr.value) : []) {
+      const { mod, place } = await this.origin(live, said)
+      const target = (await this.targets(mod, place)).find(({ file }) => file)
+      if (target) return target.file
+    }
+    return null
+  }
+
   isShown(target, shown) {
     if (shown.file || (target.file && !shown.drawn)) return target.file ? target.file === shown.file : Boolean(target.end) && shown.file.endsWith(decoded(target.end))
     if (shown.drawn) return Boolean(target.file) && isVector(target.file) && drawn(this.project.bytes(target.file).toString()) === shown.drawn
@@ -324,6 +340,7 @@ export class Images {
   async find({ ids = [], src, sheet = false, nth = [], words = '', beside }) {
     this.why = null
     const shown = this.shown(src)
+    shown.file ??= await this.madeOf(ids[0])
     const [files, onWay] = [[], []]
     for (const id of ids) {
       const { file, live, element } = this.project.find(id)
@@ -700,8 +717,10 @@ export class Images {
 
   /** Makes a picture known to a file by a name. */
   async importFor(file, mod, like) {
-    for (const i of mod.imports) if (i.imported === 'default' && (await this.importOf(i.source, mod.file)) === file) return { component: i.local, imported: 'default', importPath: i.source }
-    return { component: this.localOf(file, mod, like), imported: 'default', importPath: await this.sourceOf(file, mod.file, like) }
+    const asks = askedOf(like?.source)
+    for (const i of mod.imports) if (i.imported === 'default' && askedOf(i.source) === asks && (await this.importOf(i.source, mod.file)) === file) return { component: i.local, imported: 'default', importPath: i.source }
+    const source = await this.sourceOf(file, mod.file, like)
+    return { component: this.localOf(file, mod, like), imported: 'default', importPath: askedOf(source) ? source : source + asks }
   }
 
   /** How a new tag names a picture: `"/images/tea.jpg"`, or `{tea}` with the import that it needs. `known` are those that are on their way to the file, and with `whole` the tag takes all that the import gives. */
@@ -714,8 +733,8 @@ export class Images {
   }
 
   /** Where the name of an import stands, somebody may need more of it than the address: how large the picture is. */
-  takesImport({ node }) {
-    return Boolean(this.project.known.pictures) && node?.type === 'Identifier'
+  takesImport({ mod, node, element }) {
+    return Boolean(mod && isRemade(mod, element?.tag)) || (Boolean(this.project.known.pictures) && node?.type === 'Identifier')
   }
 
   /** Nothing but an address will do in classes, in data that cannot import anything, and where the code makes something of the address first. */
@@ -747,7 +766,7 @@ export class Images {
     const old = styles.find((m) => was && names(m[2], was)) ?? styles.at(-1)
     /** An address where the old one was. A veil over the picture stays, and so do the other words of a style. */
     const dressed = (address) => (!isStyle ? address : old ? `${inner.slice(0, old.index)}url(${address})${inner.slice(old.index + old[0].length)}` : `url(${address})`)
-    if (this.isShared(file) && !this.takesImport({ node })) {
+    if (this.isShared(file) && !this.takesImport({ mod, node, element })) {
       const address = this.addressOf(file)
       if (isPiece(old?.[2] ?? (isStyle ? '' : inner), mod)) return { node, code: quoted(dressed(address.slice(1))), needs: [] }
       if (isStyle && (attr?.value === node || isClass(text))) return { node, code: quote + dressed(address) + quote, needs: [] }

@@ -20,6 +20,11 @@ export function readAs(root) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error
   }
 }
+/** Whether the Svelte of the project is 5 with this number after it, or a newer one. */
+export function isSince(minor) {
+  const [major, own] = compiler.VERSION.split('.').map(Number)
+  return major > 5 || own >= minor
+}
 /** A component of ours, as a module for the browser. */
 export const forBrowser = (code, name) => compiler.compile(code, { generate: 'client', filename: `${name}.svelte`, runes: true }).js.code
 

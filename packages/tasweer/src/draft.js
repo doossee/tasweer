@@ -15,6 +15,7 @@ import { MARK, parseModule } from './parse.js'
 import { lineMap } from './rebase.js'
 import { apply, EditError, mark, unmarked } from './render.js'
 import { setValue } from './skin.js'
+import { isSince } from './sveltefile.js'
 
 /** Id of the n-th element that an edit brought to the page. */
 export const bornId = (file, uid, n = 0) => `${file}:+${uid}:${n}`
@@ -32,7 +33,7 @@ function marked(mod, uid) {
   return changed ? parseModule(mod.file, s.toString()) : mod
 }
 
-const start = (mod) => (mod.start ??= marked(mod))
+const start = (mod) => (mod.start ??= Object.assign(marked(mod), { disk: mod }))
 
 const patched = (code, patch) => {
   const next = applyPatch(code, patch, { fuzzFactor: 1 })
@@ -40,12 +41,20 @@ const patched = (code, patch) => {
   return next
 }
 
+/** The code that a patch is for. It was made of what goes into the file, and from there the imports are gone that nothing needs any more. */
+function baseFor(draft, patch) {
+  const fits = (mod) => applyPatch(mod.code, patch) !== false
+  const plain = parseModule(draft.file, unmarked(draft.code))
+  const next = fits(plain) || !draft.disk ? plain : parseModule(draft.file, output(draft.disk, draft))
+  return fits(next) ? next : plain
+}
+
 /**
  * Code rewritten as a whole, by Claude for one. Elements on untouched lines keep their ids; on
  * rewritten lines an element with the same tag in the same order counts as the same one.
  */
 function rewrite(draft, edit) {
-  const before = parseModule(draft.file, unmarked(draft.code))
+  const before = baseFor(draft, edit.patch)
   const after = parseModule(draft.file, patched(before.code, edit.patch))
   const ids = [...draft.elements.keys()]
   const old = [...before.elements.values()].map((el, i) => ({ id: ids[i], tag: el.tag, line: el.node.loc.start.line, column: el.node.loc.start.column }))
@@ -85,7 +94,7 @@ export function play(draft, edit) {
     if (error instanceof EditError) throw error
     throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
   }
-  return marked(next, edit.uid)
+  return Object.assign(marked(next, edit.uid), { disk: draft.disk })
 }
 
 /**
@@ -152,7 +161,7 @@ function written(mod, draft) {
   const s = new MagicString(plain.code)
   dropImports(s, plain, mod)
   // A script that came for a block goes with it.
-  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(/^<script( setup)?>\s*<\/script>\n\n|\n\n<script>\s*<\/script>/, '') : s.toString()
+  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(/^<script( setup)?( lang="ts")?>\s*<\/script>\n\n|\n\n<script( lang="ts")?>\s*<\/script>/, '') : s.toString()
   return sameEnds(code, mod.code)
 }
 
@@ -168,10 +177,14 @@ function partTexts(s, { sfc, code }, { tag, node: { children } }) {
   const isSvelte = sfc.lang === 'svelte'
   const isValue = (c) => c?.type === 'JSXExpressionContainer' && (isSvelte ? /^\{[^@#]/.test(code.slice(c.start, c.start + 2)) && c.expression.type !== 'JSXEmptyExpression' : code.startsWith('{{', c.start))
   const isText = (c) => c?.type === 'JSXText' && /\S/.test(code.slice(c.start, c.end))
+  const part = isSvelte ? "{@html ''}" : '<!---->'
   children.forEach((c, i) => {
     const next = children[i + 1]
-    if ((isText(c) && isValue(next)) || (isValue(c) && isText(next))) s.appendRight(next.start, isSvelte ? "{@html ''}" : '<!---->')
+    if ((isText(c) && isValue(next)) || (isValue(c) && isText(next))) s.appendRight(next.start, part)
   })
+  // Where there was nothing to say yet, Svelte before 5.3 looks for the place of a value and may find the end of the tag instead.
+  const [before, last] = children.filter((c) => (c.type === 'JSXText' ? isText(c) : c.expression?.type !== 'JSXEmptyExpression')).slice(-2)
+  if (isSvelte && isText(before) && isValue(last) && !isSince(3)) s.appendLeft(last.end, part)
 }
 /** What stands around a component of Svelte on the page: it is given nothing but what it asks for, so its tag cannot carry an id. */
 const shellOf = ({ id, tag }) => [`{@html '<!--tsv:${id.replace(/[%\\'>\s-]/g, (sign) => encodeURIComponent(sign).replace(/^[^%]$/, (one) => `%${one.charCodeAt(0).toString(16)}`))} ${tag}-->'}`, "{@html '<!--/tsv-->'}"]

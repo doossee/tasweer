@@ -378,6 +378,7 @@ export async function openDesk(host, settings = {}) {
       repo,
       session,
       checks: options.checks,
+      src: options.src,
       off: sessions.off,
       requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
       files,

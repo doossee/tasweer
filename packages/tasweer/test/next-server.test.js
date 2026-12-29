@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { changedAt, Copies, revOf } from '../src/next/copies.js'
 import { readDrafts } from '../src/next/files.js'
-import { asked, standBefore, TOLD, toldOf, within } from '../src/next/requests.js'
+import { asked, standBefore, TOLD, toldOf, within } from '../src/asked.js'
 import { temp } from './site.js'
 
 // What the code of the site asks with stands before that of Next, so it is changed for the whole process. This is one of its own.

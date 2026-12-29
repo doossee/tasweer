@@ -31,13 +31,13 @@ export const vite = {
   begin: async (root, found) => (await import('./begin.js')).begin(root, found),
 
   async start(root, { vite }, { open, base, port }) {
-    const [{ createServer }, { default: tasweer }, { demoOf, startDemo }] = await Promise.all([vite.load(), import('../plugin.js'), import('../self.js')])
+    const [{ createServer }, { default: tasweer, addressOf }, { demoOf, startDemo }] = await Promise.all([vite.load(), import('../plugin.js'), import('../self.js')])
     const demo = demoOf(root)
     if (demo) await startDemo(demo).catch((error) => { throw new StartError(`не запустился демо-сайт, который показывает редактор. ${error.message}`) })
     // The site often runs already on the port that its config insists on. The next free one does as well.
     const server = await createServer({ root, ...(base && { base }), plugins: [tasweer({}, true)], server: { ...(port && { port }), strictPort: Boolean(port), open: open && '/__tasweer/' } })
     await server.listen()
     server.printUrls()
-    return server.resolvedUrls.local[0]
+    return addressOf(server)
   },
 }

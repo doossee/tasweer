@@ -5,6 +5,8 @@ import { changesOf, mayHold } from './locales.js'
 export const PAGE = 'virtual:tasweer-page'
 const NEWS = 'tasweer:phrases'
 const LOST = 'tasweer:phrases-lost'
+/** A page that a server has made says by this that it hears of changes from now on, and which was the last one before it. */
+const HERE = 'tasweer:here'
 
 /** Libraries that keep the words of a page, in the order they are asked. */
 const LIBRARIES = ['react-i18next', 'i18next'].map((name) => new RegExp(`/(deps/${name}|node_modules/${name}/dist/es\\w*/(index|${name}))\\.m?js(\\?|$)`))
@@ -157,14 +159,33 @@ export function pageScroll(leaving) {
   go()
 }
 
-export const pageModule = (base) => `
+/**
+ * What a server has made is only a picture until the scripts of the page take it over. They do that with the code that made it: with a change
+ * that has come in between they would find another page than their own. So then it starts anew, and it has nothing yet that could get lost.
+ */
+function pageServed(hot, isTaken, save) {
+  hot.on('vite:beforeUpdate', async () => {
+    if (window.tasweerTurn === undefined || isTaken()) return
+    await window.tasweerTyping
+    save()
+    location.reload()
+    await new Promise(() => {})
+  })
+}
+
+/** @param {string | null} [taken] code that tells whether the scripts of a page have taken over what a server has made of it */
+export const pageModule = (base, taken = null) => `
 if (import.meta.hot) {
   (${pagePhrases})(import.meta.hot, ${JSON.stringify(base)}, (url) => import(/* @vite-ignore */ url), ${JSON.stringify(NEWS)}, ${JSON.stringify(LOST)});
-  (${pageScroll})((save) => import.meta.hot.on('vite:beforeFullReload', async () => (await window.tasweerTyping, save())));
+  (${pageScroll})((save) => {
+    import.meta.hot.on('vite:beforeFullReload', async () => (await window.tasweerTyping, save()));${taken ? `
+    (${pageServed})(import.meta.hot, () => ${taken}, save)` : ''}
+  });
+  if (window.tasweerTurn !== undefined) import.meta.hot.send(${JSON.stringify(HERE)}, { turn: window.tasweerTurn });
   // Nothing changes under the hands of somebody who types right on the page. The editor says when it is over.
   import.meta.hot.on('vite:beforeUpdate', () => window.tasweerTyped);
   import.meta.hot.accept()
 }
 `
 
-export { LOST }
+export { HERE, LOST }
