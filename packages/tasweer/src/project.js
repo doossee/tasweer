@@ -40,6 +40,18 @@ import { stockOf, themeOf } from './theme.js'
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 const newId = () => randomBytes(4).toString('hex')
 const posix = (p) => p.split(path.sep).join('/')
+
+/** What `Map.groupBy` gives. Node 20, which many projects still work with, has none. */
+const grouped = (list, keyOf) => {
+  const groups = new Map()
+  for (const one of list) {
+    const key = keyOf(one)
+    if (groups.has(key)) groups.get(key).push(one)
+    else groups.set(key, [one])
+  }
+  return groups
+}
+
 const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
 
 function* walk(dir) {
@@ -279,7 +291,7 @@ export class Project {
     }
     for (const rel of this.created()) if (this.isModule(rel)) mods.set(rel, this.read(rel))
     /** Components of Vue by their names: a tool or the app itself may make them known everywhere, and then no file imports them. */
-    this.byName = Map.groupBy([...mods.values()].filter((mod) => mod.sfc), (mod) => mod.sfc.name)
+    this.byName = grouped([...mods.values()].filter((mod) => mod.sfc), (mod) => mod.sfc.name)
     return { mods, broken }
   }
 
@@ -1327,7 +1339,7 @@ export class Project {
   matchLists(groups, read, says, locale) {
     const shown = new Set(groups.flatMap(({ items }) => items.flat()))
     const keys = [...new Set(read.flatMap((r) => r.keys))]
-    const named = Map.groupBy(read.flatMap(({ file, named }) => [...named].map(([id, said]) => ({ id, file, said }))), (told) => told.id)
+    const named = grouped(read.flatMap(({ file, named }) => [...named].map(([id, said]) => ({ id, file, said }))), (told) => told.id)
     /** What a string of the code says, and what has the words: a phrase, or the string itself. A dash in place of a number is no name. */
     const nameOf = ({ text, start }, file) => says(text) ?? (isSaid(text) && /[\p{L}\d]/u.test(text) ? { words: plainText(text), file, start } : null)
     /** More than one place may tell of the same name: a page has its title, and a line of the menu its own. */
