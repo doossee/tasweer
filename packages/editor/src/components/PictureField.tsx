@@ -1,19 +1,23 @@
 import { useEffect, useState } from "react"
-import { Crop, Feather, ImageOff, ImageUp, Move } from "lucide-react"
+import { Crop, Download, Feather, ImageOff, ImageUp, Move } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
-import { weighPictures, type Model } from "@/lib/api"
+import { findNamed, weighPictures, type Model } from "@/lib/api"
 import { isDrawing, likenessOf } from "@/lib/drawings"
 import { useCut } from "@/lib/framing"
 import { lighter } from "@/lib/lighter"
-import { bentTo, fileName, isOneOfMany, sourceOf, tooWide, widthOn } from "@/lib/photos"
+import { bentTo, fileName, hostOf, isOneOfMany, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
+import type { Tree } from "@/lib/tree"
 import { weightOf } from "@/lib/words"
 
 /** What the button that moves a picture is for. */
 export const MOVE = "Картинка не помещается в рамку целиком. Выберите, что в ней видно"
 /** And the one that gives it its shape back. */
 export const UNBEND = "Картинка заполнит своё место, а лишнее обрежется"
+
+/** And the one that brings it from another site. */
+export const TAKE = "Файл будет в вашем проекте и не пропадёт, если другой сайт его уберёт"
 
 type Size = { width: number; height: number }
 type Weight = { bytes: number | null; /** The same picture in a file that does not hold the page back. */ light: File | null }
@@ -56,24 +60,43 @@ function useWeight(dom: Element, src: string | null, size: Size | null): Weight 
   return weight
 }
 
+/** The other site that the code takes the picture from. What a server sends has its place there. */
+function useHost(dom: Element, src: string | null, tree: Tree | undefined): string | null {
+  const [host, setHost] = useState<string | null>(null)
+  useEffect(() => {
+    setHost(null)
+    const spot = hostOf(src) && !isOneOfMany(dom) && tree && spotOf(dom, tree)
+    if (!spot) return
+    let gone = false
+    findNamed([spot]).then(([named]) => gone || setHost(named ? hostOf(src) : null), () => {}) // Then it is only not told.
+    return () => void (gone = true)
+  }, [dom, src])
+  return host
+}
+
 type Props = {
   model: Model
+  tree: Tree | undefined
   dom: Element
   onSwap(): void
   onMove(): void
   /** Gives it its own shape back. */
   onUnbend(): void
   onLighten(src: string, file: File): void
+  /** Makes it a file of the project. */
+  onTake(): Promise<unknown>
 }
 
 /** The picture that the selected block shows, with what its file is like, and the ways to put another one there. */
-export function PictureField({ model, dom, onSwap, onMove, onUnbend, onLighten }: Props) {
+export function PictureField({ model, tree, dom, onSwap, onMove, onUnbend, onLighten, onTake }: Props) {
   const src = useSource(dom)
   const [size, setSize] = useState<Size | null>(null)
   const [closed, setClosed] = useState(false)
   useEffect(() => (setSize(null), setClosed(false)), [src])
   const { bytes, light } = useWeight(dom, src, size)
   const cut = useCut(dom, model)
+  const host = useHost(dom, src, tree)
+  const [taking, setTaking] = useState(false)
   if (!src) return null
   const name = isDrawing(dom) ? "Рисунок в коде" : fileName(src)
   const wide = size && tooWide(dom, src, size)
@@ -100,6 +123,11 @@ export function PictureField({ model, dom, onSwap, onMove, onUnbend, onLighten }
           {name}
         </PanelNote>
         {about && <PanelNote className="tabular-nums">{about}</PanelNote>}
+        {host && (
+          <PanelNote className="w-full truncate" title={src}>
+            С сайта {host}
+          </PanelNote>
+        )}
         {closed && <PanelNote>Этот файл не открывается</PanelNote>}
         {wide && <PanelNote>На странице она шире, {wide}, и поэтому выглядит размыто</PanelNote>}
         {bent && <PanelNote>На странице она {bent.width} × {bent.height}, и пропорции искажены</PanelNote>}
@@ -119,6 +147,12 @@ export function PictureField({ model, dom, onSwap, onMove, onUnbend, onLighten }
           <Button variant="secondary" size="sm" title={UNBEND} onClick={onUnbend}>
             <Crop />
             Вернуть пропорции
+          </Button>
+        )}
+        {host && !closed && (
+          <Button variant="secondary" size="sm" title={TAKE} disabled={taking} onClick={() => (setTaking(true), void onTake().finally(() => setTaking(false)))}>
+            <Download />
+            {taking ? "Скачиваю" : "Забрать в проект"}
           </Button>
         )}
         {light && (

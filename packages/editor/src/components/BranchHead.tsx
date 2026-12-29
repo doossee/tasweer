@@ -12,11 +12,20 @@ import { inDesktop, tell } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
 import { isHeldUp, madeIn, plural } from "@/lib/words"
 
-type Props = { model: Model; send: Send; say: Say; /** Both sides have changed the same things, or edits wait: the changes tell about it. */ onChanges(): void }
+type Props = {
+  model: Model
+  send: Send
+  say: Say
+  /** Both sides have changed the same things, or edits wait: the changes tell about it. */
+  onChanges(): void
+  /** Files that only a person can join, where there is no place for `ClashNote`. */
+  onClash?(files: string[]): void
+}
 
 const MANY = 8
 
-function news({ fresh, ahead, upstream, branch, base, failed }: Git) {
+function news({ fresh, ahead, upstream, branch, base, failed, stuck }: Git) {
+  if (stuck) return stuck.here ? "Обновление не закончено" : "Не закончено слияние или перенос коммитов"
   if (!branch) return "Открыт отдельный коммит, а не ветка"
   if (fresh) return plural(fresh, "новое изменение", "новых изменения", "новых изменений")
   if (failed) return "Не получилось узнать, есть ли новое"
@@ -32,8 +41,11 @@ type Clash = { files: string[]; branch?: string }
 /** What an update has come to. */
 export const updated = ({ branch }: Git, from?: string | null) => (from ? `Новое из ${from} теперь и в вашей ветке` : `Ветка ${branch} обновлена`)
 
+/** What comes of an update that was begun past Tasweer. */
+export const LEFT = "Где вы и коллеги поменяли одно и то же, вы выберете, что оставить, а остальное соединится само."
+
 /** Moving the folder to other commits. */
-export function useBranch({ model, send, say, onChanges }: Props) {
+export function useBranch({ model, send, say, onChanges, onClash }: Props) {
   const [moving, setMoving] = useState<To | null>(null)
   const [clash, setClash] = useState<Clash | null>(null)
   /** Whether the folder is there now. */
@@ -46,6 +58,7 @@ export function useBranch({ model, send, say, onChanges }: Props) {
     if (!next) return false
     if (next.clash?.length) {
       setClash({ files: next.clash, branch })
+      onClash?.(next.clash)
       return false
     }
     // Nothing has changed yet: the person has to choose first.
@@ -130,7 +143,9 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
 
   const others = (branches ?? []).filter((b) => b.name !== git.branch)
   const found = others.filter((b) => b.name.toLowerCase().includes(query.trim().toLowerCase()))
-  const { base } = git
+  const { base, stuck } = git
+  /** The usual update, or the one that has been begun elsewhere. */
+  const from = stuck?.from ?? undefined
   return (
     <div data-branch="" className="mb-1.5 border-b pb-1.5">
       <div className="flex items-center gap-2 px-2 py-1.5">
@@ -139,7 +154,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           <p className="truncate font-medium" title={git.branch ?? undefined}>
             {git.branch || "Без ветки"}
           </p>
-          {git.fresh > 0 ? (
+          {git.fresh > 0 && !stuck ? (
             <Count open={list === "news"} onToggle={() => toggle("news")}>
               {news(git)}
             </Count>
@@ -147,15 +162,19 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
             <PanelNote title={git.failed ?? (git.ahead ? `На сервере ещё нет ${plural(git.ahead, "коммита", "коммитов", "коммитов")} этой ветки` : undefined)}>{news(git)}</PanelNote>
           )}
         </div>
-        {(git.behind > 0 || (moving && !moving.from)) && (
-          <Button size="sm" disabled={Boolean(moving)} onClick={() => move()}>
-            {moving && !moving.from && <LoaderCircle className="animate-spin" />}
-            {model.choice?.about === "update" && !model.choice.from ? "Выбрать" : "Обновить"}
+        {(stuck ? stuck.here : git.behind > 0 || (moving && !moving.from)) && (
+          <Button size="sm" disabled={Boolean(moving)} onClick={() => move({ from })}>
+            {moving && moving.from === from && <LoaderCircle className="animate-spin" />}
+            {stuck ? "Закончить" : model.choice?.about === "update" && !model.choice.from ? "Выбрать" : "Обновить"}
           </Button>
         )}
       </div>
-      {git.fresh > 0 && list === "news" && <News count={git.fresh} />}
-      {git.behind > 0 && !clash && <PanelNote className="px-2 pb-1.5">Ваши правки и незаконченные файлы останутся.</PanelNote>}
+      {git.fresh > 0 && !stuck && list === "news" && <News count={git.fresh} />}
+      {stuck ? (
+        <PanelNote className="px-2 pb-1.5 text-pretty">{stuck.here ? `Его начали не в Tasweer. ${LEFT}` : "Это начали не в Tasweer. Закончите там же, где начали, и ветка снова будет обновляться здесь."}</PanelNote>
+      ) : (
+        git.behind > 0 && !clash && <PanelNote className="px-2 pb-1.5">Ваши правки и незаконченные файлы останутся.</PanelNote>
+      )}
       {clash && <ClashNote clash={clash} />}
       {git.dependencies && (
         <div className="mx-0.5 mb-1 flex items-center gap-2 rounded-lg bg-component-muted px-3 py-2 text-xs text-component">
@@ -173,7 +192,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           Вернуть как было до обновления
         </RowButton>
       )}
-      {base && (base.fresh > 0 || base.over) && (
+      {base && !stuck && (base.fresh > 0 || base.over) && (
         <>
           <div className="flex items-center">
             {base.over ? (

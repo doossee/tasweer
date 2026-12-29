@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { Crop, Feather, ImageOff } from "lucide-react"
+import { Crop, Download, Feather, ImageOff } from "lucide-react"
 
-import { UNBEND } from "@/components/PictureField"
+import { TAKE, UNBEND } from "@/components/PictureField"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
 import { FLAWS, lightenAll, useAudit, type Flaw, type Flawed, type Light } from "@/lib/audit"
-import { fileName } from "@/lib/photos"
+import { fileName, hostOf } from "@/lib/photos"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 import { plural, weightOf } from "@/lib/words"
@@ -17,6 +17,7 @@ const TITLES: Record<Flaw, string> = {
   heavy: "Тяжёлые картинки",
   blurred: "Размытые картинки",
   bent: "Искажены пропорции",
+  far: "Картинки с других сайтов",
   silent: "Картинки без описания",
 }
 
@@ -31,6 +32,7 @@ function aboutOf(flaw: Flaw, { src, doms, size, bytes, moves, shown }: Flawed): 
   if (flaw === "heavy") return [moves && "Анимация", size?.width && size.height && spell(size), weightOf(bytes!)].filter(Boolean).join(" · ")
   if (flaw === "blurred") return `В файле ${size!.width} в ширину, на странице ${shown!.width}`
   if (flaw === "bent") return `Файл ${spell(size!)}, на странице ${spell(shown!)}`
+  if (flaw === "far") return hostOf(src)!
   return doms.length > 1 ? `И ещё ${plural(doms.length - 1, "картинка", "картинки", "картинок")} из этого списка` : ""
 }
 
@@ -72,6 +74,8 @@ type Props = {
   onLighten(all: Light[]): Promise<unknown>
   /** Gives pictures their own shape back. */
   onUnbend(doms: Element[]): void
+  /** Makes them files of the project, and tells how many are still to come. */
+  onTake(doms: Element[], onStep: (left: number) => void): Promise<unknown>
   onAsk(text: string): void
 }
 
@@ -79,17 +83,23 @@ type Props = {
 const NAMED = 12
 
 /** What is wrong with the pictures of the page that is open, and what can be done about it at once. */
-export function PictureCheck({ model, page, picture, onReveal, onLighten, onUnbend, onAsk }: Props) {
+export function PictureCheck({ model, page, picture, onReveal, onLighten, onUnbend, onTake, onAsk }: Props) {
   const found = useAudit(model, page)
   const heavy = found?.flaws.heavy.filter((one) => one.light) ?? []
-  const work = useRef<Promise<Light[]>>(null)
+  const coming = useRef<Promise<Light[]>>(null)
   const [light, setLight] = useState<Light[] | null>(null)
-  const [busy, setBusy] = useState(false)
+  /** What is being done takes a while, and is done once. */
+  const [busy, setBusy] = useState<Flaw | null>(null)
+  const [left, setLeft] = useState(0)
+  const work = (flaw: Flaw, run: () => Promise<unknown>) => () => {
+    setBusy(flaw)
+    void run().finally(() => setBusy(null))
+  }
   useEffect(() => {
     let gone = false
     setLight(null)
-    work.current = lightenAll(heavy)
-    work.current.then((all) => gone || setLight(all))
+    coming.current = lightenAll(heavy)
+    coming.current.then((all) => gone || setLight(all))
     return () => void (gone = true)
   }, [heavy.map(({ src, bytes, size }) => `${src} ${bytes} ${size?.width}`).join()])
   if (!found?.total) return null
@@ -105,22 +115,30 @@ export function PictureCheck({ model, page, picture, onReveal, onLighten, onUnbe
       <Button
         variant="secondary"
         size="sm"
-        disabled={busy}
+        disabled={busy !== null}
         title="На глаз они останутся прежними, а страница откроется быстрее"
-        onClick={async () => {
-          setBusy(true)
-          await onLighten(await work.current!)
-          setBusy(false)
-        }}
+        onClick={work("heavy", async () => onLighten(await coming.current!))}
       >
         <Feather />
-        {busy ? "Уменьшаю" : `Уменьшить${many > 1 ? ` ${plural(many, "картинку", "картинки", "картинок")}` : ""}${light ? ` до ${weightOf(light.reduce((sum, { file }) => sum + file.size, 0))}` : ""}`}
+        {busy === "heavy" ? "Уменьшаю" : `Уменьшить${many > 1 ? ` ${plural(many, "картинку", "картинки", "картинок")}` : ""}${light ? ` до ${weightOf(light.reduce((sum, { file }) => sum + file.size, 0))}` : ""}`}
       </Button>
     ),
     bent: (
       <Button variant="secondary" size="sm" title={UNBEND} onClick={() => onUnbend(found.flaws.bent.flatMap(({ doms }) => doms))}>
         <Crop />
         Вернуть пропорции
+      </Button>
+    ),
+    far: (
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={busy !== null}
+        title={TAKE}
+        onClick={work("far", () => onTake(found.flaws.far.flatMap(({ doms }) => doms), setLeft))}
+      >
+        <Download />
+        {busy !== "far" ? "Забрать в проект" : left > 1 ? `Скачиваю, осталось ${left}` : "Скачиваю"}
       </Button>
     ),
     silent: (

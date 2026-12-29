@@ -6,11 +6,11 @@ import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInp
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter } from "@/lib/lighter"
-import { keep, ownFile } from "@/lib/pictures"
+import { fileFrom, keep, ownFile } from "@/lib/pictures"
 import { preview, without, type Look } from "@/lib/preview"
 import { seenAt } from "@/lib/seen"
 import { blockOf, chainOf, lookOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
-import { weightOf } from "@/lib/words"
+import { plural, weightOf } from "@/lib/words"
 
 /** A picture on the page. */
 export type Spot = Shown & { dom: Element }
@@ -66,6 +66,9 @@ export function sourceOf(dom: Element): string | null {
   if (!url || url.protocol === "blob:") return null
   return url.origin === location.origin ? url.pathname + url.search : url.href
 }
+
+/** The other site that a picture comes from. */
+export const hostOf = (src: string | null) => (src && /^https?:/i.test(src) ? new URL(src).host : null)
 
 /** What the file behind an address is called. */
 export function fileName(src: string): string {
@@ -241,6 +244,8 @@ type Options = {
   stage(edit: EditInput): Promise<Model | null>
   /** Puts lighter files in the place of pictures of the site. */
   onLighten(pictures: { src: string; kept: string }[]): Promise<Model | null>
+  /** Puts files in the places of pictures that the page has from other sites. */
+  onTake(pictures: (Shown & Photo)[]): Promise<Model | null>
   /** Pictures that do not know their place yet. */
   onCarry(files: File[]): void
   /** Gives a picture that the page has pulled out of shape its own one back. */
@@ -249,8 +254,11 @@ type Options = {
   onStuck(why: string, over: Spot, files: File[]): void
 }
 
+/** So many pictures are fetched from other sites at a time. */
+const AT_ONCE = 4
+
 /** Puts pictures of the person on the site. */
-export function usePhotos({ tree, say, stage, onLighten, onCarry, onUnbend, onStuck }: Options) {
+export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbend, onStuck }: Options) {
   /** They are on their way. */
   const [busy, setBusy] = useState(false)
   const [question, setQuestion] = useState<Question | null>(null)
@@ -291,6 +299,34 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onUnbend, onSt
       const photos = await Promise.all(all.map(({ file }) => keep(file)))
       const made = await onLighten(all.map(({ src }, i) => ({ src, kept: photos[i].kept })))
       if (made) say(`${all.length > 1 ? "Картинки стали легче" : "Картинка стала легче"}: ${weightOf(photos.reduce((sum, p) => sum + p.bytes, 0))}`)
+    } catch (error) {
+      fail(error as Error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  /** Makes pictures of other sites files of the project. `onStep` is told how many are still to come. */
+  const take = async (doms: Element[], onStep?: (left: number) => void) => {
+    const spots = tree ? doms.flatMap((dom) => spotOf(dom, tree) ?? []) : []
+    const line = [...new Map(spots.map((spot) => [spot.src, spot.dom.getAttribute("alt") ?? ""]))]
+    const photos = new Map<string, Photo>()
+    const lost: Error[] = []
+    let left = line.length
+    const fetchNext = async (): Promise<void> => {
+      const [src, alt] = line.shift() ?? []
+      if (!src) return
+      onStep?.(left)
+      await fileFrom({ urls: [src], alt: alt! }).then(keep).then((photo) => photos.set(src, photo), (error) => lost.push(error))
+      left--
+      return fetchNext()
+    }
+    setBusy(true)
+    try {
+      await Promise.all(Array.from({ length: AT_ONCE }, fetchNext))
+      if (!photos.size) return void (lost.length && fail(lost[0]))
+      const made = await onTake(spots.flatMap(({ dom: _, ...shown }) => (photos.has(shown.src) ? { ...shown, ...photos.get(shown.src)! } : [])))
+      const taken = photos.size > 1 ? `${plural(photos.size, "картинка", "картинки", "картинок")} теперь в проекте` : "Картинка теперь в проекте"
+      if (made) say(taken + (lost.length ? `, а ${plural(lost.length, "картинку", "картинки", "картинок")} другой сайт не отдал` : ""))
     } catch (error) {
       fail(error as Error)
     } finally {
@@ -346,6 +382,7 @@ export function usePhotos({ tree, say, stage, onLighten, onCarry, onUnbend, onSt
     choice,
     put,
     lighten,
+    take,
     /** The same for a picture that is only going to be moved. */
     locate: (over: Spot, instead: (why: string) => void) => locate(over, [], instead).then((at) => at && at.index, (error) => (fail(error), null)),
     /** Asks for one that is not for the page. */

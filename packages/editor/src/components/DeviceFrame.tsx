@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components/ui/menu"
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
+import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
 import { canReplace, isDrawing } from "@/lib/drawings"
@@ -28,7 +28,7 @@ import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
 import { seenAt } from "@/lib/seen"
-import { blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
@@ -156,6 +156,12 @@ type Source = { title: string; note: string; file: string; write(): void }
 
 const QUIET = "tasweer-quiet"
 
+/** Marks of git in the code tell nothing to whoever looks at the site, and what to do about them is said over the page. */
+const hush = (d: Document, { stuck }: Git) => {
+  const overlay = d.querySelector<HTMLElement>("vite-error-overlay")
+  if (overlay) overlay.style.display = stuck?.here ? "none" : ""
+}
+
 /** The background of a page, which is white when it has none. */
 const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
 
@@ -244,6 +250,7 @@ export function DeviceFrame(props: Props) {
     d.defaultView.addEventListener('pagehide', () => setComing(true))
     fault.current = null
     const health = (tree: Tree) => {
+      hush(d, latest.current.model.git)
       const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
       // A click puts it away, and the page is as empty as before.
       if (overlay && !fault.current?.caught) fault.current = { message: overlay, at: performance.now(), caught: false }
@@ -352,6 +359,10 @@ export function DeviceFrame(props: Props) {
     refresh()
   }, [])
 
+  // Git may be asked only after the page has stumbled.
+  useEffect(() => {
+    if (iframe.current?.contentDocument) hush(iframe.current.contentDocument, model.git)
+  }, [model.git.stuck])
   // Another set of edits is another page. The error may have come a moment before the news of what has caused it.
   useEffect(() => {
     if (!fault.current || performance.now() - fault.current.at < 1500) return
@@ -717,7 +728,7 @@ export function DeviceFrame(props: Props) {
     const chain = chainOf(hit).flatMap((n) => model.elements[n.id] ?? [])
     // What the words come through on their way to the page: closed components, and the block that hands the words to them.
     const near = chain.slice(0, chain.findIndex((el) => isOpen(model, el.owner, null)) + 1)
-    const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument), prose: isProse(model, tree!, said) }
+    const asked = { text: value, keys: near.flatMap((el) => el.phrases), files: [...new Set(chain.map((el) => el.file))], page: wordsOn(said.ownerDocument), prose: isProse(model, tree!, said), ...besides(said) }
     const { activeElement } = document
     const { locale, phrases, literals, joined } = await findWords(asked).catch(() => ({ locale: null, phrases: [], literals: [], joined: false }))
     // By now the person may be busy with something else, and the keyboard is theirs.
@@ -738,7 +749,7 @@ export function DeviceFrame(props: Props) {
     }
     for (const at of literals)
       found.push({
-        title: at.name ? propName(at.name) : 'Текст в коде',
+        title: at.name ? propName(at.name) : /\.(md|mdx|markdown)$/i.test(at.file) ? 'Текст страницы' : 'Текст в коде',
         note: `строка ${at.line}`,
         file: at.file,
         write: () => type(said, [value], (next) => stage({ type: 'literal', file: at.file, index: at.index, was: value, value: next, id: near.at(-1)?.id })),

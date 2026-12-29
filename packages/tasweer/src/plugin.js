@@ -21,6 +21,7 @@ import { adoptProject } from './legacy.js'
 import { hash, Project } from './project.js'
 import { LOST, PAGE, pageModule, Phrases } from './phrases.js'
 import { recent } from './recent.js'
+import { isProse } from './prose.js'
 import { needsReload } from './reload.js'
 import { editorOf, forget, launch, others, register } from './registry.js'
 import { forward, shim } from './remote.js'
@@ -169,11 +170,13 @@ export default function tasweer(given = {}, chosen = false) {
       if (spare || !project || id.startsWith('\0')) return
       const rel = project.rel(path.normalize(id.split('?')[0]))
       if (isPicture(rel)) return !asksMore(id) && project.drawing(rel) ? `export default ${JSON.stringify(draftedAt(rel))}` : undefined
-      if (/[?&](raw|url|worker)\b/.test(id)) return
+      const [, asked] = id.match(/[?&](raw|url|worker)\b/) ?? []
+      if (asked && (asked !== 'raw' || project.isModule(rel))) return
       const from = arriving ?? project
       if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
       if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
       const text = from.shownText(rel)
+      if (asked) return `export default ${JSON.stringify(text)}`
       // Vite looks for the pictures of a stylesheet on the disk.
       return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
         const file = path.posix.join(path.posix.dirname(rel), decodeURIComponent(address))
@@ -636,12 +639,17 @@ export default function tasweer(given = {}, chosen = false) {
     const namesIn = (inside, names) => new Map([...names].map(([old, file]) => [inside(old), inside(file)]).filter((pair) => !pair.includes(null)))
     /** Reads versions of files. While the person chooses it is always the same ones, and what has been made of them is kept with them. */
     const reader = () => choice?.look.read ?? recent(parseModule, { room: 1_500_000, pause: null })
+    /** Where the new code comes from: another branch of the server, or the one that the folder's follows. */
+    const thereOf = async (from) => {
+      const { upstream } = await repo.status()
+      return from ? `${await repo.serverOf(upstream)}/${from}` : upstream
+    }
     /**
      * What an update would make of the folder and of the edits. Nothing changes yet. `from` is another branch of the server than the one that the folder's follows.
      * @returns null when there is nothing new, or a look at the outcome with these answers of the person. Any number of looks costs git nothing, and only the last one has to tell what becomes of the edits
      */
     const foresee = async (from) => {
-      const other = from ? `${await repo.serverOf((await repo.status()).upstream)}/${from}` : undefined
+      const other = from ? await thereOf(from) : undefined
       if (other && !(await repo.ref(`refs/remotes/${other}`))) throw new EditError(`Ветки ${from} на сервере нет.`)
       const { prefix } = await repo.place()
       const inside = insideOf(prefix)
@@ -897,12 +905,14 @@ export default function tasweer(given = {}, chosen = false) {
     server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
     /**
      * How much there is new on the server: in the branch itself, and when that is somebody's task, in the one that it is for. While it follows that one, both are the same.
-     * What only joins others is still something to bring.
+     * What only joins others is still something to bring. An update that is `stuck` was begun past Tasweer: `here` tells whether it can be finished here, and `from` what it brings when that is another branch.
      */
     const newsFor = async ({ branch, upstream, behind }) => {
       const server = branch && (await repo.serverOf(upstream))
       const { base, fresh, ahead, over } = server ? await repo.standing(branch, server, upstream) : {}
-      return { fresh: behind && Math.max(1, fresh), base: base && upstream !== `${server}/${base}` ? { name: base, fresh: ahead, over } : null }
+      const other = base && upstream !== `${server}/${base}` ? `${server}/${base}` : null
+      const stuck = await repo.stuck([upstream, other])
+      return { fresh: behind && Math.max(1, fresh), base: other && { name: base, fresh: ahead, over }, stuck: stuck && { here: Boolean(stuck.by), from: stuck.by && stuck.by === other ? base : null } }
     }
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
@@ -916,7 +926,7 @@ export default function tasweer(given = {}, chosen = false) {
         stands = null
       }
       asking ??= repo.status().then(async (now) => {
-        const next = { ...now, ...(await newsFor(now).catch(() => ({ fresh: now.behind, base: null }))) }
+        const next = { ...now, ...(await newsFor(now).catch(() => ({ fresh: now.behind, base: null, stuck: null }))) }
         const other = stands && JSON.stringify(stands) !== JSON.stringify(next)
         stands = next
         asking = null
@@ -974,6 +984,8 @@ export default function tasweer(given = {}, chosen = false) {
     const bringUp = (answers, from = null) => {
       const known = answers ?? (choice?.about === 'update' && choice.from === from ? choice.answers : {})
       return move('Обновить не получилось.', async () => {
+        // The same may have been begun in a terminal, and has stopped where Tasweer asks.
+        if (!answers) await repo.setAside(await thereOf(from))
         try {
           const done = await update(answers, from)
           if (done.ask) await weigh('update', known, done.ask, from)
@@ -1058,6 +1070,8 @@ export default function tasweer(given = {}, chosen = false) {
       const isGiven = (file) => config.publicDir && path.join(config.root, file).startsWith(config.publicDir + path.sep) && !mayHold(file)
       if (files.some((file) => isGiven(file) && isOther(file))) server.ws.send({ type: 'full-reload' })
     }
+    /** Files with long texts and data that the page is made of. */
+    const loaded = () => [...clientOf(server).moduleGraph.fileToModulesMap].flatMap(([file, mods]) => (isProse(file) && [...mods].some((mod) => mod.id) ? project.rel(path.normalize(file)) : []))
     // What the page cannot change by itself it gets in the usual way.
     server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
     const state = async () => {
@@ -1173,6 +1187,9 @@ export default function tasweer(given = {}, chosen = false) {
           for (const one of pictures) files.push(...(await new Images(project).lighten(one)).files)
           return files
         }, title, page),
+      'picture-named': ({ all }) => new Images(project).named(all),
+      /** Pictures of other sites become files of the project. */
+      'picture-take': ({ pictures, title, page }) => together(() => new Images(project).take(pictures), title, page),
       /** Whether something that is being carried can go to a place. */
       fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
       clear: () =>
@@ -1234,7 +1251,7 @@ export default function tasweer(given = {}, chosen = false) {
         translateRest()
         return state()
       },
-      words: (asked) => project.findWords(asked),
+      words: (asked) => project.findWords({ ...asked, loaded: loaded() }),
       lists: (asked) => project.findLists(asked),
       pages: (asked) => project.pages(asked),
       search: (asked) => project.search(asked),
@@ -1363,9 +1380,8 @@ export default function tasweer(given = {}, chosen = false) {
       },
       /** What an update would bring, change by change. */
       async 'git-news'({ from }) {
-        const { upstream } = await repo.status()
-        const other = from ? `${await repo.serverOf(upstream)}/${from}` : upstream
-        return { changes: other ? await repo.changes(other) : [] }
+        const there = await thereOf(from)
+        return { changes: there ? await repo.changes(there) : [] }
       },
       /** With something to decide first, the answer has the choice in it, and nothing else has changed. `from` brings what is new in another branch into this one. */
       'git-update': ({ from }) => bringUp(undefined, from),
@@ -1588,9 +1604,12 @@ export default function tasweer(given = {}, chosen = false) {
           }
         }
         if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
-        if (shared && !isPicture(shared) && !project.isModule(shared) && (project.trial.has(shared) || project.edits.some((e) => e.file === shared))) {
-          res.writeHead(200, { 'content-type': shared.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-          return res.end(project.shownText(shared))
+        // The page may also have asked for the address of a text in the code, and then for the text.
+        const own = decodeURIComponent(route).slice(1)
+        const text = [shared, isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
+        if (text) {
+          res.writeHead(200, { 'content-type': text.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+          return res.end(project.shownText(text))
         }
         return next()
       }
