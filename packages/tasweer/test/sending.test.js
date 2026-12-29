@@ -216,7 +216,7 @@ test('о принятых правках редактор узнаёт сам, �
     for (let i = 0; i < 100 && !heard.includes('event: message'); i++) await new Promise((done) => setTimeout(done, 20))
     assert.match(heard, /event: message/)
     const { git, sessions } = await site.call('model')
-    assert.deepEqual([git.base.behind, sessions[0].status], [0, 'merged'])
+    assert.deepEqual([git.base.fresh, sessions[0].status], [0, 'merged'])
   } finally {
     closing.abort()
     await site.close()
