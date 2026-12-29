@@ -9,7 +9,7 @@ import { lighter, recast } from "@/lib/lighter"
 import { fileFrom, keep, ownFile } from "@/lib/pictures"
 import { preview, without, type Look } from "@/lib/preview"
 import { seenAt } from "@/lib/seen"
-import { blockOf, chainOf, lookOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { besides, blockOf, chainOf, lookOf, meant, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { plural, weightOf } from "@/lib/words"
 
 /** A picture on the page. */
@@ -107,6 +107,7 @@ export function spotOf(dom: Element, tree: Tree): Spot | null {
     dom, src,
     ids: chain.map((n) => n.id),
     ...(!isImage(dom) && !(dom as HTMLElement).style.backgroundImage && { sheet: true }),
+    ...(isImage(dom) && !chain[0].doms.includes(dom) && { beside: besides(dom) }),
     ...(rows.length && { nth: rows.map(({ at, of }): [number, number] => [at, of]), words: rows[0].node.doms.map((d) => d.textContent).join(" ").slice(0, MOST_WORDS) }),
   }
 }

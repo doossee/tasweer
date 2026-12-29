@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { findProse, proseAt, writeProse } from '../src/prose.js'
+import { findProse, headingOver, picturesIn, proseAt, saidIn, sentencesOf, writeProse } from '../src/prose.js'
 import { open } from './site.js'
 
 const HELP = `---
@@ -68,6 +68,18 @@ test('новые слова остаются словами, а разметка
   assert.deepEqual(turn(HELP, 'Помощь', 'Помощь: "всё"'), ['tag: "Помощь: \\"всё\\""'])
   const [title] = findProse('a.md', HELP, 'Первые шаги')
   assert.match(writeProse('a.md', HELP, title, 'Шаги: 1'), /^---\ntitle: "Шаги: 1"\ntag/)
+})
+
+test('длинный текст читается словами, без знаков разметки', () => {
+  assert.equal(saidIn(HELP.slice(HELP.indexOf('# Первые'), HELP.indexOf('| Роль'))), [
+    'Первые шаги', 'Откройте адрес в браузере — появится страница (/login).', 'В поле Почта введите выданную вам почту.', 'В поле Пароль введите пароль. Кнопка Войти рядом.', 'Нажмите Войти, и всё «заработает» -- сразу.',
+  ].join('\n'))
+  assert.equal(saidIn('Файл my_file_name, _курсив_, 2 * 3, \\*звезда\\*, ![схема](a.png) и <https://a.b/c>&nbsp;<br/>~~старое~~'), 'Файл my_file_name, курсив, 2 * 3, *звезда*, схема и https://a.b/c старое')
+  assert.deepEqual(sentencesOf('Привет. **Как дела?** «Хорошо!» Версия 1.5 готова, т. е. вышла… Всё.\n'), ['Привет.', ' ', '**Как дела?**', ' ', '«Хорошо!»', ' ', 'Версия 1.5 готова, т. е. вышла…', ' ', 'Всё.', '\n'])
+  const code = `${HELP}\n## Дальше\n\nКонец.\n`
+  const lineOf = (text) => code.split('\n').findIndex((line) => line.includes(text)) + 1
+  assert.deepEqual([lineOf('# Первые'), lineOf('Почта'), lineOf('Конец')].map((line) => headingOver(code, line)), ['Первые шаги', 'Первые шаги', 'Дальше'])
+  assert.deepEqual([headingOver('---\ntitle: "Помощь"\n---\nТекст.\n', 4), headingOver('```\n# не заголовок\n```\nТекст.\n', 4)], ['Помощь', null])
 })
 
 const PLANS = JSON.stringify([{ id: 'Выбрать', name: 'Один', price: 990, perks: ['Чат'], cta: 'Выбрать' }, { id: 2, name: 'Два "ряда"', price: 2, perks: ['Чат', 'Звонок'], cta: 'Выбрать' }], null, 2)
@@ -138,4 +150,38 @@ test('текст из файла правится на сайте, виден с
   } finally {
     await site.close()
   }
+})
+
+test('картинки длинного текста читаются так, как их пишут в Markdown', () => {
+  const text = `---
+title: "Как мы варим"
+cover: /images/cover.jpg
+gallery:
+  - '/images/one.jpg'
+  - /images/two.jpg
+---
+# Кофе
+
+![Зерно \\[свежее\\]](/images/grain.jpg "Зерно") и [![](/thumbs/cup.jpg)](/photos/cup.jpg)
+
+![Чай с мятой](</images/green tea.jpg>) ![](/images/a_(1).jpg) ![](images/my\\_photo.jpg) ![][map]
+
+<figure><img alt="Карта" src="https://a.example/map?w=1&amp;h=2" /></figure>
+<Shot image='/images/shot.png' href="/images/big.png" />
+
+[map]: ../map.png "Карта"
+
+Пишется так: \`![](/images/no.jpg)\`.
+
+\`\`\`md
+![](/images/neither.jpg)
+\`\`\`
+`
+  const found = picturesIn(text)
+  assert.deepEqual(found.map((p) => [p.address, p.about]), [
+    ['/images/cover.jpg', 'Как мы варим'], ['/images/one.jpg', 'Как мы варим'], ['/images/two.jpg', 'Как мы варим'],
+    ['/images/grain.jpg', 'Зерно \\[свежее\\]'], ['/thumbs/cup.jpg', null], ['/images/green tea.jpg', 'Чай с мятой'], ['/images/a_(1).jpg', null], ['images/my_photo.jpg', null],
+    ['https://a.example/map?w=1&h=2', null], ['/images/shot.png', null], ['../map.png', null],
+  ])
+  assert.deepEqual(found.map((p) => text.slice(p.start, p.end)).filter((words, i) => words !== found[i].address), ['images/my\\_photo.jpg', 'https://a.example/map?w=1&amp;h=2'])
 })

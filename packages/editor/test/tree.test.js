@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isFrame, isProse, meant, partAt, reachable } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isFrame, isProse, meant, partAt, reachable, readTree } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -202,4 +202,29 @@ test('what opens a window is the button there, not the trigger around it, and a 
   assert.deepEqual(['save', 'link', 'word'].map(picked), ['save', 'go', 'word'])
   assert.deepEqual(around(site, all.get('save'), null).map((n) => n.id), ['page'])
   assert.deepEqual(layerRows(site, { roots: [all.get('page')] }, null, new Map(), new Set()).map(({ nodes, depth }) => ' '.repeat(depth) + nodes[0].id), ['page', ' save', ' go', ' word'])
+})
+
+test('a part that a component has given its own id is no copy of it, and a component that stands in itself is one', () => {
+  /** React's own notes about a page: `[type, id, made by, ...inside]`, where a string is a tag. */
+  const fibers = {}
+  const read = ([name, type, id, by, ...inside]) => {
+    const isTag = typeof type === 'string'
+    const fiber = { tag: isTag ? 5 : 0, type, memoizedProps: { 'data-tsv': id }, stateNode: isTag ? { name } : null, _debugOwner: fibers[by] ?? null, child: null, sibling: null }
+    fibers[name] = fiber
+    const all = inside.map(read)
+    all.forEach((one, i) => (one.sibling = all[i + 1] ?? null))
+    fiber.child = all[0] ?? null
+    return fiber
+  }
+  const [Question, Answer] = [() => {}, () => {}]
+  const page = read(['page', 'div', 'page', null,
+    ['question', Question, 'one', null, ['head', 'h3', 'head', 'question', ['button', 'button', 'one', 'question', ['words', 'b', 'words', 'question']]]],
+    ['answer', Answer, 'two', null, ['li', 'li', 'li', 'answer', ['under', Answer, 'reply', 'answer', ['li-under', 'li', 'li', 'under', ['deep', Answer, 'reply', 'under', ['li-deep', 'li', 'li', 'deep']]]]]],
+  ])
+  const { byId, byDom } = readTree({ querySelectorAll: () => [{ __reactContainer$1: { stateNode: { current: { child: page } } } }] })
+  const [question, part] = byId.get('one')
+  assert.deepEqual([question.of, part.of], [undefined, question])
+  assert.deepEqual([question, part].map(({ doms }) => doms.map((dom) => dom.name)), [['head'], ['button']])
+  assert.equal(byDom.get(part.doms[0]), part)
+  assert.deepEqual(['reply', 'li', 'head'].map((id) => byId.get(id).map((n) => Boolean(n.of))), [[false, false], [false, false, false], [false]])
 })
