@@ -126,7 +126,16 @@ export default function tasweer(given = {}, chosen = false) {
         options,
         base: config.base,
         publicDir: config.publicDir,
-        resolve: async (source, importer) => (await env.pluginContainer.resolveId(source, importer))?.id ?? null,
+        resolve: async (source, importer) => {
+          const find = async () => (await env.pluginContainer.resolveId(source, importer))?.id ?? null
+          const id = await find()
+          const file = id?.split('?')[0]
+          if (!file?.startsWith(config.root + path.sep) || fs.existsSync(file) || next.created().includes(next.rel(file))) return id
+          // It has moved before the watcher was ready. That one never tells about it, and Vite goes on with the old place.
+          await env.pluginContainer.watchChange?.(file, { event: 'delete' })
+          server.watcher.emit('unlink', file)
+          return find()
+        },
       })
       await next.loadPalette()
       await servers.get(config.root)?.writing
@@ -848,19 +857,24 @@ export default function tasweer(given = {}, chosen = false) {
       sessions.save()
     }
     const reopen = async () => {
-      written.clear()
       const files = sessions.current?.written ?? []
-      // Files committed meanwhile by hand are no longer ours to commit.
-      for (const file of await repo.dirty(files).catch(() => files)) written.add(file)
+      written.clear()
+      for (const file of files) written.add(file)
+      // Files committed meanwhile by hand are no longer ours to commit. Whoever asks before git has answered hears of them all.
+      const dirty = await repo.dirty(files).catch(() => files)
+      for (const file of files) if (!dirty.includes(file)) written.delete(file)
     }
     sweepCopies(repo)
     project.assets.sweep(needed())
     server.httpServer?.once('close', () => (closing.abort(), deliveries.forEach((d) => d.stop())))
-    /** The branch that the folder's is for, when that is somebody's task, and how much there is new in it. One that it still follows it gets with every update. */
-    const aheadOf = async ({ branch, upstream }) => {
+    /**
+     * How much there is new on the server: in the branch itself, and when that is somebody's task, in the one that it is for. While it follows that one, both are the same.
+     * What only joins others is still something to bring.
+     */
+    const newsFor = async ({ branch, upstream, behind }) => {
       const server = branch && (await repo.serverOf(upstream))
-      const { base, behind } = server ? await repo.standing(branch, server) : {}
-      return base && upstream !== `${server}/${base}` ? { name: base, behind } : null
+      const { base, fresh, ahead } = server ? await repo.standing(branch, server, upstream) : {}
+      return { fresh: behind && Math.max(1, fresh), base: base && upstream !== `${server}/${base}` ? { name: base, fresh: ahead } : null }
     }
     /**
      * Where the branch stands. git takes longer to answer than all the rest of an edit, so what it said last
@@ -874,7 +888,7 @@ export default function tasweer(given = {}, chosen = false) {
         stands = null
       }
       asking ??= repo.status().then(async (now) => {
-        const next = { ...now, base: await aheadOf(now).catch(() => null) }
+        const next = { ...now, ...(await newsFor(now).catch(() => ({ fresh: now.behind, base: null }))) }
         const other = stands && JSON.stringify(stands) !== JSON.stringify(next)
         stands = next
         asking = null
@@ -1318,6 +1332,12 @@ export default function tasweer(given = {}, chosen = false) {
       async 'git-look'() {
         await look()
         return { branches: await repo.branches() }
+      },
+      /** What an update would bring, change by change. */
+      async 'git-news'({ from }) {
+        const { upstream } = await repo.status()
+        const other = from ? `${await repo.serverOf(upstream)}/${from}` : upstream
+        return { changes: other ? await repo.changes(other) : [] }
       },
       /** With something to decide first, the answer has the choice in it, and nothing else has changed. `from` brings what is new in another branch into this one. */
       'git-update': ({ from }) => bringUp(undefined, from),

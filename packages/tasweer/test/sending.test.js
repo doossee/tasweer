@@ -231,7 +231,7 @@ test('в ветке задачи новое из основной берут т�
     await site.call('send-start', { auto: true })
     return site.until((m) => !m.delivery)
   }
-  const told = ({ sessions: [{ status, sent }], edits, git }) => [status, sent.merged, sent.needs, sent.held, edits.length, git.base.behind]
+  const told = ({ sessions: [{ status, sent }], edits, git }) => [status, sent.merged, sent.needs, sent.held, edits.length, git.base.fresh]
   const page = () => fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8').match(/<h1[^>]*>(.*)<\/h1>/)[1]
   const look = async () => {
     site.git('fetch', '-q')
@@ -245,7 +245,7 @@ test('в ветке задачи новое из основной берут т�
     assert.deepEqual([told(await send()), page()], [['sent', false, null, 1, 0, 0], 'Приходы'])
     maria.push({ 'src/Page.tsx': [['Платежи', 'Сводка'], ['Сегодня', 'Вчера']] })
     let model = await look()
-    assert.deepEqual([told(model), model.git.base], [['sent', false, 'update', 1, 0, 1], { name: 'main', behind: 1 }])
+    assert.deepEqual([told(model), model.git.base], [['sent', false, 'update', 1, 0, 1], { name: 'main', fresh: 1 }])
     model = await site.call('git-update', { from: 'main' })
     assert.deepEqual([model.choice.from, model.choice.disputes.map((d) => [d.mine.said, d.theirs.said, d.who.name]), page()], ['main', [['Приходы', 'Сводка', 'Мария Петрова']], 'Приходы'])
     // Put off and begun anew, it is the same question.
