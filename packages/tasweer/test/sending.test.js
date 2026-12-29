@@ -196,3 +196,49 @@ test('запрос, который уже не сольётся, оживает:
     await site.close()
   }
 })
+
+test('в ветке задачи новое из основной берут там же, и она знает, когда её приняли', async () => {
+  const site = await open(CLAUDE, { files, shared: true })
+  const maria = colleague(site)
+  const word = async (value) => site.call('edit', { edit: { type: 'text', id: Object.values((await site.call('model')).elements).find((e) => e.tag === 'h1').id, index: 0, value } })
+  const send = async () => {
+    await site.call('send-start', { auto: true })
+    return site.until((m) => !m.delivery)
+  }
+  const told = ({ sessions: [{ status, sent }], edits, git }) => [status, sent.merged, sent.needs, sent.held, edits.length, git.base.behind]
+  const page = () => fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8').match(/<h1[^>]*>(.*)<\/h1>/)[1]
+  const look = async () => {
+    site.git('fetch', '-q')
+    // Nothing is new in the branch itself, but Tasweer looks around.
+    return site.call('git-update', {})
+  }
+  try {
+    assert.equal((await site.call('model')).git.base, null)
+    site.git('switch', '-qc', 'feat/x', 'origin/main')
+    await word('Приходы')
+    assert.deepEqual([told(await send()), page()], [['sent', false, null, 1, 0, 0], 'Приходы'])
+    maria.push({ 'src/Page.tsx': [['Платежи', 'Сводка'], ['Сегодня', 'Вчера']] })
+    let model = await look()
+    assert.deepEqual([told(model), model.git.base], [['sent', false, 'update', 1, 0, 1], { name: 'main', behind: 1 }])
+    model = await site.call('git-update', { from: 'main' })
+    assert.deepEqual([model.choice.from, model.choice.disputes.map((d) => [d.mine.said, d.theirs.said, d.who.name]), page()], ['main', [['Приходы', 'Сводка', 'Мария Петрова']], 'Приходы'])
+    // Put off and begun anew, it is the same question.
+    await site.call('choose', {})
+    await site.call('git-update', { from: 'main' })
+    model = await site.call('decide', {})
+    assert.deepEqual([told(model), model.choice, model.git.back, page()], [['sent', false, 'sending', 1, 0, 0], null, true, 'Приходы'])
+    assert.match(fs.readFileSync(path.join(site.root, 'src/Page.tsx'), 'utf8'), /Вчера/)
+    // It can be taken back, and done again.
+    assert.deepEqual([told(await site.call('git-back', {})), page()], [['sent', false, 'update', 1, 0, 1], 'Приходы'])
+    await site.call('git-update', { from: 'main' })
+    await site.call('decide', {})
+    assert.deepEqual(told(await send()), ['sent', false, null, 1, 0, 0])
+    assert.equal(site.git('rev-parse', 'refs/remotes/origin/feat/x'), site.git('rev-parse', 'HEAD'))
+    // The colleagues take it as one commit of their own.
+    maria.push({ 'src/Page.tsx': [['Сводка', 'Приходы']] })
+    assert.deepEqual(told(await look()), ['merged', true, null, 1, 0, 1])
+    await assert.rejects(site.call('git-update', { from: 'nowhere' }), /Ветки nowhere на сервере нет/)
+  } finally {
+    await site.close()
+  }
+})
