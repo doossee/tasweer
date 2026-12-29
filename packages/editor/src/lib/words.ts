@@ -29,16 +29,20 @@ export const TAGS: Record<string, string> = {
 export function nameOf(model: Model, el: ElementInfo): string {
   if (el.component) return model.components[el.component].name
   if (el.icon) return TAGS.svg
-  if (el.tag === "div") {
+  // `motion.div` is a block like any other.
+  const tag = el.tag.replace(/^[a-z]\w*\./, "")
+  if (tag === "div") {
     const classes = tokens(el.className?.classes ?? "")
     if (classes.includes("grid")) return "Сетка"
     if (classes.includes("flex")) return classes.includes("flex-col") ? "Колонка" : "Ряд"
     return "Блок"
   }
-  // `item.icon`: which one it is, only the data knows, and that it is one at all, the page.
-  const dom = page?.byId.get(el.id)?.[0]?.doms[0]
-  if (el.tag === "svg") return dom && isLarge(dom) ? "Рисунок" : TAGS.svg
-  return TAGS[el.tag] ?? (/icon$/i.test(el.tag) || dom?.localName === "svg" ? TAGS.svg : el.tag)
+  // `item.icon`: which one it is, only the data knows, and that it is one at all, the page. So it is with what a library calls `PopoverTrigger`, and what is a button there.
+  const [dom, ...more] = page?.byId.get(el.id)?.[0]?.doms ?? []
+  if (tag === "svg") return dom && isLarge(dom) ? "Рисунок" : TAGS.svg
+  if (/icon$/i.test(tag) || dom?.localName === "svg") return TAGS[tag] ?? TAGS.svg
+  const made = more.length || dom?.localName === "span" ? "" : (dom?.localName ?? "")
+  return TAGS[tag] ?? TAGS[made] ?? el.tag
 }
 
 /** What the parts of a design system are called by those who do not write code: they are looked for by these words too. */

@@ -1,6 +1,6 @@
 // Words that a site keeps in files of their own: long texts, like help and articles, and lists of data. Nothing on the page tells which words of such a file
 // are which, so they are found by what they say and by what stands around them. Marks, links and lines of the file stay as they are, and only the words change.
-import { plainText, TECHNICAL } from './literals.js'
+import { findLiterals, literalsBy, plainText, TECHNICAL } from './literals.js'
 
 export const isText = (file) => /\.(md|mdx|markdown)$/i.test(file)
 export const isProse = (file) => isText(file) || /\.json$/i.test(file)
@@ -200,6 +200,64 @@ export function writeProse(file, code, { text: was, name, start, end, signs, isN
   return code.slice(0, left) + coded(file, code, left, words.slice(from, words.length - to), from === 0) + code.slice(right)
 }
 
+/** What is a mark in a long text and not a word: `**`, the address of a link, a tag. A sign after `\` is a word. */
+const MARKS = /\\([!-/:-@[-`{-~])|!?\[((?:\\.|[^\]\\])*)\](?:\((?:\\.|[^()\\]|\([^()]*\))*\)|\[[^\]]*\])|<((?:https?|mailto):[^>\s]+)>|<\/?[a-z][^>]*>|\*+(?=\S)|(?<=\S)\*+|(?<![\p{L}\p{N}])_+(?=\S)|(?<=\S)_+(?![\p{L}\p{N}])|~~|`+/giu
+const SIGNS = Object.entries(WRITTEN).flatMap(([sign, ways]) => ways.filter((way) => way.startsWith('&')).map((way) => [way, sign]))
+/** What a piece of a long text says when it is read on the page. */
+export const readable = (text) =>
+  plainText(
+    SIGNS.reduce((all, [way, sign]) => all.replaceAll(way, sign), text.replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+)?/gm, '').replace(MARKS, (mark, sign, words, address) => sign ?? (words === undefined ? (address ?? '') : readable(words)))).replaceAll('&nbsp;', ' '),
+  )
+
+/** A long text cut into sentences and what stands between them: a paragraph is often one long line. */
+export const sentencesOf = (text) => text.split(/(\n+|(?<=[.!?…]["»”’)\]*_~`]*)[ \t]+(?=["«“„(\[*_~`]*[\p{Lu}\d]))/u).filter(Boolean)
+/** The same in words, each heading, thing of a list and paragraph in a line of its own. */
+export const saidIn = (text) => text.split(/\n(?=[ \t>]*(?:\n|#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|\|))/).map(readable).filter(Boolean).join('\n')
+
+/** The heading that a line of a long text stands under, or what the text itself is called. */
+export function headingOver(code, line) {
+  let isCode = false
+  let found = null
+  const lines = code.split('\n')
+  for (const one of lines.slice(0, line - 1)) {
+    if (/^[ \t>]*(```|~~~)/.test(one)) isCode = !isCode
+    else if (!isCode && /^#{1,6}[ \t]+\S/.test(one)) found = readable(one)
+  }
+  const title = found === null && code.slice(0, aboutIn(code)).match(/^title:[ \t]*(["']?)(.*?)\1[ \t]*\r?$/m)?.[2]
+  return found ?? (title || null)
+}
+
+/** Every place of a file that says this, in order, whatever the file is. */
+export const findSaid = (file, code, text) => (isProse(file) ? findProse : findLiterals)(file, code, text)
+/** What a place of a file says, and nothing when these are no words. */
+function saidAt(file, code, start, end) {
+  if (!isProse(file)) return literalsBy(file, code).get(start)?.was
+  if (isText(file)) return readable(code.slice(start, end))
+  try {
+    return plainText(String(JSON.parse(code.slice(start, end))))
+  } catch {
+    return null
+  }
+}
+/**
+ * An edit has written `value` where something else was said: `was`, as far as it knows. The others may have said something else there by now, and have put the same words in other places.
+ * @returns {{ index: number, was: string, value: string, at: number } | null} `index` tells which of the same words the edit has changed, and `at` which of the new ones they are now. Null when nothing tells them from the code around them
+ */
+export function placeOf(file, before, after, { was, value }) {
+  let same = 0
+  while (same < after.length && before[same] === after[same]) same++
+  const off = ({ start, end }) => Math.max(start - same, same - end, 0)
+  const places = findSaid(file, after, value)
+  const [place] = places.toSorted((a, b) => off(a) - off(b))
+  if (!place) return null
+  for (const words of [was, saidAt(file, before, place.start, before.length - after.length + place.end)]) {
+    // The edit may have put a quote before them.
+    const index = words ? findSaid(file, before, words).findIndex(({ start }) => Math.abs(start - place.start) < 2) : -1
+    if (index >= 0) return { index, was: words, value, at: places.indexOf(place) }
+  }
+  return null
+}
+
 const [HEADING, RULE, LIST, QUOTE, FENCE] = [/^ {0,3}#{1,6}(\s|$)/, /^ {0,3}([-*_])[ \t]*(\1[ \t]*){2,}$/, /^ {0,3}([-+*]|\d{1,9}[.)])\s/, /^ {0,3}>/, /^[ \t>]*(`{3,}|~{3,})/]
 const kindOf = (line) => (HEADING.test(line) ? 'heading' : RULE.test(line) ? 'rule' : LIST.test(line) ? 'list' : QUOTE.test(line) ? 'quote' : /^ {0,3}(`{3,}|~{3,})/.test(line) ? 'code' : 'text')
 /** Notes, addresses for links, and code: the page does not show them. */
@@ -237,8 +295,8 @@ export function piecesOf(code) {
 }
 
 /** What stands beside words in the code and is not read: pictures, addresses of links, tags, and marks of lists and of code. */
-const MARKS = /!\[(?:[^\]\\]|\\.)*\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\[[^\]\n]*\]|\{[^{}\n]*\}|<[^<>]*>|^\s*(?:`{3,}|~{3,})[^\n]*|^[\s>]*(?:[-+*]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s)?/g
-const isRead = (code) => /[\p{L}\p{N}]/u.test(code.replace(MARKS, ''))
+const SILENT = /!\[(?:[^\]\\]|\\.)*\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\[[^\]\n]*\]|\{[^{}\n]*\}|<[^<>]*>|^\s*(?:`{3,}|~{3,})[^\n]*|^[\s>]*(?:[-+*]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s)?/g
+const isRead = (code) => /[\p{L}\p{N}]/u.test(code.replace(SILENT, ''))
 
 /**
  * Where a long text has a place between two of its pieces.

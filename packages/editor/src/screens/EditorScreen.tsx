@@ -337,6 +337,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const picks = useMemo(() => (current ? [current, ...more.filter((id) => model.elements[id])] : []), [current, more, model])
   const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
   const chosen = copies[copy] ?? copies[0]
+  /** How many times it is on the page. */
+  const times = copies.filter((n) => !n.of)
   /** The picture that is selected, or that what is selected only frames. */
   const picture = useMemo(() => {
     // A small drawing is an icon where the project has a set to take another one from.
@@ -1177,7 +1179,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     page: onSite(path),
     width: devices.find((d) => d.id === barOn)!.width,
     within: current && chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.owner ?? []))].slice(0, 6) : [],
-    ...(current && copies.length > 1 && !more.length && { nth: [copies.indexOf(chosen) + 1, copies.length] as [number, number] }),
+    ...(current && times.length > 1 && !more.length && { nth: [times.indexOf(chosen.of ?? chosen) + 1, times.length] as [number, number] }),
     ...(picks.length > 1 && { also: picks.slice(1).map((id) => ({ id, label: labelOf(model, id) })) }),
     ...(thing && { thing: { name: nameOfThing(thing, thing.index), file: thing.list.file, line: thing.list.things[thing.index].line, code: thing.list.things[thing.index].was } }),
   })
@@ -1434,7 +1436,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={copies.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} tree={frame?.tree} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} tree={frame?.tree} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент сайта.` : "Нажмите на элемент сайта, и здесь будут его свойства."}</PanelNote>
@@ -1737,7 +1739,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                         <SelectionBar blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
                         <SkinContext value={openSkin}>
-                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={copies.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
                     }

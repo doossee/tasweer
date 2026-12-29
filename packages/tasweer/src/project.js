@@ -18,7 +18,7 @@ import { changeIconIn, findIcon, iconOf, otherName, setsOf, tagOf } from './icon
 import { Images, isAdding, placesFor } from './images.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findProse, isProse, isText, proseAt, writeProse } from './prose.js'
+import { findSaid, isProse, isText, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
@@ -786,6 +786,10 @@ export class Project {
     for (const c of Object.values(components)) {
       const looped = c.usages.some((id) => elements[id].loop)
       c.kind = c.system ? 'system' : c.usages.length > 1 || looped ? 'reused' : 'single'
+    }
+    for (const el of Object.values(elements)) {
+      const { cva, slot } = components[el.component] ?? {}
+      if (el.props.asChild && !cva && !slot && LOOKLESS.test(el.tag)) el.bare = true
     }
     const theme = this.theme()
     const colors = this.colors()
@@ -1643,18 +1647,17 @@ export class Project {
     const same = this.edits.findLast((e) => e.file === file)
     // Those words may have stood in the code before: `at` tells which of them the edit has made.
     const again = same?.literal && (same.literal.at ?? same.literal.index) === index && same.literal.value === was ? same : null
-    const find = (code, words) => (isProse(file) ? findProse(file, code, words) : findLiterals(file, code, words))
     const before = this.edits
     try {
       if (again) this.edits = this.edits.filter((e) => e !== again)
       const start = again ? again.literal : { index, was }
       if (start.was === next) return { files: [file], select: null }
       const code = this.current(file)
-      const place = find(code, start.was)[start.index]
+      const place = findSaid(file, code, start.was)[start.index]
       if (!place) throw new EditError('Этот текст в коде уже другой. Обновите страницу редактора.')
       const after = isProse(file) ? writeProse(file, code, place, next) : writeLiteral(code, place, next)
       const done = this.stagePatches([{ file, before: code, after }], null, next)
-      Object.assign(this.edits.at(-1), { literal: { index: start.index, was: start.was, value: next, at: find(after, next).findIndex((s) => s.end > place.start) }, ...(id && { id }) })
+      Object.assign(this.edits.at(-1), { literal: { index: start.index, was: start.was, value: next, at: findSaid(file, after, next).findIndex((s) => s.end > place.start) }, ...(id && { id }) })
       return done
     } catch (error) {
       this.edits = before
@@ -2133,6 +2136,9 @@ const about = (classes) => {
   return known
 }
 
+/** What only tells what a press does, a trigger of a window say, as the libraries call it. */
+const LOOKLESS = /(Trigger|Close|Cancel|Action|Anchor)$/
+
 /** Markup that does the job of a system component without using it. */
 function findHandWritten(elements, components) {
   const system = (name) => Object.values(components).find((c) => c.system && c.name === name)?.key
@@ -2152,7 +2158,7 @@ function findHandWritten(elements, components) {
     else if (el.tag === 'input' && !['checkbox', 'radio', 'file', 'range', 'hidden', 'color', 'submit'].includes(el.props.type)) name = 'Input'
     else if ((el.tag === 'span' || el.tag === 'div') && !clickable && !el.hasElements && has('radius') && has('px') && has('bg', 'borderWidth') && has('fontSize')) name = 'Badge'
     // A plain nested button inside a system one (asChild) is already styled by its parent.
-    if (el.parent && elements[el.parent]?.props.asChild) name = null
+    if (elements[el.parent]?.props.asChild && !elements[el.parent].bare) name = null
     const key = name && system(name)
     if (key) found.push({ id: el.id, component: key })
   }

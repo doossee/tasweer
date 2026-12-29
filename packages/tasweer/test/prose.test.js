@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { findProse, picturesIn, piecesOf, proseAt, seamIn, writeProse } from '../src/prose.js'
+import { findProse, headingOver, picturesIn, piecesOf, proseAt, saidIn, seamIn, sentencesOf, writeProse } from '../src/prose.js'
 import { open } from './site.js'
 
 const HELP = `---
@@ -68,6 +68,18 @@ test('новые слова остаются словами, а разметка
   assert.deepEqual(turn(HELP, 'Помощь', 'Помощь: "всё"'), ['tag: "Помощь: \\"всё\\""'])
   const [title] = findProse('a.md', HELP, 'Первые шаги')
   assert.match(writeProse('a.md', HELP, title, 'Шаги: 1'), /^---\ntitle: "Шаги: 1"\ntag/)
+})
+
+test('длинный текст читается словами, без знаков разметки', () => {
+  assert.equal(saidIn(HELP.slice(HELP.indexOf('# Первые'), HELP.indexOf('| Роль'))), [
+    'Первые шаги', 'Откройте адрес в браузере — появится страница (/login).', 'В поле Почта введите выданную вам почту.', 'В поле Пароль введите пароль. Кнопка Войти рядом.', 'Нажмите Войти, и всё «заработает» -- сразу.',
+  ].join('\n'))
+  assert.equal(saidIn('Файл my_file_name, _курсив_, 2 * 3, \\*звезда\\*, ![схема](a.png) и <https://a.b/c>&nbsp;<br/>~~старое~~'), 'Файл my_file_name, курсив, 2 * 3, *звезда*, схема и https://a.b/c старое')
+  assert.deepEqual(sentencesOf('Привет. **Как дела?** «Хорошо!» Версия 1.5 готова, т. е. вышла… Всё.\n'), ['Привет.', ' ', '**Как дела?**', ' ', '«Хорошо!»', ' ', 'Версия 1.5 готова, т. е. вышла…', ' ', 'Всё.', '\n'])
+  const code = `${HELP}\n## Дальше\n\nКонец.\n`
+  const lineOf = (text) => code.split('\n').findIndex((line) => line.includes(text)) + 1
+  assert.deepEqual([lineOf('# Первые'), lineOf('Почта'), lineOf('Конец')].map((line) => headingOver(code, line)), ['Первые шаги', 'Первые шаги', 'Дальше'])
+  assert.deepEqual([headingOver('---\ntitle: "Помощь"\n---\nТекст.\n', 4), headingOver('```\n# не заголовок\n```\nТекст.\n', 4)], ['Помощь', null])
 })
 
 const PLANS = JSON.stringify([{ id: 'Выбрать', name: 'Один', price: 990, perks: ['Чат'], cta: 'Выбрать' }, { id: 2, name: 'Два "ряда"', price: 2, perks: ['Чат', 'Звонок'], cta: 'Выбрать' }], null, 2)

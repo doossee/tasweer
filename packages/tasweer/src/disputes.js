@@ -6,6 +6,7 @@ import { indentAt } from './layout.js'
 import { wordsIn } from './lists.js'
 import { holdersOf, unitsOf } from './outline.js'
 import { pairs } from './pairs.js'
+import { headingOver, isText, saidIn } from './prose.js'
 import { CODE } from './renames.js'
 import { moduleOf } from './settle.js'
 
@@ -69,7 +70,12 @@ const wayTo = (unit) => [unit, ...holdersOf(unit)].map(nameOf).filter((name) => 
 /** One version of the thing: `said` in words or as a value, `blocks` that it is made of, or only its code. */
 function version(d, side, say) {
   const text = d.texts[side]
-  if (d.kind === 'lines') return { code: bare(d[side]) }
+  if (typeof d.theirs === 'string') {
+    if (d[side] === null) return null
+    // Where only the marks of a long text are other ones, its words tell nothing.
+    const isSaid = isText(d.file) && saidIn(d.mine) !== saidIn(d.theirs)
+    return { ...(isSaid && { said: saidIn(d[side]).slice(0, LONG) }), code: bare(d[side]) }
+  }
   const units = listOf(d[side])
   if (!units.length) return null
   if (d.kind === 'order') return { blocks: units.map((unit) => blockOf(unit, say) ?? { tag: '', text: say(unit.own) ?? codeOf(text, unit).slice(0, 40) }), code: '' }
@@ -117,7 +123,7 @@ export function plainDisputes(disputes, at, authors, isUnseen, say) {
     const [unit] = [d.mine, d.theirs, d.base].flatMap(listOf)
     const way = unit?.rows ? wayTo(unit) : []
     // It is called so while nobody has called it anything else.
-    const thing = way.length ? thingBy([d.base, d.mine, d.theirs].flatMap(listOf)[0], say) : null
+    const thing = way.length ? thingBy([d.base, d.mine, d.theirs].flatMap(listOf)[0], say) : isText(d.file) && d.line ? headingOver(d.texts.mine, d.line) : null
     const phrase = way.length ? pageOf(d.file).words?.(way) : null
     const line = d.line ?? (unit?.rows && d.texts.mine !== null && listOf(d.mine).length ? d.texts.mine.slice(0, listOf(d.mine)[0].start).split('\n').length : null)
     return {

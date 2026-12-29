@@ -915,3 +915,38 @@ export function Page() {
   assert.match((await site.diff())['src/tea.css'], /^-.*'\/tea\.png'.*\n\+.*'\/tea-2\.png'.*$/)
   assert.match(site.read('src/tea.css'), /green/)
 })
+
+test('слова, которые человек меняет ещё раз после обновления, меняются там же, а такие же слова коллеги остаются', async (t) => {
+  const site = await shared(t, { 'src/Page.tsx': HERO, 'src/nav.ts': "export const NAV = [\n  { label: 'Войти', to: '/a' },\n  { label: 'Счета', to: '/b' },\n  { label: 'Войти', to: '/c' },\n]\n" })
+  const say = (index, was, value) => site.edit({ type: 'literal', file: 'src/nav.ts', index, was, value })
+  await say(1, 'Войти', 'Вход')
+  site.maria.push({ 'src/nav.ts': [['= [\n', "= [\n  { label: 'Вход', to: '/' },\n"], ["to: '/c'", "to: '/d'"]] })
+  await site.update()
+  const once = await say(1, 'Вход', 'Вход в кабинет')
+  assert.deepEqual(once.edits.map((e) => e.literal.value), ['Вход в кабинет'], 'это та же правка')
+  await say(0, 'Вход', 'Начало')
+  await site.call('apply', {})
+  assert.deepEqual(site.read('src/nav.ts').match(/'[^']+'/g), ["'Начало'", "'/'", "'Войти'", "'/a'", "'Счета'", "'/b'", "'Вход в кабинет'", "'/d'"])
+})
+
+test('спор в справке показан словами, под своим заголовком, а новое в одном месте остаётся у обоих', async (t) => {
+  const help = '---\ntitle: Помощь\n---\nКоротко о **главном**.\n\n## Вход\n\nОткройте [сайт](/login). Нажмите **Войти**, и всё готово.\n'
+  const theme = '@theme {\n  --color-primary: #123456;\n}\n'
+  const site = await shared(t, { 'src/Page.tsx': HERO, 'src/help.md': help, 'src/index.css': theme })
+  site.put('src/help.md', help.replace('Войти', 'Вход').replace('Коротко', 'Кратко').replace('[сайт]', '[страницу]'))
+  site.put('src/index.css', theme.replace('456;\n', '456;\n  --color-mine: #111;\n'))
+  site.git('commit', '-qam', 'docs: понятнее')
+  site.maria.push({ 'src/help.md': [['**Войти**', '**Отправить**'], ['о **главном**', 'обо **всём**']], 'src/index.css': [['456;\n', '456;\n  --color-maria: #222;\n']] }, 'docs: иначе')
+  let { choice } = await site.update()
+  assert.deepEqual(choice.disputes.map((d) => [d.kind, d.line, d.thing, d.base?.said, d.mine.said, d.theirs.said]), [
+    ['lines', 4, 'Помощь', 'Коротко о главном.', 'Кратко о главном.', 'Коротко обо всём.'],
+    ['lines', 8, 'Вход', 'Нажмите Войти, и всё готово.', 'Нажмите Вход, и всё готово.', 'Нажмите Отправить, и всё готово.'],
+    ['added', 3, undefined, undefined, undefined, undefined],
+  ])
+  assert.deepEqual([choice.disputes[1].mine.code, choice.disputes[2].side], ['Нажмите **Вход**, и всё готово.', 'both'])
+  await site.choose({ [choice.disputes[0].key]: 'theirs' })
+  ;({ choice } = await site.decide())
+  assert.equal(choice, null)
+  assert.match(site.read('src/help.md'), /^Коротко обо \*\*всём\*\*\.\n\n## Вход\n\nОткройте \[страницу\]\(\/login\)\. Нажмите \*\*Вход\*\*, и всё готово\.$/m)
+  assert.equal(site.read('src/index.css'), theme.replace('456;\n', '456;\n  --color-maria: #222;\n  --color-mine: #111;\n'))
+})
