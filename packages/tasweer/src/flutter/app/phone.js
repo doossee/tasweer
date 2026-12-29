@@ -37,6 +37,8 @@
   const { fetch: ask, XMLHttpRequest: Asking } = window
   window.fetch = function (what, how = {}) {
     const from = what instanceof Request ? what : null
+    const file = shelved(from ? from.url : String(what))
+    if (file) return Promise.resolve(new Response(file))
     const url = outside(from ? from.url : String(what))
     return url ? askOut(url, from, what, how) : ask.call(window, what, how)
   }
@@ -71,10 +73,17 @@
     #told = null
 
     open(method, address, isLater = true, ...rest) {
-      const url = isLater ? outside(String(address)) : null
+      const file = shelved(String(address))
+      const url = isLater && !file ? outside(String(address)) : null
       this.#told = null
       this.#out = url && { url, method: method.toUpperCase(), headers: [], isOver: false }
-      super.open(method, address, isLater, ...rest)
+      super.open(method, file ? this.#lend(file) : address, isLater, ...rest)
+    }
+    /** An address for some bytes, for as long as they are asked for. */
+    #lend(bytes) {
+      const address = URL.createObjectURL(bytes)
+      this.addEventListener('loadend', () => URL.revokeObjectURL(address), { once: true })
+      return address
     }
     setRequestHeader(name, value) {
       if (this.#out) this.#out.headers.push([name, String(value)])
@@ -95,9 +104,7 @@
         super.setRequestHeader(HEAD, pack({ method, headers }))
       } else if (got) {
         this.#told = { status: got.status, said: '', url: url.href, headers: [['content-type', got.kind]] }
-        const kept = URL.createObjectURL(new Blob([got.bytes], { type: got.kind }))
-        this.addEventListener('loadend', () => URL.revokeObjectURL(kept), { once: true })
-        super.open('GET', kept)
+        super.open('GET', this.#lend(new Blob([got.bytes], { type: got.kind })))
       } else {
         this.#out = null
         for (const [name, value] of headers) super.setRequestHeader(name, value)
@@ -142,6 +149,16 @@
     }
   }
 
+  // A film and a sound that lie on the phone are asked for by their place as well.
+  const source = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')
+  Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+    ...source,
+    set(address) {
+      const file = shelved(String(address))
+      source.set.call(this, file ? URL.createObjectURL(file) : address)
+    },
+  })
+
   // --- What Dart asks of a phone ------------------------------------------------------------------------------------------------------
 
   /**
@@ -149,10 +166,31 @@
    * `bytes` may be longer than the file, for it to grow.
    */
   const kept = new Map()
+  /** A file that a person has picked is known to a page by an address, `blob:http://…`, and an app takes that for its place. */
+  const picked = (path) => {
+    const address = path.replace(/^\/blob:(https?):\//, 'blob:$1://')
+    if (address === path) return undefined
+    const asking = new Asking()
+    try {
+      asking.open('GET', address, false)
+      asking.overrideMimeType('text/plain; charset=x-user-defined')
+      asking.send()
+    } catch {
+      return undefined
+    }
+    files.write(path, Uint8Array.from(asking.responseText, (one) => one.charCodeAt(0)))
+    return kept.get(path)
+  }
+  /** The other way around, a file of the phone may be asked for by its place, `/phone/cache/photo.png`, as if that were an address. */
+  function shelved(address) {
+    const url = URL.canParse(address, document.baseURI) ? new URL(address, document.baseURI) : null
+    const one = (url?.origin === location.origin || url?.protocol === 'file:') && url.pathname.startsWith('/phone/') ? kept.get(decodeURIComponent(url.pathname)) : null
+    return one ? new Blob([one.bytes.subarray(0, one.size)]) : null
+  }
   const files = {
-    size: (path) => kept.get(path)?.size ?? -1,
+    size: (path) => (kept.get(path) ?? picked(path))?.size ?? -1,
     read(path, from = 0, to = Infinity) {
-      const one = kept.get(path)
+      const one = kept.get(path) ?? picked(path)
       return one ? one.bytes.slice(from, Math.min(to, one.size)) : null
     },
     write: (path, bytes) => void kept.set(path, { bytes, size: bytes.length, at: Date.now() }),
@@ -190,11 +228,23 @@
     get language() {
       return navigator.language
     },
-    stand(library, owner, name, [run], isRead) {
+    /**
+     * `how` is `read` for a name that is read and not called. `each` is for what all objects of a class have, and `readOfEach` is both: the object comes first then. And `before` is
+     * done before an object does what it has always done.
+     */
+    stand(library, owner, name, [run], how) {
       const home = libraryOf(library)?.[owner]
       if (!home) return
-      if (isRead) Object.defineProperty(home, name, { configurable: true, get: () => run() })
-      else home[name] = run
+      const all = home.prototype
+      const key = name.startsWith('_') && how !== '' ? Object.getOwnPropertySymbols(all).find((one) => one.description === name) ?? name : name
+      const put = (where, what) => Object.defineProperty(where, key, { configurable: true, ...what })
+      if (how === 'read') put(home, { get: () => run() })
+      else if (how === 'readOfEach') put(all, { get() { return run(this) } })
+      else if (how === 'each') put(all, { writable: true, value(...told) { return run(this, ...told) } })
+      else if (how === 'before') {
+        const was = all[key]
+        put(all, { writable: true, value(...told) { run(this); return was.apply(this, told) } })
+      } else home[name] = function (...told) { return run(...told) }
     },
     /** Some packages stop an app only because it is in a browser. */
     allow() {

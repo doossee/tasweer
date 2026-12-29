@@ -14,12 +14,14 @@ import { isForWeb, optionsIn } from './firebase.js'
 import { plainly } from './once.js'
 import { configOf, packagesOf } from './packages.js'
 import { Stands } from './stands.js'
+import { townOf } from './town.js'
 
 /** What belongs to other platforms, to tools, or to the copy itself. */
 const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'android', 'ios', 'macos', 'windows', 'linux', 'test', 'integration_test', 'test_driver', 'node_modules'])
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
+const FILES = ['bridge', 'phone', 'answers', 'known', 'views', 'threads', 'line', 'trust'].map((name) => `${name}.dart`)
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
 const OF_NOW = '// @dart=3.8\n'
 
@@ -49,6 +51,18 @@ export function usedOn(root) {
   const has = (...names) => names.some((name) => fs.existsSync(path.join(root, name)))
   const isOnlyThere = !has('web', 'macos', 'windows', 'linux')
   return { phone: has('ios') ? 'iOS' : 'android', isOnPhone: isOnlyThere || has('ios', 'android'), isOnlyThere }
+}
+
+const PLAIN_PAGE = /<meta name="description" content="A new Flutter project\.">/
+const OWN_SCRIPT = /<script\b[^>]*\bsrc="(?!(?:flutter_bootstrap|flutter|main\.dart|splash\/splash)\.js")/
+const OF_BROWSERS = /\bkIsWeb\b|\bdart(?::|\.library\.)(?:html|js)|\bpackage:(?:web|flutter_web_plugins)\/|\b(?:usePathUrlStrategy|setUrlStrategy)\b/
+/**
+ * Whether somebody has made the app for browsers too. A new project gets a page for them by itself, so that alone does not say it, and neither does what a program writes about Firebase.
+ * @param {string} page
+ * @param {string[]} codes
+ */
+export function isForBrowsers(page, codes) {
+  return Boolean(page) && (!PLAIN_PAGE.test(page) || OWN_SCRIPT.test(page) || codes.some((code) => OF_BROWSERS.test(code) && !/\bclass DefaultFirebaseOptions\b/.test(code)))
 }
 
 export class Shadow {
@@ -86,7 +100,7 @@ export class Shadow {
     const packages = this.#packages()
     this.#page()
     const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text.startsWith('// @dart=') ? text : OF_NOW + text)
-    for (const file of ['bridge.dart', 'phone.dart', 'line.dart', 'trust.dart']) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
+    for (const file of [...FILES, ...(this.stands.hasPages ? ['pages.dart'] : [])]) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
     // Only the widgets of a newer Flutter tell Dart itself where they were made.
     const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
     const tells = textOf(framework).includes('track-creation-locations')
@@ -100,17 +114,21 @@ export class Shadow {
     const used = `phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}`
     // It is there when some plugin of the app has something for browsers.
     const hasPlugins = packages.some((one) => one.name === 'flutter_web_plugins')
+    const parts = [...this.stands.there].map(([one, part]) => ({ ...part, file: `package:${one}/${part.file}` }))
+    if (this.stands.hasPages) parts.push({ file: 'pages.dart', made: 'Pages' })
+    const { name: town, country, latitude, longitude } = townOf()
+    const here = `town: (name: ${JSON.stringify(town)}, country: '${country}', latitude: ${latitude}, longitude: ${longitude})`
     // An extension works whatever name its library goes by.
     write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
-${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
+${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}${parts.map(({ file }, i) => `import '${file}' as part${i};\n`).join('')}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
 import 'bridge.dart';
 import 'phone.dart';
 import 'version.dart';
 
 void main(${takesArgs ? 'List<String> args' : ''}) {
-  standIn(${[used, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
-  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', ...more].join(', ')});
+  standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
+${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `part${i}.${made}.registerWith`).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }
 `)
@@ -140,10 +158,11 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
   /** What stands in the place of packages that are not for browsers. */
   #stands() {
     const { root, entry, name, args } = this
-    const isOnlyThere = ![...filesIn(root).filter(isDart), 'web/index.html'].some((file) => isForWeb(textOf(path.join(root, file))))
-    const used = usedOn(root)
-    const firebase = { options: optionsIn(root, { phone: used.phone, args }), isOnlyThere }
-    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, isOnlyThere: used.isOnlyThere, firebase })
+    const page = textOf(path.join(root, 'web', 'index.html'))
+    const codes = filesIn(root).filter(isDart).map((file) => textOf(path.join(root, file)))
+    const { phone } = usedOn(root)
+    const firebase = { options: optionsIn(root, { phone, args }), isOnlyThere: ![...codes, page].some(isForWeb) }
+    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, phone: isForBrowsers(page, codes) ? null : phone.toLowerCase(), town: townOf(), firebase })
   }
 
   /** The app takes its packages from where the project does, and its own code from here. */
@@ -231,7 +250,7 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
 
   /** Takes away what an earlier copy has left. */
   tidy(files) {
-    const known = new Set([...files, ...['main', 'bridge', 'phone', 'line', 'trust', 'place', 'version'].map((name) => `lib/${OWN}/${name}.dart`)])
+    const known = new Set([...files, ...[...FILES, 'pages.dart', 'main.dart', 'place.dart', 'version.dart'].map((name) => `lib/${OWN}/${name}`)])
     const lib = path.join(this.dir, 'lib')
     for (const one of fs.readdirSync(lib, { recursive: true, withFileTypes: true })) {
       const full = path.join(one.parentPath ?? one.path, one.name)

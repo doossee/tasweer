@@ -8,9 +8,11 @@ import { pathToFileURL } from 'node:url'
 import { forBrowser } from '../src/flutter/browser.js'
 import { isForWeb, optionsIn } from '../src/flutter/firebase.js'
 import { packagesOf } from '../src/flutter/packages.js'
+import { pluginIn } from '../src/flutter/plugins.js'
 import { ffiOf, isNative, quieted, withoutNative } from '../src/flutter/quiet.js'
-import { Shadow } from '../src/flutter/shadow.js'
+import { isForBrowsers, Shadow } from '../src/flutter/shadow.js'
 import { Stands } from '../src/flutter/stands.js'
+import { townOf } from '../src/flutter/town.js'
 import { shop } from './flutter.js'
 
 function folder(t, files) {
@@ -54,10 +56,66 @@ test('функция, которая в браузере умеет только
 })
 
 test('плагин, который уверен в ответе телефона, без телефона не падает', () => {
-  const asks = (type, end) => `class A {\n  Future<${type}> size() async {\n    final int? told = await channel.invokeMethod<int>('size');\n    return ${end};\n  }\n}\n`
-  assert.equal(quieted(asks('int', 'told!'), { isPlugin: true }), `class A {\n  Future<int> size() async { try {\n    final int? told = await channel.invokeMethod<int>('size');\n    return told!;\n  } on TypeError { return 0; } }\n}\n`)
-  for (const code of [asks('Size', 'Size(told!)'), asks('int', 'told ?? 0'), asks('bool', 'told != 1')]) assert.equal(quieted(code, { isPlugin: true }), code)
+  const inPlugin = (code) => quieted(`class A {\n  ${code}\n}\n`, { isPlugin: true })
+  const same = (code) => assert.equal(inPlugin(code), `class A {\n  ${code}\n}\n`)
+  const end = (value) => ['TypeError', 'NoSuchMethodError'].map((name) => ` on ${name} ${value ? `{ return ${value}; }` : '{}'}`).join('')
+  const asks = (type, ends) => `Future<${type}> size() async {\n    final int? told = await channel.invokeMethod<int>('size');\n    return ${ends};\n  }`
+  assert.equal(inPlugin(asks('int', 'told!')), `class A {\n  Future<int> size() async { try {\n    final int? told = await channel.invokeMethod<int>('size');\n    return told!;\n  }${end('0')} }\n}\n`)
+  assert.equal(inPlugin("Future<bool> get isOn async => await channel.invokeMethod('isOn');"), `class A {\n  Future<bool> get isOn async { try { return await await channel.invokeMethod('isOn'); }${end('false')} }\n}\n`)
+  assert.equal(inPlugin("Future<List<int>> all() => channel.invokeMethod('all').then((all) => all as List<int>);"), `class A {\n  Future<List<int>> all() async { try { return await channel.invokeMethod('all').then((all) => all as List<int>); }${end('<int>[]')} }\n}\n`)
+  assert.equal(inPlugin("Future<int?> age() {\n    return channel.invokeMethod<int>('age').then((age) => age!);\n  }"), `class A {\n  Future<int?> age() async { try { return await (() {\n    return channel.invokeMethod<int>('age').then((age) => age!);\n  })(); }${end('null')} }\n}\n`)
+  assert.equal(inPlugin("Future<void> open() async {\n    final told = await channel.invokeMethod('open');\n    id = told['id'];\n  }"), `class A {\n  Future<void> open() async { try {\n    final told = await channel.invokeMethod('open');\n    id = told['id'];\n  }${end('')} }\n}\n`)
+  // Nobody knows what to give in the place of a class, and one that only tells the phone something has nothing to miss.
+  same(asks('Size', 'Size(told!)'))
+  same("Future<void> tell() => channel.invokeMethod<void>('tell');")
   assert.equal(quieted(asks('int', 'told!')), asks('int', 'told!'))
+  assert.equal(inPlugin("Future<dynamic> handle(MethodCall call) async {\n    switch (call.method) {\n      case 'a':\n        return 1;\n      default:\n        throw PlatformException(\n          code: 'Unimplemented',\n          details: \"plugin for web doesn't implement '${call.method}'\",\n        );\n    }\n  }"), "class A {\n  Future<dynamic> handle(MethodCall call) async {\n    switch (call.method) {\n      case 'a':\n        return 1;\n      default:\n        return null;\n    }\n  }\n}\n")
+})
+
+test('в pubspec.yaml плагина видно, что у него есть для каждого устройства', () => {
+  const text = `name: shop_pay
+# A plugin.
+flutter:
+  uses-material-design: true
+  plugin:
+    implements: pay
+    platforms:
+      android:
+        package: com.shop.pay
+        pluginClass: PayPlugin # written in Kotlin
+        dartPluginClass: PayAndroid
+      ios:
+        default_package: 'pay_ios'
+      web:
+        pluginClass: "PayWeb"
+        fileName: src/pay_web.dart
+  assets:
+    - a.png
+`
+  assert.deepEqual(pluginIn(text), { of: 'pay', on: { android: { package: 'com.shop.pay', pluginClass: 'PayPlugin', dartPluginClass: 'PayAndroid' }, ios: { default_package: 'pay_ios' }, web: { pluginClass: 'PayWeb', fileName: 'src/pay_web.dart' } } })
+  assert.equal(pluginIn('name: money\nflutter:\n  assets:\n    - a.png\n'), null)
+  assert.equal(pluginIn('name: money\n'), null)
+})
+
+test('папка web из шаблона ещё не значит, что приложение сделано и для браузера', () => {
+  const page = '<head>\n  <meta name="description" content="A new Flutter project.">\n</head>\n<body>\n  <script src="flutter_bootstrap.js" async></script>\n</body>'
+  assert.equal(isForBrowsers('', ['if (kIsWeb) {}']), false)
+  assert.equal(isForBrowsers(page, ['void main() {}']), false)
+  // A program has written this one, whatever the app is made for.
+  assert.equal(isForBrowsers(page, ['class DefaultFirebaseOptions {\n  static get currentPlatform { if (kIsWeb) return web; }\n}']), false)
+  for (const code of ['if (kIsWeb) {}', "import 'dart:html';", "import 'a.dart' if (dart.library.js_interop) 'b.dart';", "import 'package:web/web.dart';", 'usePathUrlStrategy();']) assert.equal(isForBrowsers(page, [code]), true, code)
+  assert.equal(isForBrowsers(page.replace('A new Flutter project.', 'Honey and bread'), []), true)
+  assert.equal(isForBrowsers(page.replace('</head>', '<script src="https://maps.example/api.js"></script></head>'), []), true)
+  assert.equal(isForBrowsers(page.replace('</head>', '<script src="splash/splash.js"></script></head>'), []), false)
+})
+
+test('приложение находится в городе, по которому идут часы компьютера', (t) => {
+  const { at } = folder(t, { 'zone.tab': '# comment\nRU\t+554521+0373704\tEurope/Moscow\tMSK+00\nUS\t+404251-0740023\tAmerica/New_York\nUZ\t+4120+06918\tAsia/Tashkent\n' })
+  assert.deepEqual(townOf('Europe/Moscow', at('zone.tab')), { name: 'Moscow', country: 'RU', latitude: 55.7558, longitude: 37.6178 })
+  assert.deepEqual(townOf('America/New_York', at('zone.tab')), { name: 'New York', country: 'US', latitude: 40.7142, longitude: -74.0064 })
+  assert.deepEqual(townOf('Asia/Tashkent', at('zone.tab')), { name: 'Tashkent', country: 'UZ', latitude: 41.3333, longitude: 69.3 })
+  assert.equal(townOf('Mars/Olympus', at('zone.tab')).name, 'London')
+  assert.equal(townOf('Asia/Tashkent', at('none.tab')).name, 'London')
 })
 
 test('код, который Pigeon пишет для Android и iOS, не требует ответа, а своё место занимает то, что ему сказано', () => {
@@ -274,15 +332,15 @@ test('в приложении только для телефона запрос�
   const config = configOf(root)
   config.packages.push({ name: 'dio', rootUri: pathToFileURL(at('dio')).href, packageUri: 'lib/', languageVersion: '3.8' })
   put({ 'app/.dart_tool/package_config.json': JSON.stringify(config) })
-  const made = (isOnlyThere) => new Stands(at('copy'), { packages: packagesOf(at('app')), start: at('app/lib/main.dart'), own: 'app', isOnlyThere, firebase: { options: null, isOnlyThere } })
-  const all = made(true)
+  const made = (phone) => new Stands(at('copy'), { packages: packagesOf(at('app')), start: at('app/lib/main.dart'), own: 'app', phone, firebase: { options: null, isOnlyThere: true } })
+  const all = made('ios')
   assert.deepEqual([...all.put().keys()], ['dio'])
   // What needs another thread stays as it is in a browser.
-  assert.equal(read('copy/dio/lib/dio.dart'), "import 'src/io.dart' as impl;\nimport 'compute_io.dart'\n    if (dart.library.js_interop) 'compute_web.dart' as other;\nimport 'package:flutter/foundation.dart' show kIsWeb;\nconst isWeb = false || false;\nfinal kind = false ? 1 : impl.kind;\n")
+  assert.equal(read('copy/dio/lib/dio.dart'), "import 'src/io.dart' as impl;\nimport 'compute_io.dart'\n    if (dart.library.js_interop) 'compute_web.dart' as other;\nimport 'package:flutter/foundation.dart' show kIsWeb;\nconst isWeb = (1 > 2) || (1 > 2);\nfinal kind = (1 > 2) ? 1 : impl.kind;\n")
   // Some version of it may not go with that, and then it is the way it is for all browsers.
   assert.equal(all.learn(`${at('dio/lib/src/io.dart')}:2:1: Error: Type 'X' not found.`), true)
   assert.equal(all.put().size, 0)
-  assert.equal(made(false).put().size, 0)
+  assert.equal(made(null).put().size, 0)
 })
 
 test('копия для запуска берёт эти пакеты, и её собственный код не зависит от возраста проекта', async (t) => {

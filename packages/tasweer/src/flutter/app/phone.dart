@@ -2,7 +2,7 @@
 //
 // An app that is made for phones counts on what no browser has: it asks which phone it is on, keeps files there, and talks to parts of it that
 // are written for iOS and Android. Here is something in the place of all that, for the app to begin and to show what it looks like. What it
-// asks of other servers is in phone.js.
+// asks of other servers is in phone.js and line.dart, what it asks its phone in answers.dart, and what that shows in views.dart.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -14,7 +14,11 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'answers.dart';
+import 'known.dart';
 import 'line.dart';
+import 'threads.dart';
+import 'views.dart';
 
 @JS('tasweerPhone')
 external _Page get _page;
@@ -25,8 +29,8 @@ extension type _Page._(JSObject _) implements JSObject {
   external String get language;
 
   /// Puts a function of Dart in the place of one that only says that it is not for browsers. It is in a list, because a function by itself is
-  /// not let through to a page. [isRead] is a name that is read, and not called.
-  external void stand(String library, String owner, String name, ExternalDartReference<List<Object>> run, bool isRead);
+  /// not let through to a page. See phone.js for [how].
+  external void stand(String library, String owner, String name, ExternalDartReference<List<Object>> run, String how);
   external void allow();
 
   /// Gets a picture with the requests of the app itself.
@@ -53,15 +57,15 @@ extension type _Shelf._(JSObject _) implements JSObject {
 /// Gives a message of the app to its plugins.
 typedef Pass = Future<void> Function(String channel, ByteData? data, ui.PlatformMessageResponseCallback? answer);
 
-/// Comes before all else. [phone] is what the app is used on, and [pass] is there when some of its plugins have something for browsers.
-void standIn({required TargetPlatform phone, bool isOnlyThere = false, Pass? pass}) {
+/// Comes before all else. [phone] is what the app is used on and [town] is where, and [pass] is there when some of its plugins have something for browsers.
+void standIn({required TargetPlatform phone, required Town town, bool isOnlyThere = false, Pass? pass}) {
   // An app that is only for phones is on one, whatever it is shown on here.
   String system() => (isOnlyThere ? phone : defaultTargetPlatform).name.toLowerCase();
-  void put(String library, String owner, Map<String, Object> all, {bool isRead = false}) {
-    all.forEach((String name, Object run) => _page.stand(library, owner, name, <Object>[run].toExternalReference, isRead));
+  void put(String library, String owner, Map<String, Object> all, {String how = ''}) {
+    all.forEach((String name, Object run) => _page.stand(library, owner, name, <Object>[run].toExternalReference, how));
   }
 
-  put('dart:io', 'Platform', isRead: true, <String, Object>{
+  put('dart:io', 'Platform', how: 'read', <String, Object>{
     'operatingSystem': system,
     for (final String name in <String>['Android', 'IOS', 'MacOS', 'Windows', 'Linux', 'Fuchsia']) 'is$name': () => system() == name.toLowerCase(),
     'operatingSystemVersion': () => system() == 'ios' ? 'Version 18.2 (Build 22C150)' : '15',
@@ -78,21 +82,35 @@ void standIn({required TargetPlatform phone, bool isOnlyThere = false, Pass? pas
     'script': () => Uri.parse('file:///main.dart'),
   });
   put('dart:io', 'InternetAddress', <String, Object>{'lookup': lookUp, 'tryParse': (String address) => Address.isOne(address) ? Address(address) : null, 'new': (String address, {InternetAddressType? type}) => Address(address)});
-  put('dart:io', 'InternetAddress', isRead: true, <String, Object>{
+  put('dart:io', 'InternetAddress', how: 'read', <String, Object>{
     'loopbackIPv4': () => Address('127.0.0.1'),
     'loopbackIPv6': () => Address('::1'),
     'anyIPv4': () => Address('0.0.0.0'),
     'anyIPv6': () => Address('::'),
   });
-  openLines((String owner, Map<String, Object> all, {bool isRead = false}) => put('dart:io', owner, all, isRead: isRead));
-  put('dart:isolate', 'Isolate', <String, Object>{'run': _run});
+  openLines((String owner, Map<String, Object> all, {bool isRead = false}) => put('dart:io', owner, all, how: isRead ? 'read' : ''));
+  openThreads(put);
+  openViews(put);
   _page.allow();
   _page.bring = ((JSString address, JSArray<JSString> headers) => _bring(address.toDart, headers.toDart).toJS).toJS;
   IOOverrides.global = _Phone();
+  final Answers answers = Answers(town);
   ui_web.setPluginHandler((String channel, ByteData? data, ui.PlatformMessageResponseCallback? answer) {
-    void reply(ByteData? said) => answer?.call(said ?? _instead(channel, data));
+    void say(ByteData? said) => answer?.call(said);
+    void reply(ByteData? said) => said == null ? answers.reply(channel, data, say) : say(said);
     pass == null ? reply(null) : unawaited(pass(channel, data, reply));
   });
+}
+
+/// Parts of plugins that are written in Dart for a phone. One that cannot begin here leaves its plugin without it.
+void beginWith(List<void Function()> parts) {
+  for (final void Function() part in parts) {
+    try {
+      part();
+    } catch (error) {
+      debugPrint('$error');
+    }
+  }
 }
 
 /// Null when the app does not get there either.
@@ -111,38 +129,6 @@ Future<_Got?> _bring(String address, List<JSString> headers) async {
   } finally {
     client.close();
   }
-}
-
-/// A browser has only one thread for the code of a page.
-Future<R> _run<R>(FutureOr<R> Function() computation, {String? debugName}) async => computation();
-
-/// What a part of the app that is written for iOS and Android might say. Most of them are only told to begin.
-ByteData? _instead(String channel, ByteData? data) {
-  if (channel.startsWith('dev.flutter.pigeon.')) return const StandardMessageCodec().encodeMessage(<Object?>[null]);
-  const StandardMethodCodec codec = StandardMethodCodec();
-  final String name;
-  try {
-    name = codec.decodeMethodCall(data).method;
-  } catch (_) {
-    return null;
-  }
-  return codec.encodeSuccessEnvelope(channel.endsWith('/path_provider') ? _folderFor(name) : (RegExp('^(is|has|can|are)[A-Z]').hasMatch(name) ? false : null));
-}
-
-Object? _folderFor(String name) {
-  final String? folder = switch (name) {
-    'getTemporaryDirectory' || 'getApplicationCacheDirectory' || 'getExternalCacheDirectories' => 'cache',
-    'getApplicationSupportDirectory' => 'support',
-    'getApplicationDocumentsDirectory' => 'documents',
-    'getLibraryDirectory' => 'library',
-    'getStorageDirectory' || 'getExternalStorageDirectories' => 'storage',
-    'getDownloadsDirectory' => 'downloads',
-    _ => null,
-  };
-  if (folder == null) return null;
-  final String path = '/phone/$folder';
-  Directory(path).createSync(recursive: true);
-  return name.endsWith('Directories') ? <String>[path] : path;
 }
 
 /// What an app writes for the one who runs it from a terminal.
