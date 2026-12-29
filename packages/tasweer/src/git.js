@@ -410,8 +410,8 @@ export function git(root) {
     },
     /**
      * The branches of a server that live on, its main one first. When this one is somebody's task, it is for one of them: the one that has the most of it already.
-     * `fresh` tells how much there is new in the branch that it follows, and `ahead` how much in the one that it is for.
-     * @returns {Promise<{ lasting: string[], isTask: boolean, base: string | null, fresh: number, ahead: number }>}
+     * `fresh` tells how much there is new in the branch that it follows, and `ahead` how much in the one that it is for. The task is `over` when that one has all of it.
+     * @returns {Promise<{ lasting: string[], isTask: boolean, base: string | null, fresh: number, ahead: number, over: boolean }>}
      */
     async standing(branch, server, upstream = null) {
       const at = `refs/remotes/${server}/`
@@ -429,7 +429,14 @@ export function git(root) {
         if (far < least) [base, least] = [name, far]
       }
       const [fresh, ahead] = await Promise.all([upstream, base && `${server}/${base}`].map(async (from) => (from ? (await this.changes(from)).length : 0)))
-      return (stood = { out, lasting, isTask, base, fresh, ahead })
+      return (stood = { out, lasting, isTask, base, fresh, ahead, over: Boolean(base) && (await this.isOver(`refs/heads/${branch}`, at + base, least)) })
+    },
+    /** Whether a branch has done all that it is for: `own` commits of it are not in the other one as they are, but may have been put into one there. A branch that nobody has done anything in yet is not over. */
+    async isOver(branch, there, own) {
+      if (own) return this.holds(there, { base: await call(['merge-base', there, branch]), commit: branch, tip: branch })
+      // What was merged stands beside the line of the other branch, and what has only begun stands on it.
+      const [, on] = (await call(['rev-list', '--first-parent', '--parents', `${branch}..${there}`])).split('\n').at(-1).split(' ')
+      return Boolean(on) && on !== (await ref(branch))
     },
     /** What there is in a branch of a server that the folder's does not have yet, the newest first. */
     changes: async (from) => (await changesIn(`HEAD..refs/remotes/${from}`)).changes,
@@ -679,10 +686,15 @@ export function git(root) {
       await idle()
       const branch = (await this.branches()).find((b) => b.name === name)
       if (!branch) throw new Error('Такой ветки нет.')
-      const target = branch.remote ? `refs/remotes/${branch.remote}/${name}` : `refs/heads/${name}`
+      const there = branch.remote ? `${branch.remote}/${name}` : await upstreamOf(name)
+      // Whoever goes to a branch wants it as it is now. One with commits of its own waits for an update, and so does a task that has only been begun from another branch.
+      const isOld = Boolean(there?.endsWith(`/${name}`) && !branch.remote) && (await ref(`refs/heads/${name}`)) !== (await ref(`refs/remotes/${there}`)) && (await this.isIn(`refs/heads/${name}`, `refs/remotes/${there}`))
+      const target = branch.remote || isOld ? `refs/remotes/${there}` : `refs/heads/${name}`
       const [head, { changed, mine }] = await Promise.all([ref('HEAD'), newsIn(target)])
       const clash = changed.filter((f) => mine.has(f))
       if (clash.length) return { clash, dependencies: false }
+      // git leaves a branch alone that is open in another folder, and then it is opened as it was.
+      if (isOld) await whole(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '.', `refs/remotes/${there}:refs/heads/${name}`]).catch(() => {})
       await whole(['switch', '--quiet', ...(branch.remote ? ['--create', name, '--track', `${branch.remote}/${name}`] : ['--no-guess', name])])
       await nameFolders(head, 'HEAD').catch(() => {})
       return { clash: [], dependencies: changed.some((f) => DEPENDENCIES.test(f)) }
