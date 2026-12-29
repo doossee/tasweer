@@ -173,7 +173,7 @@ test('что сервер принял, то отправлено, а пока �
   assert.deepEqual([second.status, second.plain().again, second.words.branch], ['ready', true, 'tasweer/shapka'])
   const other = await start([await edit('src/карточка.tsx', text({ 3: 'правка\n' }))], { session: { id: 's2', name: 'Подвал' } })
   assert.equal(await other.send(), null)
-  assert.match(other.problem, /^Сервер не отвечает или не пускает\./)
+  assert.match(other.problem, /^Такого репозитория на сервере нет, или к нему нет доступа\.\n/)
   fs.renameSync(`${server}-away`, server)
   // The person stops waiting for a server that has the branch already and thinks on.
   fs.writeFileSync(path.join(server, 'hooks/post-receive'), `#!/bin/sh\ntouch '${dir}/got'\nsleep 5\n`, { mode: 0o755 })
