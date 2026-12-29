@@ -25,6 +25,20 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  # Tasweer works on the Node of the project, and that may be the oldest one it takes.
+  oldest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20.19'
+          cache: npm
+      - run: npm ci
+      # Without the tests of the editor: they read its TypeScript as it is, which takes a newer Node, and the editor itself works in the browser.
+      - run: npm run test:server
+
   app:
     runs-on: macos-latest
     timeout-minutes: 15
