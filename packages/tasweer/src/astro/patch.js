@@ -3,7 +3,7 @@
 // become different. The new text of the page is compared with the one that it was made of, and not with the page as it is now: so all that
 // scripts and people have done to it stays.
 
-const [ELEMENT, TEXT, COMMENT, DOCUMENT] = [1, 3, 8, 9]
+const [ELEMENT, TEXT, COMMENT, DOCUMENT, FRAGMENT] = [1, 3, 8, 9, 11]
 const ID = 'data-tsv'
 const [ISLAND, SLOT, PASSED] = ['astro-island', 'astro-slot', 'data-astro-template']
 /** What stands in these is one text, and no blocks of the page. */
@@ -13,6 +13,8 @@ const NAMES = ['id', 'data-vite-dev-id', 'component-url', 'src', 'name', 'proper
 
 const isElement = (node) => node?.nodeType === ELEMENT
 const isWords = (node) => node.nodeType === TEXT
+/** Something that only holds others: a whole page, or what is in a template. */
+const isHolder = (node) => node.nodeType === DOCUMENT || node.nodeType === FRAGMENT
 const isWhole = (node) => isElement(node) && WHOLE.test(node.localName)
 const childrenOf = (node) => (isWhole(node) ? [] : [...node.childNodes])
 const textOf = (node) => (/^(template|noscript)$/.test(node.localName) ? node.innerHTML : node.textContent)
@@ -29,12 +31,12 @@ function nameOf(node) {
   return name ? `${kind} ${name}=${node.getAttribute(name)}` : null
 }
 
-/** Gives each node a number that is the same for all that look the same. Ids do not count: they are others as soon as lines of the code have moved. */
+/** Gives each node a number that is the same for all that look the same. Ids do not count: they are others as soon as lines of the code have moved. Nor does what Astro notes for itself on an island. */
 function looks() {
   const [numbers, known] = [new Map(), new Map()]
-  const isLook = ({ localName }, { name }) => name !== ID && !(localName === ISLAND && /^(uid|prefix)$/.test(name))
+  const isLook = ({ localName }, { name }) => name !== ID && !(localName === ISLAND && /^(uid|prefix|server-render-time)$/.test(name))
   const said = (node) => {
-    if (node.nodeType === DOCUMENT) return childrenOf(node).map(look).join()
+    if (isHolder(node)) return childrenOf(node).map(look).join()
     if (!isElement(node)) return `${node.nodeType} ${node.nodeType === COMMENT ? node.data.replace(/^tsv:\S+/, 'tsv') : (node.data ?? node.nodeName)}`
     const attributes = [...node.attributes].filter((one) => isLook(node, one)).map(({ name, value }) => `${name}=${JSON.stringify(value)}`)
     return `<${[node.localName, ...attributes.sort()].join(' ')}>${isWhole(node) ? textOf(node) : childrenOf(node).map(look).join()}`
@@ -242,11 +244,13 @@ export function change(from, to, live, { found: { pairs, gone } = compare(from, 
     }
     for (const name of ['uid', ID]) if (next.hasAttribute(name)) own.setAttribute(name, next.getAttribute(name))
     for (const [name, slot] of has) {
-      const [old, box] = [had.get(name), shown.get(name)]
-      if (old?.localName === SLOT && slot.localName === SLOT && box?.localName === SLOT) {
+      const box = shown.get(name)
+      if (had.has(name) && box?.localName === SLOT) {
+        // The server may have shown nothing of it: what has been opened since then is in a template there.
+        const [old, fresh] = [had.get(name), slot].map((one) => one.content ?? one)
         // It may have been put there once more since then.
         if (live.get(old) !== box || childrenOf(old).some((one) => live.has(one) && !box.contains(live.get(one)))) bind(old, box, undefined, live)
-        for (const [node, dom] of change(old, slot, live, { told })) now.set(node, dom)
+        for (const [node, dom] of change(old, fresh, live, { told })) now.set(node, dom)
       } else if (isTold) {
         const passed = page.createElement('template')
         passed.setAttribute(PASSED, name === 'default' ? '' : name)
@@ -266,12 +270,12 @@ export function change(from, to, live, { found: { pairs, gone } = compare(from, 
     now.set(next, own)
     if (isElement(next)) {
       if (isAwake(own)) return island(own, was, next)
-      attributes(own, was, next)
+      if (isElement(was)) attributes(own, was, next)
       if (isWhole(next)) {
         if (textOf(was) !== textOf(next)) next.localName === 'template' ? (own.innerHTML = textOf(next)) : (own.textContent = textOf(next))
         return own
       }
-    } else if (next.nodeType !== DOCUMENT) {
+    } else if (!isHolder(next)) {
       if (was.data !== next.data) own.data = next.data
       return own
     }

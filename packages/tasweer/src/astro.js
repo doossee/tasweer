@@ -11,7 +11,9 @@ import { frontOf, isForPage, scriptsOf, standBefore, stateOf } from './front.js'
 import { inOrder } from './next/pages.js'
 import { asked as needed } from './packages.js'
 import tasweer from './plugin.js'
+import { isPicture } from './sources.js'
 import { STATE_TOLD } from './states.js'
+import { isSheet } from './styles.js'
 
 const posix = (file) => file.split(path.sep).join('/')
 const PATCH = 'virtual:tasweer-patch'
@@ -58,8 +60,12 @@ export function settingsFor(root) {
   const hasReact = 'react' in needed(root)
   const texts = new Map()
   let count = 0
+  /** @type {NodeJS.Timeout | null} */
+  let telling = null
   /** The scripts of each file, as the pages have got them. */
   const ran = new Map()
+  /** What the browser has asked for. */
+  const given = new Set()
   const baseOf = () => `/${(config?.base ?? '').replace(/^\/|\/$/g, '')}/`.replace('//', '/')
   const folderOf = (url) => fileURLToPath(url).replace(/[\\/]$/, '')
   const front = frontOf({
@@ -119,7 +125,9 @@ export function settingsFor(root) {
   /** Whether a change of a file is nothing to a module that the browser has of it: its styles take theirs over by themselves, but any other would start the page anew. */
   const isSame = ({ id }) => {
     const [file, query] = id?.split('?') ?? []
-    if (!file?.endsWith('.astro')) return false
+    if (!file) return false
+    // A style sheet looks for classes in all the code, and what it has seen stands among what the browser has.
+    if (!file.endsWith('.astro')) return !given.has(file) && !isSheet(file) && !isPicture(file)
     // The component itself never gets to the browser. It only stands there for its scripts and styles.
     if (!query) return true
     if (!/(^|&)type=script(&|$)/.test(query) || !ran.has(file)) return false
@@ -153,7 +161,15 @@ export function settingsFor(root) {
     },
     isSame,
     alter: (s, mod, isServer) => void (isServer && !mod.sfc && hasReact && leaveBorders(s, mod)),
-    redraw: (client = server.ws) => client.send(NEWS, {}),
+    /** Several may say so for one change. */
+    redraw(client) {
+      if (client) client.send(NEWS, {})
+      else
+        telling ??= setTimeout(() => {
+          telling = null
+          server.ws.send(NEWS, {})
+        }, 20)
+    },
     opened(told) {
       ;({ desk, server } = told)
       const { send } = server.ws
@@ -185,9 +201,13 @@ export function settingsFor(root) {
       if (id === `\0${DRAWN}`) return codeOf('drawn')
       if (id === `\0${PATCH}`) return `${codeOf('patch')}\nstart(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
     },
-    /** Vite tells the page of a file on the disk by itself. */
-    hotUpdate({ file, modules }) {
-      if (desk && this.environment.name === 'client' && file.endsWith('.astro')) return modules.filter((mod) => !isSame(mod))
+    /** Vite tells the browser of a file on the disk by itself. Of what the server makes with it Astro is silent when the browser has the same file too, and it may be on the page in both ways. */
+    hotUpdate({ modules }) {
+      if (!desk) return
+      if (this.environment.name === 'client') return modules.filter((mod) => !isSame(mod))
+      if (!modules.length) return
+      site.stale()
+      site.redraw()
     },
     transform(code, id) {
       const s = id.endsWith('.astro') ? leaveMarks(code) : null
@@ -202,7 +222,10 @@ export function settingsFor(root) {
     apply: 'serve',
     transform: {
       order: 'pre',
-      handler: (code, id) => void (id.endsWith('.astro') && ran.set(id, scriptsIn(code))),
+      handler(code, id) {
+        if (id.endsWith('.astro')) ran.set(id, scriptsIn(code))
+        if (this.environment.name === 'client') given.add(id.split('?')[0])
+      },
     },
   }
 
