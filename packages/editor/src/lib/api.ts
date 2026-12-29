@@ -227,8 +227,9 @@ export type Whole = Pick<Photo, 'kept' | 'name' | 'width' | 'height'> & { at: { 
 /**
  * Which picture of the page is meant: by its address there, and by the elements that it comes through, the nearest first. `sheet`: the styles of the site have put it behind an element.
  * In a list it is told from others by its place in the row, or in several rows, and by the words that stand with it. A drawing of the code has no address, and has `lines`: what they say.
+ * One that no tag of the code shows, as in an article, is known by what is read `beside` it, the nearest first.
  */
-export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string; lines?: string }
+export type Shown = { src: string; ids: string[]; sheet?: true; nth?: [at: number, of: number][]; words?: string; lines?: string; beside?: { before: string[]; after: string[] } }
 /** How a drawing of the code is seen on the page: how large it is, what the styles of the site say of its colours and lines, and whether it takes all the room only because nothing says its size. */
 export type Standing = { size: [width: number, height: number]; on: { fill?: string; stroke?: string; strokeWidth?: string }; loose: boolean }
 /** What an icon is told about its look: `{ size: 18, variant: "Linear" }`. */
@@ -579,10 +580,11 @@ export const keptUrl = (kept: string) => `${API}kept/${kept}`
 export const listPictures = (over?: { src?: string; lines?: string; /** Drawings go first. */ drawn?: boolean } | null) => call<{ pictures: OwnPicture[] }>('picture-list', over?.lines === undefined ? { src: over?.src, drawn: over?.drawn } : { drawn: true })
 /** Where the page finds one of them. */
 export const ownUrl = ({ file, version }: OwnPicture) => `${API}own/${file.split('/').map(encodeURIComponent).join('/')}?v=${version}`
+const asked = ({ src, ids, sheet, nth, words, beside }: Shown) => ({ src, ids, sheet, nth, words, beside })
 /** Where the code says which picture this is, or why another one cannot take its place. */
-export const findPicture = ({ src, ids, sheet, nth, words, lines }: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', lines === undefined ? { src, ids, sheet, nth, words } : { ids, lines, drawn: true })
+export const findPicture = (one: Shown) => call<{ why: string | null; places: PhotoPlace[] }>('image', one.lines === undefined ? asked(one) : { ids: one.ids, lines: one.lines, drawn: true })
 /** Which of these pictures the code names by all of their address. */
-export const findNamed = (all: Shown[]) => call<{ named: boolean[] }>('picture-named', { all: all.map(({ src, ids, sheet, nth, words }) => ({ src, ids, sheet, nth, words })) }).then(({ named }) => named)
+export const findNamed = (all: Shown[]) => call<{ named: boolean[] }>('picture-named', { all: all.map(asked) }).then(({ named }) => named)
 /** Why this file cannot take the place of a drawing, if it cannot. */
 export const fitDrawing = ({ type: _, ...edit }: EditInput & { type: 'picture' }) => call<{ why: string | null }>('image', edit)
 

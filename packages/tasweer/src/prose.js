@@ -56,6 +56,33 @@ function findData(code, text) {
   return found.filter((place) => !TECHNICAL.has(place.name)).sort((a, b) => a.start - b.start)
 }
 
+/** What only shows how something is written: blocks of code, and words between backticks. */
+const SAMPLES = /^[ \t>]*(`{3,}|~{3,})[^\n]*\n[^]*?(?:^[ \t>]*\1[`~]*[ \t]*$|$(?![^]))|(?<![`\\])(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/gm
+/** How a long text names a picture: `![Tea](/images/tea.jpg "Green tea")`, `<img src="/images/tea.jpg">`, and `[tea]: /images/tea.jpg` for a `![Tea][tea]` before it. */
+const PICTURES = [
+  /!\[(?<about>(?:[^\]\\]|\\.)*)\]\(\s*(?:<(?<whole>[^<>\n]*)>|(?<address>(?:[^\s()<>\\]|\\.|\([^\s()]*\))+))/dg,
+  /<[\w.]+\s[^<>]*?(?<![\w-])(?!(?:href|to|alt|title|id|class|className)\b)\w+\s*=\s*(["'])(?<address>[^"'\n]+)\1/dg,
+  /^ {0,3}\[[^\]\n]+\]:\s*<?(?<address>[^\s<>]+)/dgm,
+]
+/** `cover: /images/tea.jpg`, or one line of a list of them. */
+const SIGN = /^[ \t]*(?:-[ \t]+|(?:-[ \t]+)?[\w-]+:[ \t]+)(["']?)(?<address>(?=[^"'\n]*[./])[^\s"'#][^"'\n]*?)\1[ \t]*\r?$/dgm
+
+/**
+ * Places of a long text that may name a picture.
+ * @returns {{ address: string, start: number, end: number, about: string | null, isSign: boolean }[]} `about` is what the text says of it, and one that `isSign` stands for the text itself, before it begins
+ */
+export function picturesIn(code) {
+  const body = aboutIn(code)
+  const title = code.slice(0, body).match(/^title:[ \t]*(["']?)(.*?)\1[ \t]*\r?$/m)?.[2] || null
+  const read = code.replace(SAMPLES, (all) => all.replace(/[^\n]/g, ' '))
+  const found = [...PICTURES.flatMap((way) => [...read.matchAll(way)]).filter((m) => m.index >= body), ...code.slice(0, body).matchAll(SIGN)]
+  return found.map(({ groups, indices }) => {
+    const name = groups.whole === undefined ? 'address' : 'whole'
+    const [start, end] = indices.groups[name]
+    return { address: groups[name].replace(/&amp;/g, '&').replace(/\\([!-/:-@[-`{-~])/g, '$1'), start, end, about: start < body ? title : groups.about || null, isSign: start < body }
+  }).sort((a, b) => a.start - b.start)
+}
+
 /** Every place of a file that says this, in order. `signs` tells where each sign of a long text stands. */
 export function findProse(file, code, text) {
   if (!isText(file)) return findData(code, text)
@@ -78,7 +105,7 @@ export function findProse(file, code, text) {
 /** Between words that stand side by side on the page the file has only marks, the address of a link, or the sign of the next line. */
 const NEAR = 160
 /** How many of the texts that stand around on the page, the nearest ones first, stand around this place of a long text too. */
-function around(file, code, { start, end }, before, after) {
+export function around(file, code, { start, end }, before, after) {
   let count = 0
   for (const text of after) {
     const [next] = findProse(file, code.slice(end, end + NEAR + text.length * 2), text)

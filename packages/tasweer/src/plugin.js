@@ -1070,8 +1070,7 @@ export default function tasweer(given = {}, chosen = false) {
       const isGiven = (file) => config.publicDir && path.join(config.root, file).startsWith(config.publicDir + path.sep) && !mayHold(file)
       if (files.some((file) => isGiven(file) && isOther(file))) server.ws.send({ type: 'full-reload' })
     }
-    /** Files with long texts and data that the page is made of. */
-    const loaded = () => [...clientOf(server).moduleGraph.fileToModulesMap].flatMap(([file, mods]) => (isProse(file) && [...mods].some((mod) => mod.id) ? project.rel(path.normalize(file)) : []))
+    project.loaded = () => [...clientOf(server).moduleGraph.fileToModulesMap].flatMap(([file, mods]) => (isProse(file) && [...mods].some((mod) => mod.id) ? project.rel(path.normalize(file)) : []))
     // What the page cannot change by itself it gets in the usual way.
     server.ws.on(LOST, ({ id }) => refresh(phrases.lost(id), false))
     const state = async () => {
@@ -1251,7 +1250,7 @@ export default function tasweer(given = {}, chosen = false) {
         translateRest()
         return state()
       },
-      words: (asked) => project.findWords({ ...asked, loaded: loaded() }),
+      words: (asked) => project.findWords({ ...asked, loaded: project.loaded() }),
       lists: (asked) => project.findLists(asked),
       pages: (asked) => project.pages(asked),
       search: (asked) => project.search(asked),

@@ -135,6 +135,8 @@ export class Project {
     this.assets = new Assets(root)
     /** Names that Claude has been told for the pictures of a talk: `{ file, kept }`. Nobody else may take them. */
     this.promised = () => []
+    /** Files with long texts and data that the page is made of. */
+    this.loaded = () => []
     this.src = path.join(root, options.src ?? 'src')
     this.resolve = resolve
     this.options = options
