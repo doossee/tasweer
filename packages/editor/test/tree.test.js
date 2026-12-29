@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { aroundAll, homesOf, isFrame, meant, partAt } = await import('../src/lib/tree.ts')
+const { aroundAll, homesOf, isFrame, isProse, meant, partAt } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -135,4 +135,25 @@ test('it is told where else a change of a part is seen', () => {
   assert.deepEqual([part(title).name, part(title).reach], ['Shell', 'на всех страницах'])
   assert.deepEqual([part(nodes('cell')[0]).name, part(nodes('cell')[0]).reach], ['Table', 'в 2 местах'])
   assert.equal(part(filter), null)
+})
+
+test('words in a long text are not those that the code names one by one', () => {
+  const inside = (parentElement, tag, look = {}) => ({ parentElement, textContent: 'Press Enter to go on', matches: (all) => all.split(', ').includes(tag), hasAttribute: (name) => name in look })
+  const words = (parentElement, nodeValue = 'Enter') => ({ parentElement, nodeValue })
+  /** What a block of the code puts on the page: `top` are its outermost elements. */
+  const page = (id, ...top) => {
+    const node = { id, parent: null, children: [], doms: top }
+    return { byId: new Map([[id, [node]]]), byDom: new Map(top.map((dom) => [dom, node])) }
+  }
+  const [title, line] = [inside(null, 'h2'), inside(null, 'p')]
+  const text = page('glyph', title, line)
+  assert.equal(isProse(model, text, words(inside(line, 'strong'))), true)
+  assert.equal(isProse(model, text, words(title)), true, 'a heading of it too')
+  const written = inside(null, 'p')
+  assert.equal(isProse(model, page('title', written), words(inside(written, 'b'))), false, 'this tag is in the code')
+  assert.equal(isProse(model, page('title', written), words(inside(inside(written, 'li'), 'b'))), true, 'and this one has come to it as a string')
+  const alone = { ...inside(null, 'p'), textContent: 'Enter' }
+  assert.equal(isProse(model, page('glyph', alone), words(alone)), false, 'one that only hands the words on')
+  const cell = inside(null, 'td', { class: 'x-cell' })
+  assert.equal(isProse(model, page('glyph', cell), words(inside(cell, 'span'))), false, 'a part of a library')
 })

@@ -1,5 +1,5 @@
 // How much of a block is seen. A list that scrolls hides what has gone past its ends, and so does every box that cuts off what does not fit.
-import { lookOf, type Rect } from "@/lib/tree"
+import { lookOf, rectOf, type Rect, type TreeNode } from "@/lib/tree"
 
 const common = (a: Rect | null, b: Rect | null): Rect | null =>
   a && b ? { left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) } : (a ?? b)
@@ -36,6 +36,12 @@ const LEAST = 1
 export function seenPart(r: Rect | null, opening: Rect | null): Rect | null {
   const part = r && common(r, opening)
   return part && part.right - part.left >= Math.min(LEAST, r.right - r.left) && part.bottom - part.top >= Math.min(LEAST, r.bottom - r.top) ? part : null
+}
+
+/** The part of blocks that is seen, or null when nothing of them is. Some show nothing at all, and have no place on the page. */
+export function partOf(nodes: TreeNode[], seen?: Seen): Rect | null {
+  const [r, dom] = [rectOf(nodes), nodes.flatMap((n) => n.doms).at(0)]
+  return r && dom ? seenPart(r, openingAt(dom, seen)) : null
 }
 
 /** Which sides of a place are out of sight. */

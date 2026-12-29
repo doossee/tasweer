@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { isCut, openingAt, seenPart } = await import('../src/lib/cuts.ts')
+const { isCut, openingAt, partOf, seenPart } = await import('../src/lib/cuts.ts')
 
 const body = { parentElement: null }
 const doc = { body, defaultView: { getComputedStyle: (dom) => ({ position: 'static', transform: 'none', overflowX: 'visible', overflowY: 'visible', ...dom.look }) } }
@@ -38,4 +38,12 @@ test('what is placed by hand goes past the boxes that it is not placed in', () =
   assert.equal(openingAt(inside([list[0], { ...scrolls, position: 'relative' }], [menu[0], { position: 'fixed' }])), null)
   // What stands in such a menu goes with it.
   assert.equal(openingAt(inside(list, menu, [box(0, 600, 200, 640)])), null)
+})
+
+test('a component that shows nothing has no place, and does not take one from its copies', () => {
+  const row = { ...box(0, 80, 400, 120), width: 400, height: 40 }
+  const node = { doms: [inside([box(0, 100, 400, 500), scrolls], [row])] }
+  assert.equal(partOf([{ doms: [] }]), null)
+  assert.equal(partOf([]), null)
+  assert.deepEqual(partOf([{ doms: [] }, node]), box(0, 100, 400, 120))
 })

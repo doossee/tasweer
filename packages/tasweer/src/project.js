@@ -1171,15 +1171,17 @@ export class Project {
 
   /**
    * Where the words on a page come from: phrases of the translation files, or strings of the code. `joined` is set for a text that is put together from phrases.
-   * @param {{ text: string, keys?: string[], files?: string[], page?: string[] }} asked
+   * @param {{ text: string, keys?: string[], files?: string[], page?: string[], prose?: boolean }} asked `prose`: the words are a piece of a long text that has come as one string
    */
-  async findWords({ text, keys = [], files = [], page = [] }) {
+  async findWords({ text, keys = [], files = [], page = [], prose = false }) {
     const wanted = plainText(text ?? '')
     if (!wanted) return { locale: null, phrases: [], literals: [] }
     const all = this.phrases()
     const locale = languageOf(all, page)
     const phrases = findPhrases(all, keys, [wanted], locale).filter((p) => p.shown)
     if (phrases.some((p) => p.named)) return { locale, phrases: phrases.slice(0, FOUND), literals: [] }
+    // No code names these, whatever else is called the same.
+    if (prose) return { locale, phrases: [], literals: [] }
     // A table names what it says when it is empty, and the words of its columns are named elsewhere.
     if (!phrases.length && keys.length) phrases.push(...findPhrases(all, [], [wanted], locale))
     const codes = this.codes(all)
