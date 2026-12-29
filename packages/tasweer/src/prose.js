@@ -261,3 +261,84 @@ export function placeOf(file, before, after, { was, value }) {
   }
   return null
 }
+
+const [HEADING, RULE, LIST, QUOTE, FENCE] = [/^ {0,3}#{1,6}(\s|$)/, /^ {0,3}([-*_])[ \t]*(\1[ \t]*){2,}$/, /^ {0,3}([-+*]|\d{1,9}[.)])\s/, /^ {0,3}>/, /^[ \t>]*(`{3,}|~{3,})/]
+const kindOf = (line) => (HEADING.test(line) ? 'heading' : RULE.test(line) ? 'rule' : LIST.test(line) ? 'list' : QUOTE.test(line) ? 'quote' : /^ {0,3}(`{3,}|~{3,})/.test(line) ? 'code' : 'text')
+/** Notes, addresses for links, and code: the page does not show them. */
+const UNSEEN = /^(\s*<!--[^]*?-->|\s*\[[^\]\n]+\]:[^\n]*|(import|export)\s[^\n]*)+\s*$/
+/**
+ * The pieces of a long text that stand one under another on the page: headings, paragraphs, lists, tables, pictures and blocks of code.
+ * @returns {{ start: number, end: number }[]}
+ */
+export function piecesOf(code) {
+  const pieces = []
+  /** The piece that the next line may belong to, and the sign that ends a block of code. */
+  let [now, fence] = [null, null]
+  const end = (at) => (at < 0 ? code.length : at)
+  for (let at = aboutIn(code), to; at < code.length; at = to + 1) {
+    to = end(code.indexOf('\n', at))
+    const line = code.slice(at, to).trimEnd()
+    const sign = line.match(FENCE)?.[1]
+    if (fence) {
+      now.end = at + line.length
+      if (!sign?.startsWith(fence) || !line.endsWith(sign)) continue
+      now = fence = null
+    } else if (!line) now = null
+    else {
+      const kind = kindOf(line)
+      // Words with a line of signs under them are a heading too.
+      const isUnder = now?.kind === 'text' && /^ {0,3}(=+|-+)$/.test(line)
+      // The lines of a list and of a quote are one piece, and so are lines of words.
+      if (!now || (!isUnder && kind !== 'text' && kind !== now.kind)) pieces.push((now = { start: at, end: 0, kind }))
+      now.end = at + line.length
+      if (sign) fence = sign
+      else if (isUnder || kind === 'heading' || kind === 'rule') now = null
+    }
+  }
+  return pieces.filter((piece) => !UNSEEN.test(code.slice(piece.start, piece.end))).map(({ start, end }) => ({ start, end }))
+}
+
+/** What stands beside words in the code and is not read: pictures, addresses of links, tags, and marks of lists and of code. */
+const SILENT = /!\[(?:[^\]\\]|\\.)*\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\[[^\]\n]*\]|\{[^{}\n]*\}|<[^<>]*>|^\s*(?:`{3,}|~{3,})[^\n]*|^[\s>]*(?:[-+*]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s)?/g
+const isRead = (code) => /[\p{L}\p{N}]/u.test(code.replace(SILENT, ''))
+
+/**
+ * Where a long text has a place between two of its pieces.
+ * @param {[string, string][]} files names with contents
+ * @param {{ prev?: Side, next?: Side, before?: string[], after?: string[] }} seam the pieces before and after the place, and what is read there, the nearest first. A piece is known by its last or first `words`, or by the address of its picture. Without one the text begins or ends there
+ * @param {(file: string, address: string, src: string) => boolean} isIt whether an address of a file leads to a picture of the page
+ * @returns {{ file: string, code: string, at: number, isFirst: boolean } | null} nothing too when there are several such places
+ * @typedef {{ words?: string, src?: string }} Side
+ */
+export function seamIn(files, { prev, next, before = [], after = [] }, isIt) {
+  const texts = [before, after].map((all) => all.map(plainText).filter(Boolean))
+  const found = files.flatMap(([file, code]) => {
+    const pieces = piecesOf(code)
+    const pictures = [prev, next].some((side) => side?.src) ? picturesIn(code) : []
+    const holds = ({ start, end }, place) => place.start >= start && place.end <= end
+    /** The pieces that have this at the side of the place. */
+    const like = (side, isEnd) => {
+      if (side?.src) return new Set(pieces.filter((piece) => pictures.some((one) => holds(piece, one) && isIt(file, one.address, side.src))))
+      const words = plainText(side?.words ?? '')
+      return new Set(!words ? [] : findProse(file, code, words).flatMap((place) => {
+        const piece = pieces.find((one) => holds(one, place))
+        return piece && !isRead(isEnd ? code.slice(place.end, piece.end) : code.slice(piece.start, place.start)) ? [piece] : []
+      }))
+    }
+    const sides = [{ side: prev, all: like(prev, true) }, { side: next, all: like(next, false) }]
+    return [...pieces, undefined].flatMap((right, i) => {
+      const left = pieces[i - 1]
+      const said = sides.map(({ side, all }, n) => (all.has(n ? right : left) ? 'yes' : all.size ? 'no' : side?.words || side?.src ? 'other' : 'nothing'))
+      if (!said.includes('yes') || said.includes('no')) return []
+      const at = left ? left.end : right.start
+      const count = around(file, code, { start: at, end: at }, ...texts)
+      // A few words may be the same by chance. What makes a page of the text may put words of its own there, such as those of a button.
+      const { side } = sides[said.indexOf('yes')]
+      const isSure = count > 1 || !said.some((one) => one !== 'yes') || (!said.includes('other') && (side.src || plainText(side.words).split(' ').length > 3))
+      return isSure ? [{ file, code, at, isFirst: !left, count }] : []
+    })
+  })
+  const most = Math.max(...found.map((one) => one.count))
+  const [one, other] = found.filter(({ count }) => count === most)
+  return one && !other ? one : null
+}

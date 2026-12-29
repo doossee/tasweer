@@ -2,7 +2,7 @@
 import { useState } from "react"
 
 import type { Say } from "@/App"
-import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Shown, type Whole } from "@/lib/api"
+import { addressOf, findPicture, fitDrawing, keptUrl, listPictures, type EditInput, type Model, type OwnPicture, type Photo, type PhotoPlace, type Place, type Seam, type Shown, type Whole } from "@/lib/api"
 import { drawnFrom, isDrawing, linesOf, saidBy, standingOf, waysTo } from "@/lib/drawings"
 import { drawingAround, sideBeside, tryIcon } from "@/lib/icons"
 import { lighter, recast } from "@/lib/lighter"
@@ -231,8 +231,8 @@ const pickFiles = (several = false) =>
 
 /** Which of the places in the code is meant, or the file that gets another picture under its own name. */
 type Found = { index: number; itself?: string }
-/** Where pictures go: between the blocks, or in the place of another one. `index` is known when the code has been asked about that one, and `whole` is what the new one was cut from. */
-export type Goal = { place: Place; over?: undefined } | ({ over: Spot; whole?: Whole } & Partial<Found>)
+/** Where pictures go: between the blocks, between the pieces of a long text that is so `wide`, or in the place of another one. `index` is known when the code has been asked about that one, and `whole` is what the new one was cut from. */
+export type Goal = { place: Place; over?: undefined; seam?: undefined } | { seam: Seam; wide: number; over?: undefined } | ({ over: Spot; whole?: Whole; seam?: undefined } & Partial<Found>)
 /** The code names a picture in several places, and only the person knows which one is meant. Nothing is an answer too. */
 export type Question = { over: Spot; places: PhotoPlace[]; answer(index: number | null): void }
 /** The project has pictures of its own. The answer is one of them, one from the clipboard, or `file` for one from the computer. `over` is the one that it takes the place of, and `near` the button that asks for one that is not for the page. */
@@ -305,6 +305,7 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
     return chosen instanceof File ? [chosen] : chosen ? [await ownFile(chosen)] : []
   }
   const editOf = async (goal: Goal, photos: Photo[], files: File[]): Promise<EditInput | null> => {
+    if (goal.seam) return { type: "insert", seam: goal.seam, pictures: photos }
     if (!goal.over) return { type: "insert", place: goal.place, pictures: photos, look: tree && lookAt(tree, goal.place, photos) }
     if (goal.over.lines !== undefined) {
       const { dom, ids, lines } = goal.over
@@ -381,8 +382,8 @@ export function usePhotos({ tree, say, stage, onLighten, onTake, onCarry, onUnbe
       if (!files.length) return null
       const photos = await Promise.all(files.map(keep))
       if (!goal) return onCarry(files), null
-      const box = !goal.over && tree ? boxAt(tree, goal.place) : null
-      const heavy = photos.filter((p) => p.heavy).map((photo) => ({ photo, shown: goal.over ? widthOn(goal.over.dom, photo) : box ? roomIn(box) : photo.width }))
+      const box = !goal.over && !goal.seam && tree ? boxAt(tree, goal.place) : null
+      const heavy = photos.filter((p) => p.heavy).map((photo) => ({ photo, shown: goal.over ? widthOn(goal.over.dom, photo) : goal.seam ? goal.wide : box ? roomIn(box) : photo.width }))
       const edit = await editOf(goal, photos, files)
       if (edit?.type === "picture" && !edit.drawn && edit.itself) {
         const made = await stage(edit)
