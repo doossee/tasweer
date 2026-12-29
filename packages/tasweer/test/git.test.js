@@ -233,6 +233,81 @@ test('ветку можно сменить, незаконченное едет 
   await assert.rejects(repo.switch('--detach'), /нет/)
 })
 
+test('ветка задачи знает, для какой она и сколько там нового', async () => {
+  const { colleague, mine, push, repo } = pair()
+  const standing = async () => {
+    const { branch, upstream, behind } = await repo.status()
+    const at = await repo.standing(branch, 'origin', upstream)
+    return [upstream, behind, at.isTask, at.base, at.ahead]
+  }
+  assert.deepEqual(await standing(), ['origin/develop', 0, false, null, 0])
+  // Right after a release main has all of develop, and one commit more that has only joined them.
+  colleague.git('checkout', '-qb', 'main')
+  colleague.git('commit', '-q', '--allow-empty', '-m', 'release')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  mine.git('checkout', '-qb', 'feat/cards', 'origin/develop')
+  mine.put('app/b.tsx', text({ 5: 'задача\n' }))
+  mine.git('commit', '-qam', 'task')
+  colleague.git('checkout', '-q', 'develop')
+  colleague.git('checkout', '-qb', 'feat/other')
+  push({ 'app/страница.tsx': text({ 1: 'их\n' }) })
+  colleague.git('checkout', '-q', 'develop')
+  colleague.git('merge', '-q', '--no-ff', '-m', 'join', 'feat/other')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  await repo.fetch()
+  // It follows develop until it has a place of its own on the server.
+  assert.deepEqual(await standing(), ['origin/develop', 2, true, 'develop', 1])
+  mine.git('push', '-q', 'origin', 'HEAD:feat/cards')
+  assert.deepEqual(await standing(), ['origin/feat/cards', 0, true, 'develop', 1])
+  assert.deepEqual(await repo.update([], 'origin/develop'), { clash: [], dependencies: false })
+  assert.deepEqual([mine.get('app/страница.tsx'), mine.get('app/b.tsx')], [text({ 1: 'их\n' }), text({ 5: 'задача\n' })])
+  assert.deepEqual([mine.git('log', '-1', '--format=%s'), await standing()], ["Merge remote-tracking branch 'origin/develop' into feat/cards", ['origin/feat/cards', 0, true, 'develop', 0]])
+  // It goes to develop, and there is one more commit in it that only joins. That is nothing new.
+  mine.git('push', '-q', 'origin', 'HEAD:feat/cards')
+  colleague.git('fetch', '-q')
+  colleague.git('merge', '-q', '--no-ff', '-m', 'join', 'origin/feat/cards')
+  colleague.git('push', '-q', 'origin', 'HEAD')
+  await repo.fetch()
+  assert.deepEqual(await standing(), ['origin/feat/cards', 0, true, 'develop', 0])
+  mine.git('checkout', '-q', '--detach')
+  assert.deepEqual((await standing()).slice(2), [false, null, 0])
+})
+
+test('что нового: принятый запрос это одно изменение, с его названием и автором', async () => {
+  const { colleague, mine, push, repo } = pair()
+  const by = (name) => colleague.git('config', 'user.name', name) || Object.assign(process.env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: `${name}@localhost` })
+  /** A branch that somebody has worked in, and what a server says when it is merged. */
+  const request = (name, branch, title, words) => {
+    colleague.git('checkout', '-q', 'develop')
+    colleague.git('checkout', '-qb', branch)
+    by(name)
+    push({ [`app/${name}.txt`]: 'a' }, 'first')
+    push({ [`app/${name}.txt`]: 'b' }, 'second')
+    colleague.git('checkout', '-q', 'develop')
+    by('server')
+    colleague.git('merge', '-q', '--no-ff', '-m', words(branch, title), branch)
+    colleague.git('push', '-q', 'origin', 'HEAD')
+  }
+  try {
+    request('maria', 'fix/a', 'Новый заголовок', (branch, title) => `Merge branch '${branch}' into 'develop'\n\n${title}\n\nSee merge request team/site!7`)
+    by('igor')
+    push({ 'app/b.tsx': text({ 1: 'их\n' }) }, 'fix: цены (#8)')
+    request('olga', 'fix/b', 'Подвал', (branch, title) => `Merge pull request #9 from team/${branch}\n\n${title}`)
+    // Nobody has said what for, so it is told by what is in it.
+    request('anna', 'fix/c', '', (branch) => `Merge branch '${branch}'\n\n# Conflicts:\n#\tapp/b.tsx`)
+    await repo.fetch()
+    assert.deepEqual((await repo.changes('origin/develop')).map(({ title, name }) => `${title} · ${name}`), ['second · anna', 'first · anna', 'Подвал · olga', 'fix: цены (#8) · igor', 'Новый заголовок · maria'])
+    // The person has made one of them on another computer.
+    mine.git('config', 'user.email', 'igor@localhost')
+    assert.deepEqual((await repo.changes('origin/develop'))[3].name, null)
+    assert.deepEqual([(await repo.standing('develop', 'origin', 'origin/develop')).fresh, (await repo.status()).behind], [5, 10])
+    await repo.update()
+    assert.deepEqual([await repo.changes('origin/develop'), (await repo.standing('develop', 'origin', 'origin/develop')).fresh], [[], 0])
+  } finally {
+    Object.assign(process.env, ME)
+  }
+})
+
 const CODE = `import { Card } from './Card'
 
 export const Page = () => (

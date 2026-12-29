@@ -1,5 +1,6 @@
 // Typing right on the page, over the words that are there.
 import { painted } from './corners'
+import { isOnText, seenAt, textAt } from './seen'
 import { line } from './tree'
 
 type Field = HTMLInputElement | HTMLTextAreaElement
@@ -10,13 +11,13 @@ const isField = (words: Words): words is Field => 'placeholder' in words
 export const saidBy = (words: Words) => line(isField(words) ? words.placeholder : words.nodeValue)
 
 /** Whether a point is on the words themselves: the browser finds the nearest text, even when it is far from the pointer. */
-export const isOn = (words: Words, x: number, y: number) => [...rangeOf(words).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+export const isOn = (words: Words, x: number, y: number) => isOnText(rangeOf(words), x, y)
 
 const PICTURES = 'img, svg, svg *, video, canvas, iframe'
 /** Words that something see-through is laid over: the empty field of a list to choose from, or a link the size of its card. */
 function below(d: Document, x: number, y: number): Text | null {
   for (const el of d.elementsFromPoint(x, y)) {
-    const text = [...el.childNodes].find((n): n is Text => n.nodeType === 3 && isOn(n as Text, x, y))
+    const text = textAt(el, x, y)
     if (text) return text
     const look = d.defaultView!.getComputedStyle(el)
     if (look.opacity !== '0' && (el.matches(PICTURES) || painted(look))) return null
@@ -26,7 +27,9 @@ function below(d: Document, x: number, y: number): Text | null {
 
 /** The words at a point, or the nearest ones. A field gives its hint while there is nothing else in it. */
 export function wordsAt(d: Document, x: number, y: number): Words | null {
-  const at = d.elementFromPoint(x, y)
+  const at = seenAt(d, x, y)
+  const own = at && textAt(at, x, y)
+  if (own) return own
   if (at?.matches('input, textarea') && (at as Field).placeholder && !(at as Field).value) return at as Field
   const found = d.caretRangeFromPoint(x, y)?.startContainer
   if (found?.nodeType !== 3) return below(d, x, y)

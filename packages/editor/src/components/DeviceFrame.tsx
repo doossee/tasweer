@@ -26,6 +26,7 @@ import { holderOf, isImage, pictureAt, seenOf, spotOf, type Question, type Spot 
 import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
 import { isPressable, pressAt } from "@/lib/press"
+import { seenAt } from "@/lib/seen"
 import { blockOf, chainOf, findDrops, homeOf, isOpen, line, lookOf, meant, partAt, readTree, rectOf, sameTree, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
 import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
@@ -433,7 +434,7 @@ export function DeviceFrame(props: Props) {
     return { x: (e.clientX - box.left - zoom.x) / shown, y: (e.clientY - box.top - zoom.y) / shown }
   }
   const nodeAt = (e: Pointer) => nodeOn(point(e))
-  const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc()?.elementFromPoint(x, y) ?? null)
+  const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc() && seenAt(doc()!, x, y))
   const nodeOf = (dom: Node | null) => blockOf(tree ?? undefined, dom)
 
   /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
@@ -500,7 +501,7 @@ export function DeviceFrame(props: Props) {
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))
     const at = point(e)
-    const on = doc()!.elementFromPoint(at.x, at.y)
+    const on = seenAt(doc()!, at.x, at.y)
     if (!kept) pick(node, { at: on })
     if (node) {
       drag.current = { ...hold(node), kept, ...at, on, again: Boolean(part && node.id === selected && at.x > part.left && at.x < part.right && at.y > part.top && at.y < part.bottom) }
@@ -612,7 +613,7 @@ export function DeviceFrame(props: Props) {
     const hit = nodeAt(e)
     const node = aimedAt(hit)
     const { x, y } = point(e)
-    if (!node || !isPicked(node.id) || more.length === 0) pick(node, { at: doc()!.elementFromPoint(x, y) })
+    if (!node || !isPicked(node.id) || more.length === 0) pick(node, { at: seenAt(doc()!, x, y) })
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
     setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
@@ -629,7 +630,7 @@ export function DeviceFrame(props: Props) {
   }
   /** The icon at a point, when the project has a set to take another one from. */
   const iconAt = ({ x, y }: { x: number; y: number }) => {
-    const svg = model.icons.length ? doc()?.elementFromPoint(x, y)?.closest("svg") : null
+    const svg = model.icons.length ? seenAt(doc()!, x, y)?.closest("svg") : null
     return svg ? iconIn([svg]) : null
   }
   /** What a double click is for: to write the words at a point, to take another picture or icon, or to open the component there. */

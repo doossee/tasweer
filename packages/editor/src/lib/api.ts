@@ -32,9 +32,9 @@ export type Session = {
 
 /**
  * `made`: the request to merge is open, otherwise `url` is where one can be made. `merged`: it is taken.
- * `held`: how many edits of the set are in it. `needs`: others have changed the same places in the branch that it is for, so no server can merge it. Either the folder has to get the new code first, or the edits only have to be sent once more.
+ * `task`: it is the branch of a task that the person works in, and the edits are in its commits. `held`: how many edits of the set are in it. `needs`: others have changed the same places in the branch that it is for, so no server can merge it. Either the folder has to get the new code first, or the edits only have to be sent once more.
  */
-export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean; held: number; needs: 'update' | 'sending' | null }
+export type Sent = { branch: string; target: string; title: string; url: string | null; made: boolean; at: string; merged: boolean; task: boolean; held: number; needs: 'update' | 'sending' | null }
 
 /** `old`: it fails without the edits too. `said`: there is something to read. */
 export type SendStep = { id: string; label: string; command?: string; status: 'waiting' | 'running' | 'ok' | 'failed' | 'off'; seconds?: number; note?: string; old?: boolean; said?: boolean }
@@ -331,6 +331,10 @@ export type Git = {
   upstream: string | null
   ahead: number
   behind: number
+  /** How many changes there are in what it is behind by: a request that was merged is one, however many commits it has. */
+  fresh: number
+  /** The branch of the server that this one is for, when it is somebody's task, and how many changes of that one it does not have yet. */
+  base: { name: string; fresh: number } | null
   /** Asking the server right now. */
   checking: boolean
   failed: string | null
@@ -377,10 +381,12 @@ export type Dispute = {
   /** Who has made the other version, without a name when it was the person. Null when there were several. */
   who: { name: string | null; at: string } | null
 }
-/** What the person has to choose before the branch is brought up to date, or before edits that wait find their places. */
-export type Choice = { about: 'update' | 'edits'; disputes: Dispute[] }
+/** What the person has to choose before the branch is brought up to date, or before edits that wait find their places. `from`: it gets what is new in that branch, and not in its own one on the server. */
+export type Choice = { about: 'update' | 'edits'; from: string | null; disputes: Dispute[] }
 /** `remote` is set for a branch that is not on this computer yet. */
 export type Branch = { name: string; remote: string | null }
+/** What somebody has done on the server. The person who works here has no name. */
+export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
 export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
@@ -498,6 +504,8 @@ export const copyBlocks = (ids: string[], clip: string) => call<object>('copy', 
 /** Why the drafts would not take this, or null when they would. */
 export const findRefusal = (query: { edit: EditInput[] } | { place: Place; clip: string }) => call<{ why: string | null }>('fits', query).then(({ why }) => why)
 export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
+/** What an update would bring, the newest first: from the branch itself, or from another one. */
+export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
