@@ -2,33 +2,13 @@
 // change something are stopped until the developer allows them.
 import http from 'node:http'
 import https from 'node:https'
-
-const READS = new Set(['GET', 'HEAD', 'OPTIONS'])
-/** Signing in changes nothing but the visitor's own session, and nothing is visible without it. */
-const SIGN_IN = /\/(login|log-in|signin|sign-in|refresh|refresh-token|logout|sign-out|(auth|oauth2?|connect)(\/v\d+)?\/token)\/?$/i
-
-const isQuery = (body) => {
-  try {
-    const all = [JSON.parse(body)].flat()
-    return all.length > 0 && all.every((b) => typeof b.query === 'string' && !/\b(mutation|subscription)\b/.test(b.query))
-  } catch {
-    return false
-  }
-}
+import { FORBIDDEN, isFrom, isHarmless, READS, SIGN_IN } from './answers.js'
 
 const read = async (req) => {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   return Buffer.concat(chunks)
 }
-
-/** Whether a request changes nothing that others see. A question to GraphQL is sent like something new. */
-export const isHarmless = (method, pathname, body) => READS.has(method.toUpperCase()) || SIGN_IN.test(pathname) || (/^post$/i.test(method) && typeof body === 'string' && isQuery(body))
-/** Whether an address of the site is one that the other server answers. */
-export const isFrom = ({ paths = ['/api'] }, pathname) => paths.some((p) => pathname === p || pathname.startsWith(`${p.replace(/\/$/, '')}/`))
-/** What an address of the site is without the place that the site has on its server. The other server knows nothing of that place. */
-export const routeIn = (base = '', pathname) => (base && pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname)
-export const FORBIDDEN = 'Tasweer: запросы, которые меняют данные, выключены'
 
 /** Cookies of the other server must be accepted from a local address. */
 const localCookie = (cookie) => cookie.replace(/;\s*domain=[^;]*/i, '').replace(/;\s*secure/i, '').replace(/;\s*samesite=none/i, '; SameSite=Lax').replace(/;\s*partitioned/i, '')

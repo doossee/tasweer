@@ -1,7 +1,7 @@
 // What the pages of SvelteKit get their data by: the `load` of a file beside them. It may ask a database as well as another server, so a page
 // that is to be shown empty, failing or waiting has the state laid around the whole of it, and not only around `fetch`.
 import { asked } from '../asked.js'
-import { isFrom, routeIn } from '../remote.js'
+import { isFrom, routeIn } from '../answers.js'
 import { FAILED, rulesOf } from '../states.js'
 import { partsOf } from './routes.js'
 

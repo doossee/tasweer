@@ -6,11 +6,13 @@ import http from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { TOLD, toldOf } from './answers.js'
 import { built } from './aside.js'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
 import { BORDERED, borderedModule, DRAWN, leaveBorders, leaveMarks } from './astro/marks.js'
 import { stageIn, stageOfAstro } from './astrostage.js'
 import { frontOf, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
+import { handOut } from './handed.js'
 import { withoutService } from './next/media.js'
 import { notePage } from './next/page.js'
 import { inOrder } from './next/pages.js'
@@ -29,8 +31,12 @@ const NEWS = 'tasweer:page'
 const TEXTS = '__tasweer/text/'
 /** Components on their own: the page that the editor opens, the one that Astro makes for it, and where the editor tells what is to stand there. */
 const [STAGE, PARTS, SPECS] = ['__tasweer/stage', '__tasweer/parts', '__tasweer/specs']
-/** A page of the site that never comes gives way to components without it. */
-const PATIENCE = 5000
+/** Files of ours for a place where the pages are made outside of this process, the way into the site there, and where it tells what it has met. */
+const [OURS, ENTRY, HEARD] = ['virtual:tasweer/', '\0virtual:cloudflare/worker-entry', '__tasweer/heard']
+/** A page of the site that never comes gives way to components without it. The first one may take its time. */
+const [PATIENCE, LONG] = [5000, 60_000]
+/** So often a page may find that it needs more packages. */
+const FINDS = 6
 /** Stands for a picture that an article does not show any more. */
 const GONE = 'tasweer:gone'
 /** The styles of a page are put together from all that it is made of, and the pictures of articles from what all of them show. */
@@ -92,7 +98,7 @@ export function settingsFor(root) {
   /** Tells how often the site has changed. */
   let turnOf = () => 0
   const hasReact = 'react' in needed(root)
-  const [texts, specs] = [shelf(), shelf()]
+  const [texts, specs, abouts] = [shelf(), shelf(), shelf()]
   /** @type {NodeJS.Timeout | null} */
   let telling = null
   /** An error of a page, on its way to those who look at it, and when the last page has failed. */
@@ -114,11 +120,12 @@ export function settingsFor(root) {
     last: (html) => ours(scriptsOf([{ children: `(${pageMade})(${texts.put(html)})` }])),
   })
   // Astro may put its own way around `fetch`, so this has to be there before it.
-  standBeforeFetch(({ caught, waited, blocked }) => {
-    if (caught !== undefined) asked.getStore().caught++
-    if (waited) asked.getStore().waited = true
+  const note = (about, { caught, waited, blocked }) => {
+    if (caught !== undefined) about.caught++
+    if (waited) about.waited = true
     if (blocked) desk?.blocked(blocked)
-  })
+  }
+  standBeforeFetch((news) => note(asked.getStore(), news))
 
   readThrough(root, (file) => {
     if (!desk) return null
@@ -127,18 +134,20 @@ export function settingsFor(root) {
     return page.trial.has(file) || page.edits.some((e) => e.file === file) ? page.shownText(file) : null
   })
 
-  /** Those places where Astro has the code run in this process. */
-  const makers = () => Object.values(server.environments).filter((env) => env.name !== 'client' && env.runner?.evaluatedModules)
+  /** Those places where Astro has the code of the pages run: in this process, or in one like that where the site is going to live. */
+  const makers = () => Object.values(server.environments).filter((env) => env.name !== 'client')
+  /** Modules that are on their way there. */
+  const coming = new Set()
   /**
    * The server reads each file only once for all who ask for it at the same time. Whoever comes right after a change would share what
    * somebody has begun to read before it, so what is under way has to end first.
    */
-  const settled = () => Promise.allSettled(makers().flatMap(({ runner }) => [...(runner.concurrentModuleNodePromises?.values() ?? [])]))
+  const settled = () => Promise.allSettled([...coming, ...makers().flatMap(({ runner }) => [...(runner?.concurrentModuleNodePromises?.values() ?? [])])])
 
   const packages = () => server.environments.client.depsOptimizer?.metadata.browserHash
 
   /** What the site answers to whoever has sent this request, without anything of the editor. */
-  const ask = (address, { headers }) =>
+  const ask = (address, { headers }, patience = PATIENCE) =>
     new Promise((done, fail) => {
       const { address: host, port } = server.httpServer.address()
       const { [':authority']: authority, host: name = authority, cookie = '', 'accept-language': language = '' } = headers
@@ -147,7 +156,7 @@ export function settingsFor(root) {
         let text = ''
         answer.setEncoding('utf8').on('data', (piece) => (text += piece)).on('end', () => done({ status: answer.statusCode, text })).on('error', fail)
       })
-      asked.setTimeout(PATIENCE, () => asked.destroy(new Error('The page does not come.'))).on('error', fail)
+      asked.setTimeout(patience, () => asked.destroy(new Error('The page does not come.'))).on('error', fail)
     })
   /** The address of a page as the site itself writes it. */
   const placeOf = (route) => baseOf() + route + (config.trailingSlash === 'always' ? '/' : '')
@@ -167,11 +176,35 @@ export function settingsFor(root) {
     res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     res.end(text)
   }
+  const readIn = async (req) => {
+    let text = ''
+    for await (const piece of req.setEncoding('utf8')) text += piece
+    return text
+  }
   /** The editor tells what is to stand on the stage, and gets the number to ask for it with. */
-  const take = async (req, res) => {
-    let spec = ''
-    for await (const piece of req.setEncoding('utf8')) spec += piece
-    res.writeHead(200, { 'content-type': 'text/plain' }).end(String(specs.put(spec)))
+  const take = async (req, res) => res.writeHead(200, { 'content-type': 'text/plain' }).end(String(specs.put(await readIn(req))))
+  /** A page that is made elsewhere tells what it has met. */
+  const hear = async (req, res) => {
+    const { id, ...news } = JSON.parse(await readIn(req))
+    const about = abouts.get(id)
+    if (about) note(about, news)
+    res.writeHead(204).end()
+  }
+  const isElsewhere = () => makers().some(({ runner }) => !runner)
+  const known = new Set()
+  /**
+   * Outside of this process a page has its packages put together for it, and Vite may see in the middle of it that there are more of them. Then
+   * it does so anew, and the page has some of them twice and breaks down. So each is made once for nobody before it is shown for the first time.
+   */
+  const ready = async (req) => {
+    const [address] = req.url.split('?')
+    if (known.has(address) || !isElsewhere()) return
+    const packed = () => makers().map((env) => env.depsOptimizer?.metadata.browserHash).join()
+    for (let was = null, n = 0; was !== packed() && n < FINDS; n++) {
+      was = packed()
+      await ask(req.url, req, LONG).catch(() => {})
+    }
+    known.add(address)
   }
   /** Answers for a page with what is wanted of its data now: a state, or another server that they are to come from. */
   const within = async (req, res, answer) => {
@@ -186,12 +219,15 @@ export function settingsFor(root) {
     const others = desk.options.data?.filter((one) => one !== source).map(({ url }) => new URL(url).origin)
     // Whoever visits the site sees nothing while the server waits for the data of a page: there is nothing to show of that.
     const waits = wanted === 'loading'
-    asked.run({ state: waits ? null : wanted, waits, caught: 0, cookie: req.headers.cookie, gone: gone.signal, ...(source && { source, others, own: [new URL(at).origin], base: baseOf().replace(/\/$/, ''), writes: desk.sessions.data.writes }) }, answer)
+    const about = { state: waits ? null : wanted, waits, caught: 0, cookie: req.headers.cookie, gone: gone.signal, ...(source && { source, others, own: [new URL(at).origin], base: baseOf().replace(/\/$/, ''), writes: desk.sessions.data.writes }) }
+    if (isElsewhere()) req.headers[TOLD] = toldOf({ ...about, gone: undefined, id: abouts.put(about), heard: new URL(baseOf() + HEARD, at) })
+    asked.run(about, answer)
   }
   const handle = (req, res, next) => {
     const at = req.url.startsWith(baseOf() + TEXTS) ? req.url.slice((baseOf() + TEXTS).length) : null
     if (at === null || !desk) {
       if (desk && req.method === 'POST' && req.url === baseOf() + SPECS) return void take(req, res)
+      if (desk && req.method === 'POST' && req.url === baseOf() + HEARD) return void hear(req, res)
       const isPage = Boolean(desk) && isForPage(req)
       if (isPage) had = packages()
       return front.handle(req, res, () => {
@@ -199,7 +235,7 @@ export function settingsFor(root) {
         if (!isPage) return next()
         const { url } = req
         res.on('finish', () => res.statusCode === 200 && stage.seen(url))
-        within(req, res, next)
+        ready(req).then(() => within(req, res, next))
       })
     }
     const [, number] = at.match(/^\?(\d+)$/) ?? []
@@ -244,13 +280,7 @@ export function settingsFor(root) {
       const isShown = Boolean(file) && isPicture(file)
       if (isShown) turned.add(posix(file))
       if (file && read.has(desk.project.rel(file))) server.watcher.emit('change', file)
-      for (const { moduleGraph, runner } of makers()) {
-        for (const [id, mod] of moduleGraph.idToModuleMap) if (SHEETS.test(id) || (isShown && SHOWN.test(id))) moduleGraph.invalidateModule(mod)
-        for (const [id, made] of runner.evaluatedModules.idToModuleMap) {
-          const mod = moduleGraph.getModuleById(id)
-          if (mod && !mod.transformResult) runner.evaluatedModules.invalidateModule(made)
-        }
-      }
+      for (const { moduleGraph } of makers()) for (const [id, mod] of moduleGraph.idToModuleMap) if (SHEETS.test(id) || (isShown && SHOWN.test(id))) moduleGraph.invalidateModule(mod)
     },
     isSame,
     /** Astro makes more of a picture than an address, and of a drawing a component. It does so from what lies on the disk. */
@@ -275,6 +305,7 @@ export function settingsFor(root) {
     },
     opened(told) {
       ;({ desk, server, turn: turnOf } = told)
+      for (const env of makers()) handOut(env, { coming, again: () => site.redraw() })
       const { send } = server.ws
       server.ws.send = (...said) => {
         const { type, triggeredBy } = Object(said[0])
@@ -309,7 +340,7 @@ export function settingsFor(root) {
   }
 
   /** What runs elsewhere, as it is written. */
-  const codeOf = (name) => fs.readFileSync(new URL(`./astro/${name}.js`, import.meta.url), 'utf8')
+  const codeOf = (name) => fs.readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')
   /** Has the components leave their marks, and gives the pages what they take over the changes with. */
   const laid = {
     name: 'tasweer:astro',
@@ -318,15 +349,17 @@ export function settingsFor(root) {
       isSafe = Boolean(its.server.https)
     },
     resolveId(source, importer) {
-      if ([DRAWN, BORDERED, PATCH].includes(source)) return `\0${source}`
+      if ([DRAWN, BORDERED, PATCH].includes(source) || source.startsWith(OURS)) return `\0${source}`
+      if (importer?.startsWith(`\0${OURS}`) && source.startsWith('.')) return `\0${OURS}${path.posix.join(path.posix.dirname(importer.slice(OURS.length + 1)), source)}`
       // Astro 5 goes on asking for each picture that an article has ever shown, and without one of them no article opens. Later ones do so for half a second.
       if (importer && isPicture(source) && !isCode(importer) && turned.has(posix(path.resolve(path.dirname(importer), source)))) return `\0${GONE}`
     },
     load(id) {
       if (id.startsWith(`\0${GONE}`)) return 'export default undefined'
       if (id === `\0${BORDERED}`) return borderedModule
-      if (id === `\0${DRAWN}`) return codeOf('drawn')
-      if (id === `\0${PATCH}`) return `${codeOf('patch')}\nexport const update = start(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
+      if (id.startsWith(`\0${OURS}`)) return codeOf(id.slice(OURS.length + 1))
+      if (id === `\0${DRAWN}`) return codeOf('astro/drawn.js')
+      if (id === `\0${PATCH}`) return `${codeOf('astro/patch.js')}\nexport const update = start(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
     },
     /** Vite tells the browser of a file on the disk by itself. Of what the server makes with it Astro is silent when the browser has the same file too, and it may be on the page in both ways. */
     hotUpdate({ modules }) {
@@ -337,6 +370,7 @@ export function settingsFor(root) {
       site.redraw()
     },
     transform(code, id) {
+      if (id === ENTRY) return { code: `import { ours as tasweerOurs } from '${OURS}astro/away.js'\n${code.replace(/^export default (.+?);?$/m, 'export default tasweerOurs($1)')}`, map: null }
       const [file] = id.split('?')
       if (isPicture(file)) return code.includes('?origWidth=') ? { code: withVersion(code, versionOf(file)), map: null } : undefined
       const s = id.endsWith('.astro') && !id.startsWith(posix(path.dirname(stage.page))) ? leaveMarks(code) : null
