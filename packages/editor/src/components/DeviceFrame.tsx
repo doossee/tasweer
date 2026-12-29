@@ -26,7 +26,7 @@ import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
 import { usePointed } from "@/lib/pointed"
-import { isPressable, leaveOpen, pressAt } from "@/lib/press"
+import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { besides, blockOf, chainOf, findDrops, homeOf, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
@@ -167,6 +167,8 @@ const hush = (d: Document, { stuck }: Git) => {
 
 /** The background of a page, which is white when it has none. */
 const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
+/** Something that the app has drawn itself. What it opens stands beside it. */
+const appIn = (tree?: Tree | null) => tree?.roots[0]?.doms[0]
 
 const outlineVariants = cva("pointer-events-none absolute", {
   variants: {
@@ -241,6 +243,16 @@ export function DeviceFrame(props: Props) {
     window.focus()
     returning.current = was
   }
+  /** A field of the site that has lost the keyboard and does not know it yet. */
+  const left = useRef<HTMLElement | null>(null)
+  const tellLeft = () => {
+    const field = left.current
+    left.current = null
+    if (!field?.isConnected) return
+    if (field === doc()!.activeElement) return field.blur()
+    const { FocusEvent } = doc()!.defaultView as Window & typeof globalThis
+    for (const type of ['blur', 'focusout']) field.dispatchEvent(new FocusEvent(type, { bubbles: type === 'focusout', composed: true }))
+  }
   /** Words to write once the site is not in use any more. */
   const wished = useRef<Words | null>(null)
 
@@ -262,6 +274,7 @@ export function DeviceFrame(props: Props) {
     if (!d?.defaultView) return
     d.defaultView.addEventListener('pagehide', () => setComing(true))
     fault.current = null
+    left.current = null
     const health = (tree: Tree) => {
       hush(d, latest.current.model.git)
       const overlay = d.querySelector('vite-error-overlay')?.shadowRoot?.querySelector('.message-body')?.textContent
@@ -342,8 +355,15 @@ export function DeviceFrame(props: Props) {
     // The site goes first: a key that it uses is not a shortcut.
     for (const type of ['keydown', 'keyup'] as const) d.defaultView.addEventListener(type, (e) => latest.current.onKey(e, false))
     d.defaultView.addEventListener('keydown', (e) => latest.current.onKey(e, true), true)
-    // It does not learn that someone has gone to the tools beside it: the menu or the list that they are about to change would close.
-    for (const type of ['blur', 'focusout'] as const) d.defaultView.addEventListener(type, (e) => returning.current && !typing.current && e.stopImmediatePropagation(), true)
+    // While a menu or a list is open, it does not learn that someone has gone to the tools beside it: what they are about to change would close.
+    for (const type of ['blur', 'focusout'] as const) {
+      d.defaultView.addEventListener(type, (e) => {
+        const field = e.target === d.defaultView ? null : (e.target as HTMLElement)
+        if (!returning.current || typing.current || (field?.ariaExpanded !== 'true' && !hasMenu(d, appIn(read.current)))) return
+        e.stopImmediatePropagation()
+        left.current = field ?? left.current
+      }, true)
+    }
     d.defaultView.addEventListener('wheel', (e) => wheels.current.onSiteWheel(e), { passive: false })
     d.addEventListener('pointerdown', () => latest.current.onTouch(), { capture: true })
     // The site stays in its frame: a link to another one would open it here, or in place of the whole editor.
@@ -432,7 +452,12 @@ export function DeviceFrame(props: Props) {
 
   // The keyboard comes back from the site together with the tools. What was carried stays where it was.
   useEffect(() => {
-    if (interactive) return letGo()
+    if (interactive) {
+      // The site goes on from where it was left.
+      if (left.current?.isConnected) left.current.focus({ preventScroll: true })
+      left.current = null
+      return letGo()
+    }
     takeKeys()
     const [place] = wished.current ? rangeOf(wished.current).getClientRects() : []
     wished.current = null
@@ -540,7 +565,7 @@ export function DeviceFrame(props: Props) {
     pressed.current = { x: e.clientX, y: e.clientY }
     const at = point(e)
     const on = seenAt(doc()!, at.x, at.y)
-    leaveOpen(doc()!, at, on, tree?.roots[0]?.doms[0])
+    void leaveOpen(doc()!, at, on, appIn(tree), left.current).then((isBeside) => isBeside && tellLeft())
     if (e.shiftKey) return void (node && pick(node, { add: true }))
     // Several blocks stay together until it is clear that they are not being moved.
     const kept = Boolean(node && more.length && isPicked(node.id))

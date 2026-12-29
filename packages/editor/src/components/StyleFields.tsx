@@ -135,7 +135,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
             theme={theme}
             colors={colors}
             resolveColor={resolveColor}
-            now={def.color && style && !differ ? style[def.css![0] as "color"] : undefined}
+            now={def.color && style && !differ && (when === null || !at) ? style[def.css![0] as "color"] : undefined}
             onPreview={(look) => onPreview(look)}
             onChange={set}
           />

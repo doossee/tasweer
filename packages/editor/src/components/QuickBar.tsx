@@ -20,7 +20,7 @@ import { squareOf } from "@/lib/icons"
 import { fixedLook, quickOf, slotOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
-import { acting, chainTo, conditionFor, conditionLabel, shownNow } from "@/lib/properties"
+import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
 import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
@@ -297,6 +297,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
                   note={conditionLabel(condition, model.theme) ?? ""}
                   util={at ? (sides ? restated(property, at.util) : at.util) : ""}
                   shown={shownNow(property, style, model.theme)}
+                  now={at && PROPERTIES[property].color ? style?.[PROPERTIES[property].css![0] as "color"] : undefined}
                   kept={Boolean(at && at.condition !== condition)}
                   theme={model.theme}
                   colors={model.colors}
