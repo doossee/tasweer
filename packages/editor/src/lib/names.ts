@@ -53,6 +53,7 @@ const COLORS: Record<string, string> = {
   ...TONES,
   background: "Фон страницы", foreground: "Основной текст", "muted-foreground": "Приглушённый текст", card: "Карточка", popover: "Всплывающее окно", border: "Линии и рамки", input: "Поле ввода", ring: "Обводка в фокусе",
   divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг",
 }
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`. */
 const SHADES: Record<string, string> = { foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент" }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import './alias.js'
-const { propName, propWords, valueName } = await import('../src/lib/names.ts')
+const { colorWords, propName, propWords, valueName } = await import('../src/lib/names.ts')
 
 test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
@@ -18,4 +18,9 @@ test('a switch that puts something in says so', () => {
 
 test('a value of several words is told only when all of them are known', () => {
   assert.deepEqual(['asc', 'icon-sm', 'icon-huge', 3].map(valueName), ['По возрастанию', 'Под иконку, маленький', 'icon-huge', '3'])
+})
+
+test('a colour goes by words, and one of the palette by its own name', () => {
+  assert.deepEqual(['primary', 'primary-foreground', 'primary/90', 'white', 'black/50', 'transparent'].map(colorWords), ['Главный', 'Главный, текст', 'Главный 90%', 'Белый', 'Чёрный 50%', 'Прозрачный'])
+  assert.deepEqual(['blue-600', 'whiteboard', '[#ff5500]'].map(colorWords), ['blue-600', 'whiteboard', '#ff5500'])
 })

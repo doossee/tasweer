@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { leaveOpen } = await import('../src/lib/press.ts')
+const { hasMenu, leaveOpen } = await import('../src/lib/press.ts')
 
 /** A page of layers, one after another at the end of the body: `[name, more, ...inside]`. What gets a press is written down. */
 function pageOf(...layers) {
   const pressed = []
   const view = { getComputedStyle: (dom) => ({ position: dom.position ?? 'static' }), PointerEvent: class extends Event {}, MouseEvent: class extends Event {} }
-  const ownerDocument = { defaultView: view }
   const all = {}
+  const ownerDocument = { defaultView: view, getElementById: (id) => all[id] ?? null }
   const build = ([name, more = {}, ...inside]) => {
     const dom = {
       name, ownerDocument, width: 100, seen: true, children: inside.map(build), ...more,
@@ -17,16 +17,17 @@ function pageOf(...layers) {
       checkVisibility: () => dom.seen,
       contains: (one) => one === dom || dom.children.some((child) => child.contains(one)),
       matches: (css) => Boolean(dom.role) && css.includes(`[role=${dom.role}]`),
+      getAttribute: (key) => dom[key] ?? null,
       querySelector: (css) => dom.children.find((child) => child.matches(css) || child.querySelector(css)) ?? null,
       dispatchEvent: (e) => pressed.push(`${name} ${e.type}`),
     }
     return (all[name] = dom)
   }
   const doc = { body: { children: layers.map(build) } }
-  return { all, async leave(name) {
+  const gone = (name) => leaveOpen(doc, { x: 1, y: 1 }, all[name] ?? null, all.app, all.field)
+  return { all, gone, isOpen: () => hasMenu(doc, all.app), async leave(name) {
     pressed.length = 0
-    leaveOpen(doc, { x: 1, y: 1 }, all[name] ?? null, all.app)
-    await new Promise((done) => setTimeout(done))
+    await gone(name)
     return [...new Set(pressed.map((one) => one.split(' ')[0]))]
   } }
 }
@@ -53,4 +54,19 @@ test('a window stays when the list that is open in it closes', async () => {
 test('a menu stays with the one that it has opened', async () => {
   const { leave } = pageOf(site, ['menu', floating, ['row']], ['under', floating, ['deep']])
   assert.deepEqual([await leave('row'), await leave('deep')], [[], []])
+})
+
+test('only a menu that can be seen counts as an open one', () => {
+  assert.equal(pageOf(site, ['box', {}, ['menu', floating]]).isOpen(), true)
+  assert.equal(pageOf(site, ['closed', { ...floating, seen: false }], ['words', {}]).isOpen(), false)
+  assert.equal(pageOf(['before', floating], site).isOpen(), false)
+  assert.equal(pageOf(site, ['window', { position: 'fixed', role: 'dialog' }]).isOpen(), false)
+})
+
+test('a field hears that it has been left, unless they go on in the list that it has opened', async () => {
+  const site = ['root', {}, ['app', {}, ['field', { 'aria-controls': 'other list' }], ['list', {}, ['row']], ['words']]]
+  const inPage = pageOf(site)
+  assert.deepEqual([await inPage.gone('row'), await inPage.gone('words'), await inPage.gone('nothing')], [false, true, true])
+  const beside = pageOf(site, ['menu', floating, ['item']])
+  assert.deepEqual([await beside.gone('item'), await beside.gone('words')], [false, true])
 })
