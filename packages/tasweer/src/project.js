@@ -24,7 +24,9 @@ import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { dialectOf, langOf } from './dialect.js'
+import { isOfReact } from './astrofile.js'
 import { RESULTS, writtenIn } from './config.js'
+import { asked } from './packages.js'
 import { pascal } from './sfc.js'
 import { isSfc, ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
@@ -156,6 +158,16 @@ const askIn = (name, pick, run) => {
 /** What the person has chosen and no edit of theirs reaches. */
 const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: patchOf(file, rest.from, rest.to) }] : [])
 
+/** What a component of such a file is among the tags of a page of Astro. @returns {import('./dialect.js').Kind} */
+const kindOfTag = (file) => (isMarkup(file) ? 'jsx' : true)
+/** Something of React that answers to what a person does, or that its parts know each other by. */
+const [ANSWERS, TOGETHER] = [/\buse(State|Reducer|Effect|Ref)\s*\(|\bon[A-Z]\w*\s*[=:]|["'](@radix-ui\/|radix-ui|@base-ui)/, /\b(create|use)Context\b|["'](@radix-ui\/|radix-ui|@base-ui|@headlessui|@ark-ui)/]
+/** A component of React for a page of Astro. The page has no more of it than what it looks like, unless it is told to start it. */
+function alive(name, { code, parts }, { code: its }) {
+  if (parts.length > 1 && TOGETHER.test(its)) throw new EditError(`${name} состоит из нескольких частей React, а на странице Astro они друг о друге не знают. Соберите его в отдельном файле .tsx и вставьте сюда целиком.`)
+  return parts.length < 2 && ANSWERS.test(its) ? code.replace(/^<[\w.]+/, '$& client:load') : code
+}
+
 /** Folders inside of the code that are not a part of it. */
 const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
 
@@ -196,7 +208,10 @@ export class Project {
     this.src = path.join(root, options.src ?? 'src')
     /** How its components are written. Those of Vue and Svelte have a file each. */
     this.lang = writtenIn(root)
-    if (this.lang === 'svelte') readAs(root)
+    // A site on Astro may have components of others in its own.
+    const others = this.lang === 'astro' ? asked(root) : {}
+    if (this.lang === 'svelte' || 'svelte' in others) readAs(root)
+    this.hasReact = this.lang === 'jsx' || 'react' in others || 'preact' in others
     this.unnamed = fs.existsSync(this.src) ? this.findUnnamed(this.files()) : new Set()
     this.resolve = resolve
     this.options = options
@@ -230,7 +245,7 @@ export class Project {
   /** @param {() => string} [codeOf] the code of a file that is about to be there */
   isSource(file, codeOf) {
     if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
-    if (isSfc(file) || this.unnamed.has(file) || (this.lang === 'jsx' && isMarkup(file))) return true
+    if (isSfc(file) || this.unnamed.has(file) || (this.hasReact && isMarkup(file))) return true
     // What the drafts have added is what it was taken for when it came.
     return this.edits.some((e) => e.created && e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
   }
@@ -1406,7 +1421,7 @@ export class Project {
       const fresh = next.map((file) => ({ far, ...listsOf(file) }))
       read.push(...fresh)
       const sources = await Promise.all(fresh.flatMap(({ file, sources }) => sources.map((source) => this.resolveFile(source, file))))
-      next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
+      next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
       if (far || !next.length) best = this.matchLists(shown, read, says, locale)
     }
     return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
@@ -1800,8 +1815,8 @@ export class Project {
   /** The project's own code by file, with drafts included and translations left out. */
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const files = this.files().filter((f) => /\.([jt]sx?|vue|svelte)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
-    const created = this.created().filter((file) => /\.([jt]sx?|vue|svelte)$/.test(file))
+    const files = this.files().filter((f) => /\.([jt]sx?|vue|svelte|astro)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
+    const created = this.created().filter((file) => /\.([jt]sx?|vue|svelte|astro)$/.test(file))
     return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 
@@ -1985,6 +2000,7 @@ export class Project {
     if (styled && !styled.hasClassName) {
       const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []
       if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`Вид ${name} меняется только внутри него. Откройте его или оберните в ряд.`)
+      if (file && langOf(live) === 'astro') edit.kind = kindOfTag(file)
     }
     const holder = edit.place?.into && live.elements.get(edit.place.into)
     if (holder) {
@@ -2009,8 +2025,9 @@ export class Project {
       const element = live.elements.get(edit.id)
       if (!element || !component) throw new EditError('Элемент или компонент не найден.')
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
-      // A button of shadcn-svelte is a link by itself as soon as it has an address.
-      const isLink = langOf(live) === 'svelte' && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a')
+      if (langOf(live) === 'astro') edit.kind = kindOfTag(file)
+      // A button of shadcn-svelte is a link by itself as soon as it has an address, and so is many a one of Astro.
+      const isLink = /^(svelte|astro)$/.test(langOf(mods.get(file))) && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a' || (e.tag === 'Tag' && /['"]a['"]/.test(mods.get(file).code)))
       edit.wrap = name === 'Button' && !isLink && !['button', 'div', 'span'].includes(element.tag)
       if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не бывает ссылкой, поэтому заменить её на него нельзя.`)
     }
@@ -2021,10 +2038,12 @@ export class Project {
         return
       }
       edit.needs = []
+      const theirs = new Set()
       if (edit.icon) {
         const { name, source, props } = edit.icon
         edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }))
         edit.code = tagOf(name, props)
+        if (isOfReact(source)) theirs.add(name)
       } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
       else {
         const [file, name] = edit.componentKey.split('#')
@@ -2033,11 +2052,15 @@ export class Project {
         const button = this.buttonFor(mods)
         const made = home ? template(name, home, button, langOf(live)) : null
         edit.code = made?.code
+        if (made && langOf(live) === 'astro' && langOf(home) === 'jsx') {
+          edit.code = alive(name, made, home)
+          for (const part of [...made.parts, 'Button']) theirs.add(part)
+        }
         if (made?.button) edit.needs.push({ ...(await this.wanted(this.button, live, mods)), ...(button.looks && { component: button.looks, imported: button.looks }) })
         for (const part of made?.parts ?? []) edit.needs.push(await this.wanted(`${home.home?.get(part) ?? file}#${part}`, live, mods))
       }
       if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
-      edit.code = dialectOf(live).markup(edit.code)
+      edit.code = dialectOf(live).markup(edit.code, theirs)
     }
   }
 

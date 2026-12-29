@@ -98,7 +98,7 @@ export const freeNames = (node) => [...new Set(references(node).map((r) => r.nam
 
 /**
  * The same code with other names for what it takes from around it.
- * @param {'jsx' | 'vue' | 'svelte'} [lang] for markup: how it is written
+ * @param {import('./dialect.js').Lang} [lang] for markup: how it is written
  */
 export function renamed(code, names, lang) {
   if (![...names].some(([name, local]) => name !== local)) return code

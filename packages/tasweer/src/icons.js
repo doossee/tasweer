@@ -213,7 +213,7 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
       for (const i of mod.imports) if (!isSet(i.source)) next.push(await project.resolveFile(i.source, file))
     }
     if (found.length) return closest(found, heard)
-    near = next.filter((file) => file && project.exists(file) && /\.([jt]sx?|vue|svelte)$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
+    near = next.filter((file) => file && project.exists(file) && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
   }
   return []
 }

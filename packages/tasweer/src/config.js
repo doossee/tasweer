@@ -26,13 +26,18 @@ const readJson = (file) => {
     throw new Error(`${path.basename(file)}: ${error.message}`)
   }
 }
+/** Names that the settings of a site on Astro may have. */
+export const ASTRO = ['mjs', 'js', 'ts', 'mts', 'cjs', 'cts'].map((end) => `astro.config.${end}`)
+/** Whether a folder holds a site on Astro. It may do without any settings. */
+export const isOnAstro = (root) => 'astro' in asked(root) && [...ASTRO, 'src/pages'].some((name) => fs.existsSync(path.join(root, name)))
 /**
- * How the components of a project are written. One that has React too is one of React. Nuxt brings its own Vue.
- * @returns {'jsx' | 'vue' | 'svelte'}
+ * How the components of a project are written. One that has React too is one of React. Nuxt brings its own Vue, and a site on Astro may have components of all kinds in its own.
+ * @returns {import('./dialect.js').Lang}
  */
 export function writtenIn(root) {
   const all = asked(root)
   if ('nuxt' in all) return 'vue'
+  if (isOnAstro(root)) return 'astro'
   return 'react' in all ? 'jsx' : 'vue' in all ? 'vue' : 'svelte' in all ? 'svelte' : 'jsx'
 }
 const isDir = (dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false
@@ -56,8 +61,8 @@ function findUi(root, src) {
   const visit = (dir, depth) => {
     for (const entry of namesIn(dir)) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules' || (dir === root && [...RESULTS, 'public'].includes(entry.name))) continue
-      const kebab = entry.name.replace(/\.([jt]sx|vue|svelte)$/, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
-      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || /\.([jt]sx|vue|svelte)$/.test(entry.name))
+      const kebab = entry.name.replace(/\.([jt]sx|vue|svelte|astro)$/, '').replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()
+      const primitive = PRIMITIVES.test(kebab) && (entry.isDirectory() || /\.([jt]sx|vue|svelte|astro)$/.test(entry.name))
       if (primitive) found.set(dir, (found.get(dir) ?? 0) + 1)
       else if (entry.isDirectory() && depth < 6) visit(path.join(dir, entry.name), depth + 1)
     }

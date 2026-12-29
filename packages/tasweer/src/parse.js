@@ -1,5 +1,5 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
-import { classIn, lookOf, lookOfBoth, lookOfTag } from './looks.js'
+import { classIn, lookOf, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
 import { langOf } from './dialect.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
 
@@ -227,7 +227,9 @@ export function parseModule(file, code, draft = false) {
     const phrases = node.children.flatMap(asked)
     let className = null
     let hasClassName = false
-    const here = { code, way: ctx.way, ...(mod.sfc && { quote: "'" }) }
+    // A component of React in a file of Astro has one attribute for them all, and that takes nothing but words.
+    const own = mod.sfc && node.isComponent !== 'jsx' && OWN[langOf(mod)]
+    const here = { code, way: ctx.way, ...(own && { quote: own.quote }) }
     const looks = []
     for (const attr of open.attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
@@ -240,7 +242,7 @@ export function parseModule(file, code, draft = false) {
       const name = tagName(attr.name)
       if (name === 'className') {
         hasClassName = true
-        if (mod.sfc) looks.push(attr)
+        if (own) looks.push(attr)
         else className = attr.value && lookOf(attr.value, here, id)
         continue
       }
@@ -255,7 +257,7 @@ export function parseModule(file, code, draft = false) {
       }
       if (typeof props[name] === 'string' && namesPhrase(name, tag)) phrases.push(props[name])
     }
-    if (looks.length) className = (langOf(mod) === 'svelte' ? lookOfTag : lookOfBoth)(looks, here, id)
+    if (looks.length) className = own.lookOf(looks, here, id)
     const units = unitsOf(node)
     const whole = wholeOf(ctx, node)
     const slot = whole && ctx.slot
@@ -273,7 +275,8 @@ export function parseModule(file, code, draft = false) {
       loop: ctx.loop,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
-      texts: node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
+      // What a page shows letter by letter is no text to edit.
+      texts: node.isRaw ? [] : node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
       hasElements: node.children.some((c) => c.type !== 'JSXText'),
       dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)) || Boolean(node.says),
       marked: mod.sfc ? !node.unmarked : !UNMARKED.has(tag.split('.').at(-1)),
@@ -337,7 +340,7 @@ export function parseModule(file, code, draft = false) {
     component.takesClass = takesClass(component.fn.params?.[0], body)
     component.takesChildren = takesChildren(component, mod)
     component.needs = requiredProps(component, types)
-    if (mod.sfc) (langOf(mod) === 'svelte' ? aboutSvelte : aboutVue)(component, mod)
+    if (mod.sfc) OWN[langOf(mod)].about(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
   }
   return mod
@@ -367,6 +370,25 @@ function aboutVue(component, mod) {
   component.takesChildren = slots.length > 0
   component.takesClass = !/\binheritAttrs\s*:\s*false/.test(mod.code) || /\$attrs\b|useAttrs|\bclass\??\s*:/.test(mod.code)
   component.asChild = /\basChild\b|\bas-child\b|PrimitiveProps|<Primitive\b/.test(mod.code)
+}
+
+/** What a component of Astro takes: only that which its script says. What is put into it comes to `<slot />`. */
+function aboutAstro(component, mod) {
+  const pattern = patternOf(component)
+  const isObject = pattern?.type === 'ObjectPattern'
+  const given = ['Astro.props', ...(isObject || !pattern ? [] : [pattern.name])].map((name) => name.replace(/[.$]/g, '\\$&')).join('|')
+  component.plain = !component.fn.params.length
+  component.children = [...mod.elements.values()].some((el) => el.tag === 'slot' && !el.props.name && !el.dynamic.includes('name')) || /\bAstro\.slots\.render\(\s*["']default["']/.test(mod.code)
+  component.takesChildren = component.children
+  component.takesClass = (isObject && pattern.properties.some((p) => p.type === 'RestElement' || (p.key?.name ?? p.key?.value) === 'class')) || new RegExp(`(\\.\\.\\.(${given})(?![\\w$.])|(^|[^\\w$.])(${given})(\\.class\\b|\\[["']class["']\\]))`).test(mod.code)
+  component.asChild = false
+}
+
+/** Files that are one component each, by how they are written: the quotes that new classes get, how to read those of a tag, and what is true of the component. */
+const OWN = {
+  vue: { quote: "'", lookOf: lookOfBoth, about: aboutVue },
+  svelte: { quote: "'", lookOf: lookOfTag, about: aboutSvelte },
+  astro: { quote: '"', lookOf: lookOfList, about: aboutAstro },
 }
 
 /** Whether a className given from outside gets anywhere. */

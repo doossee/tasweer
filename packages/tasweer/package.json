@@ -19,6 +19,7 @@
     "@babel/parser": "7.29.21",
     "@vue/compiler-dom": "3.5.48",
     "diff": "8.0.4",
+    "entities": "7.0.1",
     "magic-string": "1.5.3"
   },
   "peerDependencies": {

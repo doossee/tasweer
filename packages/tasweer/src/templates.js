@@ -162,7 +162,7 @@ const tagsOf = (code) => [...new Set([...code.matchAll(/<([A-Z]\w*)/g)].map((m) 
 /**
  * @param {string} name an exported name of the module
  * @param {{ name: string, looks?: string } | null} button the system's button, for triggers. `looks` is the function that gives its classes, where a trigger only takes those
- * @param {'jsx' | 'vue' | 'svelte'} lang
+ * @param {import('./dialect.js').Lang} lang
  * @returns {{ code: string, parts: string[], button: boolean } | null} null when it makes no sense by itself
  */
 export function template(name, mod, button = null, lang = 'jsx') {
