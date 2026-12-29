@@ -55,7 +55,9 @@ export class Runner {
    */
   open(doing = () => {}) {
     const flutter = path.join(this.sdk, 'bin', isWindows ? 'flutter.bat' : 'flutter')
-    const args = ['--no-version-check', '--suppress-analytics', 'run', '--machine', '-d', 'web-server', '--web-port', String(this.port), '--web-hostname', '127.0.0.1', '--no-pub', ...this.args, '-t', path.relative(this.dir, this.start)]
+    // What draws the app lies in the SDK, so nobody has to be asked for it.
+    const how = ['-d', 'web-server', '--web-port', String(this.port), '--web-hostname', '127.0.0.1', '--no-web-resources-cdn', '--no-pub']
+    const args = ['--no-version-check', '--suppress-analytics', 'run', '--machine', ...how, ...this.args, '-t', path.relative(this.dir, this.start)]
     this.said = []
     const [file, all] = isWindows ? [flutter, args] : ['/bin/sh', ['-c', BESIDE, 'sh', flutter, ...args]]
     // Someone may have turned the web off in the settings of their Flutter.

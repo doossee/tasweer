@@ -15,6 +15,7 @@ import { isPicture } from '../sources.js'
 import { watch } from '../watch.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
+import { Letters, LIST } from './letters.js'
 import { goOut, OUT } from './outside.js'
 import { Gone, onceIn } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
@@ -269,15 +270,21 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     throw new StartError(first ? `приложение не собирается: ${saidOf(error.message)}.` : `приложение не запустилось. Flutter пишет: ${error.message.slice(0, 600)}`)
   }
 
+  const letters = new Letters({ sdk, phone: usedOn(root).phone })
+  /** What has to be said to the page in another way than the tool says it. */
+  const otherWords = (address) => {
+    if (NAMES.test(address)) return (said) => said.replaceAll(`${runner.address}/`, '/')
+    return address.split('?')[0] === LIST ? (said) => JSON.stringify(letters.among(JSON.parse(said))) : null
+  }
   /** Gives what the tool of Flutter has at an address, or what `otherwise` does when it has nothing there. */
   const pass = (req, res, address = req.url, otherwise = null) => {
-    const names = NAMES.test(address)
-    const headers = { ...req.headers, host: `127.0.0.1:${runner.port}`, ...(names && { 'accept-encoding': 'identity' }) }
+    const reworded = otherWords(address)
+    const headers = { ...req.headers, host: `127.0.0.1:${runner.port}`, ...(reworded && { 'accept-encoding': 'identity' }) }
     const upstream = http.request({ host: '127.0.0.1', port: runner.port, method: req.method, path: address, headers }, (answer) => {
       if (otherwise && answer.statusCode === 404) return void answer.resume().once('end', otherwise)
-      if (!names || answer.statusCode !== 200) return void answer.pipe(res.writeHead(answer.statusCode, answer.headers))
+      if (!reworded || answer.statusCode !== 200) return void answer.pipe(res.writeHead(answer.statusCode, answer.headers))
       answer.toArray().then((parts) => {
-        const said = Buffer.concat(parts).toString().replaceAll(`${runner.address}/`, '/')
+        const said = reworded(Buffer.concat(parts).toString())
         const { 'transfer-encoding': _, ...own } = answer.headers
         res.writeHead(200, { ...own, 'content-length': Buffer.byteLength(said) }).end(said)
       }, () => res.destroy())
@@ -290,6 +297,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const server = http.createServer({ maxHeaderSize: 1 << 18 }, (req, res) => {
     const [route] = req.url.split('?')
     if (SCRIPTS.has(route)) return void res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(fs.readFileSync(SCRIPTS.get(route)))
+    const letter = letters.at(route)
+    if (letter) return void fs.createReadStream(letter).on('error', () => res.destroy()).pipe(res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'max-age=86400' }))
     if (route.startsWith(OUT)) return void (desk.allowed(req.headers.host) ? goOut(req, res, { by }) : res.writeHead(403).end())
     if (route === NEWS) {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
