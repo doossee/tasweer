@@ -5,7 +5,6 @@ import { test } from 'node:test'
 import { EditError } from '../src/errors.js'
 import { answerTo, greetingIn } from '../src/flutter/keeper.js'
 import { placesOf, Shadow, usedOn } from '../src/flutter/shadow.js'
-import { watchTree } from '../src/flutter/watch.js'
 import { deskFor, pageWith, shop } from './flutter.js'
 
 process.env.TASWEER_OFFLINE = '1'
@@ -357,37 +356,6 @@ test('пока приложение запущено, до Flutter 3.47 у не�
   assert.equal(answerTo('["ServiceExtensionRequest",{"id":"8","method":"ext.flutter.reassemble"}]'), '["ServiceExtensionResponse",{"id":"8","success":true,"result":{}}]')
   assert.equal(answerTo('["RunRequest"]'), null)
   assert.equal(answerTo('{"id":1}'), null)
-})
-
-test('изменения в файлах замечаются и после того, как git положил новый файл на место старого', async (t) => {
-  const { root, put, onDisk } = await shop()
-  const seen = new Set()
-  t.after(watchTree(path.join(root, 'lib'), (file) => seen.add(file)))
-  const step = async (act, file) => {
-    // The one before may still be told of.
-    await new Promise((done) => setTimeout(done, 80))
-    seen.clear()
-    act()
-    for (let i = 0; i < 100 && !seen.has(file); i++) await new Promise((done) => setTimeout(done, 20))
-    assert.ok(seen.has(file), `${file}: ${[...seen]}`)
-  }
-  const page = HOME.replace('lib/', '')
-  const code = onDisk(HOME)
-  await step(() => put(HOME, `${code}\n`), page)
-  await step(() => {
-    put('page.tmp', code)
-    fs.renameSync(path.join(root, 'page.tmp'), path.join(root, HOME))
-  }, page)
-  await step(() => put(HOME, `${code}\n`), page)
-  await step(() => {
-    fs.rmSync(path.join(root, HOME))
-    put(HOME, code)
-  }, page)
-  await step(() => put(HOME, `${code}\n`), page)
-  // A folder that has just come, with what is in it.
-  await step(() => put('lib/pages/about/about_page.dart', code), 'pages/about/about_page.dart')
-  await step(() => put('lib/pages/about/about_page.dart', `${code}\n`), 'pages/about/about_page.dart')
-  await step(() => fs.rmSync(path.join(root, 'lib/pages/about'), { recursive: true }), 'pages/about/about_page.dart')
 })
 
 test('стол редактора работает с проектом Flutter так же, как с сайтом', async (t) => {

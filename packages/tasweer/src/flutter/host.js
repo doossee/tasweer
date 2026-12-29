@@ -12,6 +12,7 @@ import { openDesk } from '../desk.js'
 import { BuildError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
 import { isPicture } from '../sources.js'
+import { watch } from '../watch.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { goOut, OUT } from './outside.js'
@@ -20,7 +21,6 @@ import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow, usedOn } from './shadow.js'
 import { stuck, unmade } from './troubles.js'
-import { watchTree } from './watch.js'
 import { isWords } from './words.js'
 
 const NEWS = '/__tasweer/flutter/news'
@@ -339,18 +339,19 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
 
   let timer
   const changed = new Set()
-  const unwatch = watchTree(path.join(root, 'lib'), (file) => {
-    changed.add(`lib/${file}`)
+  const watcher = watch(path.join(root, 'lib'), (_, file) => {
+    changed.add(file)
     clearTimeout(timer)
     timer = setTimeout(async () => {
       const files = [...changed]
       changed.clear()
-      for (const one of files) desk.seen(fs.existsSync(path.join(root, one)) ? 'change' : 'unlink', path.join(root, one))
-      await host.refresh(files)
+      for (const one of files) desk.seen(fs.existsSync(one) ? 'change' : 'unlink', one)
+      await host.refresh(files.map((one) => desk.project.rel(one)))
     }, 60)
   })
   server.once('close', () => {
-    unwatch()
+    watcher.close()
+    clearTimeout(timer)
     runner.close()
     desk.close()
   })
