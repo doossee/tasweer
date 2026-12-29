@@ -198,6 +198,13 @@ try {
     if (!(await words('Export all').isVisible())) throw new Error('меню закрылось')
     if ((await edits()).length !== 1) throw new Error('слова записались')
   })
+  await step('щелчок рядом закрывает меню и выбирает заголовок', async () => {
+    click(await place(editor, site.locator('main h1')))
+    await until('меню закрыто', async () => !(await words('Export all').isVisible()), 5000)
+    await until('выбран заголовок', async () => (await bar()).includes('Заголовок'), 5000)
+    if (!(await editing())) throw new Error('правка выключилась')
+    return bar()
+  })
   await step('список выбора: кнопка «Правка» его не закрывает, и вариант пишется', async () => {
     await preview()
     // The press beside the open menu closes it.
