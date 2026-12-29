@@ -346,8 +346,9 @@ const HOLDERS = [
   [/<(picture)\b[^<>]*>(?:\s*<source\b[^<>]*>)*\s*$/i, /^\s*<\/picture>/i],
   [/<(a|p|div|span|center)\b[^<>]*>\s*$/i, /^\s*<\/(a|p|div|span|center)>/i],
 ]
-/** Nothing but a mark of a list or of a quote. */
-const BARE = /^[\s>]*(?:(?:[-+*]|\d{1,9}[.)])\s+)?$/
+/** Nothing but a mark of a list, of a quote or of a heading. */
+const BARE = /^[\s>]*(?:(?:[-+*]|\d{1,9}[.)]|#{1,6})\s+)?$/
+const isThing = (mark) => /[-+*\d]/.test(mark)
 /**
  * A long text without one of its pictures.
  * @param {{ start: number, end: number }} place where the text has the address of it
@@ -376,7 +377,7 @@ export function withoutPicture(code, { start, end }) {
   const next = pieces[index + 1]
   if (BARE.test(left) && !right.trim()) {
     // A thing of a list may go on after an empty line.
-    const more = left.trim() && next && code.slice(next.start).match(/^[ \t]+(?=\S)/)
+    const more = isThing(left) && next && code.slice(next.start).match(/^[ \t]+(?=\S)/)
     if (more) return code.slice(0, from) + code.slice(next.start + more[0].length)
     // With a piece one of the gaps beside it goes too.
     return next ? code.slice(0, piece.start) + code.slice(next.start) : code.slice(0, piece.start).trimEnd() + code.slice(piece.end)
@@ -384,7 +385,7 @@ export function withoutPicture(code, { start, end }) {
   const [ahead, behind] = [left.slice(left.lastIndexOf('\n') + 1), right.match(/^[^\n]*/)[0]]
   if (BARE.test(ahead) && !behind.trim()) {
     // And under the picture as well.
-    const more = ahead.trim() && right.slice(behind.length).match(/^\n[ \t]+(?![-+*]\s|\d{1,9}[.)]\s)(?=\S)/)
+    const more = isThing(ahead) && right.slice(behind.length).match(/^\n[ \t]+(?![-+*]\s|\d{1,9}[.)]\s)(?=\S)/)
     if (more) return code.slice(0, from) + code.slice(to + behind.length + more[0].length)
     const isLast = to + behind.length === piece.end
     return code.slice(0, from - ahead.length - Number(isLast)) + code.slice(to + behind.length + Number(!isLast))
