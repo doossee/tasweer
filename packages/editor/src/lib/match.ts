@@ -2,6 +2,7 @@
 import type { ComponentInfo } from './api'
 import { rgba } from './rgba'
 import { lookOf } from './tree'
+import { everyLook, given } from './variants'
 
 export type Cell = { id: string; component: string; props: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
 export type Match = { props: Record<string, string>; score: number; differs: string[] }
@@ -58,15 +59,8 @@ function compare(a: Look, b: Look) {
   }
 }
 
-/** Every combination of variants, without icon-only sizes. */
-export function samples(c: ComponentInfo): Cell[] {
-  let combos: Record<string, string>[] = [{}]
-  for (const [group, values] of Object.entries(c.cva?.groups ?? {})) {
-    const names = Object.keys(values).filter((v) => !v.startsWith('icon'))
-    combos = combos.flatMap((combo) => names.map((v) => ({ ...combo, [group]: v })))
-  }
-  return combos.map((props) => ({ id: `${c.key} ${JSON.stringify(props)}`, component: c.key, props, children: c.empty ? null : 'Текст' }))
-}
+/** The component in everything that it can look like. */
+export const samples = (c: ComponentInfo): Cell[] => everyLook(c).map((look) => ({ id: `${c.key} ${JSON.stringify(look)}`, component: c.key, props: given(c.cva, look), children: c.empty ? null : 'Текст' }))
 
 /** An island of Astro is only around its component. One that only a browser could make says so itself when that has failed too. */
 const isAround = (el: Element) => /^astro-(island|slot)$/.test(el.localName) && (el.childElementCount > 0 || el.getAttribute('client') !== 'only')
@@ -79,7 +73,7 @@ export function bestMatch(el: Element, component: ComponentInfo, lab: Document):
   const all = samples(component).flatMap((cell) => {
     const sample = lab.querySelector(`[data-cell="${CSS.escape(cell.id)}"]`)
     const [dom] = sample ? drawnIn(sample) : []
-    return dom ? [{ props: cell.props as Record<string, string>, ...compare(mine, look(dom)) }] : []
+    return dom ? [{ props: Object.fromEntries(Object.entries(cell.props).map(([group, value]) => [group, String(value)])), ...compare(mine, look(dom)) }] : []
   })
   const top = (list: typeof all) => list.reduce<(typeof all)[number] | null>((a, b) => (a && a.score >= b.score ? a : b), null)
   const best = top(all)

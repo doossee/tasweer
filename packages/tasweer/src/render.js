@@ -1,6 +1,6 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
-import { changeClasses, layoutClasses, tokens } from './classes.js'
+import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
@@ -224,15 +224,11 @@ const change = {
   },
   class(s, mod, edit) {
     if (edit.target.includes('#')) {
-      const rewrite = (slot, classes) => {
-        const quote = mod.code[slot.node.start]
-        s.overwrite(slot.node.start, slot.node.end, quote + classes + quote)
-      }
       const cva = [...mod.cvas.values()].find((c) => edit.target.startsWith(`${c.id}/`))
       const slot = cva && slots(cva).find((x) => x.target === edit.target)
       if (!slot) throw new EditError('Вариант не найден.')
-      rewrite(slot, changeClasses(slot.classes, edit.changes))
-      if (slot === cva.base) for (const [repeat, classes] of repeats(cva, edit.changes)) rewrite(repeat, classes)
+      redress(s, slot, { changes: edit.changes })
+      if (slot === cva.base) for (const [repeat, changes] of repeats(cva, edit.changes)) redress(s, repeat, { changes })
       return
     }
     const element = need(mod.elements, edit.target)
@@ -306,7 +302,7 @@ const change = {
   },
   variant(s, mod, edit) {
     const cva = [...mod.cvas.values()].find((c) => c.id === edit.cva)
-    const group = cva?.node.properties
+    const group = cva?.node?.properties
       .find((p) => (p.key.name ?? p.key.value) === 'variants')
       ?.value.properties.find((p) => (p.key.name ?? p.key.value) === edit.group)?.value
     const last = group?.properties.at(-1)
@@ -320,16 +316,10 @@ const change = {
 
 /** A size or variant that merely repeats the old base value must follow the base. */
 function repeats(cva, changes) {
-  const base = tokens(cva.base.classes)
-  return Object.values(cva.groups).flatMap(Object.values).flatMap((slot) => {
-    const next = tokens(slot.classes).map((cls) => {
-      for (const [key, value] of Object.entries(changes)) {
-        const old = base.findLast((b) => changeClasses(b, { [key]: null }) === '')
-        if (value && old && cls === old) return value
-      }
-      return cls
-    }).join(' ')
-    return next === tokens(slot.classes).join(' ') ? [] : [[slot, next]]
+  const was = new Map(Object.keys(changes).map((key) => [key, tokens(cva.base.classes).findLast((cls) => classKey(cls) === key)]))
+  return slots(cva).filter((slot) => slot !== cva.base).flatMap((slot) => {
+    const same = Object.entries(changes).filter(([key, value]) => value && was.get(key) && tokens(slot.classes).includes(was.get(key)))
+    return same.length ? [[slot, Object.fromEntries(same)]] : []
   })
 }
 

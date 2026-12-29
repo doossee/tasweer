@@ -28,7 +28,7 @@ import { isOfReact } from './astrofile.js'
 import { RESULTS, writtenIn } from './config.js'
 import { asked } from './packages.js'
 import { pascal } from './sfc.js'
-import { isSfc, ownKeys, parseModule, parseSource, readExports } from './parse.js'
+import { isSfc, looksOf, ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
@@ -865,7 +865,10 @@ export class Project {
       const names = new Map([...mod.exports].map(([given, local]) => [local, given]))
       for (const c of mod.components.values()) {
         const root = mod.elements.get(c.root)
-        const cva = c.cva ? plainCva(mod.cvas.get(c.cva)) : c.options
+        const all = c.cva ? [{ local: c.cva, cva: mod.cvas.get(c.cva) }] : mod.sfc ? await this.looksBeside(mod, lives) : []
+        const looks = all.length ? looksOf(mod, c, all) : null
+        // One that has no variants says nothing of what the props may say.
+        const cva = !looks ? c.options : c.options && !Object.keys(looks.groups).length ? { ...c.options, base: plainCva(looks).base } : plainCva(looks)
         components[`${mod.file}#${c.name}`] = {
           key: `${mod.file}#${c.name}`,
           name: c.name, file: mod.file, line: c.line, system,
@@ -878,8 +881,6 @@ export class Project {
           takesChildren: c.takesChildren,
           props: c.props,
         }
-        const styles = cva || !mod.sfc ? null : await this.stylesOf(mod, lives)
-        if (styles) Object.assign(components[`${mod.file}#${c.name}`], { cva: plainCva(styles), slot: null })
       }
     }
     /** Names of components that need no import. */
@@ -959,15 +960,16 @@ export class Project {
     }
   }
 
-  /** The looks of a component of Vue that stand in a file beside it. */
-  async stylesOf(mod, mods) {
+  /** The looks that a file of one component takes from others: they often stand in one beside it. */
+  async looksBeside(mod, mods) {
+    const all = []
     for (const i of mod.imports) {
       if (i.typeOnly || !this.unnamed.size) continue
       const [file, name] = (await this.keyOf(i, mod.file, mods))?.split('#') ?? []
       const cva = mods.get(file)?.cvas.get(name)
-      if (cva) return cva
+      if (cva) all.push({ local: i.local, cva })
     }
-    return null
+    return all
   }
 
   /** Parts that only work together stand in one file in React, and in one folder in Vue and Svelte. `home` tells where each of them is. */
@@ -2383,9 +2385,9 @@ const plainSlot = ({ target, classes, parts }) => ({
   ...(parts?.some(({ ways }) => ways) && { parts: parts.map((part) => part.ways?.map((way) => way && way.classes) ?? part.classes) }),
 })
 
-function plainCva({ id, base, groups, defaults }) {
-  const plain = (values) => Object.fromEntries(Object.entries(values).map(([name, slot]) => [name, plainSlot(slot)]))
-  return { id, base: base && plainSlot(base), groups: Object.fromEntries(Object.entries(groups).map(([g, values]) => [g, plain(values)])), defaults }
+function plainCva({ id, base, groups, defaults, numbers }) {
+  const plain = (values) => Object.fromEntries(Object.entries(values).map(([name, slot]) => [name, slot && plainSlot(slot)]))
+  return { id, base: base && plainSlot(base), groups: Object.fromEntries(Object.entries(groups).map(([g, values]) => [g, plain(values)])), defaults, ...(numbers && { numbers }) }
 }
 
 /** Drafts shift lines, but the developer's editor opens the file as it is on disk. */

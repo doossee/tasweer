@@ -128,6 +128,8 @@ export type Cva = {
   typed?: boolean
   /** Props without a default: the value is always written out. */
   required?: string[]
+  /** Groups whose variants are called by a number: `columns={2}`. */
+  numbers?: string[]
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
@@ -277,7 +279,7 @@ export type EditInput =
   | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
   /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
   | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
-  | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
+  | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | number | boolean | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
   | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }

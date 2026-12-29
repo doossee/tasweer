@@ -74,6 +74,7 @@ import { itemOf, nameOfThing, stepsOf, useThings } from "@/lib/things"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
+import { written } from "@/lib/variants"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { isForAll } from "@/lib/ways"
@@ -532,8 +533,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
     swap(id, match) {
       const target = model.components[model.custom.find((c) => c.id === id)!.component]
-      const props = Object.fromEntries(Object.entries(match?.props ?? {}).map(([k, v]) => [k, v === target.cva?.defaults[k] && !target.cva?.required?.includes(k) ? null : v]))
-      actions.stage({ type: "replace", id, componentKey: target.key, props })
+      actions.stage({ type: "replace", id, componentKey: target.key, props: written(target.cva, match?.props ?? {}) })
     },
     async show(id) {
       const { file, line, owner } = model.elements[id]
