@@ -3,7 +3,7 @@ import path from 'node:path'
 import { preview } from '../draft.js'
 import { parseModule } from '../parse.js'
 import { holdsElements } from '../react.js'
-import { tailwindIn, withDrafts, withSource } from '../styles.js'
+import { isSheet, tailwindIn, withDrafts, withSource } from '../styles.js'
 import { changedAt, changedFor } from './copies.js'
 
 const posix = (file) => file.split(path.sep).join('/')
@@ -22,7 +22,7 @@ export async function forPage(loader, code) {
   // It may come at any time.
   loader.addDependency(path.join(root, changedAt(file)))
   const made = (await changedFor(root, file, code)) ?? (holdsElements(file, code, src) ? marked(file, code, full) : { code })
-  if (!file.endsWith('.css')) return made
+  if (!isSheet(file)) return made
   const version = tailwindIn(made.code)
   if (version === 4) return { code: withSource(made.code, full, { classFile, touchFile }) }
   if (version !== 3) return made

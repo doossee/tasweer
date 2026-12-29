@@ -6,6 +6,8 @@ import { decoded, isPicture } from '../sources.js'
 
 const OWN = /\/_next\/static\/(?:[^/]+\/)*media\/([^/]+)\.[\w~-]+(\.\w+)$/
 
+/** A site may want a slash at the end of all its addresses. */
+const bare = (address) => address.replace(/\/$/, '')
 /**
  * The address of a picture without that of the service: `/_next/image?url=%2Fphoto.png&w=640&q=75`.
  * @param {string} address
@@ -13,7 +15,7 @@ const OWN = /\/_next\/static\/(?:[^/]+\/)*media\/([^/]+)\.[\w~-]+(\.\w+)$/
  */
 export function withoutService(address, service) {
   const [at, said] = address.split('?')
-  return (said && at.replace(/\/$/, '') === service && new URLSearchParams(said).get('url')) || address
+  return (said && bare(at) === bare(service) && new URLSearchParams(said).get('url')) || address
 }
 
 export class Media {

@@ -4,7 +4,9 @@ import './alias.js'
 
 // The window of the editor: nothing of a page that is not in its own window has any look here.
 globalThis.window = { getComputedStyle: () => ({ backgroundImage: '' }) }
-const { pictureIn } = await import('../src/lib/photos.ts')
+globalThis.location = { origin: 'http://localhost:5173' }
+const { fileName, isOneOfMany, pictureIn, sourceOf } = await import('../src/lib/photos.ts')
+const { pictureFiles } = await import('../src/lib/api.ts')
 
 test('a picture in a frame is found, also while its page is being loaded anew', () => {
   for (const defaultView of [{ getComputedStyle: () => ({ backgroundImage: 'none' }) }, null]) {
@@ -23,4 +25,28 @@ test('a drawing of the code is one thing, however many lines it has', () => {
   for (const dom of [svg, link()]) assert.equal(pictureIn({ doms: [dom] }, isIt), svg)
   assert.equal(pictureIn({ doms: [link('кофе')] }, isIt), null)
   assert.equal(pictureIn({ doms: [svg] }), null)
+})
+
+test('картинка, которую сайт подгоняет под размер страницы, называется как её файл', () => {
+  const ownerDocument = { baseURI: 'http://localhost:5173/shop/', defaultView: { getComputedStyle: () => ({ backgroundImage: 'none' }) } }
+  const image = (src, attrs = {}) => ({ localName: 'img', ownerDocument, getAttribute: (name) => (name === 'src' ? src : null), hasAttribute: (name) => name in attrs, parentElement: attrs.parent ?? null })
+  const at = (src) => sourceOf(image(src))
+  assert.equal(at('/_next/image?url=%2Fteas%2Fgreen%20tea.png&w=640&q=75'), '/teas/green tea.png')
+  assert.equal(at('/shop/_next/image/?url=%2Fshop%2Ftea.png&w=640&q=75'), '/shop/tea.png')
+  assert.equal(at('/_ipx/w_640&f_webp/teas/green.png'), '/teas/green.png')
+  assert.equal(at('/shop/_ipx/w_640/https://cdn.tea.ru/green.png'), 'https://cdn.tea.ru/green.png')
+  assert.equal(at('https://other.ru/_next/image?url=%2Ftea.png'), 'https://other.ru/_next/image?url=%2Ftea.png', 'на чужом сайте это его дело')
+  assert.deepEqual(['tea.png?v=2', '/tea.png#top', 'http://localhost:5173/tea.png', 'blob:http://localhost:5173/1', ''].map(at), ['/shop/tea.png?v=2', '/tea.png', '/tea.png', null, null])
+  // What is written out in the code is looked for there as it is.
+  const written = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><title>Чай</title></svg>"
+  assert.equal(at(written), written)
+
+  // All sizes that the site makes itself come from one file.
+  assert.equal(isOneOfMany(image('/_next/image?url=%2Ftea.png&w=640', { srcset: '' })), false)
+  assert.equal(isOneOfMany(image('/tea-640.png', { srcset: '' })), true)
+  assert.equal(isOneOfMany(image('/tea.png')), false)
+  assert.equal(isOneOfMany(image('/tea.png', { parent: { localName: 'picture' } })), true)
+
+  pictureFiles.set('/_next/static/media/tea.1f3b.png', 'src/assets/tea.png')
+  assert.deepEqual([fileName('/_next/static/media/tea.1f3b.png'), fileName('/a/green%20tea.png?v=1')], ['tea.png', 'green tea.png'])
 })

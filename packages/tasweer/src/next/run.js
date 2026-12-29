@@ -29,7 +29,7 @@ const [major, minor] = need('next/package.json').version.split('.').map(Number)
 const isTurbopack = bundler === 'turbopack'
 const ours = { loader, options: { root, src, ...options } }
 /** Files that the drafts may change. Pictures come by another name. */
-const GLOBS = ['*.tsx', '*.jsx', '*.ts', '*.js', '*.mjs', '*.css', '*.json', '*.md', '*.mdx']
+const GLOBS = ['*.tsx', '*.jsx', '*.ts', '*.js', '*.mjs', '*.css', '*.scss', '*.json', '*.md', '*.mdx']
 const isLoader = (one) => typeof one === 'string' || Boolean(one?.loader)
 
 /** The rules of the project for some files with our loader in them, which gets the files before the others. */
@@ -56,11 +56,15 @@ function changed(config) {
     // New in 16.5: what nobody has asked for lately is thrown away. Once a page still needed it, and all of Next ended.
     if (config.experimental && config.experimental.turbopackGc === undefined) config.experimental.turbopackGcOptions = undefined
     const { rules = {} } = (config.turbopack ??= {})
-    config.turbopack.rules = { ...Object.fromEntries(GLOBS.map((glob) => [glob, rules[glob] ? withOurs(rules[glob]) : plainRule])), ...Object.fromEntries(Object.entries(rules).filter(([glob]) => !GLOBS.includes(glob))) }
+    // Any rule for these files looks to it like a way of the project's own to make them.
+    if (config.experimental && !rules['*.scss']) config.experimental.turbopackUseBuiltinSass ??= true
+    // Before 16 it would take our rule for these files in the place of the one that calls Sass.
+    const globs = GLOBS.filter((glob) => major >= 16 || glob !== '*.scss')
+    config.turbopack.rules = { ...Object.fromEntries(globs.map((glob) => [glob, rules[glob] ? withOurs(rules[glob]) : plainRule])), ...Object.fromEntries(Object.entries(rules).filter(([glob]) => !globs.includes(glob))) }
     return config
   }
   const { webpack } = config
-  const isOwn = (file) => file.startsWith(root + path.sep) && !/[\\/](node_modules|\.tasweer[\\/]next)[\\/]/.test(file) && GLOBS.some((glob) => file.endsWith(glob.slice(1)))
+  const isOwn = (file) => file.startsWith(root + path.sep) && !/[\\/]node_modules[\\/]/.test(file) && GLOBS.some((glob) => file.endsWith(glob.slice(1)))
   config.webpack = (given, about) => {
     const made = webpack?.(given, about) ?? given
     // Told by a function: from a pattern Next would think that the project has a way of its own with styles, and leave them to it.

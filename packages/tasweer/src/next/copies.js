@@ -8,6 +8,8 @@ import path from 'node:path'
 const CHANGED = '.tasweer/changed'
 /** Files that the project does not have yet, and pictures that take the place of others. The code of the page asks for them by this name. */
 const ADDED = '.tasweer/added'
+/** Stands in a copy that is not needed any more. A file that goes while webpack is at work is never missed there, and one that says something else is. */
+const NOTHING = 'null'
 /** Next hears of a file the moment it is saved, and the drafts in it take a little longer to find their new places. */
 const LATE = 1500
 
@@ -52,23 +54,13 @@ export class Copies {
    * @param {Map<string, string | Buffer>} wanted
    */
   keep(wanted) {
-    const isSame = (a, b) => (a === null || a === undefined ? false : typeof a === 'string' || typeof b === 'string' ? a === b : a.equals(b))
     // What is asked for has to be there before anybody asks.
-    for (const name of [...wanted.keys()].sort((a, b) => b.startsWith(ADDED) - a.startsWith(ADDED))) {
-      const text = wanted.get(name)
-      if (isSame(this.there.get(name), text)) continue
-      const file = path.join(this.root, name)
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      // Nobody may find half of it.
-      const half = path.join(path.dirname(file), `.${path.basename(file)}.half`)
-      fs.writeFileSync(half, text)
-      fs.renameSync(half, file)
-      this.there.set(name, text)
-    }
+    for (const name of [...wanted.keys()].sort((a, b) => b.startsWith(ADDED) - a.startsWith(ADDED))) this.put(name, wanted.get(name))
     // And a page that still has the old code may ask once more for what is not needed any longer. It goes the next time.
     for (const name of [...this.there.keys()]) {
       if (wanted.has(name)) this.leaving.delete(name)
-      else if (name.startsWith(ADDED) && this.there.get(name) !== null && !this.leaving.has(name)) this.leaving.add(name)
+      else if (name.startsWith(CHANGED) && this.there.get(name) !== null) this.put(name, NOTHING)
+      else if (this.there.get(name) !== null && !this.leaving.has(name)) this.leaving.add(name)
       else {
         fs.rmSync(path.join(this.root, name), { force: true })
         this.there.delete(name)
@@ -78,4 +70,16 @@ export class Copies {
   }
 
   leaving = new Set()
+
+  put(name, text) {
+    const was = this.there.get(name) ?? null
+    if (was !== null && (typeof was === 'string' || typeof text === 'string' ? was === text : was.equals(text))) return
+    const file = path.join(this.root, name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    // Nobody may find half of it.
+    const half = path.join(path.dirname(file), `.${path.basename(file)}.half`)
+    fs.writeFileSync(half, text)
+    fs.renameSync(half, file)
+    this.there.set(name, text)
+  }
 }

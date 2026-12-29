@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { aside } from '../aside.js'
+import { readConfig } from '../config.js'
 import { StartError } from '../errors.js'
 import { asked, own } from '../packages.js'
 
@@ -28,12 +29,15 @@ function saidIn(root) {
 
 /**
  * What puts the site together: the one that the project says, or else the one that this version takes by itself. Before 15.5 Turbopack gave the
- * styles to Tailwind first and to others later, so nobody could tell it of classes that are only in the drafts. Such a site can do without it:
- * what goes to the server of its visitors was always made by webpack then.
+ * styles to Tailwind first and to others later, so nobody could tell it of classes that are only in the drafts, and before 16 nobody could do so
+ * without taking the place of Sass. Such a site can do without it: what goes to the server of its visitors was made by webpack then.
+ * @param {{ version: string }} next
+ * @param {'webpack' | 'turbopack' | null} said
+ * @param {string} [css] where the styles of Tailwind are
  */
-function bundlerOf({ version }, said) {
+function bundlerOf({ version }, said, css = '') {
   const [major, minor] = version.split('.').map(Number)
-  if (major === 15) return minor < 5 ? 'webpack' : (said ?? 'webpack')
+  if (major === 15) return minor < 5 || css.endsWith('.scss') ? 'webpack' : (said ?? 'webpack')
   return said ?? 'turbopack'
 }
 
@@ -65,7 +69,7 @@ export const next = {
     const said = saidIn(root)
     const { openNext } = await import('../next.js')
     doing('Next.js собирает сайт', PATIENCE)
-    const { url } = await openNext(root, { bundler: bundlerOf(next, said.bundler), port: port ?? said.port, isOnly: Boolean(port), env: withNode(root, process.env) })
+    const { url } = await openNext(root, { bundler: bundlerOf(next, said.bundler, readConfig(root, {}, srcOf(root)).css), port: port ?? said.port, isOnly: Boolean(port), env: withNode(root, process.env) })
     if (open) (await import('../browser.js')).openBrowser(`${url}__tasweer/`)
     return url
   },

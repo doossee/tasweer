@@ -57,7 +57,7 @@ export function stageModule(model, { css, wrap = [], gate, fileAt = (file) => `/
   return `
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
-${css.endsWith('.css') ? `import ${JSON.stringify(css)}` : ''}
+${css ? `import ${JSON.stringify(css)}` : ''}
 ${importsOf(files, fileAt)}
 ${gate?.router ? `import { MemoryRouter } from ${JSON.stringify(gate.router)}` : ''}
 ${wrapsOf(wrap, fileAt)}

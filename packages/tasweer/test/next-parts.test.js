@@ -12,6 +12,7 @@ import { pagesIn } from '../src/next/pages.js'
 import { Sides } from '../src/next/sides.js'
 import { framesIn, openFrame } from '../src/next/stage.js'
 import { parseSource } from '../src/nodes.js'
+import { Project } from '../src/project.js'
 import { temp } from './site.js'
 
 test('страницы сайта это файлы в app и pages, с тем, что стоит вокруг них', () => {
@@ -55,7 +56,13 @@ test('рядом с сайтом лежат только нужные файлы
   // A page that still has the old code may ask once more for a file that was added.
   assert.equal(has(photo), true)
   copies.keep(new Map([[card, 'карточка']]))
-  assert.deepEqual([has(photo), has(hero), has(card)], [false, false, true])
+  assert.deepEqual([has(photo), has(card)], [false, true])
+  // One that goes while Next is at work would not be missed, so it says that there is nothing.
+  assert.deepEqual([fs.readFileSync(path.join(root, hero), 'utf8'), changedIn(root, 'src/hero.tsx')], ['null', null])
+  const { mtimeMs: since } = fs.statSync(path.join(root, hero))
+  await new Promise((done) => setTimeout(done, 20))
+  copies.keep(new Map([[card, 'карточка']]))
+  assert.equal(fs.statSync(path.join(root, hero)).mtimeMs, since)
 
   copies.keep(new Map([[hero, about('новый', 'старый')]]))
   assert.equal((await changedFor(root, 'src/hero.tsx', '\uFEFFстарый')).code, 'новый')
@@ -171,5 +178,33 @@ test('картинка страницы узнаётся по адресу, ко
   assert.deepEqual([media.fileAt(leaf), asked], ['src/shop/leaf.png', [leaf]])
   assert.equal(withoutService('/_next/image?url=%2Fphoto.png&w=640&q=75', '/_next/image'), '/photo.png')
   assert.equal(withoutService('/_next/image/?url=%2Fphoto.png&w=640', '/_next/image'), '/photo.png')
+  assert.equal(withoutService('/shop/_next/image/?url=%2Fshop%2Fphoto.png&w=640', '/shop/_next/image/'), '/shop/photo.png')
   assert.equal(withoutService('/photo.png?w=640', '/_next/image'), '/photo.png?w=640')
+})
+
+test('блок, который отвечает на нажатия, не переносится туда, где страницу собирает только сервер', async () => {
+  const root = temp('still')
+  fs.mkdirSync(path.join(root, 'src'))
+  const put = (name, text) => fs.writeFileSync(path.join(root, 'src', name), text)
+  put('panel.tsx', `"use client"
+export function Panel() {
+  return (
+    <div>
+      <button onClick={() => alert('Чай')}>Позвать</button>
+      <p onClick="нет">Просто слова</p>
+      <span><b ref={(el) => el?.focus()}>Внимание</b></span>
+    </div>
+  )
+}
+`)
+  put('page.tsx', 'export default function Page() {\n  return <main>\n    <h1>Чай</h1>\n  </main>\n}\n')
+  put('other.tsx', '"use client"\nexport const Other = () => <main>\n  <h1>Чай</h1>\n</main>\n')
+  const project = new Project({ root, resolve: async () => null, known: { still: (file) => file === 'src/page.tsx' } })
+  const { elements } = await project.model()
+  const id = (tag, file) => Object.values(elements).find((el) => el.tag === tag && el.file === file).id
+  const move = (tag, file) => project.track(() => project.stage({ type: 'move', id: id(tag, 'src/panel.tsx'), place: { after: id('h1', file) } }))
+  for (const tag of ['button', 'span']) await assert.rejects(move(tag, 'src/page.tsx'), /страницу собирает только сервер/)
+  await move('p', 'src/page.tsx')
+  await move('button', 'src/other.tsx')
+  assert.equal(project.edits.length, 4, 'два блока ушли, и каждый это уход и приход')
 })

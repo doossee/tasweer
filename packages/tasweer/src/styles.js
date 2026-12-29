@@ -48,6 +48,8 @@ async function rulesFor({ require, config }, classes) {
   return (await postcss([plugin({ ...config, content: [{ raw: classes.join(' '), extension: 'html' }], safelist: [] })]).process('@tailwind utilities;', { from: undefined })).css
 }
 
+/** Whether a file can be the one that Tailwind makes something of. */
+export const isSheet = (file) => /\.(css|scss|pcss|postcss)$/.test(file)
 /** Which version of Tailwind makes something of a style sheet. Null when none does. */
 export const tailwindIn = (code) => (/@import\s+["']tailwindcss/.test(code) ? 4 : /@tailwind\s+utilities/.test(code) ? 3 : null)
 

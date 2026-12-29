@@ -66,7 +66,7 @@ export function setOn(model: Model, doc: Document, source: string): Promise<Icon
 }
 
 /** The components between a drawing and the element that it stands in, the nearest first. Those of the server have left their names only. */
-function makersOf(svg: Element) {
+export function makersOf(svg: Element) {
   const makers: { called: string[]; look: IconLook }[] = []
   const add = (called: unknown[], props: Record<string, unknown> | null | undefined) => {
     const names = called.filter((name): name is string => typeof name === "string" && name !== "")

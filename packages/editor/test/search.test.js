@@ -46,3 +46,12 @@ test('an address without a name is told without its keys', () => {
   assert.equal(placeName('/settings/notifications-of-the-team/42'), '/settings/notifications-of-the-team/42')
   assert.equal(placeName('/board'), 'Main board')
 })
+
+test('страница с открытым концом адреса открывается там, где её уже видели', () => {
+  const all = (...routes) => pagesOf(routes, '/')
+  assert.ok(all('/docs/:slug*').includes('/docs'), 'начало раздела есть и без продолжения')
+  assert.ok(!all('/blog/:slug+').some((path) => path.startsWith('/blog')), 'а такой страницы самой по себе нет')
+  learnPages(page('/', ['Дом'], [['/blog/2026/tea', 'Чай'], ['/docs/start', 'Начало']]))
+  assert.ok(all('/blog/:slug+').includes('/blog/2026/tea'))
+  assert.deepEqual([pageName('/blog/2026/tea'), pageName('/docs/start')], ['Чай', 'Начало'])
+})

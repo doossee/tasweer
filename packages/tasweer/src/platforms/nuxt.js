@@ -2,7 +2,7 @@
 // server first, so both of its Vites get the drafts.
 import fs from 'node:fs'
 import path from 'node:path'
-import { aside } from '../aside.js'
+import { built } from '../aside.js'
 import { StartError } from '../errors.js'
 import { asked, own } from '../packages.js'
 
@@ -56,14 +56,14 @@ export const nuxt = {
     // The person may have the same site running in a terminal. What this one makes lies apart, so neither is in the way of the other.
     process.env.NUXT_IGNORE_LOCK = '1'
     const module = moduleFor(root)
-    const apart = aside(root, 'nuxt')
+    const apart = built(root, 'nuxt')
     const overrides = {
       buildDir: apart,
       typesDir: apart,
       // Its button would lie over the page.
       devtools: { enabled: false },
       modules: [module],
-      vite: { cacheDir: path.join(root, 'node_modules/.cache/tasweer') },
+      vite: { cacheDir: built(root) },
       ...(base && { app: { baseURL: base } }),
     }
     const { result } = await run('dev', [root, '--no-fork', '--no-tui', ...(port ? ['--port', String(port), '--strictPort'] : [])], { overrides }).catch((error) => { throw module.failure ?? error })

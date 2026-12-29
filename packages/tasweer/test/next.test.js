@@ -133,7 +133,7 @@ test('сайт на Next открывается с редактором, и пр
   const { root, url, origin, api, page, read, put } = await open(t)
   const html = await page()
   assert.match(html, /<h1 data-tsv="app\/page\.jsx:6:7"/)
-  assert.match(html, /data-bundler="turbopack" data-dist="\.tasweer\/next"/)
+  assert.match(html, /data-bundler="turbopack" data-dist="node_modules\/\.cache\/tasweer\/next"/)
   // The page gets the scripts of the editor before any of its own.
   assert.match(html, /<head>\s*<script/)
   assert.match(await (await fetch(url, { headers: { accept: 'text/html', 'sec-fetch-dest': 'document' } })).text(), /__tasweer/)
@@ -150,7 +150,8 @@ test('сайт на Next открывается с редактором, и пр
   await api('apply', { said: {} })
   assert.match(read('app/page.jsx'), /Кофе/)
   // With the last draft written down nothing lies beside the site any more.
-  await until(() => !fs.readdirSync(path.join(root, '.tasweer/changed'), { recursive: true }).some((name) => name.endsWith('.json')), 'пустой папки')
+  const left = path.join(root, '.tasweer/changed')
+  await until(() => fs.readdirSync(left, { recursive: true }).filter((name) => name.endsWith('.json')).every((name) => fs.readFileSync(path.join(left, name), 'utf8') === 'null'), 'файлов без черновиков')
 
   // The code is changed past the editor: the page and the model have it.
   put('app/page.jsx', PAGE.replace('Чай', 'Сок'))

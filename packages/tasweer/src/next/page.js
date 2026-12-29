@@ -7,6 +7,29 @@ export const LINE = '/__tasweer/line'
 /** Runs in the page, so it may use nothing from this file. */
 function pageLine(address) {
   const Own = window.WebSocket
+  let own
+  const say = (event) => {
+    const words = JSON.stringify({ event, data: { since: performance.timeOrigin } })
+    own.readyState === Own.OPEN ? own.send(words) : own.addEventListener('open', () => own.send(words))
+  }
+  const SYNC = /"(action|type)":"sync"/
+  /** Whether the code of the browser is the newest, whatever has happened on the way. */
+  let isMended = false
+  /**
+   * Next tells of a change those who listen. A page that was only coming then has asked for the old code or got the old words of the server, and
+   * would stay with them. The first thing that it hears later is which code is the newest one. With webpack Next leaves it at that, but does what
+   * has to be done when it hears that this code has just been made. All the rest is known to our server.
+   */
+  const catchUp = (line) =>
+    line.addEventListener('message', function first({ data }) {
+      if (typeof data !== 'string' || !SYNC.test(data)) return
+      line.removeEventListener('message', first)
+      window.tasweerStands.then(() => {
+        isMended = Boolean(JSON.parse(data).hash)
+        if (isMended) line.dispatchEvent(new MessageEvent('message', { data: data.replace(SYNC, '"$1":"built"') }))
+        say('listening')
+      })
+    })
   /** Nothing changes under the hands of somebody who types right on the page. The editor says when it is over. */
   const patient = (line) => {
     const held = []
@@ -26,7 +49,7 @@ function pageLine(address) {
   window.WebSocket = new Proxy(Own, {
     construct(target, given, made) {
       const line = Reflect.construct(target, given, made)
-      if (/\/_next\/(webpack-)?hmr\b/.test(line.url)) patient(line)
+      if (/\/_next\/(webpack-)?hmr\b/.test(line.url)) patient(line), catchUp(line)
       return line
     },
   })
@@ -38,21 +61,25 @@ function pageLine(address) {
   }
   let isReady = false
   const open = () => {
-    const line = new Own(Object.assign(new URL(address, location.href), { protocol: location.protocol.replace('http', 'ws') }))
-    line.onopen = () => {
+    own = new Own(Object.assign(new URL(address, location.href), { protocol: location.protocol.replace('http', 'ws') }))
+    own.onopen = () => {
       // The server has started anew: what the page has may be old.
       if (isReady) return location.reload()
       isReady = true
-      line.send(JSON.stringify({ event: 'here', data: { since: performance.timeOrigin } }))
+      say('here')
     }
-    line.onmessage = async ({ data }) => {
-      const { event } = JSON.parse(data)
+    own.onmessage = async ({ data: words }) => {
+      const { event, data } = JSON.parse(words)
       if (event === 'caught' && window.tasweerState) window.tasweerState.caught++
-      if (event !== 'reload' && event !== 'again') return
+      const { appDir } = window.next ?? {}
+      const late = event === 'moved' ? data.at - performance.timeOrigin : -Infinity
+      const isOld = late > 0 && !(appDir && isMended)
+      // It takes a moment until a change has got to what the server makes. To ask once more for that costs nothing where the page stays as it is.
+      if (event !== 'reload' && event !== 'again' && !isOld && !(appDir && late > -3000)) return
       await window.tasweerTyping
-      event === 'again' ? again() : location.reload()
+      event === 'reload' || isOld ? location.reload() : again()
     }
-    line.onclose = () => setTimeout(open, 1000)
+    own.onclose = () => setTimeout(open, 1000)
   }
   open()
 
@@ -85,6 +112,14 @@ function pageFault() {
   /** The line between React and the tools of its makers. Whoever comes first makes it. */
   const hook = (window.__REACT_DEVTOOLS_GLOBAL_HOOK__ ??= { renderers: new Map(), supportsFiber: true, inject: () => count++, onScheduleFiberRoot() {}, onCommitFiberRoot() {}, onCommitFiberUnmount() {} })
   const { inject } = hook
+  /** There once React has taken over the page as it came. What Next itself lays over the page is React's too. */
+  window.tasweerStands = new Promise((done) => {
+    const { onCommitFiberRoot } = hook
+    hook.onCommitFiberRoot = function (_, root) {
+      if (root?.containerInfo === document || root?.containerInfo?.id === '__next') done()
+      return onCommitFiberRoot?.apply(this, arguments)
+    }
+  })
   const reacts = []
   hook.inject = function (react) {
     reacts.push(react)

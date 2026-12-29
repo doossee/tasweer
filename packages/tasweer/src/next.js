@@ -6,7 +6,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import MagicString from 'magic-string'
-import { aside } from './aside.js'
+import { aside, built } from './aside.js'
 import { readConfig } from './config.js'
 import { openDesk } from './desk.js'
 import { preview } from './draft.js'
@@ -66,13 +66,16 @@ async function listen(server, wanted, isOnly) {
   }
 }
 
+/** The checks of the project look through every folder that they are not told to leave out. */
+const UNCHECKED = '/* eslint-disable */ '
+
 /**
  * What the page is to be made of in place of the files on the disk, by the names that those files have beside the site.
  * @param {{ code: string, frames: string[] } | null} stage components on their own, and the files that show them in the place of a page
  */
 function copiesOf(project, resolve, stage) {
   const { root } = project
-  const wanted = new Map(stage ? [[addedAt(STAGE), stage.code]] : [])
+  const wanted = new Map(stage ? [[addedAt(STAGE), UNCHECKED + stage.code]] : [])
   const frames = stage?.frames ?? []
   const edited = [...new Set([...project.edits.map((e) => e.file), ...project.trial.keys()])]
   const pictures = edited.filter((file) => isPicture(file) && project.drawing(file))
@@ -103,7 +106,7 @@ function copiesOf(project, resolve, stage) {
         if (moved.size) askElsewhere(s, shown.ast, nameOf, home)
         if (frames.includes(file) && openFrame(s, shown.ast, beside(home, addedAt(STAGE)))) isOther = true
       })
-      if (isNew) return void wanted.set(addedAt(file), code)
+      if (isNew) return void wanted.set(addedAt(file), UNCHECKED + code)
       const full = path.join(root, file)
       if (isOther || shown !== mod) wanted.set(changedAt(file), JSON.stringify({ rev: revOf(project.disk(file)), code, map: { ...map, file: full, sources: [full] } }))
       return
@@ -140,8 +143,8 @@ function copiesOf(project, resolve, stage) {
  * @returns {Promise<{ url: string, close(): void }>}
  */
 export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = false, env }) {
-  const home = aside(root)
-  fs.writeFileSync(path.join(home, 'next-loader.cjs'), `module.exports = require(${JSON.stringify(LOADER)})\n`)
+  const [loader, dist] = [path.join(built(root), 'next-loader.cjs'), built(root, 'next')]
+  fs.writeFileSync(loader, `module.exports = require(${JSON.stringify(LOADER)})\n`)
   // In a folder of their own: Tailwind looks after all that lies beside them, and Next writes down beside our other files whatever it makes.
   const [classFile, touchFile] = ['tasweer-classes.txt', 'tasweer-touch.css'].map((name) => path.join(aside(root, 'styles'), name))
   if (!fs.existsSync(touchFile)) fs.writeFileSync(touchFile, '')
@@ -165,9 +168,12 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   const front = frontOf({ base: () => `${config?.basePath ?? ''}/` })
   /** The last time that a request on the server was answered as a state of the page asks. */
   let caughtAt = 0
-  const lines = linesTo((event, { since } = {}) => {
+  /** The last time that something of the site has become another. */
+  let movedAt = 0
+  const lines = linesTo((event, { since } = {}, answer) => {
     // What the server has made of the page was there before the page could listen.
-    if (event === 'here' && caughtAt >= since) lines.send('caught')
+    if (event === 'here' && caughtAt >= since) answer('caught')
+    if (event === 'listening') answer('moved', { at: movedAt })
   })
   const reload = () => lines.send('reload')
   /** Texts that the code of the site has read from the disk by itself. */
@@ -314,6 +320,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
       listening,
       resolve: async (source, importer) => resolve(source, importer),
       async refresh(files, said) {
+        movedAt = Date.now()
         if (files.some(isStyle)) fs.writeFileSync(touchFile, '')
         if (stage.isOn) await stage.draw()
         lay()
@@ -339,6 +346,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     lay()
     watcher ??= watch(root, (event, file) => {
       const rel = desk.project.rel(file)
+      movedAt = Date.now()
       if (/^next\.config\.\w+$/.test(rel)) return again()
       if (/^[tj]sconfig\b.*\.json$/.test(rel)) resolve.renew()
       desk.seen(event, file)
@@ -358,7 +366,7 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
     const { src = 'src' } = readConfig(root, {}, srcOf(root))
     running?.stop()
     proxy = null
-    const mine = (running = launch({ root, src, port, bundler, dist: '.tasweer/next', loader: path.join(home, 'next-loader.cjs'), options: { version, classFile, touchFile }, hosts: [] }, { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) }, heard))
+    const mine = (running = launch({ root, src, port, bundler, dist: path.relative(root, dist), loader, options: { version, classFile, touchFile }, hosts: [] }, { ...env, NODE_ENV: 'development', PORT: String(port), ...(bundler === 'turbopack' && { TURBOPACK: '1' }) }, heard))
     mine.gone.then((isLost) => {
       if (running === mine && isLost) [running, proxy] = [null, null]
     })

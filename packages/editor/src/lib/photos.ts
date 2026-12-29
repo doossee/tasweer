@@ -57,11 +57,12 @@ export function pictureIn({ doms }: TreeNode, draws = none): Element | null {
   return found.length === 1 ? found[0] : null
 }
 
-/** The address of a picture of the site. Null for one that only lives in the memory of the page. */
+const givenBy = (dom: Element) => (isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom))
+/** The address of a picture of the site. Null for one that is written out in the code, and for one that only lives in the memory of the page. */
 function addressIn(dom: Element): URL | null {
-  const given = isImage(dom) ? dom.getAttribute("src") || (dom as HTMLImageElement).currentSrc : behind(dom)
+  const given = givenBy(dom)
   const url = given ? URL.parse(given, dom.ownerDocument.baseURI) : null
-  return url?.protocol === "blob:" ? null : url
+  return url && /^(data|blob):$/.test(url.protocol) ? null : url
 }
 /** Next and Nuxt make a picture as large as the page wants it, and tell in its address which one it is: `/_next/image?url=%2Fphoto.png&w=640`, `/_ipx/w_640/photo.png`. */
 function made({ origin, pathname, searchParams }: URL): string | null {
@@ -75,8 +76,9 @@ function made({ origin, pathname, searchParams }: URL): string | null {
 export function sourceOf(dom: Element): string | null {
   if (isDrawing(dom)) return saidBy(dom)
   const url = addressIn(dom)
-  if (!url || url.protocol === "data:") return url && url.href
-  return made(url) ?? (url.origin === location.origin ? url.pathname + url.search : url.href)
+  if (url) return made(url) ?? (url.origin === location.origin ? url.pathname + url.search : url.href)
+  const given = givenBy(dom)
+  return given?.startsWith("data:") ? given : null
 }
 
 /** The other site that a picture comes from. */

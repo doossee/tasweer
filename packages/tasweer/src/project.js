@@ -9,7 +9,7 @@ import { aboutOf, stageAbout } from './about.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
-import { readCss, tailwindColors } from './styles.js'
+import { isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
 import { createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
@@ -915,7 +915,7 @@ export class Project {
   cssFile() {
     if (this.options.css) return path.join(this.root, this.options.css)
     for (const file of walk(this.src)) {
-      if (file.endsWith('.css') && /@import\s+["']tailwindcss|@tailwind\s+utilities/.test(fs.readFileSync(file, 'utf8'))) return file
+      if (isSheet(file) && tailwindIn(fs.readFileSync(file, 'utf8'))) return file
     }
     return null
   }

@@ -38,7 +38,6 @@ export function otherIn(dir) {
   const all = asked(dir)
   const name =
     has('pubspec.yaml') ? 'Flutter'
-    : 'next' in all ? 'Next.js'
     : 'react-native' in all ? 'React Native'
     : '@angular/core' in all ? 'Angular'
     : 'astro' in all ? 'Astro'

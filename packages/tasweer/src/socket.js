@@ -18,6 +18,8 @@ function frame(kind, bytes) {
   return Buffer.concat([head, bytes])
 }
 
+const inWords = (event, data) => frame(TEXT, Buffer.from(JSON.stringify({ event, data })))
+
 /** The next message of what has come. Null while a part of it is missing. */
 function nextIn(bytes) {
   if (bytes.length < 2) return null
@@ -46,7 +48,7 @@ function isOwn({ headers: { origin, host } }) {
   }
 }
 
-/** @param {(event: string, data: any) => void} heard what a page says */
+/** @param {(event: string, data: any, answer: (event: string, data?: object) => void) => void} heard what a page says, and a way to answer only that one */
 export function linesTo(heard) {
   const open = new Set()
   return {
@@ -70,7 +72,7 @@ export function linesTo(heard) {
           if (one.kind !== TEXT) continue
           try {
             const { event, data } = JSON.parse(one.said)
-            heard(event, data)
+            heard(event, data, (event, data = {}) => socket.write(inWords(event, data)))
           } catch {} // Not one of ours.
         }
       }
@@ -79,7 +81,7 @@ export function linesTo(heard) {
       if (head.length) read(Buffer.alloc(0))
     },
     send(event, data = {}) {
-      const bytes = frame(TEXT, Buffer.from(JSON.stringify({ event, data })))
+      const bytes = inWords(event, data)
       for (const socket of open) socket.write(bytes)
     },
     close() {
