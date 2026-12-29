@@ -139,7 +139,7 @@ test('место на сервере уже другое: ничего не от
   assert.equal(fs.existsSync(delivery.dir), false)
   // Nor is anything sent from the middle of a merge.
   fs.writeFileSync(path.join(mine.root, '.git/MERGE_HEAD'), mine.git('rev-parse', 'HEAD'))
-  assert.match((await start([await edit('src/карточка.tsx', text({ 3: 'правка\n' }))])).problem, /^В папке не закончено другое действие git/)
+  assert.match((await start([await edit('src/карточка.tsx', text({ 3: 'правка\n' }))])).problem, /^В папке не закончено слияние или перенос коммитов/)
 })
 
 test('правки рядом с незаконченным уходят вместе с ним, и об этом сказано', async () => {
