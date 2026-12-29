@@ -13,7 +13,7 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Model, type Place } from "@/lib/api"
-import { openingAt, seenPart, type Seen } from "@/lib/cuts"
+import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf } from "@/lib/frame"
@@ -416,7 +416,7 @@ export function DeviceFrame(props: Props) {
   useEffect(() => {
     const d = doc()
     const rect = rectOf(chosen)
-    const isAway = rect && (rect.bottom < 0 || rect.top > d!.documentElement.clientHeight || !seenPart(rect, openingAt(chosen[0].doms[0])))
+    const isAway = rect && (rect.bottom < 0 || rect.top > d!.documentElement.clientHeight || !partOf(chosen))
     if (isAway) chosen[0].doms[0].scrollIntoView({ block: 'center' })
     const now = rectOf(chosen)
     if (now) showIn(device.id, atScale(now))
@@ -824,13 +824,12 @@ export function DeviceFrame(props: Props) {
   /** A square frame would hide how round the block is. */
   const round = ({ doms }: TreeNode) => (doms.length === 1 ? lookOf(doms[0]).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown)) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
+  /** What a list has scrolled away lies behind other things, and nothing is drawn over them. */
   const openings: Seen = new Map()
-  /** The part of a block that is seen. What a list has scrolled away lies behind other things, and nothing is drawn over them. */
-  const seenOn = (r: Rect | null, dom: Element) => seenPart(r, openingAt(dom, openings))
   /** All copies of an element, of which one may be meant. */
   const outline = (id: string, kind: OutlineKind, label?: string, one?: TreeNode) =>
     tree?.byId.get(id)?.map((n, i) => {
-        const r = seenOn(rectOf([n]), n.doms[0])
+        const r = partOf([n], openings)
         return r && <Outline key={`${kind}${id}${i}`} kind={one && one !== n ? "twin" : kind} tone={toneOf(model, id)} style={{ ...place(r), borderRadius: round(n) }} label={(one ? one === n : i === 0) ? label : undefined} inside={onCanvas(r).top < 20} />
       })
 
@@ -843,7 +842,7 @@ export function DeviceFrame(props: Props) {
   const aimed = view && props.aim?.(view)
   const [held] = chosen[0]?.doms.length === 1 ? chosen[0].doms : []
   const handles = view && held && "style" in held && !editing && !drop && !aimed && !choice && props.handles?.({ ...view, dom: held as HTMLElement, tone: toneOf(model, selected!), opening: openingAt(held, openings), onTap: (e) => (onPointerDown(e), onPointerUp()), onPull: setPulling })
-  const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? (chosen.length ? seenOn(rectOf(chosen), chosen[0].doms[0]) : null)) : null
+  const anchor = props.bar && !editing && !drop && !aimed && !choice ? (part ?? partOf(chosen, openings)) : null
   const near = anchor && onCanvas(anchor)
   /** The block that is measured to: the one under the pointer, or the nearest one around that leaves any room. */
   const other = measuring && !pulling && pointer.current && anchor

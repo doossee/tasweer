@@ -4,7 +4,7 @@ import { cva } from "class-variance-authority"
 import { Button } from "@/components/ui/button"
 import { ProjectsSidebar } from "@/components/ProjectsSidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { inDesktop } from "@/lib/desktop"
+import { BACK, inDesktop } from "@/lib/desktop"
 import { freeKeyboard } from "@/lib/focus"
 import { KeysContext, keysWith } from "@/lib/keys"
 import { useList } from "@/lib/list"
@@ -102,14 +102,20 @@ export function App() {
     }
   }, [])
 
-  // Whoever comes back to the window may have merged a request meanwhile. A press on the site takes the focus into its frame, and no event tells that from leaving.
+  // Whoever comes back to the window may have merged a request meanwhile.
   const hasServer = Boolean(model?.git.server)
   useEffect(() => {
     if (!hasServer) return
+    const look = () => void lookAtGit().catch(() => {})
+    if (inDesktop) {
+      window.addEventListener(BACK, look)
+      return () => window.removeEventListener(BACK, look)
+    }
+    // In a browser a press on the site takes the focus into its frame, and no event tells that from leaving.
     let away = false
     const timer = setInterval(() => {
       const isHere = document.hasFocus()
-      if (away && isHere) lookAtGit().catch(() => {})
+      if (away && isHere) look()
       away = !isHere
     }, 1000)
     return () => clearInterval(timer)

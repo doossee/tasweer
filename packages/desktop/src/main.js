@@ -500,6 +500,7 @@ function createWindow() {
   window.on('focus', () => {
     app.dock?.setBadge('')
     projects.refresh()
+    views.get(settings.active)?.webContents.executeJavaScript("window.dispatchEvent(new Event('tasweer-back'))").catch(() => {})
     // Asking starts Claude Code, so it stops once the answer is yes.
     if (!claude?.busy && !claude?.signedIn) checkClaude()
   })
