@@ -32,6 +32,9 @@ const put = (file, text) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, text)
 }
+/** The words of a file, or null when it is a picture or the like. */
+const wordsOf = (bytes) => (bytes.includes(0) ? null : bytes.toString())
+const isSame = (a, b) => (a && b ? a.equals(b) : (a ?? null) === (b ?? null))
 const names = (list) => list.split('\0').filter(Boolean)
 const most = (words) => [...new Set(words)].sort((a, b) => words.filter((w) => w === b).length - words.filter((w) => w === a).length)[0]
 /** What went wrong, for the person. */
@@ -128,13 +131,14 @@ export class Delivery {
    *   changed(): void,
    *   heard(step: string, line: string): void,
    *   ready(): void,
-   * }} host `files` are the edits: `mine` is what they come to, for a picture its bytes, `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `typed`: words from the try before this one
+   *   same?(): void,
+   * }} host `files` are the edits: `mine` is what they come to, for a picture its bytes, `base` is what they were made on, `head` the last commit, `disk` the folder. `mixed` files hold changes of the person's own too. `waiting`: files with edits that have no place in the code of today. `requests`: what the person asked Claude for. `same`: the open request has it all already. `typed`: words from the try before this one
    */
   constructor(host) {
     this.host = host
     /** Tells one try from another. */
     this.key = randomUUID()
-    /** @type {'preparing' | 'ready' | 'sending' | 'sent' | 'failed' | 'stopped'} */
+    /** @type {'preparing' | 'ready' | 'sending' | 'sent' | 'same' | 'failed' | 'stopped'} */
     this.status = 'preparing'
     /** @type {Step[]} */
     this.steps = [{ id: 'copy', label: 'Правки на свежем коде', status: 'running' }]
@@ -150,12 +154,18 @@ export class Delivery {
     this.refused = null
     /** Files where the code on the server is another one by now. */
     this.clash = []
+    /** The branch to open where the person can say what stays, when it is not the one that the folder is on. */
+    this.elsewhere = null
     /** Files that also hold changes of the person's own, which had to come along. */
     this.mixed = host.files.filter((f) => f.mixed).map((f) => f.file)
     /** What the files of an open request would be without the work of others in it. */
     this.wanted = []
+    /** It has had to get what is new in the code that it is for. */
+    this.renewed = false
     /** Commits of the person's own that are not on the server yet. */
     this.extra = 0
+    /** The branch that the folder is on. */
+    this.here = null
     /** The last commit that the branch had on the server when the edits were laid. */
     this.known = null
     this.control = new AbortController()
@@ -168,6 +178,11 @@ export class Delivery {
   /** Nothing stands in the way: what fails without the edits too does not count. */
   get passed() {
     return this.steps.every((s) => s.status !== 'failed' || s.old)
+  }
+
+  /** There is a new commit to name, or a new request. */
+  get named() {
+    return this.files?.length > 0 || !this.known
   }
 
   step(id) {
@@ -205,7 +220,11 @@ export class Delivery {
   async start() {
     try {
       await this.plan()
-      await this.copy()
+      if (!(await this.copy())) {
+        this.status = 'same'
+        this.drop()
+        return this.host.same?.()
+      }
       await this.commit()
       this.set('copy', { status: 'ok' })
       this.find()
@@ -261,6 +280,10 @@ export class Delivery {
     }
   }
 
+  async count(...commits) {
+    return Number(await this.host.repo.call(['rev-list', '--count', ...commits]))
+  }
+
   /** Decides where the edits go: a branch of their own that starts from a lasting one, or the branch of a task the folder is on. */
   async plan() {
     const { repo, session } = this.host
@@ -273,21 +296,21 @@ export class Delivery {
     const head = await repo.ref('HEAD')
     if (!head) throw new Error('В репозитории ещё нет ни одного коммита.')
     const there = (name) => repo.ref(`refs/remotes/${this.server}/${name}`)
-    const count = async (...commits) => Number(await repo.call(['rev-list', '--count', ...commits]))
     const main = (await repo.call(['symbolic-ref', '--quiet', '--short', `refs/remotes/${this.server}/HEAD`]).catch(() => '')).slice(this.server.length + 1)
     const lasting = []
     for (const name of new Set([main, 'develop', 'dev', 'main', 'master'])) if (name && (await there(name))) lasting.push(name)
     const { sent } = session
     const last = sent && !sent.merged ? await this.bring(sent.branch) : null
+    this.here = branch
     const open = last && !(await repo.holds(`refs/remotes/${this.server}/${sent.target}`, sent)) ? sent : null
     if (branch && branch !== main && !LASTING.test(branch)) {
       let least = Infinity
       for (const name of lasting) {
-        const far = await count(`refs/remotes/${this.server}/${name}..HEAD`)
+        const far = await this.count(`refs/remotes/${this.server}/${name}..HEAD`)
         if (far < least) [least, this.target] = [far, name]
       }
       // Its place on the server has the same name, whatever it follows: a branch made from develop follows develop at first.
-      const extra = await count('--no-merges', 'HEAD', '--not', `--remotes=${this.server}`)
+      const extra = await this.count('--no-merges', 'HEAD', '--not', `--remotes=${this.server}`)
       const known = await this.bring(branch)
       Object.assign(this, { task: branch, from: head, join: known, known, extra, open: open?.branch === branch ? open : null })
       this.words.branch = branch
@@ -298,15 +321,17 @@ export class Delivery {
     } else {
       this.target = branch && (await there(branch)) ? branch : lasting[0]
       const join = await there(this.target)
-      if (join) Object.assign(this, { from: head, join, extra: await count('--no-merges', `${join}..HEAD`) })
+      if (join) Object.assign(this, { from: head, join, extra: await this.count('--no-merges', `${join}..HEAD`) })
     }
     if (!this.target) throw new Error('На сервере нет ветки, в которую можно предложить правки.')
   }
 
+  /** @returns whether there is anything to send */
   async copy() {
     const { repo, files } = this.host
     const { top, prefix } = await repo.place()
-    if (!files.length && !this.extra) throw new Error('Отправлять пока нечего.')
+    // Of an open request all may be taken back.
+    if (!files.length && !this.extra && !this.joined) throw new Error('Отправлять пока нечего.')
     if (this.stopped) throw new Stopped()
     Object.assign(this, { top, prefix, folder: prefix.replace(/\/$/, '') || '.' })
     // Some tools show the name of the folder, so it is the usual one.
@@ -320,19 +345,147 @@ export class Delivery {
       })
     }
     this.base = await this.git(['rev-parse', 'HEAD'])
-    await this.lay(files)
+    await this.settle()
     // This is all that goes into the commit: what is brought in later is only for the checks.
     await this.git(['add', '--all', '--', this.folder])
-    const changed = async (...range) => names(await this.git(['diff', '--name-only', '--no-renames', '-z', ...range], { raw: true }))
-    this.files = await changed('--cached', this.base)
-    if (!this.files.length && !this.extra) throw new Error(this.open ? 'Всё это уже отправлено.' : `Эти правки уже есть в ветке ${this.target}.`)
+    this.files = await this.changed('--cached', this.base)
+    if (!this.files.length && !this.extra && !this.renewed) {
+      if (this.open) return false
+      throw new Error(`Эти правки уже есть в ветке ${this.target}.`)
+    }
     const sent = this.joined ? this.open : null
     this.clean = sent?.base ?? this.base
     this.hooksPath = path.posix.normalize(await this.git(['config', '--default', '', 'core.hooksPath']))
-    this.commands = [...this.files, ...(sent ? await changed(sent.base, sent.commit) : [])].filter((f) => isCommand(f, this.host.checks) || f.startsWith(path.posix.join(this.hooksPath, '/')))
+    this.commands = [...this.files, ...(sent ? await this.changed(sent.base, sent.commit) : [])].filter((f) => isCommand(f, this.host.checks) || f.startsWith(path.posix.join(this.hooksPath, '/')))
     await this.disarm()
     await this.furnish()
     if (this.commands.length) this.set('copy', { note: `Правки меняют команды или настройки проекта: ${[...new Set(this.commands.map((f) => this.own(f)))].join(', ')}. Проверки идут с прежними, а хуки при коммите не запускаются.` })
+    return true
+  }
+
+  /** Files that differ, by their paths from the top. */
+  async changed(...range) {
+    return names(await this.git(['diff', '--name-only', '--no-renames', '-z', ...range], { raw: true }))
+  }
+
+  /** Lays the edits. An open request may not go together any more with the code that it is for, and then it gets what is new there first. */
+  async settle() {
+    const { repo } = this.host
+    const { open, base, extra, mixed } = this
+    let isClean = true
+    const lay = async (news) => {
+      Object.assign(this, { open, base, extra, clash: [], mixed: [...mixed], wanted: [] })
+      if (!isClean) {
+        await this.git(['add', '--all'])
+        await this.git([...QUIET, 'reset', '--quiet', '--hard', base])
+      }
+      isClean = false
+      if (!news || (await this.renew(news))) await this.lay(this.host.files)
+      this.mixed = [...new Set(this.mixed)]
+      return !this.clash.length
+    }
+    const news = open && !this.task ? await this.newsFor(open) : []
+    const isLaid = await lay()
+    if (isLaid && (!news.length || (await this.goesInto(news[0])))) return
+    for (const commit of news) if (await lay(commit)) return void (this.renewed = this.base !== base)
+    // The colleagues may look at it all the same.
+    if (isLaid) return void (await lay())
+    throw new Error(await this.obstacle(open && news[0]))
+  }
+
+  /** Why the edits cannot be laid, and what the person can do about it. */
+  async obstacle(news) {
+    const { host, open, target, clash } = this
+    const both = 'В этих файлах вы и коллеги изменили одно и то же.'
+    if (clash.some((file) => host.waiting?.includes(file))) return 'В этих файлах правки ждут вашего решения: код на их месте уже другой. Решите, что оставить, и отправьте ещё раз.'
+    if (!news || !(await host.repo.isIn(news, 'HEAD'))) {
+      if (!open || this.here === target) return `${both} Обновите ветку: по дороге можно будет выбрать, что оставить.`
+      this.elsewhere = target
+      return `${both} Откройте ветку ${target}, для которой эти правки: там можно будет выбрать, что оставить.`
+    }
+    this.elsewhere = open.branch
+    return `${both} Они поправили это в самом запросе. Откройте его ветку ${open.branch}: там можно выбрать, что оставить, и отправить ещё раз.`
+  }
+
+  /** What an open request may be brought up to: the newest code that it is for, and if that is not enough, the person's own commits over it. */
+  async newsFor({ target }) {
+    const { repo } = this.host
+    const [fresh, head] = await Promise.all([repo.ref(`refs/remotes/${this.server}/${target}`), repo.ref('HEAD')])
+    if (!fresh) return []
+    const hasOwn = this.joined && this.here === target && head !== fresh && (await repo.isIn(fresh, head))
+    return hasOwn ? [fresh, head] : [fresh]
+  }
+
+  /** Whether a server can merge what lies in the copy now. An old git does not tell. */
+  async goesInto(target) {
+    const { repo } = this.host
+    if (await repo.isIn(target, this.base)) return true
+    await this.git(['add', '--all', '--', this.folder])
+    const commit = await this.git(['commit-tree', await this.git(['write-tree']), '-p', this.base, '-m', 'Tasweer'])
+    return repo.goTogether(commit, target).catch(() => true)
+  }
+
+  /**
+   * What is new goes into the request, as if somebody had merged it there by hand. What both have changed becomes what the person has there by now: they have seen the new code.
+   * From then on it is as if the edits had been sent over that code.
+   * @returns whether that has worked out. Otherwise `clash` tells where it has not
+   */
+  async renew(news) {
+    const { repo, files, waiting = [] } = this.host
+    const { open, base: last, prefix } = this
+    const called = await repo.renames(open.base, news)
+    const was = new Map([...called].map(([old, file]) => [file, old]))
+    const at = (commit, file) => repo.bytes(commit, file, '')
+    const before = async (commit, file) => (await at(commit, file)) ?? (was.has(file) ? at(commit, was.get(file)) : null)
+    /** What was sent, as it is over the new code. */
+    const sent = new Map()
+    if (!(await repo.isIn(news, last))) {
+      const failed = await this.git([...QUIET, '-c', 'merge.directoryRenames=false', 'merge', '--quiet', '--no-ff', '--no-commit', news]).then(() => null, (error) => error)
+      const apart = await this.changed('--diff-filter=U')
+      if (failed && !apart.length) throw failed
+      // Commits of the person's own that went along with the edits may be what does not fit there, and the new code alone does not tell what they have become.
+      const isBlind = apart.length > 0 && (!this.joined || (news !== (await repo.ref('HEAD')) && (await this.count('--no-merges', open.base, '--not', news)) > 0))
+      for (const file of apart) {
+        const edit = files.find((f) => prefix + f.file === file)
+        const theirs = await at(news, file)
+        const mine = isBlind || (!edit && waiting.includes(this.own(file))) ? undefined : edit ? await this.asWanted(theirs, edit) : theirs
+        const next = mine === undefined ? undefined : await this.withMore(mine, await before(open.commit, file), await before(last, file))
+        if (next === undefined) this.clash.push(this.own(file))
+        else {
+          sent.set(file, mine)
+          next === null ? fs.rmSync(path.join(this.dir, file), { force: true }) : put(path.join(this.dir, file), next)
+        }
+      }
+      if (this.clash.length) return false
+      if (apart.length) await this.git(['add', '--all', '--', ...apart])
+      await this.git([...QUIET, 'commit', '--quiet', '--no-verify', '-m', `Merge branch '${this.target}' into ${open.branch}`])
+      this.base = await this.git(['rev-parse', 'HEAD'])
+      this.extra = await this.count('--no-merges', news, '--not', `--remotes=${this.server}`)
+    }
+    if (!this.joined) return true
+    for (const old of await this.changed(open.base, open.commit)) {
+      const file = called.get(old) ?? old
+      if (sent.has(file)) continue
+      const next = await this.withMore(...(await Promise.all([at(open.commit, old), at(open.base, old), at(news, file)])))
+      if (next !== undefined) sent.set(file, next)
+    }
+    this.open = { ...open, base: news, commit: await repo.commitOver(news, [...sent].map(([file, content]) => ({ file, content })), open.title, '') }
+    return true
+  }
+
+  /** An edited file over another version of it. Undefined when it does not lie there. */
+  async asWanted(theirs, { file, ...texts }) {
+    if (Buffer.isBuffer(texts.mine)) return isSame(theirs, texts.head) || isSame(theirs, texts.mine) ? texts.mine : undefined
+    const next = await this.over(theirs === null ? null : wordsOf(theirs), texts, file)
+    return next === null ? undefined : Buffer.from(next)
+  }
+
+  /** A file with all that others have added to an older version of it. Undefined when they do not go together. */
+  async withMore(mine, was, now) {
+    if (isSame(now, was) || isSame(now, mine)) return mine
+    const texts = [mine, was, now].map((bytes) => bytes && wordsOf(bytes))
+    const next = texts.includes(null) ? null : await this.host.repo.merge(...texts)
+    return next === null ? undefined : Buffer.from(next)
   }
 
   /** Claude may have written the edits, and commands of its own are not run: they stay as they are without the edits. */
@@ -365,7 +518,6 @@ export class Delivery {
       else if (next !== now) put(full, next)
     }
     if (open) await this.takeBack(open, [...files.map((f) => f.file), ...(this.host.waiting ?? [])])
-    if (this.clash.length) throw new Error('В этих файлах вы и коллеги изменили одно и то же. Обновите ветку: по дороге можно будет выбрать, что оставить.')
   }
 
   /** A picture goes as it is: there is nothing in it to put together. It takes the place of the one that the person has seen, or of the one that came from here before. */
@@ -533,7 +685,7 @@ export class Delivery {
     this.steps.push(
       ...(about ? [{ id: 'describe', label: 'Название и описание от Claude' }] : []),
       ...checksOf(this.dir, this.folder, this.host.checks),
-      ...(about ? [{ id: 'review', label: this.rules ? `Взгляд Claude по ${path.basename(this.rules)}` : 'Взгляд Claude' }] : []),
+      ...(about && this.host.files.length ? [{ id: 'review', label: this.rules ? `Взгляд Claude по ${path.basename(this.rules)}` : 'Взгляд Claude' }] : []),
     )
     for (const step of this.steps) step.status ??= this.host.off.includes(step.id) ? 'off' : 'waiting'
   }
@@ -740,7 +892,7 @@ export class Delivery {
     this.host.changed()
     try {
       const [branch, title] = [this.words.branch.trim(), this.words.title.trim()]
-      if (!title) throw new Error('Напишите название.')
+      if (!title && this.named) throw new Error('Напишите название.')
       if (!branch || !(await this.fits(branch))) throw new Error('Такое имя ветки не подойдёт: нужны латинские буквы, цифры, дефис и косая черта.')
       const now = await this.newest(branch)
       if (now && !this.open && !this.task) throw new Error(`Ветка ${branch} на сервере уже есть. Назовите свою иначе.`)
@@ -832,9 +984,9 @@ export class Delivery {
 
   /** For the editor: everything but the logs. */
   plain() {
-    const { key, status, target, problem, clash, mixed, extra, findings, task, open, passed, refused } = this
+    const { key, status, target, problem, clash, elsewhere, mixed, extra, renewed, named, findings, task, open, passed, refused } = this
     return {
-      key, status, target, problem, clash, mixed, extra, findings, passed, refused: Boolean(refused), task: Boolean(task), again: Boolean(open),
+      key, status, target, problem, clash, elsewhere, mixed, extra, renewed, named, findings, passed, refused: Boolean(refused), task: Boolean(task), again: Boolean(open),
       branch: this.words.branch, title: this.words.title, body: ['preparing', 'failed'].includes(status) ? null : this.shown('body'),
       // There is something to read of a check that has run.
       steps: this.steps.map(({ control, folder, ...step }) => ({ ...step, said: Boolean(this.logs.get(step.id)) })),

@@ -66,7 +66,8 @@ test('после ответа коллег правки уходят в ту ж�
   assert.equal(fs.existsSync(path.join(dir, 'options')), false)
   // Nothing new to send.
   session.sent = sent
-  assert.equal((await start([await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))], { session })).problem, 'Всё это уже отправлено.')
+  const again = await start([await edit('src/b.tsx', text({ 3: 'правка лучше\n' }))], { session })
+  assert.deepEqual([again.status, again.problem, fs.existsSync(again.dir)], ['same', '', false])
   // The request is taken, squashed into one commit, and the next edits start a branch of their own.
   colleague.git('checkout', '-q', 'develop')
   colleague.put('app/src/b.tsx', text({ 1: 'ещё чужое\n', 3: 'правка лучше\n', 15: 'коллега\n' }))

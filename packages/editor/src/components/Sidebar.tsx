@@ -46,11 +46,12 @@ type Props = {
 const FEW = 6
 
 /** Only what is worth a look: a set without edits says nothing. */
-function SessionState({ session: { working, status, edits } }: { session: Session }) {
+function SessionState({ session: { working, status, edits, sent } }: { session: Session }) {
   if (working) return <LoaderCircle data-end="" className="animate-spin text-component" />
   if (status === "empty") return null
   if (status === "applied" || status === "merged") return <Check data-end="" className="text-muted-foreground" />
-  if (status === "sent") return <GitPullRequestArrow data-end="" className="text-component" />
+  // The colour alone tells that it waits for the person.
+  if (status === "sent") return <GitPullRequestArrow data-end="" className={sent?.needs ? "text-custom" : "text-component"} />
   return (
     <span data-end="" className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
       {status === "saved" ? <GitBranch className="text-component" /> : <i className="size-1.5 rounded-full bg-custom" />}
