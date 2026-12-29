@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { ArrowDown, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Undo2 } from "lucide-react"
 
 import type { Say, Send } from "@/App"
@@ -6,17 +6,19 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
-import { lookAtGit, type Branch, type Git, type Model } from "@/lib/api"
+import { getNews, lookAtGit, type Branch, type Change, type Git, type Model } from "@/lib/api"
+import { titleOf, whenOf } from "@/lib/changes"
 import { inDesktop, tell } from "@/lib/desktop"
+import { cn } from "@/lib/utils"
 import { isHeldUp, madeIn, plural } from "@/lib/words"
 
 type Props = { model: Model; send: Send; say: Say; /** Both sides have changed the same things, or edits wait: the changes tell about it. */ onChanges(): void }
 
 const MANY = 8
 
-function news({ behind, ahead, upstream, branch, failed }: Git) {
+function news({ fresh, ahead, upstream, branch, failed }: Git) {
   if (!branch) return "Открыт отдельный коммит, а не ветка"
-  if (behind) return `${plural(behind, "новое изменение", "новых изменения", "новых изменений")} на сервере`
+  if (fresh) return plural(fresh, "новое изменение", "новых изменения", "новых изменений")
   if (failed) return "Не получилось узнать, есть ли новое"
   if (!upstream) return "Есть только на этом компьютере"
   return ahead ? `Новее, чем на сервере, на ${plural(ahead, "коммит", "коммита", "коммитов")}` : "Самая свежая версия"
@@ -75,11 +77,50 @@ export const ClashNote = ({ clash }: { clash: Clash }) => (
   </div>
 )
 
+/** How many changes there are, and a press tells which. */
+const Count = ({ open, className, children, onToggle }: { open: boolean; className?: string; children: ReactNode; onToggle(): void }) => (
+  <button type="button" aria-expanded={open} className={cn("flex items-center gap-0.5 rounded-sm text-xs whitespace-nowrap text-muted-foreground tabular-nums outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", className)} onClick={onToggle}>
+    {children}
+    <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+  </button>
+)
+
+/** What an update would bring, change by change. */
+function News({ from, count }: { from?: string; count: number }) {
+  const [changes, setChanges] = useState<Change[] | "failed" | null>(null)
+  // There may be more by now.
+  useEffect(() => {
+    getNews(from).then((r) => setChanges(r.changes), () => setChanges("failed"))
+  }, [from, count])
+  if (!changes) return <LoaderCircle className="mx-auto my-2 size-4 animate-spin text-muted-foreground" />
+  if (changes === "failed" || !changes.length) return <PanelNote className="py-1.5 pr-2 pl-8">{changes.length ? "Не получилось узнать, что нового." : "Сайт от этого не изменится: на сервере только соединили ветки."}</PanelNote>
+  return (
+    <ul data-news="" className="max-h-52 overflow-y-auto pb-1">
+      {changes.map(({ id, title, name, at }) => {
+        const { text, where } = titleOf(title)
+        return (
+          <li key={id} className="py-1 pr-2 pl-8">
+            <p className="wrap-break-word">
+              {text}
+              {where && <span className="ml-1.5 text-xs text-muted-foreground">{where}</span>}
+            </p>
+            <PanelNote>
+              {name ?? "Вы"}, {whenOf(at)}
+            </PanelNote>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** The branch the project's folder is on: is there anything new in it, and what other ones there are. */
 export function BranchHead({ model, send, say, onChanges }: Props) {
   const { git } = model
   const [branches, setBranches] = useState<Branch[] | null>(null)
-  const [choosing, setChoosing] = useState(false)
+  /** One list at a time: the menu has to stay in the window. */
+  const [list, setList] = useState<"news" | "base" | "branches" | null>(null)
+  const toggle = (name: typeof list) => setList((now) => (now === name ? null : name))
   const [query, setQuery] = useState("")
   const { moving, clash, move, back } = useBranch({ model, send, say, onChanges })
   useEffect(() => {
@@ -97,7 +138,13 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           <p className="truncate font-medium" title={git.branch ?? undefined}>
             {git.branch || "Без ветки"}
           </p>
-          <PanelNote title={git.failed ?? undefined}>{news(git)}</PanelNote>
+          {git.fresh > 0 ? (
+            <Count open={list === "news"} onToggle={() => toggle("news")}>
+              {news(git)}
+            </Count>
+          ) : (
+            <PanelNote title={git.failed ?? undefined}>{news(git)}</PanelNote>
+          )}
         </div>
         {(git.behind > 0 || (moving && !moving.from)) && (
           <Button size="sm" disabled={Boolean(moving)} onClick={() => move()}>
@@ -106,6 +153,7 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           </Button>
         )}
       </div>
+      {git.fresh > 0 && list === "news" && <News count={git.fresh} />}
       {git.behind > 0 && !clash && <PanelNote className="px-2 pb-1.5">Ваши правки и незаконченные файлы останутся.</PanelNote>}
       {clash && <ClashNote clash={clash} />}
       {git.dependencies && (
@@ -124,23 +172,30 @@ export function BranchHead({ model, send, say, onChanges }: Props) {
           Вернуть как было до обновления
         </RowButton>
       )}
-      {base && base.behind > 0 && (
-        <RowButton data-from={base.name} disabled={Boolean(moving)} title={`Ваша ветка получит свежий код из ${base.name}. Ваши правки и незаконченные файлы останутся.`} onClick={() => move({ from: base.name })}>
-          {moving?.from ? <LoaderCircle className="animate-spin" /> : <ArrowDown />}
-          <span className="flex-1 truncate">Взять новое из {base.name}</span>
-          <span className="text-xs text-muted-foreground tabular-nums">{plural(base.behind, "изменение", "изменения", "изменений")}</span>
-        </RowButton>
+      {base && base.fresh > 0 && (
+        <>
+          <div className="flex items-center">
+            <RowButton data-from={base.name} disabled={Boolean(moving)} title={`Ваша ветка получит свежий код из ${base.name}. Ваши правки и незаконченные файлы останутся.`} onClick={() => move({ from: base.name })}>
+              {moving?.from ? <LoaderCircle className="animate-spin" /> : <ArrowDown />}
+              <span className="flex-1 truncate">Взять новое из {base.name}</span>
+            </RowButton>
+            <Count open={list === "base"} className="px-2" onToggle={() => toggle("base")}>
+              {plural(base.fresh, "изменение", "изменения", "изменений")}
+            </Count>
+          </div>
+          {list === "base" && <News from={base.name} count={base.fresh} />}
+        </>
       )}
-      <RowButton aria-expanded={choosing} disabled={!others.length} className="disabled:opacity-40" onClick={() => setChoosing(!choosing)}>
+      <RowButton aria-expanded={list === "branches"} disabled={!others.length} className="disabled:opacity-40" onClick={() => toggle("branches")}>
         <span className="flex-1">Работать с другой веткой</span>
-        {!branches ? <LoaderCircle className="animate-spin" /> : choosing ? <ChevronDown /> : <ChevronRight />}
+        {!branches ? <LoaderCircle className="animate-spin" /> : list === "branches" ? <ChevronDown /> : <ChevronRight />}
       </RowButton>
-      {choosing && (
+      {list === "branches" && (
         <>
           {others.length > MANY && <Input autoFocus className="my-1" aria-label="Найти ветку" placeholder="Найти ветку" value={query} onChange={(e) => setQuery(e.target.value)} />}
           <div className="max-h-52 overflow-y-auto">
             {found.map((b) => (
-              <RowButton key={b.name} data-to={b.name} disabled={Boolean(moving)} title={b.remote ? `${b.name}: пока только на сервере` : b.name} onClick={async () => (await move({ branch: b.name })) && setChoosing(false)}>
+              <RowButton key={b.name} data-to={b.name} disabled={Boolean(moving)} title={b.remote ? `${b.name}: пока только на сервере` : b.name} onClick={async () => (await move({ branch: b.name })) && setList(null)}>
                 <span className="flex-1 truncate pl-6">{b.name}</span>
                 {b.remote && <span className="text-xs text-muted-foreground">с сервера</span>}
               </RowButton>
