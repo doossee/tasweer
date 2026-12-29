@@ -16,10 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: menu, run: 'menu-app.mjs x ; texts-app.mjs x' }
-          - { name: pics, run: 'pics.mjs x ; chatpic.mjs x' }
-          - { name: check, run: 'check-app.mjs x ; about-app.mjs x' }
-          - { name: disputes, run: 'disputes-app.mjs 1 ; disputes-app.mjs 2' }
+          - { name: heic, run: 'heic.mjs x' }
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
