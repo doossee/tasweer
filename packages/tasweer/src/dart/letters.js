@@ -1,10 +1,9 @@
 // How a text looks. What it is told is a style in layers: one that has a name, `titleLarge` of the theme, or one that the code makes,
 // `GoogleFonts.inter(fontSize: 16)`, and what is changed in it on the way to the text, `titleLarge?.copyWith(fontSize: 20)`.
-import { knowSize } from '../classes.js'
 import { children } from '../nodes.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
 import { addedAs, argOf, bare, canBeConst, chosenIn, isSure, madeIn, pathOf, placesOf, textOf, themed, typeAround, valueOf } from './values.js'
-import { color, number, size, weight } from './measures.js'
+import { color, named, number, size, weight } from './measures.js'
 
 /**
  * One step from a style to the one that a text gets. `node` is all of it, `inner` the style that it begins with, and `call` what is told there, `names` by which names.
@@ -15,17 +14,12 @@ import { color, number, size, weight } from './measures.js'
  * @typedef {{ layers: Layer[], root: object | null, type: string | null }} Style the last word first. `root` is what all of them begin with, and `type` its name
  */
 
-/** The colour of a text and its size are written in the same way, so a constant that is a size has to be known for one. */
-const named = (value) => {
-  if (value?.includes('.') && /^[A-Z]/.test(value)) knowSize(value)
-  return value
-}
 const picked = (type, words) => ({
   read: (node) => Object.keys(words).find((key) => words[key] === chosenIn(node)) ?? null,
   write: (value) => ({ text: `${type}.${words[value]}`, isConst: true }),
 })
 /** What a style says: how the look begins to say it, what TextStyle calls it, and how its value is said. */
-const PARTS = {
+export const PARTS = {
   fontSize: ['text-', 'fontSize', { ...size, read: (node, d) => named(size.read(node, d)) }],
   weight: ['font-', 'fontWeight', weight],
   color: ['text-', 'color', color],
@@ -50,7 +44,7 @@ const CALLED = {
 const OWN = Object.fromEntries(Object.entries(PARTS).map(([property, [, name]]) => [property, { name, place: -1 }]))
 const called = new WeakMap()
 /** @returns {Record<string, Called>} */
-function namesOf(told) {
+export function namesOf(told) {
   if (!called.has(told)) {
     const places = told.filter((one) => !one.named)
     called.set(told, Object.fromEntries(Object.entries(CALLED).flatMap(([property, [type, name]]) => {
@@ -324,7 +318,7 @@ function retype(pen, d, whole, style, util) {
   visit(whole)
 }
 
-/** The look of a text that is told its style at the end of such a path. @returns {import('./look.js').Part} */
+/** The look of a text that is told its style at the end of such a path. @returns {import('./parts.js').Part} */
 export const letters = (path) => ({
   props: PROPS,
   read(d) {

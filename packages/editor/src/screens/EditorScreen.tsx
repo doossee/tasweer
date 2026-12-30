@@ -54,7 +54,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, isFlutter, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, isFlutter, isHolder, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -70,6 +70,7 @@ import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, turnsOf } from "@/lib/properties"
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
+import { withRoom } from "@/lib/sides"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
@@ -497,7 +498,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${wanted}`) : undefined)
       })
       // What comes with another icon is about that one, and not about the one that is still there.
-      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, e, icon))
+      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
       const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
@@ -528,7 +529,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     open(key, cell = {}, part) {
       // One that is edited on the site starts with a part of it that can be seen, best of all in the copy that was selected.
       const own = isStaged(model, key) || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
-      const first = own.find((n) => n === part) ?? own.find((n) => chosen && chainOf(n).includes(chosen)) ?? own[0]
+      let first = own.find((n) => n === part) ?? own.find((n) => chosen && chainOf(n).includes(chosen)) ?? own[0]
+      // A box that only holds a button is as large as that, and it is the button that is meant.
+      while (first && first !== part && isHolder(first.doms[0], first.id)) {
+        const inside = first.children.filter((n) => own.includes(n))
+        if (inside.length !== 1) break
+        first = inside[0]
+      }
       origin.current = { ...(entered && origin.current ? origin.current : { id: current, copy }), key, part: first?.id }
       setEntered(key)
       setCell({ ...model.components[key].cva?.defaults, ...cell })

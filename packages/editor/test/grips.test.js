@@ -69,6 +69,18 @@ test('a padding is pulled by its side, with a key together with the others', () 
   assert.equal(pull(card, 'pr', { x: -8 }), 'bg-card pl-6 pr-8 py-4')
 })
 
+test('the dots of a button lie over the bars of its padding, and both can be taken', () => {
+  const button = subject(block({ paddingRight: '24px', paddingLeft: '24px', backgroundColor: 'rgb(240, 180, 0)', borderTopLeftRadius: '12px' }, () => ({ width: 358, height: 48 })), 'bg-primary px-6 rounded-xl')
+  const keys = gripsOf(button, edgesOf(button)).map((grip) => grip.key)
+  assert.ok(keys.indexOf('tl') > keys.indexOf('pl') && keys.indexOf('bl') > keys.indexOf('pl'))
+})
+
+test('a side that belongs to something in the block has nothing to pull', () => {
+  const field = block({ paddingTop: '12px', paddingRight: '16px', paddingBottom: '12px', paddingLeft: '16px', backgroundColor: 'rgb(255, 255, 255)' }, () => ({ width: 300, height: 48 }))
+  const keys = (more) => gripsOf(subject(field, 'bg-card', more), edgesOf(subject(field, 'bg-card'))).map((grip) => grip.key).filter((key) => /^p/.test(key)).sort()
+  assert.deepEqual([keys(), keys({ taken: ['pl'] })], [['pb', 'pl', 'pr', 'pt'], ['pb', 'pr', 'pt']])
+})
+
 test('a hand goes by what the app counts its sizes in', () => {
   const steps = Object.fromEntries([0, 8, 12, 16, 20, 24, 32].map((n) => [n, n]))
   const theme = { ...old, any: true, plain: true, spacing: { ...steps, 1: 1 }, radius: steps, maxW: {}, screens: {} }

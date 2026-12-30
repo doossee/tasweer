@@ -22,7 +22,7 @@ import { goOut, OUT } from './outside.js'
 import { Gone, onceIn, onceInData } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
-import { filesIn, placesOf, Shadow, usedOn } from './shadow.js'
+import { filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
 import { stuck, unmade } from './troubles.js'
 import { isWords } from './words.js'
 
@@ -85,8 +85,8 @@ export function entryOf(root, options = {}) {
 export async function startFlutter(root, { version, sdk }, { base = '/', port, doing }) {
   const logger = { info: (text) => console.log(text), error: (text) => console.error(text) }
   const listeners = new Set()
-  /** What the page has to know when it is loaded, and what it hears later. */
-  let places = { version: 0, files: {} }
+  /** What the page has to know when it is loaded, and what it hears later: where the widgets are, and which of them wear the look of another one. */
+  let places = { version: 0, files: {}, wears: {} }
   /** What the app may still say, though the code does not any more. */
   let gone = new Gone()
   /** The code that the app has begun with, the last time that it did. */
@@ -98,14 +98,16 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const listening = new Promise((done) => (answers = done))
   let shadow, runner, desk
 
+  const NONE = { text: null, places: [], wears: {} }
   /** The code of a file as the page is to show it, and where its widgets are then. */
   const shownIn = (project, file) => {
     const mod = project.isModule(file) ? project.readOrNull(file) : null
-    if (!mod) return { text: project.isCode(file) || isText(file) || project.edits.some((e) => e.file === file) ? project.shownText(file) : null, places: [] }
+    if (!mod) return { ...NONE, text: project.isCode(file) || isText(file) || project.edits.some((e) => e.file === file) ? project.shownText(file) : null }
     // The file may have changed on the disk, and the drafts go on in it.
     project.follow(new Map([[file, mod]]))
     const live = project.shown(mod)
-    return { text: unmarked(live.code), places: placesOf(live) }
+    const places = placesOf(live)
+    return { text: unmarked(live.code), places, wears: wearsOf(live, places) }
   }
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
   /** What the app is made of, and the data that it takes along. Pictures it asks for one by one. */
@@ -140,14 +142,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     // While other files come into the folder, the edits for them are not those of the project yet.
     const { page: project } = desk
     const texts = new Map()
-    const told = {}
+    const [told, wears] = [{}, {}]
     let hasOther = false
     for (const file of files) {
       if (!isPart(file)) continue
-      const now = isThere(project, file) ? shownIn(project, file) : { text: null, places: [] }
+      const now = isThere(project, file) ? shownIn(project, file) : NONE
       if (now.text === null && isThere(project, file)) hasOther = shadow.copy(file) || hasOther
       else texts.set(file, now.text)
-      if (isDart(file)) told[file.slice(4)] = now.places
+      if (isDart(file)) [told[file.slice(4)], wears[file.slice(4)]] = [now.places, now.wears]
     }
     if (!hasOther && ![...texts].some(([file, text]) => hadOf(project, file) !== text)) return desk.project.problem
     const version = places.version + 1
@@ -157,8 +159,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     shadow.number(version, project.added())
     for (const edit of project.edits) if (edit.type === 'picture' && edit.piece) for (const word of [edit.was, edit.code]) pictured.add(word)
     gone = gone.after(changes.map(([file, was, is]) => [was, is, !isDart(file)]), (words) => shadow.says(words))
-    tell('places', { version, files: told, gone: gone.told((pattern) => shadow.like(pattern)) })
-    places = { version, files: { ...places.files, ...told } }
+    tell('places', { version, files: told, wears, gone: gone.told((pattern) => shadow.like(pattern)) })
+    places = { version, files: { ...places.files, ...told }, wears: { ...places.wears, ...wears } }
     return run(version, changes.some((change) => isOther(project, ...change)))
   }
   /** Refuses an edit that the app cannot be made with: it would stand among the others and never be seen. */
@@ -168,13 +170,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     // Code that was wrong before says nothing about this edit.
     if (!runner.isOpen || project.showOriginal || project.problem) return
     const before = new Map(files.map((file) => [file, hadOf(project, file)]))
-    const [{ files: at }, had] = [places, gone]
+    const [{ files: at, wears }, had] = [places, gone]
     const problem = await show(files)
     if (!problem) return
     shadow.put(before)
-    places = { ...places, files: at }
+    places = { ...places, files: at, wears }
     gone = had
-    tell('places', { version: places.version, files: Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), at[file.slice(4)] ?? []])), gone: gone.told((pattern) => shadow.like(pattern)) })
+    const as = (known, none) => Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), known[file.slice(4)] ?? none]))
+    tell('places', { version: places.version, files: as(at, []), wears: as(wears, {}), gone: gone.told((pattern) => shadow.like(pattern)) })
     const [first] = problemsIn(problem)
     const said = problem.slice(0, LONGEST)
     if (first?.phrase) throw new BuildError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.', said)
@@ -238,23 +241,23 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()], args: desk.options.args })
-  const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.added(), drawings: project.drawings(), drawn: SVG })
+  const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.added(), drawings: project.drawings(), drawn: SVG, fields: project.fielded() })
   make()
   const phrases = [...project.phrases().files].filter(isPart)
   const files = [...new Set([...filesIn(root), ...phrases.filter(isWords), ...project.created(), ...project.edits.map((e) => e.file).filter(isPart)])]
   shadow.tidy(files)
-  const told = {}
+  const [told, wears] = [{}, {}]
   for (const file of files) {
-    const { text, places: at } = shownIn(project, file)
+    const { text, places: at, wears: worn } = shownIn(project, file)
     if (text === null) {
       shadow.copy(file)
       continue
     }
     shadow.put(new Map([[file, text]]))
-    if (isDart(file)) told[file.slice(4)] = at
+    if (isDart(file)) [told[file.slice(4)], wears[file.slice(4)]] = [at, worn]
   }
   for (const file of project.data()) if (!shadow.texts.has(file)) shadow.texts.set(file, project.disk(file))
-  places = { version: 0, files: told }
+  places = { version: 0, files: told, wears }
 
   project.compile = (files) => inTurn(() => compile(files))
 

@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MARKED } from '../dart/lex.js'
-import { isDart } from '../dart/module.js'
+import { isDart, librariesNow } from '../dart/module.js'
+import { wornBy } from '../dart/uses.js'
 import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
 import { shapeOf } from '../slots.js'
@@ -66,6 +67,9 @@ export function isForBrowsers(page, codes) {
   return Boolean(page) && (!PLAIN_PAGE.test(page) || OWN_SCRIPT.test(page) || codes.some((code) => OF_BROWSERS.test(code) && !/\bclass DefaultFirebaseOptions\b/.test(code)))
 }
 
+/** A field of Material with another decoration and other letters. All else that it is told stays. */
+const FIELDED = `(dynamic was, dynamic decoration, dynamic style, dynamic align) => fields.InputDecorator(key: was.key, decoration: decoration, baseStyle: style, textAlign: align, ${['textAlignVertical', 'isFocused', 'isHovering', 'expands', 'isEmpty', 'child'].map((name) => `${name}: was.${name}`).join(', ')})`
+
 export class Shadow {
   /**
    * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, scripts: string[], args?: string[] }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, `scripts` the addresses of what the page needs, and `args` what the project adds to `flutter run`
@@ -101,9 +105,9 @@ export class Shadow {
 
   /**
    * Makes all that the app needs beside its own code. `units` are those that it counts its sizes in, `counted` is the library that has them, `added` is what it adds to its theme, and
-   * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`.
+   * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`. `fields` is the library that its fields to write in are from.
    */
-  make({ takesArgs, units = [], counted = '', added, drawings = [], drawn = '' }) {
+  make({ takesArgs, units = [], counted = '', added, drawings = [], drawn = '', fields = null }) {
     const { root, dir, name } = this
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
     for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
@@ -119,6 +123,7 @@ export class Shadow {
     this.number(0, added)
     const more = [
       units.length && `units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}`,
+      fields && `fielded: (made: ${FIELDED}, form: (dynamic round, dynamic side) => fields.OutlineInputBorder(borderRadius: round, borderSide: side), all: (dynamic context) => fields.Theme.of(context).inputDecorationTheme)`,
       drawings.length && `drawn: (dynamic was, String address) => drawings.SvgPicture(drawings.SvgNetworkLoader(address), ${drawings.map((one) => `${one}: was.${one}`).join(', ')})`,
     ].filter(Boolean)
     const { phone, isOnlyThere } = usedOn(root)
@@ -131,7 +136,7 @@ export class Shadow {
     const here = `town: (name: ${JSON.stringify(town)}, country: '${country}', latitude: ${latitude}, longitude: ${longitude})`
     // An extension works whatever name its library goes by.
     write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
-${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}${parts.map(({ file }, i) => `import '${file}' as part${i};\n`).join('')}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
+${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}${fields ? `import '${fields}' as fields;\n` : ''}${parts.map(({ file }, i) => `import '${file}' as part${i};\n`).join('')}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
 import 'bridge.dart';
 import 'phone.dart';
@@ -337,7 +342,7 @@ export function placesOf(mod) {
   }
   const homes = new Map()
   return all.map((el) => {
-    const { id, at, tag, pieces, node, way, row } = el
+    const { id, at, tag, pieces, node, way, row, thing, how } = el
     while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
     const place = at - gone
     while (line + 1 < starts.length && starts[line + 1] <= place) line++
@@ -349,10 +354,38 @@ export function placesOf(mod) {
     return {
       at: `${line + 1}:${place - starts[line] + 1}`, id, tag,
       sum: sumOf(unmarked(code.slice(node.start, node.end))), own: sumOf(unmarked(own + code.slice(from, node.end))), inside: inside.length ? sumOf(inside.join()) : '',
-      home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : {}),
+      home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : {}), ...(isOurs(thing) ? { of: nameOf(thing, how) } : {}),
       ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}),
     }
   })
+}
+
+const isOurs = (thing) => Boolean(thing?.unit.path.startsWith(`${librariesNow().root}/`))
+/** A widget of the project by its file, its name and its constructor. */
+const nameOf = ({ unit, name }, how) => `${path.relative(librariesNow().root, unit.path).split(path.sep).join('/')} ${name}${how && `.${how}`}`
+/**
+ * Which widgets in one of the project wear what a copy of that is told of its look. A button is told all of it at once, and is a box, a button in that, and words.
+ * @param {object} mod the file as it is shown, with its `places`
+ * @returns {Record<string, Record<string, string[]>>} `{ 'lib/button.dart AppButton': { 'lib/button.dart:40:16': ['bg', 'radius'] } }`
+ */
+export function wearsOf(mod, places) {
+  const { libraries, root } = librariesNow()
+  const unit = libraries.unit(path.join(root, mod.file))
+  if (!unit) return {}
+  // What the project knows of a file is what is on the disk, or what Claude has made of it. The first is what all in it is called by.
+  const ids = unit.code === unmarked(mod.code) ? new Map(places.map(({ at, id }) => [at, id])) : null
+  const all = {}
+  for (const name of mod.components.keys()) {
+    const thing = unit.things.get(name)
+    for (const how of thing?.ways.keys() ?? []) {
+      const found = {}
+      for (const { takes = [], props } of wornBy(thing, how, { libraries, root }).parts) {
+        for (const at of takes) (found[ids?.get(at) ?? `${mod.file}:${at}`] ??= []).push(...props)
+      }
+      if (Object.keys(found).length) all[nameOf(thing, how)] = found
+    }
+  }
+  return all
 }
 
 /** Files of `lib`, those too that are not code. */

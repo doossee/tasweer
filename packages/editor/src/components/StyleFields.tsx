@@ -102,6 +102,8 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   }
 
   const elsewhere = (property: string) => when === null && slots.some((slot) => isElsewhere(slot, property) || slot.busy?.includes(property))
+  /** One line says of a whole frame that the code decides about it. */
+  const isSaid = (property: string) => /^border([TRBL]|Color)$/.test(property) && elsewhere(property) && elsewhere("borderWidth")
   const varied = [...new Set(slots.flatMap(variesIn).map(calledIn))]
 
   const row = (property: string): ReactNode => {
@@ -162,7 +164,7 @@ export function StyleFields({ title, slots, theme, colors, resolveColor, width, 
   /** What has a colour but no letters is a drawing. */
   const groupOf = (property: string) => (property === "color" && only && !only.includes("fontSize") ? "look" : PROPERTIES[property].group)
   const parts = (Object.keys(GROUPS) as Group[]).map((name) => {
-    const all = (name === "space" ? [...SPACE] : propertiesOf(theme).filter((p) => groupOf(p) === name)).filter(allowed)
+    const all = (name === "space" ? [...SPACE] : propertiesOf(theme).filter((p) => groupOf(p) === name)).filter((p) => allowed(p) && !isSaid(p))
     const visible = all.filter((p) => some(...(isBox(p) ? codesOf(p) : [p])) || (when === null && (isBox(p) || usual.includes(p))) || adding.includes(p) || (!isBox(p) && elsewhere(p)))
     return { name, visible, missing: all.filter((p) => !visible.includes(p)) }
   })
@@ -260,12 +262,16 @@ function SpaceFields({ box, slots, theme, style, fresh, find, placeOf, onPreview
   const step = (code: Side) => (mixed(code) ? null : stepOf(all[0][code]))
   const themeOf = (code: Side, property = box + code) => themeFor(theme, property, all[0][code]?.util, slots[0])
   const now = (code: Side) => (style ? String(Math.round((Number.parseFloat(style[`${css}${CSS[code]}` as "color"]) || 0) / unitIn(themeOf(code), style))) : "")
-  const uneven = step("l")?.name !== step("r")?.name || step("t")?.name !== step("b")?.name
+  const isTaken = (code: Side) => slots.some((slot) => slot.taken?.includes(box + code))
+  /** Two sides that nothing here sets may differ by themselves. */
+  const differ = (one: Side, other: Side) => !isTaken(one) && !isTaken(other) && (step(one)?.name !== step(other)?.name || (!step(one) && !mixed(one) && !mixed(other) && now(one) !== now(other)))
+  const uneven = differ("l", "r") || differ("t", "b")
   const [open, setOpen] = useState(false)
   const apart = open || uneven
 
-  const pairs = apart ? EDGES.map(([code, label, Icon]) => ({ codes: [code] as Side[], label, Icon })) : PAIRS
-  const propertyFor = (codes: Side[]) => box + (codes.length > 1 ? (codes[0] === "l" ? "x" : "y") : codes[0])
+  /** The sides that a field is about, those first that can be seen. */
+  const pairs = (apart ? EDGES.map(([code, label, Icon]) => ({ codes: [code] as Side[], label, Icon })) : PAIRS).flatMap(({ codes, ...pair }) => (codes.every(isTaken) ? [] : { ...pair, codes: codes.toSorted((a, b) => Number(isTaken(a)) - Number(isTaken(b))) }))
+  const propertyFor = (codes: Side[]) => box + (codes.length > 1 ? (codes[0] === "l" || codes[0] === "r" ? "x" : "y") : codes[0])
   const placed = (classes: string, codes: Side[]) => placeOf(classes, ...new Set(codes.flatMap((code) => chainTo(box + code))))
   const set = (codes: Side[], util: string | null) => give((classes) => sideChanges({ box, codes }, classes, placed(classes, codes), util))
 

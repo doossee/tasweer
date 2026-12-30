@@ -12,6 +12,20 @@ import { read } from './syntax.js'
 /** What stands behind brackets, `const` and signs that there is a value. */
 export const bare = (node) => (['Brackets', 'Sure', 'Const'].includes(node?.type) ? bare(node.value) : node)
 export const textOf = ({ code }, { start, end }) => code.slice(start, end)
+/** Tells the line and the column of a place in the code, both from one. */
+export function linesOf(code) {
+  const starts = [0]
+  for (let at = code.indexOf('\n'); at >= 0; at = code.indexOf('\n', at + 1)) starts.push(at + 1)
+  return (at) => {
+    let [a, b] = [0, starts.length - 1]
+    while (a < b) {
+      const mid = (a + b + 1) >> 1
+      if (starts[mid] <= at) a = mid
+      else b = mid - 1
+    }
+    return { line: a + 1, column: at - starts[a] + 1 }
+  }
+}
 
 /** A value of another file, read on its own. */
 export function readValue(text) {

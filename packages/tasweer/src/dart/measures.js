@@ -1,4 +1,5 @@
 // Ways to say one value of a look: how it is read in Dart, and how it is written.
+import { knowSize } from '../classes.js'
 import { alien } from './pen.js'
 import { chosenIn, colorIn, colorOf, numberOf, sizeIn, sizeOf } from './values.js'
 
@@ -9,6 +10,11 @@ export const size = {
 export const color = {
   read: (node, { at, colors }) => colorOf(node, at, colors),
   write: (value, { at }) => colorIn(value, at),
+}
+/** The colour of a text and its size are written in the same way, and so are those of a line, so a constant that is a size has to be known for one. */
+export const named = (value) => {
+  if (value?.includes('.') && /^[A-Z]/.test(value)) knowSize(value)
+  return value
 }
 /** So many times a size, whatever it is counted in. */
 const times = (said, n) => said.replace(/^[\d.]*\d/, (amount) => String(Math.round(amount * n * 1000) / 1000))

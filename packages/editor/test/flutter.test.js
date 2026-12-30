@@ -6,10 +6,12 @@ import { shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
-const { plainTrouble } = await import('../src/lib/flutter.ts')
-const { isDeaf, isStaged, onlyInAll, quickOf, usualOf } = await import('../src/lib/kinds.ts')
+const { isHolder, mean, plainTrouble } = await import('../src/lib/flutter.ts')
+const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
 const { propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, typeWords } = await import('../src/lib/names.ts')
+const { preview } = await import('../src/lib/preview.ts')
+const { withRoom } = await import('../src/lib/sides.ts')
 const { homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
 const { nameOf } = await import('../src/lib/words.ts')
 
@@ -39,6 +41,13 @@ test('of a widget only that is shown which it can be told', () => {
   assert.deepEqual(onlyInAll([card, card], true, true), ['stretch'])
   assert.deepEqual([isDeaf(model, widget('lib/main.dart', 'MaterialApp')), isDeaf(model, widget(HOME, 'Text'))], [true, false])
   assert.ok(!isStaged(model, model.insertable[0].key), 'there is no page with its variants')
+})
+
+test('a copy that is told its look is changed right where it stands', () => {
+  const told = (...can) => ({ id: 'a', tag: 'PayButton', component: 'pay', className: { target: 'a', classes: '', parts: [], can } })
+  assert.deepEqual([hasOwnLook(model, told('bg', 'radius')), hasOwnLook(model, told('stretch')), hasOwnLook(model, widget(HOME, 'AppButton')), hasOwnLook({ ...model, platform: 'react' }, told('bg'))], [true, false, false, false])
+  // Of a button that counts most which is seen first.
+  assert.deepEqual(quickOf(told('fontSize', 'weight', 'bg', 'color', 'w', 'h', 'p', 'radius')), ['bg', 'color', 'fontSize', 'radius'])
 })
 
 test('steps are plain numbers and names of the project, without what only a site has', () => {
@@ -108,6 +117,51 @@ test('what stands for the widgets is read as the tree of any page', () => {
 test('a widget floats only when the app says so', () => {
   const { root } = page([['a'], ''], [['b'], 'absolute'])
   assert.deepEqual(root.children.map((dom) => [lookOf(dom).position, lookOf(dom).color]), [['static', 'red'], ['absolute', 'red']])
+})
+
+/** One element of such a page with more of a look, and with what the app says of it. */
+function stand(ids, look, said = {}) {
+  const [dom] = page([ids, '']).root.children
+  Object.assign(dom.ownerDocument.defaultView.getComputedStyle(dom), look, { getPropertyValue: (name) => said[name] ?? '' })
+  return Object.assign(dom, { getAttribute: () => null })
+}
+
+test('a copy wears the look of what is in it, and the box around that has none of it', () => {
+  // The copy of a button and the box that it begins with are one element, and the button in that is what is painted.
+  const dom = stand(['copy', 'box'], { backgroundColor: 'rgb(255, 0, 0)', borderTopLeftRadius: '12px', paddingLeft: '24px' }, { '--lent': 'bg/0 radius/0' })
+  const seen = (id) => {
+    mean([id])
+    const { backgroundColor, borderTopLeftRadius, paddingLeft } = lookOf(dom)
+    return [backgroundColor, borderTopLeftRadius, paddingLeft]
+  }
+  assert.deepEqual([seen('copy'), seen('box')], [['rgb(255, 0, 0)', '12px', '24px'], ['rgba(0, 0, 0, 0)', '0px', '24px']])
+  assert.deepEqual([isHolder(dom, 'copy'), isHolder(dom, 'box'), isHolder(stand(['copy', 'box'], {}), 'box')], [false, true, false])
+  mean([])
+})
+
+test('a side that an icon in a field takes for itself is not offered', () => {
+  const field = { id: 'a', tag: 'TextField', component: null, className: { target: 'a', classes: '', parts: [], can: ['p'] } }
+  const taken = (said) => slotOf(model, field, stand(['a'], {}, said)).taken
+  assert.deepEqual([taken({ '--taken': 'pl pr' }), taken({})], [['pl', 'pr'], undefined])
+})
+
+test('one side of a room that nobody has told goes to the code with the others', () => {
+  const here = (classes, platform = 'flutter') => ({ platform, elements: { a: { className: { classes } } } })
+  const look = { paddingTop: '20px', paddingRight: '12px', paddingBottom: '12.004px', paddingLeft: '12px', marginTop: '0px', marginRight: '0px', marginBottom: '0px', marginLeft: '8px' }
+  const dom = Object.assign(stand(['a'], look), { style: {} })
+  const room = (classes, changes, platform) => withRoom(here(classes, platform), { type: 'class', target: 'a', changes }, () => dom).room
+  const p = { t: 20, r: 12, b: 12, l: 12 }
+  assert.deepEqual(room('', { '/pl': 'pl-32' }), { p })
+  assert.deepEqual(room('bg-primary', { '/px': 'px-24', '/mt': 'mt-4' }), { p, m: { t: 0, r: 0, b: 0, l: 8 } })
+  // What the code says is known, and what only goes away needs nothing. A site has its sides one by one.
+  assert.deepEqual([room('py-4', { '/pl': 'pl-32' }), room('', { '/pl': null }), room('', { '/bg': 'bg-primary' }), room('', { '/pl': 'pl-32' }, 'react')], [undefined, undefined, undefined, undefined])
+  // The room is that from before anything was tried on.
+  const styles = dom.ownerDocument.defaultView.getComputedStyle(dom)
+  Object.defineProperty(styles, 'paddingLeft', { get: () => dom.style.paddingLeft || '12px' })
+  preview([dom], { paddingLeft: '32px' })
+  assert.equal(lookOf(dom).paddingLeft, '32px')
+  assert.deepEqual(room('', { '/pl': 'pl-32' }), { p })
+  preview([], null)
 })
 
 test('what two sides have made of a widget is asked about in the words of a person', async () => {

@@ -121,7 +121,7 @@ export function unitOf(file, code, tree = read(code).file) {
     if (line.type === 'Import') unit.imports.push(broughtBy(line))
     else if (line.type === 'Export') unit.exports.push(broughtBy(line))
     else if (line.type === 'Part') unit.parts.push(line.address.value)
-    else if (line.type === 'PartOf') unit.of = line.address?.value ?? null
+    else if (line.type === 'PartOf') unit.of = line.address?.value ?? line.name
     else if (line.type === 'Class') add(classOf(line, code, unit))
     else if (line.type === 'Alias') add({ sort: 'type', name: line.name, kind: kindOf(line.of) })
     else if (line.type === 'NamedFunction') add({ sort: 'function', name: line.name, kind: kindOf(line.returns), note: noteAbove(code, line.start), ...(isStyle(line.returns) && { told: toldOfStyle(line, code) }) })
@@ -157,6 +157,8 @@ export class Libraries {
     this.contexts = new WeakMap()
     this.styles = new WeakMap()
     this.palettes = new WeakMap()
+    /** The files that the parts of others belong to. */
+    this.mains = new Map()
     /** Goes up whenever a file of the project has something else for others, or takes something else from them. */
     this.version = 0
   }
@@ -213,10 +215,20 @@ export class Libraries {
     return (line.file ??= { path: this.where(line.uri, from) }).path
   }
 
+  /** The file that a part belongs to. Older ones only say its name, `part of shop;`, and it is the other file that knows where its parts are. */
+  mainOf({ path: file, of }) {
+    if (/\.dart$/.test(of)) return this.unit(this.where(of, file))
+    const has = (unit) => Boolean(unit?.parts.some((uri) => this.where(uri, unit.path) === file))
+    const known = this.units.get(this.mains.get(file))
+    return has(known) ? known : ([...this.units.values()].find(has) ?? null)
+  }
   /** The file that a part belongs to, and all of its parts. */
   libraryOf(unit) {
-    const main = unit.of ? (this.unit(this.where(unit.of, unit.path)) ?? unit) : unit
-    return main.parts.length ? [main, ...main.parts.flatMap((uri) => this.unit(this.where(uri, main.path)) ?? [])] : [main]
+    const main = (unit.of && this.mainOf(unit)) || unit
+    if (!main.parts.length) return [main]
+    const parts = main.parts.flatMap((uri) => this.unit(this.where(uri, main.path)) ?? [])
+    for (const { path: file } of parts) this.mains.set(file, main.path)
+    return [main, ...parts]
   }
 
   /**

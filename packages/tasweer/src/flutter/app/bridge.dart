@@ -57,18 +57,23 @@ typedef Given = Map<String, Object? Function(BuildContext)>;
 /// Makes the widget of a drawing anew, with the one at another address.
 typedef Drawn = Widget Function(dynamic was, String address);
 
+/// Makes what Material has around a field to write in: all of it anew with another decoration, or a form with such corners and such a line. `all` is what
+/// the theme says of every field.
+typedef Fielded = ({Widget Function(dynamic was, dynamic decoration, dynamic style, dynamic align) made, Object Function(dynamic round, dynamic side) form, Object Function(BuildContext context) all});
+
 /// Begins before the app does. [version] tells which code runs, [home] is the folder that it is in, and [phone] is what the app is used on.
 /// An app may count its sizes in something that grows with the screen, and [units] tell how many pixels one of each is. What it adds to its theme is read by [added], and [given] is there for
 /// what it keeps beside that.
-/// Drawings of lines come with a package, and [drawn] is there when the app has that.
-void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added, Given Function()? given, Drawn? drawn}) {
+/// Drawings of lines come with a package, and [drawn] is there when the app has that. So is [fielded] when it has fields of Material.
+void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added, Given Function()? given, Drawn? drawn, Fielded? fielded}) {
   _look
     ..version = version
     ..home = home
     ..units = units
     ..added = added
     ..given = given
-    ..drawn = drawn;
+    ..drawn = drawn
+    ..fielded = fielded;
   WidgetsApp.debugAllowBannerOverride = false;
   // An app that has an opinion about its addresses goes on with that.
   ui_web.debugDefaultUrlStrategyOverride = _address;
@@ -89,7 +94,11 @@ void begin(int Function() version, String home, {required TargetPlatform phone, 
     }
     timer.cancel();
     WidgetsBinding.instance.addObserver(hand);
-    binding.addPersistentFrameCallback((_) => _look.later());
+    binding.addPersistentFrameCallback((_) {
+      _look
+        ..arrive()
+        ..later();
+    });
     _look.later();
   });
 }
@@ -284,6 +293,18 @@ class _Box {
   /// What keeps the room inside of it.
   RenderObjectElement? room;
 
+  /// What the words and the icons in it have their look from when they are told none: `DefaultTextStyle` and `IconTheme`.
+  Element? letters;
+  Element? icons;
+
+  /// The look that such words have.
+  Map<String, String> around = const {};
+
+  /// A field to write in: what is around it, what paints its ground and its frame, and what is written there.
+  Element? field;
+  RenderObjectElement? ground;
+  RenderObjectElement? written;
+
   /// The window over the page that it is in, or 0. The code that has opened that is not asked again.
   int over = 0;
 
@@ -302,7 +323,7 @@ class _Box {
     kind,
     [for (final double n in [rect.left, rect.top, rect.width, rect.height]) _short(n)],
     made,
-    css.entries.map((MapEntry<String, String> e) => '${e.key}:${e.value}').join(';'),
+    {...around, ...css}.entries.map((MapEntry<String, String> e) => '${e.key}:${e.value}').join(';'),
     text,
     scroll,
     if (margin case final EdgeInsets m) [_short(m.top), _short(m.right), _short(m.bottom), _short(m.left)] else null,
@@ -379,6 +400,9 @@ class _Way {
     container: container ?? this.container,
   );
 
+  /// The box that all of this is in, side by side with nothing.
+  _Box? get whole => isAlone && waiting.isEmpty ? box : null;
+
   static bool _holdsOne(RenderObject ro) => ro is RenderObjectWithChildMixin<RenderObject>;
 }
 
@@ -394,6 +418,12 @@ class _Tried {
       room = box.room,
       container = box.container,
       shown = box.shown,
+      letters = _Double.of(box.letters),
+      icons = _Double.of(box.icons),
+      field = _Double.of(box.field),
+      ground = box.ground,
+      written = box.written,
+      around = box.around,
       isIcon = box.kind == 'svg';
   final Map<String, String> css;
   final EdgeInsets? margin;
@@ -404,6 +434,12 @@ class _Tried {
   final RenderObjectElement? room;
   final Element? container;
   final Element? shown;
+  final _Double? letters;
+  final _Double? icons;
+  final _Double? field;
+  final RenderObjectElement? ground;
+  final RenderObjectElement? written;
+  final Map<String, String> around;
   final bool isIcon;
   Map<String, Object?> look = const {};
 
@@ -415,6 +451,28 @@ class _Tried {
   Widget? ownPicture;
   Widget? wornPicture;
   String? address;
+}
+
+/// A widget of the app, and another one that stands there for it while a look is tried on.
+class _Double {
+  _Double._(this.element);
+  static _Double? of(Element? element) => element == null ? null : _Double._(element);
+  final Element element;
+  Widget? own;
+  Widget? worn;
+}
+
+/// Paints the frame of a shape that is tried on.
+class _Edge extends CustomPainter {
+  _Edge(this.shape, this.direction);
+  final ShapeBorder shape;
+  final TextDirection? direction;
+
+  @override
+  void paint(Canvas canvas, Size size) => shape.paint(canvas, Offset.zero & size, textDirection: direction);
+
+  @override
+  bool shouldRepaint(_Edge before) => before.shape != shape || before.direction != direction;
 }
 
 /// What is taken out of a look, piece by piece.
@@ -474,6 +532,7 @@ class _Rest {
   static Color? _colorOf(Object? c) => c is List<Object?> ? Color.fromARGB((c[3]! as num).round(), (c[0]! as num).round(), (c[1]! as num).round(), (c[2]! as num).round()) : null;
 }
 
+const List<String> _ofLetters = ['font-size', 'color', 'font-family', 'font-weight', 'line-height', 'letter-spacing', 'font-style', 'text-decoration-line', 'text-align'];
 const List<String> _corners = ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'];
 List<String> _sidesOf(String name) => ['$name-top', '$name-right', '$name-bottom', '$name-left'];
 
@@ -489,6 +548,7 @@ class _Look {
   Added Function()? added;
   Given Function()? given;
   Drawn? drawn;
+  Fielded? fielded;
   String _measured = '{}';
   Timer? _resized;
 
@@ -530,6 +590,40 @@ class _Look {
   Object? _letterTheme;
   String? _fault;
   String? _told;
+
+  /// Buttons, cards and themes go from one look to another little by little. After an edit that would show the old look once more, and a person has chosen the new one already.
+  void arrive() {
+    final int now = version();
+    if (now != _arrived) {
+      _leftToEnd = _arrived == null ? 0 : 3;
+      _arrived = now;
+    }
+    if (_leftToEnd == 0) return;
+    // The app may draw a frame of its own before the one that brings the new code.
+    _leftToEnd--;
+    SchedulerBinding.instance.addPostFrameCallback((_) => _end(WidgetsBinding.instance.rootElement!));
+  }
+
+  int? _arrived;
+  int _leftToEnd = 0;
+
+  void _end(Element e) {
+    if (e is StatefulElement && e.state is ImplicitlyAnimatedWidgetState) {
+      // ignore: invalid_use_of_protected_member
+      final AnimationController way = (e.state as ImplicitlyAnimatedWidgetState).controller;
+      if (way.isAnimating) way.value = way.upperBound;
+    }
+    if (e is RenderObjectElement) _still(e.renderObject);
+    e.visitChildElements(_end);
+  }
+
+  /// The frame of a field has a way of its own from one form to another.
+  static void _still(RenderObject ro) {
+    final CustomPainter? painter = ro is RenderCustomPaint ? ro.foregroundPainter : null;
+    if (painter.runtimeType.toString() != '_InputBorderPainter') return;
+    final Object way = ((painter as dynamic).borderAnimation as CurvedAnimation).parent;
+    if (way is AnimationController && way.isAnimating) way.value = way.upperBound;
+  }
 
   /// Tells the page about the next frames together: one that moves changes sixty times a second.
   void later() {
@@ -664,6 +758,10 @@ class _Look {
       next = next.with_(over: key);
     }
     if (!_hasTheme && name == 'Theme') _paint(widget);
+    if (widget is DefaultTextStyle) _surround(next.whole, e, widget);
+    if (widget is IconTheme) next.whole?.icons = e;
+    if (name == 'InputDecorator') next.whole?.field = e;
+    if (name == '_Decorator' || name == '_BorderContainer') _field(next.box, e, name);
     if (name == '_InkFeatures' && e is RenderObjectElement) _inks.add(e.renderObject);
     if (name == 'SvgPicture') next = next.with_(picture: _addressOf((widget as dynamic).bytesLoader) ?? '', shown: e);
     if (name == 'VectorGraphic') next = next.with_(picture: next.picture ?? _addressOf((widget as dynamic).loader) ?? '');
@@ -715,6 +813,7 @@ class _Look {
     final Rect rect = MatrixUtils.transformRect(matrix, room);
     final bool isText = ro is RenderParagraph || ro is RenderEditable;
     final _Box? last = way.box;
+    if (ro is RenderEditable && last != null) _writeIn(last, e, ro);
     if (way.waiting.isEmpty && last != null && way.isAlone && last.isBare && (ro is RenderParagraph || ro is RenderImage || _isGround(e, ro))) {
       if (ro is RenderImage) last.shown = way.shown;
       _settle(last, e, ro, rect);
@@ -851,7 +950,7 @@ class _Look {
 
   /// The look of a box, in the words of a page.
   void _dress(_Box box, RenderObjectElement e, RenderObject ro, {required bool isOwn}) {
-    if (!isOwn && _isOfAnother(box, ro)) return;
+    if (!isOwn && (box.field != null || _isOfAnother(box, ro))) return;
     final Map<String, String> css = box.css;
     void say(String name, String value) => css.putIfAbsent(name, () => value);
     box.parts.add(e);
@@ -1073,28 +1172,86 @@ class _Look {
     final InlineSpan span = ro.text;
     final TextStyle? style = _styleOf(span);
     final double size = ro.textScaler.scale(style?.fontSize ?? 14);
-    say('font-size', _px(size));
-    if (style?.color != null) say('color', _css(style!.color!));
     // Others may stand over its own words for now, or another letter over that of an icon.
     final InlineSpan own = e.widget is RichText ? (e.widget as RichText).text : span;
     if (box.kind == 'svg') {
+      say('font-size', _px(size));
+      if (style?.color != null) say('color', _css(style!.color!));
       box.glyph = _glyphOf(own) ?? box.glyph;
       // Its box may be larger than the icon: a field gives 48 pixels to the one before its words.
       say('--tasweer-icon', _px(size));
       return;
     }
     box.text = own.toPlainText(includePlaceholders: false, includeSemanticsLabels: false);
-    say('font-weight', '${(style?.fontWeight ?? FontWeight.w400).value}');
-    if (style?.fontStyle == FontStyle.italic) say('font-style', 'italic');
-    if (style?.letterSpacing != null) say('letter-spacing', _px(style!.letterSpacing!));
-    if (style?.fontFamily != null) say('font-family', _familyOf(style!));
-    final double? height = style?.height;
-    say('line-height', height == null || height == 0 ? 'normal' : _px(size * height));
+    _tell(style, size, say);
     final TextDecoration? line = style?.decoration;
     if (line != null && line != TextDecoration.none) say('text-decoration-line', line == TextDecoration.lineThrough ? 'line-through' : 'underline');
     say('text-align', ro.textAlign.name);
     say('white-space', ro.softWrap ? 'pre-wrap' : 'pre');
     if (ro.overflow == TextOverflow.ellipsis) say('text-overflow', 'ellipsis');
+  }
+
+  /// All that a page would otherwise take from what is around the words.
+  void _tell(TextStyle? style, double size, void Function(String, String) say) {
+    say('font-size', _px(size));
+    if (style?.color != null) say('color', _css(style!.color!));
+    say('font-weight', '${(style?.fontWeight ?? FontWeight.w400).value}');
+    say('font-style', style?.fontStyle == FontStyle.italic ? 'italic' : 'normal');
+    say('letter-spacing', style?.letterSpacing == null ? 'normal' : _px(style!.letterSpacing!));
+    if (style?.fontFamily != null) say('font-family', _familyOf(style!));
+    final double? height = style?.height;
+    say('line-height', height == null || height == 0 ? 'normal' : _px(size * height));
+  }
+
+  /// The words in a button are told its look, and not the button itself. While another one is tried on, it still says its own.
+  void _surround(_Box? box, Element e, DefaultTextStyle widget) {
+    if (box == null) return;
+    box.letters = e;
+    final _Double? double = _tried[box.key]?.letters;
+    final TextStyle style = double != null && identical(widget, double.worn) ? (double.own! as DefaultTextStyle).style : widget.style;
+    final TextScaler scaler = e.getInheritedWidgetOfExactType<MediaQuery>()?.data.textScaler ?? TextScaler.noScaling;
+    final Map<String, String> css = {};
+    _tell(style, scaler.scale(style.fontSize ?? 14), (String name, String value) => css[name] = value);
+    box.around = css;
+  }
+
+  /// Material paints the ground of a field and its frame out of what it is decorated with, and only the parts of it know what that comes to with the theme.
+  void _field(_Box? box, Element e, String name) {
+    if (box?.field == null) return;
+    if (name == '_BorderContainer') box!.ground = _firstOf(e);
+    if (_tried.containsKey(box!.key)) return;
+    final Map<String, String> css = box.css;
+    final dynamic part = e.widget;
+    try {
+      if (name == '_Decorator') {
+        final EdgeInsets room = (part.decoration.contentPadding as EdgeInsetsGeometry).resolve(TextDirection.ltr);
+        css['padding'] = _four(room.top, room.right, room.bottom, room.left);
+        // An icon at an end of a field has its own room there, and that of the field does not count.
+        final List<String> taken = [if (part.decoration.prefixIcon != null) 'pl', if (part.decoration.suffixIcon != null) 'pr'];
+        if (taken.isNotEmpty) css['--taken'] = taken.join(' ');
+        return;
+      }
+      if ((part.fillColor as Color).a > 0) css['background-color'] = _css(part.fillColor as Color);
+      final (BorderSide line, bool isOutline) = (part.border.borderSide as BorderSide, part.border.isOutline as bool);
+      if (line.style != BorderStyle.none && line.width > 0 && line.color.a > 0) css[isOutline ? 'border' : 'border-bottom'] = '${_px(line.width)} solid ${_css(line.color)}';
+      css['border-radius'] = _round((part.border.borderRadius as BorderRadiusGeometry).resolve(TextDirection.ltr));
+    } catch (_) {
+      // A form of the app itself, or one without corners.
+    }
+  }
+
+  /// The words in a field have a look that the field is told.
+  void _writeIn(_Box box, RenderObjectElement e, RenderEditable ro) {
+    box.written = e;
+    if (box.letters != null) return;
+    if (_tried[box.key] case final _Tried tried) {
+      box.around = tried.around;
+      return;
+    }
+    final TextStyle? style = ro.text?.style;
+    final Map<String, String> css = {'text-align': ro.textAlign.name};
+    _tell(style, ro.textScaler.scale(style?.fontSize ?? 14), (String name, String value) => css[name] = value);
+    box.around = css;
   }
 
   String _familyOf(TextStyle style) => [for (final String name in [?style.fontFamily, ...?style.fontFamilyFallback]) '"$name"', 'Roboto', 'sans-serif'].join(', ');
@@ -1277,6 +1434,10 @@ class _Look {
     _takeOff(tried);
     final Element? c = tried.container;
     if (c != null && c.mounted && identical(c.widget, tried.worn)) _swap(c, tried.own!);
+    for (final _Double double in [?tried.letters, ?tried.icons, ?tried.field]) {
+      if (double.element.mounted && identical(double.element.widget, double.worn)) _swap(double.element, double.own!);
+    }
+    if (tried.field != null) _repaint(tried);
     _showOwn(tried);
   }
 
@@ -1288,7 +1449,7 @@ class _Look {
 
   /// Everything as the widgets say it. A container stays as it is, for another look to take the place of this one.
   void _takeOff(_Tried tried) {
-    for (final RenderObjectElement e in [...tried.parts, ?tried.keeper]) {
+    for (final RenderObjectElement e in [...tried.parts, ?tried.keeper, ?tried.written]) {
       if (e.mounted) _restore(e);
     }
     if (tried.outer case final RenderObjectElement e when e.mounted && tried.look.keys.any(_isPlace)) _replace(e);
@@ -1322,17 +1483,151 @@ class _Look {
         }
       }
     }
+    if (tried.written != null) _putField(tried, left);
     if (tried.outer case final RenderObjectElement e when e.mounted) _place(e.renderObject, left);
     if (tried.keeper case final RenderObjectElement e when e.mounted && left.has(_sidesOf('margin'))) {
       final RenderPadding ro = e.renderObject as RenderPadding;
       ro.padding = left.sides('margin', ro.padding.resolve(ro.textDirection ?? TextDirection.ltr));
     }
     for (final RenderObjectElement e in tried.parts) {
-      if (left.isEmpty) return;
+      if (left.isEmpty) break;
       // Of several paddings only one is what the widget has been told.
       final bool isOther = tried.room != null && !identical(e, tried.room) && (e.renderObject is RenderPadding || e.renderObject is RenderSliverPadding);
       if (e.mounted && !isOther) _putOn(e, left);
     }
+    _putAround(tried, left);
+  }
+
+  /// What is left of a look is for the words in it. A button has one colour for them and for its icons, unless it is told another one for those.
+  void _putAround(_Tried tried, _Rest left) {
+    final Color? had = tried.letters == null ? null : (_ownOf(tried.letters!) as DefaultTextStyle).style.color;
+    Color? ink;
+    _double(tried.letters, !left.has(_ofLetters) ? null : (Widget own) {
+      final DefaultTextStyle was = own as DefaultTextStyle;
+      final TextStyle now = _lettered(was.style, left);
+      ink = now.color;
+      return DefaultTextStyle(
+        key: was.key,
+        style: now,
+        textAlign: TextAlign.values.asNameMap()[left.word('text-align')] ?? was.textAlign,
+        softWrap: was.softWrap,
+        overflow: was.overflow,
+        maxLines: was.maxLines,
+        textWidthBasis: was.textWidthBasis,
+        textHeightBehavior: was.textHeightBehavior,
+        child: was.child,
+      );
+    }, (Widget a, Widget b) => (a as DefaultTextStyle).style == (b as DefaultTextStyle).style && a.textAlign == b.textAlign);
+    _double(tried.icons, ink == null || ink == had ? null : (Widget own) {
+      final IconTheme was = own as IconTheme;
+      return was.data.color == had ? IconTheme(key: was.key, data: was.data.copyWith(color: ink), child: was.child) : was;
+    }, (Widget a, Widget b) => (a as IconTheme).data == (b as IconTheme).data);
+  }
+
+  Widget _ownOf(_Double double) => identical(double.element.widget, double.worn) ? double.own! : double.element.widget;
+
+  /// Puts another widget in the place of one, or that one back when there is no other.
+  void _double(_Double? double, Widget Function(Widget own)? make, bool Function(Widget a, Widget b) isAlike) {
+    if (double == null || !double.element.mounted) return;
+    final Element e = double.element;
+    // The app may have made it anew in the meantime.
+    double.own = _ownOf(double);
+    final Widget next = make == null ? double.own! : make(double.own!);
+    if (isAlike(e.widget, next)) return;
+    double.worn = identical(next, double.own) ? null : next;
+    _made[next] = _made[double.own!];
+    _swap(e, next);
+  }
+
+  // --- Fields ---------------------------------------------------------------------------------------------------------------------
+
+  /// A field gets the decoration that the code will tell it, and its words get their letters.
+  void _putField(_Tried tried, _Rest left) {
+    final RenderObjectElement e = tried.written!;
+    TextStyle? was;
+    TextStyle? now;
+    TextAlign? align;
+    if (e.mounted && left.has(_ofLetters)) {
+      final RenderEditable ro = e.renderObject as RenderEditable;
+      was = ((e.widget as dynamic).inlineSpan as InlineSpan).style ?? const TextStyle();
+      now = _lettered(was, left);
+      align = TextAlign.values.asNameMap()[left.word('text-align')];
+      if (ro.text case final InlineSpan own when own.style != now) {
+        ro
+          ..text = _styled(own, now)
+          ..strutStyle = StrutStyle.fromTextStyle(now, forceStrutHeight: true);
+      }
+      ro.textAlign = align ?? ro.textAlign;
+    }
+    final bool isDressed = left.has(['background-color', ..._sidesOf('padding'), ..._corners, for (final String side in _sidesOf('border')) ...['$side-width', '$side-color']]);
+    _double(tried.field, fielded == null || (now == null && !isDressed) ? null : (Widget own) {
+      final dynamic field = own;
+      final dynamic dress = _decorated(field.decoration, left, tried.css);
+      final TextStyle? style = field.baseStyle as TextStyle?;
+      if (now == null) return fielded!.made(field, dress, style, field.textAlign);
+      final dynamic all = fielded!.all(tried.field!.element);
+      // What stands there until somebody writes goes along where it has letters of its own, but a whole style is only about what is written.
+      final bool isWhole = tried.look.containsKey('font-family');
+      TextStyle? beside(dynamic said, dynamic usual, {bool isLabel = false}) => isWhole || said == null || identical(said, usual) ? null : _along(said as TextStyle, was!, now!, isBeside: true, isLabel: isLabel);
+      final TextStyle? hint = beside(dress.hintStyle, all.hintStyle);
+      final TextStyle? label = beside(dress.labelStyle ?? (dress.labelText != null || dress.label != null ? const TextStyle() : null), all.labelStyle, isLabel: true);
+      return fielded!.made(field, dress.copyWith(hintStyle: hint, labelStyle: label), _along(style ?? const TextStyle(), was!, now), align ?? field.textAlign);
+    }, (Widget a, Widget b) => a == b || _isSameField(a, b));
+    if (isDressed) _repaint(tried);
+  }
+
+  static bool _isSameField(dynamic a, dynamic b) =>
+      a.decoration == b.decoration && a.baseStyle == b.baseStyle && a.textAlign == b.textAlign && identical(a.child, b.child) && a.isEmpty == b.isEmpty && a.isFocused == b.isFocused && a.isHovering == b.isHovering && a.expands == b.expands;
+
+  /// Material does not paint a field again when only its ground is another one.
+  void _repaint(_Tried tried) {
+    if (tried.ground case final RenderObjectElement e when e.mounted) {
+      _still(e.renderObject);
+      e.renderObject.markNeedsPaint();
+    }
+  }
+
+  /// What has changed from one style to the next, in another one. What stands [isBeside] the words keeps its colour, and a hint is like them by itself where it
+  /// says nothing.
+  static TextStyle _along(TextStyle style, TextStyle was, TextStyle now, {bool isBeside = false, bool isLabel = false}) {
+    T? next<T>(T? from, T? to, T? own) => from == to || (isBeside && !isLabel && own == null) ? null : to;
+    return style.copyWith(
+      fontSize: next(was.fontSize, now.fontSize, style.fontSize),
+      color: isBeside ? null : next(was.color, now.color, style.color),
+      fontFamily: isBeside ? null : next(was.fontFamily, now.fontFamily, style.fontFamily),
+      fontWeight: next(was.fontWeight, now.fontWeight, style.fontWeight),
+      height: next(was.height, now.height, style.height),
+      letterSpacing: next(was.letterSpacing, now.letterSpacing, style.letterSpacing),
+      fontStyle: next(was.fontStyle, now.fontStyle, style.fontStyle),
+      decoration: next(was.decoration, now.decoration, style.decoration),
+    );
+  }
+
+  /// What a field is decorated with, with another look. [css] is how it looks now.
+  dynamic _decorated(dynamic was, _Rest left, Map<String, String> css) {
+    dynamic next = was;
+    final Color? ground = left.color('background-color');
+    if (ground != null) next = next.copyWith(filled: true, fillColor: ground);
+    if (left.has(_sidesOf('padding'))) {
+      final List<double> all = [for (final RegExpMatch m in RegExp(r'-?[\d.]+').allMatches(css['padding'] ?? '')) double.parse(m[0]!)];
+      next = next.copyWith(contentPadding: left.sides('padding', all.length == 4 ? EdgeInsets.fromLTRB(all[3], all[0], all[1], all[2]) : EdgeInsets.zero));
+    }
+    /// The form that is seen, and the one that all states have without one of their own.
+    dynamic form() => next.enabledBorder ?? next.border;
+    bool hasForm() => form() != null && form().runtimeType.toString() != '_NoInputBorder';
+    if (left.has(_corners)) {
+      final dynamic other = hasForm()
+          ? form().copyWith(borderRadius: left.corners(form().borderRadius as BorderRadius))
+          : fielded!.form(left.corners(BorderRadius.zero), form() != null || next.filled == true ? BorderSide.none : const BorderSide());
+      next = next.enabledBorder == null ? next.copyWith(border: other) : next.copyWith(enabledBorder: other);
+    }
+    final BorderSide told = hasForm() && next.enabledBorder != null ? form().borderSide as BorderSide : BorderSide.none;
+    // Only the form for the state itself has a colour of its own, and where nobody says that one, the editor writes that of outlines.
+    final BorderSide line = told.style != BorderStyle.none && told.color.a > 0 ? told : BorderSide(color: _outline ?? const Color(0xFF000000));
+    if (_border(Border.fromBorderSide(line), left) case final Border frame) {
+      next = next.copyWith(enabledBorder: (hasForm() ? form() : fielded!.form(BorderRadius.circular(4), BorderSide.none)).copyWith(borderSide: frame.top));
+    }
+    return next;
   }
 
   // --- Pictures that are tried on -------------------------------------------------------------------------------------------------
@@ -1494,16 +1789,36 @@ class _Look {
         switch ((all[i].style == BorderStyle.none ? null : all[i].width, left.size('border-$side-width'), left.color('border-$side-color'))) {
           (final double? had, final double? width, final Color? color) => switch (width ?? had ?? (isColored && all.every((BorderSide s) => s.style == BorderStyle.none) ? 1.0 : 0.0)) {
             0 => BorderSide.none,
-            final double w => BorderSide(color: color ?? (had == null ? line : all[i].color), width: w),
+            final double w => (had == null ? const BorderSide() : all[i]).copyWith(color: color ?? (had == null ? line : null), width: w),
           },
         },
     ];
     return Border(top: next[0], right: next[1], bottom: next[2], left: next[3]);
   }
 
-  Color? get _lines {
+  /// The outline of a button or of a card, with other corners or another frame. Its frame goes all around, so one side says it.
+  ShapeBorder _shaped(ShapeBorder was, _Rest left) {
+    ShapeBorder next = was;
+    if (left.has(_corners)) {
+      next = RoundedRectangleBorder(
+        borderRadius: left.corners(was is RoundedRectangleBorder ? was.borderRadius.resolve(TextDirection.ltr) : BorderRadius.circular(9999)),
+        side: was is OutlinedBorder ? was.side : BorderSide.none,
+      );
+    }
+    if (next is! OutlinedBorder) return next;
+    final BoxBorder? frame = _border(Border.fromBorderSide(next.side.width > 0 ? next.side : BorderSide.none), left);
+    return frame is Border ? next.copyWith(side: frame.top) : next;
+  }
+
+  static bool _isEdge(CustomPainter? painter) => painter is _Edge || painter.runtimeType.toString() == '_ShapeBorderPainter';
+
+  Color? get _lines => _role((dynamic scheme) => scheme.outlineVariant);
+  Color? get _outline => _role((dynamic scheme) => scheme.outline);
+
+  /// An app may do without the colours of Material, and an older one does not have all of them.
+  Color? _role(Object? Function(dynamic scheme) read) {
     try {
-      return (_theme as dynamic).outlineVariant as Color?;
+      return read(_theme) as Color?;
     } catch (_) {
       return null;
     }
@@ -1591,11 +1906,16 @@ class _Look {
         ro.color = left.color('background-color') ?? ro.color;
         ro.elevation = height() ?? ro.elevation;
         final CustomClipper<Path>? clipper = ro.clipper;
-        if (left.has(_corners) && clipper is ShapeBorderClipper) {
-          final ShapeBorder shape = clipper.shape;
-          final BorderRadius was = shape is RoundedRectangleBorder ? shape.borderRadius.resolve(TextDirection.ltr) : BorderRadius.circular(9999);
-          ro.clipper = ShapeBorderClipper(shape: RoundedRectangleBorder(borderRadius: left.corners(was)), textDirection: clipper.textDirection);
-        }
+        if (clipper is! ShapeBorderClipper) break;
+        final ShapeBorder next = _shaped(clipper.shape, left);
+        if (identical(next, clipper.shape)) break;
+        ro.clipper = ShapeBorderClipper(shape: next, textDirection: clipper.textDirection);
+        // Material paints the frame of a shape apart from the shape, over what is in it.
+        final RenderBox? inner = ro.child;
+        if (inner is! RenderCustomPaint) break;
+        final _Edge edge = _Edge(next, clipper.textDirection);
+        if (_isEdge(inner.foregroundPainter)) inner.foregroundPainter = edge;
+        if (_isEdge(inner.painter)) inner.painter = edge;
       case RenderClipRRect():
         if (left.has(_corners)) ro.borderRadius = left.corners(ro.borderRadius.resolve(TextDirection.ltr));
       case RenderOpacity():
@@ -1613,30 +1933,7 @@ class _Look {
         ro.alignment = left.spot('object-position') ?? ro.alignment;
       case RenderParagraph():
         final TextStyle was = _styleOf(ro.text) ?? const TextStyle();
-        final double letters = left.size('font-size') ?? was.fontSize ?? 14;
-        final double? line = left.size('line-height');
-        final double? weight = left.size('font-weight');
-        // `"Roboto Slab", serif`
-        final String? family = left.word('font-family')?.split(',').first.replaceAll('"', '').trim();
-        final TextStyle now = was.copyWith(
-          fontSize: letters,
-          color: left.color('color'),
-          fontFamily: family,
-          fontWeight: weight == null ? null : FontWeight.values.firstWhere((FontWeight w) => w.value >= weight, orElse: () => FontWeight.w900),
-          height: line == null ? null : line / letters,
-          letterSpacing: left.size('letter-spacing'),
-          fontStyle: switch (left.word('font-style')) {
-            'italic' => FontStyle.italic,
-            'normal' => FontStyle.normal,
-            _ => null,
-          },
-          decoration: switch (left.word('text-decoration-line')) {
-            'underline' => TextDecoration.underline,
-            'line-through' => TextDecoration.lineThrough,
-            'none' => TextDecoration.none,
-            _ => null,
-          },
-        );
+        final TextStyle now = _lettered(was, left);
         ro.textAlign = TextAlign.values.asNameMap()[left.word('text-align')] ?? ro.textAlign;
         if (now != was) ro.text = _styled(ro.text, now);
       default:
@@ -1649,6 +1946,34 @@ class _Look {
           if (ink != null) (ro as dynamic).colorFilter = ColorFilter.mode(ink, BlendMode.srcIn);
         }
     }
+  }
+
+  /// A style of words with what a look says about them.
+  static TextStyle _lettered(TextStyle was, _Rest left) {
+    final double letters = left.size('font-size') ?? was.fontSize ?? 14;
+    final double? line = left.size('line-height');
+    final double? weight = left.size('font-weight');
+    // `"Roboto Slab", serif`
+    final String? family = left.word('font-family')?.split(',').first.replaceAll('"', '').trim();
+    return was.copyWith(
+      fontSize: letters,
+      color: left.color('color'),
+      fontFamily: family,
+      fontWeight: weight == null ? null : FontWeight.values.firstWhere((FontWeight w) => w.value >= weight, orElse: () => FontWeight.w900),
+      height: line == null ? null : line / letters,
+      letterSpacing: left.size('letter-spacing'),
+      fontStyle: switch (left.word('font-style')) {
+        'italic' => FontStyle.italic,
+        'normal' => FontStyle.normal,
+        _ => null,
+      },
+      decoration: switch (left.word('text-decoration-line')) {
+        'underline' => TextDecoration.underline,
+        'line-through' => TextDecoration.lineThrough,
+        'none' => TextDecoration.none,
+        _ => null,
+      },
+    );
   }
 
   /// Whether it is painted from the lines of a file, in one colour or in its own ones.
@@ -1732,10 +2057,10 @@ class _Look {
     };
     final Map<String, String> found = {};
     for (final MapEntry(key: String name, value: Color Function(dynamic) read) in roles.entries) {
-      _tell(found, '--color-$name', () => _css(read(scheme)));
+      _tellOf(found, '--color-$name', () => _css(read(scheme)));
     }
     for (final MapEntry(key: String name, value: TextStyle? Function(dynamic) read) in styles.entries) {
-      _tell(found, '--type-$name', () => _fontOf(read(letters)));
+      _tellOf(found, '--type-$name', () => _fontOf(read(letters)));
     }
     final Added ways = parts.isEmpty ? const {} : (added?.call() ?? const {});
     for (final Object? part in parts.values) {
@@ -1746,7 +2071,7 @@ class _Look {
   }
 
   /// An older Flutter does not have all of them, and what the app keeps may not be there yet.
-  void _tell(Map<String, String> found, String name, String? Function() read) {
+  void _tellOf(Map<String, String> found, String name, String? Function() read) {
     try {
       if (read() case final String value) found[name] = value;
     } catch (_) {}
@@ -1756,8 +2081,8 @@ class _Look {
   void _tellPart(Map<String, String> found, String home, Object? part, Added ways) {
     for (final MapEntry(key: String way, value: Object? Function(dynamic) read) in (ways[home] ?? const {}).entries) {
       final String name = '$home-${way.replaceAll('.', '-')}';
-      _tell(found, '--color-$name', () => read(part) is Color ? _css(read(part)! as Color) : null);
-      _tell(found, '--type-$name', () => read(part) is TextStyle ? _fontOf(read(part)! as TextStyle) : null);
+      _tellOf(found, '--color-$name', () => read(part) is Color ? _css(read(part)! as Color) : null);
+      _tellOf(found, '--type-$name', () => read(part) is TextStyle ? _fontOf(read(part)! as TextStyle) : null);
     }
   }
 

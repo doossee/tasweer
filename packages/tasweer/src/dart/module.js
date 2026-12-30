@@ -7,7 +7,8 @@ import { said } from './lex.js'
 import { topNames } from './names.js'
 import { askedIn, speakersIn } from './phrases.js'
 import { read } from './syntax.js'
-import { bare, chosenIn, contextAt, fixedBy, madeIn, madeOnce, valueOf } from './values.js'
+import { kindOf, wornBy } from './uses.js'
+import { bare, chosenIn, contextAt, fixedBy, linesOf, madeIn, madeOnce, valueOf } from './values.js'
 import { coverOf, leadsTo, meet, topOf, ways } from './ways.js'
 
 export const isDart = (file) => /\.dart$/.test(file)
@@ -23,6 +24,7 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {(thing: import('./libraries.js').Thing) => string | null} [addressOf] how the code gets a set of icons
  * @property {(thing: import('./libraries.js').Thing) => boolean} [isSliver] whether a widget of the project is a part of a page that scrolls
  * @property {() => import('./units.js').Counts} [counts] what the sizes of the project are counted in
+ * @property {() => import('./fields.js').Fields} [fields] what the theme says of all fields to write in
  */
 /** @type {Known} */
 let known = { libraries: new Libraries({ resolve: () => null, read: () => null }), root: '', name: '' }
@@ -37,38 +39,11 @@ const WHOLE = /(Button|Chip|Tile|Tab|Badge|Tooltip|Avatar|Icon|Image|Field|App)$
 /** What is called for each thing of a list. */
 const LOOPS = /^(map\w*|expand\w*|generate|builder|separated)$/
 const REPEATS = /^(item|separator|row|cell|tile|group|section|tab|page)\w*Builder$/
-
-/** What each widget looks like, by the names that are known here. */
-const kinds = new WeakMap()
-/** `FaIcon` of a package is an `Icon` with something more to it, and is told its size and colour like any other. */
-function kindOf(thing, tag, libraries) {
-  if (isDressed(tag)) return tag
-  if (!kinds.has(thing)) {
-    const isKnown = (one) => isDressed(one.name) && /\/packages\/flutter\/lib\//.test(one.unit.path)
-    let at = libraries.parentOf(thing)
-    for (let n = 0; at && !isKnown(at); n++) at = n < 5 ? libraries.parentOf(at) : null
-    kinds.set(thing, at?.name ?? null)
-  }
-  return kinds.get(thing) ?? tag
-}
+/** What is written into. All of them may be told their look in one place, by the theme. */
+const FIELD = /^(TextField|TextFormField|DropdownButtonFormField)\b/
 
 /** Context of a widget that has no neighbours to change places with. */
 const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, around: [] }
-
-/** Tells the line and the column of a place in the code, both from one. */
-function linesOf(code) {
-  const starts = [0]
-  for (let at = code.indexOf('\n'); at >= 0; at = code.indexOf('\n', at + 1)) starts.push(at + 1)
-  return (at) => {
-    let [a, b] = [0, starts.length - 1]
-    while (a < b) {
-      const mid = (a + b + 1) >> 1
-      if (starts[mid] <= at) a = mid
-      else b = mid - 1
-    }
-    return { line: a + 1, column: at - starts[a] + 1 }
-  }
-}
 
 /** The words of a text, in pieces: what is written out, and what comes from the code between that. */
 export function piecesOf(code, node) {
@@ -118,7 +93,7 @@ export function parseDart(file, code, draft = false) {
   const { file: tree, comments, errors } = found
   if (errors.length) throw refuse(errors[0])
   const path = `${root}/${file}`
-  const unit = unitOf(path, code, tree)
+  const unit = Object.assign(unitOf(path, code, tree), { tree })
   const mod = {
     file, code, ast: tree, sfc: null, dart: true, unit, notes: comments,
     elements: new Map(), imports: [], importNodes: tree.list.filter((n) => n.type === 'Import'),
@@ -128,6 +103,8 @@ export function parseDart(file, code, draft = false) {
     sizes: new Map(), colors: new Map(),
     /** What the code puts between all the widgets of a row: it is no element, but the gap of that row. */
     fills: [],
+    /** The files that the looks of own widgets were read from, with the code that they had then. */
+    readFrom: new Map(),
   }
   const abroad = (name) => {
     const uri = known.homes?.(name)
@@ -258,12 +235,17 @@ export function parseDart(file, code, draft = false) {
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
     // Any widget stands somehow among others, also one that draws itself in its own way.
     const kind = isFlutter ? kindOf(thing, tag, libraries) : ''
-    if (isDressed(kind) || inFlex) {
+    const worn = isDressed(kind) ? null : wornBy(thing, how, known)
+    if (worn) for (const [from, code] of worn.sources) mod.readFrom.set(from, code)
+    // The theme says how all fields look, so what is read here holds only as long as that stays the same.
+    const fields = FIELD.test(kind) ? known.fields?.() : undefined
+    if (fields) mod.fields = fields
+    if (!worn || worn.parts.length || inFlex) {
       const { props: up, tag: holder } = ctx.parent ?? {}
       element.look = {
-        call: node, tag: kind, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : []))]), around: ctx.around, cover: element.cover,
+        call: node, tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), around: ctx.around, cover: element.cover,
         inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
-        at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors,
+        at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors, fields,
       }
       const { classes, can, busy } = lookOf(element.look)
       element.className = { target: id, classes, parts: [{ classes }], can, busy }
@@ -386,11 +368,14 @@ export function about(component, mod) {
     const found = libraries.choicesOf(thing, t.kind)
     return found ? [{ ...t, values: found.values, type: found.name }] : []
   })
+  // What is a look of the widget stands with that of all others, and not among its settings.
+  const places = told.filter((t) => !t.named)
+  const looks = new Set(wornBy(thing, '', known).parts.flatMap(({ ends }) => ends?.[0]?.way ?? []).map((way) => places[way]?.name ?? way))
   const props = told.flatMap((t) => {
     const choice = choices.find((c) => c.name === t.name)
     const kind = choice ? 'choice' : !t.kind?.makes && !t.kind?.args.length ? KINDS[t.kind?.name] : null
     if (!kind || INNER.test(t.name)) return []
-    return [{ name: t.name, kind, ...(choice && { values: choice.values }), optional: !t.required, fallback: fallbackOf(t.value), ...(t.note && { note: t.note }) }]
+    return [{ name: t.name, kind, ...(choice && { values: choice.values }), optional: !t.required, fallback: fallbackOf(t.value), ...(t.note && { note: t.note }), ...(looks.has(t.name) && { isLook: true }) }]
   })
   const holds = told.find((t) => /^(child|children)$/.test(t.name))
   const roots = [component.fn, ...component.states].flatMap(shownBy)

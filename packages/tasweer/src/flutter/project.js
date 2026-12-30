@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes, tokens } from '../classes.js'
 import { blockOf, parentAt, unitsIn } from '../dart/change.js'
+import { fieldsIn } from '../dart/fields.js'
 import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries } from '../dart/libraries.js'
@@ -13,6 +14,7 @@ import { askedOf, freeNames } from '../dart/names.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
 import { reach } from '../dart/reach.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
+import { isSame } from '../dart/uses.js'
 import { contextAt, themed, UNITS } from '../dart/values.js'
 import { EditError } from '../errors.js'
 import { letterOf } from '../glyphs.js'
@@ -174,14 +176,14 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields() })
   }
   parse(rel, code) {
     this.introduce()
     const rev = hash(code)
     const hit = this.cache.get(rel)
     const { version } = this.libraries
-    if (hit?.rev === rev && hit.version === version) return hit
+    if (hit?.rev === rev && hit.version === version && isSame(hit.readFrom) && (!hit.fields || hit.fields === this.fields())) return hit
     const mod = Object.assign(parseModule(rel, code), { rev, version })
     this.cache.set(rel, mod)
     return mod
@@ -191,6 +193,16 @@ export class FlutterProject extends Project {
   units() {
     const { members = [] } = this.libraries.named(this.libraries.host.resolve(SCREEN), 'SizeExtension') ?? {}
     return [...UNITS].filter((unit) => members.includes(unit))
+  }
+  /** What the theme says of all fields to write in. It is read anew only when one of the files that say so has changed. */
+  fields() {
+    const { texts } = this.lib
+    if (this.dress?.texts !== texts) {
+      const codes = [...texts.values()].filter((code) => code?.includes('InputDecorationTheme'))
+      const isSame = this.dress?.codes.length === codes.length && codes.every((code, i) => code === this.dress.codes[i])
+      this.dress = { texts, codes, value: isSame ? this.dress.value : fieldsIn(codes) }
+    }
+    return this.dress.value
   }
   /** How the sizes of the whole project are counted. */
   counts() {
@@ -466,6 +478,11 @@ export class FlutterProject extends Project {
   added() {
     const { added, given } = this.constants()
     return { keys: added, from: Object.fromEntries(Object.entries(given).map(([home, { unit }]) => [home, this.uriOf(this.rel(this.libraries.libraryOf(unit)[0].path))])) }
+  }
+  /** The library that the fields of the pages are from. An app may do without Material. */
+  fielded() {
+    const { host } = this.libraries
+    return this.takes.draws.find((uri) => ['InputDecorator', 'OutlineInputBorder'].every((name) => this.libraries.named(host.resolve(uri), name))) ?? null
   }
   /** A class of the library that the pages are made with. */
   drawn(name) {

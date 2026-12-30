@@ -4,8 +4,8 @@
 const THINGS: Record<string, string> = {
   title: "Заголовок", heading: "Заголовок", subtitle: "Подзаголовок", sub: "Подзаголовок", eyebrow: "Надзаголовок", label: "Подпись", caption: "Подпись", description: "Описание", text: "Текст", body: "Текст", content: "Текст", quote: "Цитата", question: "Вопрос", answer: "Ответ",
   value: "Значение", hint: "Подсказка", tooltip: "Подсказка", helperText: "Подсказка", placeholder: "Подсказка в поле", message: "Сообщение", error: "Ошибка", note: "Примечание", reason: "Причина", info: "Сведения",
-  icon: "Иконка", arrow: "Стрелка", image: "Картинка", photo: "Фото", avatar: "Фото", logo: "Логотип", cover: "Обложка", video: "Видео", badge: "Метка", tag: "Метка", button: "Кнопка", cta: "Кнопка", link: "Ссылка", header: "Шапка", footer: "Нижняя часть", search: "Поиск", controls: "Кнопки управления",
-  border: "Рамка", divider: "Разделитель", shadow: "Тень", fill: "Заливка", progress: "Прогресс", percent: "Процент", count: "Количество", total: "Итог", number: "Номер", status: "Статус", state: "Состояние",
+  icon: "Иконка", arrow: "Стрелка", image: "Картинка", photo: "Фото", avatar: "Фото", logo: "Логотип", cover: "Обложка", video: "Видео", badge: "Метка", tag: "Метка", button: "Кнопка", cta: "Кнопка", link: "Ссылка", header: "Шапка", footer: "Нижняя часть", search: "Поиск", controls: "Кнопки управления", backButton: "Кнопка назад",
+  border: "Рамка", divider: "Разделитель", shadow: "Тень", fill: "Заливка", loading: "Загрузка", loader: "Значок загрузки", loadingIndicator: "Значок загрузки", spinner: "Значок загрузки", progress: "Прогресс", percent: "Процент", count: "Количество", total: "Итог", number: "Номер", status: "Статус", state: "Состояние",
   price: "Цена", oldPrice: "Старая цена", discount: "Скидка", amount: "Сумма", currency: "Валюта", unit: "Единица", rating: "Оценка", category: "Категория", code: "Код",
   period: "Период", date: "Дата", time: "Время", hours: "Часы работы", year: "Год", month: "Месяц", day: "День",
   address: "Адрес", city: "Город", phone: "Телефон", email: "Почта", author: "Автор", company: "Компания", lang: "Язык", language: "Язык",
@@ -32,6 +32,7 @@ const PROPS: Record<string, string> = {
   onClick: "Что делает нажатие", onPressed: "Что делает нажатие", onTap: "Что делает нажатие", onLongPress: "Что делает долгое нажатие", onChange: "Что делает изменение", onChanged: "Что делает изменение", onSubmit: "Что делает отправка", onSubmitted: "Что делает отправка",
   // Widgets are told these.
   style: "Вид", textStyle: "Вид текста", decoration: "Вид", backgroundColor: "Фон", foregroundColor: "Цвет текста", borderRadius: "Скругление", elevation: "Высота тени", opacity: "Непрозрачность", alignment: "Выравнивание", textAlign: "Выравнивание",
+  textColor: "Цвет текста", fillColor: "Заливка", borderColor: "Цвет рамки", borderWidth: "Толщина рамки", iconColor: "Цвет иконки", iconSize: "Размер иконки", buttonSize: "Размер кнопки", fontSize: "Размер текста", obscureText: "Скрывать буквы",
   spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись",
 }
 /** A switch that puts one of them in: `showIcon`, `withTime`. */

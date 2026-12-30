@@ -2,7 +2,7 @@
 import { EditError } from '../errors.js'
 import { indentAt, step } from '../layout.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
-import { argOf, bare, constAt, fixedBy, isSettled, madeIn, placesOf, unfix } from './values.js'
+import { argOf, bare, constAt, fixedBy, isSettled, madeIn, placesOf, saysConst, unfix, valueOf } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const alien = () => new EditError('Во Flutter у этого виджета такого вида нет.')
@@ -11,6 +11,8 @@ export const needed = () => new EditError('Без этого виджет не �
 /** Whether a call makes what is wanted there: `BoxDecoration`, or `FilledButton.styleFrom` of any button. */
 const isMade = (made, wanted) => (wanted.startsWith('*.') ? made.way === wanted.slice(2) : (made.name ?? wanted) === wanted && made.way === '')
 
+/** The names on the way to a value, without the classes between them: `decoration.color`. */
+export const wayOf = (path) => path.filter((_, i) => i % 2 === 0).join('.')
 /** Follows what a widget is told inwards: its `decoration`, then the `color` of the BoxDecoration that is there. A number is the place of what is told without a name. */
 export function follow(call, path) {
   let node = call
@@ -27,12 +29,40 @@ export function follow(call, path) {
 /** A value that is written out, and not picked by the code: another one may take its place. */
 export const isPlain = (node) => !['Choice', 'Switch', 'Binary', 'Function', 'Assign', 'Cascade', 'Await', 'Throw'].includes(bare(node)?.type)
 
+const NUMBER = /^-?\d+(\.\d+)?$/
+/** Some write 16.0 where others write 16, and the next number is written the same way. */
+const likeThat = (before, text) => (/^-?\d+\.0$/.test(before) && /^-?\d+$/.test(text) ? `${text}.0` : text)
+/** The same for all the numbers in a value that is made anew. */
+const allLikeThat = (before, text) => (/\d\.0\b/.test(before) && !/(?<![\w.])\d+(?![\w.])/.test(before) ? text.replace(/(?<=[(,:]\s*)\d+(?=\s*[,)])/g, '$&.0') : text)
+
+/**
+ * What differs in a value that is made the way the one before was, out of the same things: `EdgeInsets.only(left: 8, top: 4)`. The rest stays as somebody has written it.
+ * Null when it is another thing altogether.
+ * @param {string} code
+ * @param {object} node the value in it
+ * @param {string} text the code of what takes its place
+ * @param {object} next what takes its place
+ * @param {boolean} isConst
+ * @returns {{ start: number, end: number, text: string }[] | null}
+ */
+function changedIn(code, node, text, next, isConst) {
+  const [before, after] = [code.slice(node.start, node.end), text.slice(next.start, next.end)]
+  if (before === after) return []
+  if (NUMBER.test(before) && NUMBER.test(after)) return Number(before) === Number(after) ? [] : [{ start: node.start, end: node.end, text: likeThat(before, after) }]
+  const [was, is] = [madeIn(node), madeIn(next)]
+  if (!was || !is) return /^[\w.]+$/.test(after) && /^[\w.]+$/.test(before) ? [{ start: node.start, end: node.end, text: after }] : null
+  const [told, wanted] = [was.call.args.list, is.call.args.list]
+  if (was.way !== is.way || (was.name ?? is.name) !== is.name || told.length !== wanted.length || told.some((arg, i) => arg.name !== wanted[i].name) || (!isConst && saysConst(was.call))) return null
+  const parts = told.map((arg, i) => changedIn(code, arg.value, text, wanted[i].value, isConst))
+  return parts.includes(null) ? null : parts.flat()
+}
+
 /** What a widget holds is told last. */
 const HOLDS = /^(child|children|sliver|slivers|body|home)$/
 
 /** Writes into the code of one widget. One pen makes one change. */
 export class Pen {
-  /** @param {import('magic-string').default} s @param {object[]} way from the file down to the widget @param {import('./look.js').Dressed} d `needs` of it is what the widget has to be told */
+  /** @param {import('magic-string').default} s @param {object[]} way from the file down to the widget @param {import('./parts.js').Dressed} d `needs` of it is what the widget has to be told */
   constructor(s, mod, way, { needs, at }) {
     Object.assign(this, { s, mod, way, needs, at })
   }
@@ -58,8 +88,16 @@ export class Pen {
   swap(node, value) {
     const written = this.settled(value)
     const way = this.wayTo(node)
+    const { code } = this.mod
+    const next = valueOf(written.text)
+    // It may be only the beginning of something: `style?` in `style?.copyWith(…)`.
+    const isWhole = next.node?.end === next.code.length - 1
+    // What can be made once for the whole app from now on says so.
+    const isAlike = written.isConst ? isSettled(code.slice(node.start, node.end), this.at) : !fixedBy(way)
+    const parts = isWhole && isAlike ? changedIn(code, node, next.code, next.node, written.isConst) : null
+    if (parts) return parts.forEach(({ start, end, text }) => this.s.overwrite(start, end, text))
     if (!written.isConst) unfix(this.s, this.mod, way)
-    this.s.overwrite(node.start, node.end, this.worded(written, way.slice(0, -1)))
+    this.s.overwrite(node.start, node.end, this.worded({ ...written, text: allLikeThat(code.slice(node.start, node.end), written.text) }, way.slice(0, -1)))
   }
   /** Tells a widget something new. What it holds stays the last. */
   add(call, name, value) {
@@ -82,9 +120,14 @@ export class Pen {
     if (found.isStuck) throw elsewhere()
     if (found.arg) return this.swap(found.arg.value, written)
     const [name, ...rest] = found.missing
-    let { text } = written
-    for (let i = rest.length - 1; i > 0; i -= 2) text = `${rest[i - 1].replace(/^\*/, () => this.nameOf(call))}(${rest[i]}: ${text})`
-    this.add(found.call, name, { text, isConst: written.isConst && !path.some((part) => part.startsWith('*')) })
+    let { text, isConst } = this.settled(written)
+    for (let i = rest.length - 1; i > 0; i -= 2) {
+      // `FilledButton.styleFrom(…)` is worked out by the app, and only what it is told can be made once.
+      const isCall = rest[i - 1].startsWith('*')
+      text = `${rest[i - 1].replace(/^\*/, () => this.nameOf(call))}(${rest[i]}: ${isCall ? this.worded({ text, isConst }, []) : text})`
+      isConst &&= !isCall
+    }
+    this.add(found.call, name, { text, isConst })
   }
   /** Says several plain things to one widget at once. Those without a value go. */
   many(call, told) {
@@ -93,7 +136,7 @@ export class Pen {
     if (Object.values(told).some((text) => text !== undefined && !isSettled(text, this.at))) unfix(this.s, this.mod, [...this.wayTo(call), { type: 'New' }])
     for (const [name, text] of Object.entries(told)) {
       const arg = argOf(call, name)
-      if (arg && text !== undefined) this.s.overwrite(arg.value.start, arg.value.end, text)
+      if (arg && text !== undefined) this.s.overwrite(arg.value.start, arg.value.end, likeThat(this.mod.code.slice(arg.value.start, arg.value.end), text))
       else if (arg) gone.push(arg)
       else if (text !== undefined) fresh.push(`${name}: ${text}`)
     }
@@ -143,8 +186,8 @@ export class Pen {
     if (found.isStuck) throw elsewhere()
     if (!found.arg) return
     const outer = path.length > 2 && found.call.args.list.length === 1 ? path.slice(0, -2) : null
-    if (outer && !(outer.length === 1 && this.needs.has(outer[0]))) return this.clear(call, outer)
-    if (path.length === 1 && this.needs.has(path[0])) throw needed()
+    if (outer && !this.needs.has(wayOf(path)) && !(outer.length === 1 && this.needs.has(outer[0]))) return this.clear(call, outer)
+    if (this.needs.has(path.length === 1 ? path[0] : wayOf(path))) throw needed()
     this.drop(found.call, found.arg)
   }
 }

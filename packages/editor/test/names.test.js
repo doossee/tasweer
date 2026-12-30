@@ -13,7 +13,7 @@ test('settings of a component are called by words, and what nobody but its devel
 })
 
 test('a switch that puts something in says so', () => {
-  assert.deepEqual(['showIcon', 'withTime', 'hasOldPrice', 'showFooter', 'showLabel', 'showControls'].map(propName), ['Показать иконку', 'Показать время', 'Показать старую цену', 'Показать нижнюю часть', 'Показать подпись', 'Показать кнопки управления'])
+  assert.deepEqual(['showIcon', 'withTime', 'hasOldPrice', 'showFooter', 'showLabel', 'showControls', 'showLoadingIndicator', 'showBackButton'].map(propName), ['Показать иконку', 'Показать время', 'Показать старую цену', 'Показать нижнюю часть', 'Показать подпись', 'Показать кнопки управления', 'Показать значок загрузки', 'Показать кнопку назад'])
   // "Показать не больше" would be no Russian.
   assert.deepEqual(['showMax', 'withStatusMark', 'showroom', 'show'].map(propName), ['showMax', 'withStatusMark', 'showroom', 'show'])
 })

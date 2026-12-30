@@ -69,7 +69,7 @@ test('то, что держит промежуток, само блоком не
 test('промежуток меняется там, где он написан', async () => {
   const two = `Text('а'), Text('б')`
   for (const [widget, tag, gap, code] of [
-    [`Column(children: [${two}].divide(SizedBox(height: 12.0)))`, 'Column', 'gap-20', `Column(children: [${two}].divide(SizedBox(height: 20)))`],
+    [`Column(children: [${two}].divide(SizedBox(height: 12.0)))`, 'Column', 'gap-20', `Column(children: [${two}].divide(SizedBox(height: 20.0)))`],
     [`Row(children: [${two}].divide(SizedBox(height: 12)))`, 'Row', 'gap-20', `Row(children: [${two}].divide(SizedBox(height: 12, width: 20)))`],
     [`Column(children: [${two}].divide(SizedBox(height: 12)).addToEnd(SizedBox(height: 24)))`, 'Column', null, `Column(children: [${two}].addToEnd(SizedBox(height: 24)))`],
     [`Column(children: [${two}].map((e) => e).divide(SizedBox(height: 12)))`, 'Column', null, `Column(children: [${two}].map((e) => e).divide(SizedBox(height: 0)))`],

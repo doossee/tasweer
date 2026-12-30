@@ -294,6 +294,12 @@ function copyOf(mod, item) {
   return s
 }
 
+/** The room that a widget has without being told, side by side, but for the sides that a change takes away. */
+function roomOf({ room = {}, changes }) {
+  const isTaken = (box, side) => [side, /[lr]/.test(side) ? 'x' : 'y', ''].some((code) => changes[`/${box}${code}`] === null)
+  return Object.fromEntries(Object.entries(room).map(([box, sides]) => [box, Object.fromEntries(Object.entries(sides).filter(([side]) => !isTaken(box, side)))]))
+}
+
 const change = {
   text(mod, edit) {
     const { pieces, texts } = need(mod, edit.id)
@@ -384,12 +390,13 @@ const change = {
     let now = mod
     const { className } = need(mod, edit.target)
     let left = className ? counted(className.classes, edit.changes, unitsIn(mod)) : edit.changes
+    const room = roomOf(edit)
     for (let n = 0; Object.keys(left).length; n++) {
       const element = need(now, edit.target)
       if (!element.look) throw new EditError(`Вид ${element.tag} меняется только внутри него. Откройте его или оберните в ряд.`)
       if (n > 40) throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
       const s = new MagicString(now.code)
-      left = redress(s, now, element.look, element.way, left)
+      left = redress(s, now, { ...element.look, room }, element.way, left)
       const code = s.toString()
       if (code !== now.code) now = parseDart(mod.file, code, true)
     }

@@ -120,6 +120,7 @@ const DRAWN = /^(xmlns|viewBox|preserveAspectRatio|focusable|aria-hidden|d|point
 
 export function propsOf(el: ElementInfo, known: Prop[] | undefined): Prop[] {
   const list = known ?? TAGS[el.tag] ?? []
-  const others = Object.entries(el.props).filter(([name, value]) => typeof value === "string" && !HIDDEN.includes(name) && !(DRAWN.test(`${name} ${value}`) && !known) && !list.some((p) => p.name === name))
-  return [...list, ...others.map(([name]) => ({ ...word(name), optional: false }))]
+  const isWord = (name: string) => !HIDDEN.includes(name) && !list.some((p) => p.name === name)
+  const others = Object.entries(el.props).filter(([name, value]) => typeof value === "string" && isWord(name) && !(DRAWN.test(`${name} ${value}`) && !known))
+  return [...list.filter((p) => !p.isLook), ...others.map(([name]) => ({ ...word(name), optional: false }))]
 }

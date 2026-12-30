@@ -12,7 +12,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { Around, EditInput, Model, Place } from "@/lib/api"
 import { inOneBox, type Block } from "@/lib/blocks"
 import type { CommandId } from "@/lib/keys"
-import { onlyInAll, slotOf, usualOf } from "@/lib/kinds"
+import { hasOwnLook, onlyInAll, slotOf, usualOf } from "@/lib/kinds"
 import { inCode, propName, valueName } from "@/lib/names"
 import { useStyle } from "@/lib/style"
 import { domOf, isComponent, nameOf, wordsOf } from "@/lib/words"
@@ -109,14 +109,14 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
         <PanelSection>
           <StyleFields
             key={picks.join()}
-            title={instances ? "Размещение" : "Вид"}
+            title={all.some((el) => isComponent(model, el) && !hasOwnLook(model, el)) ? "Размещение" : "Вид"}
             slots={slots}
             theme={model.theme}
             colors={model.colors}
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instances ? [] : usualOf(first, dom, model.theme.pair)}
+            usual={instances && !slots.every((slot) => slot.can) ? [] : usualOf(first, dom, model.theme.pair)}
             only={onlyInAll(slots, instances, Boolean(component))}
             onPreview={actions.preview}
             onChange={(given) => actions.stage(given.map((one) => ({ type: "class", ...one })))}

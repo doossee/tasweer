@@ -17,7 +17,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { Model } from "@/lib/api"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { fixedLook, quickOf, slotOf } from "@/lib/kinds"
+import { fixedLook, hasOwnLook, quickOf, slotOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
@@ -165,7 +165,8 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
   /** Corners that this copy has of its own win over those of the component. */
   const own = slotOf(model, el, dom)
   const ownCorners = tokens(own?.classes ?? "").some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
-  const slot = (instance && !ownCorners) || (el.component && !model.components[el.component].takesClass) ? null : own
+  const isOwn = hasOwnLook(model, el)
+  const slot = !isOwn && ((instance && !ownCorners) || (el.component && !model.components[el.component].takesClass)) ? null : own
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
   const swap = icon && (
     <IconSwap model={model} doing={icon} by="bar">
@@ -273,17 +274,17 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
               )
             })}
           {instance && (
-            <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
+            <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
               <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>
                 <Component />
-                Вид
+                {!isOwn && "Вид"}
               </Button>
             </Tooltip>
           )}
 
           {!custom &&
             slot &&
-            (instance ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property))).map((property) => {
+            (instance && !isOwn ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property))).map((property) => {
               const { classes, target, picked } = slot
               const sides = sidesOf(property)
               const find = (properties: string[]) => acting(classes, properties, width, model.theme)

@@ -49,6 +49,23 @@ export const widgetsAt = (dom: Element) => (dom as Stand).tasweer ?? []
 /** Whether the page only stands for what is painted on the canvas. */
 export const isMirrored = (dom: Element) => Boolean(mirrorRoot(dom.ownerDocument)?.contains(dom))
 
+let meant = new Set<string>()
+/** Tells which widgets are picked. Several of them may share one box of the page. */
+export const mean = (ids: string[]) => void (meant = new Set(ids))
+/** What each property of a look is where there is none of it. */
+const NONE: Record<string, [names: RegExp, none: string]> = {
+  bg: [/^backgroundColor$/, 'rgba(0, 0, 0, 0)'], radius: [/^border\w*Radius$/, '0px'], shadow: [/^boxShadow$/, 'none'],
+  borderWidth: [/^border\w*Width$/, '0px'], borderColor: [/^border\w*Color$/, 'rgba(0, 0, 0, 0)'], p: [/^padding/, '0px'], m: [/^margin/, '0px'],
+}
+/** A copy of a widget looks like what in it wears what it is told. A box that only holds that inside of the copy shares its place on the page, and not its look: those properties. */
+function lentTo(dom: Stand, style: CSSStyleDeclaration, isMeant: (id: string) => boolean) {
+  const lent = style.getPropertyValue('--lent')
+  const at = lent ? Math.max(...dom.tasweer!.map((id, i) => (isMeant(id) ? i : -1))) : -1
+  return lent.split(' ').map((one) => one.split('/')).flatMap(([property, last]) => (Number(last) < at ? property : []))
+}
+/** Whether a widget shows the look of what is in it, and has none itself. */
+export const isHolder = (dom: Element, id: string) => Boolean((dom as Stand).tasweer) && lentTo(dom, dom.ownerDocument.defaultView!.getComputedStyle(dom), (one) => one === id).length > 0
+
 const placed = new WeakMap<Element, CSSStyleDeclaration>()
 /** The look of such an element. Each of them is put in its place by hand, so the page says that all of them float, and only the app knows which of them really do. */
 export function placedLook(dom: Element, style: CSSStyleDeclaration): CSSStyleDeclaration {
@@ -58,6 +75,8 @@ export function placedLook(dom: Element, style: CSSStyleDeclaration): CSSStyleDe
     look = new Proxy(style, {
       get(style, name) {
         if (name === 'position') return style.getPropertyValue('--tasweer-place') || 'static'
+        const lent = typeof name === 'string' && Object.values(NONE).some(([names]) => names.test(name)) ? lentTo(dom, style, (id) => meant.has(id)).find((property) => NONE[property]?.[0].test(name)) : undefined
+        if (lent) return NONE[lent][1]
         const value = Reflect.get(style, name, style)
         return typeof value === 'function' ? value.bind(style) : value
       },

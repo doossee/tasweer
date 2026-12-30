@@ -1210,8 +1210,10 @@ class Reader {
       this.next()
       const isOf = Boolean(this.eat('of'))
       const address = this.w.t === STRING ? this.address() : null
-      while (!this.eat(';')) this.next()
-      return this.node(isOf ? 'PartOf' : 'Part', start, { address })
+      // `part of shop.pages;` calls the library by its name.
+      let name = ''
+      while (!this.eat(';')) name += this.next().v
+      return this.node(isOf ? 'PartOf' : 'Part', start, { address, name: address ? null : name })
     }
     // `abstract base mixin class`
     let i = this.i

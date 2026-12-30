@@ -285,6 +285,12 @@ class Expanded extends Flexible {
   const Expanded({super.key, super.flex, required super.child});
 }
 
+class GestureDetector extends StatelessWidget {
+  const GestureDetector({super.key, this.onTap, this.child});
+  final VoidCallback? onTap;
+  final Widget? child;
+}
+
 class ListView extends StatelessWidget {
   ListView({super.key, this.padding, this.children = const <Widget>[]});
   ListView.builder({super.key, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});

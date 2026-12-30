@@ -54,6 +54,16 @@ test('вид блока пишется туда, где его держит Flut
   [`const Card(child: Padding(padding: EdgeInsets.all(8), child: Text('а')))`, { '/color': 'text-primary' }, `Card(child: Padding(padding: const EdgeInsets.all(8), child: Text('а', style: TextStyle(color: Theme.of(context).colorScheme.primary))))`, { tag: 'Text' }],
 ]))
 
+test('новое значение пишется так же, как было написано прежнее', () => looks([
+  // FlutterFlow writes all of its paddings this way.
+  [`Padding(padding: EdgeInsetsDirectional.fromSTEB(24.0, 0.0, 24.0, 0.0), child: Text('а'))`, { '/pl': 'pl-48' }, `Padding(padding: EdgeInsetsDirectional.fromSTEB(48.0, 0.0, 24.0, 0.0), child: Text('а'))`],
+  [`const Padding(padding: EdgeInsets.fromLTRB(8, 4, 8, 4), child: Text('а'))`, { '/pb': 'pb-12' }, `const Padding(padding: EdgeInsets.fromLTRB(8, 4, 8, 12), child: Text('а'))`],
+  [`Padding(padding: EdgeInsetsDirectional.fromSTEB(24.0, 0.0, 24.0, 0.0), child: Text('а'))`, { '/px': 'px-16', '/py': 'py-16' }, `Padding(padding: const EdgeInsetsDirectional.all(16.0), child: Text('а'))`],
+  [`Padding(padding: EdgeInsets.all(12.0), child: Text('а'))`, { '/px': 'px-20' }, `Padding(padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0), child: Text('а'))`],
+  [`Padding(padding: EdgeInsets.only(left: 12.5, /* as on the drawing */ top: 4), child: Text('а'))`, { '/pl': 'pl-16' }, `Padding(padding: EdgeInsets.only(left: 16, /* as on the drawing */ top: 4), child: Text('а'))`],
+  [`Container(width: 48.0, height: 48.0, decoration: BoxDecoration(borderRadius: BorderRadius.circular(8.0)))`, { '/w': 'w-72', '/h': 'h-[60.5px]', '/radius': 'rounded-12' }, `Container(width: 72.0, height: 60.5, decoration: BoxDecoration(borderRadius: BorderRadius.circular(12.0)))`],
+]))
+
 test('раскладка меняется порядком, выравниванием и отступами', () => looks([
   [`Row(children: [Text('а'), Text('б')])`, { '/gap': 'gap-8', '/justify': 'justify-between', '/items': 'items-start' }, `Row(spacing: 8, mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('а'), Text('б')])`],
   [`Row(spacing: 8, children: [Text('а')])`, { '/direction': 'flex-col' }, `Column(spacing: 8, children: [Text('а')])`],
