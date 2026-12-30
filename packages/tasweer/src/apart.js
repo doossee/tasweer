@@ -2,6 +2,8 @@
 
 /** The address of the line, after that of the site. */
 export const LINE = '/__tasweer/line'
+/** What the framework is asked with for a page that it is to leave to the browser. */
+export const BARE = 'x-tasweer-bare'
 
 /**
  * Nothing changes under the hands of somebody who types right on the page. The editor says when it is over, and until then this line of the

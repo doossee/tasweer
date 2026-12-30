@@ -2,14 +2,13 @@
 // and the rest to Angular. That one gets the files of the site with our marks in them, and with the drafts, which lie beside the site.
 import fs from 'node:fs'
 import http from 'node:http'
-import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pageScript, stagedScript, waitScript } from './angular/page.js'
 import { Stage } from './angular/stage.js'
 import { configOf, fileOf, sharesOf, siteIn } from './angular/workspace.js'
-import { LINE, notePage } from './apart.js'
+import { BARE, LINE, notePage } from './apart.js'
 import { aside, built } from './aside.js'
 import { launch } from './child.js'
 import { readConfig } from './config.js'
@@ -29,7 +28,6 @@ import { states } from './states.js'
 import { watch } from './watch.js'
 
 const [RUN, HOOK] = ['./angular/run.js', './angular/hook.cjs'].map((file) => fileURLToPath(new URL(file, import.meta.url)))
-const { version } = createRequire(import.meta.url)('../package.json')
 const FIRST = 4200
 /** Settings are often saved several times in a row. */
 const SETTLED = 300
@@ -108,7 +106,8 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   let turn = 0
   let askers = []
 
-  const front = frontOf({ base: () => site.base })
+  const bare = (req) => (req.headers[BARE] = '1')
+  const front = frontOf({ base: () => site.base, bare })
   const lines = linesTo(() => {})
   const reload = () => lines.send('reload')
 
@@ -134,6 +133,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     const why = proxy ? await stage.open() : (failure?.why ?? '')
     if (why !== null) return noStage(res, why)
     req.url = `${site.base}index.html`
+    bare(req)
     dress(req, res, () => head(how))
     hand(req, res)
   }
@@ -273,7 +273,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     const mine = (running = launch(RUN, {
       title: 'Angular',
       before: ['--require', HOOK],
-      settings: { root, config: configOf(root), name, configuration, builder, given: site.given, hosts, index, assets: sharesOf(site).map(({ folder }) => folder), classFile, touchFile, cache: path.join(built(root, 'angular'), version) },
+      settings: { root, config: configOf(root), name, configuration, builder, given: site.given, hosts, index, assets: sharesOf(site).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
       env: { ...env, NG_CLI_ANALYTICS: 'false', PORT: '' },
       heard(what, about) {
         if (running !== mine) return

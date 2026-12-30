@@ -1,6 +1,6 @@
 // Tools that Angular works with, and what they have to know of the drafts. The one that puts the code together looks at the disk by itself, and has
 // to be told of files that are only in the drafts, the one that waits for changes of those that nobody has saved, and the one that says whether a
-// page can take them in as it is of the sheets that they are painted with.
+// page can take them in as it is of the sheets that they are painted with. What makes the pages has something to learn too, see making.js.
 import fs from 'node:fs'
 import Module from 'node:module'
 import path from 'node:path'
@@ -8,6 +8,7 @@ import { isMainThread } from 'node:worker_threads'
 import { addedAt, changedAt } from '../copies.js'
 import { resolver } from '../resolve.js'
 import { isBorn, isGiven, isSheet, placeOf, sheets } from './files.js'
+import { leaving } from './making.js'
 
 const { root } = JSON.parse(process.env.TASWEER_SITE)
 const ASIDE = path.join(root, '.tasweer') + path.sep
@@ -28,9 +29,10 @@ const drafts = {
   name: 'tasweer',
   setup(build) {
     look()
-    build.onResolve({ filter: /^[^\\0]/ }, ({ path: source, importer, resolveDir, kind }) => {
-      if (!hasBorn || kind === 'entry-point' || !resolveDir) return undefined
-      const full = resolve(source, placeOf(importer) ? importer : path.join(resolveDir, 'index.ts'))
+    build.onResolve({ filter: /./ }, ({ path: source, importer, resolveDir, kind }) => {
+      if (!hasBorn || !resolveDir) return undefined
+      // The sheet of a component is put together by itself, and is where that begins.
+      const full = kind === 'entry-point' ? path.resolve(resolveDir, source) : resolve(source, placeOf(importer) ? importer : path.join(resolveDir, 'index.ts'))
       return full && isBorn(full) ? { path: full } : undefined
     })
     build.onLoad({ filter: PLAIN, namespace: 'file' }, async ({ path: full }) => {
@@ -48,6 +50,9 @@ const early = new Set()
 /** The number of the last changes that have come from us, and of the last ones that Angular has taken. */
 let told = 0
 export let taken = 0
+
+/** Whether there is somebody to be told of drafts at all. */
+export const isHeard = () => waiting.size > 0
 
 /** Puts the changes that we know of among those that a watcher of Angular tells of. */
 function withOurs(watcher, Changes) {
@@ -89,7 +94,11 @@ Module._load = function (name) {
   const made = load.apply(this, arguments)
   if (/(^|\/)hmr-candidates(\.js)?$/.test(name) && made.collectHmrCandidates) return instead(made, { collectHmrCandidates: (changed, program, stale) => made.collectHmrCandidates(ofComponents(changed, program, stale), program, stale) })
   if (!isMainThread) return made
-  if (name === 'esbuild' && made.context) return instead(made, { context: (options) => made.context({ ...options, plugins: [drafts, ...(options.plugins ?? [])] }) })
+  if (/(^|\/)middlewares(\/index(\.js)?)?$/.test(name) && made.createAngularSsrInternalMiddleware) return instead(made, leaving(made))
+  if (name === 'esbuild' && made.context) {
+    const withDrafts = (make) => (options) => make({ ...options, plugins: [drafts, ...(options.plugins ?? [])] })
+    return instead(made, { context: withDrafts(made.context), build: withDrafts(made.build) })
+  }
   if (!/(^|\/)watcher(\.js)?$/.test(name) || typeof made?.ChangedFiles !== 'function') return made
   const heard = (make) => (options) => {
     const watcher = make(options)

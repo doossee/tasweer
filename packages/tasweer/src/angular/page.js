@@ -1,5 +1,5 @@
-// What a page of Angular runs before the site: marks that the editor may read it by, a line to the editor's server, and some patience with news
-// about the code. Those come from the Vite in Angular, by a line that goes through our server.
+// What a page of Angular runs before the site: marks that the editor may read it by, a line to the editor's server, some patience with news about
+// the code, and a note of what the site could not make. The news come from the Vite in Angular, by a line that goes through our server.
 import { LINE, patient } from '../apart.js'
 import { pageScroll } from '../phrases.js'
 
@@ -9,7 +9,11 @@ function pageLine(address, patient) {
   window.WebSocket = new Proxy(Own, {
     construct(target, given, made) {
       const line = Reflect.construct(target, given, made)
-      if (patient && [given[1]].flat().includes('vite-hmr')) patient(line)
+      if (patient && [given[1]].flat().includes('vite-hmr')) {
+        patient(line)
+        // What was broken is made anew. If it is no better, that is told once more.
+        line.addEventListener('message', ({ data }) => String(data).includes('"angular:component-update"') && window.tasweerTell(undefined))
+      }
       return line
     },
   })
@@ -31,8 +35,30 @@ function pageLine(address, patient) {
   open()
 }
 
+/**
+ * Notes that a part of the page could not be made: Angular tells of that only in the log, and goes on without the part. What a click has
+ * stumbled over is told there too, but leaves the page as it is. Runs in the page, so it may use nothing from this file.
+ */
+function pageFault() {
+  const MAKING = /\b(executeTemplate|refreshView|renderView|createRootComponent|createComponentRef|getNodeInjectable|instantiateAllDirectives|\w+_Factory)\b/
+  /** Only those who work on the site are told that a value has changed too late. The page has it all the same. */
+  const LATE = /\bNG0?100\b/
+  const { error } = console
+  window.tasweerTell = (fault) => {
+    if (window.tasweerFault === fault) return
+    window.tasweerFault = fault
+    dispatchEvent(new Event('tasweer-fault'))
+  }
+  console.error = function (...said) {
+    const fault = said[0] === 'ERROR' && said.find((part) => part?.stack)
+    if (fault && MAKING.test(fault.stack) && !LATE.test(fault.message)) window.tasweerTell(String(fault.message))
+    return error.apply(this, said)
+  }
+}
+
 const lineAt = (base) => JSON.stringify(base.replace(/\/$/, '') + LINE)
 export const pageScript = (base) => `window.tasweerMarks = true;
+(${pageFault})();
 (${pageLine})(${lineAt(base)}, ${patient});
 (${pageScroll})((save) => addEventListener('pagehide', save))`
 /** Tells a page that it is the one with components on their own, and what is to be around them. How it keeps the rest of the site from running is no error. */

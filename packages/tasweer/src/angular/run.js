@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { taken } from './tools.js'
+import { isHeard, taken } from './tools.js'
+import { plainly } from './wrong.js'
 
 const { root, config, name, configuration, builder, given, hosts, cache } = JSON.parse(process.env.TASWEER_SITE)
 const NOT_BUILT = 'Сайт не собрался.'
@@ -40,14 +41,17 @@ async function start() {
     if (isBad) wrong.push(stripVTControlCharacters(message).trim())
   })
 
-  const options = { ...given, port: 0, host: '127.0.0.1', open: false, ssl: false, watch: true, liveReload: true, hmr: true, ...(hosts.length && { allowedHosts: hosts }) }
+  // A page that is made on the server is made only for these names, and Angular knows of none but the address that it listens at.
+  const allowedHosts = given.allowedHosts === true || [...(given.allowedHosts ?? []), 'localhost', ...hosts]
+  const options = { ...given, port: 0, host: '127.0.0.1', open: false, ssl: false, watch: true, liveReload: true, hmr: true, allowedHosts }
   const run = await new Architect(new WorkspaceNodeModulesArchitectHost(workspace, root), registry).scheduleTarget({ project: name, target: 'serve', configuration }, options, { logger })
   let isThere = false
   run.output.subscribe({
     next({ success, error, baseUrl }) {
-      const why = [...wrong, error].filter(Boolean).join('\n\n')
+      const why = plainly([...wrong, error].filter(Boolean).join('\n\n'), root)
       wrong = []
       if (success && !isThere) {
+        if (!isHeard()) return fail(new Error('Эта версия Angular ждёт изменений иначе, чем прежние, и правки не появились бы на странице. Обновите Tasweer.'))
         isThere = true
         say({ ready: Number(new URL(baseUrl).port) })
       } else if (!success && !isThere) say({ broken: why || NOT_BUILT })

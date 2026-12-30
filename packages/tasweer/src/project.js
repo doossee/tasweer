@@ -1974,12 +1974,22 @@ export class Project {
    */
   stagePatches(changes, pair, name) {
     for (const { file } of changes) this.writable(file)
-    const edits = changes.map(({ file, before, after, created = before === null, patch }) => ({
+    const editOf = ({ file, before, after, created = before === null, patch }) => ({
       type: 'patch', uid: newId(), pair, name, file,
       rev: this.isModule(file, created && (() => after ?? (applyPatch('', patch) || ''))) ? this.read(file).rev : '',
       ...(created && { created: true }),
       patch: patch ?? createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 3 }),
-    }))
+    })
+    // What makes a page of markup a template of Angular is a class that names it, and that one may come along with it.
+    const isLate = ({ file }) => this.selectors && file.endsWith('.html')
+    const edits = changes.filter((one) => !isLate(one)).map(editOf)
+    if (edits.length < changes.length) {
+      const was = this.edits
+      this.edits = [...was, ...edits]
+      this.learn(this.files())
+      this.edits = was
+      edits.push(...changes.filter(isLate).map(editOf))
+    }
     const next = [...this.edits, ...edits]
     for (const edit of edits) {
       if (edit.rev) {
