@@ -1,6 +1,7 @@
 import { knowSizes, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
+import { RETURNED } from './frame'
 
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
@@ -135,6 +136,8 @@ export type Cva = {
   typed?: boolean
   /** Props without a default: the value is always written out. */
   required?: string[]
+  /** Groups whose variants are called by a number: `columns={2}`. */
+  numbers?: string[]
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
@@ -301,7 +304,7 @@ export type EditInput =
    * `room` is how much an app shows inside and outside of a widget that is told none of it.
    */
   | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string; room?: Partial<Record<'p' | 'm', Partial<Record<'t' | 'r' | 'b' | 'l', number>>>> }
-  | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
+  | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | number | boolean | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */
   | { type: 'token'; file: string; way: string[]; value: string; name: string; /** The name of the theme, when the site has several. */ theme?: string; also?: { file: string; way: string[] }[] }
@@ -598,8 +601,11 @@ export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Li
   const events = new EventSource(`${API}events`)
   let isBack = false
   events.onopen = () => {
-    // Nobody has told what happened while the line was down.
-    if (isBack) onChange()
+    if (isBack) {
+      // Nobody has told what happened while the line was down.
+      onChange()
+      window.dispatchEvent(new Event(RETURNED))
+    }
     isBack = true
   }
   events.onmessage = onChange

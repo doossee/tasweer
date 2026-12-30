@@ -128,6 +128,9 @@ test('sets are called by the shortest names that tell them apart', () => {
   const named = (...sources) => [...titlesOf(sources).values()]
   assert.deepEqual(named('lucide-react', '@phosphor-icons/react', '@tabler/icons-react', 'iconsax-react', '@heroicons/react/24/outline'), ['Lucide', 'Phosphor', 'Tabler', 'Iconsax', 'Heroicons'])
   assert.deepEqual(named('@heroicons/react/24/outline', '@heroicons/react/24/solid', 'react-icons/fa6', 'react-icons/md'), ['Heroicons 24 outline', 'Heroicons 24 solid', 'Font Awesome 6', 'Material'])
+  // Those that are nothing but files.
+  assert.deepEqual(named('@tabler/icons/outline/*.svg', 'lucide-static/icons/*.svg', 'bootstrap-icons/icons/*.svg'), ['Tabler', 'Lucide', 'Bootstrap'])
+  assert.deepEqual(named('@tabler/icons/outline/*.svg', '@tabler/icons/filled/*.svg'), ['Tabler outline', 'Tabler filled'])
 })
 
 test('an icon has a place before words only where they stand in a row', () => {

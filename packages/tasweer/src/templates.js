@@ -162,7 +162,7 @@ const tagsOf = (code) => [...new Set([...code.matchAll(/<([A-Z]\w*)/g)].map((m) 
 /**
  * @param {string} name an exported name of the module
  * @param {{ name: string, looks?: string } | null} button the system's button, for triggers. `looks` is the function that gives its classes, where a trigger only takes those
- * @param {'jsx' | 'vue' | 'svelte'} lang
+ * @param {import('./dialect.js').Lang} lang
  * @returns {{ code: string, parts: string[], button: boolean } | null} null when it makes no sense by itself
  */
 export function template(name, mod, button = null, lang = 'jsx') {
@@ -199,7 +199,7 @@ export function template(name, mod, button = null, lang = 'jsx') {
   const linked = root && mod.imports.find((i) => i.local === root.tag && /^(Nav)?Link$/.test(i.imported))
   const target = linked ? (linked.source.startsWith('next') ? ' href="/"' : ' to="/"') : ''
   const attrs = target + (component.options?.required ?? []).map((g) => ` ${g}="${component.options.defaults[g]}"`).join('')
-  const closed = widget || isVoid.has(root?.tag) || (root?.units > 0 && !component.children) || /(Separator|Skeleton|Slider|Progress|Switch|Spinner|Checkbox)$/.test(name) || (component.plain && !component.children)
+  const closed = widget || (mod.sfc && !component.takesChildren) || isVoid.has(root?.tag) || (root?.units > 0 && !component.children) || /(Separator|Skeleton|Slider|Progress|Switch|Spinner|Checkbox)$/.test(name) || (component.plain && !component.children)
   if (closed) return { code: `<${name}${attrs} />`, parts: [name], button: false }
   const parts = [name]
   const part = (suffix, inner) => {

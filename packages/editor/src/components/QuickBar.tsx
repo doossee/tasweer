@@ -26,6 +26,7 @@ import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
+import { variantEdit } from "@/lib/variants"
 import { isElsewhere } from "@/lib/ways"
 import { isComponent, labelOf, nameOf, REPEATS, timesOf, type Part } from "@/lib/words"
 
@@ -258,7 +259,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
                   key={group}
                   disabled={el.dynamic.includes(group)}
                   value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
-                  onValueChange={(v) => actions.stage({ type: "prop", id, name: group, value: v === fallback && !instance.cva!.required?.includes(group) ? null : v })}
+                  onValueChange={(v) => actions.stage(variantEdit(instance.cva!, id, group, v))}
                 >
                   <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
                     {propName(group)}

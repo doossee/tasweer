@@ -12,10 +12,11 @@ const bare = (address) => address.replace(/\/$/, '')
  * The address of a picture without that of the service: `/_next/image?url=%2Fphoto.png&w=640&q=75`.
  * @param {string} address
  * @param {string} service where it answers, "/_next/image" as a rule
+ * @param {string} [name] what it calls the address that it is given
  */
-export function withoutService(address, service) {
+export function withoutService(address, service, name = 'url') {
   const [at, said] = address.split('?')
-  return (said && bare(at) === bare(service) && new URLSearchParams(said).get('url')) || address
+  return (said && bare(at) === bare(service) && new URLSearchParams(said).get(name)) || address
 }
 
 export class Media {

@@ -1,5 +1,6 @@
 // What a block takes from the code around it, and whether another place has the same.
 import { reach as reachOfDart } from './dart/reach.js'
+import { langOf } from './dialect.js'
 import { EditError } from './errors.js'
 import { indentAt } from './layout.js'
 import { freeNames, madeBy, namesOf, references, topNames } from './names.js'
@@ -184,9 +185,11 @@ export function reach(from, node, to, place) {
       take(own.uses)
     }
   }
-  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${missing.join(', ')}.`)
-
   const code = from.code.slice(node.start, node.end)
+  // What a component of Astro is given, and the place for what is put into it, are there without a name of their own.
+  if (langOf(from) === 'astro' && from.file !== to.file) missing.push(...(code.match(/\bAstro\.(props|slots|params)\b|<slot\b/g) ?? []).map((said) => said.replace('<slot', '<slot />')))
+  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${[...new Set(missing)].join(', ')}.`)
+
   const held = guardsOf(to, there)
   for (const [guard, names] of guardsOf(from, here)) {
     // Outside of the condition there may be no user to read from.

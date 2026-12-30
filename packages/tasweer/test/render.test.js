@@ -263,6 +263,37 @@ test('a base change also updates sizes that repeated it', () => {
   assert.match(code, /pill: "h-8 rounded-full px-3"/)
 })
 
+test('вид, записанный списком, правится в той его строке, где он стоит', () => {
+  const code = `const button = tv({
+  base: [
+    // place
+    "relative inline-flex rounded-md px-3",
+    "font-medium",
+    focusRing,
+  ],
+  variants: {
+    variant: { primary: ["bg-primary", "hover:bg-primary/90"], plain: null, own: OWN },
+    level: { 1: "text-4xl", 2: ["text-2xl", "rounded-md"] },
+    wide: { true: "w-full", false: "" },
+  },
+  defaultVariants: { variant: "primary", level: 2, wide: false },
+})
+`
+  const mod = parseModule('button.ts', code)
+  const { base, groups, defaults, numbers } = mod.cvas.get('button')
+  assert.equal(base.classes, 'relative inline-flex rounded-md px-3 font-medium')
+  assert.deepEqual([groups.variant.primary.classes, groups.variant.plain, groups.variant.own], ['bg-primary hover:bg-primary/90', null, null], 'выбрать можно и то, чьих классов здесь нет')
+  assert.deepEqual([defaults, numbers], [{ variant: 'primary', level: '2', wide: 'false' }, ['level']])
+  const change = (target, changes) => render(mod, [{ type: 'class', target, changes }]).code
+  assert.equal(change(base.target, { '/radius': 'rounded-xl', '/weight': 'font-bold' }), code.replaceAll('rounded-md', 'rounded-xl').replace('font-medium', 'font-bold'))
+  assert.equal(change(base.target, { '/shadow': 'shadow-sm' }), code.replace('rounded-md px-3"', 'rounded-md px-3 shadow-sm"'))
+  assert.equal(change(base.target, { '/weight': null }), code.replace(',\n    "font-medium"', ''))
+  assert.equal(change(groups.variant.primary.target, { 'hover/bg': 'hover:bg-accent' }), code.replace('hover:bg-primary/90', 'hover:bg-accent'))
+  // The way of the newer `cva`, and one that only says what all have in common.
+  const others = parseModule('b.ts', 'const a = cva({ base: "p-2", variants: { size: { sm: "p-1" } } })\nconst b = tv({ base: "p-3" })\nconst c = tv({ slots: { base: "p-4" } })\nconst d = cva(["p-5", "m-1"])')
+  assert.deepEqual([...others.cvas].map(([name, one]) => [name, one.base.classes, Object.keys(one.groups)]), [['a', 'p-2', ['size']], ['b', 'p-3', []], ['d', 'p-5 m-1', []]])
+})
+
 test('a new variant lands next to the others', () => {
   const code = render(button, [{ type: 'variant', cva: 'button.tsx#buttonVariants', group: 'variant', name: 'promo', classes: 'bg-accent' }]).code
   assert.match(code, /ghost: "hover:bg-accent",\n {8}promo: "bg-accent",\n/)

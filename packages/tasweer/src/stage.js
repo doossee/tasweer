@@ -4,7 +4,8 @@
 /** An app that never gets to its pages, say without a sign-in, gives way to the bare stage. */
 const PATIENCE = 5000
 
-const shownIn = (model) => Object.values(model.components).filter((c) => c.system && c.exported)
+/** The components that can stand on their own. */
+export const shownIn = (model) => Object.values(model.components).filter((c) => c.system && c.exported)
 const importsOf = (files, fileAt) => files.map((file, i) => `import * as m${i} from ${JSON.stringify(fileAt(file))}`).join('\n')
 const wrapsOf = (wrap, fileAt) => wrap.map((w, i) => `import { ${w.split('#')[1]} as Wrap${i} } from ${JSON.stringify(fileAt(w.split('#')[0]))}`).join('\n')
 
@@ -13,7 +14,7 @@ const pieces = (components, files, wrappers) => `
 const wrappers = [${wrappers.join(', ')}]
 const store = typeof window === 'undefined' ? { spec: { sections: [] }, listeners: new Set() } : (window.tasweerStage ??= { spec: { sections: [] }, listeners: new Set() })
 store.components = {
-${components.map((c) => `  ${JSON.stringify(c.key)}: m${files.indexOf(c.file)}[${JSON.stringify(c.name)}],`).join('\n')}
+${components.map((c) => `  ${JSON.stringify(c.key)}: m${files.indexOf(c.file)}[${JSON.stringify(c.exportedAs)}],`).join('\n')}
 }
 const h = React.createElement
 const caption = { font: '12px/16px system-ui', opacity: 0.65 }

@@ -7,6 +7,9 @@ export interface Complaint {
   built: boolean
 }
 
+/** What goes wrong while a page is made has such a name. An error of the code itself is called otherwise, or has none. */
+const RUNNING = /^(Type|Reference|Range|URI)?Error$/
+
 const OPEN = '[data-nextjs-dialog-overlay]:not([data-rendered="false"])'
 
 /** What has to be watched to see them come and go, for nothing changes on the page itself. */
@@ -16,7 +19,12 @@ export function complaintIn(d: Document): Complaint | null {
   const el = d.querySelector<HTMLElement>("vite-error-overlay, nextjs-portal")
   if (!el) return null
   const said = (selector: string) => el.shadowRoot?.querySelector(selector)?.textContent?.trim() ?? ""
-  if (el.localName === "vite-error-overlay") return { el, message: said(".message-body"), built: true }
+  if (el.localName === "vite-error-overlay") {
+    // Astro has put its own in the place of that, and tells there of its server too. The title only says something where Astro knows the error.
+    const words = said("#message-content") || said("#title")
+    const place = el.shadowRoot?.querySelector<HTMLElement>("#code header h2")?.title ?? ""
+    return { el, message: said(".message-body") || `${words} ${place}`.trim(), built: !words || !RUNNING.test(said("#name")) }
+  }
   // It is made in advance, before somebody opens it.
   if (!el.shadowRoot?.querySelector(OPEN)) return { el, message: "", built: false }
   const built = said("#nextjs__container_errors_label").startsWith("Build Error")
