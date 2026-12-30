@@ -148,7 +148,8 @@ export function holdLine(req, socket, head, isOurs) {
   }
   /** Where a server is. It goes the way of the line to it when only a proxy knows that. */
   const find = (host, family) => dns.lookup(homeOf(host), { all: true, family }, (error, all = []) => {
-    const found = all.map(({ address }) => address)
+    // A computer that has a name twice in its own list gives the same address twice.
+    const found = [...new Set(all.map(({ address }) => address))]
     tell({ found: found.length || !proxyFor(host) ? found : ['192.0.2.1'] })
     page.close()
   })

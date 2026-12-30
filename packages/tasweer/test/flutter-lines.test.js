@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
+import dns from 'node:dns'
 import fs from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
@@ -153,6 +154,12 @@ test('когда до сервера не дойти, приложение сл�
   const home = await browser(t, port)
   home.say({ find: '10.0.2.2', family: 4 })
   assert.deepEqual(await home.words(), { found: ['127.0.0.1'] })
+
+  // A computer may have a name twice in its own list.
+  t.mock.method(dns, 'lookup', (host, how, done) => done(null, ['127.0.0.1', '127.0.0.1', '127.0.0.2'].map((address) => ({ address, family: 4 }))))
+  const twice = await browser(t, port)
+  twice.say({ find: 'localhost', family: 4 })
+  assert.deepEqual(await twice.words(), { found: ['127.0.0.1', '127.0.0.2'] })
 })
 
 test('линии открывает только страница самого Tasweer', async (t) => {
