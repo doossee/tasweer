@@ -396,7 +396,7 @@ const change = {
       if (!element.look) throw new EditError(`Вид ${element.tag} меняется только внутри него. Откройте его или оберните в ряд.`)
       if (n > 40) throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
       const s = new MagicString(now.code)
-      left = redress(s, now, { ...element.look, room }, element.way, left)
+      left = redress(s, now, { ...element.look, room, asks: element.className.asks }, element.way, left)
       const code = s.toString()
       if (code !== now.code) now = parseDart(mod.file, code, true)
     }

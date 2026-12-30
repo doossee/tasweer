@@ -64,6 +64,38 @@ test('новое значение пишется так же, как было н
   [`Container(width: 48.0, height: 48.0, decoration: BoxDecoration(borderRadius: BorderRadius.circular(8.0)))`, { '/w': 'w-72', '/h': 'h-[60.5px]', '/radius': 'rounded-12' }, `Container(width: 72.0, height: 60.5, decoration: BoxDecoration(borderRadius: BorderRadius.circular(12.0)))`],
 ]))
 
+test('что не прочитать, стоит в коде как стояло, пока меняется остальное', () => looks([
+  // A phone keeps room for its bars, and only the code can ask how much.
+  [`Container(padding: EdgeInsets.only(left: 8, top: MediaQuery.of(context).padding.top + 16))`, { '/pl': 'pl-20' }, `Container(padding: EdgeInsets.only(left: 20, top: MediaQuery.of(context).padding.top + 16))`],
+  [`Container(padding: EdgeInsets.fromLTRB(16, 8, 16, media.viewInsets.bottom))`, { '/px': 'px-20' }, `Container(padding: EdgeInsets.fromLTRB(20, 8, 20, media.viewInsets.bottom))`, { before: '    final media = MediaQuery.of(context);\n' }],
+  [`Container(padding: EdgeInsets.symmetric(horizontal: 16, vertical: spaceOf(context)))`, { '/pl': 'pl-20' }, `Container(padding: EdgeInsets.only(left: 20, top: spaceOf(context), right: 16, bottom: spaceOf(context)))`],
+  [`Container(padding: EdgeInsets.symmetric(horizontal: 16, vertical: spaceOf(context)))`, { '/py': 'py-4' }, `Container(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4))`],
+  // The colour of a line may be picked by the code, and each line may have its own.
+  [`Container(decoration: BoxDecoration(border: Border.all(color: isNew ? Colors.red : Colors.white)))`, { '/borderWidth': 'border-4' }, `Container(decoration: BoxDecoration(border: Border.all(color: isNew ? Colors.red : Colors.white, width: 4)))`],
+  [`Container(decoration: BoxDecoration(border: Border(top: BorderSide(color: Colors.red), bottom: BorderSide(color: Colors.white, width: 3))))`, { '/borderT': 'border-t-4' }, `Container(decoration: BoxDecoration(border: const Border(top: BorderSide(color: Colors.red, width: 4), bottom: BorderSide(color: Colors.white, width: 3))))`],
+  [`Container(decoration: BoxDecoration(border: Border.all(color: colorOf(context), width: 2)))`, { '/borderB': 'border-b-0' }, `Container(decoration: BoxDecoration(border: Border(top: BorderSide(color: colorOf(context), width: 2), right: BorderSide(color: colorOf(context), width: 2), left: BorderSide(color: colorOf(context), width: 2))))`],
+  // What it is told besides goes on, and so does the way in which somebody has written a colour.
+  [`Container(decoration: BoxDecoration(border: Border.all(color: Color(0xffe5e7eb), width: 1.0, strokeAlign: BorderSide.strokeAlignOutside)))`, { '/borderWidth': 'border-4' }, `Container(decoration: BoxDecoration(border: Border.all(color: Color(0xffe5e7eb), width: 4.0, strokeAlign: BorderSide.strokeAlignOutside)))`],
+  [`ElevatedButton(style: ElevatedButton.styleFrom(side: BorderSide(color: colorOf(context))), child: Text('а'), onPressed: null)`, { '/borderWidth': 'border-2' }, `ElevatedButton(style: ElevatedButton.styleFrom(side: BorderSide(color: colorOf(context), width: 2)), child: Text('а'), onPressed: null)`],
+]))
+
+test('сторону, о которой решает телефон или код, поменять нельзя, а остальные можно', async () => {
+  for (const [widget, tag, can, busy] of [
+    [`Padding(padding: EdgeInsets.only(left: 8, top: MediaQuery.of(context).padding.top), child: Text('а'))`, 'Padding', 'px pl pr pb', 'p py pt'],
+    [`Padding(padding: EdgeInsets.fromLTRB(8, 8, 8, isBig ? 8 : 4), child: Text('а'))`, 'Padding', 'px pl pt pr', 'p py pb'],
+    [`Padding(padding: MediaQuery.of(context).viewInsets, child: Text('а'))`, 'Padding', '', 'p px py pl pt pr pb'],
+    [`SizedBox(height: MediaQuery.paddingOf(context).top, child: Text('а'))`, 'SizedBox', 'w', 'h'],
+    // The width of the screen is only a size: another one may take its place.
+    [`SizedBox(width: MediaQuery.of(context).size.width, child: Text('а'))`, 'SizedBox', 'w h', ''],
+  ]) {
+    lab.put('lib/page.dart', pageWith(widget))
+    lab.project.load({ edits: [], sources: {} })
+    const { className } = (await lab.project.model()).elements[lab.at('lib/page.dart', tag)]
+    const about = (properties) => properties.filter((property) => /^(p\w?|w|h)$/.test(property)).join(' ')
+    assert.deepEqual([about(className.can), about(className.busy)], [can, busy], widget)
+  }
+})
+
 test('раскладка меняется порядком, выравниванием и отступами', () => looks([
   [`Row(children: [Text('а'), Text('б')])`, { '/gap': 'gap-8', '/justify': 'justify-between', '/items': 'items-start' }, `Row(spacing: 8, mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('а'), Text('б')])`],
   [`Row(spacing: 8, children: [Text('а')])`, { '/direction': 'flex-col' }, `Column(spacing: 8, children: [Text('а')])`],

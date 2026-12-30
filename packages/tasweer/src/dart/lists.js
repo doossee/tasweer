@@ -34,14 +34,15 @@ const divides = ({ callee, args }) => DIVIDES.test(callee.name) && args.list.fil
 const SPACED = /^(Row|Column|ListView)$/
 /**
  * What the code puts between all the widgets of a row: `SizedBox(height: 12)`. It is no block of its own then, but the gap of that row.
- * @param {{ call: object, tag: string }} row
+ * @param {{ call: object, tag: string, known?: (call: object) => object }} row `known` gives a widget in it as it is when nobody tells the component anything
  * @returns {{ call: object, fill: object, name: string, arg?: object } | null} the call that does it, the widget, and what tells that how large it is, by its `name` or by its place
  */
-export function fillIn({ call: row, tag }) {
+export function fillIn({ call: row, tag, known = (call) => call }) {
   if (!SPACED.test(tag) || argOf(row, 'spacing')) return null
   const call = heldBy(row).calls.find(divides)
   if (!call) return null
-  const { call: fill, name: kind } = divides(call)
+  const { call: own, name: kind } = divides(call)
+  const fill = known(own)
   const isAcross = tag === 'Row' || chosenIn(argOf(row, 'scrollDirection')?.value) === 'horizontal'
   const name = kind === 'Gap' ? '' : isAcross ? 'width' : 'height'
   return { call, fill, name, arg: name ? argOf(fill, name) : placesOf(fill)[0] }

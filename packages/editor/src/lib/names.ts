@@ -108,6 +108,11 @@ export function colorWords(value: string) {
   return opacity ? `${name} ${opacity}%` : name
 }
 
+/** `onSurface`, `muted-foreground`, `primaryText` */
+const isInk = (name: string) => /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name))
+/** White may be the ground of a card, and what the words on a button have. Of colours that look the same this is the one meant for words, or for what they stand on. */
+export const namesake = (names: string[], ink: boolean): string | undefined => names.find((name) => isInk(name) === ink) ?? names[0]
+
 /** Styles of text in the theme of Material, and which form of an adjective goes with the name. */
 const TYPES: Record<string, [name: string, form: 0 | 1]> = { display: ["Вывеска", 1], headline: ["Заголовок страницы", 0], title: ["Заголовок блока", 0], body: ["Текст", 0], label: ["Подпись", 1] }
 const LARGE: Record<string, [string, string]> = { Large: ["крупный", "крупная"], Medium: ["средний", "средняя"], Small: ["мелкий", "мелкая"] }

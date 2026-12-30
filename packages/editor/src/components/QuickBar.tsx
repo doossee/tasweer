@@ -284,7 +284,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
 
           {!custom &&
             slot &&
-            (instance && !isOwn ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property))).map((property) => {
+            (instance && !isOwn ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])).map((property) => {
               const { classes, target, picked } = slot
               const sides = sidesOf(property)
               const find = (properties: string[]) => acting(classes, properties, width, model.theme)

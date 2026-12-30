@@ -177,7 +177,7 @@ test('рамка читается с толщиной, и у одной стор
     [`Border(bottom: BorderSide(width: 2, color: Colors.red))`, 'border-b-2 border-Colors.red'],
     [`Border.all(color: Colors.red)`, 'border border-Colors.red'],
   ]) assert.equal((await look('', `Container(decoration: BoxDecoration(border: ${border}))`)).classes, classes, border)
-  assert.equal(await change('', `Container(decoration: BoxDecoration(border: Border.all(width: 2, color: Colors.red)))`, { '/borderWidth': 'border-3' }), `Container(decoration: BoxDecoration(border: Border.all(color: Colors.red, width: 3)))`)
+  assert.equal(await change('', `Container(decoration: BoxDecoration(border: Border.all(width: 2, color: Colors.red)))`, { '/borderWidth': 'border-3' }), `Container(decoration: BoxDecoration(border: Border.all(width: 3, color: Colors.red)))`)
 })
 
 test('то, что из настроек виджета говорит о его виде, помечено в панели', async () => {

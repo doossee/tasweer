@@ -236,13 +236,13 @@ export class FlutterProject extends Project {
   async infoOf(element, mod, mods) {
     const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
     const info = await super.infoOf(el, mod, mods)
-    const { can, busy } = el.className ?? {}
+    const { can, busy, asks } = el.className ?? {}
     const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
     const component = this.keyOfThing(thing)
     // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
     const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
     const props = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
-    return { ...info, props, className: info.className && { ...info.className, can, busy, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
+    return { ...info, props, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
   }
 
   /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */

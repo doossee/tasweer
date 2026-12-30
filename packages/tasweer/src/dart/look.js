@@ -6,8 +6,9 @@ import { field } from './fields.js'
 import { PARTS as LETTERS } from './letters.js'
 import { fillIn, isList, roomsIn } from './lists.js'
 import { circle, color, number, size } from './measures.js'
-import { besides, breadth, byProperty, cast, corner, frame, height, insets, long, one, pick, radius, saidBy, shape, side, spot, styled, tint } from './parts.js'
-import { alien, elsewhere, follow, isPlain, Pen } from './pen.js'
+import { besides, breadth, byProperty, cast, corner, frame, height, insets, isFree, long, one, pick, radius, saidBy, shape, side, spot, styled, tint } from './parts.js'
+import { alien, apiece, elsewhere, follow, isPlain, Pen } from './pen.js'
+import { isTold, real } from './told.js'
 import { argOf, bare, chosenIn, madeIn, numberOf, sizeIn, sizeOf, textOf } from './values.js'
 
 /**
@@ -32,14 +33,13 @@ const painted = (() => {
     props: all.flatMap((part) => part.props),
     ends: [...alone.ends, ...all.flatMap((part) => part.ends ?? [])],
     read(d) {
-      const hasBox = argOf(d.call, 'decoration')
+      const hasBox = argOf(real(d.call), 'decoration')
       const read = [hasBox || !d.told.has('color') ? parts.bg : alone, ...all.slice(1)].map((part) => part.read(d))
       const classes = read.flatMap((r) => r.classes)
       return { classes: isRound(d) ? [...classes, 'rounded-full'] : classes, can: read.flatMap((r) => r.can), busy: read.flatMap((r) => r.busy ?? []) }
     },
     write(pen, d, look, changed) {
-      const hasBox = argOf(d.call, 'decoration')
-      const own = argOf(d.call, 'color')
+      const [hasBox, own] = ['decoration', 'color'].map((name) => argOf(real(d.call), name))
       const others = changed.filter((property) => property !== 'bg')
       if (!hasBox && own && others.some((property) => look.get(property))) {
         // Both cannot be told at once, so the colour goes into the box first.
@@ -98,7 +98,7 @@ const gap = (() => {
       if (!found) return own.write(pen, d, look)
       const { call, fill, name, arg } = found
       const util = look.get('gap')
-      if (!util && isList(call.callee.value)) return void pen.s.remove(call.callee.value.end, call.end)
+      if (!util && !isTold(fill) && isList(call.callee.value)) return void pen.s.remove(call.callee.value.end, call.end)
       const written = size.write(util ? util.slice(4) : '0')
       arg ? pen.swap(arg.value, written) : pen.add(fill, name, written)
     },
@@ -127,8 +127,8 @@ const aspect = {
 /** A button is told its look all in one. */
 const button = [
   one('bg', 'bg', ['style', '*.styleFrom', 'backgroundColor'], color), one('color', 'text', ['style', '*.styleFrom', 'foregroundColor'], color),
-  insets('p', ['style', '*.styleFrom', 'padding']), shape(['style', '*.styleFrom', 'shape']), height(['style', '*.styleFrom', 'elevation']),
-  besides(side(['style', '', 'side']), styled(['style', '', 'textStyle']), ...['minimumSize', 'fixedSize'].flatMap((name) => [one('w', 'w', ['style', '', name, '', 'width'], size), one('h', 'h', ['style', '', name, '', 'height'], size)])),
+  insets('p', ['style', '*.styleFrom', 'padding']), shape(['style', '*.styleFrom', 'shape']), side(['style', '*.styleFrom', 'side']), height(['style', '*.styleFrom', 'elevation']),
+  besides(styled(['style', '', 'textStyle']), ...['minimumSize', 'fixedSize'].flatMap((name) => [one('w', 'w', ['style', '', name, '', 'width'], size), one('h', 'h', ['style', '', name, '', 'height'], size)])),
 ]
 const icon = [one('size', 'size', ['size'], size), one('color', 'text', ['color'], color)]
 const picture = [width, tall, pick('fit', ['fit'], 'BoxFit', FIT), spot('fitAt', 'object', ['alignment'])]
@@ -191,10 +191,11 @@ const share = {
   read({ around, inFlex, at, tag }) {
     const own = around.findLast((call) => /^(Expanded|Flexible)$/.test(madeIn(call).name))
     // A spacer is nothing but such a share itself.
-    if (!own) return { classes: [], can: inFlex && tag !== 'Spacer' ? ['stretch'] : [] }
-    const n = argOf(own, 'flex') ? numberOf(argOf(own, 'flex').value, at) : 1
+    if (!own) return { classes: [], can: inFlex && !around.length && tag !== 'Spacer' ? ['stretch'] : [] }
+    const flex = argOf(own, 'flex')
+    const n = flex ? numberOf(flex.value, at) : 1
     const isLoose = madeIn(own).name === 'Flexible' && chosenIn(argOf(own, 'fit')?.value) !== 'tight'
-    return { classes: [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], can: ['stretch'] }
+    return saidBy(['stretch'], [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], !flex || isPlain(flex.value))
   },
   write(pen, { around, cover }, look) {
     const own = around.findLast((one) => /^(Expanded|Flexible)$/.test(madeIn(one).name))
@@ -205,7 +206,9 @@ const share = {
     if (!own) return pen.wrap(cover, name, n && n !== '1' ? `flex: ${n}, ` : '')
     const { start, end } = pen.classIn(own)
     pen.s.overwrite(start, end, name)
-    pen.many(own, { flex: n && n !== '1' ? n : undefined, fit: undefined })
+    // Where copies are told the share, the code goes on asking for it.
+    const isAsked = isTold(argOf(own, 'flex')?.value)
+    pen.many(own, { ...(n || !isAsked ? { flex: n && (n !== '1' || isAsked) ? n : undefined } : {}), fit: undefined })
   },
 }
 /** Where a widget is kept over what is under it. */
@@ -216,7 +219,8 @@ const kept = {
     if (!own || madeIn(own).way) return { classes: own ? ['absolute'] : [], can: [] }
     const sides = this.props.slice(1)
     const said = sides.flatMap((side) => (argOf(own, side) ? [[side, sizeOf(argOf(own, side).value, at, sizes)]] : []))
-    return { classes: ['absolute', ...said.flatMap(([side, value]) => (value === null ? [] : value.startsWith('-') ? `-${side}-${value.slice(1)}` : `${side}-${value}`))], can: sides.filter((side) => !argOf(own, side) || isPlain(argOf(own, side).value)) }
+    const busy = sides.filter((side) => argOf(own, side) && !isFree(argOf(own, side).value, { at }))
+    return { classes: ['absolute', ...said.flatMap(([side, value]) => (value === null ? [] : value.startsWith('-') ? `-${side}-${value.slice(1)}` : `${side}-${value}`))], can: sides.filter((side) => !busy.includes(side)), busy }
   },
   write(pen, { around }, look, changed) {
     const own = around.findLast((call) => madeIn(call).name === 'Positioned')
@@ -299,12 +303,14 @@ export function redress(s, mod, d, way, changes) {
   const part = parts.find((one) => one.props.includes(changed[0]))
   if (!part) throw alien()
   const own = changed.filter((property) => part.props.includes(property))
-  if (own.some((property) => !can.includes(property))) throw own.some((property) => part.read(d).busy?.includes(property)) ? elsewhere() : alien()
+  if (own.some((property) => !can.includes(property))) throw own.some((property) => d.asks?.[property]) ? apiece() : own.some((property) => part.read(d).busy?.includes(property)) ? elsewhere() : alien()
   let left = changed.filter((property) => !own.includes(property))
   pen.again = (step, rest) => {
     step()
     left = [...rest, ...left]
   }
+  /** Goes on with the same once the code has been read again. */
+  pen.more = () => pen.again(() => {}, own)
   part.write(pen, d, look, own)
   return Object.fromEntries(left.map((property) => [`/${property}`, look.get(property) ?? null]))
 }

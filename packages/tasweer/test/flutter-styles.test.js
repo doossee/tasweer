@@ -138,9 +138,9 @@ class _TagState extends State<Tag> {
 }
 `
   for (const [nth, style, after] of [
-    [0, 'style', `Text('а', style: (style ?? const TextStyle()).copyWith(fontSize: 20))`],
-    [0, 'other', `Text('а', style: other.copyWith(fontSize: 20))`],
-    [1, 'other', `Text('б', style: (widget.style ?? const TextStyle()).copyWith(fontSize: 20))`],
+    // What a copy says itself counts for more than this.
+    [0, 'style', `Text('а', style: const TextStyle(fontSize: 20).merge(style))`],
+    [1, 'other', `Text('б', style: const TextStyle(fontSize: 20).merge(widget.style))`],
   ]) {
     lab.put(PAGE, text(style))
     lab.project.load({ edits: [], sources: {} })
@@ -148,6 +148,8 @@ class _TagState extends State<Tag> {
     await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text', nth), changes: { '/fontSize': 'text-20' } })
     assert.ok(lab.code(PAGE).includes(after), lab.code(PAGE))
   }
+  // This one is told by every copy, so there is nothing to change here for all of them.
+  await assert.rejects(() => lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text'), changes: { '/fontSize': 'text-20' } }), /у каждой копии отдельно/)
 })
 
 /** A theme the way FlutterFlow writes it. Its older projects take the letters by their name, and the newer ones are told a style that has them. */

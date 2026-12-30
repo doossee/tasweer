@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import './alias.js'
-const { colorWords, propName, propWords, valueName } = await import('../src/lib/names.ts')
+const { colorWords, namesake, propName, propWords, valueName } = await import('../src/lib/names.ts')
 
 test('settings of a component are called by words, and what nobody but its developers knows keeps its name', () => {
   assert.deepEqual(['title', 'isLoading', 'isNew', 'emptyMessage', 'pageSize'].map(propName), ['Заголовок', 'Загрузка', 'Новое', 'Текст, когда пусто', 'Строк на странице'])
@@ -29,4 +29,12 @@ test('a colour goes by words, and one of the palette by its own name', () => {
   assert.deepEqual(['textSecondary', 'successLight', 'onSuccess', 'onSale', 'textHuge'].map(colorWords), ['Текст, второстепенный', 'Успех, светлый', 'Текст на «Успех»', 'onSale', 'textHuge'])
   // A theme of an app itself, with parts or without.
   assert.deepEqual(['AppTheme.secondaryText', 'AppTheme.accent1', 'AppTheme.colors.primary', 'AppTheme.dark.primary', 'AppTheme.whiteA700', 'Colors.red.shade100'].map(colorWords), ['Второстепенный, текст', 'Акцент 1', 'Главный', 'dark.primary', 'whiteA700', 'red 100'])
+})
+
+test('of colours that look the same the name is one that fits what it is for', () => {
+  const white = ['onPrimary', 'surfaceContainerLowest', 'Colors.white']
+  assert.deepEqual([namesake(white, false), namesake(white, true)], ['surfaceContainerLowest', 'onPrimary'])
+  assert.deepEqual([namesake(['background', 'primary-foreground'], true), namesake(['AppTheme.primaryBackground', 'AppTheme.primaryText'], true), namesake(['AppColors.textSecondary', 'AppColors.line'], false)], ['primary-foreground', 'AppTheme.primaryText', 'AppColors.line'])
+  // Better one that is meant for something else than none.
+  assert.deepEqual([namesake(['card'], true), namesake(['onError'], false), namesake([], true)], ['card', 'onError', undefined])
 })

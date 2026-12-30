@@ -2,6 +2,7 @@
 // `GoogleFonts.inter(fontSize: 16)`, and what is changed in it on the way to the text, `titleLarge?.copyWith(fontSize: 20)`.
 import { children } from '../nodes.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
+import { isPicked, isTold, markOf, placed, real } from './told.js'
 import { addedAs, argOf, bare, canBeConst, chosenIn, isSure, madeIn, pathOf, placesOf, textOf, themed, typeAround, valueOf } from './values.js'
 import { color, named, number, size, weight } from './measures.js'
 
@@ -109,6 +110,8 @@ function layerOf(node, at) {
   // Code of an extension does not say what it changes.
   const name = inner || at.ofStyle ? callee.name : null
   if (name === 'copyWith') return { node: e, call: e, inner, names: OWN, isOwn: true }
+  // A copy may be told what to change in a style, `const TextStyle(fontSize: 16).merge(style)`, and none of that is said here.
+  if (name === 'merge' && inner && e.args.list.length === 1 && e.args.list[0].value.type === 'Told') return { node: e, inner, names: {} }
   const told = made?.name && made.way ? libraries?.styleBy(libraries.find(scope, made.name, made.prefix), made.way) : callee.type === 'Name' ? libraries?.find(scope, callee.name)?.told : null
   if (told) {
     const base = told.find((one) => one.named && one.kind?.name === 'TextStyle')?.name
@@ -155,8 +158,9 @@ function saidBy(style, layers, d) {
       const value = first ? how.read(first.node, { ...d, at: first.at }) : null
       if (value !== null && !found.has(name)) found.set(name, how.write(value, d))
     }
-    for (const arg of layer.call?.args.list ?? []) {
-      const property = Object.keys(layer.names).find((one) => argAt(layer, one) === arg)
+    const whole = { ...layer, call: real(layer.call) }
+    for (const arg of whole.call?.args.list ?? []) {
+      const property = Object.keys(layer.names).find((one) => argAt(whole, one) === arg)
       const name = layer.isOwn ? arg.name : property && PARTS[property][1]
       if (name && !found.has(name) && !isSame(arg.value, name, style.root, d.at)) found.set(name, { text: textOf(d.at, arg.value), isConst: canBeConst(arg.value, d.at) })
     }
@@ -241,13 +245,15 @@ function say(pen, d, whole, style, property, written) {
       const { place, isNeeded } = layer.names[property]
       if (isNeeded) throw needed()
       if (place >= 0 && place < placesOf(layer.call).length - 1) throw elsewhere()
-      if (layer.isOwn && layer.inner && layer.call.args.list.length === 1) pen.swap(layer.node, { text: textOf(at, layer.inner), isConst: false })
+      if (layer.isOwn && layer.inner && real(layer.call).args.list.length === 1 && !isTold(arg.value)) pen.swap(layer.node, { text: textOf(at, placed(layer.inner)), isConst: false, isWhole: true })
       else pen.drop(layer.call, arg)
     }
     return tellers.length === 1
   }
   if (first && !first.isFar) return pen.swap(first.node, written), true
-  const open = layers.slice(0, first ? layers.indexOf(first.layer) : undefined).filter((layer) => canTell(layer, property))
+  // What is said after a style that copies are told would count for all of them, so it goes to what there is without that.
+  const isUsual = ({ node }) => Boolean(markOf(node).told ?? markOf(node).beside)
+  const open = layers.slice(0, first ? layers.indexOf(first.layer) : undefined).filter((layer) => canTell(layer, property)).sort((a, b) => isUsual(b) - isUsual(a))
   const bringer = isFont(property) ? open.find(bringsLetters) : null
   const fetched = isFont(property) && !first && !bringer ? fetchedBy(style, at) : null
   if (fetched) {
@@ -255,9 +261,9 @@ function say(pen, d, whole, style, property, written) {
     const own = more && argAt(more, property)
     if (own) pen.swap(own.value, written)
     const text = [...fetched.told, ...(own ? [] : [`${fetched.names[property].name}: ${written.text}`])].join(', ')
-    more ? pen.add(more.call, '', { text, isConst: false }) : pen.s.appendLeft(root.end, `${isMaybe(root, at) ? '?' : ''}.${fetched.name}(${text})`)
+    more ? pen.add(more.call, '', { text, isConst: false }) : pen.extend(root, `${isMaybe(root, at) ? '?' : ''}.${fetched.name}(${text})`)
   } else if (bringer ?? open[0]) tell(pen, bringer ?? open[0], property, written)
-  else pen.s.appendLeft(whole.end, `${!layers.length && isMaybe(root, at) ? '?' : ''}.copyWith(${name}: ${written.text})`)
+  else pen.extend(whole, `${!layers.length && isMaybe(root, at) ? '?' : ''}.copyWith(${name}: ${written.text})`)
   return true
 }
 
@@ -268,21 +274,23 @@ function say(pen, d, whole, style, property, written) {
 function retype(pen, d, whole, style, util) {
   const { at } = d
   const { layers, root, type } = style
-  if (!util) return void pen.swap(whole, made(null, saidBy(style, layers, d)))
+  if (!util) return void pen.swap(whole, { ...made(null, saidBy(style, layers, d)), isWhole: true })
   const next = typeIn(util.slice(10), at)
   /** What stands behind a style that may be missing has to know that. */
   const put = (node, above) => {
     const sign = above?.node.callee?.type === 'Member' ? above.node.callee : above?.node.type === 'Member' ? above.node : null
     const isLinked = Boolean(sign) && bare(sign.value) === bare(node)
-    const between = isLinked ? pen.mod.code.slice(node.end, sign.at.start) : ''
-    pen.swap(node, { ...next, text: next.text + (isLinked && next.isMaybe && !between.includes('?') ? '?' : '') })
-    if (isLinked && !next.isMaybe && between.includes('?')) pen.s.remove(node.end + between.indexOf('?'), node.end + between.indexOf('?') + 1)
+    const { end } = placed(node)
+    const between = isLinked ? pen.mod.code.slice(end, sign.at.start) : ''
+    pen.swap(node, { ...next, isWhole: true })
+    if (isLinked && next.isMaybe && !between.includes('?')) pen.s.appendLeft(end + between.lastIndexOf('.'), '?')
+    if (isLinked && !next.isMaybe && between.includes('?')) pen.s.remove(end + between.indexOf('?'), end + between.indexOf('?') + 1)
   }
   if (!root) {
     const last = layers.at(-1)
     if (last.base) return pen.add(last.call, last.base, next)
     const said = saidBy(style, [last], d)
-    return said.size ? pen.swap(last.node, made(next, said)) : put(last.node, layers.at(-2))
+    return said.size ? pen.swap(last.node, { ...made(next, said), isWhole: true }) : put(last.node, layers.at(-2))
   }
   put(root, layers.at(-1))
   const [[home, key, ...more], [goal, to, ...further]] = [type ?? '', util.slice(10)].map((name) => name.split('.'))
@@ -324,15 +332,17 @@ export const letters = (path) => ({
   read(d) {
     const { arg, isStuck, missing } = follow(d.call, path)
     if (missing) return { classes: [], can: missing.length < path.length || d.told.has(path[0]) ? PROPS : [] }
-    if (isStuck || !isPlain(arg.value)) return { classes: [], can: [], busy: PROPS }
+    if (isStuck || isPicked(arg.value)) return { classes: [], can: [], busy: PROPS }
     const style = styleOf(arg.value, d.at)
     const classes = style.type ? [`textstyle-${style.type}`] : []
-    const [can, busy] = [['typo'], []]
+    // Each copy tells what the style is that this one begins with, and here is only said what is changed in it.
+    const isTheirs = bare(style.root)?.type === 'Told'
+    const [can, busy] = isTheirs ? [[], ['typo']] : [['typo'], []]
     for (const [property, [prefix, , how]] of Object.entries(PARTS)) {
       const [first] = tellersOf(style, property, d.at)
       const value = first ? how.read(first.node, { ...d, at: first.at }) : null
       if (value !== null) classes.push(prefix + value)
-      ;(!first || value !== null || isPlain(first.node) ? can : busy).push(property)
+      ;((first ? value !== null || isPlain(first.node) : !isTheirs) ? can : busy).push(property)
     }
     return { classes, can, busy }
   },
@@ -350,7 +360,7 @@ export const letters = (path) => ({
     const isTyped = changed.includes('typo')
     const heavier = isTyped ? null : changed.find((property) => isFont(property) && look.get(property))
     const isFetched = Boolean(heavier && fetchedBy(style, at))
-    if (isFetched || layers.length > 1 || layers.some((layer) => !layer.isOwn)) {
+    if (isFetched || layers.length > 1 || layers.some((layer) => !layer.isOwn) || (arg && isTold(arg.value))) {
       const next = isTyped ? 'typo' : isFetched ? heavier : changed[0]
       const isDone = next === 'typo' ? (retype(pen, d, arg.value, style, look.get('typo')), true) : say(pen, d, arg.value, style, next, writtenAs(next))
       const left = changed.filter((property) => property !== next || !isDone)
@@ -374,7 +384,7 @@ export const letters = (path) => ({
     const kept = (call?.args.list ?? []).filter((a) => !said.some((one) => one.name === a.name)).map((a) => [a.name, { text: textOf(at, a.value), isConst: canBeConst(a.value, at) }])
     const all = new Map([...kept, ...said.flatMap(({ name, written }) => (written ? [[name, written]] : []))])
     if (!next && !all.size) return pen.clear(d.call, path)
-    const written = made(next, all)
+    const written = { ...made(next, all), isStyle: true }
     arg ? pen.swap(arg.value, written) : pen.put(d.call, path, written)
   },
 })

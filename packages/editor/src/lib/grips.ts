@@ -161,7 +161,7 @@ function rooms(subject: Subject, box: Box): Grip[] {
     const at = acting(classes, chainTo(property), width, theme)
     // What is around a block may be the doing of another one, or all that is left there.
     if (box === "m" ? now <= 0 || !at || at.util.endsWith("-auto") : !now && (!holds || size[way] * shown < ROOMY)) return []
-    if (subject.taken?.includes(property) || (style.display === "inline" && (way === "y" || !now))) return []
+    if (!can(property) || subject.taken?.includes(property) || (style.display === "inline" && (way === "y" || !now))) return []
     const area = stripOf(dom, box, side)
     const spot = middleIn(area, pageOf(dom))
     if (box === "p" && now * shown < ASIDE * 2) spot[way] = area[EDGE[side]] - (OUT[side] * ASIDE) / shown
@@ -171,7 +171,7 @@ function rooms(subject: Subject, box: Box): Grip[] {
         take() {
           const sign = signOf([dom], { [nameOfSide(box, side)]: px(now + NUDGE) }, () => middle(stripOf(dom, box, side))[way], OUT[side])
           return (by, wish) => {
-            const codes = wish.all ? [...ALL] : wish.both ? [side, ACROSS[side]] : [side]
+            const codes = (wish.all ? [...ALL] : wish.both ? [side, ACROSS[side]] : [side]).filter((code) => can(box + code))
             const step = stepAt(property, (now + sign * by[way]) / one, steps, wish.exact)
             return {
               name: step.name,

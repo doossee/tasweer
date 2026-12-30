@@ -81,6 +81,15 @@ test('a side that belongs to something in the block has nothing to pull', () => 
   assert.deepEqual([keys(), keys({ taken: ['pl'] })], [['pb', 'pl', 'pr', 'pt'], ['pb', 'pr', 'pt']])
 })
 
+test('a side that the code decides is not pulled, by itself or with another', () => {
+  const box = block({ paddingTop: '40px', paddingRight: '16px', paddingBottom: '16px', paddingLeft: '16px', backgroundColor: 'rgb(255, 255, 255)' }, () => ({ width: 300, height: 200 }))
+  const of = subject(box, 'px-4 pb-4 bg-card', { can: (property) => property !== 'pt' })
+  assert.deepEqual(gripsOf(of, edgesOf(of)).map(({ key }) => key).filter((key) => /^p/.test(key)).sort(), ['pb', 'pl', 'pr'])
+  // With the key for the side across, or for all of them, the room that the phone keeps for itself stays.
+  const pulled = (wish) => pull(of, 'pb', { y: -16 }, wish)
+  assert.deepEqual([pulled({}), pulled({ both: true }), pulled({ all: true })], ['bg-card pb-8 px-4', 'bg-card pb-8 px-4', 'bg-card pb-8 px-8'])
+})
+
 test('a hand goes by what the app counts its sizes in', () => {
   const steps = Object.fromEntries([0, 8, 12, 16, 20, 24, 32].map((n) => [n, n]))
   const theme = { ...old, any: true, plain: true, spacing: { ...steps, 1: 1 }, radius: steps, maxW: {}, screens: {} }

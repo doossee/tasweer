@@ -2,10 +2,10 @@
 // of its states: `enabledBorder` is the one that a page shows, and `border` stands in for all that are not told.
 import { children } from '../nodes.js'
 import { color } from './measures.js'
-import { byProperty, insets, isUnseen, lineIn, one, radius, radiusIn, radiusOf, saidBy, side, sideOf, styled, wide, widthIn } from './parts.js'
+import { byProperty, insets, isUnseen, lineAs, lineRead, NO_LINE, one, radius, radiusIn, radiusOf, saidBy, side, sideOf, styled } from './parts.js'
 import { follow, isPlain } from './pen.js'
 import { read } from './syntax.js'
-import { argOf, bare, chosenIn, colorIn, isSettled, madeIn, textOf } from './values.js'
+import { argOf, bare, chosenIn, isSettled, madeIn, textOf } from './values.js'
 
 /** @typedef {{ told: Set<string>, isFilled: boolean, isBare: boolean }} Fields what the theme of an app says of all its fields. `isBare` is set for a form that has no line */
 
@@ -83,7 +83,6 @@ function formOf(name, dress, d) {
   return { name, arg, call, isLine: made?.name === 'UnderlineInputBorder', isNone: chosenIn(arg.value) === 'none', isBare: hasNoLine(arg.value), round, radius: round ? radiusOf(round, d) : null }
 }
 
-const NO_LINE = { text: 'BorderSide.none', isConst: true }
 const outline = {
   props: ['radius', 'borderWidth', 'borderColor'],
   // Only the form of the state that is seen shows the colour of its line.
@@ -100,9 +99,11 @@ const outline = {
     if (!form?.call) return saidBy(this.props, [], true)
     const line = enabled && argOf(form.call, 'borderSide')?.value
     const said = line ? sideOf(line, d) : null
-    if ((form.round && form.radius === null && !isPlain(form.round)) || (line && !said && !isPlain(line))) return saidBy(this.props, [], false)
-    const lines = !said || said.width === null || isUnseen(said) ? [] : [wide(said), ...(said.color ? [`border-${said.color}`] : [])]
-    return saidBy(this.props, [...(form.radius ? [`rounded-${form.radius}`] : []), ...lines], true)
+    const parts = [
+      saidBy(['radius'], form.radius ? [`rounded-${form.radius}`] : [], !form.round || form.radius !== null || isPlain(form.round)),
+      said && !isUnseen(said) ? lineRead(said, ['borderWidth'], d) : saidBy(['borderWidth', 'borderColor'], [], !line || Boolean(said) || isPlain(line)),
+    ]
+    return { classes: parts.flatMap((part) => part.classes), can: parts.flatMap((part) => part.can), busy: parts.flatMap((part) => part.busy ?? []) }
   },
   write(pen, d, look, changed) {
     const { dress } = dressOf(d)
@@ -124,17 +125,15 @@ const outline = {
       }
       // The other states have a form of their own. Where that was as round as the one that is seen it stays so, and that one is the last to change.
       const next = forms.find((one) => one !== shown && one.call && one.radius === shown.radius) ?? shown
-      const write = () => (round ? pen.put(next.call, ['borderRadius'], round) : pen.clear(next.call, ['borderRadius']))
+      const write = () => (round ? pen.put(next.call, ['borderRadius'], round) : pen.clear(next.call, ['borderRadius'], 'BorderRadius.zero'))
       return pen.again(write, next === shown ? rest : changed)
     }
 
-    const [thick, colour] = ['borderWidth', 'borderColor'].map((property) => look.get(property))
-    const width = thick ? widthIn(thick) : '1'
-    const isGone = (!thick && !colour) || width === '0'
-    if (isGone && (!shown || shown.isNone)) return put(shown?.name ?? 'border', 'InputBorder.none', true)
-    if (isGone) return pen.put(shown.call, ['borderSide'], NO_LINE)
-    const tint = colour ? colour.slice('border-'.length) : d.hasScheme ? 'outline' : null
-    const line = { text: `BorderSide(${lineIn({ width, color: tint }, d)})`, isConst: !tint || colorIn(tint, d.at).isConst }
+    // Only the form of the state that is seen shows its line, and all others that of the theme.
+    const own = shown?.name === 'enabledBorder' && shown.call ? argOf(shown.call, 'borderSide') : null
+    const line = lineAs(look, own ? sideOf(own.value, d) : null, d, 'outline')
+    if (!line && (!shown || shown.isNone)) return put(shown?.name ?? 'border', 'InputBorder.none', true)
+    if (!line) return pen.put(shown.call, ['borderSide'], NO_LINE)
     if (shown?.name === 'enabledBorder') {
       if (shown.call) return pen.put(shown.call, ['borderSide'], line)
       return put('enabledBorder', `OutlineInputBorder(borderSide: ${line.text})`, line.isConst)

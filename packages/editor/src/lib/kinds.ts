@@ -2,6 +2,7 @@
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { ComponentInfo, ElementInfo, Model, Slot } from "@/lib/api"
+import { copyAround, saidBy } from "@/lib/copies"
 import { isFlutter } from "@/lib/flutter"
 import { lookOf } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
@@ -32,7 +33,8 @@ export const isStaged = (model: Model, key: string | null | undefined) => !isFlu
 export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined): Slot | null {
   if (el.className) {
     const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
-    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }) }
+    const own = el.className.asks && saidBy(copyAround(model, el, dom), el)
+    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(own && Object.keys(own).length > 0 && { own }) }
   }
   return el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" }
 }

@@ -206,6 +206,45 @@ test('вид соединяется по свойствам, каким бы к�
   assert.deepEqual([at(box, 'mine'), at(box, 'theirs')], ['const EdgeInsets.all(20)', 'const EdgeInsets.fromLTRB(12, 12, 12, 40)'])
 })
 
+/** A component whose copies may say some of its look themselves. */
+const KNOB = `import 'package:flutter/material.dart';
+
+class Knob extends StatelessWidget {
+  const Knob({super.key, this.color, this.radius = 12, this.size = 14});
+  final Color? color;
+  final double radius;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(color: color ?? Colors.red, borderRadius: BorderRadius.circular(radius)),
+      child: Text('Да', style: TextStyle(fontSize: size, color: Colors.white)),
+    );
+  }
+}
+`
+
+test('об обычном значении настройки спрашивают один раз, а не ещё и у виджета, который по ней выглядит', () => {
+  const [ROUND, PAD, INK] = ['radius = 12', 'EdgeInsets.all(8)', 'color ?? Colors.red']
+  for (const [name, mine, theirs, count] of [
+    ['значение и свой отступ', [[ROUND, 'radius = 28']], [[PAD, 'EdgeInsets.all(20)']], 0],
+    ['разные значения', [[ROUND, 'radius = 28']], [['size = 14', 'size = 20'], [INK, 'color ?? Colors.white']], 0],
+    ['одно и то же значение', [[ROUND, 'radius = 28']], [[ROUND, 'radius = 20']], 1],
+    ['одно и то же, и ещё своё у каждого', [[ROUND, 'radius = 28'], [PAD, 'EdgeInsets.all(20)']], [[ROUND, 'radius = 20'], [INK, 'color ?? Colors.white']], 1],
+  ]) {
+    const texts = versions(mine, theirs, KNOB)
+    for (const side of ['mine', 'theirs']) {
+      const { text, disputes } = joined(texts, side)
+      assert.equal(disputes.length, count, name)
+      // Where they do not differ all of it is there, and of what they do the side that was chosen.
+      const own = [...mine, ...theirs].filter(([from]) => mine.filter(([one]) => one === from).length + theirs.filter(([one]) => one === from).length === 1)
+      for (const [, to] of [...own, ...(count ? [(side === 'mine' ? mine : theirs)[0]] : [])]) assert.ok(text.includes(to), `${name}: ${to}\n${text}`)
+    }
+  }
+})
+
 test('импорты следуют за кодом: приходят с тем, кому они нужны, и уходят, когда не нужны никому', () => {
   const badge = (from, to) => [from, to].map((name) => `const ${name === from ? 'Text' : 'AppBadge'}('${from}')`)
   const importsOf = (texts) => {

@@ -158,9 +158,11 @@ type ElementProps = {
   onUnbend(): void
   onLighten(src: string, file: File): void
   onTake(): Promise<unknown>
+  /** Selects the copy of a component that this is a part of. */
+  onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, tree, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -300,6 +302,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
             onAsk={actions.ask}
+            onCopy={onCopy}
           />
         </PanelSection>
       )}

@@ -7,6 +7,7 @@ import { said } from './lex.js'
 import { topNames } from './names.js'
 import { askedIn, speakersIn } from './phrases.js'
 import { read } from './syntax.js'
+import { hasUsual, untold } from './told.js'
 import { kindOf, wornBy } from './uses.js'
 import { bare, chosenIn, contextAt, fixedBy, linesOf, madeIn, madeOnce, valueOf } from './values.js'
 import { coverOf, leadsTo, meet, topOf, ways } from './ways.js'
@@ -135,6 +136,15 @@ export function parseDart(file, code, draft = false) {
     return { thing, way: way?.name ?? '', tag: way ? `${name.name}.${way.name}` : name.name, nameAt, at: way?.at ?? nameAt }
   }
 
+  /** Whether a call only puts together what it is told, so that each part can be found in it: a class does, and so does a function that gives a style. */
+  const isMade = (call) => {
+    const { callee } = call
+    const made = madeIn(call)
+    if (!made) return Boolean(callee.type === 'Name' ? libraries.find(unit, callee.name)?.told : libraries.ofStyle(unit).get(callee.name)?.told)
+    const thing = made.name ? thingOf(made.name, made.prefix) : null
+    return !made.way || made.way === 'styleFrom' || !thing || Boolean(thing.ways?.has(made.way) || libraries.styleBy(thing, made.way))
+  }
+
   /** A key of a phrase that has a name: `LocaleKeys.title`. */
   const constant = (home, name) => {
     const { code, node } = valueOf(thingOf(home, null)?.fixed?.get(name)?.value ?? 'null')
@@ -242,13 +252,32 @@ export function parseDart(file, code, draft = false) {
     if (fields) mod.fields = fields
     if (!worn || worn.parts.length || inFlex) {
       const { props: up, tag: holder } = ctx.parent ?? {}
+      // Its look is the one that a copy has when nobody tells it another.
+      const about = { widget: mod.components.get(ctx.owner)?.fn ?? null, holds: CONTENT, isWidget: (call) => Boolean(widgetOf(call)), isMade }
+      const names = new Map()
+      const seen = (but = null) => {
+        const known = (one) => {
+          const found = untold(one, way, { ...about, but })
+          found.names.forEach((told, name) => names.set(name, told))
+          return found.call
+        }
+        return { call: known(node), around: ctx.around.map(known), known }
+      }
       element.look = {
-        call: node, tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), around: ctx.around, cover: element.cover,
+        ...seen(), tag: kind, parts: worn?.parts, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : [])), ...(worn?.needs ?? [])]), cover: element.cover,
         inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
         at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors, fields,
       }
       const { classes, can, busy } = lookOf(element.look)
       element.className = { target: id, classes, parts: [{ classes }], can, busy }
+      // Which of it a copy may say itself, and has to where that is `busy`.
+      const asks = {}
+      for (const [name, told] of [...names]) {
+        const other = lookOf({ ...element.look, ...seen(name) }).busy
+        const [some, rest] = hasUsual(told) ? [other, busy] : [busy, other]
+        for (const property of some) if (!rest.includes(property)) (asks[property] ??= []).push(name)
+      }
+      if (Object.keys(asks).length) element.className.asks = asks
     }
     mod.elements.set(id, element)
     const inside = { ...ctx, way: { node: node.args, up: { node, up: ctx.way } } }
@@ -272,7 +301,7 @@ export function parseDart(file, code, draft = false) {
     if (node.type === 'Call') {
       const found = widgetOf(node)
       if (found) return visitWidget(node, found, ctx)
-      const fill = ctx.parent?.look ? fillIn(ctx.parent.look) : null
+      const fill = ctx.parent?.look ? fillIn({ call: ctx.parent.look.call, tag: ctx.parent.look.tag }) : null
       const made = fill?.call === node ? widgetOf(fill.fill) : null
       if (made) {
         const { line, column } = placeAt(made.at.start)

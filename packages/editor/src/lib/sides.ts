@@ -19,6 +19,9 @@ export function sidesOf(property: string): { box: Box; codes: Side[] } | null {
   return { box: box as Box, codes: code === "x" ? ["l", "r"] : code === "y" ? ["t", "b"] : code ? [code as Side] : [...ALL] }
 }
 
+/** Whether a place decides about a property, where `only` names those that it does. It may decide about some sides of a box and not about others. */
+export const decidesOn = (only: string[] | null | undefined, property: string) => !only || (isBox(property) ? codesOf(property) : sidesOf(property) ? chainTo(property) : [property]).some((one) => only.includes(one))
+
 /** What stands behind the name of a class for a side: "4", "auto" or "-2". */
 const amount = (util: string) => util.replace(/^(-?)[pm][xytrbl]?-/, "$1")
 const named = (property: string, value: string) => `${value.startsWith("-") ? "-" : ""}${property}-${value.replace(/^-/, "")}`
