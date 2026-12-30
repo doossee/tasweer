@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'bases.dart';
 import 'views.dart';
 
 /// The town that the clock of the computer goes by. The app takes it for the place that it is in.
@@ -99,6 +100,14 @@ class Known {
       for (final String asked in <String>['attachedActivity', 'isAppOnForeground', 'isIgnoringBatteryOptimizations', 'canScheduleExactAlarms', 'canDrawOverlays']) asked: (_) => true,
     },
     'dev.fluttercommunity.plus/android_alarm_manager': <String, Answer>{for (final String asked in <String>['AlarmService.start', 'Alarm.oneShotAt', 'Alarm.periodic', 'Alarm.cancel']) asked: (_) => true},
+    for (final String name in <String>['com.tekartik.sqflite', 'com.davidmartos96.sqflite_sqlcipher'])
+      name: <String, Answer>{
+        for (final String asked in <String>[
+          'openDatabase', 'closeDatabase', 'deleteDatabase', 'databaseExists', 'getDatabasesPath', 'readDatabaseBytes', 'writeDatabaseBytes', //
+          'execute', 'insert', 'update', 'query', 'queryCursorNext', 'batch', 'debug', 'getPlatformVersion',
+        ])
+          asked: (dynamic told) => askBase(name, asked, told),
+      },
     'open_file': <String, Answer>{'open_file': (_) => '{"type":0,"message":"done"}'},
     'com.fluttercandies/photo_manager': <String, Answer>{
       for (final String asked in <String>['requestPermissionExtend', 'getPermissionState']) asked: (_) => 3,

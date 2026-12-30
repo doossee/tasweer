@@ -27,7 +27,7 @@ class Answers {
     final (MethodCodec, String, Object?)? asked = _read(data);
     if (asked == null) return then(null);
     final (MethodCodec codec, String name, Object? told) = asked;
-    void fail(Object error) => then(codec.encodeErrorEnvelope(code: error is PlatformException ? error.code : 'error', message: error is PlatformException ? error.message : '$error'));
+    void fail(Object error) => then(error is PlatformException ? codec.encodeErrorEnvelope(code: error.code, message: error.message, details: error.details) : codec.encodeErrorEnvelope(code: 'error', message: '$error'));
     final String? map = _map.firstMatch(channel)?[1];
     final Answer? answer = (map == null ? _known[channel] ?? _known[_family.firstMatch(channel)?[0]] : mapAnswers(int.parse(map)))?[name];
     try {

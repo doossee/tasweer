@@ -1,6 +1,7 @@
 // A Flutter app in the editor: it runs from a copy of the project that has the drafts, and everything that the browser asks goes through here.
 import fs from 'node:fs'
 import http from 'node:http'
+import { createRequire } from 'node:module'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,8 +28,13 @@ import { stuck, unmade } from './troubles.js'
 import { isWords } from './words.js'
 
 const NEWS = '/__tasweer/flutter/news'
-/** What the page of the app begins with. */
-const SCRIPTS = new Map(['flate', 'phone', 'mirror'].map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
+const scripts = (...names) => new Map(names.map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
+/** What the page of the app begins with, and what it asks for later. */
+const SCRIPTS = scripts('flate', 'phone', 'mirror')
+const LATER = scripts('sqlite', 'sqflite')
+/** The files of the database engine. */
+const ENGINE = /^\/__tasweer\/flutter\/sqlite\/([\w-]+\.(?:mjs|wasm))$/
+const engineAt = (name) => path.join(path.dirname(createRequire(import.meta.url).resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')), name)
 const AGAIN = '/__tasweer/flutter/again'
 /** The app asks for its files here, by their places in the project. */
 const ASSETS = '/assets/'
@@ -313,7 +319,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   // An address with a long question in it is no trouble for a phone.
   const server = http.createServer({ maxHeaderSize: 1 << 18 }, (req, res) => {
     const [route] = req.url.split('?')
-    if (SCRIPTS.has(route)) return void res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(fs.readFileSync(SCRIPTS.get(route)))
+    const [, part] = ENGINE.exec(route) ?? []
+    const script = SCRIPTS.get(route) ?? LATER.get(route) ?? (part && engineAt(part))
+    if (script) {
+      return void fs.readFile(script, (error, code) => {
+        if (error) return void res.writeHead(404).end()
+        res.writeHead(200, { 'content-type': route.endsWith('.wasm') ? 'application/wasm' : 'text/javascript', 'cache-control': 'no-store' }).end(code)
+      })
+    }
     const letter = letters.at(route)
     if (letter) return void fs.createReadStream(letter).on('error', () => res.destroy()).pipe(res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'max-age=86400' }))
     if (route.startsWith(OUT)) return void (desk.allowed(req.headers.host) ? goOut(req, res, { by }) : res.writeHead(403).end())

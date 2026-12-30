@@ -23,7 +23,7 @@ const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'a
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
-const FILES = ['bridge', 'phone', 'answers', 'known', 'views', 'threads', 'line', 'trust'].map((name) => `${name}.dart`)
+const FILES = ['bridge', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'trust'].map((name) => `${name}.dart`)
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
 const OF_NOW = '// @dart=3.8\n'
 

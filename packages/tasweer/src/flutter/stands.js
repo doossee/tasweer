@@ -100,9 +100,9 @@ function broughtBy(from, files) {
 
 /**
  * Packages that ask servers. What they use for that on a phone does its work here too, see app/line.dart, and an app counts on it: it lets a certificate of its own through, or adds to what the first words
- * of a web socket say. In an app that is only for phones they are the ones of a phone, and so are the plugins that have nothing here for a browser.
+ * of a web socket say. In an app that is only for phones they are the ones of a phone, and so are the plugins that have nothing here for a browser. Databases lie among the files of the app, as there.
  */
-const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc'])
+const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common'])
 
 const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
 /** What a phone says of the place that it is in, for a plugin that asks in a language of its own. */
@@ -188,6 +188,8 @@ const MORE = {
   device_info_plus: ({ phone }) => phone && {
     own: { DeviceInfoPlugin: { webBrowserInfo: `async { return WebBrowserInfo.fromMap(<String, dynamic>{'vendor': 'Google Inc.', 'maxTouchPoints': 5, 'userAgent': '${CHROME}'}); }` } },
   },
+  // In a browser it would put the address of the page before the places of files.
+  path: ({ phone }) => phone && { swaps: [[/\bUri\.base\b(?!\])/g, "Uri.parse('file:///')"]] },
   geocoding_android: ({ town }) => placesOf('GeocodingAndroid', town),
   geocoding_darwin: ({ town }) => placesOf('GeocodingDarwin', town),
   nfc_manager: () => ({ own: { HostApiPigeon: Object.fromEntries(['nfcAdapterIsEnabled', 'tagSessionReadingAvailable'].map((name) => [name, 'async { return true; }'])) } }),

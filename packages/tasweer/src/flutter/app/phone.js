@@ -188,15 +188,21 @@
     return one ? new Blob([one.bytes.subarray(0, one.size)]) : null
   }
   const files = {
+    kept,
     size: (path) => (kept.get(path) ?? picked(path))?.size ?? -1,
     read(path, from = 0, to = Infinity) {
       const one = kept.get(path) ?? picked(path)
       return one ? one.bytes.slice(from, Math.min(to, one.size)) : null
     },
-    write: (path, bytes) => void kept.set(path, { bytes, size: bytes.length, at: Date.now() }),
+    /** Who has a file open goes on with the same one. */
+    write(path, bytes) {
+      const now = { bytes, size: bytes.length, at: Date.now() }
+      if (kept.has(path)) Object.assign(kept.get(path), now)
+      else kept.set(path, now)
+    },
     /** Puts some of it at a place in the file. */
-    put(path, at, part) {
-      const one = kept.get(path)
+    put: (path, at, part) => files.putIn(kept.get(path), at, part),
+    putIn(one, at, part) {
       const size = Math.max(one.size, at + part.length)
       if (size > one.bytes.length) {
         const next = new Uint8Array(Math.max(size, one.bytes.length * 2))
@@ -207,8 +213,8 @@
       Object.assign(one, { size, at: Date.now() })
     },
     /** Makes it as long as that. */
-    cut(path, size) {
-      const one = kept.get(path)
+    cut: (path, size) => files.cutOff(kept.get(path), size),
+    cutOff(one, size) {
       const next = new Uint8Array(size)
       next.set(one.bytes.subarray(0, Math.min(size, one.size)))
       Object.assign(one, { bytes: next, size, at: Date.now() })
@@ -218,6 +224,12 @@
     names: () => [...kept.keys()],
   }
   const libraryOf = (name) => window.dartDevEmbedder?.importLibrary(name)
+
+  /** The database engine that every phone has. It is brought when an app first asks for it. See sqlite.js. */
+  let engine
+  const engineOf = () => (engine ??= import('/__tasweer/flutter/sqlite.js').then(({ begin }) => begin(files)))
+  /** What plugins have open, by the names of their channels. They go on with that when the app starts anew. */
+  const bases = new Map()
 
   let brief
   /** Words that a phone shows over an app for a moment: with round ends on Android, and with small corners on an iPhone. */
@@ -260,6 +272,16 @@
         const was = all[key]
         put(all, { writable: true, value(...told) { run(this); return was.apply(this, told) } })
       } else home[name] = function (...told) { return run(...told) }
+    },
+    /** Asks the database of a plugin, in its own words. @returns {Promise<{ said?: unknown, failed?: { code: string, message: string, details: unknown } }>} */
+    async askBase(channel, name, told) {
+      try {
+        const [{ Sqflite }, sqlite] = await Promise.all([import('/__tasweer/flutter/sqflite.js'), engineOf()])
+        if (!bases.has(channel)) bases.set(channel, new Sqflite(sqlite, files))
+        return { said: await bases.get(channel).ask(name, told) }
+      } catch ({ code = 'error', message, details = null }) {
+        return { failed: { code: String(code), message, details } }
+      }
     },
     /** Some packages stop an app only because it is in a browser. */
     allow() {
