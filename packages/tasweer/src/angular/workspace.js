@@ -84,6 +84,8 @@ function optionsOf(target, asked) {
  * @property {string[]} styles sheets for all of its pages
  * @property {string} media where the site has the pictures of its style sheets
  * @property {string[]} made folders that it is built into
+ * @property {string | null} types the settings for its types
+ * @property {{ builder?: string, options?: object } | null} tests what runs its tests
  */
 
 /** The parts of an address, `./` and `https://…` among them, that stand between the computer and the site. */
@@ -135,6 +137,8 @@ export function siteIn(root, chosen) {
     styles: (made.styles ?? []).map((one) => (typeof one === 'string' ? one : one.input)).filter(Boolean),
     media: made.outputPath?.media || 'media',
     made: outputs.length ? outputs : ['dist'],
+    types: made.tsConfig ?? null,
+    tests: targets(name).test ?? null,
   }
 }
 

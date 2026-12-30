@@ -592,7 +592,7 @@ function parseTemplate(code, file, flat) {
   }
   const own = nodes.filter((n) => !isBlank(n))
   // Blank lines around it are the ends of the file, and not a place between its blocks.
-  const [from, to] = own.length ? [own[0].sourceSpan.start.offset, Math.max(...own.slice(-1).map((n) => markup.children([n], false).at(-1)?.end ?? n.sourceSpan.end.offset))] : [0, code.length]
+  const [from, to] = own.length ? [own[0].sourceSpan.start.offset, own.at(-1).endSourceSpan?.end.offset ?? markup.children(own.slice(-1), false).at(-1)?.end ?? own.at(-1).sourceSpan.end.offset] : [0, code.length]
   const shown = markup.shown({ open: from, close: to, nodes: own.length ? nodes.slice(nodes.indexOf(own[0]), nodes.indexOf(own.at(-1)) + 1) : [] }, true)
   const name = by?.name ?? nameOfTemplate(file)
   // What its class has is known here, and nowhere else.

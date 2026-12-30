@@ -243,6 +243,8 @@ export class Project {
     /** Undo steps: the drafts before each change, and for "apply" the files it wrote. */
     this.past = []
     this.future = []
+    /** Folders that there were none of before something was written into them. */
+    this.folders = new Set()
     this.showOriginal = false
     /** What the page shows in place of its files while the person chooses between two versions. */
     this.trial = new Map()
@@ -2471,8 +2473,18 @@ export class Project {
 
   put(file, code) {
     const full = this.writable(file, isPicture(file))
-    if (code === null) return fs.rmSync(full)
-    fs.mkdirSync(path.dirname(full), { recursive: true })
+    let dir = path.dirname(full)
+    if (code === null) {
+      fs.rmSync(full)
+      // A folder that was made only for it goes too.
+      for (; this.folders.has(dir) && !fs.readdirSync(dir).length; dir = path.dirname(dir)) {
+        fs.rmdirSync(dir)
+        this.folders.delete(dir)
+      }
+      return
+    }
+    const first = fs.mkdirSync(dir, { recursive: true })
+    if (first) for (; dir.length >= first.length; dir = path.dirname(dir)) this.folders.add(dir)
     fs.writeFileSync(full, code)
   }
 

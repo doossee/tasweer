@@ -285,6 +285,30 @@ test('типы проверяет программа, которая поним�
   assert.deepEqual(['15.4.9', '15.5.0', '16.0.1'].map(next), [null, 'npx next typegen', 'npx next typegen'])
 })
 
+test('у сайта на Angular проверяются и шаблоны, а его тесты идут, только если они сами заканчиваются', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-ng-'))
+  const put = (file, body = '') => (fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }), fs.writeFileSync(path.join(dir, file), body))
+  const found = (tests, script = 'ng test') => {
+    const architect = { build: { builder: '@angular/build:application', options: { tsConfig: 'apps/shop/tsconfig.app.json' } }, serve: { builder: '@angular/build:dev-server' }, ...(tests && { test: tests }) }
+    put('angular.json', JSON.stringify({ projects: { kit: { projectType: 'library' }, shop: { projectType: 'application', architect } } }))
+    put('package.json', JSON.stringify({ scripts: { test: script }, dependencies: { '@angular/core': '*' } }))
+    return checksOf(dir, '.').map((c) => c.command)
+  }
+  put('tsconfig.json', '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }')
+  put('node_modules/.bin/tsc')
+  assert.deepEqual(found(null), [], 'без компилятора Angular шаблоны проверить нечем')
+  put('node_modules/.bin/ngc')
+  const TYPES = 'npx ngc -p apps/shop/tsconfig.app.json --noEmit'
+  assert.deepEqual(found(null), [TYPES])
+  assert.deepEqual(found({ builder: '@angular/build:unit-test' }), [TYPES, 'npm run test'])
+  assert.deepEqual(found({ builder: '@angular/build:karma' }), [TYPES], 'Karma открывает браузер и ждёт')
+  assert.deepEqual(found({ builder: '@angular/build:unit-test', options: { runner: 'karma' } }), [TYPES])
+  assert.deepEqual(found({ builder: '@angular/build:unit-test', options: { browsers: ['chromium'] } }), [TYPES])
+  assert.deepEqual(found({ builder: '@angular/build:karma' }, 'jest'), [TYPES, 'npm run test'])
+  put('angular.json', '{ projects')
+  assert.deepEqual(checksOf(dir, '.').map((c) => c.command), ['npm run test'], 'настройки не прочитать')
+})
+
 test('перед проверками есть всё, что делает сам фреймворк, и в папке человека при этом ничего не меняется', async () => {
   const says = { scripts: { lint: 'node look.cjs' }, devDependencies: { '@sveltejs/kit': '^3' } }
   const { mine, edit, start } = team({ 'app/package.json': JSON.stringify(says), 'app/server/start.ts': '1', 'app/look.cjs': "for (const f of ['.svelte-kit/tsconfig.json', 'node_modules/$app/made', 'auto-imports.d.ts', 'server/gen/api.ts']) require('fs').readFileSync(f)", '.gitignore': 'node_modules\n.svelte-kit\n*.d.ts\ngen\ndist\n' })

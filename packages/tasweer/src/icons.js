@@ -111,6 +111,8 @@ const wordsAround = (way) => way.flatMap((node, i) => {
   return beside.flatMap((one) => stringOf(one) ?? [])
 })
 
+/** Tells templates of Angular which icons there are, and shows none of them: `provideLucideIcons(LucideLeaf)`. The settings of a class do the same. */
+const GIVES = /^provide[A-Z]\w*Icons$/
 /**
  * Places of a file that give an icon of a set as a value: `{ '/orders': Cart }`, `icon={Cart}`. A tag is an element and has an id of its own.
  * @param {string[] | null} names only these icons
@@ -126,7 +128,7 @@ export function saidIn(mod, source, names = null) {
   return references(mod.ast.program).flatMap(({ name, type, short, start, end }) => {
     if (!known.has(name) || type) return []
     const way = wayTo(mod.ast, { start, end })
-    if (way.some((n) => /^(Import|Export)(Default|Namespace)?Specifier$/.test(n.type)) || /^JSX(Identifier|MemberExpression)$/.test(way.at(-1).type)) return []
+    if (way.some((n) => /^(Import|Export)(Default|Namespace)?Specifier$|^Decorator$/.test(n.type) || (n.type === 'CallExpression' && GIVES.test(n.callee.name))) || /^JSX(Identifier|MemberExpression)$/.test(way.at(-1).type)) return []
     const around = namesAround(way).join('/')
     const n = taken.get(`${around} ${name}`) ?? 0
     taken.set(`${around} ${name}`, n + 1)

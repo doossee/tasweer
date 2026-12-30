@@ -8,7 +8,11 @@ const PLAIN_PAGE = '/index.html'
 const wrong = { times: 0, why: '' }
 const { error } = console
 console.error = function (...said) {
-  if (said[0] === 'ERROR') Object.assign(wrong, { times: wrong.times + 1, why: String(said.find((part) => part?.stack)?.message ?? said[1]) })
+  if (said[0] === 'ERROR') {
+    const { code, message } = said.find((part) => part?.stack) ?? { message: said[1] }
+    // A package that the site has only begun to use is put together at the first page that needs it. The next one comes from the server again.
+    Object.assign(wrong, { times: wrong.times + 1, why: code === 'ERR_OUTDATED_OPTIMIZED_DEP' ? '' : String(message) })
+  }
   return error.apply(this, said)
 }
 

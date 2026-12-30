@@ -2,7 +2,6 @@
 // Ids stay with their elements all the way, whatever moves around them, because every element
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
-import MagicString from 'magic-string'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
@@ -203,7 +202,7 @@ const shellOf = ({ id, tag }) => [`{@html '<!--tsv:${id.replace(/[%\\'>\s-]/g, (
 
 /**
  * What the browser runs: the module with ids on everything that can carry one, and with the place where a component may stand alone.
- * @param {(s: MagicString) => void} [alter] what else is to be another in it
+ * @param {(s: import('magic-string').default) => void} [alter] what else is to be another in it
  */
 export function preview(mod, gate = null, alter = () => {}) {
   const s = penFor(mod)
