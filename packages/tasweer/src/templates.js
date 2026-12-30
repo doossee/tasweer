@@ -203,7 +203,8 @@ export function template(name, mod, button = null, lang = 'jsx') {
   const widget = !component.children && mod.imports.some((i) => i.local === root?.tag && !/^[.@~#]\//.test(i.source))
   const linked = root && mod.imports.find((i) => i.local === root.tag && /^(Nav)?Link$/.test(i.imported))
   const target = linked ? (linked.source.startsWith('next') ? ' href="/"' : ' to="/"') : ''
-  const attrs = target + (component.options?.required ?? []).map((g) => ` ${g}="${component.options.defaults[g]}"`).join('')
+  const { required = [], defaults } = component.looks ?? component.options ?? {}
+  const attrs = target + required.map((g) => ` ${g}="${defaults[g]}"`).join('')
   const closed = widget || (mod.sfc && !component.takesChildren) || isVoid.has(root?.tag) || (root?.units > 0 && !component.children) || /(Separator|Skeleton|Slider|Progress|Switch|Spinner|Checkbox)$/.test(name) || (component.plain && !component.children)
   if (closed) return { code: `<${name}${attrs} />`, parts: [name], button: false }
   const parts = [name]

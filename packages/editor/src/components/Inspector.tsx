@@ -382,7 +382,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
           )
         )
       })}
-      {cva?.typed && !fixed && (
+      {cva?.typed && !fixed && Object.values(cva.groups).some((values) => Object.values(values).includes(null)) && (
         <PanelSection>
           <PanelNote>Чем варианты отличаются, задано в коде. Здесь меняется то, что у них общее.</PanelNote>
         </PanelSection>

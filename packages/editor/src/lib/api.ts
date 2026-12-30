@@ -125,7 +125,7 @@ export type Cva = {
   base: Slot | null
   groups: Record<string, Record<string, Slot | null>>
   defaults: Record<string, string>
-  /** Read from the props type: the variants are known, their styles are not. */
+  /** Read from the props type or from tables of the code: a variant cannot be added to them, and of some the styles are not known. */
   typed?: boolean
   /** Props without a default: the value is always written out. */
   required?: string[]

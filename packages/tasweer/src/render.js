@@ -12,7 +12,7 @@ import { changeList } from './lists.js'
 import { classesNow, redress } from './looks.js'
 import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
-import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
+import { children, looksIn, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { addHooks, reach } from './reach.js'
 import { changeOf } from './skin.js'
@@ -93,7 +93,7 @@ const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.va
 /** The classes that an edit of classes changes. `picked` are the ways of the look that the page shows. */
 export function classesOf(mod, { target, picked }) {
   const look = mod.elements.get(target)?.className
-  return look ? classesNow(look, picked) : ([...mod.cvas.values()].flatMap(slots).find((x) => x.target === target)?.classes ?? '')
+  return look ? classesNow(look, picked) : (looksIn(mod).flatMap(slots).find((x) => x.target === target)?.classes ?? '')
 }
 
 /** The block has a place of its own among other blocks. */
@@ -257,11 +257,11 @@ const change = {
   },
   class(s, mod, edit) {
     if (edit.target.includes('#')) {
-      const cva = [...mod.cvas.values()].find((c) => edit.target.startsWith(`${c.id}/`))
-      const slot = cva && slots(cva).find((x) => x.target === edit.target)
+      const looks = looksIn(mod).find((one) => edit.target.startsWith(`${one.id}/`))
+      const slot = looks && slots(looks).find((x) => x.target === edit.target)
       if (!slot) throw new EditError('Вариант не найден.')
       redress(s, slot, { changes: edit.changes })
-      if (slot === cva.base) for (const [repeat, changes] of repeats(cva, edit.changes)) redress(s, repeat, { changes })
+      if (slot === looks.base) for (const [repeat, changes] of repeats(looks, edit.changes)) redress(s, repeat, { changes })
       return
     }
     const element = need(mod.elements, edit.target)

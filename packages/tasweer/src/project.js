@@ -30,7 +30,7 @@ import { isOfReact } from './astrofile.js'
 import { RESULTS, writtenIn } from './config.js'
 import { asked } from './packages.js'
 import { pascal } from './sfc.js'
-import { isSfc, looksOf, ownKeys, parseModule, parseSource, readExports } from './parse.js'
+import { isSfc, looksIn, looksOf, ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
@@ -981,7 +981,7 @@ export class Project {
         const all = own.cva ? [{ local: own.cva, cva: at.cvas.get(own.cva) }] : at.sfc ? await this.looksBeside(at, lives) : []
         const looks = all.length ? looksOf(at, own, all) : null
         // One that has no variants says nothing of what the props may say.
-        const cva = !looks ? c.options : c.options && !Object.keys(looks.groups).length ? { ...c.options, base: plainCva(looks).base } : plainCva(looks)
+        const cva = !looks ? plainCva(own.looks ?? c.looks) ?? c.options : c.options && !Object.keys(looks.groups).length ? { ...c.options, base: plainCva(looks).base } : plainCva(looks)
         components[`${mod.file}#${c.name}`] = {
           key: `${mod.file}#${c.name}`,
           name: c.name, file: mod.file, line: c.line, system,
@@ -1181,8 +1181,8 @@ export class Project {
     const { mods } = this.scan()
     for (const mod of mods.values()) {
       const live = this.tried(mod)
-      const cvas = [...live.cvas.values()].flatMap((cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)])
-      const needed = new Set(cvas.flatMap((slot) => tokens(slot?.classes ?? '')))
+      const slots = looksIn(live).flatMap(({ base, groups }) => [base, ...Object.values(groups).flatMap(Object.values)])
+      const needed = new Set(slots.flatMap((slot) => tokens(slot?.classes ?? '')))
       if (live !== mod) {
         // Only what the file on disk does not have: otherwise a changed word would rebuild all the CSS.
         const known = new Set(mod.code.match(/[^\s"'`]+/g))
@@ -2624,9 +2624,11 @@ const plainSlot = ({ target, classes, parts }) => ({
   ...(parts?.some(({ ways }) => ways) && { parts: parts.map((part) => part.ways?.map((way) => way && way.classes) ?? part.classes) }),
 })
 
-function plainCva({ id, base, groups, defaults, numbers }) {
+function plainCva(looks) {
+  if (!looks) return null
+  const { id, base, groups, defaults, numbers, typed, required } = looks
   const plain = (values) => Object.fromEntries(Object.entries(values).map(([name, slot]) => [name, slot && plainSlot(slot)]))
-  return { id, base: base && plainSlot(base), groups: Object.fromEntries(Object.entries(groups).map(([g, values]) => [g, plain(values)])), defaults, ...(numbers && { numbers }) }
+  return { id, base: base && plainSlot(base), groups: Object.fromEntries(Object.entries(groups).map(([g, values]) => [g, plain(values)])), defaults, ...(numbers && { numbers }), ...(typed && { typed, required }) }
 }
 
 /** Drafts shift lines, but the developer's editor opens the file as it is on disk. */

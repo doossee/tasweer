@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parse } from '@babel/parser'
-import { readExports } from './parse.js'
+import { readExports, typesIn } from './parse.js'
 import { resolver } from './resolve.js'
 
 const KIND = /^(Component|Directive|Pipe|NgModule)$/
@@ -218,12 +218,6 @@ function readFile(file, code) {
   })
   return made
 }
-
-/** The types that a file makes, by their names. */
-const typesIn = ({ program }) => new Map(program.body.flatMap((line) => {
-  const d = line.type === 'ExportNamedDeclaration' ? line.declaration : line
-  return d?.type === 'TSTypeAliasDeclaration' ? [[d.id.name, d.typeAnnotation]] : d?.type === 'TSInterfaceDeclaration' ? [[d.id.name, { type: 'TSTypeLiteral', members: d.body.body }]] : []
-}))
 
 /**
  * All classes of a project that its templates may know.

@@ -8,7 +8,8 @@ import { bare, children } from './nodes.js'
 /**
  * A string of the code that holds classes, and where it stands. `put` writes others in its place.
  * @typedef {{ start: number, raw: string, classes: string, put(s: import('magic-string').default, classes: string): void }} Words
- * @typedef {{ ways: (Words | null)[] }} Choice the code picks one of them, and null is one that comes from elsewhere
+ * @typedef {{ ways: (Words | null)[], table?: Table }} Choice the code picks one of them, and null is one that comes from elsewhere
+ * @typedef {{ by: string, lines: [string, Place][] }} Table a table that they stand in, `TONES[tone]`: what picks one of them, and what there is for each value of it
  * @typedef {{ target: string, classes: string, parts: (Words | Choice)[], spare?: Words }} Look `target` is the address that
  *   edits use, `classes` those that are always there, and `spare` a place for some when the code has none
  * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string }} Place the code, and all that makes names around a piece of it. `quote` is there in a file that is one component: its `class` takes a list or an object too, and new words get such quotes, as others may stand around the code itself
@@ -23,6 +24,15 @@ const quoteIn = ({ start, end }, { code, quote }) => code.slice(start, end).matc
 const isString = ({ type, expressions }) => type === 'StringLiteral' || (type === 'TemplateLiteral' && !expressions.length)
 const isNothing = ({ type, name, value }) => type === 'NullLiteral' || name === 'undefined' || (type === 'BooleanLiteral' && !value)
 
+/** What a framework works out anew when something changes: `computed(() => …)` and `useMemo(() => …, [])` give what their function does, and `$derived(…)` is the value itself. */
+function workedOut(node) {
+  if (node?.type !== 'CallExpression') return null
+  const { callee, arguments: [made] } = node
+  const name = callee.type === 'MemberExpression' ? `${callee.object.name}.${callee.property.name}` : callee.name
+  if (name === '$derived') return made ?? null
+  return /^(computed|(React\.)?useMemo|\$derived\.by)$/.test(name) && /Function/.test(made?.type) ? made : null
+}
+
 /** What the code of this file calls by a name, once and for all. One that other files know too is not only its own. */
 function called(name, at) {
   const inner = at.way.findLastIndex((node) => node.type !== 'Program' && madeBy(node).has(name))
@@ -31,7 +41,8 @@ function called(name, at) {
   const lines = /^(BlockStatement|Program)$/.test(home?.type) ? home.body : home?.children
   if (!lines) return null
   for (const line of lines) {
-    const node = line.type === 'FunctionDeclaration' && line.id?.name === name ? line : line.kind === 'const' && line.declarations.find((d) => d.id.name === name)?.init
+    const made = line.declarations?.find((d) => d.id.name === name)?.init
+    const node = line.type === 'FunctionDeclaration' && line.id?.name === name ? line : (line.kind === 'const' || workedOut(made)) && made
     if (node) return { ...at, node: bare(node), way: at.way.slice(0, at.way.indexOf(home) + 1) }
   }
   return null
@@ -67,6 +78,8 @@ function behind(e, from) {
   if (at.deep > DEEP) return [null]
   if (/Function/.test(e.type)) return returnsOf(e, at)
   if (e.type === 'Identifier') return [called(e.name, at)]
+  const own = workedOut(e)
+  if (own) return /Function/.test(own.type) ? returnsOf(own, at) : [{ ...at, node: own }]
   if (e.type === 'CallExpression' && e.callee.type === 'Identifier') {
     const made = called(e.callee.name, at)
     return made && /Function/.test(made.node.type) ? returnsOf(made.node, made) : [null]
@@ -77,6 +90,25 @@ function behind(e, from) {
     const lines = table?.node.properties.filter((p) => p.type !== 'ObjectProperty' || name === undefined || nameOf(p) === name)
     return lines?.length ? lines.map((line) => (line.type === 'ObjectProperty' ? { ...table, node: line.value } : null)) : null
   })
+}
+
+/** The setting that an expression asks for: `tone`, `props.tone`, and in Angular `tone()`. Null for what is more than that. */
+function settingIn(node) {
+  const e = bare(node)
+  if (e.type === 'CallExpression') return e.arguments.length ? null : settingIn(e.callee)
+  if (e.type === 'Identifier') return e.name
+  return e.type === 'MemberExpression' && !e.computed && e.object.type === 'Identifier' ? `${e.object.name}.${e.property.name}` : null
+}
+
+/** The table that a setting picks a look from. */
+function tableIn(node, at) {
+  const e = bare(node)
+  // `SIZES[size] ?? SIZES.md` has an answer for what the table does not know.
+  if (e.type === 'LogicalExpression' && e.operator !== '&&') return tableIn(e.left, at)
+  const by = e.type === 'MemberExpression' && e.computed ? settingIn(e.property) : null
+  const [table, ...others] = by ? tablesOf(e.object, at) : []
+  if (!table || others.length) return null
+  return { by, lines: table.node.properties.filter((p) => p.type === 'ObjectProperty' && nameOf(p) != null).map((p) => [String(nameOf(p)), { ...table, node: p.value }]) }
 }
 
 /** All that an expression may turn out to be. */
@@ -100,12 +132,29 @@ function itemsOf({ callee, arguments: [by] }) {
   return all?.type === 'ArrayExpression' ? all.elements.filter(Boolean) : null
 }
 
+/** `"tab " + (on ? "bold" : "faint")` read as a template. Strings may also follow each other, and between two pieces of code there are words that nobody has written. */
+function asTemplate(sum) {
+  const itemsOf = (node) => (bare(node).type === 'BinaryExpression' && bare(node).operator === '+' ? [bare(node).left, bare(node).right].flatMap(itemsOf) : [bare(node)])
+  const items = itemsOf(sum)
+  const [quasis, expressions] = [[], []]
+  for (const item of items) {
+    const isNext = quasis.length === expressions.length
+    if (isNext) quasis.push(isString(item) ? { start: item.start + 1, end: item.end - 1 } : { start: item.start, end: item.start })
+    if (!isNext || !isString(item)) expressions.push(item)
+  }
+  if (quasis.length === expressions.length) quasis.push({ start: sum.end, end: sum.end })
+  const isOpen = !isString(items[0])
+  return { start: (isOpen ? sum : items[0]).start, quasis, expressions, isOpen }
+}
+
 /** A template: a word that goes on in an expression, `text-${size}`, is not a class yet. */
-function inTemplate({ start, quasis, expressions }, at) {
+function inTemplate({ start, quasis, expressions, isOpen }, at) {
   const texts = quasis.map((q) => at.code.slice(q.start, q.end))
   const broken = texts.map(() => ({ first: false, last: false }))
+  /** What a neighbour says that is a string itself: `"tab " + "px-2 " + tone`. */
+  const saidBy = (node) => (node && isString(bare(node)) ? at.code.slice(bare(node).start + 1, bare(node).end - 1) : '')
   const between = expressions.map((expression, i) => {
-    const [before, after] = [texts[i], texts[i + 1]]
+    const [before, after] = [texts[i] || saidBy(expressions[i - 1]), texts[i + 1] || saidBy(expressions[i + 1])]
     const left = before ? /\S$/.test(before) : i > 0
     const right = after ? /^\S/.test(after) : i < expressions.length - 1
     const { parts } = read(expression, at)
@@ -113,7 +162,7 @@ function inTemplate({ start, quasis, expressions }, at) {
     // It stands close to its neighbours, `tab${on ? " bold" : ""}`, and brings the gap along.
     const fits = (way) => way && (way.raw ? (!left || /^\s/.test(way.raw)) && (!right || /\s$/.test(way.raw)) : !(left && right))
     if (parts.length === 1 && (parts[0].ways ?? parts).every(fits)) {
-      const spaced = (way) => ({ ...way, put: (s, classes) => way.put(s, classes && `${left ? ' ' : ''}${classes}${right ? ' ' : ''}`) })
+      const spaced = (way) => ({ ...way, put: (s, classes) => way.put(s, classes ? `${left ? ' ' : ''}${classes}${right ? ' ' : ''}` : left && right ? ' ' : '') })
       return parts[0].ways ? [{ ways: parts[0].ways.map(spaced) }] : [spaced(parts[0])]
     }
     if (left) broken[i].last = true
@@ -131,6 +180,8 @@ function inTemplate({ start, quasis, expressions }, at) {
     const put = (s, classes) => (classes ? s.overwrite(from, to, classes) : after ? s.remove(from, to + after) : s.remove(from - gap.length, to))
     return [words(from, own, put), ...(between[i] ?? [])]
   })
+  // A sum that begins with code has no quotes yet.
+  if (isOpen) return { parts, spare: words(start - 0.5, '', (s, classes) => s.appendLeft(start, `${at.quote ?? '"'}${classes} ${at.quote ?? '"'} + `)) }
   return { parts, spare: words(start, '', (s, classes) => s.appendLeft(start + 1, /^\s/.test(texts[0]) ? classes : `${classes} `)) }
 }
 
@@ -162,11 +213,14 @@ function read(node, at) {
   const e = bare(node.type === 'JSXExpressionContainer' ? node.expression : node)
   if (isString(e)) return { parts: waysOf(e, at) }
   if (e.type === 'TemplateLiteral') return inTemplate(e, at)
+  if (e.type === 'BinaryExpression' && e.operator === '+') return inTemplate(asTemplate(e), at)
   if (at.quote && e.type === 'ObjectExpression') return { parts: e.properties.map((p) => ({ ways: switched(p, at) })) }
   const items = at.quote && e.type === 'ArrayExpression' ? e.elements.filter(Boolean) : e.type === 'CallExpression' && (JOINS.has(e.callee.name) ? e.arguments : itemsOf(e))
   if (!items?.length) {
     const [found, ...others] = behind(e, at)
-    return found && !others.length && !isNothing(e) ? read(found.node, found) : { parts: [{ ways: waysOf(e, at) }] }
+    if (found && !others.length && !isNothing(e)) return read(found.node, found)
+    const table = tableIn(e, at)
+    return { parts: [{ ways: waysOf(e, at), ...(table && { table }) }] }
   }
   const quote = quoteIn(e, at)
   const parts = items.flatMap((item, i) => {

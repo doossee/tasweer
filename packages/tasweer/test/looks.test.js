@@ -32,6 +32,16 @@ test('части вида читаются во всех привычных за
   assert.deepEqual(partsOf('{`p-2 ${tone ?? (off ? "text-muted" : "text-main")}`}'), ['p-2', [null, 'text-muted', 'text-main']])
   assert.deepEqual(partsOf('{cn(`p-2 ${on ? "a" : "b"}`, "m-2")}'), ['p-2', ['a', 'b'], 'm-2'])
   assert.deepEqual(partsOf('{(on ? "a" : "b") as string}'), [['a', 'b']])
+  assert.deepEqual(partsOf('{"p-2 " + "m-2 " + (on ? "a" : "b") + " text-" + size}'), ['p-2', 'm-2', ['a', 'b'], [null]], 'сумма строк то же, что шаблон')
+})
+
+test('в сумме строк правка остаётся в кавычках своей строки', () => {
+  const SUM = '{"px-3 text-sm " + "gap-2 " + (on ? "font-bold" : "text-muted")}'
+  assert.equal(change(SUM, { '/radius': 'rounded-lg' }, 0), '{"px-3 text-sm rounded-lg " + "gap-2 " + (on ? "font-bold" : "text-muted")}')
+  assert.equal(change(SUM, { '/gap': 'gap-4' }, 0), '{"px-3 text-sm " + "gap-4 " + (on ? "font-bold" : "text-muted")}')
+  assert.equal(change(SUM, { '/color': 'text-main' }, 1), '{"px-3 text-sm " + "gap-2 " + (on ? "font-bold" : "text-main")}')
+  assert.equal(change('{"px-3" + " m-2 " + tone}', { '/m': null }, null), '{"px-3" + " " + tone}', 'слова рядом не слипаются')
+  assert.equal(change('{(on ? "p-2" : "p-4") + (off ? " m-1" : "")}', { '/bg': 'bg-card' }, 0, 1), '{"bg-card " + (on ? "p-2" : "p-4") + (off ? " m-1" : "")}')
 })
 
 test('слово, которое продолжается в выражении, ещё не класс', () => {
