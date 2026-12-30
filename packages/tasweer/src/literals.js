@@ -116,6 +116,6 @@ export function writeLiteral(code, { start, end, attribute, value: was, lang = '
   else text = quote + JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replaceAll(quote, `\\${quote}`) + quote
   // The quotes around the code would end there.
   if (quoted && !attribute) text = quote + text.slice(1, -1).replace(/"/g, '&quot;') + quote
-  if (outer) text = inQuotes(text.replace(/\\/g, '\\\\'), outer)
+  if (outer) text = inQuotes(text.replace(/\\/g, '\\\\'), outer, code[end])
   return code.slice(0, start) + text + code.slice(end)
 }

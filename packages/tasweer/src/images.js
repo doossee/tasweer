@@ -74,7 +74,9 @@ const askedOf = (source) => source?.match(/\?.*$/)?.[0] ?? ''
 /** A class that puts a picture behind an element. The build finds only those that stand in the code as they are. */
 const isClass = (code) => /-\[[^\]]*\burl\(/.test(code)
 /** What stands between the quotes. */
-const innerOf = ({ code }, { type, start, end }) => (/^(String|Template)Literal$/.test(type) ? code.slice(start + 1, end - 1) : '')
+/** Words of the code with their quotes. In a template of Angular that is a string itself there may be a sign before each of these. */
+const quotedAt = ({ code }, { start, end }) => code.slice(start, end).replace(/^\\(["'])([^]*)\\\1$/, '$1$2$1')
+const innerOf = (mod, node) => (/^(String|Template)Literal$/.test(node.type) ? quotedAt(mod, node).slice(1, -1) : '')
 /** An SVG as it is inside of an address: Vite puts small ones there, with other quotes and without blanks. */
 const drawn = (text) => decoded(text).replace(/[\s"']+/g, '')
 const drawnIn = (address) => {
@@ -816,7 +818,7 @@ export class Images {
    * @returns {Promise<{ node: object, code: string, needs: object[] }>} `node` is what gives way: the place itself, or the template around a name that is not needed any more
    */
   async written({ mod, node, near, target, attr, element }, file) {
-    const text = mod.code.slice(node.start, node.end)
+    const text = quotedAt(mod, node)
     const named = node.type === 'Identifier' ? node : this.importIn(node)
     const isName = Boolean(named)
     const [was, name] = [target.file, file].map((one) => one && path.posix.basename(one))

@@ -501,6 +501,21 @@ test('новая картинка стоит в шаблоне по своему
   assert.ok((await some.changes())['src/app/home.html'].some((line) => /<image href="art\/new\.png"/.test(line)))
 })
 
+test('картинка в классе меняется на месте, какие бы кавычки ни стояли вокруг шаблона', async (t) => {
+  const back = (template) => SHOP['src/app/about.ts'].replace(/template: `[^`]*`/, () => `template: ${template}`)
+  const [tea, oolong] = [1, 2].map((n) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n, 0, 255, 254]))
+  for (const [was, now] of [
+    [`'<p class="p-1 bg-[url(\\'/images/tea.png\\')]">Чай</p>'`, `'<p class="p-1 bg-[url(\\'/images/ulun.png\\')]">Чай</p>'`],
+    [`"<p class=\\"p-1 bg-[url('/images/tea.png')]\\">Чай</p>"`, `"<p class=\\"p-1 bg-[url('/images/ulun.png')]\\">Чай</p>"`],
+    ['`<p class="p-1 bg-[url(/images/tea.png)]">Чай</p>`', '`<p class="p-1 bg-[url(/images/ulun.png)]">Чай</p>`'],
+  ]) {
+    const site = await shop(t, { 'src/app/about.ts': back(was), 'public/images/tea.png': tea })
+    await site.edit({ type: 'picture', src: '/images/tea.png', ids: [site.id('src/app/about.ts', 'p')], kept: site.project.assets.put(oolong, 'png'), name: 'Улун.png', width: 8, height: 8 })
+    const files = await site.project.output()
+    assert.deepEqual([files.map(({ file }) => file).toSorted(), files.find(({ file }) => file.endsWith('.ts')).after], [['public/images/ulun.png', 'src/app/about.ts'], back(now)])
+  }
+})
+
 test('страницы находятся по маршрутам, и те, что лежат в отдельных файлах, тоже', async (t) => {
   const { project } = await shop(t, ROUTED)
   const pages = async (file) => (await project.pages({ file })).pages

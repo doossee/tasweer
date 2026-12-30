@@ -1,8 +1,15 @@
 // Writes into the code of a file. In a file of Angular the markup may be a string of its class, and what is written there must not end that string.
 import MagicString from 'magic-string'
 
-/** The same text for a place between such quotes. What has a sign before it stays: a block that goes from one place to another brings its own. */
-export const inQuotes = (text, quote) => text.replace(quote === '`' ? /\\[^]|\\$|`|\$(?=\{)/g : new RegExp(`\\\\[^]|\\\\$|[\`${quote}]|\\$(?=\\{)`, 'g'), (one) => (one.length > 1 ? one : `\\${one}`))
+/**
+ * The same text for a place between such quotes. What has a sign before it stays: a block that goes from one place to another brings its own.
+ * With `next` it says what stands behind that place: `$` right before `{{ price }}` would begin a value of the code.
+ */
+export function inQuotes(text, quote, next = '') {
+  const signs = quote === '`' ? /\\[^]|\\$|`|\$(?=\{)/g : new RegExp(`\\\\[^]|\\\\$|[\`${quote}]|\\$(?=\\{)`, 'g')
+  const more = next === '{' && text.endsWith('$') ? next : ''
+  return (text + more).replace(signs, (one) => (one.length > 1 ? one : `\\${one}`)).slice(0, more ? -1 : undefined)
+}
 
 const SIGNS = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0' }
 /** What a string of the code says: `\`` is one sign on the page. */
@@ -37,7 +44,7 @@ export class Pen extends MagicString {
         home.quote = '`'
       }
     }
-    return inQuotes(text, home.quote)
+    return inQuotes(text, home.quote, end < home.end ? this.original[end] : '')
   }
 
   appendLeft(at, text) {
@@ -51,6 +58,12 @@ export class Pen extends MagicString {
   }
   prependRight(at, text) {
     return super.prependRight(at, this.fitting(at, at, text))
+  }
+  remove(start, end) {
+    const home = this.around(start, end)
+    // What is left on both sides comes together.
+    if (home?.quote === '`' && start > home.start && end < home.end && this.original[end] === '{' && /(^|[^\\])\$$/.test(this.original.slice(home.start, start))) super.appendRight(start - 1, '\\')
+    return super.remove(start, end)
   }
   overwrite(start, end, text, options) {
     return super.overwrite(start, end, this.fitting(start, end, text), options)

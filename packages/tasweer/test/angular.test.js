@@ -134,6 +134,13 @@ test('текст пишется так, чтобы Angular не принял е�
   assert.deepEqual(areas.map(({ texts }) => texts), [[{ index: 0, value: 'Tea & milk' }], [{ index: 0, value: 'Tea & milk' }]])
   const [said] = findLiterals('src/app/page.ts', PAGE, 'Nothing')
   assert.equal(writeLiteral(PAGE, said, 'No {thing}'), PAGE.replace('Nothing', 'No &#123;thing&#125;'))
+  // `$` right before a value would begin a piece of code between the quotes of the class.
+  const priced = PAGE.replace('Page {{', 'Page{{').replace('Nothing <b>', 'Nothing{{ size() }}<b>')
+  const [loose] = findLiterals('src/app/page.ts', priced, 'Nothing')
+  assert.equal(writeLiteral(priced, loose, 'US$'), priced.replace('Nothing{{', () => 'US\\${{'))
+  assert.equal(edited('src/app/page.ts', priced, { type: 'text', id: 'p', index: 0, value: 'US$' }), priced.replace('Page{{', () => 'US\\${{'))
+  const parted = PAGE.replace('Page {{', () => '$<b>US</b>{{')
+  assert.equal(edited('src/app/page.ts', parted, { type: 'remove', id: 'b' }), PAGE.replace('Page {{', () => '\\${{'))
 })
 
 test('вид меняется в class, в условии внутри [class] и в [class.имя]', () => {

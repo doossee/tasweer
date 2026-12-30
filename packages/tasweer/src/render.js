@@ -251,8 +251,11 @@ const change = {
     if (!node || sourceOf(mod, node) !== edit.was) throw new EditError('Картинка в коде уже другая.')
     const code = renamed(edit.code, addImports(s, mod, edit.needs, { after: edit.id }))
     const dialect = dialectOf(mod)
+    const [, quote] = (node === value && edit.was.match(/^\\?(["'])/)) || []
+    // Words stay words: `class="bg-[url('/tea.png')]"` is another one between the same quotes.
+    if (quote && code.length > 1 && code.indexOf(quote) === 0 && code.indexOf(quote, 1) === code.length - 1) s.overwrite(node.start, node.end, code)
     // Only code needs the braces of `{photo}`, and in Vue the colon of `:src`.
-    if (mod.sfc && (node === value || node === value.expression)) {
+    else if (mod.sfc && (node === value || node === value.expression)) {
       const { start, end } = attrNode(element, edit.name)
       s.overwrite(start, end, /^(["'])[^"'&\\]*\1$/.test(code) ? dialect.attr(edit.name, code.slice(1, -1), element.node.isComponent) : dialect.bound(edit.name, code, element.node.isComponent))
     } else if (mod.sfc) s.overwrite(node.start, node.end, dialect.code(code))
