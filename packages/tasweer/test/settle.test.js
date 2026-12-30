@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import * as ofSvelte from 'svelte/compiler'
 import { outline, unitsOf } from '../src/outline.js'
 import { keyIn, settle } from '../src/settle.js'
+import { readWith as readSvelteWith } from '../src/sveltefile.js'
+
+readSvelteWith(ofSvelte)
 
 /** Joins two versions. `told` are the questions: what each is about, and what each version has there. */
 function joined(base, mine, theirs, pick = () => undefined, file = 'a.tsx') {
@@ -389,4 +393,18 @@ test('порядок собирается из перестановок обеи
   // What has only been put in another order is not lost with the block that the others have removed.
   const gone = joined(list('ABC'), list('CAB'), 'export const Page = () => null\n')
   assert.deepEqual(gone.told.length, 1)
+})
+
+test('в шаблонах условия и повторы соединяются целиком, со своими «иначе»', () => {
+  const svelte = (yes, no, more = '') => `<h1>One</h1>${more}\n{#if on}\n  <b>${yes}</b>\n  <i>two</i>\n{:else}\n  <u>${no}</u>\n{/if}\nHi {name}, <em>all</em>!\n`
+  const cases = [
+    ['A.svelte', svelte],
+    ['A.astro', (yes, no, more = '') => `---\nconst on = true\n---\n<h1>One</h1>${more}{on ? <b>${yes}</b> : <u>${no}</u>} Hi {name}!\n`],
+  ]
+  for (const [file, of] of cases) {
+    const all = joined(of('yes', 'no'), of('Yes', 'no', '<hr />'), of('yes', 'No'), undefined, file)
+    assert.deepEqual([all.text, all.told], [of('Yes', 'No', '<hr />'), []], file)
+  }
+  // A new block of each side at the beginning, where nothing stands before a block to go along with it.
+  assert.equal(joined('<p>A</p>\n', '<h1>B</h1>\n<p>A</p>\n', '<section>\n  <p>A</p>\n</section>\n', undefined, 'A.svelte').text, '<h1>B</h1>\n<section>\n  <p>A</p>\n</section>\n')
 })
