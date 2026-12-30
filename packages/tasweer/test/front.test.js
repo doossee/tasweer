@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { test } from 'node:test'
-import { dress, frontOf, isForPage, standBefore } from '../src/front.js'
+import { dress, frontOf, isForPage, standBefore, stateOf } from '../src/front.js'
+import { STATE_TOLD } from '../src/states.js'
 
 const HEAD = '<script>editor</script>'
 /** A server with its own way to answer, and somebody before it. */
@@ -66,6 +67,21 @@ test('страница, которая приходит по частям, ид�
   assert.equal(answer.headers.get('content-type'), 'text/html;charset=utf-8')
   assert.equal(await answer.text(), whole.toString().replace('<head>', `<head>${HEAD}`))
   assert.equal(given.length, Math.ceil(whole.length / 7))
+})
+
+test('в конец страницы встаёт то, что зависит от неё целиком', async (t) => {
+  const given = []
+  const site = await dressed(t, (req, res) => {
+    if (req.url === '/data') return res.setHeader('content-type', 'application/json').end('{}')
+    res.writeHead(200, { 'content-type': 'text/html' })
+    const words = Buffer.from('<html><head></head><body>Зелёный чай</body></html>')
+    // In the middle of a letter.
+    res.write(words.subarray(0, 32))
+    setTimeout(() => res.end(words.subarray(32)), 5)
+  }, { last: (html) => (given.push(html), '<i>конец</i>') })
+  assert.equal(await (await site.get('/')).text(), `<html><head>${HEAD}</head><body>Зелёный чай</body></html><i>конец</i>`)
+  assert.equal(await (await site.get('/data')).text(), '{}')
+  assert.deepEqual(given, ['<html><head></head><body>Зелёный чай</body></html>'])
 })
 
 test('ответ сервера понимается во всех видах, а то, что не страница, остаётся собой', async (t) => {
@@ -168,4 +184,16 @@ test('сайт, который уступил место другому, ухо�
   front.closed(second)
   assert.deepEqual(closed, ['первый', 'второй'])
   assert.equal(await (await site.get('/')).text(), 'site')
+})
+
+test('состояние страницы узнаётся по её же порту, и на сайте с https тоже', () => {
+  const cookie = 'a=1; tasweer-state-5173=empty'
+  const asked = (headers) => stateOf({ headers: { cookie, ...headers } })
+  assert.deepEqual(
+    [{ host: 'localhost:5173' }, { ':authority': 'localhost:5173' }, { host: 'localhost:5173', 'sec-fetch-dest': 'iframe' }].map(asked),
+    ['empty', 'empty', 'empty']
+  )
+  // A window of the site is as always, and another site has its own cookie.
+  assert.deepEqual([{ host: 'localhost:5174' }, { host: 'localhost:5173', 'sec-fetch-dest': 'document' }].map(asked), [null, null])
+  assert.equal(asked({ host: 'localhost:5174', 'sec-fetch-dest': 'empty', [STATE_TOLD]: 'error' }), 'error')
 })

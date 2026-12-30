@@ -14,19 +14,21 @@ import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
-import { apartIn, changeIconIn, findIcon, fromSet, iconOf, isSet, needOf, setsOf, tagOf } from './icons.js'
+import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, isSet, knowPackages, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findSaid, isProse, isText, proseAt, writeProse } from './prose.js'
+import { findSaid, isProse, mayTell, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { dialectOf, langOf } from './dialect.js'
+import { isOfReact } from './astrofile.js'
 import { RESULTS, writtenIn } from './config.js'
+import { asked } from './packages.js'
 import { pascal } from './sfc.js'
-import { isSfc, ownKeys, parseModule, parseSource, readExports } from './parse.js'
+import { isSfc, looksOf, ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
@@ -156,6 +158,16 @@ const askIn = (name, pick, run) => {
 /** What the person has chosen and no edit of theirs reaches. */
 const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: patchOf(file, rest.from, rest.to) }] : [])
 
+/** What a component of such a file is among the tags of a page of Astro. @returns {import('./dialect.js').Kind} */
+const kindOfTag = (file) => (isMarkup(file) ? 'jsx' : true)
+/** Something of React that answers to what a person does, or that its parts know each other by. */
+const [ANSWERS, TOGETHER] = [/\buse(State|Reducer|Effect|Ref)\s*\(|\bon[A-Z]\w*\s*[=:]|["'](@radix-ui\/|radix-ui|@base-ui)/, /\b(create|use)Context\b|["'](@radix-ui\/|radix-ui|@base-ui|@headlessui|@ark-ui)/]
+/** A component of React for a page of Astro. The page has no more of it than what it looks like, unless it is told to start it. */
+function alive(name, { code, parts }, { code: its }) {
+  if (parts.length > 1 && TOGETHER.test(its)) throw new EditError(`${name} состоит из нескольких частей React, а на странице Astro они друг о друге не знают. Соберите его в отдельном файле .tsx и вставьте сюда целиком.`)
+  return parts.length < 2 && ANSWERS.test(its) ? code.replace(/^<[\w.]+/, '$& client:load') : code
+}
+
 /** Folders inside of the code that are not a part of it. */
 const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
 
@@ -168,7 +180,8 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {Record<string, string>} [folders] what the code calls folders of the project from any place in it: `{ '~/': 'app/' }`
  * @property {boolean} [loose] whether elements of React may stand in a plain .js too
  * @property {RegExp} [addressed] tags of components that take pictures by their address alone, and none that is imported
- * @property {{ address: string, tag: string, from: string, takes: RegExp }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`
+ * @property {{ address: string, tag: string, from: string, takes: RegExp, imported?: string, only?: string }} [pictures] an import of a picture gives more than its address here, which is in its part `address`. The component `tag` that comes `from` a package takes the whole of it, as others do that come from packages like `takes`.
+ *   It is what the package gives by default unless `imported` names it, and with `only` there is none for code in other languages than that
  * @property {boolean} [based] whether the code itself writes the address of the site before those of the public folder, and nobody else puts it there
  * @property {(address: string) => string | null} [behind] the file of the project that the page has under such an address, those of the public folder aside. By default they are called the same
  * @property {(file: string) => boolean} [still] whether the markup of a file is made on the server only. Nothing in it can answer to what a person does
@@ -196,7 +209,11 @@ export class Project {
     this.src = path.join(root, options.src ?? 'src')
     /** How its components are written. Those of Vue and Svelte have a file each. */
     this.lang = writtenIn(root)
-    if (this.lang === 'svelte') readAs(root)
+    // A site on Astro may have components of others in its own.
+    const others = this.lang === 'astro' ? asked(root) : {}
+    if (this.lang === 'svelte' || 'svelte' in others) readAs(root)
+    knowPackages(Object.keys(others))
+    this.hasReact = this.lang === 'jsx' || 'react' in others || 'preact' in others
     this.unnamed = fs.existsSync(this.src) ? this.findUnnamed(this.files()) : new Set()
     this.resolve = resolve
     this.options = options
@@ -230,7 +247,7 @@ export class Project {
   /** @param {() => string} [codeOf] the code of a file that is about to be there */
   isSource(file, codeOf) {
     if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
-    if (isSfc(file) || this.unnamed.has(file) || (this.lang === 'jsx' && isMarkup(file))) return true
+    if (isSfc(file) || this.unnamed.has(file) || (this.hasReact && isMarkup(file))) return true
     // What the drafts have added is what it was taken for when it came.
     return this.edits.some((e) => e.created && e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
   }
@@ -846,14 +863,18 @@ export class Project {
 
     for (const mod of lives.values()) {
       const system = mod.file.startsWith(`${this.uiDir}/`)
-      const exported = new Set([...mod.exports.values()])
+      const names = new Map([...mod.exports].map(([given, local]) => [local, given]))
       for (const c of mod.components.values()) {
         const root = mod.elements.get(c.root)
-        const cva = c.cva ? plainCva(mod.cvas.get(c.cva)) : c.options
+        const all = c.cva ? [{ local: c.cva, cva: mod.cvas.get(c.cva) }] : mod.sfc ? await this.looksBeside(mod, lives) : []
+        const looks = all.length ? looksOf(mod, c, all) : null
+        // One that has no variants says nothing of what the props may say.
+        const cva = !looks ? c.options : c.options && !Object.keys(looks.groups).length ? { ...c.options, base: plainCva(looks).base } : plainCva(looks)
         components[`${mod.file}#${c.name}`] = {
           key: `${mod.file}#${c.name}`,
           name: c.name, file: mod.file, line: c.line, system,
-          exported: exported.has(c.name),
+          exported: names.has(c.name),
+          exportedAs: names.get(c.name),
           usages: [], cva,
           slot: !cva && root?.className ? plainSlot(root.className) : null,
           empty: !c.takesChildren || isVoid.has(root?.tag),
@@ -862,8 +883,6 @@ export class Project {
           props: c.props,
           ...(c.page && { page: true }),
         }
-        const styles = cva || !mod.sfc ? null : await this.stylesOf(mod, lives)
-        if (styles) Object.assign(components[`${mod.file}#${c.name}`], { cva: plainCva(styles), slot: null })
       }
     }
     /** Names of components that need no import. */
@@ -903,12 +922,12 @@ export class Project {
     const waits = new Set([...waiting, ...this.pairedWith(waiting)].filter((e) => stale.has(e) && !present.has(e)))
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
-    this.button = Object.values(components).find((c) => c.system && c.exported && c.name === 'Button')?.key ?? null
+    this.buttons = Object.values(components).filter((c) => c.system && c.exported && c.name === 'Button').map((c) => c.key)
     return {
       insertable: this.insertableIn(lives, components),
       root: path.basename(this.root),
       elements, components, broken,
-      custom: findHandWritten(elements, components),
+      custom: findHandWritten(elements, components, (file, component) => this.canHold(file, component)),
       strays: findStrays(elements, components, Object.keys(colors)),
       colors: Object.keys(colors),
       colorValues: colors,
@@ -948,21 +967,22 @@ export class Project {
         const system = mod.file.startsWith(`${this.uiDir}/`)
         if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
         const family = this.familyOf(mod, lives)
-        const made = template(name, family, this.buttonFor(lives), langOf(mod))
+        const made = template(name, family, this.buttonFor(mod.file, lives), langOf(mod))
         return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${family.home?.get(p) ?? mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
       })
     )
   }
 
-  /** The looks of a component of Vue that stand in a file beside it. */
-  async stylesOf(mod, mods) {
+  /** The looks that a file of one component takes from others: they often stand in one beside it. */
+  async looksBeside(mod, mods) {
+    const all = []
     for (const i of mod.imports) {
       if (i.typeOnly || !this.unnamed.size) continue
       const [file, name] = (await this.keyOf(i, mod.file, mods))?.split('#') ?? []
       const cva = mods.get(file)?.cvas.get(name)
-      if (cva) return cva
+      if (cva) all.push({ local: i.local, cva })
     }
-    return null
+    return all
   }
 
   /** Parts that only work together stand in one file in React, and in one folder in Vue and Svelte. `home` tells where each of them is. */
@@ -1177,7 +1197,7 @@ export class Project {
   }
   /** The file that an icon is to come from, where the code takes them from its set one by one. Null for the set as a whole. */
   iconApart(mod, { source, name, id }) {
-    if (!/svelte/.test(source)) return null
+    if (!hasFiles(source)) return null
     const all = ({ imports }) => imports.map(fromSet).filter((icon) => icon?.source === source)
     const here = id ? iconOf(mod, mod.elements.get(id)?.tag ?? '') : null
     const near = here?.source === source ? [here] : all(mod)
@@ -1303,15 +1323,22 @@ export class Project {
     return { files: [...new Set(files)], select, left }
   }
 
-  /** The system's button as a trigger for dialogs and menus. */
-  buttonFor(lives) {
-    const [file, name] = this.button?.split('#') ?? []
+  /** Whether a component can stand in the markup of a file. Astro puts those of any framework on its pages, and each framework knows only its own. */
+  canHold(file, component) {
+    const [own, theirs] = [file, component].map((one) => one.match(/\.(astro|vue|svelte)$/)?.[1])
+    return this.lang !== 'astro' || own === 'astro' || own === theirs
+  }
+
+  /** The system's button as a trigger for the dialogs and menus of a file. */
+  buttonFor(home, lives) {
+    const key = this.buttons.find((one) => this.canHold(home, one.split('#')[0]))
+    const [file, name] = key?.split('#') ?? []
     const component = lives.get(file)?.components.get(name)
     if (!component) return null
-    if (langOf(lives.get(file)) !== 'svelte') return { name }
+    if (langOf(lives.get(file)) !== 'svelte') return { key, name }
     // There a trigger is no other element. It is given the looks of a button.
     const looks = component.cva && lives.get(file).exports.get(component.cva) === component.cva ? component.cva : null
-    return looks && { name, looks }
+    return looks && { key, name, looks }
   }
 
   phrases(read = (rel) => this.text(rel)) {
@@ -1396,6 +1423,14 @@ export class Project {
     })
     if (!phrases.length && !literals.length && !isJoined(all, keys, wanted)) return inProse()
     const found = await this.nearest(phrases, literals, files, all)
+    if (!found.phrases.length && found.literals.length) {
+      // The code may say the same in some other place, while the page has it from an article or from data. The one that says more of what is read around is meant.
+      const told = inProse()
+      const texts = [...before, ...after].map(plainText).filter(Boolean)
+      const saying = new Map([...codes, ...this.prose(loaded)])
+      const count = (places) => Math.max(...places.map(({ file }) => texts.filter((text) => findSaid(file, saying.get(file), text).length).length))
+      if (told.literals.length && count(told.literals) > count(found.literals)) return told
+    }
     return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND), joined: isJoined(all, keys, wanted) }
   }
 
@@ -1404,7 +1439,7 @@ export class Project {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
     const shared = this.shared && this.exists(this.shared) ? [...walk(path.join(this.root, this.shared))].map((full) => this.rel(full)) : []
     const isOurs = (file) => !/^\.\.|(^|\/)node_modules\//.test(file) && this.exists(file) && fs.statSync(path.join(this.root, file)).size < MANY
-    return [...new Set([...loaded, ...shared])].filter((file) => (only ? isText(file) : isProse(file)) && !mayHold(file) && isOurs(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
+    return [...new Set([...loaded, ...shared])].filter((file) => (only ? mayTell(file) : isProse(file)) && !mayHold(file) && isOurs(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 
   /**
@@ -1436,7 +1471,7 @@ export class Project {
       const fresh = next.map((file) => ({ far, ...listsOf(file) }))
       read.push(...fresh)
       const sources = await Promise.all(fresh.flatMap(({ file, sources }) => sources.map((source) => this.resolveFile(source, file))))
-      next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
+      next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
       if (far || !next.length) best = this.matchLists(shown, read, says, locale)
     }
     return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
@@ -1837,7 +1872,7 @@ export class Project {
 
   /** Whether people write the code of the site in this file. */
   isCode(file) {
-    return /\.([jt]sx?|vue|svelte)$/.test(file) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(file)
+    return /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(file)
   }
 
   /** The project's own code by file, with drafts included and translations left out. */
@@ -2028,6 +2063,7 @@ export class Project {
     if (styled && !styled.hasClassName) {
       const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []
       if (mods.get(file)?.components.get(name)?.takesClass === false) throw new EditError(`Вид ${name} меняется только внутри него. Откройте его или оберните в ряд.`)
+      if (file && langOf(live) === 'astro') edit.kind = kindOfTag(file)
     }
     const holder = edit.place?.into && live.elements.get(edit.place.into)
     if (holder) {
@@ -2052,8 +2088,9 @@ export class Project {
       const element = live.elements.get(edit.id)
       if (!element || !component) throw new EditError('Элемент или компонент не найден.')
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
-      // A button of shadcn-svelte is a link by itself as soon as it has an address.
-      const isLink = langOf(live) === 'svelte' && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a')
+      if (langOf(live) === 'astro') edit.kind = kindOfTag(file)
+      // A button of shadcn-svelte is a link by itself as soon as it has an address, and so is many a one of Astro.
+      const isLink = /^(svelte|astro)$/.test(langOf(mods.get(file))) && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a' || (e.tag === 'Tag' && /['"]a['"]/.test(mods.get(file).code)))
       edit.wrap = name === 'Button' && !isLink && !['button', 'div', 'span'].includes(element.tag)
       if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не бывает ссылкой, поэтому заменить её на него нельзя.`)
     }
@@ -2064,23 +2101,29 @@ export class Project {
         return
       }
       edit.needs = []
+      const theirs = new Set()
       if (edit.icon) {
         const { name, source, props } = edit.icon
         edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }))
         edit.code = tagOf(name, props)
+        if (isOfReact(source)) theirs.add(name)
       } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
       else {
         const [file, name] = edit.componentKey.split('#')
         const home = mods.has(file) ? this.familyOf(mods.get(file), mods) : null
         if (!this.importedAs) await this.model()
-        const button = this.buttonFor(mods)
+        const button = this.buttonFor(file, mods)
         const made = home ? template(name, home, button, langOf(live)) : null
         edit.code = made?.code
-        if (made?.button) edit.needs.push({ ...(await this.wanted(this.button, live, mods)), ...(button.looks && { component: button.looks, imported: button.looks }) })
+        if (made && langOf(live) === 'astro' && langOf(home) === 'jsx') {
+          edit.code = alive(name, made, home)
+          for (const part of [...made.parts, 'Button']) theirs.add(part)
+        }
+        if (made?.button) edit.needs.push({ ...(await this.wanted(button.key, live, mods)), ...(button.looks && { component: button.looks, imported: button.looks }) })
         for (const part of made?.parts ?? []) edit.needs.push(await this.wanted(`${home.home?.get(part) ?? file}#${part}`, live, mods))
       }
       if (!edit.code) throw new EditError('Этот компонент нельзя вставить сам по себе.')
-      edit.code = dialectOf(live).markup(edit.code)
+      edit.code = dialectOf(live).markup(edit.code, theirs)
     }
   }
 
@@ -2131,6 +2174,7 @@ export class Project {
   async wanted(key, live, mods) {
     const [file, name] = key.split('#')
     if (file === live.file) return { component: name, importPath: null }
+    if (!this.canHold(live.file, file)) throw new EditError(`${name} сюда не поставить: он и этот блок сделаны на разных фреймворках. Такие компоненты соединяет только страница или компонент Astro.`)
     if (!this.importedAs) await this.model()
     const said = this.importedAs.get(key)
     const whole = said && said.imported !== '*' ? null : await this.partOf(key, mods)
@@ -2212,7 +2256,10 @@ export class Project {
     this.future = []
   }
 
-  /** Step back (or forward) through draft states. An applied draft also takes its files back. */
+  /**
+   * Step back (or forward) through draft states. An applied draft also takes its files back.
+   * @returns {{ drafts: string[], files: string[] }} the files that look different from now on, and those that have been written
+   */
   travel(from, to, back = true) {
     const step = this[from].at(-1)
     if (!step) return { drafts: [], files: [] }
@@ -2228,11 +2275,13 @@ export class Project {
       const [before, after] = [step.before, step.after].map(contents)
       return back ? { file, before: after, after: before } : { file, before, after }
     }))
-    const files = this.edits.map((e) => e.file)
+    const [was, files] = [this.edits, Object.keys(step.files ?? {})]
     this[from] = this[from].slice(0, -1)
-    this[to] = [...this[to], { ...step, edits: this.edits }]
+    this[to] = [...this[to], { ...step, edits: was }]
     this.edits = step.edits
-    return { drafts: [...new Set([...files, ...this.edits.map((e) => e.file)])], files: Object.keys(step.files ?? {}) }
+    const [had, has] = [was, this.edits].map((edits) => (file) => JSON.stringify(edits.filter((e) => e.file === file)))
+    const drafted = [...new Set([...was, ...this.edits].map((e) => e.file))]
+    return { drafts: drafted.filter((file) => files.includes(file) || had(file) !== has(file)), files }
   }
 
   /** Where a file is on the disk, if it may be changed: nothing is written outside of the project, or where letters would be spoiled. A picture has none. */
@@ -2398,9 +2447,9 @@ const plainSlot = ({ target, classes, parts }) => ({
   ...(parts?.some(({ ways }) => ways) && { parts: parts.map((part) => part.ways?.map((way) => way && way.classes) ?? part.classes) }),
 })
 
-function plainCva({ id, base, groups, defaults }) {
-  const plain = (values) => Object.fromEntries(Object.entries(values).map(([name, slot]) => [name, plainSlot(slot)]))
-  return { id, base: base && plainSlot(base), groups: Object.fromEntries(Object.entries(groups).map(([g, values]) => [g, plain(values)])), defaults }
+function plainCva({ id, base, groups, defaults, numbers }) {
+  const plain = (values) => Object.fromEntries(Object.entries(values).map(([name, slot]) => [name, slot && plainSlot(slot)]))
+  return { id, base: base && plainSlot(base), groups: Object.fromEntries(Object.entries(groups).map(([g, values]) => [g, plain(values)])), defaults, ...(numbers && { numbers }) }
 }
 
 /** Drafts shift lines, but the developer's editor opens the file as it is on disk. */
@@ -2426,8 +2475,8 @@ const about = (classes) => {
 const LOOKLESS = /(Trigger|Close|Cancel|Action|Anchor)$/
 
 /** Markup that does the job of a system component without using it. */
-function findHandWritten(elements, components) {
-  const system = (name) => Object.values(components).find((c) => c.system && c.name === name)?.key
+function findHandWritten(elements, components, canHold) {
+  const system = (name, file) => Object.values(components).find((c) => c.system && c.name === name && canHold(file, c.file))?.key
   const found = []
   for (const el of Object.values(elements)) {
     if (!el.owner || components[el.owner]?.system) continue
@@ -2445,7 +2494,7 @@ function findHandWritten(elements, components) {
     else if ((el.tag === 'span' || el.tag === 'div') && !clickable && !el.hasElements && has('radius') && has('px') && has('bg', 'borderWidth') && has('fontSize')) name = 'Badge'
     // A plain nested button inside a system one (asChild) is already styled by its parent.
     if (elements[el.parent]?.props.asChild && !elements[el.parent].bare) name = null
-    const key = name && system(name)
+    const key = name && system(name, el.owner.split('#')[0])
     if (key) found.push({ id: el.id, component: key })
   }
   return found

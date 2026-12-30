@@ -52,13 +52,16 @@ test('страница Svelte приходит с метками и помнит
   const { text, server } = await site(t)
   const page = await text('/', { accept: 'text/html' })
   assert.match(page, /<script>window\.tasweerMarks = true<\/script>/)
+  // What is typed into a page has to stay also where no component holds anything.
+  assert.match(page, /<script type="module" src="\/@id\/__x00__virtual:tasweer-keep"><\/script>/)
   const code = await text('/src/Page.svelte')
   assert.match(code, /<!--tsv:src\/Page\.svelte:9:3 Card-->/)
   assert.match(code, /tsvKeep\("src\/Page\.svelte", '\w{12}', \{\s*on: \[/)
   assert.match(code, /virtual:tasweer-keep/)
   assert.match(await text('/@id/__x00__virtual:tasweer-keep'), /export const keep = /)
   // A server that makes pages draws each of them once.
-  const { code: made } = await server.transformRequest('/src/Page.svelte', { ssr: true })
+  const { code: made, map } = await server.transformRequest('/src/Page.svelte', { ssr: true })
+  assert.deepEqual(map.sources, ['Page.svelte'], 'по карте место ошибки ищут рядом с самим файлом')
   assert.match(made, /data-tsv/)
   assert.doesNotMatch(made, /tsvKeep/)
 })

@@ -22,7 +22,7 @@ export function Welcome() {
         <FolderOpen />
         Открыть проект
       </Button>
-      <PanelNote>Сайт на React, Vue, Svelte, Nuxt или Next.js либо приложение на Flutter</PanelNote>
+      <PanelNote>Сайт на React, Vue, Svelte, Astro, Next.js или Nuxt либо приложение на Flutter</PanelNote>
     </div>
   )
 }

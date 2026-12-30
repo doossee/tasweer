@@ -276,9 +276,11 @@ export async function drawnAs(model: Model, icon: Icon, { source, name }: IconCh
   return face ?? null
 }
 
+/** A set that is nothing but files, `@tabler/icons/outline/*.svg`: whatever its tags are told goes into the drawing as it is. */
+const isFiles = (source: string) => source.endsWith("/*.svg")
 /** Settings that only some sets know. The others hand them on to the page, where `stroke="1.5"` is a colour that does not exist. */
 const ONLY: Record<string, RegExp> = { variant: /iconsax/, weight: /phosphor/, mirrored: /phosphor/, stroke: /tabler/, absoluteStrokeWidth: /lucide/ }
-const knows = (set: IconSet | null, source: string, name: string) => (name === "size" ? Boolean(set?.sized) : !ONLY[name] || ONLY[name].test(source))
+const knows = (set: IconSet | null, source: string, name: string) => (name === "size" ? Boolean(set?.sized) : !ONLY[name] || (ONLY[name].test(source) && !isFiles(source)))
 
 /** Whether something else than its own attribute says how large a drawing is: a class, or the styles of the place. */
 function isSizedOutside(svg: Element) {
@@ -363,7 +365,7 @@ export function titlesOf(sources: string[]): Map<string, string> {
     if (isOfDart(source)) return titleOf(source)
     const folder = source.match(/^react-icons\/(.+)/)?.[1]
     if (folder) return [FOLDERS[folder] ?? folder]
-    const parts = source.replace(/^@/, "").split("/").filter((part) => !/^(react|icons-react)$/.test(part)).map((part) => part.replace(/-(react(js)?|icons)\b/g, ""))
+    const parts = source.replace(/^@/, "").split("/").filter((part, i) => !/^(react|icons-react)$/.test(part) && !(isFiles(source) && i && /^(icons|svg|dist|assets|\*\.svg)$/.test(part))).map((part) => part.replace(/-(react(js)?|icons|static)\b/g, ""))
     return [parts[0][0].toUpperCase() + parts[0].slice(1), ...parts.slice(1)]
   })
   return new Map(sources.map((source, i) => [source, words.filter(([name]) => name === words[i][0]).length > 1 ? words[i].join(" ") : words[i][0]]))
@@ -400,7 +402,7 @@ const LOOKS: [set: RegExp, setting: string, usual: string, values: Record<string
   [/phosphor/, "weight", "regular", { thin: "Тонкие линии", light: "Лёгкие линии", regular: "Линии", bold: "Жирные линии", fill: "Заливка", duotone: "Два тона" }],
 ]
 export function looksOf(source: string | null | undefined) {
-  const [, setting, usual, values] = LOOKS.find(([set]) => source && !isOfDart(source) && set.test(source)) ?? []
+  const [, setting, usual, values] = LOOKS.find(([set]) => source && !isOfDart(source) && set.test(source) && !isFiles(source)) ?? []
   return setting ? { setting, usual: usual!, values: values! } : null
 }
 

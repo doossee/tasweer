@@ -266,11 +266,13 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
     const { code } = side
     const head = open ?? code.slice(u.start, u.rows[0]?.start ?? u.end)
     if (u.kind === 'element' && u.rows.length > 1) {
-      const tag = head.match(/^<([^\s<>/]*)/)[1]
       const [attributes, children] = u.rows
+      // A template of Angular among the settings of its class stands between two quotes, and a block of a template ends in a way of its own: `{/if}`, `}`.
+      const [, quote, tag] = head.match(/^(?:(["'`])|<([^\s<>/]*))/) ?? []
+      const end = quote ?? (tag === undefined ? code.slice(children.end, u.end) : `</${tag}>`)
       // `<Icon />` gets something to hold.
-      if (children.start === u.end) return rows[1].trim() ? `${head}${rows[0].trimEnd()}>${rows[1]}</${tag}>` : head + rows[0] + code.slice(attributes.end, u.end)
-      return `${head}${rows[0]}${code.slice(attributes.end, children.start)}${rows[1]}</${tag}>`
+      if (children.start === u.end) return rows[1].trim() ? `${head}${rows[0].trimEnd()}>${rows[1]}${end}` : head + rows[0] + code.slice(attributes.end, u.end)
+      return `${head}${rows[0]}${code.slice(attributes.end, children.start)}${rows[1]}${end}`
     }
     let at = u.rows[0]?.end ?? u.end
     return u.rows.reduce((out, row, i) => {
@@ -287,17 +289,24 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
   }
 
   const isNoteAtEnd = (text) => /\/\/[^\n]*$/.test(text)
+  /** Whether something in a file without a tag around all of it is a part of what is shown: a block, words, a value. */
+  const isShown = ({ kind, node }) => kind === 'element' || /^JSX/.test(node.expression?.type)
   /** Puts a row together. `at` is the margin of its units. */
   const lay = (row, items, tail, comma, at) => {
     let out = ''
-    items.forEach(({ lead, text, after }, i) => {
+    const isTall = items.some(({ lead }) => lead.includes('\n'))
+    items.forEach(({ lead, text, after, unit }, i) => {
       // An empty line above it belonged to what stood there before.
       let blank = i || lead === row.units[0]?.lead ? lead : lead.replace(/^[^\S\n]*\n(?:[^\S\n]*\r?\n)+/, '\n')
-      if (i && !blank) blank = row.kind === 'attributes' ? ' ' : hasCommas(row) ? ' ' : row.kind === 'children' || row.kind === 'slot' ? '' : `\n${at}`
+      const former = i ? items[i - 1].unit : null
+      const inMarkup = row.kind === 'children' || row.kind === 'slot' || (row.kind === 'lines' && i && isShown(unit) && isShown(former))
+      // What was the first of a row, and has come to stand after another block, had no line before it to take along.
+      const isLate = (isTall || row.kind === 'lines') && [unit, former].every((u) => u?.kind === 'element') && unit.row.units[0] === unit
+      if (i && !blank) blank = row.kind === 'attributes' ? ' ' : hasCommas(row) ? ' ' : inMarkup && !isLate ? '' : `\n${at}`
       if (isNoteAtEnd(out) && !/^[^\S\n]*\r?\n/.test(blank)) blank = `\n${at}${blank.trimStart()}`
       // `{ a: string; b: number }` and `{ open(); close() }` stand in one line.
       const ends = { members: /[;,}]$/, lines: /;$/ }[row.kind]
-      if (ends && !row.isEnded && i && !blank.includes('\n') && !ends.test(items[i - 1].text)) out += ';'
+      if (ends && !row.isEnded && i && !inMarkup && !blank.includes('\n') && !ends.test(items[i - 1].text)) out += ';'
       out += blank + text + (hasCommas(row) && (i < items.length - 1 || comma) ? ',' : '') + after
     })
     return out + (isNoteAtEnd(out) && !/^[^\S\n]*\r?\n/.test(tail) ? `\n${tail}` : tail)
@@ -307,6 +316,7 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
     if (row.kind === 'slot') return indentAt(side.code, row.start)
     const own = row.units.find((u) => u.lead.includes('\n'))
     if (own) return indentOf(own, side)
+    if (row.holder.kind === 'file') return ''
     const base = indentOf(row.holder, side)
     const like = near?.row.units.find((u) => u.lead.includes('\n'))
     return like ? base + (indentOf(like, near.side).slice(indentOf(near.row.holder, near.side).length) || '  ') : base
@@ -354,7 +364,7 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
     const items = row.units.flatMap((u) => {
       const b = side.from.get(u)
       const other = side === MINE && b ? T.to.get(b) : null
-      const item = { lead: u.lead, after: u.after }
+      const item = { lead: u.lead, after: u.after, unit: u }
       if (other) {
         const text = shift(join(b, u, other), indentOf(other, THEIRS), indentOf(u, side))
         return isHollow(u, other) ? [] : { ...item, text }
@@ -400,17 +410,17 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
     const itemOf = ({ by, b = null, m, t, isGone }) => {
       if (!by) {
         const text = join(b, m, t)
-        return isHollow(m, t) ? null : { lead: leadOf(b, m, t), after: noteOf(b, m, t), text }
+        return isHollow(m, t) ? null : { lead: leadOf(b, m, t), after: noteOf(b, m, t), text, unit: t }
       }
       if (by === 'theirs') {
         if (isGone && !stays(b, { theirs: t })) return null
         const text = fresh(t, THEIRS)
-        return isEmpty(t) ? null : { lead: t.lead, after: t.after, text }
+        return isEmpty(t) ? null : { lead: t.lead, after: t.after, text, unit: t }
       }
       if (isGone && !stays(b, { mine: m })) return null
       const [from, there] = [indentOf(m, MINE), T.to.get(b)]
       const text = there ? shift(join(b, m, there), indentOf(there, THEIRS), margin) : shift(fresh(m, MINE), from, margin)
-      return !there && isEmpty(m) ? null : { lead: shift(m.lead, from, margin), after: m.after, text }
+      return !there && isEmpty(m) ? null : { lead: shift(m.lead, from, margin), after: m.after, text, unit: m }
     }
     const isThing = (u) => row.kind === 'children' || (row.kind === 'items' && (u.kind === 'element' || u.size > 1))
     /** What stood in a place of the row before both have put something else there. */
@@ -469,10 +479,10 @@ function weave({ file, texts, trees, M, T, keep, whole, bound, pick, looks }) {
       if (isGone && !stays(b, m ? { mine: m } : { theirs: t })) return []
       const text = m && t ? join(b, m, t) : t ? fresh(t, THEIRS) : shift(fresh(m, MINE), indentOf(m, MINE), margin)
       if (isHollow(m, t)) return []
-      if (m && t) return { lead: leadOf(b, m, t), after: noteOf(b, m, t), text }
-      if (t) return { lead: t.lead, after: t.after, text }
+      if (m && t) return { lead: leadOf(b, m, t), after: noteOf(b, m, t), text, unit: t }
+      if (t) return { lead: t.lead, after: t.after, text, unit: t }
       const lead = row.units.some((u) => u.lead.includes('\n')) || !row.units.length ? shift(m.lead, indentOf(m, MINE), margin) : m.lead.trim() ? m.lead : ' '
-      return { lead, after: m.after, text }
+      return { lead, after: m.after, text, unit: m }
     })
     return lay(row, items, tailOf(base, own, row, items), row.comma || Boolean(own?.comma && !row.units.length), margin)
   }

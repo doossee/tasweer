@@ -1,4 +1,4 @@
-// How the markup of a file is written: attributes, words, whole pieces. A React component writes JSX, and Vue and Svelte have ways of their own.
+// How the markup of a file is written: attributes, words, whole pieces. A React component writes JSX, and Vue, Svelte and Astro have ways of their own.
 import MagicString from 'magic-string'
 import { children, parseSource } from './nodes.js'
 
@@ -13,14 +13,16 @@ const dashed = (name) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCa
 export const quotedIn = (value, quote = '"') => quote + (quote === '"' ? value.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : value.replace(/&/g, '&amp;').replace(/'/g, '&#39;')) + quote
 
 /**
+ * @typedef {'jsx' | 'vue' | 'svelte' | 'astro'} Lang
+ * @typedef {boolean | 'jsx'} Kind whether a tag is one of a component. In a file of Astro it may be one of React, and then it is 'jsx'
  * @typedef {object} Dialect
- * @property {'jsx' | 'vue' | 'svelte'} lang
+ * @property {Lang} lang
  * @property {string} classWord what the attribute with the classes is called
- * @property {(name: string, value: string | number | boolean | object, isComponent?: boolean) => string} attr an attribute with a value; true stands for one without any
- * @property {(name: string, code: string, isComponent?: boolean) => string} bound the same for a value that is code: `src={photo}`
+ * @property {(name: string, value: string | number | boolean | object, isComponent?: Kind) => string} attr an attribute with a value; true stands for one without any
+ * @property {(name: string, code: string, isComponent?: Kind) => string} bound the same for a value that is code: `src={photo}`
  * @property {(code: string) => string} code code for a place in an attribute
  * @property {(value: string) => string} words words between tags
- * @property {(jsx: string) => string} markup markup that was made for React
+ * @property {(jsx: string, theirs?: Set<string>) => string} markup markup that was made for React. `theirs` are names of components in it that are of React themselves
  */
 
 /** @type {Dialect} */
@@ -39,12 +41,12 @@ const jsx = {
 }
 
 /** Writes every part of a piece of JSX the way another dialect has it. `spread` and `value` are what it does with code. */
-function rewritten(jsx, { attr, bound, words }, { spread, value }) {
+function rewritten(jsx, { attr, bound, words }, { spread, value, theirs = new Set() }) {
   const s = new MagicString(jsx)
   const slice = (node) => jsx.slice(node.start - 3, node.end - 3)
   const put = (node, text) => s.overwrite(node.start - 3, node.end - 3, text)
   const visit = (node, isComponent) => {
-    if (node.type === 'JSXOpeningElement') isComponent = node.name.type !== 'JSXIdentifier' || /^[A-Z]/.test(node.name.name)
+    if (node.type === 'JSXOpeningElement') isComponent = node.name.type !== 'JSXIdentifier' || (/^[A-Z]/.test(node.name.name) && (theirs.has(node.name.name) ? 'jsx' : true))
     if (node.type === 'JSXAttribute') {
       const name = node.name.name.name ? `${node.name.namespace.name}:${node.name.name.name}` : node.name.name
       const inner = node.value?.type === 'JSXExpressionContainer' ? node.value.expression : node.value
@@ -135,7 +137,33 @@ const svelte = {
   markup: (jsx) => rewritten(jsx, svelte, { spread: (code) => `{...${code}}`, value: (code) => `{${code}}` }),
 }
 
-export const dialects = { jsx, vue, svelte }
-/** The dialect of a file of the code. */
+/** Words for a component of Astro. Before version 7 `&amp;` between the quotes was one letter to it, and since then it is five, so such words are given as code. */
+export const givenTo = (value, quote = '"') => (value.includes(quote) || /[\\\n]|&[#\w]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote)
+/** In Astro a component of React keeps the names that React has. */
+const nameInAstro = (name, isComponent) => (isComponent === 'jsx' ? name : nameInSvelte(name, isComponent))
+/** @type {Dialect} */
+const astro = {
+  lang: 'astro',
+  classWord: 'class',
+  attr(name, value, isComponent = false) {
+    const own = nameInAstro(name, isComponent)
+    if (value === true) return own
+    if (typeof value !== 'string') return `${own}={${JSON.stringify(value)}}`
+    return isComponent ? `${own}=${givenTo(value)}` : `${own}=${quotedIn(value)}`
+  },
+  bound(name, code, isComponent = false) {
+    const own = nameInAstro(name, isComponent)
+    const style = own === 'style' && !isComponent && code.startsWith('{') ? styleIn(code) : null
+    return style ? `style=${quotedIn(style)}` : own === code ? `{${code}}` : `${own}={${code}}`
+  },
+  code: (code) => code,
+  words: svelte.words,
+  markup: (jsx, theirs) => rewritten(jsx, astro, { spread: (code) => `{...${code}}`, value: (code) => `{${code}}`, theirs }),
+}
+
+export const dialects = { jsx, vue, svelte, astro }
+/** The dialect of a file of the code. @returns {Lang} */
 export const langOf = (mod) => mod.sfc?.lang ?? 'jsx'
+/** Whether code among the markup is an expression that may have markup in it again. */
+export const isInCode = (mod) => /^(jsx|astro)$/.test(langOf(mod))
 export const dialectOf = (mod) => dialects[langOf(mod)]

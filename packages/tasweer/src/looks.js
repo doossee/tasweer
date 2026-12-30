@@ -11,7 +11,7 @@ import { bare, children } from './nodes.js'
  * @typedef {{ ways: (Words | null)[] }} Choice the code picks one of them, and null is one that comes from elsewhere
  * @typedef {{ target: string, classes: string, parts: (Words | Choice)[], spare?: Words }} Look `target` is the address that
  *   edits use, `classes` those that are always there, and `spare` a place for some when the code has none
- * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string }} Place the code, and all that makes names around a piece of it. `quote` is there in the markup of Vue and Svelte, where code stands between double quotes itself and `class` takes lists as well
+ * @typedef {{ code: string, way: import('@babel/types').Node[], quote?: string }} Place the code, and all that makes names around a piece of it. `quote` is there in a file that is one component: its `class` takes a list or an object too, and new words get such quotes, as others may stand around the code itself
  */
 
 /** Functions that make one string of all their classes. */
@@ -165,8 +165,9 @@ function read(node, at) {
   }
   const quote = quoteIn(e, at)
   const parts = items.flatMap((item, i) => {
-    const [first, ...others] = read(item, at).parts
-    if (first.ways || others.length || items.length < 2 || !isString(bare(item))) return [first, ...others]
+    const all = read(item, at).parts
+    const [first] = all
+    if (all.length !== 1 || first.ways || items.length < 2 || !isString(bare(item))) return all
     // One that is left without words goes, together with its comma.
     const [from, to] = i ? [items[i - 1].end, item.end] : [item.start, items[1].start]
     return [{ ...first, put: (s, classes) => (classes ? first.put(s, classes) : s.remove(from, to)) }]
@@ -216,6 +217,25 @@ export function lookOfBoth(attrs, at, target) {
   const spare = all.some(isPlain) ? undefined : words(start, '', (s, classes) => s.appendLeft(start, `class="${classes}" `))
   // An address is known by its start, and code may begin right there.
   if (spare) spare.start = start - 0.5
+  return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
+}
+
+/**
+ * The same for `class` and `class:list` of one tag of Astro. Where all of it is code, that and words of its own make a list: `class:list={["mt-4", tone]}`.
+ * @param {object[]} attrs
+ */
+export function lookOfList(attrs, at, target) {
+  const all = attrs.filter(({ value }) => value)
+  const found = all.map(({ value }) => read(value, at))
+  const parts = found.flatMap((one) => one.parts)
+  const { name, value, start, end } = all.at(-1) ?? attrs[0]
+  // An address is known by its start, and code may begin right there.
+  const made = words(start - 0.5, '', (s, classes) => {
+    if (!value) return s.overwrite(start, end, `class="${classes}"`)
+    const quote = quoteIn(value, at)
+    s.overwrite(name.start, name.end, 'class:list').appendRight(value.expression.start, `[${quote}${classes}${quote}, `).appendLeft(value.expression.end, ']')
+  })
+  const spare = found.map((one) => one.spare).find(Boolean) ?? (value?.type === 'StringLiteral' ? undefined : made)
   return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
 }
 

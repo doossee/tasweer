@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { parse } from '@babel/parser'
 import MagicString from 'magic-string'
+import { byWords } from './iconnames.js'
 
 const ENDINGS = ['', '.js', '.svelte', '.svelte.js', '/index.js']
 const ONE_LINE = /^(?:\s|\/\*[^]*?\*\/)*export \{ default \} from ["']([^"']+)["'];?\s*$/
@@ -98,11 +99,6 @@ class Shelf {
   }
 }
 
-/** What is the same for a name and for the file of an icon: `ArrowDown01` and `arrow-down-0-1`. */
-export const plainName = (name) => name.toLowerCase().replace(/[^a-z\d]/g, '')
-/** Some drawings say themselves what they are: `class="lucide lucide-house"`. */
-const TOLD = /^(?:lucide|tabler-icon)-(.+)$/
-
 /**
  * A set of icons as icondrawer.js wants it.
  * @param {string} from a file of the project: an import leads from there to the package
@@ -112,21 +108,12 @@ export function openSvelte(source, from) {
   const { render } = need('svelte/server')
   const shelf = new Shelf(need('svelte/compiler'))
   const names = new Map()
-  const called = new Map()
   const same = new Map()
   for (const [name, at] of [...shelf.names(need.resolve(source))].sort(([a], [b]) => a.length - b.length)) {
     if (!/^[A-Z]/.test(name) || !at.file?.endsWith('.svelte')) continue
     const key = `${at.file}#${at.name}`
     const one = same.get(key) ?? same.set(key, at).get(key)
     names.set(one, [...(names.get(one) ?? []), name])
-    called.set(plainName(name), one)
   }
-  const find = (name) => called.get(plainName(name)) ?? called.get(`icon${plainName(name)}`)
-  return {
-    names,
-    /** A page of Svelte tells by what name the code calls a component, and most call an icon as the set does. */
-    calledSo: (all) => [...new Set(all.flatMap((name) => find(name) ?? []))],
-    toldBy: (svg) => (svg.match(/^<svg\b[^>]*\sclass="([^"]*)"/)?.[1].split(/\s+/) ?? []).flatMap((word) => word.match(TOLD)?.[1] ?? []),
-    draw: (one, props) => render(shelf.load(one.file)[one.name], { props }).body.replace(/<!--[^]*?-->/g, ''),
-  }
+  return { names, ...byWords(names), draw: (one, props) => render(shelf.load(one.file)[one.name], { props }).body.replace(/<!--[^]*?-->/g, '') }
 }

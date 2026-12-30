@@ -113,7 +113,9 @@ export function spotOf(dom: Element, tree: Tree): Spot | null {
     return ids.length ? { dom, src: src!, ids, lines: linesOf(dom) } : null
   }
   const chain = chainOf(blockOf(tree, dom))
-  if (!src || !chain.length) return null
+  if (!src) return null
+  // A package may make the whole page, and still show a picture of the project in an article of it.
+  if (!chain.length) return isImage(dom) ? { dom, src, ids: [], beside: besides(dom) } : null
   const rows = chain.flatMap((node) => {
     const same = (node.parent?.children ?? tree.roots).filter((n) => n.id === node.id)
     return same.length > 1 ? [{ node, at: same.indexOf(node), of: same.length }] : []
@@ -128,7 +130,8 @@ export function spotOf(dom: Element, tree: Tree): Spot | null {
 }
 
 /** The same picture on every screen that shows it. */
-export function onScreens({ src, ids, nth }: Spot, trees: Tree[]): Element[] {
+export function onScreens({ dom, src, ids, nth }: Spot, trees: Tree[]): Element[] {
+  if (!ids.length) return [dom]
   const isIt = (dom: Element, tree: Tree) => {
     const spot = sourceOf(dom) === src && spotOf(dom, tree)
     return spot && String([spot.ids, spot.nth]) === String([ids, nth])

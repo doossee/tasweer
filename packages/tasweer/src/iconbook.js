@@ -8,7 +8,7 @@ const IDLE = 5 * 60_000
 export class IconBook {
   /**
    * @param {(source: string) => string} from a file that takes icons of this set: an import leads from there to the package
-   * @param {'jsx' | 'svelte'} [lang] what the sets are written for
+   * @param {'jsx' | 'svelte' | 'astro'} [lang] what the sets are written for. On a site of Astro each of them tells by its name
    */
   constructor(from, lang = 'jsx') {
     this.from = from
@@ -34,7 +34,7 @@ export class IconBook {
 
   /** In a thread of its own: some sets take seconds to read, and what they say meanwhile is of no use to anybody. */
   open() {
-    const thread = (this.thread = new Worker(new URL('./icondrawer.js', import.meta.url), { execArgv: ['--experimental-import-meta-resolve', ...(this.lang === 'svelte' ? ['--conditions=svelte'] : [])], stdout: true, stderr: true }))
+    const thread = (this.thread = new Worker(new URL('./icondrawer.js', import.meta.url), { execArgv: ['--experimental-import-meta-resolve', ...(this.lang === 'jsx' ? [] : ['--conditions=svelte'])], stdout: true, stderr: true }))
     thread.unref()
     thread.on('message', ({ id, answer }) => {
       this.asked.get(id)?.(answer)

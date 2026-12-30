@@ -1,6 +1,6 @@
 {
   "name": "tasweer",
-  "version": "1.30.0",
+  "version": "1.31.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -23,6 +23,7 @@
     "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "@vue/compiler-dom": "3.5.48",
     "diff": "8.0.4",
+    "entities": "7.0.1",
     "magic-string": "1.5.3"
   },
   "peerDependencies": {
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.9",
+    "linkedom": "0.18.15",
     "svelte": "5.63.0"
   }
 }

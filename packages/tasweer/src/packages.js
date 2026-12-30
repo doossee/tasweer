@@ -28,13 +28,13 @@ function entry(file, part) {
 
 /**
  * The project's own copy of a package. Null when it is not installed.
- * @returns {{ version: string, major: number, dir: string, load(part?: string): Promise<any> } | null}
+ * @returns {{ version: string, major: number, dir: string, at(part?: string): string, load(part?: string): Promise<any> } | null} `at` is the file that a part of it is
  */
 export function own(root, name) {
   try {
     const file = findPackage(root, name)
     const { version } = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return { version, major: Number(version.split('.')[0]), dir: path.dirname(file), load: (part = '.') => import(pathToFileURL(entry(file, part))) }
+    return { version, major: Number(version.split('.')[0]), dir: path.dirname(file), at: (part = '.') => entry(file, part), load: (part = '.') => import(pathToFileURL(entry(file, part))) }
   } catch {
     return null
   }
@@ -62,6 +62,20 @@ export function partsOf(dir, folder) {
     const home = path.join(dir, before.slice(0, before.lastIndexOf('/')))
     return namesIn(home).filter((name) => name.startsWith(start) && name.endsWith(after)).map((name) => [key.slice(2).replace('*', () => name.slice(start.length, name.length - after.length)), path.join(home, name)])
   }))
+}
+
+/**
+ * The files of one kind that a package has in a folder, by their names: `outline` of `@tabler/icons` with all its `.svg`.
+ * @returns {Map<string, string>}
+ */
+export function filesIn(dir, folder, end) {
+  const exports = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).exports
+  // `"./*": "./icons/*"` stands for all that is in there, however deep it is.
+  const [to, from] = Object.entries(exports && typeof exports === 'object' ? exports : {})
+    .flatMap(([key, one]) => (key.includes('*') && typeof one === 'string' && `./${folder}/`.startsWith(key.split('*')[0]) ? [[one.split('*')[0], key.split('*')[0]]] : []))
+    .sort((a, b) => b[1].length - a[1].length)[0] ?? ['./', './']
+  const home = path.join(dir, to, `./${folder}/`.slice(from.length))
+  return new Map((fs.existsSync(home) ? fs.readdirSync(home) : []).filter((name) => name.endsWith(end)).map((name) => [name.slice(0, -end.length), path.join(home, name)]))
 }
 
 /** What the project says that it needs. Nothing of it may be installed yet. */

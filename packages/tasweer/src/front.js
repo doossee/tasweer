@@ -19,6 +19,9 @@ export function standBefore(server, handle) {
   server.on('request', (req, res) => fronts.get(server)(req, res, () => own.forEach((answer) => answer.call(server, req, res))))
 }
 
+/** The address and the port that a request has been sent to. A site with https speaks HTTP/2, and there they go by another name. */
+export const hostIn = ({ headers }) => headers[':authority'] ?? headers.host
+
 /** Whether a request is for a page, to be shown in a window or in a frame, and not for a piece of one. */
 export const isForPage = ({ headers }) => (headers['sec-fetch-dest'] ? /^(document|iframe|frame)$/.test(headers['sec-fetch-dest']) : /\btext\/html\b/.test(headers.accept ?? ''))
 
@@ -38,14 +41,18 @@ function placeIn(html, isWhole) {
 /**
  * Lets a page of the site go out with something more in its head.
  * @param {(html: string) => string} head what to add, given what has come of the page so far
- * @param {{ instead?(): string | null }} [how] `instead` is asked when the answer is no page: another address to go to
+ * @param {object} [how]
+ * @param {() => string | null} [how.instead] is asked when the answer is no page: another address to go to
+ * @param {(html: string) => string} [how.last] gets the page as the site has made it, and tells what to add at the end of it
  */
-export function dress(req, res, head, { instead = () => null } = {}) {
+export function dress(req, res, head, { instead = () => null, last } = {}) {
   // The page has to come in full, as text, and with the scripts that are there now.
   for (const name of ['accept-encoding', 'if-none-match', 'if-modified-since', 'range']) delete req.headers[name]
   const own = { writeHead: res.writeHead, write: res.write, end: res.end, flushHeaders: res.flushHeaders }
   /** Pieces of the page before its head. Null when there is nothing to wait for any more. */
   let held = null
+  /** All pieces of it, for whoever wants to have the whole. */
+  let whole = null
   let isKnown = false
   let isGone = false
   const know = () => {
@@ -54,6 +61,7 @@ export function dress(req, res, head, { instead = () => null } = {}) {
     const type = String(res.getHeader('content-type') ?? '')
     if (HTML.test(type) && !(res.getHeader('content-encoding') > '')) {
       held = []
+      if (last) whole = []
       for (const name of ['content-length', 'etag', 'last-modified', ...BARS]) res.removeHeader(name)
       res.setHeader('cache-control', 'no-store')
       // A browser looks for the letters of a page only at its beginning, and that is where the scripts go.
@@ -67,9 +75,10 @@ export function dress(req, res, head, { instead = () => null } = {}) {
     own.writeHead.call(res, 302, { location: address })
     own.end.call(res)
   }
+  const bytesOf = (chunk, encoding) => (typeof chunk === 'string' ? Buffer.from(chunk, typeof encoding === 'string' ? encoding : 'utf8') : Buffer.from(chunk))
   /** What of a page may go on now, with the addition in it. */
   const take = (chunk, encoding, isWhole) => {
-    if (chunk) held.push(typeof chunk === 'string' ? Buffer.from(chunk, typeof encoding === 'string' ? encoding : 'utf8') : Buffer.from(chunk))
+    if (chunk) held.push(bytesOf(chunk, encoding))
     const bytes = Buffer.concat(held)
     // Read like this, places in the text are places in the bytes.
     const at = placeIn(bytes.toString('latin1'), isWhole)
@@ -103,6 +112,7 @@ export function dress(req, res, head, { instead = () => null } = {}) {
     know()
     const done = doneOf(rest)
     if (isGone) return void done?.() ?? true
+    if (chunk) whole?.push(bytesOf(chunk, rest[0]))
     if (held === null) return own.write.call(res, chunk, ...rest)
     const ready = take(chunk, rest[0], false)
     if (ready) return own.write.call(res, ready, ...(done ? [done] : []))
@@ -112,10 +122,14 @@ export function dress(req, res, head, { instead = () => null } = {}) {
   res.end = (...args) => {
     know()
     if (isGone) return res
-    if (held === null) return own.end.apply(res, args)
+    if (held === null && whole === null) return own.end.apply(res, args)
     const chunk = typeof args[0] === 'function' ? null : args[0]
-    const ready = take(chunk, args[1], true)
-    return own.end.call(res, ...(ready ? [ready] : []), ...[doneOf(args)].filter(Boolean))
+    if (chunk) whole?.push(bytesOf(chunk, args[1]))
+    const ready = held === null ? chunk && bytesOf(chunk, args[1]) : take(chunk, args[1], true)
+    const end = whole?.length ? Buffer.from(last(Buffer.concat(whole).toString())) : null
+    whole = null
+    const rest = [ready, end].filter((piece) => piece?.length)
+    return own.end.call(res, ...(rest.length ? [Buffer.concat(rest)] : []), ...[doneOf(args)].filter(Boolean))
   }
 }
 
@@ -124,12 +138,16 @@ export function dress(req, res, head, { instead = () => null } = {}) {
  * editor says it in a cookie, with the port in its name, since all sites of this computer have the same ones. A window of the site has it
  * too, and there the site is as always. So what a page asks for later says it by itself.
  */
-export function stateOf({ headers }) {
+export function stateOf(req) {
+  const { headers } = req
   if (headers[STATE_TOLD]) return headers[STATE_TOLD]
   if (headers['sec-fetch-dest'] && !/^i?frame$/.test(headers['sec-fetch-dest'])) return null
-  const name = `${STATE_KEY}-${headers.host?.match(/:(\d+)$/)?.[1] ?? ''}`
+  const name = `${STATE_KEY}-${hostIn(req)?.match(/:(\d+)$/)?.[1] ?? ''}`
   return headers.cookie?.split(/;\s*/).find((one) => one.startsWith(`${name}=`))?.slice(name.length + 1) || null
 }
+
+/** What the server has met on its way counts for the page. Goes into its head. */
+export const metOf = ({ caught = 0, waited } = {}) => (caught || waited ? scriptsOf([{ children: `if (window.tasweerState) tasweerState.caught += ${caught}, tasweerState.waited = ${Boolean(waited)}` }]) : '')
 
 const later = () => {
   let done
@@ -140,10 +158,11 @@ const later = () => {
 /**
  * The desk before a site that a framework makes. A framework may start itself anew when its settings change: then another desk
  * takes over, and until it is there whoever asks for the editor waits.
- * @param {{ base: () => string, bare?: (req: import('node:http').IncomingMessage) => void }} how `base` is the address of the site.
- *   `bare` asks the framework to leave the making of this page to the browser: only there other data can take the place of those that the site has
+ * @param {{ base: () => string, bare?: (req: import('node:http').IncomingMessage) => void, last?: (html: string) => string }} how `base` is the address of the site.
+ *   `bare` asks the framework to leave the making of this page to the browser: only there other data can take the place of those that the site has.
+ *   `last` gets each page as the site has made it, and tells what to add at the end of it
  */
-export function frontOf({ base, bare = () => {} }) {
+export function frontOf({ base, bare = () => {}, last }) {
   let next = later()
   /** @type {Parameters<import('./plugin.js').Site['opened']>[0] | null} */
   let now = null
@@ -157,7 +176,7 @@ export function frontOf({ base, bare = () => {} }) {
     // Any page of the site will do, as long as its app starts: components are shown over it, with all that the app gives them.
     if (route === '/__tasweer/stage' && !searchParams.has('plain')) {
       bare(req)
-      dress(req, res, () => told.stage(turn), { instead: () => '?plain' })
+      dress(req, res, () => told.stage(turn), { instead: () => '?plain', last })
       return rest()
     }
     told.desk.handle(req, res, (error) => {
@@ -168,7 +187,7 @@ export function frontOf({ base, bare = () => {} }) {
       if (isForPage(req)) {
         // The words of a language the framework may take from the disk itself, while the browser gets them from the desk.
         if (told.desk.dataSource() || stateOf(req) || told.desk.project.edits.some(({ file }) => mayHold(file))) bare(req)
-        dress(req, res, () => told.head(turn))
+        dress(req, res, () => told.head(turn), { last })
       }
       rest()
     })
