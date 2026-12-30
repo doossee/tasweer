@@ -860,6 +860,7 @@ export class Project {
           takesClass: c.takesClass,
           takesChildren: c.takesChildren,
           props: c.props,
+          ...(c.page && { page: true }),
         }
         const styles = cva || !mod.sfc ? null : await this.stylesOf(mod, lives)
         if (styles) Object.assign(components[`${mod.file}#${c.name}`], { cva: plainCva(styles), slot: null })
@@ -887,7 +888,8 @@ export class Project {
     }
     for (const c of Object.values(components)) {
       const looped = c.usages.some((id) => elements[id].loop)
-      c.kind = c.system ? 'system' : c.usages.length > 1 || looped ? 'reused' : 'single'
+      // Several ways may lead to a page, and it is one all the same.
+      c.kind = c.system ? 'system' : !c.page && (c.usages.length > 1 || looped) ? 'reused' : 'single'
     }
     for (const el of Object.values(elements)) {
       const { cva, slot } = components[el.component] ?? {}

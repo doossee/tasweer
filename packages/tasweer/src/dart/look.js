@@ -3,9 +3,10 @@
 import { changeClasses, classKey, tokens } from '../classes.js'
 import { EditError } from '../errors.js'
 import { letters } from './letters.js'
+import { fillIn, isList, roomsIn } from './lists.js'
 import { alien, elsewhere, follow, isPlain, Pen } from './pen.js'
 import { argOf, bare, chosenIn, colorIn, colorOf, isSettled, madeIn, numberOf, placesOf, sizeIn, sizeOf, sizedAs, textOf } from './values.js'
-import { circle, color, number, size } from './ways.js'
+import { circle, color, number, size } from './measures.js'
 
 /**
  * A widget with a look of its own. `told` are the names of what its constructor takes, and `around` the widgets that only say how it stands among others: `Expanded(child: …)`.
@@ -374,9 +375,36 @@ const direction = {
     const { callee } = d.call
     const name = callee.type === 'Member' ? callee.at : callee
     pen.s.overwrite(name.start, name.end, util === 'flex-row' ? 'Row' : 'Column')
+    // What keeps the blocks apart goes the new way with them.
+    const [from, to] = util === 'flex-row' ? ['height', 'width'] : ['width', 'height']
+    for (const { start, name: way } of roomsIn(d.call)) if (way === from) pen.s.overwrite(start, start + from.length, to)
   },
 }
-const flex = [direction, pick('justify', ['mainAxisAlignment'], 'MainAxisAlignment', JUSTIFY), pick('items', ['crossAxisAlignment'], 'CrossAxisAlignment', ITEMS), one('gap', 'gap', ['spacing'], size)]
+/** What keeps the widgets of a row apart. Some lists do that themselves, `children: […].divide(SizedBox(height: 12))`. */
+const gap = (() => {
+  const own = one('gap', 'gap', ['spacing'], size)
+  return {
+    props: ['gap'],
+    read(d) {
+      const found = fillIn(d)
+      if (!found) return own.read(d)
+      const value = found.arg ? size.read(found.arg.value, d) : null
+      return saidBy(['gap'], value === null ? [] : [`gap-${value}`], !found.arg || value !== null || isPlain(found.arg.value))
+    },
+    write(pen, d, look) {
+      const found = fillIn(d)
+      if (!found) return own.write(pen, d, look)
+      const { call, fill, name, arg } = found
+      const util = look.get('gap')
+      if (!util && isList(call.callee.value)) return void pen.s.remove(call.callee.value.end, call.end)
+      const written = size.write(util ? util.slice(4) : '0')
+      arg ? pen.swap(arg.value, written) : pen.add(fill, name, written)
+    },
+  }
+})()
+const flex = [direction, pick('justify', ['mainAxisAlignment'], 'MainAxisAlignment', JUSTIFY), pick('items', ['crossAxisAlignment'], 'CrossAxisAlignment', ITEMS), gap]
+/** A list that scrolls knows nothing of a gap itself. */
+const listed = { ...gap, read: (d) => (fillIn(d) ? gap.read(d) : { classes: [], can: [] }) }
 
 const aspect = {
   props: ['aspect'],
@@ -431,7 +459,7 @@ const PARTS = {
   Card: [one('bg', 'bg', ['color'], color), shape(['shape']), height(['elevation']), insets('m', ['margin'])],
   Material: [one('bg', 'bg', ['color'], color), radius(['borderRadius']), height(['elevation'])],
   CircleAvatar: [one('size', 'size', ['radius'], circle), one('bg', 'bg', ['backgroundColor'], color), one('color', 'text', ['foregroundColor'], color)],
-  ListView: padded, SingleChildScrollView: padded, BoxScrollView: padded,
+  ListView: [...padded, listed], SingleChildScrollView: padded, BoxScrollView: padded,
   GridView: [...padded, ...grid([])], 'GridView.builder': [...padded, ...grid(['gridDelegate', 'SliverGridDelegateWithFixedCrossAxisCount'])],
   Scaffold: [one('bg', 'bg', ['backgroundColor'], color)],
   AppBar: [one('bg', 'bg', ['backgroundColor'], color), one('color', 'text', ['foregroundColor'], color), height(['elevation'])],

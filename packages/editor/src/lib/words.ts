@@ -95,8 +95,9 @@ export const REPEATS = "Повторяется на странице. В код�
 const counted = new WeakMap<Model["components"], Map<string, number>>()
 /** In how many places the inside of a component is seen: one that stands in another is seen as often as that one. */
 export function timesSeen(model: Model, key: string | null): number {
-  const usages = model.components[key ?? ""]?.usages
-  if (!usages?.length) return 1
+  const home = model.components[key ?? ""]
+  if (!home?.usages.length || home.page) return 1
+  const { usages } = home
   if (!counted.has(model.components)) counted.set(model.components, new Map())
   const known = counted.get(model.components)!
   if (!known.has(key!)) {

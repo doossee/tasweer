@@ -156,6 +156,8 @@ export type ComponentInfo = {
   takesClass: boolean
   takesChildren: boolean
   props: Prop[]
+  /** A whole page, however many ways lead to it. */
+  page?: boolean
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */

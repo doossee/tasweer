@@ -4,7 +4,7 @@ import { knowSize } from '../classes.js'
 import { children } from '../nodes.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
 import { addedAs, argOf, bare, canBeConst, chosenIn, isSure, madeIn, pathOf, placesOf, textOf, themed, typeAround, valueOf } from './values.js'
-import { color, number, size, weight } from './ways.js'
+import { color, number, size, weight } from './measures.js'
 
 /**
  * One step from a style to the one that a text gets. `node` is all of it, `inner` the style that it begins with, and `call` what is told there, `names` by which names.

@@ -182,7 +182,7 @@ export function isOpen(model: Model, owner: string | null, entered: string | nul
   if (!owner) return false
   const c = model.components[owner]
   if (!c || c.kind !== 'single') return false
-  if (!c.usages.length) return entered === null
+  if (!c.usages.length || c.page) return entered === null
   return isOpen(model, model.elements[c.usages[0]]?.owner ?? null, entered)
 }
 
@@ -244,7 +244,7 @@ export function homeOf(model: Model, id: string, entered: string | null): string
   for (const seen = new Set<string>(); owner && !seen.has(owner); ) {
     seen.add(owner)
     const c: Model['components'][string] | undefined = model.components[owner]
-    if (c?.kind !== 'single' || !c.usages.length) break
+    if (c?.kind !== 'single' || !c.usages.length || c.page) break
     owner = model.elements[c.usages[0]]?.owner ?? null
   }
   return owner

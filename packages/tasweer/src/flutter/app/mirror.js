@@ -112,7 +112,7 @@
   const make = ({ key, kind }) => {
     const dom = kind === 'svg' ? document.createElementNS(APART, 'svg') : document.createElement(kind)
     const index = sheet.insertRule(`.tw${key} {}`, sheet.cssRules.length)
-    const one = { key, kind, dom, rule: sheet.cssRules[index], css: '', words: null, version: 0, end: null }
+    const one = { key, kind, dom, rule: sheet.cssRules[index], css: '', words: null, version: 0, end: null, spaces: [] }
     dom.classList.add(`tw${key}`)
     known.set(key, one)
     return one
@@ -204,16 +204,36 @@
     return times ? `${address}?v=${times}` : address
   }
   const freshIn = (css) => (css.includes('url(') ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
+  /**
+   * What the code puts between all the widgets of a row is no element here, but the gap of that row.
+   * @returns what is left without them, each row with the `spaces` in it, and how large they are
+   */
+  function spaced(boxes) {
+    const rows = new Map(boxes.map((box) => [box.key, box]))
+    return boxes.filter((box) => {
+      const row = box.widgets.at(-1)?.row && rows.get(box.parent)
+      if (!row) return true
+      row.isAcross = row.css.includes('flex-direction:row')
+      row.gap ??= row.isAcross ? box.width : box.height
+      row.spaces = [...(row.spaces ?? []), box.key]
+      return false
+    })
+  }
+  const gapIn = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:column`};${isAcross ? 'column' : 'row'}-gap:${n(gap)}`
   let moves = 0
   function show(json, version, isNew = version !== last[1]) {
     last = [json, version]
     const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture) }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
+    for (const box of boxes) {
+      box.over = box.over ? windowOf(box.over) : null
+      box.widgets = box.made.map((made) => widgetAt(made, box.text, box.over)).filter(Boolean)
+    }
     let hasMoved = false
     const seen = new Set()
     const places = new Map([[0, { x: 0, y: 0, left: 0, top: 0, dom: root }]])
     const after = new Map()
-    for (const box of boxes) {
+    for (const box of spaced(boxes)) {
       let one = known.get(box.key)
       if (one && one.kind !== box.kind) drop(one), (one = null)
       one ??= make(box)
@@ -227,8 +247,7 @@
       const next = before ? before.nextSibling : [...holder.dom.childNodes].find((node) => node.nodeType === 1) ?? null
       if (dom.parentNode !== holder.dom || (before ? dom.previousSibling !== before : dom !== next)) holder.dom.insertBefore(dom, next)
       after.set(holder.dom, dom)
-      one.over = box.over ? windowOf(box.over) : null
-      one.widgets = box.made.map((made) => widgetAt(made, box.text, one.over)).filter(Boolean)
+      Object.assign(one, { over: box.over, widgets: box.widgets, spaces: box.spaces ?? [], isAcross: box.isAcross })
       if (typed?.one === one) {
         typed.box = box
         one.own = box.text
@@ -236,7 +255,8 @@
         continue
       }
       // The code is another one, and nothing is tried on over it yet.
-      if (isNew || !one.worn) one.still = { width: box.width, height: box.height }
+      if (isNew || !one.worn) one.still = { width: box.width, height: box.height, gap: box.gap }
+      if (box.spaces) box.css = gapIn(box, one.still.gap ?? box.gap)
       const own = `${box.css};${box.margin}`
       if (one.over) keep(one, own, isNew)
       const css = standing(one, box, holder)
@@ -437,7 +457,12 @@
     const worn = Object.keys(all).length ? JSON.stringify(all) : null
     if (one.worn === worn && !isAgain) return
     one.worn = worn
-    app?.wear(one.key, worn)
+    if (!one.spaces.length) return void app?.wear(one.key, worn)
+    // There the gap is widgets of their own.
+    const { 'row-gap': down, 'column-gap': across, ...own } = all
+    const gap = one.isAcross ? across : down
+    app?.wear(one.key, Object.keys(own).length ? JSON.stringify(own) : null)
+    for (const key of one.spaces) app?.wear(key, gap === undefined ? null : JSON.stringify({ [one.isAcross ? 'width' : 'height']: gap }))
   }
   /** Another icon in the place of one the editor puts into that, and marks it: see `tryIcon` in the editor. */
   function draw(one, isAgain = false) {

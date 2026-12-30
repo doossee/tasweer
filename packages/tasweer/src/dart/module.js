@@ -1,6 +1,7 @@
 // Reads one Dart file and describes what the editor can address in it: its widgets, the way it does with JSX.
 import { children } from '../nodes.js'
 import { Libraries, unitOf } from './libraries.js'
+import { fillIn, listIn } from './lists.js'
 import { AROUND, isDressed, lookOf } from './look.js'
 import { said } from './lex.js'
 import { topNames } from './names.js'
@@ -137,6 +138,8 @@ export function parseDart(file, code, draft = false) {
     names: topNames(tree), components: new Map(), cvas: new Map(),
     /** What the constants come to that the looks of this file name. */
     sizes: new Map(), colors: new Map(),
+    /** What the code puts between all the widgets of a row: it is no element, but the gap of that row. */
+    fills: [],
   }
   const abroad = (name) => {
     const uri = known.homes?.(name)
@@ -276,7 +279,7 @@ export function parseDart(file, code, draft = false) {
         slot: { attr: arg, holder: element }, unit: 0, unitNode: arg.value, loop: ctx.loop || REPEATS.test(name),
       })
       if (mod.elements.size > before) element.hasElements = true
-      if (isContent) element.units += bare(arg.value).type === 'List' ? bare(arg.value).list.length : 1
+      if (isContent) element.units += listIn(arg.value)?.list.length ?? 1
     }
   }
 
@@ -287,6 +290,13 @@ export function parseDart(file, code, draft = false) {
     if (node.type === 'Call') {
       const found = widgetOf(node)
       if (found) return visitWidget(node, found, ctx)
+      const fill = ctx.parent?.look ? fillIn(ctx.parent.look) : null
+      const made = fill?.call === node ? widgetOf(fill.fill) : null
+      if (made) {
+        const { line, column } = placeAt(made.at.start)
+        mod.fills.push({ id: `${file}:${line}:${column}`, row: ctx.parent.id, tag: made.tag, node: fill.fill, at: made.at.start, way: ctx.parent.way })
+        return visit(node.callee, next)
+      }
       if (LOOPS.test(node.callee.name) || /Builder(Delegate)?$/.test(madeIn(node)?.name)) next.loop = true
     }
     if (node.type === 'List') return visitRow(node, next)
@@ -357,6 +367,15 @@ function fallbackOf(text) {
   return e ? chosenIn(e) : null
 }
 
+/** What a whole page stands on. */
+const GROUND = /^(Scaffold|Cupertino(Page|Tab)Scaffold)$/
+/** Whether a widget is told by its constructor what to show in it. */
+function isFilled(thing) {
+  const { libraries } = known
+  const shows = (kind) => Boolean(kind) && (libraries.sortOf(libraries.find(thing.unit, kind.name, kind.prefix)) === 'widget' || kind.args.some(shows))
+  return [...thing.ways.keys()].some((way) => libraries.toldBy(thing, way).some((t) => shows(t.kind)))
+}
+
 /** What can be done with a widget of the project: its choices, what it is told, and what it holds. */
 export function about(component, mod) {
   const { libraries } = known
@@ -375,8 +394,12 @@ export function about(component, mod) {
   const holds = told.find((t) => /^(child|children)$/.test(t.name))
   const roots = [component.fn, ...component.states].flatMap(shownBy)
   const root = roots.map(firstOf).findLast(Boolean)
+  const own = [...mod.elements.values()].filter((el) => el.owner === component.name)
+  /** What many pages stand in is told what to show there, `AppPage(title: …, body: …)`, and has the ground for them. */
+  const stands = ({ tag, thing: on, node }) => GROUND.test(tag.split('.')[0]) || (node === root && on.unit.path.startsWith(`${known.root}/`) && isFilled(on) && /\bScaffold\s*\(/.test(on.unit.code))
   return {
-    root: [...mod.elements.values()].find((el) => el.node === root)?.id ?? null,
+    root: own.find((el) => el.node === root)?.id ?? null,
+    page: own.some(stands) && !isFilled(thing),
     options: choices.length ? {
       id: null, base: null, typed: true, groups: Object.fromEntries(choices.map(({ name, values }) => [name, Object.fromEntries(values.map((v) => [v, null]))])),
       defaults: Object.fromEntries(choices.map(({ name, value, values }) => [name, fallbackOf(value) ?? values[0]])), required: choices.filter((c) => c.required).map((c) => c.name),

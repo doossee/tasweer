@@ -296,6 +296,7 @@ function homeOf(way) {
  * @property {string} own the same without the widgets in it and without words
  * @property {string} inside a sum of the widgets right in it
  * @property {number} home the function that makes it, below zero when something inside of that function does
+ * @property {string} [row] the widget whose others it keeps apart, when that is all it is there for
  * @property {string[]} [words] those that it is told, apart from its text
  * @property {(string | null)[]} [said] its text in pieces: `null` for one that the code puts in
  */
@@ -312,7 +313,7 @@ export function placesOf(mod) {
   const starts = [0]
   for (let i = plain.indexOf('\n'); i >= 0; i = plain.indexOf('\n', i + 1)) starts.push(i + 1)
   let [gone, next, line] = [0, 0, 0]
-  const all = [...mod.elements.values()].sort((a, b) => a.at - b.at)
+  const all = [...mod.elements.values(), ...mod.fills].sort((a, b) => a.at - b.at)
   /** What is right in each of them: widgets, and words that are not in one of those. */
   const parts = new Map(all.map((el) => [el, []]))
   const open = []
@@ -325,7 +326,7 @@ export function placesOf(mod) {
   }
   const homes = new Map()
   return all.map((el) => {
-    const { id, at, tag, pieces, node, way } = el
+    const { id, at, tag, pieces, node, way, row } = el
     while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
     const place = at - gone
     while (line + 1 < starts.length && starts[line + 1] <= place) line++
@@ -337,7 +338,7 @@ export function placesOf(mod) {
     return {
       at: `${line + 1}:${place - starts[line] + 1}`, id, tag,
       sum: sumOf(unmarked(code.slice(node.start, node.end))), own: sumOf(unmarked(own + code.slice(from, node.end))), inside: inside.length ? sumOf(inside.join()) : '',
-      home: isLater ? -homes.get(home) : homes.get(home),
+      home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : {}),
       ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}),
     }
   })

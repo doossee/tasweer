@@ -6,6 +6,7 @@ import { indentAt } from '../layout.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, lackOf, stringOf } from './imports.js'
 import { markOf, written } from './lex.js'
+import { listIn } from './lists.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart, ways } from './module.js'
 import { freeNames, renames } from './names.js'
@@ -190,8 +191,8 @@ function within(s, mod, edit, goal, side, block) {
   const name = ['children', 'child', 'slivers', 'sliver', 'body', 'home'].find((one) => told.some((t) => t.name === one))
   if (!name) throw new EditError('Внутрь этого элемента ничего не положить.')
   const arg = argOf(node, name)
-  const value = arg && bare(arg.value)
   const isList = /^(children|slivers)$/.test(name)
+  const value = arg && ((isList && listIn(arg.value)) || bare(arg.value))
   const piece = suited(mod, edit, block, /^slivers?$/.test(name))
   if (isList && value && value.type !== 'List') throw new EditError('Содержимое этого блока собирается в коде. Попросите Claude.')
   if (isList && value) {
