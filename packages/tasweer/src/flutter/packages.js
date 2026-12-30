@@ -24,7 +24,7 @@ function versionOf(sdk) {
 
 /**
  * @param {string} root
- * @returns {{ file: string, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string, isNear: boolean }>, resolve(uri: string): string | null } | null} null when nobody has brought them yet.
+ * @returns {{ file: string, sdk: string | null, version: string | null, dirs: Map<string, { root: string, lib: string, isNear: boolean }>, resolve(uri: string): string | null, libOf(file: string): string | null } | null} null when nobody has brought them yet.
  *   One that `isNear` is not brought from anywhere: it stands beside the project, and its files may change too
  */
 export function packagesOf(root) {
@@ -54,5 +54,7 @@ export function packagesOf(root) {
       const dir = dirs.get(name)
       return dir ? path.join(dir.lib, decodeURIComponent(rest)) : null
     },
+    /** The folder of a package with all that others may take from it, by any file in there. An address like `/pages/home.dart` begins in it. */
+    libOf: (file) => [...dirs.values()].find(({ lib }) => file.startsWith(lib + path.sep))?.lib ?? null,
   }
 }

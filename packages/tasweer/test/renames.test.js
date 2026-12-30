@@ -66,6 +66,9 @@ final said = 'Письмо from "Мария"', note = "import 'card'";
   // A patch has a mark before each line.
   assert.equal(codeAt(` export 'parts/top.dart';\n+part 'x.dart';\n`, old, file, moved), ` export '../../home/parts/top.dart';\n+part '../../home/x.dart';\n`)
   assert.equal(otherwise('package:shop/ui/button.dart', moved.names).source, 'package:shop/design/button.dart')
+  // An address from the top of the package stays the same wherever the file goes that has it.
+  assert.equal(codeAt("import '/ui/theme.dart';\n", old, file, moved), "import '/ui/theme.dart';\n")
+  assert.equal(otherwise('/ui/button.dart', moved.names).source, '/design/button.dart')
 })
 
 test('правка переезжает вместе с файлом, а слова человека в ней остаются как есть', () => {

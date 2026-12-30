@@ -16,7 +16,7 @@ export const isDart = (file) => /\.dart$/.test(file)
  * @property {Libraries} libraries
  * @property {string} root where the project is
  * @property {string} name what its package is called
- * @property {boolean} [isRelative] its files name each other by the way from one to the other, and not by the package
+ * @property {'whole' | 'near' | 'top' | null} [way] how its files name each other, see `wayOf` in imports.js
  * @property {(name: string) => string | null} [homes] the address of a library that has something by this name
  * @property {(thing: import('./libraries.js').Thing) => string | null} [addressOf] how the code gets a set of icons
  * @property {(thing: import('./libraries.js').Thing) => boolean} [isSliver] whether a widget of the project is a part of a page that scrolls

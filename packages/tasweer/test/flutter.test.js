@@ -174,6 +174,21 @@ test('новое вставляется готовым: со словами дл
   assert.deepEqual((await lab.project.model()).insertable.map(({ name }) => name).sort(), ['AppBadge', 'AppButton', 'ProductCard'])
 })
 
+test('файлы, которые зовут друг друга от начала проекта, читаются и пишутся так же', async () => {
+  const cart = fs.readFileSync(path.join(lab.root, CART), 'utf8').replace("'../widgets/", "'/widgets/")
+  const { project, at, elements, code } = await shop({ [CART]: cart, 'lib/pages/new_page.dart': `import 'package:flutter/material.dart';\n\nclass NewPage extends StatelessWidget {\n  const NewPage({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text('Новая')]);\n}\n` })
+  assert.equal(elements(CART).find((el) => el.tag === 'AppButton').thing.name, 'AppButton')
+  await project.stage({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CART, 'Divider') } })
+  assert.match(code(CART), /import '\/widgets\/app_button\.dart';\nimport '\/widgets\/product_card\.dart';\n/)
+  // A file that names no other one goes by what most of them do.
+  const all = Object.fromEntries(['lib/main.dart', HOME, CARD].map((file) => [file, fs.readFileSync(path.join(lab.root, file), 'utf8').replace(/^import '(?:\.\.\/)?((?:pages|widgets|theme)\/|(?=app_))/gm, (line, dir) => `import '/${dir || 'widgets/'}`)]))
+  const next = await shop({ ...all, [CART]: cart })
+  assert.equal(next.elements(HOME).find((el) => el.tag === 'ProductCard').thing.name, 'ProductCard')
+  next.put('lib/pages/new_page.dart', `import 'package:flutter/material.dart';\n\nclass NewPage extends StatelessWidget {\n  const NewPage({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text('Новая')]);\n}\n`)
+  await next.project.stage({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: next.at('lib/pages/new_page.dart', 'Text') } })
+  assert.match(next.code('lib/pages/new_page.dart'), /import 'package:flutter\/material\.dart';\n\nimport '\/widgets\/product_card\.dart';\n/)
+})
+
 test('блок переходит на другую страницу вместе с тем, что ему нужно', async () => {
   const ROW = `          const Row(
             spacing: 16,

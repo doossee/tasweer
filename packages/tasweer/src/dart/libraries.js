@@ -117,9 +117,10 @@ export class Libraries {
    * @param {(uri: string) => string | null} host.resolve where a library with an address like `package:flutter/material.dart` or `dart:ui` is
    * @param {(file: string) => string | null} host.read what is written in a file now
    * @param {(file: string) => boolean} [host.isFixed] a file of a package, which nobody changes
+   * @param {(file: string) => string | null} [host.libOf] the folder `lib` of the package that a file is in
    */
-  constructor({ resolve, read: readFile, isFixed = () => false }) {
-    this.host = { resolve, read: readFile, isFixed }
+  constructor({ resolve, read: readFile, isFixed = () => false, libOf = () => null }) {
+    this.host = { resolve, read: readFile, isFixed, libOf }
     this.units = new Map()
     this.given = new Map()
     this.sorts = new Map()
@@ -170,6 +171,10 @@ export class Libraries {
   /** Where the file is that a line of another one names. */
   where(uri, from) {
     if (/^(package|dart):/.test(uri)) return this.host.resolve(uri)
+    if (uri.startsWith('/')) {
+      const lib = this.host.libOf(from)
+      return lib && path.join(lib, decodeURIComponent(uri))
+    }
     return path.resolve(path.dirname(from), decodeURIComponent(uri))
   }
   /** The same for a line that brings names, which is asked for again and again. */

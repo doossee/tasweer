@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes, tokens } from '../classes.js'
 import { blockOf, parentAt, unitsIn } from '../dart/change.js'
+import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries } from '../dart/libraries.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
@@ -80,6 +81,7 @@ export class FlutterProject extends Project {
       resolve: (uri) => (uri.startsWith(`package:${this.name}/`) ? path.join(this.src, uri.slice(this.name.length + 9)) : (this.lib.packages?.resolve(uri) ?? null)),
       read: (file) => this.lib.texts.get(file) ?? (this.isInside(file) ? null : readText(file)),
       isFixed: (file) => !this.isInside(file) && !this.lib.near?.some((dir) => file.startsWith(dir)),
+      libOf: (file) => (this.isInside(file) ? this.src : (this.lib.packages?.libOf(file) ?? null)),
     })
     this.learn()
     this.foundUi = about.options?.ui ?? findUi(this.filesLike(/\.dart$/))
@@ -119,18 +121,11 @@ export class FlutterProject extends Project {
     }
     if (this.takes?.version === libraries.version) return
     const uses = new Map()
-    let [near, whole] = [0, 0]
-    for (const [file, { imports }] of libraries.units) {
-      if (!this.isInside(file)) continue
-      for (const { uri } of imports) {
-        const isWay = !/^\w+:/.test(uri)
-        if (isWay) near++
-        else if (uri.startsWith(`package:${this.name}/`)) whole++
-        else uses.set(uri, (uses.get(uri) ?? 0) + 1)
-      }
-    }
+    const lines = [...libraries.units].flatMap(([file, { imports }]) => (this.isInside(file) ? imports.map(({ uri }) => uri) : []))
+    const own = `package:${this.name}/`
+    for (const uri of lines) if (/^\w+:/.test(uri) && !uri.startsWith(own)) uses.set(uri, (uses.get(uri) ?? 0) + 1)
     const used = [...uses].sort((a, b) => b[1] - a[1]).map(([uri]) => uri)
-    this.takes = { version: libraries.version, isRelative: near > whole, draws: [...new Set([...used.filter((uri) => DRAWS.test(uri)), ...USUAL])].filter((uri) => libraries.host.resolve(uri)), used: used.filter((uri) => !DRAWS.test(uri)), homes: new Map() }
+    this.takes = { version: libraries.version, way: wayOf(lines, own), draws: [...new Set([...used.filter((uri) => DRAWS.test(uri)), ...USUAL])].filter((uri) => libraries.host.resolve(uri)), used: used.filter((uri) => !DRAWS.test(uri)), homes: new Map() }
     // Versions of a file from git may have to be joined before any page has been read.
     this.introduce()
   }
@@ -162,13 +157,14 @@ export class FlutterProject extends Project {
   /** The file behind an address in the code. Those of other packages are none of the project. */
   async resolveFile(source, file) {
     const own = `package:${this.name}/`
-    const at = source.startsWith(own) ? path.posix.join('lib', source.slice(own.length)) : /^\w+:/.test(source) ? null : path.posix.join(path.posix.dirname(file), source)
+    const top = source.startsWith(own) ? source.slice(own.length) : source.startsWith('/') ? source : null
+    const at = top ? path.posix.join('lib', top) : /^\w+:/.test(source) ? null : path.posix.join(path.posix.dirname(file), source)
     return at && this.exists(at) ? at : null
   }
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
   }
   parse(rel, code) {
     this.introduce()
