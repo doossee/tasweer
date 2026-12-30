@@ -27,7 +27,7 @@ test('widgets go by the words of a person, and those of the project by their nam
   assert.equal(nameOf(model, { ...widget(HOME, 'ListView'), tag: 'ListView.builder' }), 'Список')
   assert.equal(nameOf(model, { ...widget(HOME, 'Row'), tag: 'Hopscotch' }), 'Hopscotch')
   assert.deepEqual(['headlineSmall', 'labelLarge', 'AppText.price'].map(typeWords), ['Заголовок страницы, мелкий', 'Подпись, крупная', 'price'])
-  assert.deepEqual(['onSurfaceVariant', 'AppColors.brand', 'Colors.red.shade100', 'primary/50'].map(colorWords), ['Приглушённый текст', 'Фирменный', 'red 100', 'Главный 50%'])
+  assert.deepEqual(['onSurfaceVariant', 'AppColors.brand', 'Colors.red.shade100', 'primary/50'].map(colorWords), ['Приглушённый текст', 'Фирменный', 'Красный 100', 'Главный 50%'])
 })
 
 test('of a widget only that is shown which it can be told', () => {

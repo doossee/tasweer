@@ -32,7 +32,7 @@ import { FlutterImages } from './images.js'
 import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { usedOn } from './shadow.js'
-import { constantsOf, rolesOf, rolesUsed, themeOf } from './tokens.js'
+import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
 import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
 
 /** What tools write by themselves. */
@@ -509,7 +509,11 @@ export class FlutterProject extends Project {
   /** The names that the project has for its colours go before those of the theme. */
   colors() {
     if (this.options.colors) return Object.fromEntries(this.options.colors.map((name) => [name, `var(--color-${name})`]))
-    return { ...this.constants().colors, ...(this.goesByRoles('colors') && Object.fromEntries(rolesOf(this.drawn('ColorScheme')))) }
+    const mods = [...this.cache.values()].filter((mod) => mod.dart)
+    const { colors: own } = this.constants()
+    const theme = { ...(this.goesByRoles('colors') && rolesOf(this.drawn('ColorScheme'))), ...rareIn(mods) }
+    const stock = stockIn(mods, own)
+    return { ...own, ...(mods.some((mod) => rolesUsed(mod).colors) ? { ...theme, ...stock } : { ...stock, ...theme }) }
   }
 
   /** Themes of an app are made in the code, and cannot be changed here yet. */

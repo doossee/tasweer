@@ -583,6 +583,7 @@ class _Look {
   List<Object?> _asked = const [];
   int _askedAt = 0;
   Object? _theme;
+  Map<String, String>? _beside;
   Map<Object?, Object?> _parts = const {};
   int _painted = 0;
   String? _saidOfTheme;
@@ -1991,18 +1992,42 @@ class _Look {
   /// The colours of the theme and its styles of text, by their names.
   void _paint(Widget theme) {
     _hasTheme = true;
+    final dynamic data;
     final dynamic scheme;
     final dynamic letters;
     final Map<Object?, Object?> parts;
     try {
-      final dynamic data = (theme as dynamic).data;
+      data = (theme as dynamic).data;
       // How large the letters are depends on the script, and the theme itself only says what is special about them.
       (scheme, letters, parts) = (data.colorScheme, data.typography.englishLike.merge(data.textTheme), data.extensions as Map<Object?, Object?>);
     } catch (_) {
       return;
     }
+    final Map<String, Color Function(dynamic)> beside = {
+      'primaryColor': (dynamic d) => d.primaryColor as Color,
+      'primaryColorLight': (dynamic d) => d.primaryColorLight as Color,
+      'primaryColorDark': (dynamic d) => d.primaryColorDark as Color,
+      'scaffoldBackgroundColor': (dynamic d) => d.scaffoldBackgroundColor as Color,
+      'cardColor': (dynamic d) => d.cardColor as Color,
+      'canvasColor': (dynamic d) => d.canvasColor as Color,
+      'dividerColor': (dynamic d) => d.dividerColor as Color,
+      'hintColor': (dynamic d) => d.hintColor as Color,
+      'disabledColor': (dynamic d) => d.disabledColor as Color,
+      'unselectedWidgetColor': (dynamic d) => d.unselectedWidgetColor as Color,
+      'secondaryHeaderColor': (dynamic d) => d.secondaryHeaderColor as Color,
+      'shadowColor': (dynamic d) => d.shadowColor as Color,
+      'focusColor': (dynamic d) => d.focusColor as Color,
+      'hoverColor': (dynamic d) => d.hoverColor as Color,
+      'highlightColor': (dynamic d) => d.highlightColor as Color,
+      'splashColor': (dynamic d) => d.splashColor as Color,
+    };
+    final Map<String, String> found = {};
+    for (final MapEntry(key: String name, value: Color Function(dynamic) read) in beside.entries) {
+      _tellOf(found, '--color-$name', () => _css(read(data)));
+    }
     final int now = version();
-    if (scheme == _theme && letters == _letterTheme && (parts.isEmpty || (now == _painted && mapEquals(parts, _parts)))) return;
+    if (scheme == _theme && letters == _letterTheme && mapEquals(found, _beside) && (parts.isEmpty || (now == _painted && mapEquals(parts, _parts)))) return;
+    _beside = Map<String, String>.of(found);
     _theme = scheme;
     _letterTheme = letters;
     _parts = parts;
@@ -2037,6 +2062,26 @@ class _Look {
       'inverseSurface': (dynamic s) => s.inverseSurface as Color,
       'onInverseSurface': (dynamic s) => s.onInverseSurface as Color,
       'inversePrimary': (dynamic s) => s.inversePrimary as Color,
+      'background': (dynamic s) => s.background as Color,
+      'onBackground': (dynamic s) => s.onBackground as Color,
+      'surfaceVariant': (dynamic s) => s.surfaceVariant as Color,
+      'surfaceBright': (dynamic s) => s.surfaceBright as Color,
+      'surfaceDim': (dynamic s) => s.surfaceDim as Color,
+      'surfaceTint': (dynamic s) => s.surfaceTint as Color,
+      'shadow': (dynamic s) => s.shadow as Color,
+      'scrim': (dynamic s) => s.scrim as Color,
+      'primaryFixed': (dynamic s) => s.primaryFixed as Color,
+      'primaryFixedDim': (dynamic s) => s.primaryFixedDim as Color,
+      'onPrimaryFixed': (dynamic s) => s.onPrimaryFixed as Color,
+      'onPrimaryFixedVariant': (dynamic s) => s.onPrimaryFixedVariant as Color,
+      'secondaryFixed': (dynamic s) => s.secondaryFixed as Color,
+      'secondaryFixedDim': (dynamic s) => s.secondaryFixedDim as Color,
+      'onSecondaryFixed': (dynamic s) => s.onSecondaryFixed as Color,
+      'onSecondaryFixedVariant': (dynamic s) => s.onSecondaryFixedVariant as Color,
+      'tertiaryFixed': (dynamic s) => s.tertiaryFixed as Color,
+      'tertiaryFixedDim': (dynamic s) => s.tertiaryFixedDim as Color,
+      'onTertiaryFixed': (dynamic s) => s.onTertiaryFixed as Color,
+      'onTertiaryFixedVariant': (dynamic s) => s.onTertiaryFixedVariant as Color,
     };
     final Map<String, TextStyle? Function(dynamic)> styles = {
       'displayLarge': (dynamic t) => t.displayLarge as TextStyle?,
@@ -2055,7 +2100,6 @@ class _Look {
       'labelMedium': (dynamic t) => t.labelMedium as TextStyle?,
       'labelSmall': (dynamic t) => t.labelSmall as TextStyle?,
     };
-    final Map<String, String> found = {};
     for (final MapEntry(key: String name, value: Color Function(dynamic) read) in roles.entries) {
       _tellOf(found, '--color-$name', () => _css(read(scheme)));
     }

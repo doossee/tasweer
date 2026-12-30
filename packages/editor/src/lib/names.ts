@@ -62,8 +62,17 @@ const COLORS: Record<string, string> = {
   tertiary: "Дополнительный", onTertiary: "Текст на дополнительном", tertiaryContainer: "Дополнительный, мягкий", onTertiaryContainer: "Текст на мягком дополнительном", onError: "Текст на ошибке", errorContainer: "Ошибка, мягкий", onErrorContainer: "Текст на мягкой ошибке",
   onSurface: "Основной текст", onSurfaceVariant: "Приглушённый текст", surfaceContainerLowest: "Поверхность 1", surfaceContainerLow: "Поверхность 2", surfaceContainer: "Поверхность 3", surfaceContainerHigh: "Поверхность 4", surfaceContainerHighest: "Поверхность 5",
   outline: "Рамка", outlineVariant: "Линии", inverseSurface: "Обратная поверхность", onInverseSurface: "Текст на обратной поверхности", inversePrimary: "Главный на обратной поверхности",
+  onBackground: "Текст страницы", surfaceVariant: "Поверхность, вариант", surfaceBright: "Поверхность, самая светлая", surfaceDim: "Поверхность, самая тёмная", surfaceTint: "Оттенок поверхности", scrim: "Затемнение под окном",
+  // It had these before there was a scheme of colours.
+  primaryColor: "Главный цвет темы", primaryColorLight: "Главный цвет темы, светлый", primaryColorDark: "Главный цвет темы, тёмный", scaffoldBackgroundColor: "Фон страниц", cardColor: "Фон карточек", canvasColor: "Фон меню", dividerColor: "Разделители",
+  hintColor: "Подсказки", disabledColor: "Выключенное", unselectedWidgetColor: "Невыбранное", secondaryHeaderColor: "Шапка таблиц", shadowColor: "Цвет тени", focusColor: "В фокусе", hoverColor: "Под мышкой", highlightColor: "При нажатии", splashColor: "Волна при нажатии",
   brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
+}
+/** Those that Material has in stock for any app: `Colors.teal`. */
+const HUES: Record<string, string> = {
+  red: "Красный", pink: "Розовый", purple: "Фиолетовый", deepPurple: "Тёмно-фиолетовый", indigo: "Индиго", blue: "Синий", lightBlue: "Голубой", cyan: "Лазурный", teal: "Бирюзовый", green: "Зелёный", lightGreen: "Салатовый",
+  lime: "Лаймовый", yellow: "Жёлтый", amber: "Янтарный", orange: "Оранжевый", deepOrange: "Тёмно-оранжевый", brown: "Коричневый", grey: "Серый", blueGrey: "Серо-синий",
 }
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`, `textSecondary`. */
 const SHADES: Record<string, string> = {
@@ -94,7 +103,15 @@ export const valueName = (value: string | number) => {
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
 
-/** `Colors.red.shade100` and `AppColors.brand` are colours by names that a class has for them, and `AppTheme.colors.brand` has them in a part of it. */
+/** `Colors.grey.shade600` is a step of a hue, and `Colors.black87` a black that so much is seen of. */
+function stockWords(token: string): string | null {
+  const [, name, accent, step] = token.match(/^Colors\.([a-z][A-Za-z]*?)(Accent)?(?:\.shade)?(\d+)?$/) ?? []
+  const hue = known(HUES, name)
+  if (hue) return hue + (accent ? ", яркий" : "") + (step ? ` ${step}` : "")
+  return step && /^(black|white)$/.test(name) ? `${COLORS[name]} ${step}%` : null
+}
+
+/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
 const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
@@ -104,7 +121,7 @@ export function colorWords(value: string) {
   const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
-  const name = known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
+  const name = stockWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
   return opacity ? `${name} ${opacity}%` : name
 }
 

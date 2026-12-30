@@ -63,6 +63,49 @@ test('и пишутся так, как их берёт этот файл', async
   ]) assert.equal(await dressed(widget, changes, more), after, widget)
 })
 
+test('цвета, которые были в теме до схемы, узнаются, пишутся и предлагаются там, где код ими пользуется', async () => {
+  const offered = () => Object.keys(lab.project.colors()).filter((name) => ['cardColor', 'hintColor', 'primaryColor', 'scrim', 'primary'].includes(name)).sort()
+  assert.equal(await lookOf(`Container(child: Text('а'))`), '')
+  assert.deepEqual(offered(), ['primary'], 'nobody uses them here')
+  for (const [widget, classes, more] of [
+    [`Container(color: Theme.of(context).cardColor)`, 'bg-cardColor'],
+    [`Container(color: context.theme.hintColor.withValues(alpha: 0.3))`, 'bg-hintColor/30'],
+    [`Text('а', style: TextStyle(color: theme.primaryColor))`, 'text-primaryColor', { before: '    final theme = Theme.of(context);\n' }],
+    // GetX has the theme at hand without asking anyone.
+    [`Text('а', style: Get.textTheme.titleMedium?.copyWith(color: Get.theme.colorScheme.primary))`, 'textstyle-titleMedium text-primary'],
+    [`Container(color: Get.theme.cardColor)`, 'bg-cardColor'],
+    [`Container(color: Theme.of(context).colorScheme.scrim)`, 'bg-scrim'],
+    // Other things of a theme are no colours.
+    [`Container(color: Theme.of(context).splashFactory)`, ''],
+  ]) assert.equal(await lookOf(widget, more), classes, widget)
+  await lookOf(`Column(children: [Container(color: Theme.of(context).cardColor), Container(color: context.colors.scrim)])`, { tag: 'Column' })
+  assert.deepEqual(offered(), ['cardColor', 'primary', 'scrim'])
+  assert.equal(lab.project.colors().cardColor, 'var(--color-cardColor)')
+
+  for (const [widget, changes, after, more] of [
+    [`Container(color: Theme.of(context).cardColor)`, { '/bg': 'bg-hintColor/50' }, `Container(color: Theme.of(context).hintColor.withValues(alpha: 0.5))`, { imports: '' }],
+    [`Container(color: Theme.of(context).cardColor)`, { '/bg': 'bg-primary' }, `Container(color: context.colors.primary)`],
+    [`Text('а', style: TextStyle(color: theme.cardColor))`, { '/color': 'text-primaryColor' }, `Text('а', style: TextStyle(color: theme.primaryColor))`, { before: '    final theme = Theme.of(context);\n' }],
+    [`Container(color: Colors.red)`, { '/bg': 'bg-cardColor' }, `Container(color: context.theme.cardColor)`],
+  ]) assert.equal(await dressed(widget, changes, more), after, widget)
+})
+
+test('пока у приложения нет своей палитры, предлагаются цвета Material, которые в нём уже есть', async () => {
+  const page = (...colors) => pageWith(`Column(children: [${colors.map((color) => `Container(color: ${color})`).join(', ')}])`)
+  const offered = async (files) => {
+    const app = await shop(files)
+    const { colors, colorValues, strays } = await app.project.model()
+    return { names: colors.filter((name) => name.startsWith('Colors.')), first: colors[0], red: colorValues['Colors.red'], strays: strays.filter(({ id }) => id.startsWith(PAGE)).flatMap(({ classes }) => classes) }
+  }
+  const files = { [PAGE]: page('Colors.white', 'Colors.red', 'Colors.red.withValues(alpha: 0.5)', 'Color(0xFF123456)') }
+  // The one that is used most goes first. A colour without a name stays what it is.
+  const few = await offered(files)
+  assert.deepEqual([few.names, few.red, few.strays], [['Colors.red', 'Colors.white'], '#F44336', ['bg-[#123456]']])
+  const own = `import 'package:flutter/material.dart';\n\nclass Shades {\n${['a', 'b', 'c', 'd'].map((name, i) => `  static const ${name} = Color(0xFF00000${i});`).join('\n')}\n}\n`
+  const palette = await offered({ ...files, 'lib/theme/shades.dart': own })
+  assert.deepEqual([palette.names, palette.strays], [['Colors.white'], ['bg-Colors.red', 'bg-Colors.red/50', 'bg-[#123456]']])
+})
+
 test('расширение без имени работает только в своём файле', async () => {
   const own = `\nextension on BuildContext {\n  ColorScheme get palette => Theme.of(this).colorScheme;\n}\n`
   assert.equal(await lookOf(`Container(color: context.palette.primary)`, { imports: own }), 'bg-primary')

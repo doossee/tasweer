@@ -1,6 +1,6 @@
 // Colours, sizes and styles of text that a project of Flutter has names for: those of its theme, and the constants of its code.
 import { countOf, tokens } from '../classes.js'
-import { madeIn, numberOf, sizeOf, solid, valueOf } from '../dart/values.js'
+import { BESIDE_SCHEME, madeIn, numberOf, sizeOf, solid, valueOf } from '../dart/values.js'
 
 /** Colours of the theme of Material, the ones that are used most first. */
 const ROLES = [
@@ -8,6 +8,11 @@ const ROLES = [
   'surface', 'onSurface', 'onSurfaceVariant', 'surfaceContainerLowest', 'surfaceContainerLow', 'surfaceContainer', 'surfaceContainerHigh', 'surfaceContainerHighest', 'outline', 'outlineVariant',
   'error', 'onError', 'errorContainer', 'onErrorContainer', 'inverseSurface', 'onInverseSurface', 'inversePrimary',
 ]
+/** The rest of them, and those from before there was a scheme. They are offered where the code goes by them. */
+const RARE = new Set([
+  ...BESIDE_SCHEME, 'background', 'onBackground', 'surfaceVariant', 'surfaceBright', 'surfaceDim', 'surfaceTint', 'shadow', 'scrim',
+  ...['primary', 'secondary', 'tertiary'].flatMap((name) => [`${name}Fixed`, `${name}FixedDim`].concat([`on${name[0].toUpperCase()}${name.slice(1)}Fixed`, `on${name[0].toUpperCase()}${name.slice(1)}FixedVariant`])),
+])
 /** Styles of text of the same theme, with the sizes that they have unless the app says something else. */
 const STYLES = {
   displayLarge: 57, displayMedium: 45, displaySmall: 36, headlineLarge: 32, headlineMedium: 28, headlineSmall: 24, titleLarge: 22, titleMedium: 16, titleSmall: 14,
@@ -67,18 +72,43 @@ export function constantsOf(files, libraries) {
   return { colors, sizes, units, styles, added, given }
 }
 
-/** The colours of the theme that this version of Flutter knows. What each of them is only the app can tell, and it says so on its page. */
-export const rolesOf = (scheme) => ROLES.filter((name) => new RegExp(`\\b${name}\\b`).test(scheme?.unit.code ?? '')).map((name) => [name, `var(--color-${name})`])
+/** What each of the colours of the theme is only the app can tell, and it says so on its page. */
+const onPage = (names) => Object.fromEntries(names.map((name) => [name, `var(--color-${name})`]))
+/** Those that this version of Flutter knows. */
+export const rolesOf = (scheme) => onPage(ROLES.filter((name) => new RegExp(`\\b${name}\\b`).test(scheme?.unit.code ?? '')))
+/** Those that few apps use, and this one does. */
+export const rareIn = (mods) => onPage([...RARE].filter((name) => mods.some((mod) => rolesUsed(mod).rare.has(name))))
+
+/** An app with so many colours of its own has a palette, and keeps to that. */
+const PALETTE = 4
+/** Of the other ones so many are offered. */
+const MOST = 24
+/**
+ * `Colors.teal` is anybody's colour. Where the project has hardly any names for its own ones, those that its looks have already are the palette, the ones that are used most first.
+ * @param {Record<string, string>} own
+ */
+export function stockIn(mods, own) {
+  const [times, values] = [new Map(), new Map(mods.flatMap((mod) => [...mod.colors]))]
+  for (const mod of mods) for (const [name, n] of rolesUsed(mod).stock) times.set(name, (times.get(name) ?? 0) + n)
+  const isAll = Object.keys(own).length < PALETTE
+  const names = [...times.keys()].filter((name) => values.get(name) && (isAll || /^Colors\.(white|black)$/.test(name))).sort((a, b) => times.get(b) - times.get(a)).slice(0, MOST)
+  return Object.fromEntries(names.map((name) => [name, values.get(name)]))
+}
 
 const usedIn = new WeakMap()
 /** Whether the looks in a file go by the colours and the styles of the theme of Material. */
 export function rolesUsed(mod) {
   if (!usedIn.has(mod)) {
-    const used = { colors: false, styles: false }
+    const used = { colors: false, styles: false, rare: new Set(), stock: new Map() }
     for (const { className } of mod.elements.values()) {
       for (const cls of tokens(className?.classes ?? '')) {
         if (cls.startsWith('textstyle-')) used.styles ||= Object.hasOwn(STYLES, cls.slice(10))
-        else used.colors ||= ROLES.includes(cls.match(/-([a-z][A-Za-z]*)(?:\/\d+)?$/)?.[1])
+        else {
+          const [, name] = cls.match(/-([a-z][A-Za-z]*|Colors\.[\w.]+)(?:\/\d+)?$/) ?? []
+          used.colors ||= ROLES.includes(name)
+          if (RARE.has(name)) used.rare.add(name)
+          if (name?.startsWith('Colors.')) used.stock.set(name, (used.stock.get(name) ?? 0) + 1)
+        }
       }
     }
     usedIn.set(mod, used)

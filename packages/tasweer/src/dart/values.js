@@ -87,6 +87,14 @@ function behindContext(node, at) {
   return value && { node: value, kind: said.kind, at: { code, libraries: at.libraries, scope: said.thing.unit, way: [], ofContext: true } }
 }
 
+/** Colours that a theme had before it got a scheme of them, `Theme.of(context).cardColor`. */
+export const BESIDE_SCHEME = new Set([
+  'primaryColor', 'primaryColorLight', 'primaryColorDark', 'scaffoldBackgroundColor', 'cardColor', 'canvasColor', 'dividerColor', 'hintColor', 'disabledColor', 'unselectedWidgetColor', 'secondaryHeaderColor', 'shadowColor',
+  'focusColor', 'hoverColor', 'highlightColor', 'splashColor',
+])
+/** GetX has the theme at hand anywhere: `Get.theme.cardColor`. */
+const AT_HAND = { theme: ['Theme'], textTheme: ['Theme', 'textTheme'] }
+
 /**
  * The names that lead to a value: `Theme.of(context).colorScheme.primary` is Theme, colorScheme, primary, whatever the code has called them on the way.
  * @returns {string[] | null}
@@ -103,6 +111,7 @@ export function pathOf(node, at, deep = 0) {
   }
   if (e?.type === 'Member') {
     const path = pathOf(e.value, at, deep)
+    if (path?.length === 1 && path[0] === 'Get' && Object.hasOwn(AT_HAND, e.name)) return AT_HAND[e.name]
     return path && [...path, e.name]
   }
   if (e?.type !== 'Call' || e.callee.type !== 'Member') return null
@@ -320,6 +329,7 @@ export function colorOf(node, at, colors, deep = 0) {
   if (!path) return null
   if (path[0] === 'Theme') {
     if (path[1] === 'colorScheme') return path.length === 3 ? path[2] : null
+    if (path.length === 2 && BESIDE_SCHEME.has(path[1])) return path[1]
     const name = path.slice(1).join('.')
     return path.length > 2 && isAdded(path[1]) && addedAs(name, at)?.name === 'Color' ? name : null
   }
@@ -358,7 +368,7 @@ export function solid(name, at, deep = 0) {
 }
 const solidOf = (value) => (value?.startsWith('[#') ? value.slice(1, -1) : null)
 
-/** Colours of the scheme of the app, which a constant cannot hold. */
+/** Colours of the theme of the app, which a constant cannot hold. */
 export const isRole = (value) => /^[a-z]\w*$/.test(value.replace(/\/.*$/, '')) && value !== 'transparent'
 
 /** What the code there calls the thing that tells a widget where it stands, or null where there is none. */
@@ -425,7 +435,7 @@ export function colorIn(value, at) {
   if (!name) throw new EditError('Такого цвета во Flutter нет.')
   if (name === 'transparent') return { text: 'Colors.transparent', isConst: true }
   const tail = share && share !== '100' ? shared(at, Number(share)) : ''
-  if (isRole(name)) return { text: themed(['colorScheme', name], at) + tail, isConst: false }
+  if (isRole(name)) return { text: themed(BESIDE_SCHEME.has(name) ? [name] : ['colorScheme', name], at) + tail, isConst: false }
   if (!/^[A-Z]\w*(\.\w+){1,3}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
   if (addedAs(name, at)) return { text: themed(name.split('.'), at) + tail, isConst: false }
   return { text: name + tail, isConst: !tail && name.split('.').length === 2 }
