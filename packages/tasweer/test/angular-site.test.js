@@ -9,6 +9,7 @@ import { openAngular } from '../src/angular.js'
 import { fileOf, saidIn, sharesOf, siteIn } from '../src/angular/workspace.js'
 import { plainly } from '../src/angular/wrong.js'
 import { BARE } from '../src/apart.js'
+import { otherIn } from '../src/apps.js'
 import { platformOf } from '../src/platforms/index.js'
 import { claude, temp } from './site.js'
 
@@ -454,7 +455,8 @@ test('у файлов, которые сайт отдаёт сам, есть а�
 test('сайт на Angular узнаётся по настройкам, а со старым Angular не открывается, и сказано почему', async (t) => {
   const { root, put } = folder({ 'package.json': '{ "dependencies": { "@angular/core": "20" } }' })
   t.after(() => fs.rmSync(root, { recursive: true }))
-  assert.notEqual(platformOf(root)?.name, 'angular')
+  assert.equal(platformOf(root), null)
+  assert.match(otherIn(root), /^проект на Angular без файла angular\.json, а такой Tasweer пока не открывает\. Подходят /)
   put('angular.json', JSON.stringify({ projects: { shop: { architect } } }))
   const platform = platformOf(root)
   assert.equal(platform.name, 'angular')

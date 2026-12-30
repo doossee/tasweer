@@ -43,11 +43,12 @@ export function openedIn(apps) {
 export function otherIn(dir) {
   const has = (...names) => names.some((name) => fs.existsSync(path.join(dir, name)))
   const all = asked(dir)
-  const name =
-    has('pubspec.yaml') ? 'Flutter'
-    : 'react-native' in all ? 'React Native'
-    : '@angular/core' in all ? 'Angular'
-    : 'astro' in all ? 'Astro'
+  const what =
+    has('pubspec.yaml') ? 'проект на Flutter, а его'
+    : 'react-native' in all ? 'проект на React Native, а его'
+    // Nx says what a site is made of in files of its own.
+    : '@angular/core' in all ? 'проект на Angular без файла angular.json, а такой'
+    : 'astro' in all ? 'проект на Astro, а его'
     : null
-  return `${name ? `проект на ${name}, а его Tasweer пока не открывает` : 'нет проекта, который Tasweer умеет открывать'}. Подходят ${FITS}.`
+  return `${what ? `${what} Tasweer пока не открывает` : 'нет проекта, который Tasweer умеет открывать'}. Подходят ${FITS}.`
 }
