@@ -40,7 +40,7 @@ export function cut(mod, node, start = node.start) {
     .join('\n')
 }
 
-/** @param {'jsx' | 'vue' | 'svelte'} lang how the markup is written */
+/** @param {import('./dialect.js').Lang} lang how the markup is written */
 export function indented(text, indent, lang) {
   if (!text.includes('\n')) return text
   // The block is parsed on its own only to find template literals.
@@ -157,15 +157,11 @@ export function inside(s, mod, node, side, text) {
   s.overwrite(node.end - slash.length, node.end, `>${body}</${code.slice(name.start, name.end)}>`)
 }
 
-/** Replace a block by something that holds it. */
-export function around(s, mod, node, open, close) {
+/** Replace a block by something that holds it. @param {(text: string) => string} [alter] what is to be another in the block itself */
+export function around(s, mod, node, open, close, alter = (text) => text) {
   const { code } = mod
   const indent = indentAt(code, node.start)
-  if (!ownLines(code, node.start, node.end)) {
-    s.prependRight(node.start, open)
-    s.appendLeft(node.end, close)
-    return
-  }
+  if (!ownLines(code, node.start, node.end)) return void s.overwrite(node.start, node.end, open + alter(code.slice(node.start, node.end)) + close)
   const inner = indent + step(code)
-  s.overwrite(node.start, node.end, `${open}\n${inner}${indented(cut(mod, node), inner, langOf(mod))}\n${indent}${close}`)
+  s.overwrite(node.start, node.end, `${open}\n${inner}${indented(alter(cut(mod, node)), inner, langOf(mod))}\n${indent}${close}`)
 }

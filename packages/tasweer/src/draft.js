@@ -156,12 +156,17 @@ export function output(mod, draft) {
   return code
 }
 
+const EMPTY_SCRIPT = {
+  vue: /^<script setup( lang="ts")?>\s*<\/script>\n\n/,
+  svelte: /^<script( lang="ts")?>\s*<\/script>\n\n|\n\n<script( lang="ts")?>\s*<\/script>/,
+  astro: /^\uFEFF?---\s*---\n\n/,
+}
 function written(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = new MagicString(plain.code)
   dropImports(s, plain, mod)
   // A script that came for a block goes with it.
-  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(/^<script( setup)?( lang="ts")?>\s*<\/script>\n\n|\n\n<script( lang="ts")?>\s*<\/script>/, '') : s.toString()
+  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(EMPTY_SCRIPT[mod.sfc.lang], '') : s.toString()
   return sameEnds(code, mod.code)
 }
 
@@ -171,13 +176,16 @@ function written(mod, draft) {
  */
 const markOf = (id) => `${MARK}-${createHash('sha1').update(id).digest('hex').slice(0, 10)}`
 
-/** Words and a value next to them come to a page of Vue and of Svelte as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
-function partTexts(s, { sfc, code }, { tag, node: { children } }) {
+/** Values among words, as a file shows them. */
+const VALUE = { vue: /^\{\{/, svelte: /^\{[^@#]/, astro: /^\{/ }
+/** Words and a value next to them come to a page of Vue, of Svelte and of Astro as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
+function partTexts(s, { sfc, code }, { tag, node: { children, isComponent, unmarked } }) {
   if (!sfc || /^(textarea|title|option)$/.test(tag)) return
   const isSvelte = sfc.lang === 'svelte'
-  const isValue = (c) => c?.type === 'JSXExpressionContainer' && (isSvelte ? /^\{[^@#]/.test(code.slice(c.start, c.start + 2)) && c.expression.type !== 'JSXEmptyExpression' : code.startsWith('{{', c.start))
+  const isValue = (c) => c?.type === 'JSXExpressionContainer' && VALUE[sfc.lang].test(code.slice(c.start, c.start + 2)) && c.expression.type !== 'JSXEmptyExpression'
   const isText = (c) => c?.type === 'JSXText' && /\S/.test(code.slice(c.start, c.end))
-  const part = isSvelte ? "{@html ''}" : '<!---->'
+  // Astro leaves out a comment that a component is given, but not one that somebody has made.
+  const part = isSvelte ? "{@html ''}" : sfc.lang === 'astro' && (isComponent || unmarked) ? `<Fragment set:html={'<!---->'} />` : '<!---->'
   children.forEach((c, i) => {
     const next = children[i + 1]
     if ((isText(c) && isValue(next)) || (isValue(c) && isText(next))) s.appendRight(next.start, part)
@@ -206,7 +214,7 @@ export function preview(mod, gate = null, alter = () => {}) {
       s.appendRight(el.node.start, head).prependLeft(el.node.end, tail)
       continue
     }
-    if (el.marked && el.node.isComponent) {
+    if (el.marked && el.node.isComponent && mod.sfc?.lang !== 'astro') {
       if (el.mark) s.overwrite(el.mark.start, el.mark.end, `${markOf(el.id)}="${el.id}"`)
       else mark(s, el, el.id, markOf(el.id))
       continue

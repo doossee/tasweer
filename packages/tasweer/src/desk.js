@@ -11,6 +11,7 @@ import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { plainDisputes } from './disputes.js'
 import { pictureFrom } from './elsewhere.js'
+import { hostIn } from './front.js'
 import { git } from './git.js'
 import { HEAD } from './head.js'
 import { isSet } from './icons.js'
@@ -1362,7 +1363,7 @@ export async function openDesk(host, settings = {}) {
     const route = url.pathname.replace(base, '')
     if (!route.startsWith('/__tasweer') || route.startsWith('/__tasweer/data/')) {
       const source = dataSource()
-      if (source && allowed(req.headers.host) && req.headers['sec-fetch-site'] !== 'cross-site') {
+      if (source && allowed(hostIn(req)) && req.headers['sec-fetch-site'] !== 'cross-site') {
         try {
           if (await forward(req, res, route + url.search, source, { writes: sessions.data.writes, onBlocked: (request) => tell('blocked', request) })) return
         } catch (error) {
@@ -1370,7 +1371,7 @@ export async function openDesk(host, settings = {}) {
         }
       }
       const { behind, plain = (same) => same } = project.known
-      const [way] = plain(url.pathname + url.search).split(/[?#]/)
+      const [way, said] = plain(url.pathname + url.search).split(/[?#]/)
       const at = decoded(way.replace(base, ''))
       const shared = publicDir && project.rel(path.join(publicDir, at))
       /** By its place in the code. */
@@ -1379,7 +1380,7 @@ export async function openDesk(host, settings = {}) {
       const shown = isPicture(at) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
-        if (!url.searchParams.has('v')) given.set(shown, digest(bytes))
+        if (!new URLSearchParams(said).has('v')) given.set(shown, digest(bytes))
         if (project.drawing(shown) || project.asset(shown) || written.has(shown)) {
           res.writeHead(200, { 'content-type': typeOf(shown), 'cache-control': 'no-store', ...ALONE })
           return res.end(bytes)
@@ -1400,7 +1401,7 @@ export async function openDesk(host, settings = {}) {
       res.end(body)
     }
     try {
-      if (!allowed(req.headers.host)) return send(403, 'text/plain; charset=utf-8', `Tasweer: адреса ${req.headers.host} нет в списке urls файла tasweer.json`)
+      if (!allowed(hostIn(req))) return send(403, 'text/plain; charset=utf-8', `Tasweer: адреса ${hostIn(req)} нет в списке urls файла tasweer.json`)
       if (route === '/__tasweer') {
         res.writeHead(302, { location: `${base}/__tasweer/${url.search}` })
         return res.end()
@@ -1457,7 +1458,7 @@ export async function openDesk(host, settings = {}) {
       if (req.method === 'POST') {
         // These calls write files: only the editor page itself may make them.
         const origin = req.headers.origin && new URL(req.headers.origin).host
-        if (origin !== req.headers.host || !req.headers['content-type']?.startsWith('application/json')) return send(403, 'text/plain', 'Forbidden')
+        if (origin !== hostIn(req) || !req.headers['content-type']?.startsWith('application/json')) return send(403, 'text/plain', 'Forbidden')
         let raw = ''
         // A letter may be cut in two between pieces of the request.
         req.setEncoding('utf8')

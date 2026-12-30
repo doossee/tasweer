@@ -5,7 +5,7 @@ import path from 'node:path'
 import { findApps } from 'tasweer/apps'
 import { adoptProject } from 'tasweer/legacy'
 import { platformOf } from 'tasweer/platforms'
-import { forget, isRunning, known, register, start } from 'tasweer/registry'
+import { call, forget, isRunning, known, register, start } from 'tasweer/registry'
 import { Sessions } from 'tasweer/sessions'
 import { find, nodeFor } from './environment.js'
 
@@ -130,11 +130,7 @@ export class Projects {
   /** Renames a set of edits or removes it. A server that works with the project keeps its sets in memory, so then it is asked to. */
   async changeSet(root, act, { id, name }) {
     const url = known().find((p) => p.root === root)?.url
-    if (url && (await isRunning({ root, url }))) {
-      const headers = { 'content-type': 'application/json', origin: new URL(url).origin }
-      await fetch(new URL(`__tasweer/session-${act}`, url), { method: 'POST', headers, body: JSON.stringify({ id, name }) })
-      return
-    }
+    if (url && (await isRunning({ root, url }))) return void (await call(url, `session-${act}`, { body: { id, name } }))
     const saved = new Sessions(root)
     saved[act](id, name)
     saved.save()

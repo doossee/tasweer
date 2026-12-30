@@ -31,6 +31,7 @@ import { useStyle } from "@/lib/style"
 import { neighbours, type Tree, type TreeNode } from "@/lib/tree"
 import type { ThingDoing, Things } from "@/lib/things"
 import { cn } from "@/lib/utils"
+import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
 export type Actions = {
@@ -170,7 +171,6 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const later = row.find((e) => e.unit > block.unit)
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
-  const required = (group: string) => Boolean(instance?.cva?.required?.includes(group))
   const slot = slotOf(model, el, dom)
   const settled = settledIn(icon?.icon, el, Boolean(slot))
   const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
@@ -237,7 +237,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               <Select
                 disabled={el.dynamic.includes(group)}
                 value={el.dynamic.includes(group) ? "" : look[group]}
-                onValueChange={(v) => stage({ type: "prop", id, name: group, value: v === instance.cva!.defaults[group] && !required(group) ? null : v })}
+                onValueChange={(v) => stage(variantEdit(instance.cva!, id, group, v))}
               >
                 <SelectTrigger aria-label={propName(group)}>Задаётся в коде</SelectTrigger>
                 <SelectContent>
@@ -349,7 +349,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   const { cva } = component
   const usages = component.usages.map((id) => model.elements[id])
   const files = new Set(usages.map((u) => u.file)).size
-  const using = (group: string, value: string) => usages.filter((u) => (u.props[group] ?? cva!.defaults[group]) === value).length
+  const using = (group: string, value: string) => usages.filter((u) => String(u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fixed = fixedLook(model, component)
   const fields = (slot: Slot) => (

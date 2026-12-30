@@ -74,6 +74,7 @@ import { itemOf, nameOfThing, stepsOf, useThings } from "@/lib/things"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
 import { cn } from "@/lib/utils"
+import { written } from "@/lib/variants"
 import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { isForAll } from "@/lib/ways"
@@ -532,8 +533,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
     swap(id, match) {
       const target = model.components[model.custom.find((c) => c.id === id)!.component]
-      const props = Object.fromEntries(Object.entries(match?.props ?? {}).map(([k, v]) => [k, v === target.cva?.defaults[k] && !target.cva?.required?.includes(k) ? null : v]))
-      actions.stage({ type: "replace", id, componentKey: target.key, props })
+      actions.stage({ type: "replace", id, componentKey: target.key, props: written(target.cva, match?.props ?? {}) })
     },
     async show(id) {
       const { file, line, owner } = model.elements[id]
@@ -1069,7 +1069,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const [compared, setCompared] = useState(false)
   const comparing = labCells.length > 0 && (compared || checkOn || model.custom.some((c) => c.id === current))
   useEffect(() => void (comparing && setCompared(true)), [comparing])
-  const labReady = useStage(lab, [{ title: "", cells: labCells }], comparing) === "ready"
+  const { staged: labStaged, drawn: labDrawn } = useStage(lab, [{ title: "", cells: labCells }], comparing)
+  const labReady = labStaged === "ready"
   useEffect(() => {
     const frame = Object.values(frames)[0]
     if (!labReady || !frame || !lab.current) return
@@ -1084,7 +1085,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       setMatches((old) => ({ ...old, ...found }))
     }, 350)
     return () => clearTimeout(timer)
-  }, [labReady, labKey, model, frames])
+  }, [labReady, labDrawn, labKey, model, frames])
 
   const pick = (node: TreeNode) => setSelected(node.id, frame.tree.byId.get(node.id)!.indexOf(node))
   const selectAll = ([id, ...more]: string[]) => setPicked({ id, copy: id === selected ? copy : 0, more })

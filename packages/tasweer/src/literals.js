@@ -1,6 +1,6 @@
 // Words on the page that the markup does not hold: `{ title: 'Orders' }` in a list, or
 // `<Header title="Orders" />`. Finds them in the code and puts other words in their place.
-import { dialects, noBraces, quotedIn } from './dialect.js'
+import { dialects, givenTo, noBraces, quotedIn } from './dialect.js'
 import { children, parseSource } from './parse.js'
 
 /** Attributes and calls whose strings are never read by a visitor. */
@@ -30,9 +30,11 @@ export function stringsIn(file, code) {
   }
   const found = []
   let aside = false
+  /** The words are for a component of Astro. */
+  let isGiven = false
   // Code of a template of Vue stands between quotes itself.
   const inside = ({ start, end }) => ast.sfc.quoted.some((q) => q.start <= start && q.end >= end)
-  const add = (node, value, more) => found.push({ value, ...(ast.sfc && { lang: ast.sfc.lang, quoted: inside(node) }), start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
+  const add = (node, value, more) => found.push({ value, ...(ast.sfc && { lang: ast.sfc.lang, quoted: inside(node), given: isGiven }), start: node.start, end: node.end, line: node.loc.start.line, aside, ...more })
   const visit = (node, name, attribute, own) => {
     if (/^(Import|ExportAll)/.test(node.type) || /^TS(?!AsExpression|SatisfiesExpression|NonNullExpression)/.test(node.type)) return
     if (node.type === 'JSXText') return add(node, node.value, { name: null, attribute: false, own: true, ...(node.loose ? { loose: true } : { markup: true }) })
@@ -43,8 +45,9 @@ export function stringsIn(file, code) {
         if (TECHNICAL.has(key)) continue
         aside = plain || Boolean(key?.startsWith('aria-'))
         const value = attr.value ?? attr.argument
+        isGiven = !plain && value?.type === 'StringLiteral' && ast.sfc?.lang === 'astro'
         if (value) visit(value, key, value.type === 'StringLiteral', true)
-        aside = false
+        aside = isGiven = false
       }
       return
     }
@@ -97,13 +100,14 @@ export function literalsBy(file, code) {
 }
 
 /** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */
-export function writeLiteral(code, { start, end, attribute, value: was, lang = 'jsx', quoted, loose }, words) {
+export function writeLiteral(code, { start, end, attribute, value: was, lang = 'jsx', quoted, given, loose }, words) {
   const quote = code[start]
   const value = was.match(/^\s*/)[0] + words + was.match(/\s*$/)[0]
   let text
   if (loose) text = dialects[lang].words(value)
   else if (attribute && lang === 'svelte') text = noBraces(quotedIn(value, quote))
-  else if (attribute && lang === 'vue') text = quotedIn(value, quote)
+  else if (attribute && lang !== 'jsx' && !given) text = quotedIn(value, quote)
+  else if (attribute && given) text = givenTo(value, quote)
   else if (attribute) text = /["'&\\\n]/.test(value) ? `{${JSON.stringify(value)}}` : quote + value + quote
   else if (quote === '`') text = `\`${value.replace(/[`\\]|\$(?=\{)/g, '\\$&')}\``
   else text = quote + JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replaceAll(quote, `\\${quote}`) + quote

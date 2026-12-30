@@ -42,7 +42,7 @@ export function rulesOf(state) {
 }
 
 /** Runs in the page before the app, so it may use nothing from this file. */
-function pageStates(key, told, failed, failing, rulesOf) {
+function pageStates(key, told, failed, failing, rulesOf, later) {
   if (window.parent === window) return
   let state = null
   try {
@@ -52,9 +52,12 @@ function pageStates(key, told, failed, failing, rulesOf) {
   const seen = (window.tasweerState = { state, caught: 0 })
   const { empty, emptyText, concerns: isMeant } = rulesOf(state)
 
-  const OWN = /^\/(@|src\/|node_modules\/|__tasweer\/(?!data\/))|\/__tasweer\/(?!data\/)|\.\w{2,5}$/
+  /** Code and files of the site. Data may be called like a file too: `/api/teas.json`. */
+  const OWN = /^\/(@|src\/|node_modules\/|__tasweer\/(?!data\/))|\/__tasweer\/(?!data\/)|\.(?!json$)\w{2,5}$|^(?!.*\/api\/).*\.json$/
   /** Next and SvelteKit ask their own server for the pieces of a page and for what stands in them, and that one makes them as the state wants. */
   const isPiece = (url, headers) => url.origin === location.origin && (url.searchParams.has('_rsc') || /\/_next\/data\/|\/__data\.json$/.test(url.pathname) || ['rsc', 'next-action'].some((name) => new Headers(headers).has(name)))
+  /** A part of the page that comes after the rest. The server makes it like the page, but until it is there something else stands in its place. */
+  const isLate = (url) => later !== null && url.origin === location.origin && url.pathname.startsWith(later)
   const urlOf = (input) => {
     try {
       return new URL(input, location.href)
@@ -72,10 +75,15 @@ function pageStates(key, told, failed, failing, rulesOf) {
   window.fetch = async (input, init) => {
     const request = input instanceof Request ? input : null
     const [url, headers] = [urlOf(request ? request.url : input), init?.headers ?? request?.headers]
-    if (url && isPiece(url, headers)) {
+    if (url && (isPiece(url, headers) || isLate(url))) {
       const more = new Headers(headers)
       more.set(told, state)
-      return fetch(input, { ...init, headers: more })
+      if (!isLate(url)) return fetch(input, { ...init, headers: more })
+      seen.caught++
+      if (state === 'loading') return new Promise(() => {})
+      // A hint in the page may have had the browser get it already, and that has said nothing of the state.
+      url.search += `&${told}=${state}`
+      return fetch(request ? new Request(url, request) : url, { ...init, headers: more })
     }
     if (!concerns(url, init?.method ?? request?.method)) return fetch(input, init)
     const signal = init?.signal ?? request?.signal
@@ -118,4 +126,5 @@ function pageStates(key, told, failed, failing, rulesOf) {
   }
 }
 
-export const states = (base) => `(${pageStates})(${JSON.stringify(STATE_KEY)}, ${JSON.stringify(STATE_TOLD)}, ${JSON.stringify(FAILED)}, ${JSON.stringify(`${base.replace(/\/$/, '')}/__tasweer/failing`)}, ${rulesOf})`
+/** @param {string | null} [later] what the addresses begin with that a page asks for parts of itself at which come after the rest */
+export const states = (base, later = null) => `(${pageStates})(${JSON.stringify(STATE_KEY)}, ${JSON.stringify(STATE_TOLD)}, ${JSON.stringify(FAILED)}, ${JSON.stringify(`${base.replace(/\/$/, '')}/__tasweer/failing`)}, ${rulesOf}, ${JSON.stringify(later)})`

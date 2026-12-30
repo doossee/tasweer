@@ -1,6 +1,6 @@
 // Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape.
 import type { ElementInfo, Model, Place } from './api'
-import { markedFiberOf, markedRoot } from './marks'
+import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
@@ -89,23 +89,18 @@ export function readTree(doc: Document, model?: Model): Tree {
         }
         standing.set(maker, node!)
       }
-      if (HOST_TAGS.has(fiber.tag)) {
+      if (HOST_TAGS.has(fiber.tag) && !isDoorway(fiber.stateNode)) {
         const dom = fiber.stateNode as Element
         for (const n of waiting) n.doms.push(dom)
         if (node) tree.byDom.set(dom, node)
         waiting = []
       }
-      walk(fiber.child, node, waiting)
+      walk(fiber.child ?? beyond(fiber), node, waiting)
     }
   }
 
   // An app may be the whole page.
-  for (const at of [doc, ...doc.querySelectorAll('body, body > *')]) {
-    const key = Object.keys(at).find((k) => k.startsWith('__reactContainer$'))
-    if (!key) continue
-    const container = (at as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]
-    walk(container.stateNode.current.child, null, [])
-  }
+  for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
   for (const root of vueRoots(doc)) walk(root, null, [])
   walk(markedRoot(doc, model?.elements), null, [])
   return tree
@@ -276,7 +271,9 @@ export function isFrame(model: Model, tree: Tree, node: TreeNode): boolean {
 export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: string | null, selected: TreeNode | null = null): TreeNode | null {
   const chain = chainOf(hit)
   const nearer = (a: TreeNode | null, b: TreeNode | null) => (a && b ? (chain.indexOf(b) < chain.indexOf(a) ? b : a) : (a ?? b))
-  let node = reachable(model, hit, entered) ?? (entered ? reachable(model, hit, null) : null)
+  // A page in Markdown only names its layout, and no block says where that one stands. Then it is what the page lays out.
+  const top = chain.length ? (model.elements[chain.at(-1)!.id]?.owner ?? null) : null
+  let node = reachable(model, hit, entered) ?? (entered ? reachable(model, hit, null) : null) ?? (top ? reachable(model, hit, top) : null)
   const around = homesOf(model, selected, entered).find(({ place }) => chain.includes(place))
   if (around) node = nearer(node, reachable(model, hit, around.home))
   while (node && node !== hit && isFrame(model, tree, node)) {

@@ -17,7 +17,7 @@ import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complai
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
 import { canReplace, isDrawing } from "@/lib/drawings"
-import { addressIn, pageOf } from "@/lib/frame"
+import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { drawingAround, iconIn } from "@/lib/icons"
@@ -221,6 +221,8 @@ export function DeviceFrame(props: Props) {
   latest.current = props
   const [tree, setTree] = useState<Tree | null>(null)
   const [hover, setHover] = useState<TreeNode | null>(null)
+  /** Words or a picture under the pointer that no block of the project holds. */
+  const [loose, setLoose] = useState<Element | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const [editing, setEditing] = useState(false)
   /** A side, a gap or a corner of the selected element is in the hand. */
@@ -355,7 +357,8 @@ export function DeviceFrame(props: Props) {
     }
     const watcher = new MutationObserver(changed)
     watcher.observe(d, {
-      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style'],
+      // An island of Astro says by "ssr" that its component has not come to life yet.
+      childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-tsv', 'style', 'ssr'],
     })
     d.addEventListener('scroll', follow, { capture: true, passive: true })
     d.addEventListener('transitionend', follow)
@@ -442,6 +445,7 @@ export function DeviceFrame(props: Props) {
     }, 400)
     return () => clearInterval(timer)
   }, [])
+  useReturn(iframe, () => latest.current.path)
   /** The frame is made with this address. It learns the later ones here, unless the site has gone there by itself: a new "src" would load the page once more. */
   const [first] = useState(path)
   const given = useRef(path)
@@ -531,6 +535,14 @@ export function DeviceFrame(props: Props) {
   const nodeAt = (e: Pointer) => nodeOn(point(e))
   const nodeOn = ({ x, y }: { x: number; y: number }) => nodeOf(doc() && seenAt(doc()!, x, y))
   const nodeOf = (dom: Node | null) => blockOf(tree ?? undefined, dom)
+  /** A theme from a package may make the whole page. The words and the pictures in it can still be those of an article of the project. */
+  const looseAt = (at: { x: number; y: number }): Element | null => {
+    const d = doc()
+    if (!d || nodeOn(at)) return null
+    const picture = pictureAt(d, at.x, at.y)
+    const words = wordsAt(d, at.x, at.y)
+    return picture && isImage(picture) ? picture : words?.nodeType === 3 && isOn(words, at.x, at.y) ? words.parentElement : null
+  }
 
   /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
   const seen = props.thing?.inner && chosen.length ? itemOf(props.thing) : null
@@ -616,6 +628,7 @@ export function DeviceFrame(props: Props) {
   const onPointerLeave = () => {
     pointer.current = null
     setHover(null)
+    setLoose(null)
     if (!props.carried) return
     drag.current!.at = null
     setDrop(null)
@@ -625,6 +638,7 @@ export function DeviceFrame(props: Props) {
     pointer.current = e.nativeEvent
     onGrip.current = Boolean((e.target as Element).closest("[data-grip], [data-grips]"))
     setMeasuring(e.altKey && !onGrip.current)
+    setLoose(d || onGrip.current ? null : looseAt(point(e)))
     // What is pulled lies over the page, and nothing under it is meant.
     if (!d) return setHover(onGrip.current ? null : under(e))
     const { x, y } = point(e)
@@ -699,7 +713,7 @@ export function DeviceFrame(props: Props) {
   }
 
   /** The words that the menu was opened on, if they can be changed, the place, if something can be pressed there, and the picture. */
-  const [words, setWords] = useState<{ said: Words; hit: TreeNode } | null>(null)
+  const [words, setWords] = useState<{ said: Words; hit: TreeNode | null } | null>(null)
   const [button, setButton] = useState<{ x: number; y: number } | null>(null)
   const [photo, setPhoto] = useState<Spot | null>(null)
   const cut = useCut(photo?.dom, model)
@@ -712,7 +726,7 @@ export function DeviceFrame(props: Props) {
     if (!node || !isPicked(node.id) || more.length === 0) pick(node, { at: seenAt(doc()!, x, y) })
     const said = wordsAt(doc()!, x, y)
     const found = said && isOn(said, x, y) ? said : node && more.length === 0 ? ownText(node) : null
-    setWords(found && hit ? { said: found, hit: nodeOf(found) ?? hit } : null)
+    setWords(found && (hit || looseAt({ x, y })) ? { said: found, hit: nodeOf(found) ?? hit } : null)
     const icon = iconAt({ x, y })
     const picture = pictureAt(doc()!, x, y, draws, true)
     setPhoto(picture && picture !== icon ? spotOf(picture, tree!) : null)
@@ -733,7 +747,11 @@ export function DeviceFrame(props: Props) {
   const dive = ({ x, y }: { x: number; y: number }) => {
     const hit = nodeOn({ x, y })
     const picked = aimedAt(hit)
-    if (!picked) return
+    if (!picked) {
+      const dom = looseAt({ x, y })
+      const spot = dom && tree && isImage(dom) ? spotOf(dom, tree) : null
+      return spot ? props.onSwap(spot) : void (dom && editWords(wordsAt(doc()!, x, y)!, null))
+    }
     const icon = iconAt({ x, y })
     if (icon) return props.onIcon(icon, tree!)
     const picture = pictureAt(doc()!, x, y, draws)
@@ -927,7 +945,7 @@ export function DeviceFrame(props: Props) {
       })
 
   useLayoutEffect(() => {
-    outlined.current = !interactive && Boolean(marks || entered || hover || pointed || selected || pins.length)
+    outlined.current = !interactive && Boolean(marks || entered || hover || loose || pointed || selected || pins.length)
   })
 
   const page = doc()
@@ -998,6 +1016,7 @@ export function DeviceFrame(props: Props) {
                   {marks && [...model.custom, ...model.strays].filter((c) => c.id !== selected).map((c) => outline(c.id, "mark"))}
                   {entered && model.components[entered]?.usages.map((id) => outline(id, "scope"))}
                   {!editing && !drop && !aimed && known(hover?.id) && !isPicked(hover.id) && outline(hover.id, "hover")}
+                  {loose?.isConnected && !editing && !drop && !aimed && <Outline kind="hover" tone="plain" style={place(loose.getBoundingClientRect())} inside={false} />}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && !aimed && more.filter(known).map((id) => outline(id, "selected"))}
                   {!editing && !aimed && known(selected) && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}

@@ -1,5 +1,6 @@
 // Reads code into a tree, and goes through it.
 import { parse } from '@babel/parser'
+import { isAstro, parseAstro } from './astrofile.js'
 import { isVueFile, parseSfc } from './sfc.js'
 import { isSvelte, parseSvelte } from './sveltefile.js'
 
@@ -7,17 +8,20 @@ const PLUGINS = ['jsx', 'typescript', 'decorators-legacy']
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'extra', 'leadingComments', 'trailingComments', 'innerComments', 'errors', 'tokens'])
 
 /** Whether a file is one component, with its script and its markup beside each other. */
-export const isSfc = (file) => isVueFile(file) || isSvelte(file)
+export const isSfc = (file) => isVueFile(file) || isSvelte(file) || isAstro(file)
 
 /** @param {boolean} [flat] of a component only what stands in its file, one after another, for a comparison of two versions */
 export const parseSource = (code, file = '', flat = false) =>
-  isVueFile(file) ? parseSfc(code, file, flat) : isSvelte(file) ? parseSvelte(code, file, flat) : parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
+  isVueFile(file) ? parseSfc(code, file, flat)
+  : isSvelte(file) ? parseSvelte(code, file, flat)
+  : isAstro(file) ? parseAstro(code, file, flat)
+  : parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
 
 /** A piece of markup is no file by itself: what stands around it for as long as it is read, and what such a file is called. */
-const AROUND = { jsx: ['(<>', '</>)', ''], vue: ['<template>', '</template>', 'a.vue'], svelte: ['', '', 'a.svelte'] }
+const AROUND = { jsx: ['(<>', '</>)', ''], vue: ['<template>', '</template>', 'a.vue'], svelte: ['', '', 'a.svelte'], astro: ['', '', 'a.astro'] }
 /**
  * A piece of markup as a tree. Its places are `lead` letters further on than in the piece itself.
- * @param {'jsx' | 'vue' | 'svelte'} lang
+ * @param {import('./dialect.js').Lang} lang
  */
 export function readMarkup(code, lang) {
   const [head, tail, file] = AROUND[lang]

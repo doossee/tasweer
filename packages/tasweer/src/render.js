@@ -1,7 +1,7 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
-import { changeClasses, layoutClasses, tokens } from './classes.js'
-import { dialectOf, langOf } from './dialect.js'
+import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
+import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
 import { addImports } from './imports.js'
@@ -10,6 +10,7 @@ import { EditError } from './errors.js'
 import { changeList } from './lists.js'
 import { classesNow, redress } from './looks.js'
 import { renamed } from './names.js'
+import { readMarkup } from './nodes.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
 import { changeOf } from './skin.js'
@@ -27,9 +28,10 @@ export const unmarked = (code) => code.replace(new RegExp(` ${MARK}="[^"]*"`, 'g
 /** What a piece of code says, wherever it stands. */
 export const sourceOf = (mod, node) => unmarked(mod.code.slice(node.start, node.end)).replace(/\s+/g, ' ')
 
-function setAttr(s, mod, element, name, value) {
+/** @param {import('./dialect.js').Kind} [kind] what the tag is, where that is known better than from its file alone */
+function setAttr(s, mod, element, name, value, kind = element.node.isComponent) {
   const existing = attrNode(element, name)
-  const text = () => dialectOf(mod).attr(name, value, element.node.isComponent)
+  const text = () => dialectOf(mod).attr(name, value, kind)
   // Vue may have `class` and `:class` in one tag, and what is written here takes the place of both.
   if (mod.sfc && existing) for (const other of element.node.openingElement.attributes) if (other !== existing && other.type === 'JSXAttribute' && other.name.name === name) s.remove(other.start - mod.code.slice(0, other.start).match(/\s*$/)[0].length, other.end)
   if (existing && value === null) {
@@ -98,6 +100,26 @@ function run(mod, first, last) {
 /** Where a component of Svelte has what is put into it: right between its tags, or in `{#snippet children()}`. */
 const childrenOf = ({ node }) => node.children.find((c) => c.expression?.type === 'SnippetExpression' && c.expression.name === 'children')?.expression.body ?? node.children.find((c) => c.slot === 'default') ?? node
 
+/** The outermost elements of a piece of code. */
+const outermost = (node) => (node.type === 'JSXElement' ? [node] : [...children(node)].flatMap(outermost))
+/**
+ * In Astro a block says itself for which place of the component around it it is: `slot="actions"`. Beside another block it is for the same place
+ * as that one, and anywhere else for none.
+ * @param {string | null} seat the attribute as it is written
+ */
+function seated(text, seat) {
+  if (!seat && !/\sslot\b/.test(text)) return text
+  const s = new MagicString(text)
+  for (const element of outermost(readMarkup(text, 'astro').program)) {
+    const { seat: own, openingElement: open } = element
+    const end = attrNode({ node: element }, MARK)?.end ?? open.name.end
+    if (own && seat) s.overwrite(own.start, own.end, seat)
+    else if (own) s.remove(own.start - text.slice(0, own.start).match(/\s*$/)[0].length, own.end)
+    else if (seat) s.appendLeft(end, ` ${seat}`)
+  }
+  return s.toString()
+}
+
 /** Vue shows only one block in these. */
 const ONE = /^(Base)?Transition$|^KeepAlive$/
 function putBeside(s, mod, element, side, text) {
@@ -107,9 +129,11 @@ function putBeside(s, mod, element, side, text) {
 }
 
 function put(s, mod, place, text) {
+  if (langOf(mod) === 'astro') text = seated(text, mod.elements.get(place.before ?? place.after)?.node.seat?.raw ?? null)
   if (place.into) {
     const holder = need(mod.elements, place.into)
-    if (VOID.has(holder.tag)) throw new EditError('Внутрь этого элемента ничего не положить.')
+    const { openingElement: open, closingElement: close, isRaw } = holder.node
+    if (VOID.has(holder.tag) || isRaw || (!close && !open.selfClosing)) throw new EditError('Внутрь этого элемента ничего не положить.')
     return inside(s, mod, childrenOf(holder), place.first ? 'first' : 'last', text)
   }
   const goal = need(mod.elements, place.before ?? place.after)
@@ -200,22 +224,18 @@ const change = {
   },
   class(s, mod, edit) {
     if (edit.target.includes('#')) {
-      const rewrite = (slot, classes) => {
-        const quote = mod.code[slot.node.start]
-        s.overwrite(slot.node.start, slot.node.end, quote + classes + quote)
-      }
       const cva = [...mod.cvas.values()].find((c) => edit.target.startsWith(`${c.id}/`))
       const slot = cva && slots(cva).find((x) => x.target === edit.target)
       if (!slot) throw new EditError('Вариант не найден.')
-      rewrite(slot, changeClasses(slot.classes, edit.changes))
-      if (slot === cva.base) for (const [repeat, classes] of repeats(cva, edit.changes)) rewrite(repeat, classes)
+      redress(s, slot, { changes: edit.changes })
+      if (slot === cva.base) for (const [repeat, changes] of repeats(cva, edit.changes)) redress(s, repeat, { changes })
       return
     }
     const element = need(mod.elements, edit.target)
     if (element.className) return redress(s, element.className, edit)
     if (element.hasClassName) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
     const classes = changeClasses('', edit.changes)
-    if (classes) setAttr(s, mod, element, 'className', classes)
+    if (classes) setAttr(s, mod, element, 'className', classes, edit.kind)
   },
   move(s, mod, edit) {
     const element = standing(mod, edit.id)
@@ -238,7 +258,7 @@ const change = {
     if (edit.was !== undefined && sourceOf(mod, whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
     // One that goes to another file takes all of the condition along.
     if (edit.to || whole === node || !shows(whole.expression, node)) return takeOut(s, mod, element)
-    if (mod.sfc) return takeBranch(s, mod, element)
+    if (!isInCode(mod)) return takeBranch(s, mod, element)
     const { parenthesized, parenStart } = node.extra ?? {}
     s.overwrite(parenthesized ? parenStart : node.start, parenthesized ? mod.code.indexOf(')', node.end) + 1 : node.end, 'null')
   },
@@ -255,7 +275,8 @@ const change = {
     // In Vue `v-else` has to stand right after its `v-if`, so they are wrapped together.
     const { branch } = element.node
     const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
-    around(s, mod, node, `<div ${dialectOf(mod).classWord}="${edit.classes}">`, '</div>')
+    const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
+    around(s, mod, node, `<div ${dialectOf(mod).classWord}="${edit.classes}"${seat ? ` ${seat}` : ''}>`, '</div>', (text) => (seat ? seated(text, null) : text))
   },
   insert(s, mod, edit) {
     const locals = addImports(s, mod, edit.needs, edit.place)
@@ -266,7 +287,7 @@ const change = {
     const element = need(mod.elements, edit.id)
     const local = addImports(s, mod, [edit], { after: edit.id }).get(edit.component)
     const keep = element.className ? layoutClasses(element.className.classes) : ''
-    setAttr(s, mod, element, 'className', keep || null)
+    setAttr(s, mod, element, 'className', keep || null, edit.kind)
     const props = Object.entries(edit.props).filter(([, v]) => v !== null)
     if (edit.wrap) {
       const attrs = [...props, ['asChild', true]].map(([name, value]) => ` ${dialectOf(mod).attr(name, value, true)}`).join('')
@@ -281,7 +302,7 @@ const change = {
   },
   variant(s, mod, edit) {
     const cva = [...mod.cvas.values()].find((c) => c.id === edit.cva)
-    const group = cva?.node.properties
+    const group = cva?.node?.properties
       .find((p) => (p.key.name ?? p.key.value) === 'variants')
       ?.value.properties.find((p) => (p.key.name ?? p.key.value) === edit.group)?.value
     const last = group?.properties.at(-1)
@@ -295,16 +316,10 @@ const change = {
 
 /** A size or variant that merely repeats the old base value must follow the base. */
 function repeats(cva, changes) {
-  const base = tokens(cva.base.classes)
-  return Object.values(cva.groups).flatMap(Object.values).flatMap((slot) => {
-    const next = tokens(slot.classes).map((cls) => {
-      for (const [key, value] of Object.entries(changes)) {
-        const old = base.findLast((b) => changeClasses(b, { [key]: null }) === '')
-        if (value && old && cls === old) return value
-      }
-      return cls
-    }).join(' ')
-    return next === tokens(slot.classes).join(' ') ? [] : [[slot, next]]
+  const was = new Map(Object.keys(changes).map((key) => [key, tokens(cva.base.classes).findLast((cls) => classKey(cls) === key)]))
+  return slots(cva).filter((slot) => slot !== cva.base).flatMap((slot) => {
+    const same = Object.entries(changes).filter(([key, value]) => value && was.get(key) && tokens(slot.classes).includes(was.get(key)))
+    return same.length ? [[slot, Object.fromEntries(same)]] : []
   })
 }
 

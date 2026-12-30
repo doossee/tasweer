@@ -71,12 +71,14 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
 }
 
 /** Whether the script of a component is one of TypeScript, or would be if it had any. */
-export const isTyped = ({ code, sfc }) => Boolean(sfc.typed) || [sfc.setup, sfc.plain].some((block) => block && /\blang=["']tsx?["']/.test(code.slice(code.lastIndexOf('<script', block.start - 1), block.start)))
+export const isTyped = ({ code, sfc }) => Boolean(sfc.typed) || sfc.lang === 'astro' || [sfc.setup, sfc.plain].some((block) => block && /\blang=["']tsx?["']/.test(code.slice(code.lastIndexOf('<script', block.start - 1), block.start)))
 
 /** The first imports of a file that is one component go to its script. One that is all markup gets one. */
 function addScript(s, mod, lines) {
   const { code, sfc } = mod
   const isSvelte = sfc.lang === 'svelte'
+  // A mark of the encoding is the very first thing in a file.
+  if (sfc.lang === 'astro' && !sfc.setup) return void s.prependLeft(code.startsWith('\uFEFF') ? 1 : 0, `---\n${lines}\n---\n\n`)
   // The module script of Svelte is for all copies of a component, and its markup has a script of its own.
   const block = sfc.setup ?? (isSvelte ? null : sfc.plain)
   const inner = block ? code.slice(block.start, block.end) : ''

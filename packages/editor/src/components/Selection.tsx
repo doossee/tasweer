@@ -9,12 +9,13 @@ import { Panel, PanelNote, PanelSection, PanelTitle } from "@/components/ui/pane
 import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { EditInput, Model, Place } from "@/lib/api"
+import type { Model, Place } from "@/lib/api"
 import { inOneBox, type Block } from "@/lib/blocks"
 import type { CommandId } from "@/lib/keys"
 import { ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import { inCode, propName, valueName } from "@/lib/names"
 import { useStyle } from "@/lib/style"
+import { variantEdit } from "@/lib/variants"
 import { domOf, isComponent, nameOf, wordsOf } from "@/lib/words"
 
 /** What can be done with everything that is selected. */
@@ -67,7 +68,7 @@ export function SelectionInspector({ model, picks, blocks, count, dom, width, ac
   const { cva } = component ?? {}
 
   const pickVariant = (group: string, value: string) =>
-    actions.stage(all.filter((el) => !el.dynamic.includes(group)).map((el): EditInput => ({ type: "prop", id: el.id, name: group, value: value === cva!.defaults[group] && !cva!.required?.includes(group) ? null : value })))
+    actions.stage(all.filter((el) => !el.dynamic.includes(group)).map((el) => variantEdit(cva!, el.id, group, value)))
 
   return (
     <>

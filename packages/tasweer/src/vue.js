@@ -1,11 +1,12 @@
 // Pages of the editor that are drawn by the Vue of the project: components on their own, and the icons of a set.
+import { shownIn } from './stage.js'
 
 /** An app that never starts gives way to the bare stage. */
 const PATIENCE = 5000
 
 /** Source of the page with system components. `inside` is set when the app itself is on it too: they get its plugins, its styles and its global components. */
 export function stageOfVue(model, { css, inside, fileAt = (file) => `/${file}` }) {
-  const components = Object.values(model.components).filter((c) => c.system && c.exported)
+  const components = shownIn(model)
   return `
 import { h, onErrorCaptured, ref, render, shallowRef } from 'vue'
 ${css.endsWith('.css') ? `import ${JSON.stringify(css)}` : ''}
@@ -17,6 +18,8 @@ ${components.map((c, i) => `  ${JSON.stringify(c.key)}: m${i}.default,`).join('\
 }
 const caption = { font: '12px/16px system-ui', opacity: 0.65 }
 const icon = () => h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }, h('path', { d: 'M12 5v14M5 12h14' }))
+// The editor writes a class as React does.
+const given = ({ className, ...rest }) => ({ ...rest, ...(className && { class: className }) })
 
 // A component that needs more props than a sample has must not take the other samples down.
 const Guard = {
@@ -31,7 +34,7 @@ const cellOf = (cell) => {
   if (!Component) return null
   const inner = cell.children === null ? null : { default: () => (cell.icon ? icon() : cell.children) }
   return h('div', { key: cell.id, 'data-cell': cell.id, style: { display: 'grid', gap: '8px', justifyItems: 'start', padding: '12px', borderRadius: '6px' } }, [
-    h(Guard, { key: JSON.stringify(cell.props) }, { default: () => h(Component, cell.props, inner) }),
+    h(Guard, { key: JSON.stringify(cell.props) }, { default: () => h(Component, given(cell.props), inner) }),
     cell.label && h('span', { style: caption }, cell.label),
   ])
 }

@@ -1,4 +1,5 @@
 // The page of the editor that is drawn by the Svelte of the project: components on their own.
+import { shownIn } from './stage.js'
 
 /** Source of a component that shows others side by side. `store` is how the editor tells it which. */
 const stage = (components, wraps, isGuarded) => `<script module>
@@ -8,6 +9,8 @@ const components = {
 ${components.map((c, i) => `  ${JSON.stringify(c.key)}: m${i}.default,`).join('\n')}
 }
 const caption = 'font: 12px/16px system-ui; opacity: 0.65'
+// The editor writes a class as React does.
+const given = ({ className, ...rest }) => ({ ...rest, ...(className && { class: className }) })
 </script>
 <script>
 let { store } = $props()
@@ -28,7 +31,7 @@ ${wraps.map((_, i) => `<Wrap${i}>`).join('')}
 <div data-cell={cell.id} style="display: grid; gap: 8px; justify-items: start; padding: 12px; border-radius: 6px">
 {#key JSON.stringify(cell.props)}
 ${isGuarded ? '<svelte:boundary>' : ''}
-{#if cell.children === null}<Component {...cell.props} />{:else}<Component {...cell.props}>{#if cell.icon}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>{:else}{cell.children}{/if}</Component>{/if}
+{#if cell.children === null}<Component {...given(cell.props)} />{:else}<Component {...given(cell.props)}>{#if cell.icon}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>{:else}{cell.children}{/if}</Component>{/if}
 ${isGuarded ? '{#snippet failed()}<span style={caption}>Не показать без данных</span>{/snippet}</svelte:boundary>' : ''}
 {/key}
 {#if cell.label}<span style={caption}>{cell.label}</span>{/if}
@@ -50,7 +53,7 @@ ${wraps.map((_, i) => `</Wrap${wraps.length - 1 - i}>`).join('')}
  */
 export function stageOfSvelte(model, { css, wrap = [], fileAt = (file) => `/${file}`, compile, isGuarded }) {
   const at = (file) => JSON.stringify(fileAt(file))
-  const components = Object.values(model.components).filter((c) => c.system && c.exported).map((c) => ({ key: c.key, from: at(c.file) }))
+  const components = shownIn(model).map((c) => ({ key: c.key, from: at(c.file) }))
   const code = compile(stage(components, wrap.map((one) => at(one.split('#')[0])), isGuarded))
   const [exported, made, name] = code.match(/\bexport default (function )?(\w+)/)
   return `

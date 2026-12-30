@@ -239,7 +239,7 @@ export const outline = recent((file, code) => {
   try {
     let root
     if (/\.json$/i.test(file)) root = new Reader(code).unit(parseExpression(code), 'value')
-    else if (/\.([cm]?[jt]sx?|vue|svelte)$/i.test(file)) {
+    else if (/\.([cm]?[jt]sx?|vue|svelte|astro)$/i.test(file)) {
       const ast = parseSource(code, file, true)
       root = new Reader(code, ast.program).unit(ast.program, 'file')
       noted(root, ast.comments ?? [])

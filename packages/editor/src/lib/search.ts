@@ -93,16 +93,18 @@ function headOf(heading: HTMLElement) {
   return head
 }
 const onSite = ({ pathname }: { pathname: string }) => `/${pathname.slice(SITE.length)}`
+/** The home page of a site that stands in a folder may have no slash at its end. */
+const isOnSite = ({ pathname }: { pathname: string }) => `${pathname}/`.startsWith(SITE)
 export function learnPages(doc: Document) {
   for (const a of doc.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-    if (a.origin !== location.origin || !a.pathname.startsWith(SITE) || a.pathname.startsWith(`${SITE}__tasweer`) || a.hasAttribute("download")) continue
+    if (a.origin !== location.origin || !isOnSite(a) || a.pathname.startsWith(`${SITE}__tasweer`) || a.hasAttribute("download")) continue
     const [seen, name] = [names[a.closest(MENU) ? "menu" : "link"], named(a.textContent) ?? named(a.ariaLabel) ?? named(a.title)]
     if (name && !seen.has(onSite(a))) seen.set(onSite(a), name)
   }
   const heading = doc.querySelector("h1")
   const own = heading && named(headOf(heading))
   // Its words may still have been on their way when the page was looked at first. One that is being loaded anew has left its window, and its address with it.
-  if (own && doc.location?.pathname.startsWith(SITE)) names.own.set(onSite(doc.location), own)
+  if (own && doc.location && isOnSite(doc.location)) names.own.set(onSite(doc.location), own)
 }
 /** Addresses that have been seen on the site, the ones of its menus first. */
 const seen = () => [...new Set(Object.values(names).flatMap((found) => [...found.keys()]))]

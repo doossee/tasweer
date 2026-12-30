@@ -405,7 +405,7 @@ export const fileOfTag = (mod, tag) => mod.imports.find((i) => i.local === tag &
 /** What puts a drawing on the page there: the `code` itself, the component of a `file`, or the `icon` of a set. Null for any other tag. */
 export function kindOf(mod, { tag, node }) {
   if (tag === 'svg') return readCode(mod, node) ? 'code' : null
-  return fileOfTag(mod, tag) ? 'file' : iconOf(mod, tag) ? 'icon' : null
+  return iconOf(mod, tag) ? 'icon' : fileOfTag(mod, tag) ? 'file' : null
 }
 
 const MARKS = new RegExp(` ${MARK}="[^"]*"`, 'g')
