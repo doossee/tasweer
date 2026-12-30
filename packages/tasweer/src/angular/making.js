@@ -73,6 +73,15 @@ export function leaving(made) {
       }
       made.createAngularIndexHtmlMiddleware(server, files, again, told)(Object.create(req, { url: { value: PLAIN_PAGE } }), res, next)
     }
+    // Vite gives up on code for the server after a minute, and for good. For the first time the packages of a large site may take longer.
+    const patient = (own) =>
+      function ask(req, res, next) {
+        own(req, res, (error) => {
+          if (res.destroyed || !/^transport invoke timed out\b/.test(error?.message)) return next(error)
+          server.environments.ssr.moduleGraph.invalidateAll()
+          ask(req, res, next)
+        })
+      }
     const choose = (own) => (req, res, next) => {
       if (!files?.has(PLAIN_PAGE)) return own(req, res, next)
       if (req.headers[BARE]) return leave(req, res, next)
@@ -83,10 +92,19 @@ export function leaving(made) {
       own(req, res, (error) => (!error && isWrong() ? turn() : next(error)))
     }
     const own = make(server, ...rest)
-    return own.then ? own.then(choose) : choose(own)
+    return own.then ? own.then((own) => choose(patient(own))) : choose(patient(own))
   }
   return {
     createAngularAssetsMiddleware: (server, assets, all, ...rest) => made.createAngularAssetsMiddleware(server, assets, (files = all), ...rest),
+    createAngularComponentMiddleware(server, updates, ...rest) {
+      const { send } = server.ws
+      server.ws.send = (...said) => {
+        // Angular 20 and 21 go on laying the last quick change of a component over its code. Once the page starts anew that has it all, and may be newer.
+        if (said[0]?.type === 'full-reload') updates.clear()
+        return send.apply(server.ws, said)
+      }
+      return made.createAngularComponentMiddleware(server, updates, ...rest)
+    },
     createAngularSsrInternalMiddleware: unless(made.createAngularSsrInternalMiddleware),
     createAngularSsrExternalMiddleware: unless(made.createAngularSsrExternalMiddleware),
   }

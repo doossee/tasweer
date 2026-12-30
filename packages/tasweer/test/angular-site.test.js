@@ -390,15 +390,18 @@ const asked = (handle, url, headers = {}) =>
       done({ status: res.status, body, headers: res.headers })
     })
   })
+
 test('страница, которую сервер Angular сделать не смог, собирается в браузере и говорит, что случилось', async (t) => {
   const { error } = console
   t.after(() => (console.error = error))
   console.error = () => {}
   const { leaving } = await import('../src/angular/making.js')
   const files = new Map([['/index.html', {}]])
+  const anew = []
   /** What Angular says of a page. Its mistakes are told in the log, and what it has all the same comes in pieces. */
   const own = async (req, res, next) => {
     if (req.url === '/lost') return next()
+    if (req.url === '/long' && anew.length < 2) return next(new Error('transport invoke timed out after 60000ms (data: {})'))
     if (req.url === '/refused') return res.writeHead(403).end('нельзя')
     const why = { '/bad': new Error('Нет такого </script> поля'), '/half': new Error('Нет ответа'), '/later': Object.assign(new Error('устарело'), { code: 'ERR_OUTDATED_OPTIMIZED_DEP' }) }[req.url]
     if (why) console.error('ERROR', why)
@@ -418,7 +421,8 @@ test('страница, которую сервер Angular сделать не 
       createAngularSsrInternalMiddleware: () => own,
       createAngularSsrExternalMiddleware: async () => own,
     })
-    const make = (name) => made[name]({}, ...(isOld ? [] : [() => {}]), async (html) => html.replace('<head>', '<head><!-- Vite -->'))
+    const server = { environments: { ssr: { moduleGraph: { invalidateAll: () => anew.push('всё') } } } }
+    const make = (name) => made[name](server, ...(isOld ? [] : [() => {}]), async (html) => html.replace('<head>', '<head><!-- Vite -->'))
     const handle = make('createAngularSsrInternalMiddleware')
     // Before the files are known all is left to Angular.
     assert.equal((await asked(handle, '/')).body, 'с сервера: /')
@@ -434,8 +438,27 @@ test('страница, которую сервер Angular сделать не 
       assert.equal((await asked(one, '/later')).body, '<head><!-- Vite --></head>/index.html')
       assert.equal((await asked(one, '/', { [BARE]: '1' })).body, '<head><!-- Vite --></head>/index.html')
       assert.equal((await asked(one, '/half', { accept: 'application/json' })).status, 500, 'данные остаются как есть')
+      // Vite waits for a minute only, and the packages of a large site may take longer for the first time.
+      for (const accept of ['text/html', '*/*']) {
+        anew.length = 0
+        assert.deepEqual([(await asked(one, '/long', { accept })).body, anew.length], ['с сервера: /long', 2])
+      }
     }
   }
+})
+
+test('с новой загрузкой страницы прежние быстрые правки больше не нужны', async () => {
+  const { leaving } = await import('../src/angular/making.js')
+  const sent = []
+  const server = { ws: { send: (...said) => sent.push(said) } }
+  const updates = new Map([['home', 'прежний вид']])
+  const made = leaving({ createAngularComponentMiddleware: (server, updates) => () => updates.get('home') })
+  const page = made.createAngularComponentMiddleware(server, updates)
+  server.ws.send({ type: 'update', updates: [] })
+  server.ws.send('angular:component-update', { id: 'home' })
+  assert.equal(page(), 'прежний вид')
+  server.ws.send({ type: 'full-reload', path: '*' })
+  assert.deepEqual([page(), sent.length], [undefined, 3])
 })
 
 const said = (line) => {
