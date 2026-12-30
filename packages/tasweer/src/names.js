@@ -61,7 +61,8 @@ const LABELS = {
 }
 /** What is inside a node, without such a name of its own. */
 export function* parts(node) {
-  const label = !node.computed && node[LABELS[node.type]]
+  // A pipe of Angular goes by a name of its own, which is none of the code.
+  const label = node.isPipe ? node.callee : !node.computed && node[LABELS[node.type]]
   for (const child of children(node)) if (child !== label) yield child
 }
 

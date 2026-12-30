@@ -84,6 +84,9 @@ function rewrite(draft, edit) {
   return s.toString()
 }
 
+/** What Svelte and Angular say of a tag that HTML ends early: where a `<div>` begins, a `<p>` is over. */
+const ENDED = /`<\/([\w-]+)>` attempted to close|Unexpected closing tag "([\w-]+)"/
+
 /** One edit over a draft. Throws EditError and changes nothing when it does not fit. */
 export function play(draft, edit) {
   let next
@@ -93,9 +96,12 @@ export function play(draft, edit) {
     next = parseModule(draft.file, code, true)
   } catch (error) {
     if (error instanceof EditError) throw error
-    throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
+    const [, ...tags] = (edit.type !== 'patch' && String(error.message).match(ENDED)) || []
+    const tag = tags.find(Boolean)
+    throw new EditError(tag ? `Внутрь <${tag}> такой блок не положить: для браузера <${tag}> на нём кончается.` : 'С этой правкой код уже не прочитать, поэтому она не сделана.')
   }
-  return Object.assign(marked(next, edit.uid), { disk: draft.disk })
+  const brought = [...(draft.brought ?? []), ...(edit.brings ?? [])]
+  return Object.assign(marked(next, edit.uid), { disk: draft.disk, ...(brought.length && { brought }) })
 }
 
 /**
@@ -163,7 +169,7 @@ const EMPTY_SCRIPT = {
   astro: /^\uFEFF?---\s*---\n\n/,
 }
 function written(mod, draft) {
-  const plain = parseModule(mod.file, unmarked(draft.code))
+  const plain = Object.assign(parseModule(mod.file, unmarked(draft.code)), { brought: draft.brought })
   const s = penFor(plain)
   const asks = ownAsks(plain, mod)
   giveUses(s, plain, asks)

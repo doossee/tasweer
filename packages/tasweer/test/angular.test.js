@@ -195,6 +195,38 @@ test('блок Angular переезжает, копируется и обора�
   assert.throws(() => edited('src/app/page.ts', PAGE, { type: 'move', id: 'li', place: { after: 'h1' } }), /повторяется из списка/)
   // For Angular a paragraph ends where a block begins, and so its own end would be one too many.
   assert.equal(edited('src/app/shelf.html', '<p>Go <a href="/">on</a></p>\n', { type: 'wrap', id: 'a', classes: 'flex' }), '<p>Go <span class="flex"><a href="/">on</a></span></p>\n')
+  assert.throws(() => edited('src/app/shelf.html', '<div>A</div>\n<p>Go <b>on</b></p>\n', { type: 'move', id: 'div', place: { into: 'p' } }), /Внутрь <p> такой блок не положить/)
+})
+
+test('блоки в корне шаблона меняются местами друг с другом, а не с тем, что внутри соседа', () => {
+  const html = '<header>\n  <h1>Hi</h1>\n</header>\n<main>M</main>\n<footer>F</footer>\n'
+  const { elements } = parseModule('src/app/shelf.html', html)
+  const [header, h1, main, footer] = [...elements.values()].map(({ list, unit }) => ({ list, unit }))
+  assert.deepEqual([main, footer], [{ list: header.list, unit: 1 }, { list: header.list, unit: 2 }])
+  assert.notEqual(h1.list, header.list)
+  assert.equal(edited('src/app/shelf.html', html, { type: 'move', id: 'main', place: { before: 'header' } }), `<main>M</main>\n${html.replace('<main>M</main>\n', '')}`)
+})
+
+test('видно всё, что шаблон берёт у своего класса: директивы и фильтры, где бы они ни стояли', () => {
+  const files = new Map([
+    ['src/app/given.ts', `import { Directive, Pipe } from '@angular/core';
+@Directive({ selector: '[each][eachOf]' }) export class Each {}
+@Directive({ selector: 'form:not([plain]),[isForm]' }) export class Form {}
+@Directive({ selector: 'ng-template[row]' }) export class Row {}
+@Pipe({ name: 'sum' }) export class SumPipe {}
+@Pipe({ name: 'late' }) export class LatePipe {}
+`],
+    ['src/app/all.ts', "import { Component } from '@angular/core';\n@Component({ selector: 'app-all', templateUrl: './all.html' }) export class All {}\n"],
+  ])
+  knowTags(new Selectors('/nowhere', files))
+  const helps = (html) => [...parseModule('src/app/all.html', html).components.values()][0].fn.helps.map(({ at, one }) => [html.slice(at, at + 5), one.name])
+  assert.deepEqual(helps('<li *each="let one of list | late; trackBy: idOf">{{ one }}</li>').toSorted(), [['<li *', 'Each'], ['| lat', 'LatePipe']])
+  // The star makes a template of its own around the tag, which is no form.
+  assert.deepEqual(helps('<form plain *row></form>'), [['<form', 'Row']])
+  assert.deepEqual(helps('<form></form><div isForm></div>'), [['<form', 'Form'], ['<div ', 'Form']])
+  for (const html of ['{{ a | sum }}', '<b [title]="(a | sum) + 1"></b>', '<b title="{{ a | sum: 1 : 2 }}"></b>', '@if (a | sum; as b) { x }', '@for (x of a | sum; track x) { x }', '@let b = a | sum;', '@switch (a | sum) { @case (1) { x } }', '{{ `${a | sum} zł` }}', '{{ `${ {b: `${a | sum}`}.b }` }}', '{n, plural, =0 {{{ a | sum }}} other {x}}', '{a | sum, select, b {x} other {{n, plural, other {y}}}}', '{n, plural, other {<b title="{{ a | sum }}">x</b>}}', '<textarea>&amp; {{ a | sum }}</textarea>'])
+    assert.deepEqual(helps(`<p>${html}</p>`), [['| sum', 'SumPipe']], html)
+  assert.deepEqual(helps("{{ 'a | sum' }} {{ `a | sum` }} {{ a || sum }}"), [])
 })
 
 test('на странице метки стоят в шаблоне, и он остаётся понятен Angular', () => {

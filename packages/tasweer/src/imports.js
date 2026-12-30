@@ -164,8 +164,8 @@ export function used(ast) {
   usedIn.set(ast, names)
   const visit = (node) => {
     if (node.type === 'ImportDeclaration') return
-    // What a class of Angular is told in `@Component({ … })`.
-    if (node.settings) visit(node.settings)
+    // A class of Angular stands here as a function, and what it is told in `@Component({ … })` and by its members, `@ViewChild(Card) card`, is known from the class itself.
+    if (node.whole) visit(node.whole)
     // <time> is a tag, and <time.Zone> begins with a name of the code.
     const { name } = node.type === 'JSXMemberExpression' ? node.object : node
     if (node.type === 'Identifier' || node.type === 'JSXMemberExpression' || (node.type === 'JSXIdentifier' && /^[A-Z]/.test(name))) names.add(name)

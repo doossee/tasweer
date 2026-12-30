@@ -243,6 +243,142 @@ test('страницы одного модуля просят одно и то �
   assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, SharedModule],')
 })
 
+/** Packages with their types, as short as they can be. */
+const pack = (name, types) => ({ [`node_modules/@angular/${name}/package.json`]: `{ "name": "@angular/${name}", "types": "./index.d.ts" }`, [`node_modules/@angular/${name}/index.d.ts`]: types })
+const PACKS = {
+  ...pack('router', `declare class RouterLink { static ɵdir: i0.ɵɵDirectiveDeclaration<RouterLink, "[routerLink]", never, {}, {}, never, never, true, never>; }
+export { RouterLink };
+`),
+  ...pack('common', `declare class AsyncPipe { static ɵpipe: i0.ɵɵPipeDeclaration<AsyncPipe, "async", true>; }
+declare class CurrencyPipe { static ɵpipe: i0.ɵɵPipeDeclaration<CurrencyPipe, "currency", true>; }
+declare class NgForOf<T> { static ɵdir: i0.ɵɵDirectiveDeclaration<NgForOf<any>, "[ngFor][ngForOf]", never, {}, {}, never, never, true, never>; }
+declare class NgIf { static ɵdir: i0.ɵɵDirectiveDeclaration<NgIf, "[ngIf]", never, {}, {}, never, never, true, never>; }
+declare class CommonModule { static ɵmod: i0.ɵɵNgModuleDeclaration<CommonModule, never, [typeof NgForOf, typeof NgIf, typeof AsyncPipe], [typeof NgForOf, typeof NgIf, typeof AsyncPipe]>; }
+export { AsyncPipe, CommonModule, CurrencyPipe, NgForOf, NgForOf as NgFor, NgIf };
+`),
+}
+const SHORT = `import { Pipe } from '@angular/core';
+
+@Pipe({ name: 'short' })
+export class ShortPipe {
+  transform = (text: string) => text.slice(0, 9);
+}
+`
+test('блок приносит на другую страницу всё, что ему нужно от класса: ссылки, фильтры и условия', async (t) => {
+  const site = await shop(t, {
+    ...PACKS,
+    'src/app/short.pipe.ts': SHORT,
+    'src/app/home.ts': `import { CommonModule, CurrencyPipe } from '@angular/common';
+import { Component } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { ShortPipe } from './short.pipe';
+
+@Component({
+  selector: 'app-home',
+  imports: [CommonModule, CurrencyPipe, RouterLink, ShortPipe],
+  templateUrl: './home.html',
+})
+export class Home {}
+`,
+    'src/app/home.html': `<main>
+  <h1>Чай</h1>
+  <p *ngIf="true"><a routerLink="/tea">{{ 4.5 | currency }}</a></p>
+  <ul>
+    <li *ngFor="let one of ['a', 'b']">{{ one | short }}</li>
+  </ul>
+  <form>Просто форма</form>
+</main>
+`,
+  })
+  const carry = async (tag, place) => {
+    site.project.copy([site.id('src/app/home.html', tag)], 'c1')
+    await site.edit({ type: 'remove', id: site.id('src/app/home.html', tag) })
+    await site.project.track(() => site.project.paste(place, 'c1', 'Блок'))
+    await site.project.model()
+  }
+  await carry('p', { after: site.id('src/app/about.ts', 'p') })
+  // It goes the way that the first page had it. What nobody there needs any more is gone.
+  assert.deepEqual(await site.changes(), {
+    'src/app/home.html': ['- <p *ngIf="true"><a routerLink="/tea">{{ 4.5 | currency }}</a></p>'],
+    'src/app/home.ts': ["- import { CommonModule, CurrencyPipe } from '@angular/common';", "- import { RouterLink } from '@angular/router';", '- imports: [CommonModule, CurrencyPipe, RouterLink, ShortPipe],', "+ import { CommonModule } from '@angular/common';", '+ imports: [CommonModule, ShortPipe],'],
+    'src/app/about.ts': [
+      "+ import { CommonModule, CurrencyPipe } from '@angular/common';", "+ import { RouterLink } from '@angular/router';", '+ imports: [CommonModule, CurrencyPipe, RouterLink],',
+      '+ <p *ngIf="true"><a routerLink="/tea">{{ 4.5 | currency }}</a></p>',
+    ],
+  })
+  await carry('ul', { after: site.id('src/app/about.ts', 'p') })
+  const changes = await site.changes()
+  // A module may give more than what stands in the template.
+  assert.equal(changes['src/app/home.ts'].at(-1), '+ imports: [CommonModule],')
+  assert.ok(changes['src/app/about.ts'].includes("+ import { ShortPipe } from './short.pipe';"))
+  assert.ok(changes['src/app/about.ts'].includes('+ imports: [CommonModule, CurrencyPipe, RouterLink, ShortPipe],'))
+  // Back, one by one.
+  while (site.project.edits.length) site.project.unstage(site.project.edits.at(-1).uid)
+  assert.deepEqual(await site.changes(), {})
+})
+
+test('фильтр уходит из imports вместе с последним, кто им пользуется', async (t) => {
+  const site = await shop(t, {
+    ...PACKS,
+    'src/app/home.ts': `import { AsyncPipe, CurrencyPipe, NgFor } from '@angular/common';
+import { Component } from '@angular/core';
+
+@Component({ selector: 'app-home', imports: [AsyncPipe, CurrencyPipe, NgFor], templateUrl: './home.html' })
+export class Home {}
+`,
+    'src/app/home.html': '<main>\n  <h1>{{ price | async }}</h1>\n  <ul>\n    <li *ngFor="let one of list | async">{{ `${one | currency} за чашку` }}</li>\n  </ul>\n  <b>{{ 1 | currency }}</b>\n</main>\n',
+  })
+  for (const tag of ['h1', 'b']) await site.edit({ type: 'remove', id: site.id('src/app/home.html', tag) })
+  assert.deepEqual(Object.keys(await site.changes()), ['src/app/home.html'])
+  await site.edit({ type: 'remove', id: site.id('src/app/home.html', 'ul') })
+  assert.deepEqual((await site.changes())['src/app/home.ts'], ["- import { AsyncPipe, CurrencyPipe, NgFor } from '@angular/common';", "- @Component({ selector: 'app-home', imports: [AsyncPipe, CurrencyPipe, NgFor], templateUrl: './home.html' })", "+ @Component({ selector: 'app-home', templateUrl: './home.html' })"])
+})
+
+test('блок, часть которого знают только на прежнем месте, не переезжает', async (t) => {
+  const site = await shop(t, {
+    ...MODULES,
+    'src/app/hint.directive.ts': "import { Directive } from '@angular/core';\n\n@Directive({ selector: '[appHint]', standalone: false })\nexport class HintDirective {}\n",
+    'src/app/app.module.ts': MODULES['src/app/app.module.ts'].replace('[AppComponent],\n  imports', '[AppComponent, HintDirective],\n  imports').replace("'./app.component';\n", "'./app.component';\nimport { HintDirective } from './hint.directive';\n"),
+    'src/app/app.component.html': '<main>\n  <h1>Чай</h1>\n  <p appHint>Подсказка</p>\n</main>\n',
+  })
+  site.project.copy([site.id('src/app/app.component.html', 'p')], 'c1')
+  await assert.rejects(site.project.track(() => site.project.paste({ after: site.id('src/app/about.ts', 'h1') }, 'c1', 'Блок')), /есть только на прежнем месте/)
+  assert.deepEqual(site.project.edits, [])
+  // Where it is known it may be twice.
+  await site.project.track(() => site.project.paste({ after: site.id('src/app/app.component.html', 'h1') }, 'c1', 'Блок'))
+  assert.deepEqual(await site.changes(), { 'src/app/app.component.html': ['+ <p appHint>Подсказка</p>'] })
+})
+
+test('между двумя компонентами одного файла блок переезжает со всем, что ему нужно', async (t) => {
+  const one = (name, imports, inner) => `@Component({\n  selector: 'app-${name.toLowerCase()}',${imports}\n  template: \`<main><h1>${name}</h1>${inner}</main>\`,\n})\nexport class ${name} {}\n`
+  const site = await shop(t, { ...PACKS, 'src/app/two.ts': `import { Component } from '@angular/core';\nimport { RouterLink } from '@angular/router';\n\n${one('First', '\n  imports: [RouterLink],', '<p><a routerLink="/tea">Чай</a></p>')}\n${one('Second', '', '')}` })
+  await site.edit({ type: 'move', id: site.id('src/app/two.ts', 'p'), place: { after: site.id('src/app/two.ts', 'h1', 1) } })
+  const { after } = (await site.project.output())[0]
+  assert.match(after, /selector: 'app-first',\n {2}template[^]*selector: 'app-second',\n {2}imports: \[RouterLink\],/)
+})
+
+test('класс, который называет компонент сам, не остаётся без его импорта', async (t) => {
+  const site = await shop(t, {
+    'src/app/about.ts': `import { Component, ViewChild } from '@angular/core';
+import { Card } from './ui/card';
+
+@Component({
+  selector: 'app-about',
+  imports: [Card],
+  template: \`
+    <h1>О нас</h1>
+    <app-card title="Улун">С гор</app-card>
+  \`,
+})
+export class About {
+  @ViewChild(Card) card?: Card;
+}
+`,
+  })
+  await site.edit({ type: 'remove', id: site.id('src/app/about.ts', 'Card') })
+  assert.deepEqual(await site.changes(), { 'src/app/about.ts': ['- imports: [Card],', '- <app-card title="Улун">С гор</app-card>'] })
+})
+
 test('правка, которая не удалась на полпути, не оставляет ничего', async (t) => {
   const { project, id, edit } = await shop(t)
   await edit({ type: 'text', id: id('src/app/home.html', 'h1'), index: 0, value: 'Кофе' })

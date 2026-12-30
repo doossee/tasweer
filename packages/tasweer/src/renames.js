@@ -147,6 +147,7 @@ export function editAt(edit, moved) {
   if (edit.place) at((next.place = { ...edit.place }), Object.keys(edit.place))
   if (edit.picture) at((next.picture = { ...edit.picture, ...(edit.picture.files && { files: edit.picture.files.map((one) => placeAt(one, moved)) }) }), ['file', 'was'])
   if (edit.needs) next.needs = edit.needs.map(taken)
+  if (edit.brings) for (const one of (next.brings = edit.brings.map((one) => ({ ...one })))) at(one, ['key', 'by'])
   if (edit.patch) next.patch = codeAt(edit.patch, edit.file, file, moved)
   if (edit.space) next.space = spaceAt(edit.space, edit.file, file)
   if (edit.like) next.like = editAt(edit.like, moved)

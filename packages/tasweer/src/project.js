@@ -45,7 +45,7 @@ import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { readAs } from './sveltefile.js'
 import { stockOf, themeOf } from './theme.js'
-import { asksOf } from './uses.js'
+import { asksOf, bringing, helpsIn } from './uses.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 const newId = () => randomBytes(4).toString('hex')
@@ -1400,7 +1400,7 @@ export class Project {
    * The source of a block for a place somewhere else, with everything it needs there. `live` is its module, now or as it was when the block was copied.
    * With `bare` the condition it is shown on stays behind.
    */
-  async packed(live, id, place, mods, bare = false) {
+  async packed(live, id, place, mods, { helps, bare = false } = {}) {
     const element = present(live, id)
     const node = (!bare && element.whole) || element.node
     const target = fileOf(addressOf(place))
@@ -1433,10 +1433,11 @@ export class Project {
         needs.push({ component: name, imported: exported[0], importPath: relativeImport(target, live.file), typeOnly })
       }
     }
+    const brings = isAngular ? bringing(helps ?? helpsIn(live, element), node, there, goal.owner) : null
     const text = unmarked(cut(live, node, startOf(live, element.listNode, node)))
     // Without its condition: in Vue that stands in the tag itself.
     const { by } = element.node.branch ?? {}
-    if (isAngular && penFor(live).around(node.start)) return { code: outOfQuotes(text), lang: 'angular', needs }
+    if (isAngular) return { code: penFor(live).around(node.start) ? outOfQuotes(text) : text, lang: 'angular', needs, ...brings }
     const code = bare && by ? text.replace(new RegExp(`\\s+${live.code.slice(by.start, by.end).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '') : text
     return { code, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
   }
@@ -1456,7 +1457,7 @@ export class Project {
       const mod = mods.get(fileOf(id))
       const live = mod && this.live(mod)
       if (!live?.elements.has(id)) throw missing(id)
-      return { id, live }
+      return { id, live, ...(langOf(live) === 'angular' && { helps: helpsIn(live, live.elements.get(id)) }) }
     })
     this.clip = { id: clip, blocks }
   }
@@ -1467,14 +1468,14 @@ export class Project {
     const files = []
     let select = null
     let left
-    for (const { id, live } of this.clip.blocks) {
+    for (const { id, live, helps } of this.clip.blocks) {
       const { mods } = this.scan()
       const asks = live.elements.get(id)?.whole?.expression
-      const ready = await this.packed(live, id, place, mods).catch((error) => {
+      const ready = await this.packed(live, id, place, mods, { helps }).catch((error) => {
         const { start, end } = asks?.test ?? asks?.left ?? {}
         if (!asks || !(error instanceof EditError)) throw error
         left = live.code.slice(start, end)
-        return this.packed(live, id, place, mods, true)
+        return this.packed(live, id, place, mods, { helps, bare: true })
       })
       const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id })
       files.push(...born.files)
@@ -2243,6 +2244,9 @@ export class Project {
     // The first import of a page gives it a script, and that is to be one like those of the other files.
     if (live.sfc && !live.sfc.setup && this.isTyped(mods)) edit.typed = live.sfc.typed = true
     if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
+    // Two classes of Angular may stand in one file, and each of them knows only what it has taken.
+    const [from, to] = [edit.id, edit.place && addressOf(edit.place)].map((id) => live.elements.get(id))
+    if (edit.type === 'move' && langOf(live) === 'angular' && from && to && from.owner !== to.owner) Object.assign(edit, bringing(helpsIn(live, from), from.whole ?? from.node, live, to.owner))
     const styled = edit.type === 'class' && live.elements.get(edit.target)
     if (styled && !styled.hasClassName) {
       const [file, name] = (await this.componentKey(styled.tag, live, mods))?.split('#') ?? []

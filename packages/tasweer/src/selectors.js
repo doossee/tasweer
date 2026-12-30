@@ -139,7 +139,9 @@ export function readSelector(text) {
 const isKnownBy = ({ tag, attrs, classes, not }, el) =>
   (!tag || tag === el.tag) && attrs.every(([name, value]) => el.attrs.has(name) && (!value || el.attrs.get(name) === value)) && classes.every((cls) => el.classes.includes(cls)) && !not.some((one) => isKnownBy(one, el))
 
-const [ENDS, DECLARED] = [/^(?:\.\/)?|\.d\.[cm]?ts$/g, /ɵɵ(Component|Directive|NgModule)Declaration<(?:\w+\.)?([\w$]+)(?:<[^"]*?>)?,\s*(?:"((?:[^"\\]|\\.)*)"|never)([^;]*)/g]
+const [ENDS, DECLARED] = [/^(?:\.\/)?|\.d\.[cm]?ts$/g, /ɵɵ(Component|Directive|Pipe|NgModule)Declaration<(?:\w+\.)?([\w$]+)(?:<[^"]*?>)?,\s*(?:"((?:[^"\\]|\\.)*)"|never)([^;]*)/g]
+/** `export { NgForOf as NgFor }`: one class by two names. */
+const RENAMED = /(?<=export\s*\{[^}]*)\b([\w$]+) as ([\w$]+)/g
 /** What packages tell of their classes, by the folders that the types lie in. */
 const packages = new Map()
 /** All classes of a package that templates may know. Its types say what each of them is known by. */
@@ -162,14 +164,18 @@ function typesOf(root, source) {
     if (!at) return found
     const folder = path.dirname(path.join(home, at))
     const stem = path.basename(at).replace(ENDS, '')
+    const renamed = []
     for (const one of fs.readdirSync(folder, { recursive: parts.length > 0 || folder !== home })) {
       if (!/\.d\.[cm]?ts$/.test(one)) continue
       const text = fs.readFileSync(path.join(folder, one), 'utf8')
+      // Its other files call things by letters for each other.
+      if (one === path.basename(at)) renamed.push(...text.matchAll(RENAMED))
       for (const [, kind, name, selector, rest] of text.matchAll(DECLARED)) {
         if (found.has(name) && !one.startsWith(stem)) continue
         found.set(name, { kind, selector: selector ?? null, ...(kind === 'NgModule' && { gives: [...rest.slice(rest.lastIndexOf('[')).matchAll(/typeof\s+(?:\w+\.)?([\w$]+)/g)].map((m) => m[1]) }) })
       }
     }
+    for (const [, name, other] of renamed) if (found.has(name) && !found.has(other)) found.set(other, Object.assign(found.get(name), { names: [name, ...(found.get(name).names ?? []).slice(1), other] }))
   } catch (error) {
     if (!(error instanceof SyntaxError) && !error.code) throw error
   }
@@ -205,7 +211,8 @@ function readFile(file, code) {
     const { name, kind, meta } = one
     const [template] = filesIn(file, said(meta, 'templateUrl'))
     return {
-      one, file, name, kind, selector: textOf(said(meta, 'selector')), template: template ?? null,
+      // A pipe is known by its name: `| fileSize`.
+      one, file, name, kind, selector: textOf(said(meta, kind === 'Pipe' ? 'name' : 'selector')), template: template ?? null,
       sheets: filesIn(file, said(meta, 'styleUrl'), ...(said(meta, 'styleUrls')?.elements ?? [])),
       uses: namesIn(said(meta, 'imports')), gives: namesIn(said(meta, 'exports')), holds: namesIn(said(meta, 'declarations')),
       isApart: kind !== 'NgModule' && said(meta, 'standalone')?.value === false,
@@ -227,7 +234,7 @@ export const takenIn = (file, code) => takenBy(readFile(file, code))
  * All classes of a project that its templates may know.
  * @typedef {object} Known what a tag stands for
  * @property {string} name the class
- * @property {'Component' | 'Directive'} kind
+ * @property {'Component' | 'Directive' | 'Pipe'} kind
  * @property {string | null} file where it is made. Null for one that comes from a package
  * @property {string | null} source the package that it comes from
  */
@@ -249,6 +256,7 @@ export class Selectors {
     this.halves = new Map()
     this.byTag = new Map()
     this.byAttr = new Map()
+    this.byPipe = new Map()
     this.others = []
     const read = [...codes].map(([file, code]) => [file, readFile(file, code)])
     for (const [file, { rev, all, imports, ast }] of read) {
@@ -282,6 +290,7 @@ export class Selectors {
   }
 
   add(selector, known) {
+    if (known.kind === 'Pipe') return void this.byPipe.set(selector, [...(this.byPipe.get(selector) ?? []), known])
     for (const way of readSelector(selector)) {
       const [group, key] = way.tag ? [this.byTag, way.tag] : way.attrs.length ? [this.byAttr, way.attrs[0][0]] : [null, null]
       const one = { way, known }
@@ -373,20 +382,32 @@ export class Selectors {
     return (made?.isApart && [...this.classes.values()].find(({ kind, gives }) => kind === 'NgModule' && gives.includes(one.name))) || one
   }
 
+  /** All that a template knows once its class takes this. A module hands on what it gives, and `export const CARD = [Card, CardTitle]` all that it lists. */
+  comesWith(key, found = new Set()) {
+    if (!key || found.has(key)) return found
+    found.add(key)
+    const [file, name] = key.split('#')
+    if (this.taken.has(key)) for (const next of this.taken.get(key)?.gives ?? this.taken.get(key)?.names ?? []) this.comesWith(`${file}#${next}`, found)
+    else if (/\.[cm]?ts$/.test(file)) for (const next of this.classes.get(key)?.gives ?? this.read(file)?.lists.get(name) ?? []) this.comesWith(this.keyOf(file, next), found)
+    return found
+  }
   /** All that the template of a class knows, by where it is made: what it takes, and what comes with that. */
   reaches(one) {
-    const found = new Set()
-    const add = (key) => {
-      if (!key || found.has(key)) return
-      found.add(key)
-      const [file, name] = key.split('#')
-      if (this.taken.has(key)) for (const next of this.taken.get(key)?.gives ?? []) add(`${file}#${next}`)
-      // A module hands on what it gives, and `export const CARD = [Card, CardTitle]` all that it lists.
-      else if (/\.[cm]?ts$/.test(file)) for (const next of this.classes.get(key)?.gives ?? this.read(file)?.lists.get(name) ?? []) add(this.keyOf(file, next))
-    }
     const taker = this.takerOf(one)
-    for (const name of [...(taker?.uses ?? []), ...(taker?.holds ?? [])]) add(this.keyOf(taker.file, name))
+    const found = new Set()
+    for (const name of [...(taker?.uses ?? []), ...(taker?.holds ?? [])]) this.comesWith(this.keyOf(taker.file, name), found)
     return found
+  }
+  /** What another class has to take for its template to know this too, the way that this class has it: the thing itself, or the module that it comes with. Null when nobody hands it on. */
+  sourceOf(one, key) {
+    const taker = this.takerOf(one)
+    // A list that is made in the file of the class is for nobody else.
+    const ways = (taker?.uses ?? []).filter((name) => this.read(taker.file)?.imports.has(name) || this.classes.has(`${taker.file}#${name}`)).map((name) => this.keyOf(taker.file, name))
+    const way = ways.find((at) => at === key) ?? ways.find((at) => this.comesWith(at).has(key))
+    if (way) return way
+    const made = this.classes.get(key)
+    const giver = made && this.giverOf(made)
+    return giver && (giver !== made || !made.isApart) ? `${giver.file}#${giver.name}` : null
   }
 
   /** How a file of the project gets something: the way that most of the others do it, or right from where it is made. */

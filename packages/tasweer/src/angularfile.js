@@ -72,13 +72,25 @@ function piped(code) {
   const pipes = []
   const around = []
   let here = { isPiped: false, asks: 0 }
+  // Words between backticks may have values among them, `${price | number} zł`, and those are code again.
+  const words = (at) => {
+    while (++at < code.length && code[at] !== '`') {
+      if (code[at] === '\\') at++
+      else if (code[at] === '$' && code[at + 1] === '{') return around.push(here), (here = { isPiped: false, asks: 0, isAmongWords: true }), at + 1
+    }
+    return at
+  }
   for (let at = 0; at < code.length; at++) {
     const letter = code[at]
     const next = code[at + 1]
-    if (/["'`]/.test(letter)) while (++at < code.length && code[at] !== letter) at += code[at] === '\\'
+    if (letter === '`') at = words(at)
+    else if (/["']/.test(letter)) while (++at < code.length && code[at] !== letter) at += code[at] === '\\'
     else if (/[([{]/.test(letter)) around.push(here), (here = { isPiped: false, asks: 0 })
-    else if (/[)\]}]/.test(letter)) here = around.pop() ?? here
-    else if (letter === '|' && next === '|') at++
+    else if (/[)\]}]/.test(letter)) {
+      const { isAmongWords } = here
+      here = around.pop() ?? here
+      if (isAmongWords) at = words(at)
+    } else if (letter === '|' && next === '|') at++
     else if (letter === '|') pipes.push(at), (letters[at] = ','), (here.isPiped = true)
     else if (letter === '?' && (next === '?' || (next === '.' && !/\d/.test(code[at + 2] ?? '')))) at++
     else if (letter === '?') here.asks++
@@ -140,6 +152,16 @@ function piecesOf(code) {
   return found
 }
 
+/** What an attribute with a star says to its directive, by the names that Angular gives it: `*ngFor="let row of rows; trackBy: idOf"` is `ngFor`, `ngForOf` and `ngForTrackBy`. */
+function toldBy({ name, value }) {
+  const own = name.slice(1)
+  const keys = piecesOf(value).flatMap(({ text }, i) => {
+    const rest = text.replace(/^let\s+[\w$]+(\s*=\s*[\w$]+)?[\s,]*/, '')
+    return (i || rest !== text) && /^[\w$]/.test(rest) ? [rest.match(/^[\w$]+/)[0]] : []
+  })
+  return [own, ...keys.map((key) => own + key[0].toUpperCase() + key.slice(1))]
+}
+
 class Markup extends Places {
   /** @param {{ flat?: boolean, near?: string[] }} how `near` are the names that the class of the template takes */
   constructor(code, { flat = false, near = [] } = {}) {
@@ -149,6 +171,11 @@ class Markup extends Places {
     this.quoted = []
     /** Classes that the tags stand for, by their names. */
     this.used = new Map()
+    /**
+     * Everything that the template may have from its class, with the place that shows it: components, directives and pipes. `isTag` is what a tag stands for.
+     * @type {{ at: number, one: import('./selectors.js').Known, isTag?: boolean }[]}
+     */
+    this.helps = []
   }
 
   opaque = (start, end, more = {}) => ({ type: 'OpaqueExpression', raw: this.code.slice(start, end), ...more, ...this.at(start, end) })
@@ -159,6 +186,7 @@ class Markup extends Places {
     const own = this.code.slice(start, end)
     if (!own.trim()) return { type: 'JSXEmptyExpression', raw: own, ...this.at(start, end) }
     const { text, pipes } = piped(own)
+    if (!this.flat) for (const at of pipes) for (const one of tags().byPipe.get(own.slice(at + 1).match(/^\s*([\w$]+)/)?.[1]) ?? []) this.helps.push({ at: start + at, one })
     try {
       const made = parseExpression(before + text + after, this.how(start, before.length))
       return plain(withPipes(made, pipes.map((at) => start + at)))
@@ -191,12 +219,17 @@ class Markup extends Places {
   }
 
   /** What a tag stands for: a component, or an element that a directive of the project dresses. Two versions of a file are compared by what is written there. */
-  meant(tag, attrs) {
+  meant(tag, attrs, at) {
     if (this.flat) return null
     const given = new Map(attrs.filter(({ name }) => !/^[*#@]|^(ref|let)-/.test(name)).map(({ name, value }) => [signOf(name).name, value]))
-    const one = tags().meant({ tag, attrs: given, classes: (given.get('class') ?? '').split(/\s+/) }, this.near).find(({ kind, file, name }) => kind === 'Component' || (file && tags().classes.get(`${file}#${name}`).isDressed))
+    const all = tags().meant({ tag, attrs: given, classes: (given.get('class') ?? '').split(/\s+/) }, this.near)
+    // `*ngFor="let row of rows"` is a directive as well, on a template that Angular puts around the tag.
+    const star = attrs.find(({ name }) => name.startsWith('*'))
+    const around = star ? tags().meant({ tag: 'ng-template', attrs: new Map(toldBy(star).map((name) => [name, ''])), classes: [] }, this.near) : []
+    const one = all.find(({ kind, file, name }) => kind === 'Component' || (file && tags().classes.get(`${file}#${name}`).isDressed)) ?? null
+    for (const each of [...all, ...around]) this.helps.push({ at, one: each, isTag: each === one })
     if (one) this.used.set(one.name, one)
-    return one ?? null
+    return one
   }
 
   /** The value of an attribute between its quotes: words, or words with values among them. */
@@ -251,7 +284,7 @@ class Markup extends Places {
     const [, openEnd] = offsetOf(node.startSourceSpan)
     const tag = node.name.replace(/^:[^:]*:/, '')
     const ends = node.endSourceSpan && node.endSourceSpan.start.offset >= openEnd ? offsetOf(node.endSourceSpan) : null
-    const meant = this.meant(tag, node.attrs)
+    const meant = this.meant(tag, node.attrs, start)
     const isComponent = Boolean(meant)
     const children = this.children(node.children, true)
     // A tag that nobody has ended goes as far as what is in it.
@@ -322,7 +355,8 @@ class Markup extends Places {
         out.push(this.container(this.expression(start + 2, end - 2), start, end))
       } else if (/\{\{[^]*\}\}/.test(parts[0])) {
         words(start)
-        out.push(this.container(this.opaque(start, end), start, end))
+        const values = [...this.code.slice(start, end).matchAll(/\{\{([^]*?)\}\}/g)].map(({ index, 1: { length } }) => this.expression(start + index + 2, start + index + 2 + length))
+        out.push(this.container(this.opaque(start, end, { values }), start, end))
       } else if (end > start) {
         from ??= start
         value += parts[0]
@@ -331,6 +365,13 @@ class Markup extends Places {
     }
     words(last)
     return out
+  }
+
+  /** The values that a plural form asks for, `{count, plural, =1 {one cup} other {{{ count }} cups}}`. Its words stay as they are. */
+  askedIn(node) {
+    if (kindOf(node) === 'Expansion') return [this.expression(...offsetOf(node.switchValueSourceSpan)), ...node.cases.flatMap(({ expression }) => expression.flatMap((one) => this.askedIn(one)))]
+    const own = kindOf(node) === 'Text' ? this.texts([node], false) : (node.attrs ?? []).map((one) => this.value(one))
+    return [...own.flatMap((one) => (one?.type === 'JSXExpressionContainer' ? [one.expression] : [])), ...(node.children ?? []).flatMap((one) => this.askedIn(one))]
   }
 
   /** @param {boolean} isElement whether they stand right between the tags of an element, and not in a block */
@@ -345,7 +386,7 @@ class Markup extends Places {
         while (i + 1 < nodes.length && kindOf(nodes[i + 1]) === 'Text') all.push(nodes[++i])
         out.push(...this.texts(all, isElement))
       } else if (kind === 'Comment') out.push(this.container({ type: 'JSXEmptyExpression', raw: node.value, ...this.at(start, end) }, start, end))
-      else if (kind === 'Expansion') out.push(this.container(this.opaque(start, end), start, end))
+      else if (kind === 'Expansion') out.push(this.container(this.opaque(start, end, { values: this.askedIn(node) }), start, end))
       else if (kind === 'LetDeclaration') out.push(this.named(node))
       else if (kind === 'Block') {
         const parts = this.partsOf(nodes, i)
@@ -579,7 +620,7 @@ function parseClasses(code, file, flat) {
     for (const member of one.node.body.body) plain(member)
     const shown = shownBy(one, markup, part, isDressed)
     const body = hidden({ type: 'BlockStatement', body: [...one.node.body.body.map(lineOf), { type: 'ReturnStatement', argument: shown, start: shown.start, end: shown.end, loc: shown.loc }], directives: [], ...place }, { sfc: true })
-    made.set(one.node, hidden({ type: 'FunctionDeclaration', id: one.node.id, body, leadingComments: one.line.leadingComments, ...place }, { params, kind: one.kind, settings: one.meta, uses: markup.used }))
+    made.set(one.node, hidden({ type: 'FunctionDeclaration', id: one.node.id, body, leadingComments: one.line.leadingComments, ...place }, { params, kind: one.kind, settings: one.meta, whole: one.node, uses: markup.used, helps: markup.helps }))
     for (const [name, two] of markup.used) used.set(name, two)
     quoted.push(...markup.quoted)
   }
@@ -611,7 +652,7 @@ function parseTemplate(code, file, flat) {
   const name = by?.name ?? nameOfTemplate(file)
   // What its class has is known here, and nowhere else.
   const body = hidden({ type: 'BlockStatement', body: [{ type: 'ReturnStatement', argument: shown, start: from, end: to, loc: markup.at(from, to).loc }], directives: [], ...all }, { sfc: true, made: by?.members ?? [] })
-  const fn = hidden({ type: 'FunctionDeclaration', id: id(name), body, ...all }, { params: by?.params ?? [], kind: 'Component', uses: markup.used })
+  const fn = hidden({ type: 'FunctionDeclaration', id: id(name), body, ...all }, { params: by?.params ?? [], kind: 'Component', uses: markup.used, helps: markup.helps })
   return hidden(fileOf([fn]), { types: by?.types(), sfc: { lang: 'angular', name, options: null, uses: markup.used, quoted: markup.quoted, strings: [], setup: null, plain: null, template: { start: from, end: to }, head: 0, importEnd: null, by, imports: importsOf(markup.used, file) } })
 }
 
