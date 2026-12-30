@@ -110,10 +110,10 @@ export function stringsInDart(code) {
   return stringsIn(code, tree.list).map((one) => ({ ...one, line: lineAt(one.start) }))
 }
 
-/** Other words in a string, between the quotes and with the blanks at both ends that were there. */
-export function writeString(code, { start, end, value, dart }, words) {
-  const text = value.match(/^\s*/)[0] + words + value.match(/\s*$/)[0]
-  const { raw, quote } = dart.pieces[0]
-  const inside = written(text, { raw, quote })
-  return code.slice(0, start) + (inside === null ? stringOf(text, code) : `${raw ? 'r' : ''}${quote}${inside}${quote}`) + code.slice(end)
+/** A string that says these words, between the quotes that this one has. */
+export function stringLike({ pieces: [{ raw, quote }] }, words, code) {
+  const inside = written(words, { raw, quote })
+  return inside === null ? stringOf(words, code) : `${raw ? 'r' : ''}${quote}${inside}${quote}`
 }
+/** Other words in a string, between the quotes and with the blanks at both ends that were there. */
+export const writeString = (code, { start, end, value, dart }, words) => code.slice(0, start) + stringLike(dart, value.match(/^\s*/)[0] + words + value.match(/\s*$/)[0], code) + code.slice(end)

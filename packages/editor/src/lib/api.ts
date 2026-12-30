@@ -8,7 +8,7 @@ import type { Away } from './dragged'
  * `coded` are the classes on the page that come from elsewhere. Where only some properties can be changed, `can` names them, and `busy` those that the code picks itself.
  * `units` tell what new sizes are counted in there, when that is not pixels.
  */
-export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; units?: Units }
+export type Slot = { target: string; classes: string; parts?: (string | (string | null)[])[]; picked?: (number | null)[]; coded?: string; can?: string[]; busy?: string[]; /** Sides where something in it keeps the room, `pl`, as an icon at the beginning of a field does. */ taken?: string[]; /** Settings of the component that a property goes by: a copy can say it itself, and has to where that is `busy`. */ asks?: Record<string, string[]>; /** Those that the copy on the page does say. */ own?: Record<string, string[]>; units?: Units }
 /** What sizes are counted in, by their kinds: an app may have `16.w`, which grows with the screen. */
 export type Units = Partial<Record<SizeKind, string>>
 
@@ -138,7 +138,7 @@ export type Cva = {
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
-export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string }
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean }
 
 export type ComponentInfo = {
   key: string
@@ -156,6 +156,8 @@ export type ComponentInfo = {
   takesClass: boolean
   takesChildren: boolean
   props: Prop[]
+  /** A whole page, however many ways lead to it. */
+  page?: boolean
 }
 
 /** Something the insert menu offers: a component alone or a family that works together. */
@@ -294,8 +296,11 @@ export type EditInput =
   | (Shown & { type: 'picture'; gone: true; index?: number; itself?: undefined; drawn?: undefined })
   /** A file in the place of a drawing that the code holds itself. */
   | (Pick<Shown, 'ids' | 'lines'> & Photo & { type: 'picture'; drawn: Standing })
-  /** `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before. */
-  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string }
+  /**
+   * `alone`: only the state on the page changes, and the others keep what they had of these classes, which are those from before.
+   * `room` is how much an app shows inside and outside of a widget that is told none of it.
+   */
+  | { type: 'class'; target: string; picked?: Slot['picked']; changes: Changes; alone?: string; room?: Partial<Record<'p' | 'm', Partial<Record<'t' | 'r' | 'b' | 'l', number>>>> }
   | { type: 'replace'; id: string; componentKey: string; props: Record<string, string | null> }
   | { type: 'variant'; cva: string; group: string; name: string; classes: string }
   /** Another colour of the whole site, or other corners. `name` is what it is called there, and `also` are other places that say the same. */

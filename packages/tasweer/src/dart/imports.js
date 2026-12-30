@@ -23,14 +23,29 @@ export const stringOf = (value, code) => {
   return quote + written(value, { raw: false, quote }) + quote
 }
 
-/** How a file names a library: a file of the same project by the way from one to the other, where it does so with others. */
+/**
+ * How files of a project name each other: by the package that they are in, by the way from one to the other, or by the way from the top, `/pages/home.dart`.
+ * @param {string[]} uris
+ * @param {string} own what the first of these begins with
+ * @returns {'whole' | 'near' | 'top' | null} null when none of them is of the project
+ */
+export function wayOf(uris, own) {
+  const count = { near: 0, top: 0, whole: 0 }
+  for (const uri of uris) if (uri.startsWith(own)) count.whole++; else if (!/^\w+:/.test(uri)) count[uri.startsWith('/') ? 'top' : 'near']++
+  const [[way, most]] = Object.entries(count).sort(([, a], [, b]) => b - a)
+  return most ? way : null
+}
+/** How a file names a library: a file of the same project the way it does with others, or as most of the project does. */
 function addressFor(mod, uri) {
-  const { root, name, isRelative } = librariesNow()
+  const { root, name, way } = librariesNow()
   const own = `package:${name}/`
   if (!uri.startsWith(own) || !mod.file.startsWith('lib/')) return uri
-  const lines = mod.importNodes.map(uriOf)
-  if (lines.some((line) => rank(line) === 2) || (isRelative && !lines.some((line) => line.startsWith(own)))) return path.posix.relative(path.posix.dirname(`${root}/${mod.file}`), `${root}/lib/${uri.slice(own.length)}`)
-  return uri
+  const file = uri.slice(own.length)
+  switch (wayOf(mod.importNodes.map(uriOf), own) ?? way) {
+    case 'near': return path.posix.relative(path.posix.dirname(`${root}/${mod.file}`), `${root}/lib/${file}`)
+    case 'top': return `/${file}`
+    default: return uri
+  }
 }
 
 function addLine(s, mod, uri, tail = '') {

@@ -3,7 +3,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { EditError } from '../src/errors.js'
-import { answerTo, greetingIn } from '../src/flutter/keeper.js'
 import { placesOf, Shadow, usedOn } from '../src/flutter/shadow.js'
 import { deskFor, pageWith, shop } from './flutter.js'
 
@@ -53,6 +52,48 @@ test('вид блока пишется туда, где его держит Flut
   // Everything around it that was made once goes on being that, piece by piece.
   [`const Card(child: Padding(padding: EdgeInsets.all(8), child: Text('а')))`, { '/color': 'text-primary' }, `Card(child: Padding(padding: const EdgeInsets.all(8), child: Text('а', style: TextStyle(color: Theme.of(context).colorScheme.primary))))`, { tag: 'Text' }],
 ]))
+
+test('новое значение пишется так же, как было написано прежнее', () => looks([
+  // FlutterFlow writes all of its paddings this way.
+  [`Padding(padding: EdgeInsetsDirectional.fromSTEB(24.0, 0.0, 24.0, 0.0), child: Text('а'))`, { '/pl': 'pl-48' }, `Padding(padding: EdgeInsetsDirectional.fromSTEB(48.0, 0.0, 24.0, 0.0), child: Text('а'))`],
+  [`const Padding(padding: EdgeInsets.fromLTRB(8, 4, 8, 4), child: Text('а'))`, { '/pb': 'pb-12' }, `const Padding(padding: EdgeInsets.fromLTRB(8, 4, 8, 12), child: Text('а'))`],
+  [`Padding(padding: EdgeInsetsDirectional.fromSTEB(24.0, 0.0, 24.0, 0.0), child: Text('а'))`, { '/px': 'px-16', '/py': 'py-16' }, `Padding(padding: const EdgeInsetsDirectional.all(16.0), child: Text('а'))`],
+  [`Padding(padding: EdgeInsets.all(12.0), child: Text('а'))`, { '/px': 'px-20' }, `Padding(padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0), child: Text('а'))`],
+  [`Padding(padding: EdgeInsets.only(left: 12.5, /* as on the drawing */ top: 4), child: Text('а'))`, { '/pl': 'pl-16' }, `Padding(padding: EdgeInsets.only(left: 16, /* as on the drawing */ top: 4), child: Text('а'))`],
+  [`Container(width: 48.0, height: 48.0, decoration: BoxDecoration(borderRadius: BorderRadius.circular(8.0)))`, { '/w': 'w-72', '/h': 'h-[60.5px]', '/radius': 'rounded-12' }, `Container(width: 72.0, height: 60.5, decoration: BoxDecoration(borderRadius: BorderRadius.circular(12.0)))`],
+]))
+
+test('что не прочитать, стоит в коде как стояло, пока меняется остальное', () => looks([
+  // A phone keeps room for its bars, and only the code can ask how much.
+  [`Container(padding: EdgeInsets.only(left: 8, top: MediaQuery.of(context).padding.top + 16))`, { '/pl': 'pl-20' }, `Container(padding: EdgeInsets.only(left: 20, top: MediaQuery.of(context).padding.top + 16))`],
+  [`Container(padding: EdgeInsets.fromLTRB(16, 8, 16, media.viewInsets.bottom))`, { '/px': 'px-20' }, `Container(padding: EdgeInsets.fromLTRB(20, 8, 20, media.viewInsets.bottom))`, { before: '    final media = MediaQuery.of(context);\n' }],
+  [`Container(padding: EdgeInsets.symmetric(horizontal: 16, vertical: spaceOf(context)))`, { '/pl': 'pl-20' }, `Container(padding: EdgeInsets.only(left: 20, top: spaceOf(context), right: 16, bottom: spaceOf(context)))`],
+  [`Container(padding: EdgeInsets.symmetric(horizontal: 16, vertical: spaceOf(context)))`, { '/py': 'py-4' }, `Container(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4))`],
+  // The colour of a line may be picked by the code, and each line may have its own.
+  [`Container(decoration: BoxDecoration(border: Border.all(color: isNew ? Colors.red : Colors.white)))`, { '/borderWidth': 'border-4' }, `Container(decoration: BoxDecoration(border: Border.all(color: isNew ? Colors.red : Colors.white, width: 4)))`],
+  [`Container(decoration: BoxDecoration(border: Border(top: BorderSide(color: Colors.red), bottom: BorderSide(color: Colors.white, width: 3))))`, { '/borderT': 'border-t-4' }, `Container(decoration: BoxDecoration(border: const Border(top: BorderSide(color: Colors.red, width: 4), bottom: BorderSide(color: Colors.white, width: 3))))`],
+  [`Container(decoration: BoxDecoration(border: Border.all(color: colorOf(context), width: 2)))`, { '/borderB': 'border-b-0' }, `Container(decoration: BoxDecoration(border: Border(top: BorderSide(color: colorOf(context), width: 2), right: BorderSide(color: colorOf(context), width: 2), left: BorderSide(color: colorOf(context), width: 2))))`],
+  // What it is told besides goes on, and so does the way in which somebody has written a colour.
+  [`Container(decoration: BoxDecoration(border: Border.all(color: Color(0xffe5e7eb), width: 1.0, strokeAlign: BorderSide.strokeAlignOutside)))`, { '/borderWidth': 'border-4' }, `Container(decoration: BoxDecoration(border: Border.all(color: Color(0xffe5e7eb), width: 4.0, strokeAlign: BorderSide.strokeAlignOutside)))`],
+  [`ElevatedButton(style: ElevatedButton.styleFrom(side: BorderSide(color: colorOf(context))), child: Text('а'), onPressed: null)`, { '/borderWidth': 'border-2' }, `ElevatedButton(style: ElevatedButton.styleFrom(side: BorderSide(color: colorOf(context), width: 2)), child: Text('а'), onPressed: null)`],
+]))
+
+test('сторону, о которой решает телефон или код, поменять нельзя, а остальные можно', async () => {
+  for (const [widget, tag, can, busy] of [
+    [`Padding(padding: EdgeInsets.only(left: 8, top: MediaQuery.of(context).padding.top), child: Text('а'))`, 'Padding', 'px pl pr pb', 'p py pt'],
+    [`Padding(padding: EdgeInsets.fromLTRB(8, 8, 8, isBig ? 8 : 4), child: Text('а'))`, 'Padding', 'px pl pt pr', 'p py pb'],
+    [`Padding(padding: MediaQuery.of(context).viewInsets, child: Text('а'))`, 'Padding', '', 'p px py pl pt pr pb'],
+    [`SizedBox(height: MediaQuery.paddingOf(context).top, child: Text('а'))`, 'SizedBox', 'w', 'h'],
+    // The width of the screen is only a size: another one may take its place.
+    [`SizedBox(width: MediaQuery.of(context).size.width, child: Text('а'))`, 'SizedBox', 'w h', ''],
+  ]) {
+    lab.put('lib/page.dart', pageWith(widget))
+    lab.project.load({ edits: [], sources: {} })
+    const { className } = (await lab.project.model()).elements[lab.at('lib/page.dart', tag)]
+    const about = (properties) => properties.filter((property) => /^(p\w?|w|h)$/.test(property)).join(' ')
+    assert.deepEqual([about(className.can), about(className.busy)], [can, busy], widget)
+  }
+})
 
 test('раскладка меняется порядком, выравниванием и отступами', () => looks([
   [`Row(children: [Text('а'), Text('б')])`, { '/gap': 'gap-8', '/justify': 'justify-between', '/items': 'items-start' }, `Row(spacing: 8, mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.start, children: [Text('а'), Text('б')])`],
@@ -172,6 +213,21 @@ test('новое вставляется готовым: со словами дл
   await assert.rejects(changes((at) => ({ type: 'insert', block: 'text', place: { after: at(HOME, 'AppBar') } })), /место только для одного блока/)
   await assert.rejects(changes((at) => ({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CARD, 'Text', 1) } })), /внутрь него самого/)
   assert.deepEqual((await lab.project.model()).insertable.map(({ name }) => name).sort(), ['AppBadge', 'AppButton', 'ProductCard'])
+})
+
+test('файлы, которые зовут друг друга от начала проекта, читаются и пишутся так же', async () => {
+  const cart = fs.readFileSync(path.join(lab.root, CART), 'utf8').replace("'../widgets/", "'/widgets/")
+  const { project, at, elements, code } = await shop({ [CART]: cart, 'lib/pages/new_page.dart': `import 'package:flutter/material.dart';\n\nclass NewPage extends StatelessWidget {\n  const NewPage({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text('Новая')]);\n}\n` })
+  assert.equal(elements(CART).find((el) => el.tag === 'AppButton').thing.name, 'AppButton')
+  await project.stage({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CART, 'Divider') } })
+  assert.match(code(CART), /import '\/widgets\/app_button\.dart';\nimport '\/widgets\/product_card\.dart';\n/)
+  // A file that names no other one goes by what most of them do.
+  const all = Object.fromEntries(['lib/main.dart', HOME, CARD].map((file) => [file, fs.readFileSync(path.join(lab.root, file), 'utf8').replace(/^import '(?:\.\.\/)?((?:pages|widgets|theme)\/|(?=app_))/gm, (line, dir) => `import '/${dir || 'widgets/'}`)]))
+  const next = await shop({ ...all, [CART]: cart })
+  assert.equal(next.elements(HOME).find((el) => el.tag === 'ProductCard').thing.name, 'ProductCard')
+  next.put('lib/pages/new_page.dart', `import 'package:flutter/material.dart';\n\nclass NewPage extends StatelessWidget {\n  const NewPage({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text('Новая')]);\n}\n`)
+  await next.project.stage({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: next.at('lib/pages/new_page.dart', 'Text') } })
+  assert.match(next.code('lib/pages/new_page.dart'), /import 'package:flutter\/material\.dart';\n\nimport '\/widgets\/product_card\.dart';\n/)
 })
 
 test('блок переходит на другую страницу вместе с тем, что ему нужно', async () => {
@@ -295,12 +351,15 @@ test('копия для запуска не трогает сам проект',
   shadow.make({ takesArgs: false })
   const read = (file) => fs.readFileSync(path.join(dir, file), 'utf8')
   const begins = () => read('lib/tasweer_bridge/main.dart')
-  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added\);\n {2}run\(app\.main\);/)
+  // What the app has kept the last time is there before its first line runs.
+  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\nFuture<void> main\(\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(name: "[^"]+", country: '\w\w', latitude: -?[\d.]+, longitude: -?[\d.]+\)\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added, given: given\);\n {2}run\(app\.main\);/)
   assert.doesNotMatch(begins(), /plugins/)
   assert.match(read('lib/tasweer_bridge/phone.dart'), /void standIn\(/)
   assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 0;[^]*added\(\) => \{\};/)
-  shadow.number(3, { Palette: ['success', 'faint'] })
-  assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 3;[^]*added\(\) => \{\n {2}'Palette': \{'success': \(dynamic one\) => one\.success, 'faint': \(dynamic one\) => one\.faint\},\n\};/)
+  shadow.number(3, { keys: { Palette: ['success', 'faint'], Skin: ['colors.quiet'] }, from: { Skin: 'package:shop/skin.dart' } })
+  assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 3;[^]*added\(\) => \{\n {2}'Palette': \{'success': \(dynamic one\) => one\.success, 'faint': \(dynamic one\) => one\.faint\},\n {2}'Skin': \{'colors\.quiet': \(dynamic one\) => one\.colors\.quiet\},\n\};/)
+  // One that is no part of the theme of Flutter is asked itself.
+  assert.match(read('lib/tasweer_bridge/version.dart'), /import 'package:shop\/skin\.dart' as part0;[^]*given\(\) => \{\n {2}'Skin': \(BuildContext context\) => part0\.Skin\.of\(context\),\n\};/)
   assert.match(read('web/index.html'), /<head>\n {2}<script src="\/phone\.js" data-app="shop"><\/script>\n {2}<script src="\/mirror\.js" data-app="shop"><\/script>/)
   assert.equal(read('assets/logo.txt'), 'x')
   // The app cannot be made without the files that it takes along, whatever they are called.
@@ -318,7 +377,7 @@ test('копия для запуска не трогает сам проект',
   const config = JSON.parse(fs.readFileSync(path.join(root, '.dart_tool/package_config.json'), 'utf8'))
   put('.dart_tool/package_config.json', JSON.stringify({ ...config, packages: [...config.packages, { name: 'flutter_web_plugins', rootUri: 'file:///nowhere', packageUri: 'lib/' }] }))
   shadow.make({ takesArgs: true })
-  assert.match(begins(), /import 'package:flutter_web_plugins\/flutter_web_plugins\.dart' as plugins;[^]*void main\(List<String> args\) \{\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, pass: plugins\.webPluginRegistrar\.handleFrameworkMessage\);[^]*\n {2}run\(\(\) => \(app\.main as dynamic Function\(List<String>\)\)\(args\)\);/)
+  assert.match(begins(), /import 'package:flutter_web_plugins\/flutter_web_plugins\.dart' as plugins;[^]*Future<void> main\(List<String> args\) async \{\n {2}await unpack\(\);\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(.*\), pass: plugins\.webPluginRegistrar\.handleFrameworkMessage\);[^]*\n {2}run\(\(\) => \(app\.main as dynamic Function\(List<String>\)\)\(args\)\);/)
   put('ios/x', null)
   fs.rmSync(path.join(root, 'ios'), { recursive: true })
   fs.rmSync(path.join(root, 'web'), { recursive: true })
@@ -337,25 +396,6 @@ test('место виджета спрашивается у того, кто е�
   }
   assert.match(placed('abstract class Widget {}'), /InspectorService|WidgetInspector/)
   assert.match(placed("@pragma('track-creation-locations')\nabstract class Widget {}"), /dart:developer/)
-})
-
-test('пока приложение запущено, до Flutter 3.47 у него всегда есть хоть одна страница', () => {
-  const script = (version) => `  window.$dwdsInitialized = true;\n    window.$dartAppId = "app1==";\nwindow.$dwdsVersion = "${version}";\nwindow.$dwdsDevHandlerPath = "ws://127.0.0.1:1/$dwdsSseHandler";\nwindow.$dartEntrypointPath = "main_module.bootstrap.js";\n`
-  const said = (version) => JSON.parse(greetingIn(script(version)).hello())
-  const [name, about] = said('26.2.5')
-  assert.equal(greetingIn(script('26.2.5')).socket, 'ws://127.0.0.1:1/$dwdsSseHandler')
-  assert.deepEqual([name, about.appId, about.entrypointPath], ['ConnectRequest', 'app1==', 'main_module.bootstrap.js'])
-  assert.match(about.instanceId, /^[\da-f-]{36}$/)
-  assert.deepEqual(said('25.1.0+2').filter((_, i) => i !== 4), ['ConnectRequest', 'appId', 'app1==', 'instanceId', 'entrypointPath', 'main_module.bootstrap.js'])
-  // The later ones wait for the next page by themselves.
-  for (const version of ['27.0.1', '27.1.2', '28.0.0']) assert.equal(greetingIn(script(version)), null)
-  assert.equal(greetingIn('// another page'), null)
-
-  assert.equal(answerTo('["HotReloadRequest","id","7"]'), '["HotReloadResponse","id","7","success",true]')
-  assert.equal(answerTo('["HotReloadRequest",{"id":"7"}]'), '["HotReloadResponse",{"id":"7","success":true}]')
-  assert.equal(answerTo('["ServiceExtensionRequest",{"id":"8","method":"ext.flutter.reassemble"}]'), '["ServiceExtensionResponse",{"id":"8","success":true,"result":{}}]')
-  assert.equal(answerTo('["RunRequest"]'), null)
-  assert.equal(answerTo('{"id":1}'), null)
 })
 
 test('стол редактора работает с проектом Flutter так же, как с сайтом', async (t) => {

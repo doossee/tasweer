@@ -1,13 +1,14 @@
 // What the code of an app for phones has to become for a browser to run it. Only the copy that runs is changed, and each line with something to see stays where it is.
 import { lex, NUMBER } from '../dart/lex.js'
-import { isNative, isPigeon, quieted, withoutNative } from './quiet.js'
+import { isNative, withNative } from './ffi.js'
+import { isPigeon, quieted } from './quiet.js'
 
 /** The last whole number that a browser and a phone both have. */
 const LAST = BigInt(2 ** 63 - 1024)
 const LONG = /\b(\d[\d_]{15,}|0[xX][\da-fA-F_]{14,})\b/
 
 /** A browser has no exact number for many of the long ones, and code with such a number is refused. Programs that write code like to put them there, as the names of things, and there the nearest one does. */
-function shortened(code) {
+export function shortened(code) {
   if (!LONG.test(code)) return code
   let words
   try {
@@ -41,5 +42,5 @@ function withFirebase(code) {
 export function forBrowser(code) {
   const short = shortened(code)
   const own = short.includes('DefaultFirebaseOptions') ? withFirebase(short) : isPigeon(short) ? quieted(short) : short
-  return isNative(own) ? withoutNative(own) : own
+  return isNative(own) ? withNative(own) : own
 }

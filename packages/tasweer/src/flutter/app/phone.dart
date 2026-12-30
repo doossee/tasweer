@@ -2,35 +2,55 @@
 //
 // An app that is made for phones counts on what no browser has: it asks which phone it is on, keeps files there, and talks to parts of it that
 // are written for iOS and Android. Here is something in the place of all that, for the app to begin and to show what it looks like. What it
-// asks of other servers is in phone.js.
+// asks of other servers is in phone.js and line.dart, what it asks its phone in answers.dart, and what that shows in views.dart.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:js_interop';
+import 'dart:math';
 import 'dart:ui' as ui;
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'answers.dart';
+import 'known.dart';
+import 'line.dart';
+import 'threads.dart';
+import 'views.dart';
+
 @JS('tasweerPhone')
 external _Page get _page;
 
 extension type _Page._(JSObject _) implements JSObject {
+  external JSPromise<JSAny?> get ready;
   external _Shelf get files;
   external bool get isOnline;
   external String get language;
 
   /// Puts a function of Dart in the place of one that only says that it is not for browsers. It is in a list, because a function by itself is
-  /// not let through to a page. [isRead] is a name that is read, and not called.
-  external void stand(String library, String owner, String name, ExternalDartReference<List<Object>> run, bool isRead);
+  /// not let through to a page. See phone.js for [how].
+  external void stand(String library, String owner, String name, ExternalDartReference<List<Object>> run, String how);
   external void allow();
+
+  /// Gets a picture with the requests of the app itself.
+  external set bring(JSFunction run);
 }
 
-/// Where the files of the app are. They stay there when it starts anew.
+extension type _Got._(JSObject _) implements JSObject {
+  external factory _Got({int status, String kind, JSUint8Array bytes});
+}
+
+/// Where the files of the app are. They stay there when it starts anew, and when the page does. See shelf.js.
 extension type _Shelf._(JSObject _) implements JSObject {
-  external JSUint8Array? read(String path);
+  /// Below zero when there is no such file.
+  external int size(String path);
+  external JSUint8Array? read(String path, [int from, int to]);
   external void write(String path, JSUint8Array bytes);
+  external void put(String path, int at, JSUint8Array part);
+  external void cut(String path, int size);
+  external void move(String path, String to);
   external void drop(String path);
   external int since(String path);
   external JSArray<JSString> names();
@@ -39,15 +59,20 @@ extension type _Shelf._(JSObject _) implements JSObject {
 /// Gives a message of the app to its plugins.
 typedef Pass = Future<void> Function(String channel, ByteData? data, ui.PlatformMessageResponseCallback? answer);
 
-/// Comes before all else. [phone] is what the app is used on, and [pass] is there when some of its plugins have something for browsers.
-void standIn({required TargetPlatform phone, bool isOnlyThere = false, Pass? pass}) {
+/// Brings the files that the app has kept until now. It counts on them from its first line on.
+Future<void> unpack() async {
+  await _page.ready.toDart;
+}
+
+/// Comes before all else. [phone] is what the app is used on and [town] is where, and [pass] is there when some of its plugins have something for browsers.
+void standIn({required TargetPlatform phone, required Town town, bool isOnlyThere = false, Pass? pass}) {
   // An app that is only for phones is on one, whatever it is shown on here.
   String system() => (isOnlyThere ? phone : defaultTargetPlatform).name.toLowerCase();
-  void put(String library, String owner, Map<String, Object> all, {bool isRead = false}) {
-    all.forEach((String name, Object run) => _page.stand(library, owner, name, <Object>[run].toExternalReference, isRead));
+  void put(String library, String owner, Map<String, Object> all, {String how = ''}) {
+    all.forEach((String name, Object run) => _page.stand(library, owner, name, <Object>[run].toExternalReference, how));
   }
 
-  put('dart:io', 'Platform', isRead: true, <String, Object>{
+  put('dart:io', 'Platform', how: 'read', <String, Object>{
     'operatingSystem': system,
     for (final String name in <String>['Android', 'IOS', 'MacOS', 'Windows', 'Linux', 'Fuchsia']) 'is$name': () => system() == name.toLowerCase(),
     'operatingSystemVersion': () => system() == 'ios' ? 'Version 18.2 (Build 22C150)' : '15',
@@ -63,91 +88,60 @@ void standIn({required TargetPlatform phone, bool isOnlyThere = false, Pass? pas
     'packageConfig': () => null,
     'script': () => Uri.parse('file:///main.dart'),
   });
-  put('dart:io', 'InternetAddress', <String, Object>{'lookup': _Address.lookup, 'tryParse': _Address.tryParse, 'new': _Address.of});
-  put('dart:isolate', 'Isolate', <String, Object>{'run': _run});
+  put('dart:io', 'InternetAddress', <String, Object>{'lookup': lookUp, 'tryParse': (String address) => Address.isOne(address) ? Address(address) : null, 'new': (String address, {InternetAddressType? type}) => Address(address)});
+  put('dart:io', 'InternetAddress', how: 'read', <String, Object>{
+    'loopbackIPv4': () => Address('127.0.0.1'),
+    'loopbackIPv6': () => Address('::1'),
+    'anyIPv4': () => Address('0.0.0.0'),
+    'anyIPv6': () => Address('::'),
+  });
+  // What the code wants to know of its build is put in when that is made, where it says `const`. Without that word it asks as it runs, and a phone only knows what libraries it has.
+  final RegExp ofBrowsers = RegExp(r'^dart\.library\.(js|html|web|svg|indexed)');
+  bool has(String name) => name.startsWith('dart.library.') && !ofBrowsers.hasMatch(name);
+  put('dart:core', 'bool', <String, Object>{'fromEnvironment': (String name, {bool defaultValue = false}) => has(name) || defaultValue, 'hasEnvironment': has});
+  put('dart:core', 'int', <String, Object>{'fromEnvironment': (String name, {int defaultValue = 0}) => defaultValue});
+  put('dart:core', 'String', <String, Object>{'fromEnvironment': (String name, {String defaultValue = ''}) => has(name) ? 'true' : defaultValue});
+  openLines((String owner, Map<String, Object> all, {bool isRead = false}) => put('dart:io', owner, all, how: isRead ? 'read' : ''));
+  openThreads(put);
+  openViews(put);
   _page.allow();
+  _page.bring = ((JSString address, JSArray<JSString> headers) => _bring(address.toDart, headers.toDart).toJS).toJS;
   IOOverrides.global = _Phone();
+  final Answers answers = Answers(town);
   ui_web.setPluginHandler((String channel, ByteData? data, ui.PlatformMessageResponseCallback? answer) {
-    void reply(ByteData? said) => answer?.call(said ?? _instead(channel, data));
+    void say(ByteData? said) => answer?.call(said);
+    void reply(ByteData? said) => said == null ? answers.reply(channel, data, say) : say(said);
     pass == null ? reply(null) : unawaited(pass(channel, data, reply));
   });
 }
 
-/// A browser has only one thread for the code of a page.
-Future<R> _run<R>(FutureOr<R> Function() computation, {String? debugName}) async => computation();
+/// Parts of plugins that are written in Dart for a phone. One that cannot begin here leaves its plugin without it.
+void beginWith(List<void Function()> parts) {
+  for (final void Function() part in parts) {
+    try {
+      part();
+    } catch (error) {
+      debugPrint('$error');
+    }
+  }
+}
 
-/// What a part of the app that is written for iOS and Android might say. Most of them are only told to begin.
-ByteData? _instead(String channel, ByteData? data) {
-  if (channel.startsWith('dev.flutter.pigeon.')) return const StandardMessageCodec().encodeMessage(<Object?>[null]);
-  const StandardMethodCodec codec = StandardMethodCodec();
-  final String name;
+/// Null when the app does not get there either.
+Future<_Got?> _bring(String address, List<JSString> headers) async {
+  final HttpClient client = HttpClient();
   try {
-    name = codec.decodeMethodCall(data).method;
+    final HttpClientRequest asked = await client.getUrl(Uri.parse(address));
+    for (int i = 0; i + 1 < headers.length; i += 2) {
+      asked.headers.set(headers[i].toDart, headers[i + 1].toDart);
+    }
+    final HttpClientResponse said = await asked.close();
+    final Uint8List bytes = await consolidateHttpClientResponseBytes(said);
+    return _Got(status: said.statusCode, kind: said.headers.contentType?.mimeType ?? 'application/octet-stream', bytes: bytes.toJS);
   } catch (_) {
     return null;
+  } finally {
+    client.close();
   }
-  return codec.encodeSuccessEnvelope(channel.endsWith('/path_provider') ? _folderFor(name) : (RegExp('^(is|has|can|are)[A-Z]').hasMatch(name) ? false : null));
-}
-
-Object? _folderFor(String name) {
-  final String? folder = switch (name) {
-    'getTemporaryDirectory' || 'getApplicationCacheDirectory' || 'getExternalCacheDirectories' => 'cache',
-    'getApplicationSupportDirectory' => 'support',
-    'getApplicationDocumentsDirectory' => 'documents',
-    'getLibraryDirectory' => 'library',
-    'getStorageDirectory' || 'getExternalStorageDirectories' => 'storage',
-    'getDownloadsDirectory' => 'downloads',
-    _ => null,
-  };
-  if (folder == null) return null;
-  final String path = '/phone/$folder';
-  Directory(path).createSync(recursive: true);
-  return name.endsWith('Directories') ? <String>[path] : path;
-}
-
-/// An address on the net. Nobody can tell the number of one here, and an app only asks to know whether there is a net at all.
-class _Address implements InternetAddress {
-  _Address(this.host);
-
-  static InternetAddress of(String address, {InternetAddressType? type}) => _Address(address);
-  static InternetAddress? tryParse(String address) => _number.hasMatch(address) ? _Address(address) : null;
-  static Future<List<InternetAddress>> lookup(String host, {InternetAddressType type = InternetAddressType.any}) async {
-    if (!_page.isOnline) throw SocketException("Failed host lookup: '$host'", osError: const OSError('No address associated with hostname', 7));
-    return <InternetAddress>[_Address(host)];
-  }
-
-  static final RegExp _number = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$');
-
-  @override
-  final String host;
-  @override
-  String get address => _number.hasMatch(host) ? host : '192.0.2.1';
-  @override
-  Uint8List get rawAddress => Uint8List.fromList(address.split('.').map(int.parse).toList());
-  @override
-  InternetAddressType get type => InternetAddressType.IPv4;
-  @override
-  bool get isLoopback => address.startsWith('127.');
-  @override
-  bool get isLinkLocal => address.startsWith('169.254.');
-  @override
-  bool get isMulticast => false;
-  @override
-  Future<InternetAddress> reverse() async => this;
-}
-
-/// A line to a server. Some apps open one only to see that it can be opened.
-class _Line extends Stream<Uint8List> implements Socket {
-  @override
-  StreamSubscription<Uint8List> listen(void Function(Uint8List)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError}) => const Stream<Uint8List>.empty().listen(onData, onDone: onDone);
-  @override
-  void destroy() {}
-  @override
-  Future<void> close() async {}
-  @override
-  Future<void> flush() async {}
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// What an app writes for the one who runs it from a terminal.
@@ -195,10 +189,9 @@ final class _Phone extends IOOverrides {
   @override
   Stream<FileSystemEvent> fsWatch(String path, int events, bool recursive) => const Stream<FileSystemEvent>.empty();
   @override
-  Future<Socket> socketConnect(dynamic host, int port, {dynamic sourceAddress, int sourcePort = 0, Duration? timeout}) async {
-    if (!_page.isOnline) throw const SocketException('Network is unreachable');
-    return _Line();
-  }
+  Future<Socket> socketConnect(dynamic host, int port, {dynamic sourceAddress, int sourcePort = 0, Duration? timeout}) => Line.to(host, port).open(timeout);
+  @override
+  Future<ConnectionTask<Socket>> socketStartConnect(dynamic host, int port, {dynamic sourceAddress, int sourcePort = 0}) async => Line.to(host, port).begin();
 
   @override
   Stdout get stdout => _Paper();
@@ -232,7 +225,7 @@ class _About implements FileStat {
   @override
   FileSystemEntityType get type => _typeOf(_place);
   @override
-  int get size => _page.files.read(_place)?.toDart.length ?? 0;
+  int get size => max(_page.files.size(_place), 0);
   @override
   DateTime get modified => DateTime.fromMillisecondsSinceEpoch(_page.files.since(_place));
   @override
@@ -277,13 +270,15 @@ abstract class _Thing implements FileSystemEntity {
 class _File extends _Thing implements File {
   _File(super.path);
 
-  Uint8List get _bytes => _page.files.read(_place)?.toDart ?? (throw PathNotFoundException(path, _missing, 'Cannot open file'));
+  Uint8List get _bytes => _page.files.read(_place)?.toDart ?? (throw _gone());
+  PathNotFoundException _gone() => PathNotFoundException(path, _missing, 'Cannot open file');
   void _put(List<int> bytes) => _page.files.write(_place, Uint8List.fromList(bytes).toJS);
+  static bool _isMore(FileMode mode) => mode == FileMode.append || mode == FileMode.writeOnlyAppend;
 
   @override
   File get absolute => _File(_place);
   @override
-  bool existsSync() => _page.files.read(_place) != null;
+  bool existsSync() => _page.files.size(_place) >= 0;
   @override
   void createSync({bool recursive = false, bool exclusive = false}) {
     if (!existsSync()) _put(const <int>[]);
@@ -293,7 +288,7 @@ class _File extends _Thing implements File {
   Future<File> create({bool recursive = false, bool exclusive = false}) async => this..createSync();
   @override
   void deleteSync({bool recursive = false}) {
-    _bytes;
+    if (!existsSync()) throw _gone();
     _page.files.drop(_place);
   }
 
@@ -305,15 +300,15 @@ class _File extends _Thing implements File {
   Future<File> copy(String newPath) async => copySync(newPath);
   @override
   File renameSync(String newPath) {
-    final File next = copySync(newPath);
-    deleteSync();
-    return next;
+    if (!existsSync()) throw _gone();
+    _page.files.move(_place, _whole(newPath));
+    return _File(newPath);
   }
 
   @override
   Future<File> rename(String newPath) async => renameSync(newPath);
   @override
-  int lengthSync() => _bytes.length;
+  int lengthSync() => existsSync() ? _page.files.size(_place) : throw _gone();
   @override
   Future<int> length() async => lengthSync();
   @override
@@ -324,6 +319,14 @@ class _File extends _Thing implements File {
   DateTime lastAccessedSync() => lastModifiedSync();
   @override
   Future<DateTime> lastAccessed() async => lastModifiedSync();
+  @override
+  void setLastModifiedSync(DateTime time) {}
+  @override
+  Future<void> setLastModified(DateTime time) async {}
+  @override
+  void setLastAccessedSync(DateTime time) {}
+  @override
+  Future<void> setLastAccessed(DateTime time) async {}
 
   @override
   Uint8List readAsBytesSync() => _bytes;
@@ -339,12 +342,18 @@ class _File extends _Thing implements File {
   Future<List<String>> readAsLines({Encoding encoding = utf8}) async => readAsLinesSync(encoding: encoding);
   @override
   Stream<List<int>> openRead([int? start, int? end]) async* {
-    yield _bytes.sublist(start ?? 0, end);
+    final int size = min(end ?? lengthSync(), lengthSync());
+    for (int at = start ?? 0; at < size; at += _step) {
+      yield _page.files.read(_place, at, min(at + _step, size))!.toDart;
+    }
   }
+
+  /// A file comes in parts of this size.
+  static const int _step = 65536;
 
   @override
   void writeAsBytesSync(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) =>
-      _put(<int>[if ((mode == FileMode.append || mode == FileMode.writeOnlyAppend) && existsSync()) ..._bytes, ...bytes]);
+      _isMore(mode) && existsSync() ? _page.files.put(_place, lengthSync(), Uint8List.fromList(bytes).toJS) : _put(bytes);
   @override
   Future<File> writeAsBytes(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) async => this..writeAsBytesSync(bytes, mode: mode);
   @override
@@ -358,7 +367,110 @@ class _File extends _Thing implements File {
   }
 
   @override
+  RandomAccessFile openSync({FileMode mode = FileMode.read}) {
+    if (mode == FileMode.write || mode == FileMode.writeOnly) {
+      _put(const <int>[]);
+    } else if (mode != FileMode.read) {
+      createSync();
+    } else if (!existsSync()) {
+      throw _gone();
+    }
+    return _Open(this, _isMore(mode) ? lengthSync() : 0);
+  }
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) async => openSync(mode: mode);
+
+  @override
   String toString() => "File: '$path'";
+}
+
+/// A file that is read and written in parts, at any place of it.
+class _Open implements RandomAccessFile {
+  _Open(this._file, this._at);
+  final _File _file;
+  int _at;
+
+  String get _place => _file._place;
+  @override
+  String get path => _file.path;
+
+  @override
+  Uint8List readSync(int count) {
+    final Uint8List found = _page.files.read(_place, _at, _at + count)!.toDart;
+    _at += found.length;
+    return found;
+  }
+
+  @override
+  int readByteSync() => readSync(1).firstOrNull ?? -1;
+  @override
+  int readIntoSync(List<int> buffer, [int start = 0, int? end]) {
+    final Uint8List found = readSync((end ?? buffer.length) - start);
+    buffer.setAll(start, found);
+    return found.length;
+  }
+
+  @override
+  void writeFromSync(List<int> buffer, [int start = 0, int? end]) {
+    final Uint8List part = Uint8List.fromList(buffer.sublist(start, end));
+    _page.files.put(_place, _at, part.toJS);
+    _at += part.length;
+  }
+
+  @override
+  int writeByteSync(int value) {
+    writeFromSync(<int>[value]);
+    return 1;
+  }
+
+  @override
+  void writeStringSync(String string, {Encoding encoding = utf8}) => writeFromSync(encoding.encode(string));
+  @override
+  int positionSync() => _at;
+  @override
+  void setPositionSync(int position) => _at = position;
+  @override
+  void truncateSync(int length) => _page.files.cut(_place, length);
+  @override
+  int lengthSync() => _file.lengthSync();
+  @override
+  void flushSync() {}
+  @override
+  void lockSync([FileLock mode = FileLock.exclusive, int start = 0, int end = -1]) {}
+  @override
+  void unlockSync([int start = 0, int end = -1]) {}
+  @override
+  void closeSync() {}
+
+  @override
+  Future<Uint8List> read(int count) async => readSync(count);
+  @override
+  Future<int> readByte() async => readByteSync();
+  @override
+  Future<int> readInto(List<int> buffer, [int start = 0, int? end]) async => readIntoSync(buffer, start, end);
+  @override
+  Future<RandomAccessFile> writeFrom(List<int> buffer, [int start = 0, int? end]) async => this..writeFromSync(buffer, start, end);
+  @override
+  Future<RandomAccessFile> writeByte(int value) async => this..writeByteSync(value);
+  @override
+  Future<RandomAccessFile> writeString(String string, {Encoding encoding = utf8}) async => this..writeStringSync(string, encoding: encoding);
+  @override
+  Future<int> position() async => _at;
+  @override
+  Future<RandomAccessFile> setPosition(int position) async => this..setPositionSync(position);
+  @override
+  Future<RandomAccessFile> truncate(int length) async => this..truncateSync(length);
+  @override
+  Future<int> length() async => lengthSync();
+  @override
+  Future<RandomAccessFile> flush() async => this;
+  @override
+  Future<RandomAccessFile> lock([FileLock mode = FileLock.exclusive, int start = 0, int end = -1]) async => this;
+  @override
+  Future<RandomAccessFile> unlock([int start = 0, int end = -1]) async => this;
+  @override
+  Future<void> close() async {}
 }
 
 class _Pen implements StreamConsumer<List<int>> {
@@ -404,8 +516,7 @@ class _Folder extends _Thing implements Directory {
   @override
   Directory renameSync(String newPath) {
     for (final String name in _names) {
-      _page.files.write('${_whole(newPath)}${name.substring(_place.length)}', _page.files.read(name)!);
-      _page.files.drop(name);
+      _page.files.move(name, '${_whole(newPath)}${name.substring(_place.length)}');
     }
     return _Folder(newPath);
   }

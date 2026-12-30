@@ -27,6 +27,8 @@ test('код на Dart разбирается так, как его понима
     'void f([int a = 1, String? b]) { late final int x; final (a, b: c) = d; if (x case int y when y > 1) {} else {} }',
     "part of 'a.dart';", "import 'a.dart' if (dart.library.io) 'b.dart' as c hide d;", '@override\n@Deprecated("x")\nint f() => 1;', 'final f = switch (a) { [int x, ...] => x, {"k": var v} => v, _ => 0 };',
     'void f() { outer: for (;;) { continue outer; } do { break; } while (true); try { throw 1; } on int catch (e, s) { rethrow; } finally {} }',
+    // Here the arrow belongs to the case, the question mark to a choice, and the words in the brackets are names.
+    'final f = switch (a) { final Map m when (m["a"] is String?) && (m["b"] is String?) => Box(m), _ => null };', 'void f() { isText ? a = b : c = b; int? d = b; }', 'map(List ary, each(_, done(msg)), over(results)) {}',
   ]) assert.deepEqual(said(code), [], code)
 })
 

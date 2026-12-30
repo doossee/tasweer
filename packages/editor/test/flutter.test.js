@@ -5,11 +5,14 @@ import { settle } from '../../tasweer/src/settle.js'
 import { shop } from '../../tasweer/test/flutter.js'
 import './alias.js'
 
+const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
-const { plainTrouble } = await import('../src/lib/flutter.ts')
-const { isDeaf, isStaged, onlyInAll, quickOf, usualOf } = await import('../src/lib/kinds.ts')
-const { propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
+const { isHolder, mean, plainTrouble } = await import('../src/lib/flutter.ts')
+const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
+const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
 const { colorWords, typeWords } = await import('../src/lib/names.ts')
+const { preview } = await import('../src/lib/preview.ts')
+const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
 const { homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
 const { nameOf } = await import('../src/lib/words.ts')
 
@@ -24,7 +27,7 @@ test('widgets go by the words of a person, and those of the project by their nam
   assert.equal(nameOf(model, { ...widget(HOME, 'ListView'), tag: 'ListView.builder' }), 'Список')
   assert.equal(nameOf(model, { ...widget(HOME, 'Row'), tag: 'Hopscotch' }), 'Hopscotch')
   assert.deepEqual(['headlineSmall', 'labelLarge', 'AppText.price'].map(typeWords), ['Заголовок страницы, мелкий', 'Подпись, крупная', 'price'])
-  assert.deepEqual(['onSurfaceVariant', 'AppColors.brand', 'Colors.red.shade100', 'primary/50'].map(colorWords), ['Приглушённый текст', 'Фирменный', 'red 100', 'Главный 50%'])
+  assert.deepEqual(['onSurfaceVariant', 'AppColors.brand', 'Colors.red.shade100', 'primary/50'].map(colorWords), ['Приглушённый текст', 'Фирменный', 'Красный 100', 'Главный 50%'])
 })
 
 test('of a widget only that is shown which it can be told', () => {
@@ -39,6 +42,13 @@ test('of a widget only that is shown which it can be told', () => {
   assert.deepEqual(onlyInAll([card, card], true, true), ['stretch'])
   assert.deepEqual([isDeaf(model, widget('lib/main.dart', 'MaterialApp')), isDeaf(model, widget(HOME, 'Text'))], [true, false])
   assert.ok(!isStaged(model, model.insertable[0].key), 'there is no page with its variants')
+})
+
+test('a copy that is told its look is changed right where it stands', () => {
+  const told = (...can) => ({ id: 'a', tag: 'PayButton', component: 'pay', className: { target: 'a', classes: '', parts: [], can } })
+  assert.deepEqual([hasOwnLook(model, told('bg', 'radius')), hasOwnLook(model, told('stretch')), hasOwnLook(model, widget(HOME, 'AppButton')), hasOwnLook({ ...model, platform: 'react' }, told('bg'))], [true, false, false, false])
+  // Of a button that counts most which is seen first.
+  assert.deepEqual(quickOf(told('fontSize', 'weight', 'bg', 'color', 'w', 'h', 'p', 'radius')), ['bg', 'color', 'fontSize', 'radius'])
 })
 
 test('steps are plain numbers and names of the project, without what only a site has', () => {
@@ -83,6 +93,7 @@ function page(...inside) {
     const dom = { ownerDocument: doc, tasweer: ids, matches: () => false, getBoundingClientRect: () => ({ left: 0, right: 400, width: 400, top, bottom: top + 40, height: 40 }) }
     looks.set(dom, { position: 'absolute', color: 'red', getPropertyValue: (name) => (name === '--tasweer-place' ? place : '') })
     dom.children = kids.map(build)
+    for (const kid of dom.children) kid.parentElement = dom
     return dom
   }
   const root = { children: inside.map(build) }
@@ -108,6 +119,97 @@ test('what stands for the widgets is read as the tree of any page', () => {
 test('a widget floats only when the app says so', () => {
   const { root } = page([['a'], ''], [['b'], 'absolute'])
   assert.deepEqual(root.children.map((dom) => [lookOf(dom).position, lookOf(dom).color]), [['static', 'red'], ['absolute', 'red']])
+})
+
+/** One element of such a page with more of a look, and with what the app says of it. */
+function stand(ids, look, said = {}) {
+  const [dom] = page([ids, '']).root.children
+  Object.assign(dom.ownerDocument.defaultView.getComputedStyle(dom), look, { getPropertyValue: (name) => said[name] ?? '' })
+  return Object.assign(dom, { getAttribute: () => null })
+}
+
+test('a copy wears the look of what is in it, and the box around that has none of it', () => {
+  // The copy of a button and the box that it begins with are one element, and the button in that is what is painted.
+  const dom = stand(['copy', 'box'], { backgroundColor: 'rgb(255, 0, 0)', borderTopLeftRadius: '12px', paddingLeft: '24px' }, { '--lent': 'bg/0 radius/0' })
+  const seen = (id) => {
+    mean([id])
+    const { backgroundColor, borderTopLeftRadius, paddingLeft } = lookOf(dom)
+    return [backgroundColor, borderTopLeftRadius, paddingLeft]
+  }
+  assert.deepEqual([seen('copy'), seen('box')], [['rgb(255, 0, 0)', '12px', '24px'], ['rgba(0, 0, 0, 0)', '0px', '24px']])
+  assert.deepEqual([isHolder(dom, 'copy'), isHolder(dom, 'box'), isHolder(stand(['copy', 'box'], {}), 'box')], [false, true, false])
+  mean([])
+})
+
+test('the look that a copy says itself is told apart from that of the component', () => {
+  const [KNOB, CARD] = ['lib/knob.dart#Knob', 'lib/card.dart#Card']
+  const inside = (id, className = { target: id, classes: '' }) => ({ id, tag: 'Container', owner: KNOB, component: null, className })
+  const copy = (id, component, props = {}, dynamic = []) => ({ id, tag: component.split('#')[1], owner: null, component, props, dynamic })
+  const box = inside('box', { target: 'box', classes: 'rounded-xl', asks: { radius: ['radius'], bg: ['color', 'tone'], pl: ['pad'], long: ['lines'] }, busy: ['pl'] })
+  const elements = Object.fromEntries([box, inside('words'), copy('round', KNOB, { radius: 10, pad: 4 }), copy('red', KNOB, {}, ['tone']), copy('plain', KNOB), copy('card', CARD, { radius: 2 })].map((el) => [el.id, el]))
+  const { root } = page([['page'], '', [['round', 'box'], '', [['words'], '']], [['red'], '', [['box'], '']], [['card', 'plain', 'box'], '']])
+  const [round, red, plain] = root.children[0].children
+  const around = (id, dom) => copyAround({ elements }, elements[id], dom)?.id ?? null
+  // A copy and the first widget in it are one element of the page, or the copy is further out.
+  assert.deepEqual([around('box', round), around('words', round.children[0]), around('box', red.children[0]), around('box', plain)], ['round', 'round', 'red', 'plain'])
+  assert.deepEqual([around('box', undefined), around('box', root.children[0]), around('round', round)], [null, null, null])
+  // What every copy has to say is nobody's own: there is nothing else that it could be.
+  const own = (id, dom) => slotOf({ ...model, elements }, elements[id], dom).own
+  assert.deepEqual([own('box', round), own('box', red.children[0]), own('box', plain), own('words', round.children[0])], [{ radius: ['radius'] }, { bg: ['tone'] }, undefined, undefined])
+  assert.deepEqual(saidBy(null, box), {})
+})
+
+test('a look that is tried on in a component is not for the copies that have their own', () => {
+  assert.deepEqual([['radius', 'borderTopLeftRadius'], ['radius', 'borderTopWidth'], ['borderWidth', 'borderTopWidth'], ['borderColor', 'borderLeftColor'], ['bg', 'backgroundColor'], ['bg', 'color']].map(([property, name]) => isAbout([property], name)), [true, false, true, true, true, false])
+  const doms = [{ id: 'own' }, { id: 'other' }].map((one) => ({ ...one, style: { backgroundColor: '', color: 'red' } }))
+  const looks = () => doms.map(({ style }) => [style.backgroundColor, style.color])
+  const keeps = (dom, name) => dom.id === 'own' && isAbout(['bg'], name)
+  preview(doms, { backgroundColor: 'blue', color: 'white' }, keeps)
+  assert.deepEqual(looks(), [['', 'white'], ['blue', 'white']])
+  // Where nothing of it is for an element, that is left alone.
+  preview(doms, { backgroundColor: 'green' }, keeps)
+  assert.deepEqual(looks(), [['', 'red'], ['green', 'red']])
+  preview([], null)
+  assert.deepEqual(looks(), [['', 'red'], ['', 'red']])
+})
+
+test('what a copy has of its own is said in a few words', () => {
+  const words = (properties, can) => listOf(properties, { can, busy: [] })
+  assert.equal(words(['bg', 'radius'], ['bg', 'radius', 'p']), 'фон, скругление')
+  assert.equal(words(['pl', 'pr', 'mt'], ['p', 'm']), 'отступ внутри, отступ снаружи')
+  assert.equal(words(['borderWidth', 'borderT', 'borderR', 'borderColor'], ['borderWidth']), 'рамка, цвет рамки')
+  assert.deepEqual([words(['color', 'fontSize'], ['color', 'fontSize']), words(['color'], ['color', 'size'])], ['цвет текста, размер текста', 'цвет'])
+})
+
+test('one side may be the business of the code while the others are not', () => {
+  const only = ['bg', 'py', 'pl', 'pt', 'pb']
+  assert.deepEqual(['p', 'pl', 'pr', 'pt', 'm', 'ml', 'bg', 'radius'].map((property) => decidesOn(only, property)), [true, true, false, true, false, false, true, false])
+  assert.deepEqual([null, undefined, ['p']].map((all) => decidesOn(all, 'pr')), [true, true, true])
+})
+
+test('a side that an icon in a field takes for itself is not offered', () => {
+  const field = { id: 'a', tag: 'TextField', component: null, className: { target: 'a', classes: '', parts: [], can: ['p'] } }
+  const taken = (said) => slotOf(model, field, stand(['a'], {}, said)).taken
+  assert.deepEqual([taken({ '--taken': 'pl pr' }), taken({})], [['pl', 'pr'], undefined])
+})
+
+test('one side of a room that nobody has told goes to the code with the others', () => {
+  const here = (classes, platform = 'flutter') => ({ platform, elements: { a: { className: { classes } } } })
+  const look = { paddingTop: '20px', paddingRight: '12px', paddingBottom: '12.004px', paddingLeft: '12px', marginTop: '0px', marginRight: '0px', marginBottom: '0px', marginLeft: '8px' }
+  const dom = Object.assign(stand(['a'], look), { style: {} })
+  const room = (classes, changes, platform) => withRoom(here(classes, platform), { type: 'class', target: 'a', changes }, () => dom).room
+  const p = { t: 20, r: 12, b: 12, l: 12 }
+  assert.deepEqual(room('', { '/pl': 'pl-32' }), { p })
+  assert.deepEqual(room('bg-primary', { '/px': 'px-24', '/mt': 'mt-4' }), { p, m: { t: 0, r: 0, b: 0, l: 8 } })
+  // What the code says is known, and what only goes away needs nothing. A site has its sides one by one.
+  assert.deepEqual([room('py-4', { '/pl': 'pl-32' }), room('', { '/pl': null }), room('', { '/bg': 'bg-primary' }), room('', { '/pl': 'pl-32' }, 'react')], [undefined, undefined, undefined, undefined])
+  // The room is that from before anything was tried on.
+  const styles = dom.ownerDocument.defaultView.getComputedStyle(dom)
+  Object.defineProperty(styles, 'paddingLeft', { get: () => dom.style.paddingLeft || '12px' })
+  preview([dom], { paddingLeft: '32px' })
+  assert.equal(lookOf(dom).paddingLeft, '32px')
+  assert.deepEqual(room('', { '/pl': 'pl-32' }), { p })
+  preview([], null)
 })
 
 test('what two sides have made of a widget is asked about in the words of a person', async () => {

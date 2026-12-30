@@ -14,8 +14,9 @@ const unpack = (text) => JSON.parse(decodeURIComponent(text))
 
 /** By these names an emulator of Android knows the computer that it runs on. */
 const HOME = new Set(['10.0.2.2', '10.0.3.2'])
+export const homeOf = (host) => (HOME.has(host) ? 'localhost' : host)
 const isSecure = ({ protocol }) => protocol === 'https:'
-const placeOf = (url) => ({ hostname: HOME.has(url.hostname) ? 'localhost' : url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port) || (isSecure(url) ? 443 : 80) })
+const placeOf = (url) => ({ hostname: homeOf(url.hostname).replace(/^\[|\]$/g, ''), port: Number(url.port) || (isSecure(url) ? 443 : 80) })
 
 const PATIENCE = 5000
 /** Whether a server can be reached from here. If not, a browser may still know a way: it goes by the settings of the computer. */

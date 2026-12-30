@@ -85,8 +85,8 @@ export const moves = (names, aliases = new Map()) => ({ names, was: turned(names
 /** The way back. */
 export const backwards = ({ was, aliases }) => moves(was, turned(aliases))
 
-/** Whether an address begins at the file that has it. In Dart each one does that does not name its package: `package:shop/app.dart`. */
-const isNear = (source, from) => (isDart(from) ? isDart(source) && !/^\w+:/.test(source) : /^\.\.?(\/|$)/.test(source))
+/** Whether an address begins at the file that has it. In Dart each one does that does not name its package, `package:shop/app.dart`, or begin at the top of it, `/app.dart`. */
+const isNear = (source, from) => (isDart(from) ? isDart(source) && !/^(\w+:|\/)/.test(source) : /^\.\.?(\/|$)/.test(source))
 
 /** What code takes from other files when it goes from one place to another, and they may have gone somewhere too. */
 export function sourceAt(source, from, to, { names, aliases }) {

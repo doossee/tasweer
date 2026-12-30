@@ -3,6 +3,7 @@
 import { isAddress } from '../dart/pictures.js'
 import { read } from '../dart/syntax.js'
 import { stringsInDart } from '../dart/words.js'
+import { isTelling, piecesOf } from '../slots.js'
 
 /** The same for code that is only laid out in another way. */
 export const plainly = (code) => code.replace(/\s+/g, '').replace(/,(?=[)\]}])/g, '')
@@ -58,15 +59,36 @@ export function onceIn(code, sortOf, isShown = isAddress) {
   return found.join('\n')
 }
 
+/** The same for data that the app reads when it starts: translations as a rule. Null for a text that is something else. */
+export function onceInData(text, isShown = isAddress) {
+  try {
+    return JSON.stringify(JSON.parse(text, (_, value) => (typeof value === 'string' && !isShown(value) ? '' : value)))
+  } catch {
+    return null
+  }
+}
+
+function stringsInData(text) {
+  const found = []
+  try {
+    JSON.parse(text, (_, value) => (typeof value === 'string' && found.push(value), value))
+  } catch {} // Somebody is in the middle of changing it.
+  return found
+}
+/** @typedef {[string | null, string | null, isData?: boolean]} Change what is in a file before and after: code, or data */
+/** @param {Change} change */
+const stringsOf = ([before, after, isData]) => [before, after].map((text) => (text === null ? [] : isData ? stringsInData(text) : stringsInDart(text).map(({ value }) => value)))
+
 /** A word that a person can read has a letter or a number in it. */
 const isRead = (word) => /[\p{L}\p{N}]/u.test(word)
 
 /**
  * Words that a file does not have any more.
+ * @param {Change} change
  * @returns {[string, string | null][]} each with what stands in its place now, when that is known
  */
-export function wordsGone(before, after) {
-  const [was, is] = [before, after].map((code) => (code === null ? [] : stringsInDart(code).map(({ value }) => value)))
+export function wordsGone(...change) {
+  const [was, is] = stringsOf(change)
   const now = new Set(is)
   const isAlike = was.length === is.length
   return was.flatMap((word, i) => (now.has(word) || !isRead(word) ? [] : [[word, isAlike ? is[i] : null]]))
@@ -80,18 +102,41 @@ export class Gone {
 
   /**
    * After some files have become others.
-   * @param {[string | null, string | null][]} changes the code of each before and after
+   * @param {Change[]} changes
    * @param {(word: string) => boolean} isSomewhere whether the code has this word still
    */
   after(changes, isSomewhere) {
     const words = new Map(this.words)
     const fresh = new Map()
-    for (const [before, after] of changes) for (const [was, is] of wordsGone(before, after)) fresh.set(was, fresh.has(was) && fresh.get(was) !== is ? null : is)
+    for (const change of changes) for (const [was, is] of wordsGone(...change)) fresh.set(was, fresh.has(was) && fresh.get(was) !== is ? null : is)
     for (const [was, is] of fresh) {
       for (const [word, now] of words) if (now === was) words.set(word, is)
       words.set(was, is)
     }
     for (const [word, now] of words) if (word === now || isSomewhere(word)) words.delete(word)
     return new Gone(words)
+  }
+
+  /**
+   * Words that others have taken the place of, and nobody can tell on the page by themselves: the code has them in another place still, or they are hardly more than what the code puts into them.
+   * @param {Change} change
+   */
+  left(change) {
+    const [was, is] = stringsOf(change)
+    const isPlain = (word) => piecesOf(word).length === 1 || isTelling(piecesOf(word))
+    return new Set(was.length === is.length ? was.filter((word, i) => word !== is[i] && isRead(word) && !(this.words.get(word) === is[i] && isPlain(word))) : [])
+  }
+
+  /**
+   * What the page has to know: each word with the one that stands there now. Those that the code fills in come in pieces too, `Привет, @name`, and with what else looks like them.
+   * @param {(pattern: RegExp) => string[]} like finds words that the code still has
+   */
+  told(like) {
+    return [...this.words].map(([was, is]) => {
+      const pieces = piecesOf(was)
+      if (pieces.length === 1 || !isTelling(pieces)) return [was, is]
+      const pattern = new RegExp(`^${pieces.map((piece, i) => (i % 2 ? '[^]+' : piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`)
+      return [was, is, pieces, is === null ? null : piecesOf(is), like(pattern).filter((one) => one !== is).map(piecesOf)]
+    })
   }
 }

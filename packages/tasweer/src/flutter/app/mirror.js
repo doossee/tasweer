@@ -6,6 +6,8 @@
   const APART = 'http://www.w3.org/2000/svg'
   const root = document.createElement('div')
   root.id = 'tasweer-mirror'
+  // They are about one box, and not about what is in it.
+  for (const name of ['--taken', '--lent']) CSS.registerProperty({ name, syntax: '*', inherits: false })
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(`
     #tasweer-mirror { position: fixed; inset: 0; opacity: 0; pointer-events: none; overflow: hidden; z-index: 2147483000 }
@@ -23,6 +25,8 @@
 
   /** The numbers of the code, and where its widgets were then. */
   const versions = new Map()
+  /** What widgets of the project do with the look that a copy of them is told, by their files: which of the widgets in them wear that. */
+  let wears = {}
   const MANY = 200
   /** The elements by the keys of what they stand for. */
   const known = new Map()
@@ -112,7 +116,7 @@
   const make = ({ key, kind }) => {
     const dom = kind === 'svg' ? document.createElementNS(APART, 'svg') : document.createElement(kind)
     const index = sheet.insertRule(`.tw${key} {}`, sheet.cssRules.length)
-    const one = { key, kind, dom, rule: sheet.cssRules[index], css: '', words: null, version: 0, end: null }
+    const one = { key, kind, dom, rule: sheet.cssRules[index], css: '', words: null, version: 0, end: null, spaces: [], lends: [], given: new Map(), lent: [] }
     dom.classList.add(`tw${key}`)
     known.set(key, one)
     return one
@@ -124,18 +128,47 @@
     one.dom.remove()
   }
 
+  const escape = (words) => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   /** Words that the code writes out and those that it puts in are apart, as they are on any other page. */
   const partsOf = (text, said) => {
-    const escaped = said.map((words) => (words === null ? '([\\s\\S]*?)' : `(${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`))
+    const escaped = said.map((words) => (words === null ? '([\\s\\S]*?)' : `(${escape(words)})`))
     return text.match(new RegExp(`^${escaped.join('')}$`))?.slice(1) ?? null
   }
   /** Words that the app may have from an older code, each with those that stand there now, or null when nobody knows that. */
   let gone = new Map()
-  const alone = (words) => new RegExp(`(?<![\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u')
+  /** Phrases among them that the code puts something into, `Привет, @name`. */
+  let filled = []
+  const SIGN = '[\\p{L}\\p{N}]'
+  /** "Мёд" stands apart in "Мёд с гор", and in "Медовый" it does not. */
+  const alone = (words) => new RegExp(`(?<!${SIGN}(?=${SIGN}))${escape(words)}(?!(?<=${SIGN})${SIGN})`, 'u')
+  /** What a phrase looks like, a whole text or a part of one. */
+  const looksOf = (pieces) => {
+    const inside = pieces.map((piece, i) => (i % 2 ? '([\\s\\S]+?)' : escape(piece))).join('')
+    return { whole: new RegExp(`^${inside}$`), part: new RegExp(inside), length: pieces.filter((_, i) => i % 2 === 0).join('').length }
+  }
+  /** @param {string[]} was its pieces @param {string[] | null} is those of the new one @param {string[][]} others those of all that the code says besides, and that looks like it */
+  const fill = (was, is, others) => ({ is, others: others.map(looksOf), slots: was.filter((_, i) => i % 2), old: looksOf(was), now: is && looksOf(is) })
+  /** `{}` and `%s` go one after another, and all others have their names. */
+  const isNext = (slot) => /^(\{\}|%[^$]*)$/.test(slot)
+  /** The same for a phrase of which only the code knows how it looks here: "Привет, Анна". What stands there now is null when it cannot be put together out of that. */
+  const goneFilled = (text) => {
+    for (const { is, others, slots, old, now } of filled) {
+      // The new one may have all the words of the old one, and some more.
+      if (!old.part.test(text) || others.some(({ whole }) => whole.test(text)) || (now?.length > old.length && now.part.test(text))) continue
+      const values = is && text.match(old.whole)?.slice(1)
+      if (!values) return [text, null]
+      const next = values.filter((_, i) => isNext(slots[i]))
+      const said = is.map((piece, i) => (i % 2 === 0 ? piece : isNext(piece) ? next.shift() : values[slots.indexOf(piece)]))
+      return [text, said.includes(undefined) ? null : said.join('')]
+    }
+    return null
+  }
   /** What of a text has gone from the code. A short word is one only when it is all of the text. */
   const goneFrom = (text) => {
     if (gone.has(text)) return [text, gone.get(text)]
-    return [...gone].find(([was]) => was.length > 3 && text.includes(was) && alone(was).test(text)) ?? null
+    // Words that have only been added to are in the new ones as well.
+    const isNew = ([was, is]) => Boolean(is?.includes(was) && text.includes(is))
+    return [...gone].find((words) => words[0].length > 3 && text.includes(words[0]) && !isNew(words) && alone(words[0]).test(text)) ?? goneFilled(text)
   }
   /** A list of data that the app keeps has the words of the code that made it. The same words as they are now, or null when they are the same. */
   const renamed = (text) => {
@@ -204,16 +237,96 @@
     return times ? `${address}?v=${times}` : address
   }
   const freshIn = (css) => (css.includes('url(') ? css.replace(/url\("([^"]+)"\)/g, (_, address) => `url("${fresh(address)}")`) : css)
+  /**
+   * What the code puts between all the widgets of a row is no element here, but the gap of that row.
+   * @returns what is left without them, each row with the `spaces` in it, and how large they are
+   */
+  function spaced(boxes) {
+    const rows = new Map(boxes.map((box) => [box.key, box]))
+    return boxes.filter((box) => {
+      const row = box.widgets.at(-1)?.row && rows.get(box.parent)
+      if (!row) return true
+      row.isAcross = row.css.includes('flex-direction:row')
+      row.gap ??= row.isAcross ? box.width : box.height
+      row.spaces = [...(row.spaces ?? []), box.key]
+      return false
+    })
+  }
+  /** What each property of a look is in a style, the way that the app tells it and the way that the editor tries it on. */
+  const BORDER = 'border(-(top|right|bottom|left))?(-(width|color|style))?'
+  const STYLE = Object.fromEntries(Object.entries({
+    bg: 'background-color', bgAt: 'background-position', color: 'color', radius: 'border-(\\w+-\\w+-)?radius', borderWidth: BORDER, borderColor: BORDER, shadow: 'box-shadow', opacity: 'opacity',
+    p: 'padding(-\\w+)?|--taken', m: 'margin(-\\w+)?', w: 'width', h: 'height', size: 'width|height', minW: 'min-width', maxW: 'max-width', minH: 'min-height', maxH: 'max-height',
+    typo: 'font-(family|size|weight|style)|line-height|letter-spacing', fontSize: 'font-size|line-height', weight: 'font-weight', leading: 'line-height', tracking: 'letter-spacing', italic: 'font-style', line: 'text-decoration-line', align: 'text-align',
+    gap: '(row|column)-gap', justify: 'justify-content', items: 'align-items', fit: 'object-fit', spot: 'object-position',
+  }).map(([property, names]) => [property, new RegExp(`^(${names})$`)]))
+  /** `color:red;background-image:url("a;b")` → each name with all that is said of it */
+  const saidIn = (css) => (css.match(/(?:[^;"]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((one) => [one.slice(0, one.indexOf(':')), one])
+  /**
+   * A copy of a widget of the project is told its look in one, and what wears that may stand in it: a button is a box, a button in that, and words. So the copy
+   * says of itself what those look like, and hands on to them what is tried on, see `wear`. A widget that shares the box and only holds them all has no such look:
+   * `--lent` tells the last one that has, `bg/0`.
+   */
+  function lend(boxes) {
+    const depths = new Map()
+    for (const box of boxes) depths.set(box.key, (box.depth = (depths.get(box.parent) ?? 0) + 1))
+    // The inner ones go first: one that wears something may be a copy itself.
+    for (let at = boxes.length - 1; at >= 0; at--) {
+      const box = boxes[at]
+      const lends = new Map()
+      const last = new Map()
+      const root = box.widgets.at(-1)?.id
+      const inside = (id) => {
+        const found = []
+        for (let i = at + 1, skip = Infinity; boxes[i]?.depth > box.depth; i++) {
+          if (boxes[i].depth > skip) continue
+          const ids = boxes[i].widgets.map((widget) => widget.id)
+          // Another copy of the same widget has its own look.
+          skip = ids.includes(root) ? boxes[i].depth : Infinity
+          if (skip === Infinity && ids.includes(id)) found.push(boxes[i])
+        }
+        return found
+      }
+      for (const [n, { of }] of [...box.widgets.entries()].reverse()) {
+        for (const [id, properties] of Object.entries((of && wears[of.slice(4, of.indexOf(' '))]?.[of]) ?? {})) {
+          const wearers = box.widgets.some((widget) => widget.id === id) ? [] : inside(id)
+          if (wearers.length) for (const property of properties) lends.set(property, [...new Set([...(lends.get(property) ?? []), ...wearers])]), last.has(property) || last.set(property, n)
+        }
+      }
+      const own = new Set(saidIn(box.css).map(([name]) => name))
+      box.lends = [...lends].flatMap(([property, [first, ...others]]) => {
+        const test = STYLE[property]
+        if (!test) return []
+        let isLent = false
+        for (const [name, said] of saidIn(first.css)) {
+          if (!test.test(name) || own.has(name)) continue
+          own.add(name)
+          box.css += `;${said}`
+          isLent = true
+        }
+        if (!isLent) last.delete(property)
+        return [{ test, keys: [first, ...others].flatMap((one) => one.lends.find((lent) => lent.test === test)?.keys ?? [one.key]) }]
+      })
+      if (last.size && box.widgets.length > 1) box.css += `;--lent:${[...last].map(([property, n]) => `${property}/${n}`).join(' ')}`
+    }
+    return boxes
+  }
+  const gapIn = ({ isAcross, css }, gap) => `${css.includes('display:') ? css : `${css};display:flex;flex-direction:column`};${isAcross ? 'column' : 'row'}-gap:${n(gap)}`
   let moves = 0
   function show(json, version, isNew = version !== last[1]) {
     last = [json, version]
     const boxes = JSON.parse(json).map(([key, parent, kind, [x, y, width, height], made, css, text, scroll, margin, fixed, over, glyph, picture]) => ({ key, parent, kind, x, y, width, height, made, css: freshIn(css), text, scroll, margin, fixed, over, glyph, picture: picture && fresh(picture) }))
     for (const key of [...windows.keys()]) if (!boxes.some(({ over }) => over === key)) windows.delete(key)
+    for (const box of boxes) {
+      box.over = box.over ? windowOf(box.over) : null
+      box.widgets = box.made.map((made) => widgetAt(made, box.text, box.over)).filter(Boolean)
+    }
     let hasMoved = false
     const seen = new Set()
     const places = new Map([[0, { x: 0, y: 0, left: 0, top: 0, dom: root }]])
     const after = new Map()
-    for (const box of boxes) {
+    const others = []
+    for (const box of lend(spaced(boxes))) {
       let one = known.get(box.key)
       if (one && one.kind !== box.kind) drop(one), (one = null)
       one ??= make(box)
@@ -227,8 +340,9 @@
       const next = before ? before.nextSibling : [...holder.dom.childNodes].find((node) => node.nodeType === 1) ?? null
       if (dom.parentNode !== holder.dom || (before ? dom.previousSibling !== before : dom !== next)) holder.dom.insertBefore(dom, next)
       after.set(holder.dom, dom)
-      one.over = box.over ? windowOf(box.over) : null
-      one.widgets = box.made.map((made) => widgetAt(made, box.text, one.over)).filter(Boolean)
+      // Something else may wear what is tried on by now.
+      if (one.worn && String(one.lends.map(({ keys }) => keys)) !== String(box.lends.map(({ keys }) => keys))) others.push(one)
+      Object.assign(one, { over: box.over, widgets: box.widgets, spaces: box.spaces ?? [], isAcross: box.isAcross, lends: box.lends })
       if (typed?.one === one) {
         typed.box = box
         one.own = box.text
@@ -236,7 +350,8 @@
         continue
       }
       // The code is another one, and nothing is tried on over it yet.
-      if (isNew || !one.worn) one.still = { width: box.width, height: box.height }
+      if (isNew || !one.worn) one.still = { width: box.width, height: box.height, gap: box.gap }
+      if (box.spaces) box.css = gapIn(box, one.still.gap ?? box.gap)
       const own = `${box.css};${box.margin}`
       if (one.over) keep(one, own, isNew)
       const css = standing(one, box, holder)
@@ -277,7 +392,7 @@
     if (scrolls.length) scrollBack()
     const old = behind()
     if (wrong.old !== old) flag('old', old)
-    if (!isNew) return
+    if (!isNew) return others.forEach((one) => wear(one, true))
     clearTimeout(said)
     clearTimeout(looking)
     looking = setTimeout(look, SOON)
@@ -437,7 +552,26 @@
     const worn = Object.keys(all).length ? JSON.stringify(all) : null
     if (one.worn === worn && !isAgain) return
     one.worn = worn
-    app?.wear(one.key, worn)
+    const shares = new Map([one, ...one.lent].map((to) => [to, null]))
+    for (const [name, value] of Object.entries(all)) {
+      const wearers = (one.lends.find(({ test }) => test.test(name))?.keys ?? []).flatMap((key) => known.get(key) ?? [])
+      for (const to of wearers.length ? wearers : [one]) shares.set(to, { ...shares.get(to), [name]: value })
+    }
+    one.lent = [...shares.keys()].filter((to) => to !== one && shares.get(to))
+    for (const [to, share] of shares) {
+      if (share) to.given.set(one, share)
+      else to.given.delete(one)
+      put(to)
+    }
+  }
+  /** What is tried on at one place, there itself and at the copies around that. */
+  function put(one) {
+    const { 'row-gap': down, 'column-gap': across, ...own } = Object.assign({}, ...one.given.values())
+    const gap = one.isAcross ? across : down
+    // There the gap may be widgets of their own.
+    const all = one.spaces.length ? own : { ...own, ...(down !== undefined && { 'row-gap': down }), ...(across !== undefined && { 'column-gap': across }) }
+    app?.wear(one.key, Object.keys(all).length ? JSON.stringify(all) : null)
+    for (const key of one.spaces) app?.wear(key, gap === undefined ? null : JSON.stringify({ [one.isAcross ? 'width' : 'height']: gap }))
   }
   /** Another icon in the place of one the editor puts into that, and marks it: see `tryIcon` in the editor. */
   function draw(one, isAgain = false) {
@@ -581,7 +715,7 @@
     flag('app')
   }
   const stop = (state) => {
-    start = { ...start, state }
+    start = { ...start, state, hasPast: tasweerPhone.hasPast }
     bare()
     // What is left of an earlier start is not there any more.
     show('[]', last[1])
@@ -604,11 +738,13 @@
   begin(false)
 
   /** The page hears of every code that is going to run a moment before it does. */
-  const learn = ({ version, files, gone: words = [] }) => {
+  const learn = ({ version, files, wears: worn, gone: words = [] }) => {
     bare()
     gone = new Map(words)
+    filled = words.flatMap(([, , was, is, others]) => (was ? [fill(was, is, others)] : []))
     const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map((place) => [place.at, place]))]))
     versions.set(version, { ...[...versions.values()].at(-1), ...told })
+    wears = { ...wears, ...worn }
     for (const old of [...versions.keys()].slice(0, -MANY)) versions.delete(old)
     show(...last)
   }
@@ -660,7 +796,11 @@
       for (const [name, value] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(name, value)
     },
     fault: (text) => flag('app', text),
-    address: (path) => history.replaceState(history.state, '', path),
+    /** An app calls its pages what it likes, and not all of that is an address of this one: `//cart` would be the page of another server. */
+    address(path) {
+      const own = path.replace(/^\/+/, '/')
+      if (URL.canParse(own, document.baseURI) && new URL(own, document.baseURI).origin === location.origin) history.replaceState(history.state, '', own)
+    },
     set app(next) {
       isOther = Boolean(app)
       app = next

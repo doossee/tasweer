@@ -24,7 +24,7 @@ import { CALLED } from "@/lib/called"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Within } from "@/lib/grips"
@@ -158,9 +158,11 @@ type ElementProps = {
   onUnbend(): void
   onLighten(src: string, file: File): void
   onTake(): Promise<unknown>
+  /** Selects the copy of a component that this is a part of. */
+  onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, picture, tree, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -185,6 +187,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const style = useStyle(dom, model)
   const fixed = instance && fixedLook(model, instance)
   const deaf = isDeaf(model, el)
+  const isOwn = !instance || hasOwnLook(model, el)
   const wraps = block.moves && !isAfloat(dom)
 
   return (
@@ -261,7 +264,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
                 <Component />
                 Открыть компонент
               </Button>
-              <PanelNote>Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий.</PanelNote>
+              <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : "Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий."}</PanelNote>
             </>
           )}
         </PanelSection>
@@ -287,18 +290,19 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         <PanelSection>
           <StyleFields
             key={id}
-            title={instance ? "Размещение" : "Вид"}
+            title={isOwn ? "Вид" : "Размещение"}
             slots={[slot]}
             theme={model.theme}
             colors={model.colors}
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instance ? [] : usualOf(el, dom, model.theme.pair)}
+            usual={instance && !slot.can ? [] : usualOf(el, dom, model.theme.pair)}
             only={onlyIn(slot, Boolean(instance))}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
             onAsk={actions.ask}
+            onCopy={onCopy}
           />
         </PanelSection>
       )}

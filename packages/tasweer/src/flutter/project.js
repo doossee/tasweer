@@ -4,13 +4,17 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { knowSizes, tokens } from '../classes.js'
 import { blockOf, parentAt, unitsIn } from '../dart/change.js'
+import { fieldsIn } from '../dart/fields.js'
+import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries } from '../dart/libraries.js'
+import { spokenIn } from '../dart/locales.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
 import { reach } from '../dart/reach.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
+import { isSame } from '../dart/uses.js'
 import { contextAt, themed, UNITS } from '../dart/values.js'
 import { EditError } from '../errors.js'
 import { letterOf } from '../glyphs.js'
@@ -19,7 +23,7 @@ import { slotsOf } from '../icu.js'
 import { missing, unmarked } from '../ids.js'
 import { readLocales } from '../locales.js'
 import { parseModule } from '../parse.js'
-import { hash, Project } from '../project.js'
+import { hash, newId, Project } from '../project.js'
 import { fileOf } from '../renames.js'
 import { readSkin } from '../skin.js'
 import { isPicture } from '../sources.js'
@@ -28,11 +32,11 @@ import { FlutterImages } from './images.js'
 import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { usedOn } from './shadow.js'
-import { constantsOf, rolesOf, themeOf } from './tokens.js'
-import { codeOf, isLeftOut, isWords } from './words.js'
+import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
+import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
 
 /** What tools write by themselves. */
-const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper|swagger|reflectable|template)\.dart$|(^|\/)(generated|gen|l10n|firebase_options\.dart|generated_plugin_registrant\.dart)(\/|$)/
+const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper|swagger|reflectable|template)\.dart$|(^|\/)(generated|gen|firebase_options\.dart|generated_plugin_registrant\.dart)(\/|$)/
 /** What belongs to other platforms has no phrases of the app. */
 const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web'])
 /** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
@@ -51,6 +55,10 @@ const OF_SVG = new Set(['key', 'width', 'height', 'fit', 'alignment', 'matchText
 const MORE = { SvgPicture: SVG }
 /** Parts that almost every design system has, whatever stands before their names: `app_button.dart`. */
 const PRIMITIVES = /(^|_)(button|input|text_?field|badge|card|chip|select|dropdown|checkbox|switch|dialog|modal|bottom_?sheet|tooltip|tabs?|avatar|label|radio|loader|spinner|app_?bar|divider|tile|snack_?bar|toast)$/
+
+/** Data and long texts. Nobody has written a larger one by hand. */
+const DATA = /\.(json|md|markdown|txt|csv|ya?ml|html?)$/i
+const LARGE = 2e6
 
 const addressOf = (place) => place.into ?? place.before ?? place.after
 /** A package with more sets of icons than that has collected those of others, and nobody wants to look through them all. */
@@ -75,11 +83,12 @@ export class FlutterProject extends Project {
     super({ ...about, options: { ...about.options, src: 'lib' } })
     this.name = nameOf(this.root)
     /** What the files of the project have in them now, with whole files that the drafts have brought. */
-    this.lib = { texts: new Map(), packages: null, stamp: '' }
+    this.lib = { texts: new Map(), packages: null, stamp: '', isOfWords: madeOfWords(this.root) }
     this.libraries = new Libraries({
       resolve: (uri) => (uri.startsWith(`package:${this.name}/`) ? path.join(this.src, uri.slice(this.name.length + 9)) : (this.lib.packages?.resolve(uri) ?? null)),
       read: (file) => this.lib.texts.get(file) ?? (this.isInside(file) ? null : readText(file)),
       isFixed: (file) => !this.isInside(file) && !this.lib.near?.some((dir) => file.startsWith(dir)),
+      libOf: (file) => (this.isInside(file) ? this.src : (this.lib.packages?.libOf(file) ?? null)),
     })
     this.learn()
     this.foundUi = about.options?.ui ?? findUi(this.filesLike(/\.dart$/))
@@ -92,7 +101,11 @@ export class FlutterProject extends Project {
   }
 
   isSource(file) {
-    return isDart(file) && this.isInside(file) && !MADE.test(this.rel(file))
+    return isDart(file) && this.isInside(file) && !this.isMade(this.rel(file))
+  }
+  /** Whether some tool has written a file, and will do it again. */
+  isMade(file) {
+    return MADE.test(file) || Boolean(this.lib?.isOfWords(file))
   }
 
   /** Where the packages are is written down once more each time they are brought. */
@@ -108,6 +121,7 @@ export class FlutterProject extends Project {
   /** Reads what the files of the project have for each other, with what Claude has made of them in the drafts. */
   learn() {
     this.findPackages()
+    this.lib.isOfWords = madeOfWords(this.root)
     const { libraries } = this
     // What a file is with its drafts can be told only when it is known what the others have, and that may be new too.
     for (let n = 0, version = -1; n < 3 && libraries.version !== version; n++) {
@@ -119,18 +133,11 @@ export class FlutterProject extends Project {
     }
     if (this.takes?.version === libraries.version) return
     const uses = new Map()
-    let [near, whole] = [0, 0]
-    for (const [file, { imports }] of libraries.units) {
-      if (!this.isInside(file)) continue
-      for (const { uri } of imports) {
-        const isWay = !/^\w+:/.test(uri)
-        if (isWay) near++
-        else if (uri.startsWith(`package:${this.name}/`)) whole++
-        else uses.set(uri, (uses.get(uri) ?? 0) + 1)
-      }
-    }
+    const lines = [...libraries.units].flatMap(([file, { imports }]) => (this.isInside(file) ? imports.map(({ uri }) => uri) : []))
+    const own = `package:${this.name}/`
+    for (const uri of lines) if (/^\w+:/.test(uri) && !uri.startsWith(own)) uses.set(uri, (uses.get(uri) ?? 0) + 1)
     const used = [...uses].sort((a, b) => b[1] - a[1]).map(([uri]) => uri)
-    this.takes = { version: libraries.version, isRelative: near > whole, draws: [...new Set([...used.filter((uri) => DRAWS.test(uri)), ...USUAL])].filter((uri) => libraries.host.resolve(uri)), used: used.filter((uri) => !DRAWS.test(uri)), homes: new Map() }
+    this.takes = { version: libraries.version, way: wayOf(lines, own), draws: [...new Set([...used.filter((uri) => DRAWS.test(uri)), ...USUAL])].filter((uri) => libraries.host.resolve(uri)), used: used.filter((uri) => !DRAWS.test(uri)), homes: new Map() }
     // Versions of a file from git may have to be joined before any page has been read.
     this.introduce()
   }
@@ -162,20 +169,21 @@ export class FlutterProject extends Project {
   /** The file behind an address in the code. Those of other packages are none of the project. */
   async resolveFile(source, file) {
     const own = `package:${this.name}/`
-    const at = source.startsWith(own) ? path.posix.join('lib', source.slice(own.length)) : /^\w+:/.test(source) ? null : path.posix.join(path.posix.dirname(file), source)
+    const top = source.startsWith(own) ? source.slice(own.length) : source.startsWith('/') ? source : null
+    const at = top ? path.posix.join('lib', top) : /^\w+:/.test(source) ? null : path.posix.join(path.posix.dirname(file), source)
     return at && this.exists(at) ? at : null
   }
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, isRelative: this.takes.isRelative, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields() })
   }
   parse(rel, code) {
     this.introduce()
     const rev = hash(code)
     const hit = this.cache.get(rel)
     const { version } = this.libraries
-    if (hit?.rev === rev && hit.version === version) return hit
+    if (hit?.rev === rev && hit.version === version && isSame(hit.readFrom) && (!hit.fields || hit.fields === this.fields())) return hit
     const mod = Object.assign(parseModule(rel, code), { rev, version })
     this.cache.set(rel, mod)
     return mod
@@ -185,6 +193,16 @@ export class FlutterProject extends Project {
   units() {
     const { members = [] } = this.libraries.named(this.libraries.host.resolve(SCREEN), 'SizeExtension') ?? {}
     return [...UNITS].filter((unit) => members.includes(unit))
+  }
+  /** What the theme says of all fields to write in. It is read anew only when one of the files that say so has changed. */
+  fields() {
+    const { texts } = this.lib
+    if (this.dress?.texts !== texts) {
+      const codes = [...texts.values()].filter((code) => code?.includes('InputDecorationTheme'))
+      const isSame = this.dress?.codes.length === codes.length && codes.every((code, i) => code === this.dress.codes[i])
+      this.dress = { texts, codes, value: isSame ? this.dress.value : fieldsIn(codes) }
+    }
+    return this.dress.value
   }
   /** How the sizes of the whole project are counted. */
   counts() {
@@ -216,15 +234,15 @@ export class FlutterProject extends Project {
 
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
   async infoOf(element, mod, mods) {
-    const { thing, how, told, around, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
+    const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
     const info = await super.infoOf(el, mod, mods)
-    const { can, busy } = el.className ?? {}
+    const { can, busy, asks } = el.className ?? {}
     const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
     const component = this.keyOfThing(thing)
     // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
     const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
     const props = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
-    return { ...info, props, className: info.className && { ...info.className, can, busy, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
+    return { ...info, props, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
   }
 
   /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */
@@ -294,6 +312,12 @@ export class FlutterProject extends Project {
   /** `pubspec.yaml` with the drafts. */
   pubspec() {
     return this.text(PUBSPEC) ?? ''
+  }
+  /** Data and long texts that the app takes along. */
+  data() {
+    const inside = (dir) => (this.exists(dir) ? fs.readdirSync(path.join(this.root, dir)).map((name) => dir + name) : [])
+    const files = assetsIn(this.pubspec()).flatMap((one) => (one.endsWith('/') ? inside(one) : [one])).filter((file) => DATA.test(file) && this.exists(file))
+    return [...new Set(files)].filter((file) => fs.statSync(path.join(this.root, file)).size < LARGE)
   }
   /**
    * Files of the code level by level: these themselves, then those that they take things from, and so on, but not far.
@@ -381,7 +405,30 @@ export class FlutterProject extends Project {
     return super.stagePhrase(edit)
   }
   phrases(read = (rel) => this.text(rel)) {
-    return readLocales(this.root, read, PLATFORMS)
+    return readLocales(this.root, read, PLATFORMS, this.spoken())
+  }
+  /** Phrases that the code of the app has in itself, and not in files for them. */
+  spoken() {
+    const drafts = new Map(this.showOriginal ? [] : this.drafted().map(({ file, code }) => [file, code]))
+    const texts = new Map([...this.lib.texts].map(([full, code]) => [this.rel(full), code]).map(([file, code]) => [file, drafts.get(file) ?? code]))
+    const { version } = this.libraries
+    const last = this.said
+    if (last?.version !== version || last.texts.size !== texts.size || [...texts].some(([file, code]) => last.texts.get(file) !== code)) {
+      this.introduce()
+      const of = (isMade) => spokenIn(new Map([...texts].filter(([file]) => this.isMade(file) === isMade)))
+      this.said = { version, texts, found: [...of(false), ...of(true).map((one) => ({ ...one, isMade: true }))] }
+    }
+    return this.said.found
+  }
+  /** What a tool has made of the translation files says the same at once, and not only when somebody lets it go over them again. */
+  putPhrase(input) {
+    const copies = this.phrases().copiesOf(input)
+    if (!copies.length) return super.putPhrase(input)
+    const isSame = (e) => e.type === 'locale' && e.space === input.space && e.locale === input.locale && e.path.join('.') === input.path.join('.')
+    const pair = input.pair ?? this.edits.find(isSame)?.pair ?? newId()
+    const done = super.putPhrase({ ...input, pair })
+    const { locale, value } = input
+    return { ...done, files: [...done.files, ...copies.flatMap((copy) => super.putPhrase({ ...copy, locale, value, pair, quiet: true }).files)] }
   }
   asks(file, _code, { key }) {
     return this.timesAsked(file, _code, key) > 0
@@ -427,6 +474,16 @@ export class FlutterProject extends Project {
     if (this.consts?.version !== version) this.consts = { version, ...constantsOf([...this.libraries.units.values()].filter((unit) => this.isInside(unit.path)), this.libraries) }
     return this.consts
   }
+  /** What the page has to tell of the theme beside what Flutter has in it, by the names of the classes, and where those are that it asks by themselves. */
+  added() {
+    const { added, given } = this.constants()
+    return { keys: added, from: Object.fromEntries(Object.entries(given).map(([home, { unit }]) => [home, this.uriOf(this.rel(this.libraries.libraryOf(unit)[0].path))])) }
+  }
+  /** The library that the fields of the pages are from. An app may do without Material. */
+  fielded() {
+    const { host } = this.libraries
+    return this.takes.draws.find((uri) => ['InputDecorator', 'OutlineInputBorder'].every((name) => this.libraries.named(host.resolve(uri), name))) ?? null
+  }
   /** A class of the library that the pages are made with. */
   drawn(name) {
     const { libraries } = this
@@ -435,18 +492,28 @@ export class FlutterProject extends Project {
 
   theme() {
     const constants = this.constants()
-    if (this.steps?.constants !== constants) {
-      const value = themeOf(constants, { hasMaterial: Boolean(this.drawn('TextTheme')) })
+    const hasMaterial = Boolean(this.drawn('TextTheme')) && this.goesByRoles('styles')
+    if (this.steps?.constants !== constants || this.steps.hasMaterial !== hasMaterial) {
+      const value = themeOf(constants, { hasMaterial })
       knowSizes(Object.keys(value.text))
-      this.steps = { constants, value }
+      this.steps = { constants, hasMaterial, value }
     }
     return this.steps.value
+  }
+  /** An app that asks a class of its own for the theme, `AppTheme.of(context).primary`, may never go by that of Material, and then what stands there says nothing about it. */
+  goesByRoles(kind) {
+    const { given, [kind]: own } = this.constants()
+    return !Object.keys(own).some((name) => Object.hasOwn(given, name.split('.')[0])) || [...this.cache.values()].some((mod) => mod.dart && rolesUsed(mod)[kind])
   }
 
   /** The names that the project has for its colours go before those of the theme. */
   colors() {
     if (this.options.colors) return Object.fromEntries(this.options.colors.map((name) => [name, `var(--color-${name})`]))
-    return { ...this.constants().colors, ...Object.fromEntries(rolesOf(this.drawn('ColorScheme'))) }
+    const mods = [...this.cache.values()].filter((mod) => mod.dart)
+    const { colors: own } = this.constants()
+    const theme = { ...(this.goesByRoles('colors') && rolesOf(this.drawn('ColorScheme'))), ...rareIn(mods) }
+    const stock = stockIn(mods, own)
+    return { ...own, ...(mods.some((mod) => rolesUsed(mod).colors) ? { ...theme, ...stock } : { ...stock, ...theme }) }
   }
 
   /** Themes of an app are made in the code, and cannot be changed here yet. */
@@ -535,7 +602,7 @@ export class FlutterProject extends Project {
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
-    const whole = (!bare && element.whole) || (element.around[0] ?? element.node)
+    const whole = (!bare && element.whole) || element.top
     const { uses, names } = reach(live, whole, there, place)
     const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
     const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names)
@@ -607,7 +674,7 @@ export class FlutterProject extends Project {
   }
 
   isCode(file) {
-    return isDart(file) && !MADE.test(file)
+    return isDart(file) && !this.isMade(file)
   }
 
   /** A part of an address says nothing of the kind of the file. */
@@ -653,6 +720,8 @@ export class FlutterProject extends Project {
   /** With other words in a translation file the code that Flutter has made of it changes too. */
   async output() {
     const out = this.withAssets([...(await super.output()), ...this.spared()])
+    // What tools make anew wherever it is needed stays on this computer.
+    for (const one of out) if (this.isMade(one.file) && (await isLeftOut(this.root, one.file))) one.isLocal = true
     const words = new Map(out.filter(({ file }) => isWords(file)).map(({ file, after }) => [file, after]))
     if (!words.size) return out
     for (const [file, after] of await codeOf(this.root, this.lib.packages?.sdk, words)) {

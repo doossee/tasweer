@@ -33,12 +33,19 @@ function dressed(mod, looks) {
  */
 export function looksOf(file, base) {
   const brought = new Map()
+  /** Whether a change is made outside of the widget: a usual value of its component, or what a name stands for. The two sides are joined there. */
+  const isElsewhere = (b, change) => {
+    const own = base.mod.code.slice(b.start, b.end)
+    const code = dressed(base.mod, [[b.element.id, new Map([change])]])
+    return code !== null && code.split(own).length === base.mod.code.split(own).length
+  }
   return {
     /** What the three versions of a widget look like, and `skip`, what it is told about that. Null where only its code can tell. */
     between(b, m, t) {
       const looks = [b, m, t].map(lookOf)
       if (looks.some((look) => !look)) return null
       const [was, mine, now] = looks
+      for (const change of changesTo(mine, was)) if (isElsewhere(b, change)) looks.forEach((look) => look.delete(change[0]))
       const changes = changesTo(mine, was)
       if (!changes.size || !changesTo(now, was).size) return null
       // The code may say more than this, and then nothing of it may be lost.

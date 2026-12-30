@@ -1,6 +1,6 @@
 // Colours, sizes and styles of text that a project of Flutter has names for: those of its theme, and the constants of its code.
-import { countOf } from '../classes.js'
-import { madeIn, numberOf, sizeOf, solid, valueOf } from '../dart/values.js'
+import { countOf, tokens } from '../classes.js'
+import { BESIDE_SCHEME, madeIn, numberOf, sizeOf, solid, valueOf } from '../dart/values.js'
 
 /** Colours of the theme of Material, the ones that are used most first. */
 const ROLES = [
@@ -8,6 +8,11 @@ const ROLES = [
   'surface', 'onSurface', 'onSurfaceVariant', 'surfaceContainerLowest', 'surfaceContainerLow', 'surfaceContainer', 'surfaceContainerHigh', 'surfaceContainerHighest', 'outline', 'outlineVariant',
   'error', 'onError', 'errorContainer', 'onErrorContainer', 'inverseSurface', 'onInverseSurface', 'inversePrimary',
 ]
+/** The rest of them, and those from before there was a scheme. They are offered where the code goes by them. */
+const RARE = new Set([
+  ...BESIDE_SCHEME, 'background', 'onBackground', 'surfaceVariant', 'surfaceBright', 'surfaceDim', 'surfaceTint', 'shadow', 'scrim',
+  ...['primary', 'secondary', 'tertiary'].flatMap((name) => [`${name}Fixed`, `${name}FixedDim`].concat([`on${name[0].toUpperCase()}${name.slice(1)}Fixed`, `on${name[0].toUpperCase()}${name.slice(1)}FixedVariant`])),
+])
 /** Styles of text of the same theme, with the sizes that they have unless the app says something else. */
 const STYLES = {
   displayLarge: 57, displayMedium: 45, displaySmall: 36, headlineLarge: 32, headlineMedium: 28, headlineSmall: 24, titleLarge: 22, titleMedium: 16, titleSmall: 14,
@@ -21,8 +26,9 @@ const kindOf = (home, key) => KINDS.find(([, name]) => name.test(key))?.[0] ?? K
 /**
  * @param {Iterable<import('../dart/libraries.js').Unit>} files of the project
  * @param {import('../dart/libraries.js').Libraries} libraries
- * @returns {{ colors: Record<string, string>, sizes: Record<'spacing' | 'text' | 'radius', Record<string, number>>, units: Record<string, string>, styles: Record<string, string>, added: Record<string, string[]> }} by the names that the code has for them.
- *   `units` has what those sizes are counted in that grow with the screen, `styles` how a style looks where the page tells it, and `added` what the page has to tell of the theme beside what Flutter has in it
+ * @returns {{ colors: Record<string, string>, sizes: Record<'spacing' | 'text' | 'radius', Record<string, number>>, units: Record<string, string>, styles: Record<string, string>, added: Record<string, string[]>, given: Record<string, import('../dart/libraries.js').Thing> }} by the names that the code has for them.
+ *   `units` has what those sizes are counted in that grow with the screen, `styles` how a style looks where the page tells it, and `added` what the page has to tell of the theme beside what Flutter has in it.
+ *   `given` are those of them that are no part of the theme of Flutter: the page asks their classes, `Palette.of(context)`
  */
 export function constantsOf(files, libraries) {
   const colors = {}
@@ -30,13 +36,18 @@ export function constantsOf(files, libraries) {
   const units = {}
   const styles = {}
   const added = {}
-  for (const unit of files) for (const { name: home, fixed, fields, sort } of unit.things.values()) {
+  const given = {}
+  for (const unit of files) for (const thing of unit.things.values()) {
+    const { name: home, fixed, sort } = thing
     if (sort !== 'class' || home.startsWith('_')) continue
-    for (const [key, { kind }] of fields ?? []) {
-      if (!/^[a-z]\w*$/.test(key) || !/^(Color|TextStyle)$/.test(kind?.name)) continue
-      if (kind.name === 'Color') colors[`${home}.${key}`] = `var(--color-${home}-${key})`
-      else styles[`${home}.${key}`] = `var(--type-${home}-${key})`
+    const held = libraries.heldBy(thing)
+    for (const [key, kind] of held ? libraries.paletteOf(held) : []) {
+      if (!/^[a-z][\w.]*$/.test(key)) continue
+      const name = `${home}-${key.replaceAll('.', '-')}`
+      if (kind.name === 'Color') colors[`${home}.${key}`] = `var(--color-${name})`
+      else styles[`${home}.${key}`] = `var(--type-${name})`
       ;(added[home] ??= []).push(key)
+      if (!thing.isAdded) given[home] = thing
     }
     for (const [key, { value, kind }] of fixed) {
       if (key.startsWith('_') || !value) continue
@@ -58,11 +69,52 @@ export function constantsOf(files, libraries) {
       if (count?.unit) units[name] = count.unit
     }
   }
-  return { colors, sizes, units, styles, added }
+  return { colors, sizes, units, styles, added, given }
 }
 
-/** The colours of the theme that this version of Flutter knows. What each of them is only the app can tell, and it says so on its page. */
-export const rolesOf = (scheme) => ROLES.filter((name) => new RegExp(`\\b${name}\\b`).test(scheme?.unit.code ?? '')).map((name) => [name, `var(--color-${name})`])
+/** What each of the colours of the theme is only the app can tell, and it says so on its page. */
+const onPage = (names) => Object.fromEntries(names.map((name) => [name, `var(--color-${name})`]))
+/** Those that this version of Flutter knows. */
+export const rolesOf = (scheme) => onPage(ROLES.filter((name) => new RegExp(`\\b${name}\\b`).test(scheme?.unit.code ?? '')))
+/** Those that few apps use, and this one does. */
+export const rareIn = (mods) => onPage([...RARE].filter((name) => mods.some((mod) => rolesUsed(mod).rare.has(name))))
+
+/** An app with so many colours of its own has a palette, and keeps to that. */
+const PALETTE = 4
+/** Of the other ones so many are offered. */
+const MOST = 24
+/**
+ * `Colors.teal` is anybody's colour. Where the project has hardly any names for its own ones, those that its looks have already are the palette, the ones that are used most first.
+ * @param {Record<string, string>} own
+ */
+export function stockIn(mods, own) {
+  const [times, values] = [new Map(), new Map(mods.flatMap((mod) => [...mod.colors]))]
+  for (const mod of mods) for (const [name, n] of rolesUsed(mod).stock) times.set(name, (times.get(name) ?? 0) + n)
+  const isAll = Object.keys(own).length < PALETTE
+  const names = [...times.keys()].filter((name) => values.get(name) && (isAll || /^Colors\.(white|black)$/.test(name))).sort((a, b) => times.get(b) - times.get(a)).slice(0, MOST)
+  return Object.fromEntries(names.map((name) => [name, values.get(name)]))
+}
+
+const usedIn = new WeakMap()
+/** Whether the looks in a file go by the colours and the styles of the theme of Material. */
+export function rolesUsed(mod) {
+  if (!usedIn.has(mod)) {
+    const used = { colors: false, styles: false, rare: new Set(), stock: new Map() }
+    for (const { className } of mod.elements.values()) {
+      for (const cls of tokens(className?.classes ?? '')) {
+        if (cls.startsWith('textstyle-')) used.styles ||= Object.hasOwn(STYLES, cls.slice(10))
+        else {
+          const [, name] = cls.match(/-([a-z][A-Za-z]*|Colors\.[\w.]+)(?:\/\d+)?$/) ?? []
+          used.colors ||= ROLES.includes(name)
+          if (RARE.has(name)) used.rare.add(name)
+          if (name?.startsWith('Colors.')) used.stock.set(name, (used.stock.get(name) ?? 0) + 1)
+        }
+      }
+    }
+    usedIn.set(mod, used)
+  }
+  return usedIn.get(mod)
+}
 
 const SPACE = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96, 112, 128, 160, 192, 224, 256, 320, 400, 480, 560, 640]
 const LETTERS = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64]

@@ -175,6 +175,14 @@ export const PROPERTIES: Record<string, Property> = {
   z: { label: "Слой", group: "place", css: ["zIndex"], steps: () => ["0", "10", "20", "30", "40", "50"].map((n) => ({ util: `z-${n}`, name: n, css: n })) },
 }
 
+/** What a person calls these properties in the middle of a sentence. The sides of a box go by one name, and so do those of a frame that is told as a whole. */
+export function listOf(properties: string[], { can, busy = [] }: Pick<Slot, "can" | "busy">): string {
+  // What has a colour but no letters is a drawing.
+  const hasLetters = !can || [...can, ...busy].includes("fontSize")
+  const called = (property: string) => (property === "color" && hasLetters ? "цвет текста" : property === "fontSize" ? "размер текста" : (PROPERTIES[/^[pm][xytrbl]$/.test(property) ? property[0] : property]?.label ?? property).toLowerCase())
+  return [...new Set(properties.filter((property) => !/^border[TRBL]$/.test(property) || !properties.includes("borderWidth")).map(called))].join(", ")
+}
+
 function leading(theme: Theme): Step[] {
   const rows = sizes(theme.leading)
   const share = rows.filter(([, n]) => n < 4).map(([code, n]) => ({ util: `leading-${code}`, name: `${round(n * 100)}%`, code, css: String(n) }))

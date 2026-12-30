@@ -53,6 +53,8 @@ export type Subject = {
   width: number
   /** Pixels of the canvas in one pixel of the page. */
   shown: number
+  /** Sides whose room something in the block keeps by itself. */
+  taken?: string[]
   /** Whether a property of this block is changed here at all. */
   can(property: string): boolean
 }
@@ -159,7 +161,7 @@ function rooms(subject: Subject, box: Box): Grip[] {
     const at = acting(classes, chainTo(property), width, theme)
     // What is around a block may be the doing of another one, or all that is left there.
     if (box === "m" ? now <= 0 || !at || at.util.endsWith("-auto") : !now && (!holds || size[way] * shown < ROOMY)) return []
-    if (style.display === "inline" && (way === "y" || !now)) return []
+    if (!can(property) || subject.taken?.includes(property) || (style.display === "inline" && (way === "y" || !now))) return []
     const area = stripOf(dom, box, side)
     const spot = middleIn(area, pageOf(dom))
     if (box === "p" && now * shown < ASIDE * 2) spot[way] = area[EDGE[side]] - (OUT[side] * ASIDE) / shown
@@ -169,7 +171,7 @@ function rooms(subject: Subject, box: Box): Grip[] {
         take() {
           const sign = signOf([dom], { [nameOfSide(box, side)]: px(now + NUDGE) }, () => middle(stripOf(dom, box, side))[way], OUT[side])
           return (by, wish) => {
-            const codes = wish.all ? [...ALL] : wish.both ? [side, ACROSS[side]] : [side]
+            const codes = (wish.all ? [...ALL] : wish.both ? [side, ACROSS[side]] : [side]).filter((code) => can(box + code))
             const step = stepAt(property, (now + sign * by[way]) / one, steps, wish.exact)
             return {
               name: step.name,
@@ -407,4 +409,4 @@ function sides(subject: Subject, edges: Edges): Grip[] {
 }
 
 /** All that the block can be pulled by now. What is later lies over what is before it. */
-export const gripsOf = (subject: Subject, edges: Edges): Grip[] => [...sides(subject, edges), ...corners(subject), ...gaps(subject, "x"), ...gaps(subject, "y"), ...rooms(subject, "m"), ...rooms(subject, "p")]
+export const gripsOf = (subject: Subject, edges: Edges): Grip[] => [...sides(subject, edges), ...gaps(subject, "x"), ...gaps(subject, "y"), ...rooms(subject, "m"), ...rooms(subject, "p"), ...corners(subject)]

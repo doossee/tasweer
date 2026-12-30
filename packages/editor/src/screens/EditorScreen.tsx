@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eraser, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
@@ -46,6 +46,7 @@ import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Aroun
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { CALLED, capital } from "@/lib/called"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
+import { copyAround, isAbout } from "@/lib/copies"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { canReplace } from "@/lib/drawings"
 import { addressIn } from "@/lib/frame"
@@ -54,7 +55,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, isFlutter, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, forgetPast, isFlutter, isHolder, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -62,14 +63,15 @@ import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
-import { aroundAll, blockOf, chainOf, homeIn, homeOf, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
+import { aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, neighbours, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
 import { keepPreview, preview } from "@/lib/preview"
-import { limitOf, turnsOf } from "@/lib/properties"
+import { limitOf, listOf, turnsOf } from "@/lib/properties"
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
+import { withRoom } from "@/lib/sides"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { useSlide } from "@/lib/slide"
 import { useStage } from "@/lib/stage"
@@ -478,13 +480,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const [, most = Infinity] = limitOf(devices.find((d) => d.id === barOn)!.width, model.theme) || []
     return devices.flatMap((d) => (d.width < most && frames[d.id]) || []).flatMap((f) => ids.flatMap((id) => f.tree.byId.get(id) ?? [])).flatMap((n) => n.doms)
   }
-  /** The code may dress other copies in another way, and a change of the look is for those that look like this one. */
+  /** The code may dress other copies in another way, and a change of the look is for those that look like this one. `own` is what a copy of the component says itself. */
   const dressed = () =>
     picks.flatMap((id) => {
       const el = model.elements[id]
       const wayOf = (dom: Element | undefined) => el.className?.parts && String(slotOf(model, el, dom)?.picked)
       const way = wayOf(domOf(id))
-      return everywhere([id]).filter((dom) => wayOf(dom) === way)
+      return everywhere([id]).filter((dom) => wayOf(dom) === way).map((dom) => ({ dom, own: Object.keys(slotOf(model, el, dom)?.own ?? {}) }))
     })
   const isHere = (id: string) => !frame || frame.tree.byId.has(id)
   const actions: Actions = {
@@ -492,12 +494,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      keepPreview(dressed(), () => {
+      keepPreview(dressed().map(({ dom }) => dom), () => {
         const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
         say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${wanted}`) : undefined)
       })
       // What comes with another icon is about that one, and not about the one that is still there.
-      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, e, icon))
+      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
       const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
         preview([], null)
@@ -514,7 +516,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         const { uses, was } = next.shared
         say(`Изменено в ${places(uses)}`, false, was === null ? undefined : { label: "Только здесь", run: () => void actions.stage({ ...only, alone: was }) })
       }
-      if (only?.type === "class") {
+      const mine = only?.type === "class" && slot?.target === only.target && slot.own ? sayOwn(slot.own, only.changes) : false
+      if (only?.type === "class" && !mine) {
         // Blocks that take their look from the same line of the code change together.
         const where = next.shared ? ` в ${places(next.shared.uses)}` : ""
         const was = only.alone === undefined && slot && isForAll(slot, only.changes) ? next.edits.findLast((e) => e.type === "class" && e.target === only.target)?.was : undefined
@@ -524,11 +527,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       if (only?.type === "class" && !staged && Object.entries(only.changes).some(([key, value]) => key.endsWith("/radius") && value && !value.endsWith("rounded-none"))) setTimeout(() => cornersSeen.current(only.target), LANDED)
       return next
     },
-    preview: (look, within = (dom) => [dom]) => preview(dressed().flatMap(within), look),
+    preview(look, within = (dom) => [dom]) {
+      const kept = new Map<Element, string[]>()
+      const doms = dressed().flatMap(({ dom, own }) => within(dom).map((one) => (kept.set(one, own), one)))
+      preview(doms, look, (dom, name) => isAbout(kept.get(dom)!, name))
+    },
     open(key, cell = {}, part) {
       // One that is edited on the site starts with a part of it that can be seen, best of all in the copy that was selected.
       const own = isStaged(model, key) || !frame ? [] : frame.tree.all.filter((n) => model.elements[n.id]?.owner === key && n.doms.length)
-      const first = own.find((n) => n === part) ?? own.find((n) => chosen && chainOf(n).includes(chosen)) ?? own[0]
+      let first = own.find((n) => n === part) ?? own.find((n) => chosen && chainOf(n).includes(chosen)) ?? own[0]
+      // A box that only holds a button is as large as that, and it is the button that is meant.
+      while (first && first !== part && isHolder(first.doms[0], first.id)) {
+        const inside = first.children.filter((n) => own.includes(n))
+        if (inside.length !== 1) break
+        first = inside[0]
+      }
       origin.current = { ...(entered && origin.current ? origin.current : { id: current, copy }), key, part: first?.id }
       setEntered(key)
       setCell({ ...model.components[key].cva?.defaults, ...cell })
@@ -557,6 +570,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       for (let i = 0; i < 4 && value.includes("var("); i++) value = value.replace(/var\((--[\w-]+)[^()]*\)/g, (_, name) => style?.getPropertyValue(name).trim() ?? "")
       return value.replace(/^\d+ \d+ \d+$/, "rgb($&)")
     },
+  }
+  /** A change of what this copy of the component says itself is seen on the others. */
+  const sayOwn = (own: Record<string, string[]>, changes: Changes) => {
+    const properties = Object.keys(changes).map((key) => key.split("/").at(-1)!).filter((property) => own[property])
+    const place = copyAround(model, target!, chosen!.doms[0])
+    if (!properties.length || !place) return false
+    const names = [...new Set(properties.flatMap((property) => own[property]))]
+    say(`Изменено в компоненте. У этой копии своё: ${listOf(properties, slot!)}`, false, { label: "Сделать как в компоненте", run: () => void actions.stage(names.map((name) => ({ type: "prop", id: place.id, name, value: null }))) })
+    return true
   }
   /** Where something is done. A start page without a name of its own says nothing. */
   const here = (what = "") => {
@@ -1110,6 +1132,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const shown = chosen ? shownBy(model, frame.tree, chosen, home) : []
   /** What the selected block is a part of. */
   const part = useMemo(() => (chosen && frame ? partOf(model, frame.tree, chosen) : null), [chosen, frame?.tree, model])
+  /** The copy of a component that it is in. */
+  const standsIn = chosen && homesOf(model, chosen, null)[0]?.place
   const files = chosen ? [...new Set(chainOf(chosen).flatMap((n) => model.elements[n.id]?.file ?? []))] : []
   /** The language of a page does not change from one word to the next. */
   const words = useMemo(() => (frame ? wordsOn(frame.doc) : []), [frame?.doc, current])
@@ -1162,6 +1186,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       else location.replace(path)
     }
   }
+  /** Only an app keeps things in a place that nobody but Tasweer can clear for it. */
+  const startOver = isFlutter(model)
+    ? () => {
+        forgetPast()
+        reload()
+        say("Данные приложения удалены, оно начинает как после установки")
+      }
+    : undefined
   const pickState = (next: PageState) => {
     keepState(next)
     setPageState(next)
@@ -1401,6 +1433,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     ...SCREENS.filter((s) => s.value !== view).map((s): Item => ({ id: `screen ${s.value}`, label: `Экран: ${s.label.toLowerCase()}`, words: "размер ширина устройство", icon: s.icon, run: () => setView(s.value) })),
     ...ORDER.filter((s) => s !== pageState).map((s): Item => ({ id: `state ${s}`, label: `Состояние: ${STATES[s].label.toLowerCase()}`, words: STATES[s].note, icon: CircleDashed, run: () => pickState(s) })),
     { id: "reload", label: "Обновить страницу", words: "перезагрузить заново", icon: RotateCw, run: reload },
+    ...(startOver ? [{ id: "start-over", label: "Очистить данные приложения", words: "удалить сбросить базу файлы настройки кэш память вход выйти установка начать заново", icon: Eraser, run: startOver }] : []),
     ...(model.edits.some((e) => !e.stale) && !busy && !checking
       ? [
           { id: "apply", label: "Применить правки", words: "записать сохранить в код", icon: Check, run: () => void tryApply() },
@@ -1431,7 +1464,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       clip={Boolean(clip) || canAsk()}
       look={Boolean(look)}
       actions={actions}
-      doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload }}
+      doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload, startOver }}
       onSelect={pick}
       onSelectAll={selectAll}
     />
@@ -1458,7 +1491,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} picture={picture} tree={frame?.tree} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} things={things} onThing={onThing} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
@@ -1773,7 +1806,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                     }
                     handles={
                       slot && !staged && !model.showOriginal && device.id === barOn
-                        ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={slot.can ?? onlyIn(slot, isComponent(model, target!)) ?? null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
+                        ? (view) => <Handles key={`${current} ${copy}`} view={view} slot={slot} theme={model.theme} width={device.width} only={(slot.can ?? onlyIn(slot, isComponent(model, target!)))?.filter((property) => !slot.own?.[property]) ?? null} onPreview={actions.preview} onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })} />
                         : undefined
                     }
                     menu={menu}
@@ -1889,6 +1922,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 {model.edits.length > 0 && (
                   <Button size="sm" variant="secondary" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
                     Вернуть как было
+                  </Button>
+                )}
+                {stuckAt.hasPast && (
+                  <Button size="sm" variant="secondary" title="Базы, файлы и настройки, которые приложение сохранило здесь раньше. Оно начнёт как после установки." onClick={startOver}>
+                    Очистить данные
                   </Button>
                 )}
                 <Button size="sm" disabled={busy || Boolean(starter && isWorking(starter))} onClick={fixStart}>

@@ -5,21 +5,25 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MARKED } from '../dart/lex.js'
-import { isDart } from '../dart/module.js'
+import { isDart, librariesNow } from '../dart/module.js'
+import { wornBy } from '../dart/uses.js'
 import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
+import { shapeOf } from '../slots.js'
 import { assetsIn, PUBSPEC } from './assets.js'
 import { forBrowser } from './browser.js'
 import { isForWeb, optionsIn } from './firebase.js'
 import { plainly } from './once.js'
 import { configOf, packagesOf } from './packages.js'
 import { Stands } from './stands.js'
+import { townOf } from './town.js'
 
 /** What belongs to other platforms, to tools, or to the copy itself. */
 const ASIDE = new Set(['lib', 'web', 'build', 'pubspec.yaml', 'pubspec.lock', 'android', 'ios', 'macos', 'windows', 'linux', 'test', 'integration_test', 'test_driver', 'node_modules'])
 /** The folder in `lib` with what Tasweer adds. */
 export const OWN = 'tasweer_bridge'
 const PARTS = fileURLToPath(new URL('./app/', import.meta.url))
+const FILES = ['bridge', 'phone', 'answers', 'known', 'bases', 'views', 'threads', 'line', 'trust'].map((name) => `${name}.dart`)
 /** A project may have begun years ago and be written in the Dart of that time, but what is added here is not. */
 const OF_NOW = '// @dart=3.8\n'
 
@@ -51,6 +55,21 @@ export function usedOn(root) {
   return { phone: has('ios') ? 'iOS' : 'android', isOnPhone: isOnlyThere || has('ios', 'android'), isOnlyThere }
 }
 
+const PLAIN_PAGE = /<meta name="description" content="A new Flutter project\.">/
+const OWN_SCRIPT = /<script\b[^>]*\bsrc="(?!(?:flutter_bootstrap|flutter|main\.dart|splash\/splash)\.js")/
+const OF_BROWSERS = /\bkIsWeb\b|\bdart(?::|\.library\.)(?:html|js)|\bpackage:(?:web|flutter_web_plugins)\/|\b(?:usePathUrlStrategy|setUrlStrategy)\b/
+/**
+ * Whether somebody has made the app for browsers too. A new project gets a page for them by itself, so that alone does not say it, and neither does what a program writes about Firebase.
+ * @param {string} page
+ * @param {string[]} codes
+ */
+export function isForBrowsers(page, codes) {
+  return Boolean(page) && (!PLAIN_PAGE.test(page) || OWN_SCRIPT.test(page) || codes.some((code) => OF_BROWSERS.test(code) && !/\bclass DefaultFirebaseOptions\b/.test(code)))
+}
+
+/** A field of Material with another decoration and other letters. All else that it is told stays. */
+const FIELDED = `(dynamic was, dynamic decoration, dynamic style, dynamic align) => fields.InputDecorator(key: was.key, decoration: decoration, baseStyle: style, textAlign: align, ${['textAlignVertical', 'isFocused', 'isHovering', 'expands', 'isEmpty', 'child'].map((name) => `${name}: was.${name}`).join(', ')})`
+
 export class Shadow {
   /**
    * @param {{ root: string, dir: string, sdk: string, name: string, entry: string, scripts: string[], args?: string[] }} about `entry` is the file that the app starts from, `lib/main.dart` as a rule, `scripts` the addresses of what the page needs, and `args` what the project adds to `flutter run`
@@ -62,31 +81,41 @@ export class Shadow {
     this.strings = new Map()
   }
 
-  /** Whether the code has a string with exactly these words anywhere. */
-  says(words) {
+  /** The strings of each file of code or data that the app is made of. */
+  *#said() {
     for (const [file, text] of this.texts) {
-      if (text === null || !isDart(file)) continue
-      const known = this.strings.get(file)
-      const all = known?.text === text ? known.all : new Set([...text.matchAll(/'([^'\\\n]*)'|"([^"\\\n]*)"/g)].map(([, one, other]) => one ?? other))
-      if (known?.text !== text) this.strings.set(file, { text, all })
-      if (all.has(words)) return true
+      if (text === null || !/\.(dart|json)$/.test(file)) continue
+      if (this.strings.get(file)?.text !== text) {
+        const all = new Set([...text.matchAll(/'([^'\\\n]*)'|"([^"\\\n]*)"/g)].map(([, one, other]) => one ?? other))
+        this.strings.set(file, { text, all, shapes: new Set([...all].map(shapeOf)) })
+      }
+      yield this.strings.get(file)
     }
+  }
+  /** Whether the code has a string with these words anywhere, whatever it puts among them. */
+  says(words) {
+    const shape = shapeOf(words)
+    for (const { shapes } of this.#said()) if (shapes.has(shape)) return true
     return false
+  }
+  /** @param {RegExp} pattern @returns {string[]} the strings that look like this */
+  like(pattern) {
+    return [...this.#said()].flatMap(({ all }) => [...all].filter((words) => pattern.test(words)))
   }
 
   /**
    * Makes all that the app needs beside its own code. `units` are those that it counts its sizes in, `counted` is the library that has them, `added` is what it adds to its theme, and
-   * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`.
+   * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`. `fields` is the library that its fields to write in are from.
    */
-  make({ takesArgs, units = [], counted = '', added = {}, drawings = [], drawn = '' }) {
+  make({ takesArgs, units = [], counted = '', added, drawings = [], drawn = '', fields = null }) {
     const { root, dir, name } = this
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
     for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
     this.#link()
     const packages = this.#packages()
     this.#page()
-    const put = (file, text) => write(path.join(dir, 'lib', OWN, file), OF_NOW + text)
-    for (const file of ['bridge.dart', 'phone.dart']) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
+    const put = (file, text) => write(path.join(dir, 'lib', OWN, file), text.startsWith('// @dart=') ? text : OF_NOW + text)
+    for (const file of [...FILES, ...(this.stands.hasPages ? ['pages.dart'] : [])]) put(file, fs.readFileSync(path.join(PARTS, file), 'utf8'))
     // Only the widgets of a newer Flutter tell Dart itself where they were made.
     const framework = path.join(this.sdk, 'packages', 'flutter', 'lib', 'src', 'widgets', 'framework.dart')
     const tells = textOf(framework).includes('track-creation-locations')
@@ -94,23 +123,29 @@ export class Shadow {
     this.number(0, added)
     const more = [
       units.length && `units: {${units.map((unit) => `'${unit}': () => 1.${unit}`).join(', ')}}`,
+      fields && `fielded: (made: ${FIELDED}, form: (dynamic round, dynamic side) => fields.OutlineInputBorder(borderRadius: round, borderSide: side), all: (dynamic context) => fields.Theme.of(context).inputDecorationTheme)`,
       drawings.length && `drawn: (dynamic was, String address) => drawings.SvgPicture(drawings.SvgNetworkLoader(address), ${drawings.map((one) => `${one}: was.${one}`).join(', ')})`,
     ].filter(Boolean)
     const { phone, isOnlyThere } = usedOn(root)
     const used = `phone: TargetPlatform.${phone}, isOnlyThere: ${isOnlyThere}`
     // It is there when some plugin of the app has something for browsers.
     const hasPlugins = packages.some((one) => one.name === 'flutter_web_plugins')
+    const parts = [...this.stands.there].map(([one, part]) => ({ ...part, file: `package:${one}/${part.file}` }))
+    if (this.stands.hasPages) parts.push({ file: 'pages.dart', made: 'Pages' })
+    const { name: town, country, latitude, longitude } = townOf()
+    const here = `town: (name: ${JSON.stringify(town)}, country: '${country}', latitude: ${latitude}, longitude: ${longitude})`
     // An extension works whatever name its library goes by.
     write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
-${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
+${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}${fields ? `import '${fields}' as fields;\n` : ''}${parts.map(({ file }, i) => `import '${file}' as part${i};\n`).join('')}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
-import 'bridge.dart';
+${this.stands.needsMachine ? "import 'bases.dart';\n" : ''}import 'bridge.dart';
 import 'phone.dart';
 import 'version.dart';
 
-void main(${takesArgs ? 'List<String> args' : ''}) {
-  standIn(${[used, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
-  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', ...more].join(', ')});
+Future<void> main(${takesArgs ? 'List<String> args' : ''}) async {
+  await unpack();
+${this.stands.needsMachine ? '  await haveMachine();\n' : ''}  standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
+${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `part${i}.${made}.registerWith`).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }
 `)
@@ -140,9 +175,11 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
   /** What stands in the place of packages that are not for browsers. */
   #stands() {
     const { root, entry, name, args } = this
-    const isOnlyThere = ![...filesIn(root).filter(isDart), 'web/index.html'].some((file) => isForWeb(textOf(path.join(root, file))))
-    const firebase = { options: optionsIn(root, { phone: usedOn(root).phone, args }), isOnlyThere }
-    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, firebase })
+    const page = textOf(path.join(root, 'web', 'index.html'))
+    const codes = filesIn(root).filter(isDart).map((file) => textOf(path.join(root, file)))
+    const { phone } = usedOn(root)
+    const firebase = { options: optionsIn(root, { phone, args }), isOnlyThere: ![...codes, page].some(isForWeb) }
+    return new Stands(path.join(this.dir, '.dart_tool', 'tasweer'), { packages: packagesOf(root), start: path.join(root, entry), own: name, phone: isForBrowsers(page, codes) ? null : phone.toLowerCase(), town: townOf(), firebase })
   }
 
   /** The app takes its packages from where the project does, and its own code from here. */
@@ -176,7 +213,7 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
         fs.copyFileSync(from, path.join(dir, 'web', file))
       }
     }
-    const page = fs.existsSync(index) ? fs.readFileSync(index, 'utf8') : PAGE
+    const page = (fs.existsSync(index) ? fs.readFileSync(index, 'utf8') : PAGE).replace(/(?=<\/body>)/i, () => this.stands.tags)
     const tags = scripts.map((script) => `<script src="${script}" data-app="${name}"></script>`)
     write(path.join(dir, 'web', 'index.html'), /<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (head) => [head, ...tags].join('\n  ')) : tags.join('') + page)
   }
@@ -230,7 +267,7 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
 
   /** Takes away what an earlier copy has left. */
   tidy(files) {
-    const known = new Set([...files, ...['main', 'bridge', 'phone', 'place', 'version'].map((name) => `lib/${OWN}/${name}.dart`)])
+    const known = new Set([...files, ...[...FILES, 'pages.dart', 'main.dart', 'place.dart', 'version.dart'].map((name) => `lib/${OWN}/${name}`)])
     const lib = path.join(this.dir, 'lib')
     for (const one of fs.readdirSync(lib, { recursive: true, withFileTypes: true })) {
       const full = path.join(one.parentPath ?? one.path, one.name)
@@ -238,14 +275,24 @@ void main(${takesArgs ? 'List<String> args' : ''}) {
     }
   }
 
-  /** From now on new widgets are known to be of this version of the code. `added` is what the app has in its theme beside what Flutter has there. */
-  number(version, added = {}) {
+  /**
+   * From now on new widgets are known to be of this version of the code.
+   * @param {ReturnType<import('./project.js').FlutterProject['added']>} [added] what the app has for its pages beside the theme of Flutter
+   */
+  number(version, { keys = {}, from = {} } = {}) {
     const read = (key) => `'${key}': (dynamic one) => one.${key}`
-    write(path.join(this.dir, 'lib', OWN, 'version.dart'), `${OF_NOW}/// The number of the code that runs now: a widget is told by its place, and places change.
+    const table = (lines) => `{${lines.map((line) => `\n  ${line},`).join('')}${lines.length ? '\n' : ''}}`
+    const given = Object.entries(from)
+    write(path.join(this.dir, 'lib', OWN, 'version.dart'), `${OF_NOW}import 'package:flutter/widgets.dart';
+${given.map(([, uri], i) => `import '${uri}' as part${i};\n`).join('')}
+/// The number of the code that runs now: a widget is told by its place, and places change.
 int version() => ${version};
 
 /// How to read what the app adds to its theme, by the names of the classes.
-Map<String, Map<String, Object? Function(dynamic)>> added() => {${Object.entries(added).map(([home, keys]) => `\n  '${home}': {${keys.map(read).join(', ')}},`).join('')}${Object.keys(added).length ? '\n' : ''}};
+Map<String, Map<String, Object? Function(dynamic)>> added() => ${table(Object.entries(keys).map(([home, all]) => `'${home}': {${all.map(read).join(', ')}}`))};
+
+/// Those of them that are no part of the theme of Flutter, and how to get them.
+Map<String, Object? Function(BuildContext)> given() => ${table(given.map(([home], i) => `'${home}': (BuildContext context) => part${i}.${home}.of(context)`))};
 `)
   }
 }
@@ -266,6 +313,7 @@ function homeOf(way) {
  * @property {string} own the same without the widgets in it and without words
  * @property {string} inside a sum of the widgets right in it
  * @property {number} home the function that makes it, below zero when something inside of that function does
+ * @property {string} [row] the widget whose others it keeps apart, when that is all it is there for
  * @property {string[]} [words] those that it is told, apart from its text
  * @property {(string | null)[]} [said] its text in pieces: `null` for one that the code puts in
  */
@@ -282,7 +330,7 @@ export function placesOf(mod) {
   const starts = [0]
   for (let i = plain.indexOf('\n'); i >= 0; i = plain.indexOf('\n', i + 1)) starts.push(i + 1)
   let [gone, next, line] = [0, 0, 0]
-  const all = [...mod.elements.values()].sort((a, b) => a.at - b.at)
+  const all = [...mod.elements.values(), ...mod.fills].sort((a, b) => a.at - b.at)
   /** What is right in each of them: widgets, and words that are not in one of those. */
   const parts = new Map(all.map((el) => [el, []]))
   const open = []
@@ -295,7 +343,7 @@ export function placesOf(mod) {
   }
   const homes = new Map()
   return all.map((el) => {
-    const { id, at, tag, pieces, node, way } = el
+    const { id, at, tag, pieces, node, way, row, thing, how } = el
     while (next < marks.length && marks[next].end <= at) gone += marks[next].end - marks[next++].start
     const place = at - gone
     while (line + 1 < starts.length && starts[line + 1] <= place) line++
@@ -307,10 +355,38 @@ export function placesOf(mod) {
     return {
       at: `${line + 1}:${place - starts[line] + 1}`, id, tag,
       sum: sumOf(unmarked(code.slice(node.start, node.end))), own: sumOf(unmarked(own + code.slice(from, node.end))), inside: inside.length ? sumOf(inside.join()) : '',
-      home: isLater ? -homes.get(home) : homes.get(home),
+      home: isLater ? -homes.get(home) : homes.get(home), ...(row ? { row } : {}), ...(isOurs(thing) ? { of: nameOf(thing, how) } : {}),
       ...(words.length ? { words } : {}), ...(pieces?.length ? { said: pieces.map((piece) => piece.words ?? null) } : {}),
     }
   })
+}
+
+const isOurs = (thing) => Boolean(thing?.unit.path.startsWith(`${librariesNow().root}/`))
+/** A widget of the project by its file, its name and its constructor. */
+const nameOf = ({ unit, name }, how) => `${path.relative(librariesNow().root, unit.path).split(path.sep).join('/')} ${name}${how && `.${how}`}`
+/**
+ * Which widgets in one of the project wear what a copy of that is told of its look. A button is told all of it at once, and is a box, a button in that, and words.
+ * @param {object} mod the file as it is shown, with its `places`
+ * @returns {Record<string, Record<string, string[]>>} `{ 'lib/button.dart AppButton': { 'lib/button.dart:40:16': ['bg', 'radius'] } }`
+ */
+export function wearsOf(mod, places) {
+  const { libraries, root } = librariesNow()
+  const unit = libraries.unit(path.join(root, mod.file))
+  if (!unit) return {}
+  // What the project knows of a file is what is on the disk, or what Claude has made of it. The first is what all in it is called by.
+  const ids = unit.code === unmarked(mod.code) ? new Map(places.map(({ at, id }) => [at, id])) : null
+  const all = {}
+  for (const name of mod.components.keys()) {
+    const thing = unit.things.get(name)
+    for (const how of thing?.ways.keys() ?? []) {
+      const found = {}
+      for (const { takes = [], props } of wornBy(thing, how, { libraries, root }).parts) {
+        for (const at of takes) (found[ids?.get(at) ?? `${mod.file}:${at}`] ??= []).push(...props)
+      }
+      if (Object.keys(found).length) all[nameOf(thing, how)] = found
+    }
+  }
+  return all
 }
 
 /** Files of `lib`, those too that are not code. */

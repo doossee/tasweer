@@ -1,13 +1,16 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
+import { Fragment, useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
 
 import { Textarea } from "@/components/ui/textarea"
+
+/** Names from the code are one long word: `maxVisibleItems`. */
+const inParts = (name: string) => name.split(/(?<=[a-z])(?=[A-Z])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)
 
 /** A labelled line of the inspector. */
 export function Field({ label, title, note, children }: { label: string; /** Shown on hover. */ title?: string; note?: ReactNode; children: ReactNode }) {
   return (
     <div data-field={label} title={title} className="grid grid-cols-5 items-center gap-2">
-      <div className="col-span-2 text-xs text-subtle">
-        {label}
+      <div className="col-span-2 min-w-0 wrap-anywhere text-xs text-subtle">
+        {inParts(label)}
         {note && <div className="text-muted-foreground">{note}</div>}
       </div>
       <div className="col-span-3 min-w-0">{children}</div>

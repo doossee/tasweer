@@ -3,8 +3,8 @@ import { lookOf } from "@/lib/tree"
 
 export type Look = Record<string, string>
 
-/** `was` is what the elements said themselves, and `set` what they say with our look, the way the browser writes it. */
-type Shown = { elements: HTMLElement[]; names: [string, string][]; was: string[][]; set: string[][] }
+/** `was` is what the elements said themselves, and `set` what they say with our look, the way the browser writes it. Null where one keeps its own. */
+type Shown = { elements: HTMLElement[]; names: [string, string][]; was: string[][]; set: (string | null)[][] }
 let shown: Shown | null = null
 
 /** Takes the look off, but not where the page has written something of its own since then. Returns how to put it back. */
@@ -29,15 +29,15 @@ export function without<T>(read: () => T, at = shown): T {
   return value
 }
 
-/** Another look, or none, takes the place of the one before. */
-export function preview(doms: Element[], look: Look | null) {
+/** Another look, or none, takes the place of the one before. `keeps`: some of it is not for this element. */
+export function preview(doms: Element[], look: Look | null, keeps: (dom: Element, name: string) => boolean = () => false) {
   if (shown) take(shown)
   shown = null
   const names = Object.entries(look ?? {})
-  const elements = doms.filter((dom): dom is HTMLElement => "style" in dom)
-  if (!names.length || !elements.length) return
+  const elements = doms.filter((dom): dom is HTMLElement => "style" in dom && names.some(([name]) => name !== "transition" && !keeps(dom, name)))
+  if (!elements.length) return
   const was = elements.map((dom) => names.map(([name]) => dom.style[name as "color"]))
-  const set = elements.map(({ style }) => names.map(([name, value]) => ((style[name as "color"] = value), style[name as "color"])))
+  const set = elements.map((dom) => names.map(([name, value]) => (keeps(dom, name) ? null : ((dom.style[name as "color"] = value), dom.style[name as "color"]))))
   shown = { elements, names, was, set }
 }
 
@@ -51,7 +51,8 @@ const isSame = (one: string, other: string) => {
 
 /** What the page shows of it now. */
 function read(at: Shown) {
-  const dom = at.elements.find((one) => one.isConnected)
+  const there = at.elements.filter((one) => one.isConnected)
+  const dom = there.find((one) => !at.set[at.elements.indexOf(one)].includes(null)) ?? there[0]
   if (!dom) return []
   const style = lookOf(dom)
   return at.names.flatMap(([name]) => (name === "transition" ? [] : style[name as "color"]))

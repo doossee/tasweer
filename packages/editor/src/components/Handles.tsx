@@ -9,7 +9,7 @@ import { edgesOf, gripsOf, type Edges, type Grip, type Point, type Pulled, type 
 import { isDeep, isRight, PULLED } from "@/lib/keys"
 import type { Look } from "@/lib/preview"
 import { changedBy } from "@/lib/properties"
-import { codesOf, isBox } from "@/lib/sides"
+import { decidesOn } from "@/lib/sides"
 import type { Rect } from "@/lib/tree"
 import { cn } from "@/lib/utils"
 
@@ -53,10 +53,11 @@ type Tone = NonNullable<VariantProps<typeof tones>["tone"]>
 const wishOf = (e: Pick<globalThis.MouseEvent, "altKey" | "shiftKey" | "metaKey" | "ctrlKey">): Wish => ({ both: e.altKey, all: e.shiftKey, exact: isDeep(e) })
 
 /** What the selected block is pulled by, right on the page. It comes with the pointer, and stays out of the way of everything else. */
-export function Handles({ view, slot: { classes, units }, theme, width, only, onPreview, onChange }: Props) {
+export function Handles({ view, slot: { classes, units, taken = [], own = {} }, theme, width, only, onPreview, onChange }: Props) {
   const { dom, tone, opening, shown, tree, point, place } = view
-  const can = (property: string) => !only || (isBox(property) ? codesOf(property) : [property]).some((one) => only.includes(one))
-  const subject: Subject = { dom, classes, units, theme, width, shown, can }
+  const can = (property: string) => decidesOn(only, property)
+  // What this copy of a component says itself is not changed in the component.
+  const subject: Subject = { dom, classes, units, theme, width, shown, taken: [...taken, ...Object.keys(own)], can }
   const root = useRef<HTMLDivElement>(null)
   const [over, setOver] = useState(false)
   const [near, setNear] = useState<string | null>(null)

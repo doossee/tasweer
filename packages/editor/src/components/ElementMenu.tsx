@@ -26,7 +26,7 @@ type Props = {
   clip: boolean
   look: boolean
   actions: Actions
-  doing: Doing & { ask(): void; whole(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void }
+  doing: Doing & { ask(): void; whole(): void; copy(): void; cut(): void; paste(): void; copyLook(): void; pasteLook(): void; reload(): void; /** An app forgets all that it has kept. */ startOver?(): void }
   onSelect(node: TreeNode): void
   onSelectAll(ids: string[]): void
 }
@@ -48,6 +48,7 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
         </MenuItem>
         {paste}
         <MenuItem onSelect={doing.reload}>Обновить страницу</MenuItem>
+        {doing.startOver && <MenuItem onSelect={doing.startOver}>Очистить данные приложения</MenuItem>}
       </>
     )
   const instance = one && isComponent(model, el) ? model.components[el.component!] : null

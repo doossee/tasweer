@@ -2,7 +2,9 @@
 import { propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { ComponentInfo, ElementInfo, Model, Slot } from "@/lib/api"
+import { copyAround, saidBy } from "@/lib/copies"
 import { isFlutter } from "@/lib/flutter"
+import { lookOf } from "@/lib/tree"
 import { wornBy } from "@/lib/ways"
 
 /** What a place decides for a component that stands in it. */
@@ -15,6 +17,8 @@ export const isAfloat = (dom: Element | undefined) => [dom, dom?.firstElementChi
 
 /** It is a component that does nothing with the classes it is given, or a widget of Flutter that has nothing to change in its look. */
 export const isDeaf = (model: Model, el: ElementInfo) => (isFlutter(model) ? !el.className : !el.hasClassName && el.component !== null && !model.components[el.component].takesClass)
+/** A copy of a widget that is told its look right where it stands, `AppButton(color: …)`. A component of a site has that inside, one for all of its copies. */
+export const hasOwnLook = (model: Model, el: ElementInfo) => isFlutter(model) && [...(el.className?.can ?? []), ...(el.className?.busy ?? [])].some((property) => !PLACING.includes(property))
 /** The properties that a place decides about, where those are not all of them. A widget of Flutter knows itself what it has, and what of that its code picks. */
 export const onlyIn = ({ can, busy, classes }: Slot, isInstance: boolean): string[] | undefined => (can ? [...can, ...(busy ?? [])] : isInstance ? [...PLACING, ...ownLook(classes)] : undefined)
 /** The same for several of them together: what one of them has and another does not is no business of all. */
@@ -27,7 +31,11 @@ export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boole
 export const isStaged = (model: Model, key: string | null | undefined) => !isFlutter(model) && Boolean(key && model.components[key]?.system)
 /** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else. */
 export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined): Slot | null {
-  if (el.className) return wornBy(el.className, dom, Boolean(el.component))
+  if (el.className) {
+    const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
+    const own = el.className.asks && saidBy(copyAround(model, el, dom), el)
+    return { ...wornBy(el.className, dom, Boolean(el.component)), ...(taken && { taken: taken.split(" ") }), ...(own && Object.keys(own).length > 0 && { own }) }
+  }
   return el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" }
 }
 
@@ -73,6 +81,8 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
 const isDrawing = (el: ElementInfo, dom: Element | undefined) => Boolean(el.icon) || el.tag === "svg" || (!el.component && dom?.localName === "svg")
 const isLine = (dom: Element | undefined) => Boolean(dom?.parentElement?.closest("svg"))
 
+/** A box and words in one. */
+const BUTTON = ["bg", "color", "fontSize", "radius"]
 /** Where only some of the look can be changed, those that count most go first. Sizes are for what has little else. */
 const FIRST = ["fontSize", "weight", "size", "cols", "direction", "gap", "gapX", "gapY", "items", "bg", "color", "align", "p", "radius", "fit", "opacity", "aspect"]
 const SIZES = ["w", "h", "maxW"]
@@ -84,6 +94,7 @@ const FEW = 4
 export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
   const { can, classes = "" } = el.className ?? {}
   if (can) {
+    if (BUTTON.every((property) => can.includes(property))) return BUTTON
     const there = (list: string[]) => list.filter((property) => can.includes(property))
     const first = there(FIRST)
     const byPairs = /(^| )p[xy]-/.test(classes)

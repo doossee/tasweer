@@ -220,7 +220,8 @@ class Reader {
     return this.node('Shape', start, { name: 'Function', returns, makes, params, maybe: false })
   }
   /** What a function type takes: names say nothing there and may be left out. */
-  shapeParams() {
+  /** What a function takes that is told by its type. In the old way of telling it, `each(item, done(result))`, a word alone is a name and not a type. */
+  shapeParams(isOld = false) {
     const start = this.w.s
     this.need('(')
     const list = []
@@ -237,8 +238,9 @@ class Reader {
       const from = this.w.s
       this.notes()
       while (this.is('required') || this.is('covariant') || this.is('final')) this.next()
-      const type = this.type()
+      const type = isOld && this.isName() && ['(', ',', ')', ']', '}'].includes(this.peek().v) ? null : this.type()
       const name = this.isName() ? this.next().v : null
+      if (isOld && this.is('(')) (this.shapeParams(true), this.eat('?'))
       list.push(this.node('ShapeParam', from, { of: type, name, named: kind === '{' }))
       if (!this.eat(',') && !this.is(close)) this.fail()
     }
@@ -313,7 +315,7 @@ class Reader {
     let shape = null
     if (this.is('(') || (this.is('<') && this.skipTypes(this.i) > 0)) {
       const makes = this.makesMaybe()
-      shape = this.shapeParams()
+      shape = this.shapeParams(true)
       this.eat('?')
       of = { type: 'Shape', name: 'Function', returns: of, makes, params: shape, maybe: false, start: of?.start ?? at.s, end: this.last }
     }
@@ -727,7 +729,10 @@ class Reader {
     const cases = this.list('}', () => {
       const from = this.w.s
       const shape = this.pattern()
+      // The arrow after `when (a)` belongs to the case and makes no function of what is in the brackets.
+      this.plain = true
       const guard = this.eat('when') ? this.expression() : null
+      this.plain = false
       this.need('=>')
       const body = this.expression()
       return this.node('Case', from, { shape, guard, body })
@@ -1026,9 +1031,11 @@ class Reader {
       return this.functionAt(start, at)
     }
     if (this.isMaking() && !(this.is('await') && this.peek(2).v === ';')) {
+      const from = this.i
       const making = this.making()
-      this.need(';')
-      return { ...making, end: this.last }
+      if (!this.is(':')) return this.need(';'), { ...making, end: this.last }
+      // `a ? b = 1 : c = 1` begins like `a? b = 1`.
+      this.i = from
     }
     const value = this.isGiving() ? this.giving(start) : this.expression()
     this.need(';')
@@ -1203,8 +1210,10 @@ class Reader {
       this.next()
       const isOf = Boolean(this.eat('of'))
       const address = this.w.t === STRING ? this.address() : null
-      while (!this.eat(';')) this.next()
-      return this.node(isOf ? 'PartOf' : 'Part', start, { address })
+      // `part of shop.pages;` calls the library by its name.
+      let name = ''
+      while (!this.eat(';')) name += this.next().v
+      return this.node(isOf ? 'PartOf' : 'Part', start, { address, name: address ? null : name })
     }
     // `abstract base mixin class`
     let i = this.i

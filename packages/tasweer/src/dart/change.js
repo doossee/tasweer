@@ -3,17 +3,20 @@ import MagicString from 'magic-string'
 import { EditError } from '../errors.js'
 import { bornId, missing, placeOf, sourceOf, unmarked } from '../ids.js'
 import { indentAt } from '../layout.js'
+import { setPhrase } from '../locales.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, lackOf, stringOf } from './imports.js'
 import { markOf, written } from './lex.js'
+import { listIn } from './lists.js'
 import { redress } from './look.js'
-import { CONTENT, librariesNow, parseDart, ways } from './module.js'
+import { CONTENT, librariesNow, parseDart } from './module.js'
 import { freeNames, renames } from './names.js'
 import { repicture } from './pictures.js'
 import { reach } from './reach.js'
 import { insert, isTall, indented, noteOf, outdented, remove, rowOf, startOf } from './rows.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
 import { argOf, bare, canBeConst, constAt, contextAt, fixedBy, fixPoints, isCounted, madeIn, saysConst, unfix, valueOf } from './values.js'
+import { ways } from './ways.js'
 
 /**
  * A block on its way to a place.
@@ -37,8 +40,6 @@ function movable(mod, id) {
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
-/** The block with all that says how it stands among others. */
-const topOf = ({ around, node }) => around[0] ?? node
 /** What is around a block, without the block. */
 const above = (way, node) => way.slice(0, way.indexOf(node))
 const isFlex = (tag) => /^(Row|Column|Flex)$/.test(tag)
@@ -96,7 +97,7 @@ export function blockOf(mod, element, parent, names = new Map()) {
     code(isFixed) {
       const s = new MagicString(mod.code)
       for (const { start: from, end, text } of renames(whole, names)) s.overwrite(from, end, text)
-      const heads = stripped.map((el) => ({ from: topOf(el).start, to: el.node.start, end: el.node.end, last: topOf(el).end, isConst: el.around.some(saysConst) && !saysConst(el.node) }))
+      const heads = stripped.map(({ around, cover }) => ({ from: around[0].start, to: cover.start, end: cover.end, last: around[0].end, isConst: around.some(saysConst) && !saysConst(cover) }))
       for (const { from, to, end, last } of heads) {
         s.remove(from, to)
         s.remove(end, last)
@@ -190,8 +191,8 @@ function within(s, mod, edit, goal, side, block) {
   const name = ['children', 'child', 'slivers', 'sliver', 'body', 'home'].find((one) => told.some((t) => t.name === one))
   if (!name) throw new EditError('Внутрь этого элемента ничего не положить.')
   const arg = argOf(node, name)
-  const value = arg && bare(arg.value)
   const isList = /^(children|slivers)$/.test(name)
+  const value = arg && ((isList && listIn(arg.value)) || bare(arg.value))
   const piece = suited(mod, edit, block, /^slivers?$/.test(name))
   if (isList && value && value.type !== 'List') throw new EditError('Содержимое этого блока собирается в коде. Попросите Claude.')
   if (isList && value) {
@@ -200,7 +201,7 @@ function within(s, mod, edit, goal, side, block) {
   }
   if (value && !isNothing(value)) {
     // What takes blocks itself has a place for one more, and then nothing has to stand around both.
-    const held = [...mod.elements.values()].find((el) => el.slot?.attr === arg && el.whole && bare(el.whole) === topOf(el))
+    const held = [...mod.elements.values()].find((el) => el.slot?.attr === arg && el.whole && bare(el.whole) === el.top)
     if (held?.takes) return within(s, mod, edit, held, side, block)
     return beside(s, mod, edit, { way: [...way, node.args, arg, arg.value], unitNode: arg.value, slot: { attr: arg } }, side === 'first' ? 'before' : 'after', block)
   }
@@ -293,6 +294,12 @@ function copyOf(mod, item) {
   return s
 }
 
+/** The room that a widget has without being told, side by side, but for the sides that a change takes away. */
+function roomOf({ room = {}, changes }) {
+  const isTaken = (box, side) => [side, /[lr]/.test(side) ? 'x' : 'y', ''].some((code) => changes[`/${box}${code}`] === null)
+  return Object.fromEntries(Object.entries(room).map(([box, sides]) => [box, Object.fromEntries(Object.entries(sides).filter(([side]) => !isTaken(box, side)))]))
+}
+
 const change = {
   text(mod, edit) {
     const { pieces, texts } = need(mod, edit.id)
@@ -312,6 +319,12 @@ const change = {
         else s.remove(next.start - mod.code.slice(0, next.start).match(/\s*$/)[0].length, next.end)
       }
     })
+  },
+  /** Other words of a phrase that the code has in itself. */
+  locale(mod, edit) {
+    const code = setPhrase(mod.file, mod.code, edit)
+    if (code === null) throw new EditError('Для этого текста нет места в файле перевода.')
+    return parseDart(mod.file, code, true)
   },
   /** The widget asks for another phrase. */
   phrase(mod, { id, was, value }) {
@@ -377,12 +390,13 @@ const change = {
     let now = mod
     const { className } = need(mod, edit.target)
     let left = className ? counted(className.classes, edit.changes, unitsIn(mod)) : edit.changes
+    const room = roomOf(edit)
     for (let n = 0; Object.keys(left).length; n++) {
       const element = need(now, edit.target)
       if (!element.look) throw new EditError(`Вид ${element.tag} меняется только внутри него. Откройте его или оберните в ряд.`)
       if (n > 40) throw new EditError('С этой правкой код уже не прочитать, поэтому она не сделана.')
       const s = new MagicString(now.code)
-      left = redress(s, now, element.look, element.way, left)
+      left = redress(s, now, { ...element.look, room, asks: element.className.asks }, element.way, left)
       const code = s.toString()
       if (code !== now.code) now = parseDart(mod.file, code, true)
     }
@@ -407,7 +421,7 @@ const change = {
   },
   remove(mod, edit) {
     const element = movable(mod, edit.id)
-    const top = topOf(element)
+    const { top } = element
     if (edit.was !== undefined && sourceOf(mod, element.whole) !== edit.was) throw new EditError('Блок в коде уже другой.')
     if (!edit.to && shows(element.whole, top)) return inSteps(mod, (s) => takeWay(s, mod, element, top))
     // One that goes to another file takes all of the condition along, and leaves what it stood in.
@@ -452,10 +466,10 @@ const change = {
         sayConst(code, mod, first.node, wasFixed, fixedFor(s, mod, up, { isConst: false }))
       }
       if (isWide && parent !== kind) {
-        for (const el of own) {
-          if (!el.around.length) continue
-          code.remove(topOf(el).start, el.node.start)
-          code.remove(el.node.end, topOf(el).end)
+        for (const { around: [first], cover } of own) {
+          if (!first) continue
+          code.remove(first.start, cover.start)
+          code.remove(cover.end, first.end)
         }
       }
       // The note of the last one stays at the end of its line, behind all of them.

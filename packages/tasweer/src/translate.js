@@ -2,11 +2,12 @@
 import os from 'node:os'
 import { called } from './called.js'
 import { ask, dataOf } from './claude.js'
+import { slotsOf } from './slots.js'
 
 const shape = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
 const ANSWER = shape({ phrases: { type: 'array', items: shape({ number: { type: 'integer' }, language: { type: 'string' }, text: { type: 'string' } }) } })
 /** What the code puts into a phrase, and the tags in it. Forms for one and many inside of one phrase are words too. */
-const holes = (text) => (/\{\s*\w+\s*,/.test(text) ? '' : (text.match(/\{\{?[^{}]*\}\}?|<\/?[\w-]+\s*\/?>/g) ?? []).sort().join())
+const holes = (text) => (/\{\s*\w+\s*,/.test(text) ? '' : [...slotsOf(text), ...(text.match(/<\/?[\w-]+\s*\/?>/g) ?? [])].sort().join())
 
 /**
  * @param {ReturnType<import('./project.js').Project['behind']>} asked
@@ -26,7 +27,7 @@ export async function translate(asked, signal, platform) {
       'Правила:',
       '- Для каждой фразы нужен перевод новых слов на каждый язык, у которого написано «как сейчас». Если слова на этом языке и так говорят то же самое, верни их без изменений.',
       `- Это надписи ${at}. Термины, тон, заглавные буквы и точка в конце такие же, как в словах «как сейчас» и в фразах рядом.`,
-      '- Части в фигурных скобках и теги в угловых скобках перенеси без изменений.',
+      '- Части в фигурных скобках, такие части, как %s и @name, и теги в угловых скобках перенеси без изменений.',
       asked.some((p) => p.left.some((l) => l.as !== l.locale)) && '- ru_one, ru_few, ru_many, en_other и подобные – формы одной фразы для разных чисел. Каждая нужна отдельно, со словом в форме для своего числа, и на языке новых слов тоже.',
       '- number: номер фразы, language: язык или форма так, как они названы здесь, text: только сам перевод.',
     ].filter(Boolean).join('\n'),

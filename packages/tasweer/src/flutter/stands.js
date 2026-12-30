@@ -1,72 +1,97 @@
 // What stands in the place of some packages while the app runs here. Only what the app takes from them in a browser is looked at, and what
 // has to be other gets a file of its own: the rest of the package are links to where it has been.
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { FFI, ffiOf, isNative, quieted, withoutNative } from './quiet.js'
+import { shortened } from './browser.js'
+import { FFI, ffiOf, isNative, withNative } from './ffi.js'
+import { Plugins } from './plugins.js'
+import { quieted, tried } from './quiet.js'
 
 const dartIn = (sdk) => path.join(sdk, 'bin', 'cache', 'dart-sdk', 'lib')
-/** Libraries that are for phones and computers alone. */
+/** Libraries that are for phones and computers alone, and those that are for browsers. */
 const NOT_THERE = new Set(['io', 'ffi', 'isolate', 'cli', 'mirrors', 'nativewrappers'])
-/** Which libraries of Dart a browser is told to have: `import 'a.dart' if (dart.library.io) 'b.dart'`. */
+const ONLY_THERE = /^(js(_\w+)?|html|indexed_db|svg|web_\w+)$/
+/** Which libraries of Dart code is told to have, in a browser and on a phone: `import 'a.dart' if (dart.library.io) 'b.dart'`. */
 function librariesOf(sdk) {
   const file = path.join(dartIn(sdk), 'libraries.json')
-  if (!fs.existsSync(file)) return (name) => !NOT_THERE.has(name)
-  const { libraries } = JSON.parse(fs.readFileSync(file, 'utf8')).dartdevc
-  return (name) => Boolean(libraries[name]) && libraries[name].supported !== false && libraries[name].support_conditional_import !== false
+  if (!fs.existsSync(file)) return { browser: (name) => !NOT_THERE.has(name), phone: (name) => !ONLY_THERE.test(name) }
+  const all = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const has = (name) => (library) => {
+    const about = all[name]?.libraries[library]
+    return Boolean(about) && about.supported !== false && about.support_conditional_import !== false
+  }
+  return { browser: has('dartdevc'), phone: has('vm_common') }
 }
-const NEXT = /^[ \t]*(?:import|export|part)\s+(?!of\b)(['"])(.+?)\1((?:\s*if\s*\([^)]*\)\s*(['"]).+?\4)*)/gm
+const NEXT = /^[ \t]*(?:import|export|part)\s+(?!of\b)(['"])(.+?)\1((?:(?:\s|\/\/[^\n]*\n)*if\s*\([^)]*\)\s*(['"]).+?\4)*)/gm
 const CASE = /if\s*\(\s*dart\.library\.(\w+)\s*(?:==\s*(['"])true\2\s*)?\)\s*(['"])(.+?)\3/g
 
-const indentOf = (line) => /^\s*/.exec(line)[0].length
-/** The part of a plugin that is for browsers, by its `pubspec.yaml`: the file with it and the class that begins it. */
-function webPartIn(text) {
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'))
-  const at = lines.findIndex((line, i) => /^\s+web:/.test(line) && /^\s+platforms:/.test(lines.slice(0, i).findLast((one) => indentOf(one) < indentOf(line)) ?? ''))
-  if (at < 0) return null
-  const end = lines.findIndex((line, i) => i > at && indentOf(line) <= indentOf(lines[at]))
-  const told = lines.slice(at, end < 0 ? lines.length : end).join('\n')
-  const [file, made] = ['fileName', 'pluginClass'].map((key) => new RegExp(`\\b${key}:\\s*["']?([\\w./-]+)`).exec(told)?.[1])
-  return file && made ? { file, made } : null
+/** What a browser has nothing for, whatever stands in the place of a phone here. */
+const FOR_PHONES = /^[ \t]*import\s+(['"])dart:(ffi|isolate)\1/m
+/** How code finds out where it is when it runs. */
+const IN_BROWSER = /\bbool\.(?:from|has)Environment\(\s*(['"])dart\.library\.(?:js\w*|html)\1[^)]*\)|\bidentical\((?:0, ?0\.0|0\.0, ?0|1, ?1\.0|1\.0, ?1)\)/g
+/** A no that Dart works out only once the code has been read. After a plain `false` it takes what follows for code that is never reached, and does not learn there that a value is not null. */
+const NO = '(1 > 2)'
+/** The same code for one that takes itself to be on a phone. */
+export function forPhone(code) {
+  const text = code.replace(IN_BROWSER, NO)
+  if (/\bkIsWeb\s*=(?!=)|\bget\s+kIsWeb\b/.test(text)) return text
+  return text.replace(/^(?:import|export)\b[^;]*;|\$kIsWeb\b|(?:\b[A-Za-z_]\w*\s*\.\s*)?\bkIsWeb\b/gm, (one) => {
+    if (one === '$kIsWeb') return `\${${NO}}`
+    return /^(?:im|ex)port\b/.test(one) ? one : NO
+  })
 }
 
 /**
- * The files that an app is made of in a browser, without those of Flutter itself: from its first one on, and from the parts that plugins have for browsers.
- * @returns {{ files: Map<string, { name: string, code: string, next: string[] }>, parts: Map<string, { file: string, made: string }> }} files by their places, each with the package that it is in and
- *   those that it asks for, and the parts of plugins by the names of their packages
+ * The files that an app is made of in a browser, without those of Flutter itself: from its first one on, and from the parts of its plugins.
+ * @param {(name: string) => boolean} isAsThere which packages are to have what they have on a phone
+ * @param {Map<string, { file: string }>[]} parts of plugins by the names of their packages, each with the name of its file in those
+ * @returns {{ files: Map<string, { name: string, code: string, isOther: boolean, next: string[] }>, parts: Map<string, string>[] }} files by their places, each with the package that it is in, the
+ *   code that it has here, whether that is not its own, and those files that it asks for. And the places of the parts
  */
-function filesOf(start, own, packages) {
+function filesOf(start, own, packages, isAsThere, parts) {
   const { sdk, dirs, resolve } = packages
-  const isThere = librariesOf(sdk)
-  const isOfFlutter = (name) => dirs.get(name).root.startsWith(sdk + path.sep)
+  const has = librariesOf(sdk)
+  const isOfFlutter = (name) => isWithin(sdk, dirs.get(name).root)
   const files = new Map()
-  const parts = new Map()
   const todo = []
   const take = (file, name) => {
     if (!files.has(file)) todo.push([file, name])
     files.set(file, files.get(file) ?? null)
     return file
   }
-  const takeFrom = (uri, file, name) => {
-    if (uri.startsWith('dart:')) return []
-    if (!uri.startsWith('package:')) return [take(path.resolve(path.dirname(file), decodeURIComponent(uri)), name)]
+  /** The file that these words stand for in another one, with the package that it is in. */
+  const placeOf = (uri, file, name) => {
+    if (uri.startsWith('dart:')) return null
+    if (uri.startsWith('/')) return [path.join(dirs.get(name).lib, decodeURIComponent(uri)), name]
+    if (!uri.startsWith('package:')) return [path.resolve(path.dirname(file), decodeURIComponent(uri)), name]
     const from = uri.slice(8).split('/')[0]
-    return dirs.has(from) && !isOfFlutter(from) ? [take(resolve(uri), from)] : []
+    return dirs.has(from) && !isOfFlutter(from) ? [resolve(uri), from] : null
   }
+  const takeFrom = (uri, file, name) => {
+    const place = placeOf(uri, file, name)
+    return place ? [take(...place)] : []
+  }
+  /** The one of several files that the code gets. */
+  const chosen = (plain, cases, isThere) => [...cases.matchAll(CASE)].find(([, library]) => isThere(library))?.[4] ?? plain
   take(start, own)
-  for (const [name, { root }] of dirs) {
-    const about = path.join(root, 'pubspec.yaml')
-    const part = !isOfFlutter(name) && fs.existsSync(about) && webPartIn(fs.readFileSync(about, 'utf8'))
-    if (part) parts.set(name, { ...part, file: takeFrom(`package:${name}/${part.file}`)[0] })
-  }
+  const places = parts.map((some) => new Map([...some].map(([name, { file }]) => [name, take(resolve(`package:${name}/${file}`), name)])))
   while (todo.length) {
     const [file, name] = todo.pop()
     if (!fs.existsSync(file)) continue
-    const code = fs.readFileSync(file, 'utf8')
-    const next = [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => takeFrom([...cases.matchAll(CASE)].find(([, library]) => isThere(library))?.[4] ?? plain, file, name))
-    files.set(file, { name, code, next })
+    const text = fs.readFileSync(file, 'utf8')
+    const code = !isAsThere(name) ? text : forPhone(text).replace(NEXT, (whole, quote, plain, cases) => {
+      const other = chosen(plain, cases, has.phone)
+      const [there] = placeOf(other, file, name) ?? []
+      if (other === chosen(plain, cases, has.browser) || !there || !fs.existsSync(there) || (!ON_MACHINE.has(name) && FOR_PHONES.test(fs.readFileSync(there, 'utf8')))) return whole
+      return whole.slice(0, whole.length - cases.length).replace(`${quote}${plain}${quote}`, () => `${quote}${other}${quote}`)
+    })
+    const next = [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => takeFrom(chosen(plain, cases, has.browser), file, name))
+    files.set(file, { name, code, isOther: code !== text, next })
   }
-  return { files: new Map([...files].filter(([, about]) => about)), parts }
+  return { files: new Map([...files].filter(([, about]) => about)), parts: places }
 }
+const isWithin = (dir, file) => file.startsWith(dir + path.sep)
 /** All that some files bring along. */
 function broughtBy(from, files) {
   const all = new Set(from)
@@ -74,11 +99,40 @@ function broughtBy(from, files) {
   return all
 }
 
-const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
-const silent = (names) => Object.fromEntries(names.split(' ').map((name) => [name, null]))
 /**
- * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing.
- * @type {Record<string, (firebase: { options: Record<string, string> | null, isOnlyThere: boolean }) => { swaps?: [RegExp, string | ((...found: string[]) => string)][], own?: Record<string, Record<string, string | null>> } | false | null>}
+ * Packages that ask servers. What they use for that on a phone does its work here too, see app/line.dart, and an app counts on it: it lets a certificate of its own through, or adds to what the first words
+ * of a web socket say. In an app that is only for phones they are the ones of a phone, and so are the plugins that have nothing here for a browser. Databases and logs lie among the files of the app, as
+ * there, and what these packages have for browsers only refuses to open a file.
+ */
+const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common', 'sembast', 'logger'])
+/** Those that call a library for processors by themselves, and have an engine here for it: see ffi.js. They do their work on other threads too. */
+const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi'])
+
+/** What stands behind that library in the page, and code that has use for it. */
+const PART = new URL('./app/native.dart', import.meta.url)
+const CALLS_AN_ENGINE = /\bsqlite3_open_v2\b/
+
+const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
+/** What a phone says of the place that it is in, for a plugin that asks in a language of its own. */
+const placesOf = (home, { name, country, latitude, longitude }) => {
+  const address = `async { return <Placemark>[Placemark(${Object.entries({ name, locality: name, administrativeArea: name, isoCountryCode: country, country }).map(([key, value]) => `${key}: ${written(value)}`).join(', ')})]; }`
+  return {
+    own: {
+      [home]: {
+        placemarkFromCoordinates: address,
+        placemarkFromAddress: address,
+        locationFromAddress: `async { return <Location>[Location(latitude: ${latitude}, longitude: ${longitude}, timestamp: DateTime.now())]; }`,
+        isPresent: 'async { return true; }',
+      },
+    },
+  }
+}
+const silent = (names) => Object.fromEntries(names.split(' ').map((name) => [name, null]))
+const CHROME = 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+/**
+ * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing. `isOnlyThere` says that the Firebase of the app is
+ * for phones alone, and `phone` that all of it is.
+ * @type {Record<string, (about: { options: Record<string, string> | null, isOnlyThere: boolean, phone: 'ios' | 'android' | null, town: ReturnType<typeof import('./town.js').townOf> }) => { swaps?: [RegExp, string | ((...found: string[]) => string)][], own?: Record<string, Record<string, string | null>> } | false | null>}
  */
 const MORE = {
   // A phone reads by itself where the Firebase of the app is.
@@ -105,6 +159,48 @@ const MORE = {
   }),
   // What a person does here is not to be counted as that of somebody who uses the app.
   firebase_analytics_web: ({ isOnlyThere }) => isOnlyThere && { own: { FirebaseAnalyticsWeb: silent('logEvent setConsent setAnalyticsCollectionEnabled setUserId setUserProperty setUserProperties') } },
+  google_mobile_ads: () => ({ own: { AdInstanceManager: { initialize: 'async { return InitializationStatus(const {}); }' } } }),
+  // A phone lets a person sign in this way.
+  google_sign_in_platform_interface: () => ({ own: { GoogleSignInPlatform: { supportsAuthenticate: '{ return true; }' } } }),
+  // Android closes an app that waits for a picture when it is short of memory, and gives the picture back this way. Nothing has been lost here.
+  image_picker_platform_interface: () => ({ own: { ImagePickerPlatform: { retrieveLostData: 'async { return LostData.empty(); }', getLostData: 'async { return LostDataResponse.empty(); }' } } }),
+  // Where a film or a document lies on the phone is known to phone.js and phone.dart, and code for a browser may ask for it by that.
+  video_player_web: () => ({ swaps: [[/(case DataSourceType\.file:)\s*return Future<int>\.error\([^;]*;/, '$1\n        uri = dataSource.uri!;\n        break;']] }),
+  flutter_pdfview_rust: () => ({ swaps: [[/\bif \((?=!schemes\.contains\(Uri\.tryParse\(filePath\)\?\.scheme\)\) \{)/, "if (!filePath.startsWith('/') && "]] }),
+  pdfx: () => ({
+    swaps: [[/\bassert\(\s*checkPdfjsLibInstallation\(\),[^;]*;/, ''], [/^(?=import 'dart:async';[^]*\bclass PdfxWeb\b)/, "import 'dart:io' show File; "]],
+    own: { PdfxWeb: { openFile: 'async { return openData(File(filePath).readAsBytes(), password: password); }' } },
+  }),
+  // Calls over these need a script of their maker on the page, and an app for phones has none. Here it comes into the call, nobody else does, and what it shows is drawn as a camera.
+  agora_rtc_engine: ({ phone }) => phone && {
+    swaps: [[/\bif \(kIsWeb\)(?=\s*\{\s*return HtmlElementView\()/, `if (${NO})`]],
+    own: { GlobalVideoViewControllerWeb: { setupVideoView: 'async {}' } },
+  },
+  iris_method_channel: ({ phone }) => phone && {
+    own: {
+      IrisMethodChannelInternalWeb: {
+        initilize: 'async { _irisEventHandlerHandle = const IrisEventHandlerHandle(0); return InitilizationResultWeb(); }',
+        dispose: 'async {}',
+        _executeMethodCall: `async {
+    if (RegExp('_joinChannel').hasMatch(methodCall.funcName)) {
+      String told(String what) => RegExp('"$what":"?([^",}]*)').firstMatch(methodCall.params)?[1] ?? '';
+      final String said = '{"connection":{"channelId":"\${told('channelId')}","localUid":\${int.tryParse(told('uid')) ?? 0}},"elapsed":0}';
+      for (final String name in <String>['Ex', '_263e4cd']) Timer.run(() => _irisEventMessageListener?.call(IrisEventMessage('RtcEngineEventHandler_onJoinChannelSuccess$name', said, const [])));
+    }
+    return CallApiResult(irisReturnCode: 0, data: <String, dynamic>{'result': 0});
+  }`,
+      },
+    },
+  },
+  // Code that knows that it runs in a browser asks for this one.
+  device_info_plus: ({ phone }) => phone && {
+    own: { DeviceInfoPlugin: { webBrowserInfo: `async { return WebBrowserInfo.fromMap(<String, dynamic>{'vendor': 'Google Inc.', 'maxTouchPoints': 5, 'userAgent': '${CHROME}'}); }` } },
+  },
+  // In a browser it would put the address of the page before the places of files.
+  path: ({ phone }) => phone && { swaps: [[/\bUri\.base\b(?!\])/g, "Uri.parse('file:///')"]] },
+  geocoding_android: ({ town }) => placesOf('GeocodingAndroid', town),
+  geocoding_darwin: ({ town }) => placesOf('GeocodingDarwin', town),
+  nfc_manager: () => ({ own: { HostApiPigeon: Object.fromEntries(['nfcAdapterIsEnabled', 'tagSessionReadingAvailable'].map((name) => [name, 'async { return true; }'])) } }),
   firebase_app_check_web: ({ isOnlyThere }) => isOnlyThere && { own: { FirebaseAppCheckWeb: silent('activate getToken getLimitedUseToken setTokenAutoRefreshEnabled onTokenChange') } },
 }
 
@@ -136,33 +232,109 @@ function put(file, text) {
 export class Stands {
   /**
    * @param {string} dir the folder that they get theirs in
-   * @param {{ packages: ReturnType<typeof import('./packages.js').packagesOf>, start: string, own: string, firebase: { options: Record<string, string> | null, isOnlyThere: boolean } }} about
-   *   `start` is the first file of the app and `own` the package of it
+   * @param {{ packages: ReturnType<typeof import('./packages.js').packagesOf>, start: string, own: string, phone?: 'ios' | 'android' | null, town: ReturnType<typeof import('./town.js').townOf>, firebase: { options: Record<string, string> | null, isOnlyThere: boolean } }} about
+   *   `start` is the first file of the app and `own` the package of it. `phone`: the app is for such ones, and nobody has ever built it for a browser
    */
   constructor(dir, about) {
-    Object.assign(this, about, { dir })
+    Object.assign(this, { phone: null }, about, { dir })
+    const { sdk, dirs } = this.packages
+    this.plugins = new Plugins(dirs, { phone: this.phone, skip: (name) => name === this.own || isWithin(sdk, dirs.get(name).root) })
     /** Packages that stay as they are. */
     this.plain = new Set()
     /** Plugins that go without their part for browsers, by the packages of those. */
-    this.mute = new Set()
+    this.mute = new Set(this.plugins.apart)
+    /** Those that go without their part for phones as well. */
+    this.gone = new Set()
+    /** Packages in which more is other than how a part begins and long numbers. */
+    this.changed = new Set()
+    const { of, ...learned } = this.#notes()
+    if (of === this.#mark()) for (const [what, names] of Object.entries(learned)) for (const name of names) this[what].add(name)
+  }
+
+  /** What an app has taught when it was made the last time. That goes on being true for the same packages, and it does not have to be made in vain again at every start. */
+  #notes() {
+    try {
+      return JSON.parse(fs.readFileSync(`${this.dir}.json`, 'utf8'))
+    } catch {
+      return {}
+    }
+  }
+  #note() {
+    const [plain, mute, gone] = [this.plain, this.mute, this.gone].map((names) => [...names].filter((name) => !this.packages.dirs.get(name)?.isNear))
+    put(`${this.dir}.json`, JSON.stringify({ of: this.#mark(), plain, mute, gone }, null, 2))
+  }
+  /** The very same packages, the same Flutter, and the same code of what stands in their place. */
+  #mark() {
+    const { phone, packages: { dirs, version } } = this
+    const own = ['browser', 'ffi', 'plugins', 'quiet', 'stands'].map((name) => fs.readFileSync(new URL(`./${name}.js`, import.meta.url), 'utf8'))
+    return createHash('sha256').update(JSON.stringify([phone, version, [...dirs].map(([name, { root }]) => [name, root]), own])).digest('hex')
+  }
+
+  /** What the app begins with instead of parts for browsers. @returns {Map<string, { file: string, made: string }>} the class that begins each and the file with it, by the names of the packages */
+  get there() {
+    return new Map([...this.plugins.there((name) => this.mute.has(name))].filter(([name]) => !this.gone.has(name)))
+  }
+
+  get hasPages() {
+    return this.plugins.hasPages
+  }
+
+  /** Those of `mute` that would not go with the rest of the packages. */
+  get unbuilt() {
+    const { apart } = this.plugins
+    return [...this.mute].filter((name) => !apart.includes(name))
+  }
+
+  /** What has to be on the page for a part of a plugin. A person would put it there, and the package has it written down for them. */
+  get tags() {
+    if (!this.phone || !this.plugins.web.has('pdfx')) return ''
+    const file = path.join(this.packages.dirs.get('pdfx').root, 'bin', 'install_web.dart')
+    return (fs.existsSync(file) && /"""\$findString([^]*?)"""/.exec(fs.readFileSync(file, 'utf8'))?.[1]) || ''
   }
 
   /** How the code of a package changes. */
   #how(name) {
     this.known ??= new Map()
     if (!this.known.has(name)) {
-      const about = path.join(this.packages.dirs.get(name).root, 'pubspec.yaml')
-      const isPlugin = /_(platform_interface|web)$/.test(name) || (fs.existsSync(about) && /^\s+plugin:/m.test(fs.readFileSync(about, 'utf8')))
-      this.known.set(name, { isPlugin, ...(MORE[name]?.(this.firebase) || {}) })
+      const { own = {}, swaps = [] } = MORE[name]?.({ ...this.firebase, town: this.town, phone: this.phone }) || {}
+      const { made } = this.plugins.web.get(name) ?? {}
+      // An app that is also for browsers is to stop where it would.
+      const registerWith = this.mute.has(name) ? null : tried
+      const begins = made && (this.phone || !registerWith) ? { made, how: { own: { [made]: { registerWith } } } } : null
+      this.known.set(name, { swaps, begins, how: { isPlugin: /_(platform_interface|web)$/.test(name) || this.plugins.all.has(name), enums: this.#enums(), own } })
     }
     return this.known.get(name)
   }
 
+  #other(name, code, native) {
+    const { swaps, begins, how } = this.#how(name)
+    const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
+    const next = native ? withNative(quiet) : quiet
+    if (next !== code) this.changed.add(name)
+    return begins && next.includes(begins.made) ? quieted(next, begins.how) : next
+  }
+
+  /** Names that are lists of what something can be, and nothing else anywhere. */
+  #enums() {
+    if (this.lists) return this.lists
+    this.lists = new Set()
+    const others = new Set()
+    for (const { code } of this.whole.files.values()) for (const [, kind, name] of code.matchAll(/^\s*(?:(enum)|(?:(?:abstract|base|final|interface|sealed|mixin)\s+)*class|mixin|typedef|extension\s+type)\s+(?:const\s+)?(\w+)/gm)) (kind ? this.lists : others).add(name)
+    for (const name of others) this.lists.delete(name)
+    return this.lists
+  }
+
+  /** Which packages are to have what they have on a phone. */
+  #asThere() {
+    const isAlone = this.plugins.alone((name) => this.mute.has(name))
+    return (name) => Boolean(this.phone) && !this.plain.has(name) && (AS_THERE.has(name) || ON_MACHINE.has(name) || isAlone(name))
+  }
+
   /** What the app is made of, without the parts that are left out. */
   #used() {
-    this.whole ??= filesOf(this.start, this.own, this.packages)
-    const { files, parts } = this.whole
-    const used = broughtBy([this.start, ...[...parts].flatMap(([name, { file }]) => (this.mute.has(name) ? [] : file))], files)
+    this.whole ??= filesOf(this.start, this.own, this.packages, this.#asThere(), [this.plugins.web, this.there])
+    const { files, parts: [web, there] } = this.whole
+    const used = broughtBy([this.start, ...[...web].flatMap(([name, file]) => (this.mute.has(name) ? [] : file)), ...there.values()], files)
     return new Map([...files].filter(([file]) => used.has(file)))
   }
 
@@ -177,25 +349,32 @@ export class Stands {
       if (!other.has(name)) other.set(name, new Map())
       other.get(name).set(path.relative(dirs.get(name).root, file).split(path.sep).join('/'), code)
     }
-    let needsNative = false
-    for (const [file, { name, code }] of this.#used()) {
+    let [needsNative, needsMachine] = [false, false]
+    const used = this.#used()
+    for (const [file, { name, code, isOther }] of used) {
       const native = isNative(code) && !plain.has(FFI)
       needsNative ||= native
-      if (name === own || plain.has(name)) continue
-      const { swaps = [], ...how } = this.#how(name)
-      const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
-      const next = native ? withoutNative(quiet) : quiet
-      if (next !== code) change(name, file, next)
+      needsMachine ||= native && CALLS_AN_ENGINE.test(code)
+      if (name === own) continue
+      if (isOther) this.changed.add(name)
+      const next = shortened(plain.has(name) ? code : this.#other(name, code, native))
+      if (next !== code || isOther) change(name, file, next)
     }
     for (const name of mute) {
-      const { file, made } = this.whole.parts.get(name)
-      change(name, file, `class ${made} {\n  static void registerWith(Object registrar) {}\n}\n`)
+      const { made } = this.plugins.web.get(name)
+      const begin = 'static void registerWith(Object registrar) {}'
+      const itself = new RegExp(`\\bclass\\s+${made}\\b[^{]*\\{`)
+      // The plugin itself may speak of that part. Then all of it stays, and is only not told to begin.
+      const [at, { code } = {}] = [...used].find(([, one]) => one.name === name && itself.test(one.code)) ?? []
+      if (!at) change(name, this.whole.parts[0].get(name), `class ${made} {\n  ${begin}\n}\n`)
+      else if (!/\bregisterWith\b/.test(code)) change(name, at, code.replace(itself, (head) => `${head}\n  ${begin}`))
     }
+    this.needsMachine = needsMachine
     fs.mkdirSync(dir, { recursive: true })
     if (needsNative) {
       const from = path.join(dartIn(sdk), 'ffi')
       const files = new Map(fs.readdirSync(from).filter((name) => name.endsWith('.dart')).map((name) => [name, fs.readFileSync(path.join(from, name), 'utf8')]))
-      for (const [name, code] of ffiOf(files)) put(path.join(dir, FFI, 'lib', name), code)
+      for (const [name, code] of ffiOf(files, fs.readFileSync(PART, 'utf8'))) put(path.join(dir, FFI, 'lib', name), code)
     }
     const known = new Set([...other.keys(), ...(needsNative ? [FFI] : [])])
     for (const name of fs.readdirSync(dir)) if (!known.has(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true })
@@ -205,20 +384,32 @@ export class Stands {
 
   /**
    * Packages come in many versions. What stands in the place of one may not fit it, and then the package itself does. And nobody has ever built the part of a plugin for browsers in an app that is made for
-   * phones, so nobody knows either when that does not go with the rest of the packages: the app goes without it then.
+   * phones, so nobody knows either when that does not go with the rest of the packages: the app goes without it then, and without a part for phones that no browser takes.
    * @param {string} said by the compiler
    * @returns {boolean} whether something is to be other from now on, and the app is to be made once more
    */
   learn(said) {
-    const { plain, mute } = this
-    const before = plain.size + mute.size
-    for (const [, name] of said.matchAll(/\.dart_tool[\\/]tasweer[\\/](\w+)/g)) if (!mute.has(name)) plain.add(name)
-    const wrong = new Set([...said.matchAll(/^(?:file:\/\/)?(\S.*?\.dart):\d+:\d+: Error:/gm)].map(([, file]) => path.normalize(decodeURI(file))))
-    const { files, parts } = this.whole
-    const needed = broughtBy([this.start], files)
-    for (const [name, { file }] of parts) {
-      if ([...broughtBy([file], files)].some((one) => wrong.has(one) && !needed.has(one))) mute.add(name)
+    const { plain, mute, gone, changed, packages: { dirs } } = this
+    const count = () => plain.size + mute.size + gone.size
+    const before = count()
+    for (const [, name] of said.matchAll(/\.dart_tool[\\/]tasweer[\\/](\w+)/g)) if (!mute.has(name) && (changed.has(name) || !dirs.has(name))) plain.add(name)
+    // Where hardly anything is other, the package itself would have had the same error.
+    const itself = (file) => {
+      const [, name, rest] = /\.dart_tool[\\/]tasweer[\\/](\w+)[\\/](.+)$/.exec(file) ?? []
+      return rest && dirs.has(name) && !changed.has(name) ? path.join(dirs.get(name).root, rest) : file
     }
-    return plain.size + mute.size > before
+    const wrong = new Set([...said.matchAll(/^(?:file:\/\/)?(\S.*?\.dart):\d+:\d+: Error:/gm)].map(([, file]) => itself(path.normalize(decodeURI(file)))))
+    const { files, parts: [web, there] } = this.whole
+    const isAsThere = this.#asThere()
+    for (const file of wrong) if (files.has(file) && isAsThere(files.get(file).name)) plain.add(files.get(file).name)
+    const needed = broughtBy([this.start], files)
+    for (const [parts, without] of [[web, mute], [there, gone]]) for (const [name, file] of parts) {
+      if ([...broughtBy([file], files)].some((one) => wrong.has(one) && !needed.has(one))) without.add(name)
+    }
+    if (count() === before) return false
+    // Other packages may bring other files along.
+    this.whole = this.known = null
+    this.#note()
+    return true
   }
 }
