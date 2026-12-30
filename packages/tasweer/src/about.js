@@ -74,8 +74,9 @@ export async function stageAbout(project, { type, name, value = '', photo, touch
   const images = new Images(project)
   /** Its address says everything there is to say of a picture here, so it has to lie where the site gives files out as they are. */
   const bring = async (kept, given, chosen) => {
-    if (!project.shared) throw new EditError('У сайта нет папки public, где лежат такие картинки. Попросите об этом Claude в чате.')
-    const { file, fresh } = await images.place({ kept, name: given + path.extname(kept ?? ''), file: chosen }, { from: project.head, folder: project.shared, only: 'address' })
+    const folder = project.sharedFor(path.extname(kept ?? '').slice(1))
+    if (!folder) throw new EditError('У сайта нет папки public, где лежат такие картинки. Попросите об этом Claude в чате.')
+    const { file, fresh } = await images.place({ kept, name: given + path.extname(kept ?? ''), file: chosen }, { from: project.head, folder, only: 'address' })
     if (fresh) project.bring({ file, kept, pair })
     return file
   }

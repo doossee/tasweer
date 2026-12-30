@@ -11,6 +11,7 @@ import { plainly } from '../src/angular/wrong.js'
 import { BARE } from '../src/apart.js'
 import { otherIn } from '../src/apps.js'
 import { platformOf } from '../src/platforms/index.js'
+import { Project } from '../src/project.js'
 import { claude, temp } from './site.js'
 
 const COMPILER = path.dirname(createRequire(import.meta.url).resolve('@angular/compiler/package.json'))
@@ -510,11 +511,25 @@ test('что сайт отдаёт, где стоит и из чего собр�
 test('у файлов, которые сайт отдаёт сам, есть адреса', (t) => {
   const { root, put } = folder({ 'package.json': '{}', 'src/assets/a.png': '', 'src/favicon.ico': '' })
   t.after(() => fs.rmSync(root, { recursive: true }))
-  const assets = ['src/favicon.ico', 'src/assets', { glob: '**/*', input: 'public' }, { glob: '**/*', input: './node_modules/kit/icons', output: '/icons/' }, { glob: 'robots.txt', input: 'src', output: '/' }, { glob: '**/*', input: 'src/files', output: 'files' }]
-  put('angular.json', JSON.stringify({ projects: { shop: { root: '', sourceRoot: 'src', architect: { serve: { builder: 'x:y' }, build: { builder: 'x:z', options: { assets } } } } } }))
-  const site = siteIn(root)
-  assert.deepEqual(sharesOf(site), [{ folder: 'public', at: '' }, { folder: 'src/files', at: '/files' }, { folder: 'src/assets', at: '/assets' }])
-  assert.deepEqual(['/favicon.ico', '/robots.txt', '/assets/a.png', '/x'].map((at) => fileOf(site, at)), ['src/favicon.ico', 'src/robots.txt', null, null])
+  const site = (assets) => {
+    put('angular.json', JSON.stringify({ projects: { shop: { root: '', sourceRoot: 'src', architect: { serve: { builder: 'x:y' }, build: { builder: 'x:z', options: { assets } } } } } }))
+    return siteIn(root)
+  }
+  const plain = (shares) => shares.map(({ folder, at, fits }) => (fits ? { folder, at, some: true } : { folder, at }))
+  const old = site(['src/favicon.ico', 'src/assets', { glob: '**/*', input: 'public' }, { glob: '**/*', input: './node_modules/kit/icons', output: '/icons/' }, { glob: 'robots.txt', input: 'src', output: '/' }, { glob: '**/*', input: 'src/files', output: 'files' }])
+  assert.deepEqual(plain(sharesOf(old)), [{ folder: 'public', at: '' }, { folder: 'src/files', at: '/files' }, { folder: 'src/assets', at: '/assets' }, { folder: 'src', at: '', some: true }, { folder: 'src', at: '', some: true }])
+  assert.deepEqual(['/favicon.ico', '/robots.txt', '/assets/a.png', '/x'].map((at) => fileOf(old, at)), ['src/favicon.ico', 'src/robots.txt', null, null])
+
+  // Not all of a folder has to go out.
+  const given = (assets) => new Project({ root, resolve: async () => null, known: { shares: sharesOf(site(assets)) } })
+  const some = given(['src/favicon.ico', { glob: '**/*.{json,svg,p[mn]g}', input: 'public', ignore: ['**/*.draft.*', 'own/**'] }, { glob: '*.json', input: 'src/i18n', output: '/i18n' }, { glob: 'a,b?.txt', input: 'src/words', output: 'words' }, { glob: '*.{x', input: 'src/odd' }])
+  const files = { 'src/favicon.ico': '/favicon.ico', 'public/a.png': '/a.png', 'public/img/tea/a.svg': '/img/tea/a.svg', 'src/i18n/ru.json': '/i18n/ru.json', 'src/words/a,b1.txt': '/words/a,b1.txt' }
+  for (const [file, address] of Object.entries(files)) {
+    assert.equal(some.addressAt(file), address)
+    assert.ok(some.givenAt(address).includes(file))
+  }
+  for (const file of ['src/app.ts', 'public/a.jpg', 'public/a.draft.png', 'public/own/a.png', 'src/i18n/old/ru.json', 'src/words/a', 'src/odd/a.x']) assert.equal(some.addressAt(file), null, file)
+  assert.deepEqual(['png', 'jpg', 'json'].map((kind) => some.sharedFor(kind)), ['public', null, 'public'])
 })
 
 test('сайт на Angular узнаётся по настройкам, а со старым Angular не открывается, и сказано почему', async (t) => {

@@ -191,7 +191,8 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
 
 /**
  * What a framework tells of a project that its code does not say. It may change at any time.
- * @typedef {{ folder: string, at: string }} Share a folder with files that the site gives out as they are, and where they are in its address: `{ folder: 'src/assets', at: '/assets' }`
+ * @typedef {{ folder: string, at: string, fits?: (file: string) => boolean }} Share a folder with files that the site gives out as they are, and where they are in its address: `{ folder: 'src/assets', at: '/assets' }`.
+ *   `fits` tells which of them, by the way to a file in the folder, where not all are given out
  * @typedef {object} Known
  * @property {() => Map<string, { file: string, imported: string }>} [names] components that every file may use without an import, by the names they have there
  * @property {() => { path: string, own: string[], around: string[] }[]} [pages] the pages, with the files that each of them is made of and those of what it stands in
@@ -224,7 +225,7 @@ export class Project {
     this.given = known.shares ?? (publicDir && publicDir !== root ? [{ folder: this.rel(publicDir), at: '' }] : [])
     /** Those of the project itself, and the one that new files come to. */
     this.shares = this.given.filter(({ folder }) => !folder.startsWith('..'))
-    this.shared = this.shares[0]?.folder ?? null
+    this.shared = this.sharedFor('png')
     this.head = known.head ?? HEAD
     /** Pictures that wait for the edits to be written. */
     this.assets = new Assets(root)
@@ -278,20 +279,28 @@ export class Project {
   /** Everything where the code is. When that is the whole project, what has been made of it and what the site gives out as it is stands there too, and is no code. */
   files() {
     if (path.relative(this.root, this.src)) return [...walk(this.src)]
-    return [...walk(this.src, new Set([...RESULTS, ...(this.known.made?.() ?? []), ...this.shares.map(({ folder }) => folder)].map((dir) => path.join(this.root, dir))))]
+    return [...walk(this.src, new Set([...RESULTS, ...(this.known.made?.() ?? []), ...this.shares.filter(({ fits }) => !fits).map(({ folder }) => folder)].map((dir) => path.join(this.root, dir))))]
   }
 
   /** The files that an address of the site may stand for where it gives them out as they are: `public/tea.png` for `/tea.png`. */
   givenAt(address) {
-    return this.given.flatMap(({ folder, at }) => {
+    return this.given.flatMap(({ folder, at, fits }) => {
       const file = address.startsWith(`${at}/`) ? path.posix.join(folder, address.slice(at.length)) : ''
-      return file.startsWith(`${folder}/`) ? [file] : []
+      return file.startsWith(`${folder}/`) && (!fits || fits(file.slice(folder.length + 1))) ? [file] : []
     })
   }
   /** The address of such a file, without that of the site. Null for one that the site does not give out. */
   addressAt(file) {
-    const { folder, at } = this.shares.find((one) => file.startsWith(`${one.folder}/`)) ?? {}
+    const { folder, at } = this.shares.find(({ folder: dir, fits }) => file.startsWith(`${dir}/`) && (!fits || fits(file.slice(dir.length + 1)))) ?? {}
     return folder ? at + file.slice(folder.length) : null
+  }
+  /** The folder that new files of a kind come to when the site is to give them out: `sharedFor('png')`. Null when it gives out none of them. */
+  sharedFor(kind) {
+    return this.shares.find(({ fits }) => !fits || fits(`a.${kind}`))?.folder ?? null
+  }
+  /** The files that the site gives out as they are, with those that only the drafts have. */
+  givenFiles(test) {
+    return [...new Set(this.shares.flatMap(({ folder }) => this.filesLike(test, path.join(this.root, folder))))].filter((file) => this.addressAt(file) !== null)
   }
 
   /** Whether a file of this name belongs to the code, whatever is in it. */
@@ -1139,9 +1148,13 @@ export class Project {
   partsOf(mod, mods, dir) {
     if (mod.components.size > 1) return mod
     const all = [...mods.values()].filter((o) => langOf(o) === 'angular' && path.posix.dirname(o.file) === dir).flatMap((o) => [...o.exports.values()].filter((name) => o.components.has(name) && this.isWhole(o.file, name)).map((name) => ({ name, component: o.components.get(name), file: o.file, mod: o })))
-    const folder = path.posix.basename(dir).replace(/\W/g, '').toLowerCase()
-    const parts = all.some(({ name }) => name.toLowerCase().endsWith(folder)) ? all : all.filter(({ file }) => file === mod.file)
-    return { ...mod, exports: new Map(parts.map(({ name }) => [name, name])), components: new Map(parts.map(({ name, component }) => [name, component])), elements: new Map(parts.flatMap((o) => [...o.mod.elements])), home: new Map(parts.map(({ name, file }) => [name, file])) }
+    // Those of a kit may lie deeper: `card/src/lib/hlm-card.ts`.
+    const folder = dir.split('/').findLast((one) => !/^(src|lib)$/.test(one))?.replace(/\W/g, '').toLowerCase() || '/'
+    const isMade = (test) => all.some(({ name }) => test(plainName(name).toLowerCase()))
+    const parts = isMade((name) => name.endsWith(folder)) ? all : all.filter(({ file }) => file === mod.file)
+    // What opens a menu may be no component at all, and what is in the menu does nothing without it.
+    const isPart = parts !== all && mod.file.startsWith(`${this.uiDir}/`) && isMade((name) => name.startsWith(folder))
+    return { ...mod, isPart, exports: new Map(parts.map(({ name }) => [name, name])), components: new Map(parts.map(({ name, component }) => [name, component])), elements: new Map(parts.flatMap((o) => [...o.mod.elements])), home: new Map(parts.map(({ name, file }) => [name, file])) }
   }
   /** Whether all of a component of Angular is in a file. One with its template elsewhere is there only as far as its own tag goes. */
   isWhole(file, name) {
@@ -1596,7 +1609,7 @@ export class Project {
   /** Files with long texts and data, with drafts included: those that the page has loaded, and those that the site gives out by their address. Phrases have places of their own. */
   prose(loaded, only = false) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const shared = this.shares.filter(({ folder }) => this.exists(folder)).flatMap(({ folder }) => [...walk(path.join(this.root, folder))]).map((full) => this.rel(full))
+    const shared = this.givenFiles(/./)
     const isOurs = (file) => !/^\.\.|(^|\/)node_modules\//.test(file) && this.exists(file) && fs.statSync(path.join(this.root, file)).size < MANY
     return [...new Set([...loaded, ...shared])].filter((file) => (only ? mayTell(file) : isProse(file)) && !mayHold(file) && isOurs(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }

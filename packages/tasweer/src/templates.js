@@ -224,7 +224,7 @@ export function template(name, mod, button = null, lang = 'jsx') {
 function inAngular(name, mod) {
   const given = new Map([...new Set(mod.exports.values())].filter((n) => mod.components.has(n)).map((n) => [plainName(n), n]))
   const plain = plainName(name)
-  if (given.get(plain) !== name || (Object.hasOwn(FAMILIES, plain) && !EVERYWHERE.test(plain))) return null
+  if (mod.isPart || given.get(plain) !== name || (Object.hasOwn(FAMILIES, plain) && !EVERYWHERE.test(plain))) return null
   const made = template(plain, { ...mod, exports: new Map([...given.keys()].map((n) => [n, n])), components: new Map([...given].map(([n, own]) => [n, mod.components.get(own)])) })
   return made && { ...made, code: made.code.replace(/(<\/?)([A-Z]\w*)/g, (_, sign, n) => sign + (given.get(n) ?? n)), parts: made.parts.map((n) => given.get(n) ?? n) }
 }

@@ -67,6 +67,7 @@ function optionsOf(target, asked) {
  * @property {string} glob
  * @property {string} input the folder that they are in
  * @property {string} output the one that they have on the site, "" for the site itself
+ * @property {string[]} ignore patterns of those that stay where they are
  *
  * @typedef {object} Site
  * @property {string} name what it is called in there
@@ -145,20 +146,38 @@ export function siteIn(root, chosen) {
 /** Written as a mere path, `src/assets`, they keep the place that they have in the code of the site. */
 function assetOf(root, asset, src, home) {
   const plainly = (at) => path.posix.join('/', at).replace(/^\/|\/$/g, '')
-  if (typeof asset !== 'string') return asset?.input === undefined ? null : { glob: asset.glob ?? '**/*', input: plainly(asset.input), output: plainly(asset.output ?? '') }
+  if (typeof asset !== 'string') return asset?.input === undefined ? null : { glob: asset.glob ?? '**/*', input: plainly(asset.input), output: plainly(asset.output ?? ''), ignore: asset.ignore ?? [] }
   const at = plainly(asset)
   const isDir = fs.statSync(path.join(root, at), { throwIfNoEntry: false })?.isDirectory() ?? !path.posix.extname(at)
   const input = isDir ? at : path.posix.dirname(at)
   const from = [src, home, ''].find((dir) => !dir || `${at}/`.startsWith(`${dir}/`))
-  return { glob: isDir ? '**/*' : path.posix.basename(at), input, output: path.posix.relative(from, input) }
+  return { glob: isDir ? '**/*' : path.posix.basename(at), input, output: path.posix.relative(from, input), ignore: [] }
+}
+
+const WILD = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' }
+/** Whether a file goes by a pattern, `**\/*.{png,svg}`. */
+function goesBy(glob) {
+  let deep = 0
+  const text = glob.replace(/\*\*\/|\*\*|\[!?[^\]/]+\]|[^\w/]/g, (sign) => {
+    if (sign === '{') return deep++, '(?:'
+    if (sign === '}' && deep) return deep--, ')'
+    return WILD[sign] ?? (sign.length > 1 ? sign.replace('[!', '[^') : sign === ',' && deep ? '|' : `\\${sign}`)
+  })
+  const pattern = deep ? null : new RegExp(`^${text}$`)
+  return (file) => Boolean(pattern?.test(file))
 }
 
 const isAll = (glob) => /^\*\*\/(\*|\*\.\*)$/.test(glob)
 const isOurs = (folder) => folder && !/^\.\.(\/|$)|(^|\/)node_modules(\/|$)/.test(folder)
 
-/** Folders that the site gives out as a whole, those at the very address of the site first: `{ folder: 'src/assets', at: '/assets' }`. */
-export const sharesOf = ({ assets }) =>
-  assets.filter(({ glob, input }) => isAll(glob) && isOurs(input)).map(({ input, output }) => ({ folder: input, at: output && `/${output}` })).sort((a, b) => a.at.length - b.at.length)
+/** What the site gives out as it is: `{ folder: 'src/assets', at: '/assets' }`. Whole folders come first, and among them those at the very address of the site. `fits` tells which files of a folder are meant where not all of them are. */
+export function sharesOf({ assets }) {
+  const all = assets.filter(({ input }) => isOurs(input)).map(({ glob, input, output, ignore }) => {
+    const [isMeant, ...apart] = [glob, ...ignore].map(goesBy)
+    return { folder: input, at: output && `/${output}`, ...((!isAll(glob) || ignore.length > 0) && { fits: (file) => isMeant(file) && !apart.some((isIt) => isIt(file)) }) }
+  })
+  return all.sort((a, b) => Number('fits' in a) - Number('fits' in b) || a.at.length - b.at.length)
+}
 
 /** The file behind an address of the site that it gives out by itself: `src/favicon.ico` for `/favicon.ico`. */
 export const fileOf = ({ assets }, address) => {

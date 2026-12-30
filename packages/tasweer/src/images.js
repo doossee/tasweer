@@ -437,7 +437,7 @@ export class Images {
   /** Data in files: what the code imports, and what the page asks for by itself. */
   data() {
     const { project } = this
-    const shared = project.shares.flatMap(({ folder }) => project.filesLike(/\.json$/, path.join(project.root, folder)))
+    const shared = project.givenFiles(/\.json$/)
     return [...new Set([...project.filesLike(/\.json$/), ...shared.filter((file) => !(fs.statSync(path.join(project.root, file), { throwIfNoEntry: false })?.size > MOST_DATA))])]
   }
 
@@ -569,39 +569,43 @@ export class Images {
   /**
    * The folder for a new picture: where the project keeps such ones, or where most projects do.
    * @param {string} from the file that is going to show it
+   * @param {string} kind what the picture is: "png"
    * @param {'address' | null} only a place that can name a picture by its address alone
    */
-  async folder(from, vector, only = null) {
+  async folder(from, kind, only = null) {
     const { project } = this
     const src = project.rel(project.src)
-    const examples = [...(await this.examples()), ...(mayTell(from) ? this.ofTexts() : [])].filter((e) => !e.file.startsWith('..') && (!only || e.form === only))
+    const vector = kind === 'svg'
+    const shared = project.sharedFor(kind)
+    /** Whether the site gives out what lies in a folder. */
+    const isOut = (folder) => this.isShared(`${folder}/a.${kind}`)
+    const examples = [...(await this.examples()), ...(mayTell(from) ? this.ofTexts() : [])].filter((e) => !e.file.startsWith('..') && (!only || e.form === only) && (e.form !== 'address' || isOut(dirOf(e.file))))
     const rated = new Map()
     for (const e of examples) {
       const alike = isVector(e.file) === vector
       // The very top of the public folder is for the icon of the site and the like.
-      const weight = (e.from === from ? 60 : 12 / (1 + apart(dirOf(e.from), dirOf(from)))) * (alike ? 1 : 0.1) * (dirOf(e.file) === project.shared ? 0.3 : 1)
+      const weight = (e.from === from ? 60 : 12 / (1 + apart(dirOf(e.from), dirOf(from)))) * (alike ? 1 : 0.1) * (dirOf(e.file) === shared ? 0.3 : 1)
       const key = `${e.form} ${dirOf(e.file)}`
       const group = rated.get(key) ?? { form: e.form, folder: dirOf(e.file), weight: 0, alike: false }
       rated.set(key, Object.assign(group, { weight: group.weight + weight, alike: group.alike || alike }))
     }
     const [best] = [...rated.values()].sort((a, b) => b.weight - a.weight)
     if (best?.alike) return best.folder
-    const of = { import: src, address: project.shared }
+    const of = { import: src, address: shared }
     const isThere = (folder) => fs.statSync(path.join(project.root, folder), { throwIfNoEntry: false })?.isDirectory()
     // The code may stand right in the project, and there need not be a public folder.
-    const usual = (form) => (of[form] === null ? null : FOLDERS[form].map((name) => path.posix.join(of[form], name)).find(isThere))
-    if (best && !DRAWINGS.test(best.folder) && best.folder !== project.shared) return usual(best.form) ?? best.folder
+    const usual = (form) => (of[form] === null ? null : FOLDERS[form].map((name) => path.posix.join(of[form], name)).find((folder) => isThere(folder) && (form === 'import' || isOut(folder))))
+    if (best && !DRAWINGS.test(best.folder) && best.folder !== shared) return usual(best.form) ?? best.folder
     const forms = only ? [only] : best ? [best.form] : ['import', 'address']
     for (const form of forms) if (usual(form)) return usual(form)
     const byAddress = only || best?.form === 'address' || (!best && !this.isTyped && project.base === '/')
-    return byAddress && project.shared ? `${project.shared}/images` : path.posix.join(src, 'assets')
+    return byAddress && shared ? [`${shared}/images`, shared].find(isOut) : path.posix.join(src, 'assets')
   }
 
   /** Every picture of the project, those of the drafts too. */
   pictures() {
     const { project } = this
-    const roots = [project.src, ...project.shares.map(({ folder }) => path.join(project.root, folder))]
-    return [...new Set([...roots.flatMap((root) => project.filesLike(/./, root)), ...project.edits.filter((e) => e.type === 'asset').map((e) => e.file)])].filter(isPicture)
+    return [...new Set([...project.filesLike(/./), ...project.givenFiles(/./), ...project.edits.filter((e) => e.type === 'asset').map((e) => e.file)])].filter(isPicture)
   }
 
   /**
@@ -660,7 +664,7 @@ export class Images {
   }
 
   /** Where the new picture is going to be, and whether it has to be brought there. */
-  async place({ kept, name, file: chosen }, { from, was, owner, folder, only }) {
+  async place({ kept, name, file: chosen }, { from, was, owner, folder, only = this.onlyWay }) {
     if (!KEPT.test(kept ?? '')) throw new EditError('Файла картинки нет. Выберите её ещё раз.')
     const there = this.already(kept, { chosen, only, folder })
     if (there) return { file: there, fresh: false }
@@ -669,8 +673,15 @@ export class Images {
     const same = drafts.find((e) => e.kept === kept && drafts.every((o) => o.file !== e.file || o.kept === kept) && this.reaches(e.file, { only, folder }))
     if (same) return { file: same.file, fresh: true }
     const kind = path.extname(kept).slice(1)
-    const home = folder ?? (await this.folder(from, kind === 'svg', only))
-    return { file: `${home}/${nameFor({ given: name, was, owner, kind, beside: this.inside(home, drafts) })}`, fresh: true }
+    const home = folder ?? (await this.folder(from, kind, only))
+    const file = `${home}/${nameFor({ given: name, was, owner, kind, beside: this.inside(home, drafts) })}`
+    if (only === 'address' && !this.isShared(file)) throw new EditError(`Сайт не отдаёт файлы .${kind} по адресу ни из одной папки. Попросите Claude в чате завести такую.`)
+    return { file, fresh: true }
+  }
+
+  /** How the code names a picture where there is one way for all of it. A template of Angular has no imports, and its class can import no picture. */
+  get onlyWay() {
+    return this.project.lang === 'angular' ? 'address' : undefined
   }
 
   /** Names of the pictures in a folder, with those that are on their way there. */

@@ -90,7 +90,7 @@ async function shop(t, files = {}) {
       model = await project.model()
     },
     /** What the edits come to, by file. */
-    changes: async () => Object.fromEntries((await project.output()).map(({ file, before, after }) => [file, linesOf(before, after)])),
+    changes: async () => Object.fromEntries((await project.output()).filter(({ after }) => !Buffer.isBuffer(after)).map(({ file, before, after }) => [file, linesOf(before, after)])),
   }
 }
 /** Lines that are only in one of two versions, "-" or "+" before them. */
@@ -122,6 +122,21 @@ test('компонент встаёт в шаблон, и его класс са
   ])
   site.project.edits.toReversed().forEach(({ uid }) => site.project.edits.some((e) => e.uid === uid) && site.project.unstage(uid))
   assert.deepEqual(await site.changes(), {})
+})
+
+test('карточка встаёт вместе с заголовком и текстом, а её части по одной не предлагаются', async (t) => {
+  const part = (name, selector) => `import { Component } from '@angular/core';\n\n@Component({ selector: '${selector}', host: { class: 'block' }, template: '<ng-content />' })\nexport class ${name} {}\n`
+  const kit = { 'src/app/ui/card.ts': null, 'src/app/home.ts': SHOP['src/app/about.ts'].replaceAll('About', 'Home').replaceAll('about', 'home'), 'src/app/home.html': null }
+  for (const [name, folder] of [['CardComponent', 'src/app/ui/card'], ['HlmCard', 'src/app/ui/card/src/lib']]) {
+    const own = (tail) => name.replace('Card', `Card${tail}`)
+    const files = Object.fromEntries(['', 'Title', 'Content'].map((tail) => [`${folder}/card${tail.toLowerCase()}.ts`, part(own(tail), `app-card${tail && `-${tail.toLowerCase()}`}`)]))
+    // What opens the menu has no look, and so nobody sees the whole of it.
+    const site = await shop(t, { ...kit, ...files, 'src/app/ui/menu/menu-item.ts': part(name.replace('Card', 'MenuItem'), 'app-menu-item') })
+    assert.deepEqual(site.model().insertable.map((one) => one.name), ['BadgeComponent', name])
+    await site.edit({ type: 'insert', componentKey: `${folder}/card.ts#${name}`, name: 'Card', place: { after: site.id('src/app/about.ts', 'h1') } })
+    const added = (await site.changes())['src/app/about.ts']
+    assert.deepEqual(added.slice(-5), [`+ imports: [${[own(''), own('Title'), own('Content')].join(', ')}],`, '+ <app-card>', '+ <app-card-title>Заголовок</app-card-title>', '+ <app-card-content>Текст</app-card-content>', '+ </app-card>'])
+  }
 })
 
 test('у шаблона внутри кода всё это происходит в одном файле', async (t) => {
@@ -455,6 +470,37 @@ export const routes: Routes = [
   'src/app/admin/orders.html': '<h1>Заказы за неделю</h1>\n',
   'src/app/admin/order.ts': "import { Component } from '@angular/core';\nimport { BadgeComponent } from '../ui/badge.component';\n\n@Component({ selector: 'app-order', imports: [BadgeComponent], template: '<h1>Заказ</h1><app-badge>Новый</app-badge>' })\nexport class Order {}\n",
 }
+test('новая картинка стоит в шаблоне по своему адресу, а если сайт её не отдаст, об этом сказано', async (t) => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const settings = (assets, options = {}) => ({ 'angular.json': JSON.stringify({ projects: { shop: { sourceRoot: 'src', architect: { build: { builder: '@angular/build:application', options: { browser: 'src/main.ts', assets, ...options } }, serve: { builder: '@angular/build:dev-server' } } } } }) })
+  const put = async (site, kind = 'png') => {
+    const kept = site.project.assets.put(PNG, kind)
+    await site.edit({ type: 'insert', pictures: [{ kept, name: `new.${kind}`, width: 1, height: 1 }], look: {}, name: 'new', place: { after: site.id('src/app/home.html', 'h1') } })
+    return site.project.edits.map((e) => [e.type, e.file])
+  }
+  const drawing = { 'src/app/home.html': SHOP['src/app/home.html'].replace('  <app-card', '  <svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 4h16v16H4z" /></svg>\n  <app-card') }
+
+  const whole = await shop(t, settings([{ glob: '**/*', input: 'public' }]))
+  assert.deepEqual(await put(whole), [['asset', 'public/images/new.png'], ['insert', 'src/app/home.html']])
+  assert.deepEqual((await whole.changes())['src/app/home.html'], ['+ <img src="images/new.png" alt="" />'])
+
+  // Only some files of the folder go out, and none from the ones in it.
+  const some = await shop(t, { ...settings([{ glob: '*.{png,svg}', input: 'src/pictures', output: 'art' }]), ...drawing })
+  assert.deepEqual(await put(some), [['asset', 'src/pictures/new.png'], ['insert', 'src/app/home.html']])
+  assert.deepEqual((await some.changes())['src/app/home.html'], ['+ <img src="art/new.png" alt="" />'])
+  await assert.rejects(put(some, 'jpg'), /Сайт не отдаёт файлы \.jpg по адресу/)
+
+  // A photo in the place of a drawing needs an address as well.
+  const none = await shop(t, { ...settings(['src/favicon.ico']), ...drawing })
+  await assert.rejects(put(none), /Сайт не отдаёт файлы \.png по адресу/)
+  const kept = none.project.assets.put(PNG, 'png')
+  const instead = (site) => site.edit({ type: 'picture', ids: [site.id('src/app/home.html', 'svg')], kept, name: 'tea.png', width: 100, height: 100, drawn: { size: [24, 24] } })
+  await assert.rejects(instead(none), /Сайт не отдаёт файлы \.png по адресу/)
+  assert.deepEqual(none.project.edits, [])
+  await instead(some)
+  assert.ok((await some.changes())['src/app/home.html'].some((line) => /<image href="art\/new\.png"/.test(line)))
+})
+
 test('страницы находятся по маршрутам, и те, что лежат в отдельных файлах, тоже', async (t) => {
   const { project } = await shop(t, ROUTED)
   const pages = async (file) => (await project.pages({ file })).pages

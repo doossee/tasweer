@@ -285,7 +285,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     const mine = (running = launch(RUN, {
       title: 'Angular',
       before: ['--require', HOOK],
-      settings: { root, config: configOf(root), name, configuration, builder, base: site.base, given: site.given, hosts, index, assets: sharesOf(site).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
+      settings: { root, config: configOf(root), name, configuration, builder, base: site.base, given: site.given, hosts, index, assets: sharesOf(site).filter(({ fits }) => !fits).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
       env: { ...env, NG_CLI_ANALYTICS: 'false', PORT: '' },
       heard(what, about) {
         if (running !== mine) return
