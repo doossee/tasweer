@@ -29,6 +29,7 @@
     "tasweer": "./bin/tasweer.js"
   },
   "devDependencies": {
+    "@angular/compiler": "22.3.4",
     "linkedom": "0.18.15",
     "svelte": "5.63.0"
   }

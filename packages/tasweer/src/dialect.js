@@ -42,8 +42,8 @@ const jsx = {
   markup: (code) => code,
 }
 
-/** Writes every part of a piece of JSX the way another dialect has it. `spread` and `value` are what it does with code. */
-function rewritten(jsx, { attr, bound, words, tag }, { spread, value, theirs = new Set() }) {
+/** Writes every part of a piece of JSX the way another dialect has it. `spread` and `value` are what it does with code, `plain` with text. */
+function rewritten(jsx, { attr, bound, words, tag }, { spread, value, plain, theirs = new Set() }) {
   const s = new MagicString(jsx)
   const slice = (node) => jsx.slice(node.start - 3, node.end - 3)
   const put = (node, text) => s.overwrite(node.start - 3, node.end - 3, text)
@@ -61,6 +61,7 @@ function rewritten(jsx, { attr, bound, words, tag }, { spread, value, theirs = n
       return put(node, e.type === 'StringLiteral' ? words(e.value) : value(slice(e)))
     }
     if (node.type === 'JSXSpreadAttribute') return put(node, spread(slice(node.argument)))
+    if (plain && node.type === 'JSXText') return put(node, plain(slice(node)))
     if (tag && /^JSX(Open|Clos)ingElement$/.test(node.type)) {
       const { name } = node.name
       const own = tag(name)
@@ -205,7 +206,7 @@ const angular = {
     // Only a tag that the browser does not know may end right away.
     return { tag, text: [tag, ...attrs.map(([key, value]) => (value ? `${key}=${quotedIn(value)}` : key)), ...(classes.length ? [`class="${classes.join(' ')}"`] : [])].join(' '), ends: !/-|^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(tag) }
   },
-  markup: (jsx) => rewritten(jsx, angular, { spread: (code) => `[ngClass]="${betweenQuotes(code)}"`, value: (code) => `{{ ${code} }}` }),
+  markup: (jsx) => rewritten(jsx, angular, { spread: (code) => `[ngClass]="${betweenQuotes(code)}"`, value: (code) => `{{ ${code} }}`, plain: noSigns }),
 }
 
 export const dialects = { jsx, vue, svelte, astro, angular }

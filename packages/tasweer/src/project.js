@@ -40,7 +40,7 @@ import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
 import { isPicture, names } from './sources.js'
-import { hasClasses, plainName, Selectors } from './selectors.js'
+import { hasClasses, plainName, Selectors, takenIn } from './selectors.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { readAs } from './sveltefile.js'
@@ -328,6 +328,7 @@ export class Project {
     }
     /** An edit on the page changes neither what a component is called nor what it takes. Code that is written by Claude may, and so may what comes along with a block. */
     const written = [...new Set(this.edits.filter(({ type, file }) => /^(patch|uses)$/.test(type) && CLASSES.test(file)).map((e) => e.file))]
+    const more = [...this.edits.flatMap(({ takes }) => takes ?? []), ...written.flatMap((file) => (codes.has(file) ? takenIn(file, codes.get(file)) : []))]
     const keyOf = (file) => hash(JSON.stringify([this.disk(file), this.edits.filter((e) => e.file === file)]))
     const fresh = []
     for (const file of written) {
@@ -336,7 +337,6 @@ export class Project {
       else if (hasClasses(known.code)) codes.set(file, known.code)
       else codes.delete(file)
     }
-    const more = this.edits.flatMap(({ takes }) => takes ?? [])
     const meet = () => {
       this.selectors = new Selectors(this.root, codes, more)
       knowTags(this.selectors)

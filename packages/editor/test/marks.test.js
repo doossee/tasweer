@@ -91,3 +91,20 @@ test('корень компонента, который стоит в конце
   const tree = readTree(pageOf([dom('main', 'main', ...drawn('use', 'Toasts')), list]), { elements })
   assert.deepEqual(trail(tree, list), ['list', 'use', 'main'])
 })
+
+test('у компонента Angular свой тег, и вид ему дают и страница, и он сам', () => {
+  const model = {
+    components: { 'src/ui/card.ts#Card': { name: 'Card', host: 'src/ui/card.ts:3:1' }, 'src/home.html#Home': { name: 'Home', host: 'src/home.ts:4:1' }, 'src/ui/plain.ts#Plain': { name: 'Plain' } },
+    elements: { use: { component: 'src/ui/card.ts#Card' }, plain: { component: 'src/ui/plain.ts#Plain' } },
+  }
+  const [card, plain] = [dom('app-card', 'use', dom('h3', 'title')), dom('app-plain', 'plain')]
+  // The router has put this one there, so no tag in the code tells of it. Angular does.
+  const home = dom('app-home', null, card, plain)
+  const doc = pageOf([dom('app-root', null, home)], { ng: { getComponent: (el) => (el === home ? { constructor: { ɵcmp: { debugInfo: { className: 'Home', filePath: 'src/home.ts' } } } } : null) } })
+  const set = (el) => ((el.ownerDocument = doc), el.childNodes.forEach(set))
+  doc.body.childNodes.forEach(set)
+  const tree = readTree(doc, model)
+  assert.deepEqual(trail(tree, card), ['src/ui/card.ts:3:1', 'use', 'src/home.ts:4:1'])
+  assert.deepEqual(trail(tree, plain), ['plain', 'src/home.ts:4:1'])
+  assert.deepEqual(tree.byId.get('use')[0].doms, [card])
+})

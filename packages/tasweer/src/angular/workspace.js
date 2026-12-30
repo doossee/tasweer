@@ -97,7 +97,7 @@ const baseOf = (href) => `${new URL(href || '/', 'http://localhost').pathname}/`
  * @returns {Site}
  */
 export function siteIn(root, chosen) {
-  const file = configOf(root)
+  const file = configOf(root) ?? CONFIGS[0]
   let projects
   try {
     projects = looseJson(fs.readFileSync(path.join(root, file), 'utf8')).projects ?? {}

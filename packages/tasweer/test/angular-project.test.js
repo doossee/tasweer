@@ -1,0 +1,303 @@
+// Проект на Angular целиком: компоненты, модули, страницы и картинки, которые знают друг о друге.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { test } from 'node:test'
+import { sharesOf, siteIn } from '../src/angular/workspace.js'
+import { detect } from '../src/config.js'
+import { Project } from '../src/project.js'
+import { IconBook } from '../src/iconbook.js'
+import { findIcon } from '../src/icons.js'
+import { resolver } from '../src/resolve.js'
+import { temp } from './site.js'
+
+const COMPILER = path.dirname(createRequire(import.meta.url).resolve('@angular/compiler/package.json'))
+const SHOP = {
+  'package.json': '{ "dependencies": { "@angular/core": "^22.0.0" } }',
+  'angular.json': JSON.stringify({ projects: { shop: { sourceRoot: 'src', architect: { build: { builder: '@angular/build:application', options: { browser: 'src/main.ts', assets: [{ glob: '**/*', input: 'public' }] } }, serve: { builder: '@angular/build:dev-server' } } } } }),
+  'src/index.html': '<!doctype html>\n<html lang="ru">\n  <head>\n    <title>Чай</title>\n    <base href="/">\n  </head>\n  <body><app-root></app-root></body>\n</html>\n',
+  'src/app/ui/badge.component.ts': `import { Component, input } from '@angular/core';
+
+@Component({ selector: 'app-badge', template: '<span class="rounded-full px-2"><ng-content /></span>' })
+export class BadgeComponent {
+  readonly tone = input<'plain' | 'new'>('plain');
+}
+`,
+  'src/app/ui/card.ts': `import { Component, input } from '@angular/core';
+
+@Component({ selector: 'app-card', template: '<h3>{{ title() }}</h3><ng-content />' })
+export class Card {
+  readonly title = input.required<string>();
+}
+`,
+  'src/app/home.ts': `import { Component } from '@angular/core';
+import { Card } from './ui/card';
+
+@Component({ selector: 'app-home', imports: [Card], templateUrl: './home.html' })
+export class Home {
+  protected readonly items = ['a', 'b'];
+}
+`,
+  'src/app/home.html': `<main>
+  <h1>Чай</h1>
+  <app-card title="Улун">С гор</app-card>
+</main>
+`,
+  'src/app/about.ts': `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-about',
+  template: \`
+    <h1>О нас</h1>
+    <p>С 1998 года.</p>
+  \`,
+})
+export class About {}
+`,
+}
+
+/** A site on Angular in a folder of its own, with what the editor does to it. */
+async function shop(t, files = {}) {
+  const root = temp('angular')
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  for (const [name, text] of Object.entries({ ...SHOP, ...files })) {
+    if (text === null) continue
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+  fs.mkdirSync(path.join(root, 'node_modules/@angular'), { recursive: true })
+  fs.symlinkSync(COMPILER, path.join(root, 'node_modules/@angular/compiler'), 'dir')
+  const find = resolver(root)
+  const site = siteIn(root)
+  const project = new Project({ root, resolve: async (source, importer) => find(source, importer), options: { ...detect(root), src: site.src }, known: { shares: sharesOf(site), head: site.index, relative: site.relative, made: () => site.made, addressed: /^/ } })
+  let model = await project.model()
+  return {
+    root, project,
+    model: () => model,
+    id: (file, tag, n = 0) => Object.values(model.elements).filter((e) => e.file === file && e.tag === tag)[n].id,
+    async edit(edit) {
+      await project.track(() => project.stage(edit))
+      model = await project.model()
+    },
+    /** What the edits come to, by file. */
+    changes: async () => Object.fromEntries((await project.output()).map(({ file, before, after }) => [file, linesOf(before, after)])),
+  }
+}
+/** Lines that are only in one of two versions, "-" or "+" before them. */
+function linesOf(before, after) {
+  const [a, b] = [before ?? '', after ?? ''].map((text) => text.split('\n').map((line) => line.trim()).filter(Boolean))
+  const only = (some, others) => others.reduce((left, line) => (left.includes(line) ? left.toSpliced(left.indexOf(line), 1) : left), some)
+  return [...only(a, b).map((line) => `- ${line}`), ...only(b, a).map((line) => `+ ${line}`)]
+}
+const BADGE = { type: 'insert', componentKey: 'src/app/ui/badge.component.ts#BadgeComponent', name: 'Badge' }
+
+test('компонент встаёт в шаблон, и его класс сам появляется в imports', async (t) => {
+  const site = await shop(t)
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/home.html', 'h1') } })
+  assert.deepEqual(await site.changes(), {
+    'src/app/home.html': ['+ <app-badge>Текст</app-badge>'],
+    'src/app/home.ts': [
+      "- @Component({ selector: 'app-home', imports: [Card], templateUrl: './home.html' })",
+      "+ import { BadgeComponent } from './ui/badge.component';",
+      "+ @Component({ selector: 'app-home', imports: [Card, BadgeComponent], templateUrl: './home.html' })",
+    ],
+  })
+  // What nothing stands for any more goes from there too: Angular would warn of it.
+  await site.edit({ type: 'remove', id: site.id('src/app/home.html', 'Card') })
+  assert.deepEqual((await site.changes())['src/app/home.ts'], [
+    "- import { Card } from './ui/card';",
+    "- @Component({ selector: 'app-home', imports: [Card], templateUrl: './home.html' })",
+    "+ import { BadgeComponent } from './ui/badge.component';",
+    "+ @Component({ selector: 'app-home', imports: [BadgeComponent], templateUrl: './home.html' })",
+  ])
+  site.project.edits.toReversed().forEach(({ uid }) => site.project.edits.some((e) => e.uid === uid) && site.project.unstage(uid))
+  assert.deepEqual(await site.changes(), {})
+})
+
+test('у шаблона внутри кода всё это происходит в одном файле', async (t) => {
+  const site = await shop(t)
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/about.ts', 'h1') } })
+  assert.deepEqual(await site.changes(), {
+    'src/app/about.ts': ["+ import { BadgeComponent } from './ui/badge.component';", '+ imports: [BadgeComponent],', '+ <app-badge>Текст</app-badge>'],
+  })
+})
+
+test('список imports остаётся таким, каким его ведут в этом файле', async (t) => {
+  const home = (settings, before = '') => `import { NgIf } from '@angular/common';\nimport { Component } from '@angular/core';\nimport { Card } from './ui/card';\n${before}\n@Component(${settings})\nexport class Home {}\n`
+  const changes = async (code, ...edits) => {
+    const site = await shop(t, { 'src/app/home.ts': code })
+    for (const edit of edits) await site.edit(edit(site))
+    return (await site.changes())['src/app/home.ts'].filter((line) => !/^. import /.test(line))
+  }
+  const insert = (site) => ({ ...BADGE, place: { after: site.id('src/app/home.html', 'h1') } })
+  const remove = (site) => ({ type: 'remove', id: site.id('src/app/home.html', 'Card') })
+  const rows = "{\n  selector: 'app-home',\n  imports: [\n    Card,\n    NgIf,\n  ],\n  templateUrl: './home.html',\n}"
+  // In the order of the alphabet, and a line for each of them.
+  assert.deepEqual(await changes(home(rows), insert), ['+ BadgeComponent,'])
+  assert.deepEqual(await changes(home(rows), insert, remove), ['- Card,', '+ BadgeComponent,'])
+  assert.deepEqual(await changes(home("{ selector: 'app-home', imports: ALL, templateUrl: './home.html' }", 'const ALL = [Card, NgIf];\n'), insert), ["- @Component({ selector: 'app-home', imports: ALL, templateUrl: './home.html' })", "+ @Component({ selector: 'app-home', imports: [ALL, BadgeComponent], templateUrl: './home.html' })"])
+  // With nothing left in it the list goes.
+  assert.deepEqual(await changes(home("{\n  selector: 'app-home',\n  imports: [Card],\n  templateUrl: './home.html',\n}"), remove), ['- imports: [Card],'])
+})
+
+const MODULES = {
+  'src/app/app.module.ts': `import { NgModule } from '@angular/core';
+import { BrowserModule } from '@angular/platform-browser';
+import { AppComponent } from './app.component';
+
+@NgModule({
+  declarations: [AppComponent],
+  imports: [BrowserModule],
+  bootstrap: [AppComponent],
+})
+export class AppModule {}
+`,
+  'src/app/app.component.ts': `import { Component } from '@angular/core';
+
+@Component({ selector: 'app-root', standalone: false, templateUrl: './app.component.html' })
+export class AppComponent {}
+`,
+  'src/app/app.component.html': '<main>\n  <h1>Чай</h1>\n</main>\n',
+  'src/app/shared/shared.module.ts': `import { NgModule } from '@angular/core';
+import { TagComponent } from './tag.component';
+
+@NgModule({ declarations: [TagComponent], exports: [TagComponent] })
+export class SharedModule {}
+`,
+  'src/app/shared/tag.component.ts': `import { Component } from '@angular/core';
+
+@Component({ selector: 'app-tag', standalone: false, template: '<b><ng-content></ng-content></b>' })
+export class TagComponent {}
+`,
+}
+test('в проекте на модулях компонент подключается к модулю, а чужой приходит со своим', async (t) => {
+  const site = await shop(t, MODULES)
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/app.component.html', 'h1') } })
+  assert.deepEqual(await site.changes(), {
+    'src/app/app.component.html': ['+ <app-badge>Текст</app-badge>'],
+    'src/app/app.module.ts': ['- imports: [BrowserModule],', "+ import { BadgeComponent } from './ui/badge.component';", '+ imports: [BrowserModule, BadgeComponent],'],
+  })
+  await site.edit({ type: 'insert', componentKey: 'src/app/shared/tag.component.ts#TagComponent', name: 'Tag', place: { after: site.id('src/app/app.component.html', 'h1') } })
+  assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, SharedModule, BadgeComponent],')
+})
+const ROUTED = {
+  'src/main.ts': "import { bootstrapApplication } from '@angular/platform-browser';\nimport { appConfig } from './app/app.config';\nimport { App } from './app/app';\n\nbootstrapApplication(App, appConfig);\n",
+  'src/app/app.ts': "import { Component } from '@angular/core';\nimport { RouterOutlet } from '@angular/router';\n\n@Component({ selector: 'app-root', imports: [RouterOutlet], template: '<header>Лавка</header><router-outlet />' })\nexport class App {}\n",
+  'src/app/app.config.ts': "import { ApplicationConfig } from '@angular/core';\nimport { provideRouter } from '@angular/router';\nimport { routes } from './app.routes';\n\nexport const appConfig: ApplicationConfig = { providers: [provideRouter(routes)] };\n",
+  'src/app/app.routes.ts': `import { Routes } from '@angular/router';
+import { Home } from './home';
+
+export const routes: Routes = [
+  { path: '', component: Home },
+  { path: 'about', loadComponent: () => import('./about').then((m) => m.About) },
+  { path: 'admin', loadChildren: () => import('./admin/admin.routes').then((m) => m.ADMIN) },
+  { path: 'old', redirectTo: 'about' },
+  { path: '**', component: Home },
+];
+`,
+  'src/app/admin/admin.routes.ts': "import { Routes } from '@angular/router';\nimport { Orders } from './orders';\n\nexport const ADMIN: Routes = [\n  { path: '', redirectTo: 'orders', pathMatch: 'full' },\n  { path: 'orders', component: Orders },\n  { path: 'orders/:id', loadComponent: () => import('./order').then((m) => m.Order) },\n];\n",
+  'src/app/admin/orders.ts': "import { Component } from '@angular/core';\n\n@Component({ selector: 'app-orders', templateUrl: './orders.html' })\nexport class Orders {}\n",
+  'src/app/admin/orders.html': '<h1>Заказы за неделю</h1>\n',
+  'src/app/admin/order.ts': "import { Component } from '@angular/core';\nimport { BadgeComponent } from '../ui/badge.component';\n\n@Component({ selector: 'app-order', imports: [BadgeComponent], template: '<h1>Заказ</h1><app-badge>Новый</app-badge>' })\nexport class Order {}\n",
+}
+test('страницы находятся по маршрутам, и те, что лежат в отдельных файлах, тоже', async (t) => {
+  const { project } = await shop(t, ROUTED)
+  const pages = async (file) => (await project.pages({ file })).pages
+  assert.deepEqual((await pages()).toSorted(), ['/', '/about', '/admin/orders', '/admin/orders/:id'])
+  assert.deepEqual([await pages('src/app/home.html'), await pages('src/app/admin/orders.html'), await pages('src/app/ui/badge.component.ts')], [['/'], ['/admin/orders'], ['/admin/orders/:id']])
+  assert.deepEqual((await project.search({ text: 'неделю' })).found, [{ text: 'Заказы за неделю', pages: ['/admin/orders'], files: ['src/app/admin/orders.html'] }])
+})
+
+test('у модуля маршруты лежат ещё в одном файле, и страницы находятся и там', async (t) => {
+  const { project } = await shop(t, {
+    ...MODULES,
+    'src/main.ts': "import { platformBrowserDynamic } from '@angular/platform-browser-dynamic';\nimport { AppModule } from './app/app.module';\n\nplatformBrowserDynamic().bootstrapModule(AppModule);\n",
+    'src/app/app-routing.module.ts': "import { NgModule } from '@angular/core';\nimport { RouterModule, Routes } from '@angular/router';\n\nconst routes: Routes = [{ path: 'shop', loadChildren: () => import('./shared/shop.module').then((m) => m.ShopModule) }];\n\n@NgModule({ imports: [RouterModule.forRoot(routes)], exports: [RouterModule] })\nexport class AppRoutingModule {}\n",
+    'src/app/shared/shop.module.ts': "import { NgModule } from '@angular/core';\nimport { ShopRoutingModule } from './shop-routing.module';\n\n@NgModule({ imports: [ShopRoutingModule] })\nexport class ShopModule {}\n",
+    'src/app/shared/shop-routing.module.ts': "import { NgModule } from '@angular/core';\nimport { RouterModule, Routes } from '@angular/router';\nimport { TagComponent } from './tag.component';\n\nconst routes: Routes = [{ path: 'tags', component: TagComponent }];\n\n@NgModule({ imports: [RouterModule.forChild(routes)], exports: [RouterModule] })\nexport class ShopRoutingModule {}\n",
+  })
+  assert.deepEqual(await project.pages({ file: 'src/app/shared/tag.component.ts' }), { pages: ['/shop/tags'], all: ['/shop/tags'] })
+})
+
+const ICONS = [['House', 'M1 1h2', 'Home'], ['Leaf', 'M5 5h5'], ['Truck', 'M8 8h1']]
+/** A set of icons laid out as Lucide for Angular is: classes with the drawing beside them, and a file with what their tags are. */
+const LUCIDE = {
+  'node_modules/@lucide/angular/package.json': '{ "name": "@lucide/angular", "version": "1.96.0", "type": "module", "module": "index.js", "typings": "index.d.ts", "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } } }',
+  'node_modules/@lucide/angular/index.js': `${ICONS.map(([name, d, old]) => `export class Lucide${name} {\n  static icon = { name: '${name.toLowerCase()}', node: [['path', { d: '${d}', key: 'a' }]] }\n}\n${old ? `export const Lucide${old} = Lucide${name}\n` : ''}`).join('')}export class LucideDynamicIcon {}\nexport const provideLucideIcons = () => []\n`,
+  'node_modules/@lucide/angular/index.d.ts': `import * as i0 from '@angular/core';\n${ICONS.map(([name, , old]) => `export declare class Lucide${name} {\n    static ɵcmp: i0.ɵɵComponentDeclaration<Lucide${name}, "svg[lucide${name}]${old ? `, svg[lucide${old}]` : ''}", never, {}, {}, never, ["title", "*"], true, never>;\n}\n`).join('')}export declare class LucideDynamicIcon {\n    static ɵcmp: i0.ɵɵComponentDeclaration<LucideDynamicIcon, "svg[lucideIcon]", never, { "lucideIcon": { "alias": "lucideIcon"; "required": true; "isSignal": true; }; }, {}, never, ["title", "*"], true, never>;\n}\n`,
+}
+test('набор иконок для Angular рисуется без страницы', async (t) => {
+  const { root } = await shop(t, LUCIDE)
+  const book = new IconBook(() => path.join(root, 'package.json'), 'angular')
+  t.after(() => book.close())
+  assert.deepEqual(await book.all('@lucide/angular'), [['LucideHome', 'LucideHouse'], ['LucideLeaf'], ['LucideTruck']])
+  const [leaf, none] = await book.draw('@lucide/angular', ['LucideLeaf', 'Nothing'], { size: 16 })
+  assert.match(leaf, /^<svg [^>]*width="16"[^>]*class="lucide lucide-leaf"><path d="M5 5h5"><\/path><\/svg>$/)
+  assert.equal(none, null)
+  const [{ source, names }] = await book.find({ sources: ['@lucide/angular'], svg: '<svg class="lucide"><path d="M8 8h1"></path></svg>', makers: [] })
+  assert.deepEqual([source, names[0]], ['@lucide/angular', 'LucideTruck'])
+})
+
+test('иконка меняется и в шаблоне, и там, где код отдаёт её как значение', async (t) => {
+  const menu = `import { Component } from '@angular/core';
+import { LucideDynamicIcon, LucideHouse, LucideLeaf, provideLucideIcons } from '@lucide/angular';
+
+@Component({
+  selector: 'app-menu',
+  imports: [LucideDynamicIcon, LucideHouse],
+  providers: [provideLucideIcons(LucideLeaf)],
+  templateUrl: './menu.html',
+})
+export class Menu {
+  protected readonly items = [{ name: 'Чай', icon: LucideLeaf }];
+}
+`
+  const html = `<nav>
+  <svg lucideHouse *ngIf="isOn" [class.big]="isBig" class="size-4"></svg>
+  @for (item of items; track item.name) {
+    <a><svg [lucideIcon]="item.icon"></svg>{{ item.name }}</a>
+  }
+</nav>
+`
+  const site = await shop(t, { ...LUCIDE, 'src/app/menu.ts': menu, 'src/app/menu.html': html })
+  const source = '@lucide/angular'
+  const { project } = site
+  const [house, leaf] = [0, 1].map((n) => Object.values(site.model().elements).filter((e) => e.file === 'src/app/menu.html' && /svg|Lucide/.test(e.tag))[n].id)
+  assert.deepEqual(await findIcon(project, { ids: [house], source, names: ['LucideHouse', 'LucideHome'] }), [{ file: 'src/app/menu.html', id: house, line: 2, was: 'LucideHouse', words: [] }])
+  // What a template may draw is only told to it by the list, and that shows none of them.
+  const [{ file, way, line, ...others }, ...more] = await findIcon(project, { ids: [leaf], source, names: ['LucideLeaf'], said: ['Чай'] })
+  assert.deepEqual([file, way, line, others.was, more], ['src/app/menu.ts', 'items/0/icon', 11, 'LucideLeaf', []])
+
+  await site.edit({ type: 'icon', id: house, was: 'LucideHouse', name: 'LucideTruck', source })
+  assert.deepEqual(await site.changes(), {
+    'src/app/menu.html': [`- <svg lucideHouse *ngIf="isOn" [class.big]="isBig" class="size-4"></svg>`, `+ <svg lucideTruck *ngIf="isOn" [class.big]="isBig" class="size-4"></svg>`],
+    'src/app/menu.ts': [
+      "- import { LucideDynamicIcon, LucideHouse, LucideLeaf, provideLucideIcons } from '@lucide/angular';",
+      '- imports: [LucideDynamicIcon, LucideHouse],',
+      "+ import { LucideDynamicIcon, LucideLeaf, LucideTruck, provideLucideIcons } from '@lucide/angular';",
+      '+ imports: [LucideDynamicIcon, LucideTruck],',
+    ],
+  })
+  await site.edit({ type: 'icon', file, way, was: 'LucideLeaf', name: 'LucideHouse', source })
+  assert.deepEqual((await site.changes())['src/app/menu.ts'].filter((l) => /items/.test(l)), ["- protected readonly items = [{ name: 'Чай', icon: LucideLeaf }];", "+ protected readonly items = [{ name: 'Чай', icon: LucideHouse }];"])
+})
+
+test('рисунок становится иконкой из набора, а то, когда он виден, остаётся', async (t) => {
+  const html = `<nav>
+  <svg #mark *ngIf="isOn" [class.big]="isBig" class="size-4" viewBox="0 0 24 24"><path d="M5 5h5" /></svg>
+  <b>Чай</b>
+</nav>
+`
+  const site = await shop(t, { ...LUCIDE, 'src/app/home.html': html })
+  await site.edit({ type: 'icon', id: site.id('src/app/home.html', 'svg'), was: null, name: 'LucideLeaf', source: '@lucide/angular', props: { size: 16 } })
+  await site.edit({ type: 'insert', place: { after: site.id('src/app/home.html', 'b') }, icon: { name: 'LucideTruck', source: '@lucide/angular', props: {} } })
+  assert.deepEqual(await site.changes(), {
+    'src/app/home.html': [`- ${html.split('\n')[1].trim()}`, '+ <svg lucideLeaf [size]="16" #mark *ngIf="isOn" [class.big]="isBig" class="size-4"></svg>', '+ <svg lucideTruck></svg>'],
+    'src/app/home.ts': [
+      "- @Component({ selector: 'app-home', imports: [Card], templateUrl: './home.html' })",
+      "+ import { LucideLeaf, LucideTruck } from '@lucide/angular';",
+      "+ @Component({ selector: 'app-home', imports: [Card, LucideLeaf, LucideTruck], templateUrl: './home.html' })",
+    ],
+  })
+})

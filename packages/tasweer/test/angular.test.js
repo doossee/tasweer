@@ -1,0 +1,217 @@
+// Шаблоны Angular: как они читаются и как в них пишется, внутри кода и в файле рядом с ним.
+import * as compiler from '@angular/compiler'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { knowTags, readWith } from '../src/angularfile.js'
+import { dialects } from '../src/dialect.js'
+import { fold, output, play, preview } from '../src/draft.js'
+import { findLiterals, writeLiteral } from '../src/literals.js'
+import { isAlike, outline, unitsOf } from '../src/outline.js'
+import { parseModule } from '../src/parse.js'
+import { inPlainNames, Selectors } from '../src/selectors.js'
+
+readWith(compiler)
+
+const CARD = `import { Component, input } from '@angular/core';
+
+@Component({ selector: 'app-card', host: { class: 'rounded border' }, template: '<ng-content />' })
+export class Card {
+  readonly title = input.required<string>();
+}
+`
+const PAGE = `import { Component, input, signal } from '@angular/core';
+import { Card } from './ui/card';
+
+type Row = { id: number; name: string };
+
+@Component({
+  selector: 'app-page',
+  imports: [Card],
+  template: \`
+    <main class="p-4">
+      <!-- Start -->
+      <h1 class="text-xl" [class.font-bold]="on()">Hi &amp; bye</h1>
+      @if (on()) {
+        <app-card title="A">One</app-card>
+      } @else if (size() === 'lg') {
+        <p>Page {{ size() }}</p>
+      } @else {
+        Nothing <b>here</b>
+      }
+      @for (row of rows; track row.id; let i = $index) {
+        <li class="flex" [class]="i ? 'px-1' : 'px-2'">{{ row.name }}</li>
+      } @empty {
+        <li>Empty</li>
+      }
+      @switch (size()) {
+        @case ('sm') {
+          <em>Small</em>
+        }
+        @default {
+          <i>Other</i>
+        }
+      }
+      <button type="button" (click)="on.set(!on())">Go "now"</button>
+      <div><ng-content /></div>
+    </main>
+  \`,
+})
+export class Page {
+  /** What it is called. */
+  readonly title = input.required<string>();
+  readonly size = input<'sm' | 'lg'>('sm');
+  protected readonly on = signal(false);
+  protected readonly rows: Row[] = [{ id: 1, name: 'Tea' }];
+}
+`
+const HTML = `<section class="p-4">
+  <h2 *ngIf="isOn; else off">On</h2>
+  <ng-template #off><p>Off</p></ng-template>
+  <app-card *ngFor="let row of rows" [title]="row.name">{{ row.name }}</app-card>
+  <img src="a.png" alt="A">
+</section>
+`
+const SHELF = `import { NgFor, NgIf } from '@angular/common';
+import { Component } from '@angular/core';
+import { Card } from './ui/card';
+
+@Component({ selector: 'app-shelf', imports: [NgFor, NgIf, Card], templateUrl: './shelf.html' })
+export class ShelfComponent {
+  isOn = true;
+  rows = [{ name: 'Tea' }];
+}
+`
+knowTags(new Selectors('/nowhere', new Map([['src/app/ui/card.ts', CARD], ['src/app/page.ts', PAGE], ['src/app/shelf.ts', SHELF]])))
+
+const only = (mod, tag) => [...mod.elements.values()].find((e) => e.tag === tag)
+/** What Angular itself says of a template: words of an error, or null. */
+const wrongIn = (template) => compiler.parseTemplate(template, 'page.html').errors?.[0].msg ?? null
+const inlineOf = (code) => code.match(/template: `([^]*?[^\\])`,/)[1].replace(/\\([`$\\])/g, '$1')
+/** The file after edits. `id` and the place are named by tags. */
+function edited(file, code, ...edits) {
+  const mod = parseModule(file, code)
+  const id = (tag) => tag && only(mod, tag).id
+  let { draft } = fold(mod, [])
+  edits.forEach(({ place, ...edit }, i) => {
+    const at = place && Object.fromEntries(Object.entries(place).map(([k, v]) => [k, id(v)]))
+    draft = play(draft, { uid: `u${i}`, ...edit, ...(edit.id && { id: id(edit.id) }), ...(edit.target && { target: id(edit.target) }), ...(at && { place: at }) })
+  })
+  const next = output(mod, draft)
+  assert.equal(wrongIn(file.endsWith('.html') ? next : inlineOf(next)), null)
+  return next
+}
+const change = (from, to, ...edits) => assert.equal(edited('src/app/page.ts', PAGE, ...edits), PAGE.replace(from, () => to))
+const changeFile = (from, to, ...edits) => assert.equal(edited('src/app/shelf.html', HTML, ...edits), HTML.replace(from, () => to))
+
+test('компонент Angular читается так же, как компонент React', () => {
+  const mod = parseModule('src/app/page.ts', PAGE)
+  assert.deepEqual([...mod.elements.values()].map((e) => e.tag), ['main', 'h1', 'Card', 'p', 'b', 'li', 'li', 'em', 'i', 'button', 'div', 'ng-content'])
+  const [page] = mod.components.values()
+  assert.deepEqual([page.name, page.props.map((p) => [p.name, p.kind, p.optional, p.fallback, p.note])], ['Page', [['title', 'text', false, null, 'What it is called.'], ['size', 'choice', true, 'sm', undefined]]])
+  assert.deepEqual([page.takesClass, page.takesChildren, page.needs], [true, true, ['title']])
+  const [li, em] = ['li', 'em'].map((tag) => only(mod, tag))
+  assert.deepEqual([li.loop, li.moves, em.loop, only(mod, 'p').moves, only(mod, 'h1').texts, only(mod, 'p').texts], [true, false, false, true, [{ index: 0, value: 'Hi & bye' }], [{ index: 0, value: 'Page' }]])
+  assert.deepEqual([only(mod, 'button').dynamic, only(mod, 'Card').props, only(mod, 'ng-content').marked], [['onClick'], { title: 'A' }, false])
+  // Every place is that of the file itself.
+  for (const { node, tag } of mod.elements.values()) assert.match(PAGE.slice(node.start, node.end), new RegExp(`^<${tag === 'Card' ? 'app-card' : tag}[\\s>]`))
+  assert.equal(edited('src/app/page.ts', PAGE), PAGE)
+})
+
+test('шаблон в своём файле знает, чей он, и что в нём стоит', () => {
+  const mod = parseModule('src/app/shelf.html', HTML)
+  assert.deepEqual([...mod.elements.values()].map((e) => [e.tag, e.loop]), [['section', false], ['h2', false], ['ng-template', false], ['p', false], ['Card', true], ['img', false]])
+  assert.deepEqual([[...mod.components.keys()], only(mod, 'Card').dynamic], [['ShelfComponent'], ['title']])
+  assert.equal(edited('src/app/shelf.html', HTML), HTML)
+})
+
+test('текст пишется так, чтобы Angular не принял его за код, а кавычки шаблона остались целы', () => {
+  change('Hi &amp; bye', '&lt;b> &#123;x&#125; &amp; \\`&#64;if\\` $&#123;y&#125; \\\\', { type: 'text', id: 'h1', index: 0, value: '<b> {x} & `@if` ${y} \\' })
+  change('Page {{', 'Стр. {{', { type: 'text', id: 'p', index: 0, value: 'Стр.' })
+  changeFile('>Off<', '>Off &#64;home `now`<', { type: 'text', id: 'p', index: 0, value: 'Off @home `now`' })
+  const [said] = findLiterals('src/app/page.ts', PAGE, 'Nothing')
+  assert.equal(writeLiteral(PAGE, said, 'No {thing}'), PAGE.replace('Nothing', 'No &#123;thing&#125;'))
+})
+
+test('вид меняется в class, в условии внутри [class] и в [class.имя]', () => {
+  change('"text-xl"', '"text-3xl"', { type: 'class', target: 'h1', changes: { '/fontSize': 'text-3xl' } })
+  change('[class.font-bold]', '[class.font-semibold]', { type: 'class', target: 'h1', picked: [0], changes: { '/weight': 'font-semibold' } })
+  change(`'px-1' : 'px-2'`, `'px-1' : 'px-3'`, { type: 'class', target: 'li', picked: [1], changes: { '/px': 'px-3' } })
+  change('<p>Page', '<p class="mt-4">Page', { type: 'class', target: 'p', changes: { '/mt': 'mt-4' } })
+  change('<app-card title', '<app-card class="mt-4" title', { type: 'class', target: 'Card', changes: { '/mt': 'mt-4' } })
+})
+
+test('у компонента есть и вид собственного тега: в host, в HostBinding и в getter', () => {
+  const look = (code) => {
+    const mod = parseModule('src/app/ui/card.ts', code)
+    const host = [...mod.elements.values()].find((e) => e.node.isHost)
+    return [mod, host, host?.className?.parts.map((part) => part.ways?.map((way) => way && way.classes) ?? part.classes)]
+  }
+  const [mod, host, parts] = look(CARD)
+  assert.deepEqual([host.tag, parts], ['app-card', ['rounded border']])
+  assert.equal(output(mod, play(fold(mod, []).draft, { uid: 'u', type: 'class', target: host.id, changes: { '/radius': 'rounded-xl' } })), CARD.replace('rounded border', 'rounded-xl border'))
+  const TONES = "const TONES: Record<'ok' | 'bad', string> = { ok: 'text-ok', bad: 'text-bad' };\n"
+  const made = (inside) => `import { Component, HostBinding, Input } from '@angular/core';\n\n${TONES}\n@Component({ selector: 'app-tag', template: '<ng-content />' })\nexport class TagComponent {\n  @Input() tone: 'ok' | 'bad' = 'ok';\n${inside}}\n`
+  assert.deepEqual(look(made("  @HostBinding('class') look = 'rounded px-2';\n"))[2], ['rounded px-2'])
+  assert.deepEqual(look(made("  @HostBinding('class')\n  get look(): string {\n    return `rounded ${TONES[this.tone]}`;\n  }\n"))[2], ['rounded', ['text-ok', 'text-bad']])
+  assert.equal(look(made(''))[2], undefined, 'своего вида у тега может и не быть')
+})
+
+test('свойства получают имена и значения по правилам Angular', () => {
+  change('title="A"', 'title="Новое &quot;имя&quot;"', { type: 'prop', id: 'Card', name: 'title', value: 'Новое "имя"' })
+  change('<app-card title', '<app-card [columns]="2" title', { type: 'prop', id: 'Card', name: 'columns', value: 2 })
+  change('<app-card title', '<app-card [wide]="true" title', { type: 'prop', id: 'Card', name: 'wide', value: true })
+  change('<button type="button"', '<button', { type: 'prop', id: 'button', name: 'type', value: null })
+  changeFile('[title]="row.name"', 'title="Чай"', { type: 'prop', id: 'Card', name: 'title', value: 'Чай' })
+})
+
+test('когда уходит одна из веток, условие остаётся верным', () => {
+  change("@if (on()) {\n        <app-card title=\"A\">One</app-card>\n      } @else if (size() === 'lg') {", "@if (size() === 'lg') {", { type: 'remove', id: 'Card' })
+  change("} @else if (size() === 'lg') {\n        <p>Page {{ size() }}</p>\n      }", '}', { type: 'remove', id: 'p' })
+  change("        @case ('sm') {\n          <em>Small</em>\n        }\n", '', { type: 'remove', id: 'em' })
+  changeFile('  <img src="a.png" alt="A">\n', '', { type: 'remove', id: 'img' })
+})
+
+test('блок Angular переезжает, копируется и оборачивается', () => {
+  const button = '      <button type="button" (click)="on.set(!on())">Go "now"</button>\n'
+  const moved = edited('src/app/page.ts', PAGE, { type: 'move', id: 'button', place: { after: 'h1' } })
+  assert.equal(moved, PAGE.replace(button, '').replace('bye</h1>\n', (end) => end + button))
+  change(button, button + button, { type: 'duplicate', id: 'button' })
+  change(button, `      <div class="flex gap-2">\n  ${button}      </div>\n`, { type: 'wrap', id: 'button', classes: 'flex gap-2' })
+  changeFile('  <img src="a.png" alt="A">\n', '  <div class="flex">\n    <img src="a.png" alt="A">\n  </div>\n', { type: 'wrap', id: 'img', classes: 'flex' })
+  assert.throws(() => edited('src/app/page.ts', PAGE, { type: 'move', id: 'li', place: { after: 'h1' } }), /повторяется из списка/)
+})
+
+test('на странице метки стоят в шаблоне, и он остаётся понятен Angular', () => {
+  const { code: shown } = preview(parseModule('src/app/page.ts', PAGE))
+  const template = inlineOf(shown)
+  assert.equal(wrongIn(template), null)
+  assert.match(template, /<main data-tsv="src\/app\/page\.ts:\d+:\d+" class="p-4">/)
+  assert.match(template, /<app-card data-tsv="[^"]+" title="A">/)
+  assert.doesNotMatch(template, /<ng-content [^>]*data-tsv/)
+  const { code: file } = preview(parseModule('src/app/shelf.html', HTML))
+  assert.equal(wrongIn(file), null)
+  assert.match(file, /<img data-tsv="src\/app\/shelf\.html:5:3" src="a\.png" alt="A">/)
+})
+
+test('разметка из JSX становится разметкой Angular', () => {
+  const { markup } = dialects.angular
+  const html = markup('<div className="flex" hidden>\n  <Button size="sm" count={2} onClick={() => save()}>Go {name}{"{x}"}</Button>\n  <label htmlFor="b" tabIndex={0}>@home {/* note */}</label>\n</div>')
+  assert.equal(html, '<div class="flex" hidden>\n  <Button size="sm" [count]="2" (click)="save()">Go {{ name }}&#123;x&#125;</Button>\n  <label for="b" tabindex="0">&#64;home <!-- note --></label>\n</div>')
+  assert.equal(wrongIn(html), null)
+})
+
+test('файлы Angular сравниваются по блокам', () => {
+  const tags = (file, code) => [...unitsOf(outline(file, code))].flatMap(({ tag }) => tag || [])
+  assert.deepEqual(tags('src/app/shelf.html', HTML), ['section', 'h2', 'ng-template', 'p', 'app-card', 'img'])
+  assert.deepEqual(tags('src/app/page.ts', PAGE), ['main', 'h1', '@if', 'app-card', '@else if', 'p', '@else', 'b', '@for', 'li', '@empty', 'li', '@switch', '@case', 'em', '@default', 'i', 'button', 'div', 'ng-content'])
+  assert.ok(isAlike('src/app/shelf.html', HTML, HTML.replace('src="a.png" alt="A">', 'src="a.png"\n    alt="A">')))
+  assert.ok(!isAlike('src/app/shelf.html', HTML, HTML.replace('isOn', 'isOff')))
+})
+
+test('люди видят имена без окончаний, которые нужны только коду', () => {
+  const model = (...names) => ({ project: 1, components: Object.fromEntries(names.map((name) => [name, { name }])), insertable: names.map((name) => ({ name })) })
+  const plain = (...names) => Object.values(inPlainNames(model(...names)).components).map(({ name }) => name)
+  assert.deepEqual(plain('BadgeComponent', 'HlmCardTitle', 'TooltipDirective', 'AppMenu'), ['Badge', 'CardTitle', 'Tooltip', 'Menu'])
+  assert.deepEqual(plain('CardComponent', 'Card', 'Page'), ['CardComponent', 'Card', 'Page'], 'два разных компонента не станут одним')
+  assert.deepEqual(inPlainNames(model('BadgeComponent')).insertable, [{ name: 'Badge' }])
+})

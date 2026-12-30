@@ -130,8 +130,10 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   const showStage = async (req, res, how) => {
     await there()
     if (res.destroyed) return
-    const why = proxy ? await stage.open() : (failure?.why ?? '')
-    if (why !== null) return noStage(res, why)
+    const why = proxy ? await stage.open() : ''
+    // Another Angular may have come meanwhile.
+    await there()
+    if (why !== null || !proxy) return noStage(res, why || (failure?.why ?? ''))
     req.url = `${site.base}index.html`
     bare(req)
     dress(req, res, () => head(how))
@@ -186,6 +188,13 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   const answered = ({ turn, why }) => {
     for (const one of askers) if (one.turn <= turn) one.done(why)
     askers = askers.filter((one) => one.turn > turn)
+  }
+  /** Ends the Angular that runs. Whoever waits for an answer of it gets none. */
+  const leave = () => {
+    const last = running
+    running = proxy = null
+    last?.stop()
+    answered({ turn, why: null })
   }
   let laying = null
   /** The same once somebody else has changed something. */
@@ -264,8 +273,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   const begin = async () => {
     const was = site.base
     site = siteIn(root, settings().project)
-    running?.stop()
-    running = proxy = null
+    leave()
     const url = `http://localhost:${port}${site.base}`
     if (desk && was !== site.base) front.closed(), (desk = null)
     // The drafts have to lie there before Angular looks at the first file.
@@ -287,7 +295,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
       },
     }))
     mine.gone.then((isLost) => {
-      if (running === mine && isLost) [running, proxy] = [null, null]
+      if (running === mine && isLost) leave()
     })
     try {
       opened(await mine.ready)
@@ -323,21 +331,21 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   }
   const stop = () => running?.stop()
   process.on('exit', stop)
-  const url = await start()
-  return {
-    url,
-    close() {
-      clearTimeout(timer)
-      clearTimeout(laying)
-      process.off('exit', stop)
-      front.closed()
-      watcher?.close()
-      const last = running
-      running = proxy = null
-      last?.stop()
-      lines.close()
-      icons.close()
-      for (const one of servers) one.close()
-    },
+  const close = () => {
+    clearTimeout(timer)
+    clearTimeout(laying)
+    process.off('exit', stop)
+    front.closed()
+    watcher?.close()
+    leave()
+    lines.close()
+    icons.close()
+    for (const one of servers) one.close()
+  }
+  try {
+    return { url: await start(), close }
+  } catch (error) {
+    close()
+    throw error
   }
 }

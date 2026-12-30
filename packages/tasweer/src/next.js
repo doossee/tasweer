@@ -442,20 +442,22 @@ export async function openNext(root, { bundler, port: wanted = FIRST, isOnly = f
   }
   const stop = () => running?.stop()
   process.on('exit', stop)
-  const url = await start()
-  return {
-    url,
-    close() {
-      clearTimeout(timer)
-      process.off('exit', stop)
-      front.closed()
-      watcher?.close()
-      const last = running
-      running = proxy = null
-      last?.stop()
-      icons.close()
-      lines.close()
-      for (const one of servers) one.close()
-    },
+  const close = () => {
+    clearTimeout(timer)
+    process.off('exit', stop)
+    front.closed()
+    watcher?.close()
+    const last = running
+    running = proxy = null
+    last?.stop()
+    icons.close()
+    lines.close()
+    for (const one of servers) one.close()
+  }
+  try {
+    return { url: await start(), close }
+  } catch (error) {
+    close()
+    throw error
   }
 }

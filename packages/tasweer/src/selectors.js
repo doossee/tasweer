@@ -219,6 +219,10 @@ function readFile(file, code) {
   return made
 }
 
+/** What the classes of a file take from packages. */
+const takenBy = ({ all, imports }) => [...new Set(all.flatMap(({ uses, gives }) => [...uses, ...gives]))].map((name) => imports.get(name)).filter((from) => from && !from.source.startsWith('.'))
+export const takenIn = (file, code) => takenBy(readFile(file, code))
+
 /**
  * All classes of a project that its templates may know.
  * @typedef {object} Known what a tag stands for
@@ -231,7 +235,7 @@ export class Selectors {
   /**
    * @param {string} root
    * @param {Map<string, string>} codes the files that make classes, by their names from the project
-   * @param {{ source: string, imported: string }[]} more what the drafts have brought into templates from packages, before any class takes it
+   * @param {{ source: string, imported: string }[]} more what the drafts have brought into templates from packages before any class takes it, and what they have taken out of classes: the templates on the disk still have it
    */
   constructor(root, codes = new Map(), more = []) {
     this.root = root
@@ -261,13 +265,7 @@ export class Selectors {
     }
     /** What is known of the classes of packages, by the package and the name: `@angular/router#RouterLink`. */
     this.taken = new Map()
-    for (const [, { all, imports }] of read) {
-      for (const name of new Set(all.flatMap(({ uses, gives }) => [...uses, ...gives]))) {
-        const from = imports.get(name)
-        if (from && !from.source.startsWith('.')) this.take(from)
-      }
-    }
-    for (const one of more) this.take(one)
+    for (const one of [...read.flatMap(([, one]) => takenBy(one)), ...more]) this.take(one)
     const told = [...this.classes.values()].map(({ file, name, kind, selector, template, isApart, params }) => [file, name, kind, selector, template, isApart, params[0]?.properties.map((p) => p.key.name)])
     /** Another one whenever a tag may stand for something else. */
     this.stamp = createHash('sha1').update(JSON.stringify([told, [...this.taken.keys()].sort()])).digest('hex').slice(0, 12)

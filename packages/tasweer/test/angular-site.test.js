@@ -1,0 +1,477 @@
+// Сайт на Angular с редактором перед ним. Вместо самого Angular здесь то, что от него видно с этой стороны.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { test } from 'node:test'
+import { openAngular } from '../src/angular.js'
+import { fileOf, saidIn, sharesOf, siteIn } from '../src/angular/workspace.js'
+import { plainly } from '../src/angular/wrong.js'
+import { BARE } from '../src/apart.js'
+import { platformOf } from '../src/platforms/index.js'
+import { claude, temp } from './site.js'
+
+const COMPILER = path.dirname(createRequire(import.meta.url).resolve('@angular/compiler/package.json'))
+/** So much of Angular as the editor sees: a page that says what each file of the site has come to, put together anew when somebody tells of a change. */
+const ANGULAR = {
+  'node_modules/@angular/core/package.json': '{ "name": "@angular/core", "version": "22.3.4" }',
+  'node_modules/@angular-devkit/core/package.json': '{ "name": "@angular-devkit/core", "version": "22.3.2" }',
+  'node_modules/@angular-devkit/core/index.js': `
+exports.json = { schema: { CoreSchemaRegistry: class { addPostTransform() {} }, transforms: {} } }
+exports.logging = { Logger: class { subscribe(hear) { this.error = (message) => hear({ level: 'error', message }) } } }
+exports.workspaces = { WorkspaceFormat: {}, createWorkspaceHost() {}, readWorkspace: async (file) => ({ workspace: { ...JSON.parse(require('node:fs').readFileSync(file)), extensions: {} } }) }`,
+  'node_modules/@angular-devkit/core/node/index.js': 'exports.NodeJsSyncHost = class {}',
+  'node_modules/@angular-devkit/architect/package.json': '{ "name": "@angular-devkit/architect", "version": "0.2203.2" }',
+  'node_modules/@angular-devkit/architect/node/index.js': 'exports.WorkspaceNodeModulesArchitectHost = class { constructor(workspace, root) { Object.assign(this, { workspace, root }) } }',
+  'node_modules/@angular-devkit/architect/index.js': `
+exports.Architect = class {
+  constructor(host) { this.host = host }
+  async scheduleTarget(target, options, { logger }) {
+    const { serve } = require('@angular/build')
+    return { output: { subscribe: ({ next }) => serve({ ...this.host, target, options, logger }, next) } }
+  }
+}`,
+  'node_modules/@angular/build/package.json': '{ "name": "@angular/build", "version": "22.3.2" }',
+  'node_modules/@angular/build/watcher.js': `
+exports.ChangedFiles = class {
+  added = new Set()
+  modified = new Set()
+  removed = new Set()
+  get all() { return [...this.added, ...this.modified, ...this.removed] }
+}
+exports.createWatcher = (dir) => {
+  let [wake, changed] = [() => {}, new exports.ChangedFiles()]
+  require('node:fs').watch(dir, { recursive: true }, (_, name) => (changed.modified.add(require('node:path').join(dir, name)), wake())).on('error', () => {})
+  return {
+    async next() {
+      if (!changed.all.length) await new Promise((done) => (wake = done))
+      const value = changed
+      changed = new exports.ChangedFiles()
+      return { done: false, value }
+    },
+  }
+}`,
+  'node_modules/@angular/build/index.js': `
+const fs = require('node:fs'), http = require('node:http'), path = require('node:path')
+const { createWatcher } = require('./watcher')
+/** What the site is made of, from its first file on, as TypeScript and Angular look for it. */
+function madeOf(main) {
+  const all = new Map()
+  const follow = (file) => {
+    if (all.has(file)) return
+    const code = fs.readFileSync(file, 'utf8')
+    all.set(file, code)
+    for (const { 1: way, index } of code.matchAll(/(?:\\bfrom|\\bimport\\(?|\\w+Url:)\\s*['"](\\.[^'"]+)['"]/g)) {
+      const at = path.resolve(path.dirname(file), way)
+      const found = [at, at + '.ts'].find((one) => fs.statSync(one, { throwIfNoEntry: false })?.isFile())
+      if (!found) throw Object.assign(new Error('TS2307: Cannot find module \\'' + way + '\\''), { file, line: code.slice(0, index).split('\\n').length })
+      follow(found)
+    }
+  }
+  follow(main)
+  return all
+}
+exports.serve = async ({ root, workspace, target, options, logger }, tell) => {
+  const { build } = workspace.projects[target.project].architect
+  let all = null
+  const make = async () => {
+    try {
+      all = madeOf(path.join(root, build.options.browser))
+      for (const sheet of build.options.styles ?? []) all.set(path.join(root, sheet), await fs.promises.readFile(path.join(root, sheet), 'utf8'))
+    } catch ({ message, file, line }) {
+      logger.error('Application bundle generation failed.\\n\\n\\u2718 [ERROR] ' + message + ' [plugin angular-compiler]\\n\\n    ' + path.relative(root, file) + ':' + line + ':7:\\n      ' + line + ' \\u2502 import\\n')
+      return tell({ success: false })
+    }
+    if (!server.listening) await new Promise((done) => server.listen(options.port, options.host, done))
+    tell({ success: true, baseUrl: 'http://localhost:' + server.address().port + (options.servePath ?? '') + '/' })
+  }
+  const server = http.createServer(async (req, res) => {
+    const at = req.url.slice((options.servePath ?? '').length)
+    if (at === '/end') return process.exit(1)
+    if (at === '/how') return res.end(JSON.stringify({ pid: process.pid, options, configuration: target.configuration ?? null, cache: workspace.extensions.cli.cache }))
+    if (at !== '/' && at !== '/index.html') return res.writeHead(404).end()
+    res.setHeader('content-type', 'text/html')
+    const page = await fs.promises.readFile(path.join(root, build.options.index ?? 'src/index.html'), 'utf8')
+    res.end(page.replace('</body>', () => [...all].map(([file, code]) => '<!-- ' + path.relative(root, file) + '\\n' + code + '-->').join('\\n') + '</body>'))
+  })
+  const watcher = createWatcher(path.join(root, 'src'))
+  await make()
+  for (;;) {
+    const { done } = await watcher.next()
+    if (done) return
+    await make()
+  }
+}`,
+}
+const HOME = `<main>
+  <h1>Чай</h1>
+  <app-card title="Улун">С гор</app-card>
+  <img src="images/tea.svg" alt="Чай">
+</main>
+`
+const architect = { build: { builder: '@angular/build:application', options: { browser: 'src/main.ts', styles: ['src/styles.css'], assets: [{ glob: '**/*', input: 'public' }] } }, serve: { builder: '@angular/build:dev-server' } }
+const SITE = {
+  ...ANGULAR,
+  'package.json': '{ "dependencies": { "@angular/core": "^22.0.0" }, "scripts": { "start": "ng serve" } }',
+  'tasweer.json': '{ "ui": "src/app/ui" }',
+  'angular.json': JSON.stringify({ projects: { shop: { projectType: 'application', root: '', sourceRoot: 'src', architect } } }),
+  'src/index.html': '<!doctype html>\n<html lang="ru">\n  <head>\n    <title>Чай</title>\n    <base href="/">\n  </head>\n  <body>\n    <app-root></app-root>\n  </body>\n</html>\n',
+  'src/styles.css': 'body {\n  background: url(/images/tea.svg);\n}\n',
+  'src/main.ts': "import { bootstrapApplication } from '@angular/platform-browser';\nimport { Home } from './app/home';\n\nbootstrapApplication(Home);\n",
+  'src/app/home.ts': "import { Component } from '@angular/core';\nimport { Card } from './ui/card';\n\n@Component({ selector: 'app-root', imports: [Card], templateUrl: './home.html' })\nexport class Home {}\n",
+  'src/app/home.html': HOME,
+  'src/app/ui/card.ts': `import { Component, input } from '@angular/core';
+
+@Component({ selector: 'app-card', template: '<h3>{{ title() }}</h3><ng-content />' })
+export class Card {
+  readonly title = input.required<string>();
+}
+`,
+  'public/images/tea.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><path d="M0 0h4" /></svg>\n',
+}
+
+function folder(files) {
+  const root = temp('angular')
+  const put = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+  for (const [name, text] of Object.entries(files)) put(name, text)
+  fs.mkdirSync(path.join(root, 'node_modules/@angular'), { recursive: true })
+  fs.symlinkSync(COMPILER, path.join(root, 'node_modules/@angular/compiler'), 'dir')
+  return { root, put, read: (name) => fs.readFileSync(path.join(root, name), 'utf8'), has: (name) => fs.existsSync(path.join(root, name)) }
+}
+async function until(isSo, what) {
+  for (let i = 0; i < 200; i++) {
+    if (await isSo()) return
+    await new Promise((done) => setTimeout(done, 40))
+  }
+  throw new Error(`Не дождались: ${what}`)
+}
+let ports = 5820 + (process.pid % 200)
+async function open(t, files = {}) {
+  const site = folder({ ...SITE, ...files })
+  const { url, close } = await openAngular(site.root, { port: ports++, env: process.env })
+  t.after(() => (close(), fs.rmSync(site.root, { recursive: true, force: true, maxRetries: 5 })))
+  const { origin } = new URL(url)
+  const api = async (name, body = {}) => (await fetch(`${url}__tasweer/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })).json()
+  const page = async (at = '', headers = {}) => (await fetch(url + at, { headers: { accept: 'text/html', 'sec-fetch-dest': 'iframe', ...headers } })).text()
+  /** What stands on the page of the files of the site. */
+  const made = async (at) => (await page(at)).split('</app-root>')[1] ?? ''
+  return { ...site, url, origin, api, page, made }
+}
+
+test('сайт на Angular открывается с редактором, и правки видны на странице до записи в файлы', async (t) => {
+  const { root, url, api, page, read } = await open(t)
+  const html = await page()
+  assert.match(html, /<h1 data-tsv="src\/app\/home\.html:2:3">Чай<\/h1>\n {2}<app-card data-tsv="[^"]+" title="Улун">/)
+  // A template that stands in the code has them too, and a page gets the scripts of the editor before any of its own.
+  assert.match(html, /template: '<h3 data-tsv="src\/app\/ui\/card\.ts:3:47">/)
+  assert.match(html, /<head>\s*<script/)
+  assert.match(await page('', { 'sec-fetch-dest': 'document' }), /__tasweer/)
+  const { options, cache } = JSON.parse(await page('how'))
+  assert.deepEqual([options.port, options.host, options.watch, options.hmr, options.servePath], [0, '127.0.0.1', true, true, undefined])
+  assert.equal(cache.path, path.join(root, 'node_modules/.cache/tasweer/angular'), 'рядом может идти обычный ng serve, и общего у них ничего нет')
+
+  const model = await api('model')
+  assert.deepEqual([model.platform, Object.values(model.components).map((c) => c.name)], ['angular', ['Home', 'Card']])
+  const h1 = Object.values(model.elements).find((e) => e.tag === 'h1')
+  await api('edit', { edit: { type: 'text', id: h1.id, index: 0, value: 'Кофе' } })
+  await until(async () => /<h1[^>]*>Кофе/.test(await page()), 'слов на странице')
+  assert.equal(read('src/app/home.html'), HOME)
+  await api('undo')
+  await until(async () => /<h1[^>]*>Чай/.test(await page()), 'прежних слов')
+  await api('redo')
+  await api('apply', { said: {} })
+  assert.equal(read('src/app/home.html'), HOME.replace('Чай<', 'Кофе<'))
+  // With the last draft written down nothing lies beside the site any more.
+  const left = path.join(root, '.tasweer/changed')
+  await until(() => fs.readdirSync(left, { recursive: true }).filter((name) => name.endsWith('.json')).every((name) => fs.readFileSync(path.join(left, name), 'utf8') === 'null'), 'файлов без черновиков')
+  // Somebody else has saved the file: the page shows that, and the editor knows of it.
+  fs.writeFileSync(path.join(root, 'src/app/home.html'), HOME.replace('Чай<', 'Какао<'))
+  await until(async () => /<h1[^>]*>Какао/.test(await page()), 'слов из файла')
+  assert.ok(url.endsWith('/'))
+})
+
+test('новый компонент от Claude есть на странице, пока его файлов ещё нет', async (t) => {
+  const was = process.env.TASWEER_CLAUDE
+  t.after(() => (was === undefined ? delete process.env.TASWEER_CLAUDE : (process.env.TASWEER_CLAUDE = was)))
+  process.env.TASWEER_CLAUDE = claude(`
+    fs.mkdirSync('src/app/price', { recursive: true })
+    fs.writeFileSync('src/app/price/price.ts', "import { Component } from '@angular/core';\\n\\n@Component({ selector: 'app-price', templateUrl: './price.html', styleUrl: './price.css' })\\nexport class Price {}\\n")
+    fs.writeFileSync('src/app/price/price.html', '<p>100 рублей</p>\\n')
+    fs.writeFileSync('src/app/price/price.css', 'p { color: green }\\n')
+    swap("import { Card } from './ui/card';", "import { Price } from './price/price';\\nimport { Card } from './ui/card';", 'src/app/home.ts')
+    swap('[Card]', '[Card, Price]', 'src/app/home.ts')
+    swap('</main>', '  <app-price />\\n</main>', 'src/app/home.html')
+    say('Добавил цену.')`).bin
+  const { api, made, has, read } = await open(t)
+  const { elements } = await api('model')
+  await api('task-new', { id: Object.values(elements).find((e) => e.tag === 'h1').id, text: 'Добавь цену', label: 'Заголовок' })
+  await until(async () => /<p data-tsv="src\/app\/price\/price\.html:[^"]+">100 рублей/.test(await made()), 'нового компонента на странице')
+  const files = await made()
+  for (const part of [/<app-price data-tsv="[^"]+" \/>/, /p \{ color: green \}/]) assert.match(files, part)
+  assert.equal(has('src/app/price'), false)
+  const model = await api('model')
+  assert.ok(Object.values(model.components).some((c) => c.name === 'Price'))
+  await api('undo')
+  await until(async () => !/100 рублей/.test(await made()), 'страницы без него')
+  await api('redo')
+  await api('apply', { said: {} })
+  assert.equal(read('src/app/price/price.html'), '<p>100 рублей</p>\n')
+  await until(async () => /100 рублей/.test(await made()), 'записанного компонента')
+  await api('undo')
+  await until(() => !has('src/app/price'), 'проекта без нового и без пустой папки от него')
+})
+
+test('сайт, который не собирается, говорит почему и открывается, когда это исправят', async (t) => {
+  const { page, put, api, url } = await open(t, { 'src/app/home.ts': SITE['src/app/home.ts'].replace('./ui/card', './ui/cart') })
+  const res = await fetch(url, { headers: { accept: 'text/html', 'sec-fetch-dest': 'iframe' } })
+  assert.equal(res.status, 503)
+  const html = await res.text()
+  assert.match(html, /<b>Сайт не собрался<\/b><p>TS2307: Cannot find module '\.\/ui\/cart'\nsrc\/app\/home\.ts:2:7<\/p>/)
+  // The editor is there all the same.
+  assert.equal((await api('model')).platform, 'angular')
+  put('src/app/home.ts', SITE['src/app/home.ts'])
+  await until(async () => /<h1[^>]*>Чай/.test(await page()), 'страницы')
+})
+
+test('компоненты стоят на пустой странице сайта, и сломанный не мешает остальным', async (t) => {
+  const { page, made, put } = await open(t, { 'src/app/ui/old.ts': "import { Component } from '@angular/core';\nimport { gone } from './nowhere';\n\n@Component({ selector: 'app-old', template: '<b>x</b>' })\nexport class Old { x = gone }\n" })
+  assert.doesNotMatch(await made(), /tasweer-parts/)
+  assert.ok((await page('__tasweer/stage')).includes('window.tasweerStaged = "inside"'))
+  const inside = await made('__tasweer/stage')
+  assert.match(inside, /src\/main\.ts[^]*import '\.\/tasweer-stage'/)
+  assert.match(inside, /"src\/app\/ui\/card\.ts#Card": \{ type: m\d+\["Card"\], tag: "app-card"/)
+  assert.doesNotMatch(inside, /ui\/old/)
+  assert.ok((await page('__tasweer/stage?plain')).includes('window.tasweerStaged = "plain"'))
+  // A component that has been saved is there right away.
+  put('src/app/ui/old.ts', "import { Component } from '@angular/core';\n\n@Component({ selector: 'app-old', template: '<b>x</b>' })\nexport class Old {}\n")
+  await until(async () => /ui\/old\.ts#Old/.test(await made('__tasweer/stage')), 'исправленного компонента')
+})
+
+test('Angular запускается снова, когда закончился сам и когда сменились настройки', async (t) => {
+  const { page, read, put } = await open(t)
+  const pid = async () => JSON.parse(await page('how')).pid
+  const first = await pid()
+  await page('end').catch(() => {})
+  await until(async () => (await page()).includes('Чай<'), 'страницы')
+  const second = await pid()
+  assert.notEqual(second, first)
+  put('tsconfig.json', '{ "compilerOptions": { "strict": true } }')
+  await until(async () => (await pid().catch(() => second)) !== second, 'другого Angular')
+  assert.match(await page(), /<h1[^>]*>Чай/)
+  assert.ok(read('tsconfig.json'))
+})
+
+test('Angular, который не слышит о черновиках, не притворяется, что всё в порядке', async (t) => {
+  const site = folder({ ...SITE, 'node_modules/@angular/build/index.js': ANGULAR['node_modules/@angular/build/index.js'].replace('./watcher', './changes'), 'node_modules/@angular/build/changes.js': ANGULAR['node_modules/@angular/build/watcher.js'] })
+  t.after(() => fs.rmSync(site.root, { recursive: true, force: true, maxRetries: 5 }))
+  await assert.rejects(openAngular(site.root, { port: ports++, env: process.env }), /Эта версия Angular ждёт изменений иначе/)
+})
+
+test('сайт, который стоит в папке, получает верные адреса страниц и картинок', async (t) => {
+  const shop = JSON.parse(SITE['angular.json'])
+  shop.projects.shop.architect = { ...architect, serve: { builder: '@angular/build:dev-server', options: { servePath: '/shop' } } }
+  const { url, page, api, made } = await open(t, { 'angular.json': JSON.stringify(shop) })
+  assert.equal(new URL(url).pathname, '/shop/')
+  assert.equal(JSON.parse(await page('how')).options.servePath, '/shop')
+  assert.match(await made(), /<h1[^>]*>Чай/)
+  const { elements } = await api('model')
+  // Addresses count from the place of the site, and so the page needs to know nothing of it.
+  const { id } = Object.values(elements).find((e) => e.tag === 'img')
+  const { kept } = await api('picture-keep', { data: PNG.toString('base64') })
+  const { edits } = await api('edit', { edit: { type: 'picture', src: '/shop/images/tea.svg', ids: [id], name: 'Кофе.png', kept, width: 8, height: 4 } })
+  assert.deepEqual([edits[0].code, edits[0].picture.file], ['"images/kofe.png"', 'public/images/kofe.png'])
+})
+
+/** Only the first bytes tell what a picture is. */
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 0, 255, 254])
+test('картинка меняется в шаблоне и в стилях, а её файл виден до записи', async (t) => {
+  const { url, api, made, has, read } = await open(t)
+  const { elements } = await api('model')
+  const { id } = Object.values(elements).find((e) => e.tag === 'img')
+  const { kept } = await api('picture-keep', { data: PNG.toString('base64') })
+  assert.deepEqual((await api('image', { ids: [id], src: '/images/tea.svg' })).places, [{ file: 'src/app/home.html', line: 4, name: 'src', about: null }])
+  await api('edit', { edit: { type: 'picture', src: '/images/tea.svg', ids: [id], name: 'Кофе.png', kept, width: 8, height: 4 } })
+  await until(async () => (await made()).includes('src="images/kofe.png"'), 'новой картинки')
+  assert.equal(has('public/images/kofe.png'), false)
+  // The address says where Angular itself will find it, but nobody has saved it yet.
+  assert.deepEqual(Buffer.from(await (await fetch(`${url}images/kofe.png`)).arrayBuffer()), PNG)
+  // One that a style sheet shows is known by the place where it stands there.
+  const { places } = await api('image', { ids: [], src: '/images/tea.svg', sheet: true })
+  assert.deepEqual(places.map(({ file, line }) => [file, line]), [['src/styles.css', 2]])
+  await api('edit', { edit: { type: 'picture', src: '/images/tea.svg', sheet: true, ids: [], name: 'Фон.png', kept, width: 8, height: 4 } })
+  // It is the very same picture, and the site needs it only once.
+  await until(async () => (await made()).includes('url(/images/kofe.png)'), 'новой картинки в стилях')
+  await api('apply', { said: {} })
+  assert.match(read('src/app/home.html'), /<img src="images\/kofe\.png" alt="Чай">/)
+  assert.ok(has('public/images/kofe.png'))
+})
+
+test('у картинки в классе, в данных и в стилях компонента есть своё место в коде', async (t) => {
+  const hero = `import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-hero',
+  template: '<div class="bg-[url(/images/tea.svg)]"></div><p [style.background-image]="picture">Чай</p><img [src]="logo" alt="Лавка">',
+  styles: '.sky { background: url("/images/sky.svg") } .tea { background: url(/images/tea.svg) }',
+})
+export class Hero {
+  protected readonly logo = 'images/logo.svg';
+  protected readonly picture = 'url(images/tea.svg)';
+}
+`
+  const svg = SITE['public/images/tea.svg']
+  const { api, read } = await open(t, { 'src/app/ui/hero.ts': hero, 'public/images/sky.svg': svg.replace('M0', 'M1'), 'public/images/logo.svg': svg.replace('M0', 'M2') })
+  const { elements } = await api('model')
+  const id = (tag) => Object.values(elements).find((e) => e.file === 'src/app/ui/hero.ts' && e.tag === tag).id
+  const at = async (src, ids, more) => (await api('image', { src, ids, ...more })).places.map(({ file, line }) => `${file}:${line}`)
+  // A style sheet inside of the component counts before that of the whole site, which shows the same picture.
+  assert.deepEqual(await at('/images/tea.svg', [id('p')], { sheet: true }), ['src/app/ui/hero.ts:6'])
+  assert.deepEqual(await at('/images/logo.svg', [id('img')]), ['src/app/ui/hero.ts:9'])
+  const { kept } = await api('picture-keep', { data: PNG.toString('base64') })
+  const change = (src, ids, more) => api('edit', { edit: { type: 'picture', src, ids, name: 'Кофе.png', kept, width: 8, height: 4, ...more } })
+  await change('/images/sky.svg', [id('div')], { sheet: true })
+  await change('/images/tea.svg', [id('div')])
+  await change('/images/logo.svg', [id('img')])
+  await api('apply', { said: {} })
+  const others = [['bg-[url(/images/tea.svg)]', 'bg-[url(/images/kofe.png)]'], ['"/images/sky.svg"', '"/images/kofe.png"'], ["'images/logo.svg'", "'images/kofe.png'"]]
+  assert.equal(read('src/app/ui/hero.ts'), others.reduce((code, [from, to]) => code.replace(from, to), hero))
+})
+
+/** What `made` gives out to somebody who asks for an address. */
+const asked = (handle, url, headers = {}) =>
+  new Promise((done, fail) => {
+    const server = http.createServer((req, res) => handle(req, res, (error) => res.writeHead(error ? 500 : 404).end(String(error?.message ?? 'дальше'))))
+    server.listen(0, '127.0.0.1', async () => {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}${url}`, { headers: { accept: 'text/html', ...headers } }).catch(fail)
+      const body = await res?.text()
+      server.close()
+      server.closeAllConnections()
+      done({ status: res.status, body, headers: res.headers })
+    })
+  })
+test('страница, которую сервер Angular сделать не смог, собирается в браузере и говорит, что случилось', async (t) => {
+  const { error } = console
+  t.after(() => (console.error = error))
+  console.error = () => {}
+  const { leaving } = await import('../src/angular/making.js')
+  const files = new Map([['/index.html', {}]])
+  /** What Angular says of a page. Its mistakes are told in the log, and what it has all the same comes in pieces. */
+  const own = async (req, res, next) => {
+    if (req.url === '/lost') return next()
+    if (req.url === '/refused') return res.writeHead(403).end('нельзя')
+    const why = { '/bad': new Error('Нет такого </script> поля'), '/half': new Error('Нет ответа'), '/later': Object.assign(new Error('устарело'), { code: 'ERR_OUTDATED_OPTIMIZED_DEP' }) }[req.url]
+    if (why) console.error('ERROR', why)
+    if (why && req.url !== '/half') return next()
+    Object.assign(res, { statusCode: why ? 500 : 200 }).setHeader('x-own', '1')
+    res.flushHeaders()
+    for (const piece of ['с сервера: ', req.url]) {
+      res.write(piece)
+      await new Promise((done) => setTimeout(done, 5))
+    }
+    res.end()
+  }
+  for (const isOld of [true, false]) {
+    const made = leaving({
+      createAngularAssetsMiddleware: (server, assets, all) => all,
+      createAngularIndexHtmlMiddleware: (server, all, again, transform) => async (req, res) => (again(), res.setHeader('x-page', '1'), res.end(await transform(`<head></head>${req.url}`))),
+      createAngularSsrInternalMiddleware: () => own,
+      createAngularSsrExternalMiddleware: async () => own,
+    })
+    const make = (name) => made[name]({}, ...(isOld ? [] : [() => {}]), async (html) => html.replace('<head>', '<head><!-- Vite -->'))
+    const handle = make('createAngularSsrInternalMiddleware')
+    // Before the files are known all is left to Angular.
+    assert.equal((await asked(handle, '/')).body, 'с сервера: /')
+    made.createAngularAssetsMiddleware({}, null, files)
+    for (const one of [handle, await make('createAngularSsrExternalMiddleware')]) {
+      assert.equal((await asked(one, '/')).body, 'с сервера: /')
+      assert.deepEqual([(await asked(one, '/lost')).status, (await asked(one, '/refused')).status], [404, 403])
+      assert.equal((await asked(one, '/bad')).body, '<head><!-- Vite --><script>window.tasweerTell?.("Нет такого \\u003c/script> поля")</script></head>/index.html')
+      const half = await asked(one, '/half')
+      assert.deepEqual([half.status, half.headers.get('x-own'), half.headers.get('x-page')], [200, null, '1'])
+      assert.equal(half.body, '<head><!-- Vite --><script>window.tasweerTell?.("Нет ответа")</script></head>/index.html')
+      // A package that is only being put together is no mistake of the site.
+      assert.equal((await asked(one, '/later')).body, '<head><!-- Vite --></head>/index.html')
+      assert.equal((await asked(one, '/', { [BARE]: '1' })).body, '<head><!-- Vite --></head>/index.html')
+      assert.equal((await asked(one, '/half', { accept: 'application/json' })).status, 500, 'данные остаются как есть')
+    }
+  }
+})
+
+const said = (line) => {
+  const { root } = folder({ 'package.json': JSON.stringify({ scripts: { build: 'ng build', start: line } }) })
+  try {
+    return saidIn(root)
+  } finally {
+    fs.rmSync(root, { recursive: true })
+  }
+}
+test('как запускать сайт на Angular, видно по его собственной команде', () => {
+  assert.deepEqual(said('ng serve'), { given: {} })
+  assert.deepEqual(said('vite'), { given: {} })
+  assert.deepEqual(said('ng serve shop -c staging --port 4300 --open'), { name: 'shop', configuration: 'staging', port: 4300, given: {} })
+  assert.deepEqual(said('npm run icons && ng s --project=shop --configuration production,ru --host 0.0.0.0 --serve-path /shop'), { name: 'shop', configuration: 'production,ru', given: { servePath: '/shop' } })
+  assert.deepEqual(said('NODE_OPTIONS=--max-old-space-size=8192 ng run shop:serve:staging --no-hmr --prebundle=false'), { name: 'shop', configuration: 'staging', given: { prebundle: false } })
+  assert.deepEqual(said('ng run shop:extract-i18n'), { given: {} })
+})
+
+test('что сайт отдаёт, где стоит и из чего собран, сказано в angular.json', (t) => {
+  const { root, put } = folder({ 'package.json': '{}' })
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  const site = (projects, chosen) => (put('angular.json', JSON.stringify({ projects })), siteIn(root, chosen))
+  const serve = { builder: '@angular/build:dev-server', configurations: { production: { buildTarget: 'shop:build:production' }, development: { buildTarget: 'shop:build:development' } }, defaultConfiguration: 'development' }
+  const build = { builder: '@angular/build:application', options: { browser: 'src/main.ts', tsConfig: 'tsconfig.app.json', styles: ['src/styles.scss', { input: 'src/print.css', inject: false }], outputPath: { base: 'out', media: 'pictures' } }, configurations: { development: { baseHref: '/shop/' } } }
+  const shop = site({ shop: { root: '', sourceRoot: 'src', architect: { serve, build } } })
+  assert.deepEqual([shop.name, shop.base, shop.relative, shop.main, shop.styles, shop.media, shop.made, shop.types], ['shop', '/shop/', true, 'src/main.ts', ['src/styles.scss', 'src/print.css'], 'pictures', ['out'], 'tsconfig.app.json'])
+  // A library beside it may be where its components are, and of two sites one may be named.
+  const kit = { projectType: 'library', root: 'projects/kit', architect: { build: {} } }
+  const inside = (name) => ({ projectType: 'application', root: `projects/${name}`, sourceRoot: `projects/${name}/src`, architect: { serve: { builder: '@angular/build:dev-server' }, build: { ...build, options: { browser: `projects/${name}/src/main.ts` } } } })
+  assert.equal(site({ kit, shop: inside('shop') }).src, '.')
+  const two = { shop: inside('shop'), admin: inside('admin') }
+  assert.deepEqual([site(two).src, site(two, 'admin').src, site(two, 'gone').name], ['projects/shop/src', 'projects/admin/src', 'shop'])
+  put('package.json', '{ "scripts": { "start": "ng serve admin -c ru" } }')
+  assert.deepEqual([site(two).name, site(two).configuration, site(two, 'shop').name, site(two, 'shop').configuration], ['admin', 'ru', 'shop', undefined])
+  assert.throws(() => site({ kit }), /нет сайта: ни у одного проекта нет команды serve/)
+  put('angular.json', '{ projects')
+  assert.throws(() => siteIn(root), /файл angular\.json не прочитать/)
+  fs.rmSync(path.join(root, 'angular.json'))
+  assert.throws(() => siteIn(root), /файл angular\.json не прочитать/)
+})
+
+test('у файлов, которые сайт отдаёт сам, есть адреса', (t) => {
+  const { root, put } = folder({ 'package.json': '{}', 'src/assets/a.png': '', 'src/favicon.ico': '' })
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  const assets = ['src/favicon.ico', 'src/assets', { glob: '**/*', input: 'public' }, { glob: '**/*', input: './node_modules/kit/icons', output: '/icons/' }, { glob: 'robots.txt', input: 'src', output: '/' }, { glob: '**/*', input: 'src/files', output: 'files' }]
+  put('angular.json', JSON.stringify({ projects: { shop: { root: '', sourceRoot: 'src', architect: { serve: { builder: 'x:y' }, build: { builder: 'x:z', options: { assets } } } } } }))
+  const site = siteIn(root)
+  assert.deepEqual(sharesOf(site), [{ folder: 'public', at: '' }, { folder: 'src/files', at: '/files' }, { folder: 'src/assets', at: '/assets' }])
+  assert.deepEqual(['/favicon.ico', '/robots.txt', '/assets/a.png', '/x'].map((at) => fileOf(site, at)), ['src/favicon.ico', 'src/robots.txt', null, null])
+})
+
+test('сайт на Angular узнаётся по настройкам, а со старым Angular не открывается, и сказано почему', async (t) => {
+  const { root, put } = folder({ 'package.json': '{ "dependencies": { "@angular/core": "20" } }' })
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  assert.notEqual(platformOf(root)?.name, 'angular')
+  put('angular.json', JSON.stringify({ projects: { shop: { architect } } }))
+  const platform = platformOf(root)
+  assert.equal(platform.name, 'angular')
+  await assert.rejects(platform.check(root), /не установлены зависимости/)
+  put('node_modules/@angular/core/package.json', '{ "name": "@angular/core", "version": "19.2.4" }')
+  await assert.rejects(platform.check(root), /нужен Angular 20 или новее, а в проекте 19\.2\.4/)
+  put('node_modules/@angular/core/package.json', '{ "name": "@angular/core", "version": "20.3.1" }')
+  assert.equal((await platform.check(root)).madeWith, 'Angular 20.3.1')
+  put('angular.json', JSON.stringify({ projects: { shop: { architect: { ...architect, build: { builder: '@angular-devkit/build-angular:browser' } } } } }))
+  await assert.rejects(platform.check(root), /старым способом \(@angular-devkit\/build-angular:browser\)/)
+})
+
+test('об ошибках Angular сказано коротко: что не так и где', () => {
+  const error = (what, where) => `\u2718 [ERROR] ${what} [plugin angular-compiler]\n\n    ${where}:\n      3 \u2502 <app-x />\n        \u2575 ~~~\n\n`
+  const text = (...list) => `Application bundle generation failed. [0.2 seconds]\n\n${list.map(([what, where]) => error(what, where)).join('')}`
+  assert.equal(plainly(text(["NG8001: 'app-x' is not a known element:\n1. If 'app-x' is an Angular component", '/home/me/shop/src/app/home.html:3:2']), '/home/me/shop'), "NG8001: 'app-x' is not a known element:\n1. If 'app-x' is an Angular component\nsrc/app/home.html:3:2")
+  const many = text(...['a', 'b', 'a', 'c', 'd', 'e'].map((name) => [`TS1: ${name}`, `src/${name}.ts:1:1`]))
+  assert.equal(plainly(many, '/x'), 'TS1: a\nsrc/a.ts:1:1\n\nTS1: b\nsrc/b.ts:1:1\n\nTS1: c\nsrc/c.ts:1:1\n\nИ ещё ошибок: 2.')
+  assert.equal(plainly('  Port is in use \n', '/x'), 'Port is in use')
+})

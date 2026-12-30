@@ -16,21 +16,45 @@ console.error = function (...said) {
   return error.apply(this, said)
 }
 
-/** Holds back what is said to the browser until it is known whether it is the page, or only word of there being none. */
-function orElse(res, isLost, instead) {
-  const { writeHead, write, end } = res
+/**
+ * Holds back what is said to the browser until it is known whether that is the page. If it is not, `instead` has the say, and what the others go on
+ * with is for nobody.
+ * @param {(status: number) => boolean} isLost
+ * @param {(res: { setHeader(name: string, value: string): void, end(page: string): void }, next: (error?: Error) => void) => void} instead
+ * @returns {() => void} for the one that says nothing at all
+ */
+function orElse(res, next, isLost, instead) {
+  const { writeHead, write, end, flushHeaders } = res
   const had = new Set(res.getHeaderNames())
+  const open = () => Object.assign(res, { writeHead, write, end, flushHeaders })
+  const shut = () => Object.assign(res, { writeHead: () => res, write: () => true, end: () => res, flushHeaders() {} })
+  const turn = () => {
+    shut()
+    const headers = {}
+    const start = () => {
+      open()
+      for (const name of res.getHeaderNames()) if (!had.has(name)) res.removeHeader(name)
+      Object.assign(res, { statusCode: 200, statusMessage: '' })
+    }
+    const say = (page) => {
+      start()
+      res.writeHead(200, headers)
+      res.end(page)
+      shut()
+    }
+    instead({ setHeader: (name, value) => (headers[name] = value), end: say }, (error) => (start(), next(error)))
+  }
   const lets = (status = res.statusCode) => {
-    Object.assign(res, { writeHead, write, end })
-    if (!isLost(status)) return true
-    for (const name of res.getHeaderNames()) if (!had.has(name)) res.removeHeader(name)
-    Object.assign(res, { statusCode: 200, statusMessage: '' })
-    instead()
-    return false
+    open()
+    const isIt = !isLost(status)
+    if (!isIt) turn()
+    return isIt
   }
   res.writeHead = (status, ...rest) => (lets(status) ? res.writeHead(status, ...rest) : res)
   res.write = (...said) => !lets() || res.write(...said)
   res.end = (...said) => (lets() ? res.end(...said) : res)
+  res.flushHeaders = () => lets() && res.flushHeaders()
+  return turn
 }
 
 /**
@@ -47,7 +71,7 @@ export function leaving(made) {
         const page = (await transform?.(html)) ?? html
         return why ? page.replace('</head>', () => `<script>window.tasweerTell?.(${JSON.stringify(why).replaceAll('<', '\\u003c')})</script></head>`) : page
       }
-      made.createAngularIndexHtmlMiddleware(server, files, again, told)(Object.assign(req, { url: PLAIN_PAGE }), res, next)
+      made.createAngularIndexHtmlMiddleware(server, files, again, told)(Object.create(req, { url: { value: PLAIN_PAGE } }), res, next)
     }
     const choose = (own) => (req, res, next) => {
       if (!files?.has(PLAIN_PAGE)) return own(req, res, next)
@@ -55,9 +79,8 @@ export function leaving(made) {
       if (req.method !== 'GET' || !/\btext\/html\b/.test(req.headers.accept)) return own(req, res, next)
       const { times } = wrong
       const isWrong = () => wrong.times > times
-      const instead = () => leave(req, res, next, wrong.why)
-      orElse(res, (status) => status >= 400 && isWrong(), instead)
-      own(req, res, (error) => (!error && isWrong() ? instead() : next(error)))
+      const turn = orElse(res, next, (status) => status >= 400 && isWrong(), (res, next) => leave(req, res, next, wrong.why))
+      own(req, res, (error) => (!error && isWrong() ? turn() : next(error)))
     }
     const own = make(server, ...rest)
     return own.then ? own.then(choose) : choose(own)
