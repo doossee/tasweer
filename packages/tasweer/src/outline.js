@@ -125,7 +125,9 @@ class Reader {
     unit.tag = open.name ? tagName(open.name) : ''
     unit.isIcon = this.icons.has(unit.tag.split('.')[0])
     unit.own = `<${unit.tag}${types ? this.say(types) : ''}`
-    this.row(unit, 'attributes', open.attributes ?? [], (types ?? open.name)?.end ?? open.start + 1, open.end - (open.selfClosing ? 2 : 1))
+    // A template among the settings of a class of Angular begins with nothing but a quote.
+    const isQuoted = open.end - open.start === 1
+    this.row(unit, 'attributes', open.attributes ?? [], (types ?? open.name)?.end ?? open.start + 1, open.end - (open.selfClosing ? 2 : isQuoted ? 0 : 1))
     // `<Icon />` has no place for blocks yet, but may get one.
     if (close) this.row(unit, 'children', node.children, open.end, close.start)
     else this.row(unit, 'children', [], node.end, node.end)

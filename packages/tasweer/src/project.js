@@ -36,7 +36,7 @@ import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
-import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
+import { classesOf, EditError, missing, present, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
 import { isPicture, names } from './sources.js'
@@ -171,6 +171,8 @@ const askIn = (name, pick, run) => {
   const done = run((key) => pick(keyIn(name, key)))
   return { ...done, disputes: done.disputes.map((d) => ({ ...d, key: keyIn(name, d.key) })) }
 }
+/** Edits that follow from the others are found out anew for another version of a file (`keepUses`), and nobody is asked about them. One that others have been made upon stays what it is. */
+const derived = (edits) => new Set(edits.filter((e, i) => e.type === 'uses' && !edits.slice(i + 1).some((other) => other.file === e.file && other.rev === e.rev)))
 /** What the person has chosen and no edit of theirs reaches. */
 const jointOf = (file, rev, { rest }) => (rest ? [{ type: 'patch', uid: newId(), file, rev, name: 'С правками коллег', joint: true, patch: patchOf(file, rest.from, rest.to) }] : [])
 
@@ -254,6 +256,8 @@ export class Project {
     /** What the page shows in place of its files while the person chooses between two versions. */
     this.trial = new Map()
     this.cache = new Map()
+    /** Files that hold no components, as far as others take something from them. */
+    this.others = new Map()
     this.resolved = new Map()
     this.palette = {}
     /** Which files of the code may tell the colours of the site. */
@@ -290,12 +294,21 @@ export class Project {
     return folder ? at + file.slice(folder.length) : null
   }
 
+  /** Whether a file of this name belongs to the code, whatever is in it. */
+  isAmongCode(file) {
+    return file.startsWith(this.src + path.sep) && !ASIDE.test(posix(file.slice(this.src.length)))
+  }
+  /** Whether the name alone tells that there is something to edit in a file. */
+  isToldByName(file) {
+    return isSfc(file) || (this.hasReact && isMarkup(file))
+  }
+
   /** @param {() => string} [codeOf] the code of a file that is about to be there */
   isSource(file, codeOf) {
-    if (!file.startsWith(this.src + path.sep) || ASIDE.test(posix(file.slice(this.src.length)))) return false
-    if (isSfc(file) || this.unnamed.has(file) || (this.hasReact && isMarkup(file))) return true
-    // What the drafts have added is what it was taken for when it came.
-    return this.edits.some((e) => e.created && e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
+    if (!this.isAmongCode(file)) return false
+    if (this.isToldByName(file) || this.unnamed.has(file)) return true
+    // What the drafts have added or changed is what it was taken for then: the file may be gone, and the class that shows it may not be readable just now.
+    return this.edits.some((e) => e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
   }
 
   /** Whether a file holds something to edit although its name does not tell: beside the components of Vue and Svelte those with the looks that a component can have, `buttonVariants` in button/index.ts, in a project on Angular its classes and their templates, and with some frameworks a plain .js with elements in it. */
@@ -601,8 +614,9 @@ export class Project {
     const isThere = this.exists(file)
     const mod = isThere && this.isModule(file) ? this.readOrNull(file) : null
     const isKnown = this.isModule(file) && (!isThere || mod)
+    const own = derived(this.edits)
     // Those over a file that was only in the drafts stand on nothing: `sources` has an empty one for it.
-    return { mod, waiting: isKnown ? this.edits.filter((e) => e.file === file && e.rev !== mod?.rev && (e.created ? isThere : this.sources[e.rev] !== undefined)) : [] }
+    return { mod, waiting: isKnown ? this.edits.filter((e) => e.file === file && e.rev !== mod?.rev && !own.has(e) && (e.created ? isThere : this.sources[e.rev] !== undefined)) : [] }
   }
 
   /** Edits that the code has in it already, on a branch that they were sent to for one. */
@@ -643,9 +657,17 @@ export class Project {
   moduleOf(file, mods) {
     const mod = mods.get(file)
     if (mod) return mod
+    const read = () => fs.readFileSync(path.join(this.root, file), 'utf8')
     try {
-      const ast = parseSource(fs.readFileSync(path.join(this.root, file), 'utf8'), file)
-      return { file, ast, imports: importsOf(ast), ...readExports(ast) }
+      const code = read()
+      const rev = hash(code)
+      const known = this.others.get(file)
+      if (known?.rev === rev) return known
+      const ast = parseSource(code, file)
+      // Hardly anybody asks for the tree, and of all the files of a big project it would take too much room.
+      const next = { file, rev, imports: importsOf(ast), ...readExports(ast), get ast() { return parseSource(read(), file) } }
+      this.others.set(file, next)
+      return next
     } catch {
       return null
     }
@@ -780,10 +802,13 @@ export class Project {
    * @returns {Promise<import('./renames.js').Moved | null>}
    */
   async moved(names) {
-    // An edit of a component needs one, and a file that the edits make themselves is another one.
-    const known = new Map([...names].filter(([old, file]) => this.isModule(old) === this.isModule(file) && !this.edits.some((e) => e.file === file && e.created)))
-    if (!known.size) return null
     const all = [this, ...this.past, ...this.future].flatMap(({ edits }) => edits)
+    /** Where the name does not tell what is in a file, one that is not there under its new name yet is still what it has been. */
+    const isAsBefore = (old, file) => path.extname(old) === path.extname(file) && this.isAmongCode(path.join(this.root, file)) && ![old, file].some((one) => this.isToldByName(one))
+    // An edit of a component needs one, and a file that the edits make themselves is another one.
+    const isAlike = (old, file) => this.isModule(old) === this.isModule(file) || isAsBefore(old, file)
+    const known = new Map([...names].filter(([old, file]) => isAlike(old, file) && !this.edits.some((e) => e.file === file && e.created)))
+    if (!known.size) return null
     const takes = (e) => [e, ...(e.needs ?? [])].flatMap(({ importPath, resolved = [] }) => [importPath, ...resolved]).filter(Boolean)
     return moves(known, await this.aliases(known, all.map((e) => [e.file, [...takes(e), ...takenBy(e.patch ?? ''), ...takenBy(this.sources[e.rev] ?? '')]])))
   }
@@ -809,8 +834,9 @@ export class Project {
 
   /** Follow files that changed on disk: move drafts along with the code they belong to. */
   follow(mods) {
+    const own = derived(this.edits)
     for (const mod of mods.values()) {
-      const revs = new Set(this.edits.filter((e) => e.file === mod.file && e.rev !== mod.rev && this.sources[e.rev]).map((e) => e.rev))
+      const revs = new Set(this.edits.filter((e) => e.file === mod.file && e.rev !== mod.rev && this.sources[e.rev] && !own.has(e)).map((e) => e.rev))
       for (const rev of revs) {
         const { next, moot } = this.carried(mod, rev)
         // What the code has already stays the way it was made: in another branch it may be needed again.
@@ -838,17 +864,20 @@ export class Project {
     const texts = new Map()
     const refused = new Set()
     const state = moved ? editsAt(this.state(), moved, hash) : this
+    /** The same project with these edits: they tell what is in a file that is not there under this name yet. */
+    const ahead = moved ? this.as(state) : this
     const sources = moved ? { ...state.sources } : {}
     const first = new Map(state.edits.map((e, i) => [e, this.edits[i]]))
     let { edits } = state
+    const follows = derived(edits)
     for (const [file, there] of files) {
-      const isModule = this.isModule(file)
+      const isModule = ahead.isModule(file)
       const isAsset = edits.some((e) => e.type === 'asset' && e.file === file)
       // The edits change a drawing by its code.
       const after = Buffer.isBuffer(there) && !isAsset ? there.toString() : there
       const before = this.diskFor(file, moved)
       const mod = isModule && before !== null ? this.parseOrNull(file, before) : null
-      const all = edits.filter((e) => e.file === file && (!isModule || e.rev === (mod?.rev ?? hash(''))))
+      const all = edits.filter((e) => e.file === file && !follows.has(e) && (!isModule || e.rev === (mod?.rev ?? hash(''))))
       const [own, under] = [all.filter((e) => !isBack(e)), all.filter(isBack)]
       if (!own.length || after === before) continue
       // Somebody has left it half-written. The edits wait until it can be read again.
@@ -856,7 +885,7 @@ export class Project {
         texts.set(file, after)
         continue
       }
-      const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : this.taken(file, { own, under, before, after }, pick, nameOf(file), { isLook, read })
+      const done = isAsset ? this.hung(own, after, pick, nameOf(file)) : ahead.taken(file, { own, under, before, after }, pick, nameOf(file), { isLook, read })
       disputes.push(...done.disputes.map((d) => ({ ...d, file, texts: done.texts })))
       texts.set(file, done.text)
       if (isLook) continue
@@ -953,8 +982,8 @@ export class Project {
 
   /** What becomes of the edits that stand on an older version of a file. Those that the new code disputes wait there. */
   carried(mod, rev, pick = null, { isLook = false, read = parseModule } = {}) {
-    const old = this.edits.filter((e) => e.file === mod.file && e.rev === rev)
-    const onto = this.editsFor(mod)
+    const own = derived(this.edits)
+    const [old, onto] = [rev, mod.rev].map((one) => this.edits.filter((e) => e.file === mod.file && e.rev === one && !own.has(e)))
     const key = JSON.stringify([rev, old, onto])
     if (pick || mod.carried?.key !== key) {
       const parse = (code) => (code === mod.code ? mod : read(mod.file, code))
@@ -968,8 +997,9 @@ export class Project {
   }
 
   async model() {
-    const { mods, broken } = this.scan()
+    let { mods, broken } = this.scan()
     this.follow(mods)
+    if (this.keepUses().length) ({ mods, broken } = this.scan())
     const lives = new Map([...mods].map(([file, mod]) => [file, this.tried(mod)]))
     const elements = {}
     const components = {}
@@ -1371,8 +1401,7 @@ export class Project {
    * With `bare` the condition it is shown on stays behind.
    */
   async packed(live, id, place, mods, bare = false) {
-    const element = live.elements.get(id)
-    if (!element) throw missing(id)
+    const element = present(live, id)
     const node = (!bare && element.whole) || element.node
     const target = fileOf(addressOf(place))
     const home = mods.get(target)
@@ -2371,52 +2400,64 @@ export class Project {
     return { component: name, imported, importPath, resolved }
   }
 
-  /** Run a change to the drafts and remember the state before it. */
+  /** Run a change to the drafts and remember the state before it. All of it is made, or nothing. */
   async track(change) {
-    const before = structuredClone(this.edits)
-    const result = await change()
-    const more = this.keepUses()
-    if (JSON.stringify(before) !== JSON.stringify(this.edits)) this.remember({ edits: before })
-    return Array.isArray(result) ? [...new Set([...result, ...more])] : result
+    const { edits, sources } = this
+    const before = structuredClone(edits)
+    try {
+      const result = await change()
+      const more = this.keepUses(true)
+      if (JSON.stringify(before) !== JSON.stringify(this.edits)) this.remember({ edits: before })
+      return Array.isArray(result) ? [...new Set([...result, ...more])] : result
+    } catch (error) {
+      Object.assign(this, { edits, sources })
+      throw error
+    }
   }
 
   /**
    * A template of Angular knows only the components that its class takes, or the module of that. When these stand in other files, such a file changes along with
    * the template: `uses` is an edit that nobody has made and nobody is told of. It goes when the template needs nothing of it any more.
+   * @param {boolean} [isStrict] refuses what has just come into a template when its class cannot take it
    * @returns {string[]} the files that are others now
    */
-  keepUses() {
+  keepUses(isStrict = false) {
     if (this.lang !== 'angular' || !this.edits.length) return []
-    const { mods } = this.scan()
+    let { mods } = this.scan()
+    const print = () => JSON.stringify([this.edits.map((e) => [e.uid, e.v, e.rev]), [...mods].map(([file, { rev }]) => [file, rev])])
+    if (this.kept?.print === print()) return []
     const before = this.edits
-    const wanted = new Map()
-    for (const file of new Set(before.filter((e) => e.type !== 'uses').map((e) => e.file))) {
+    const isUses = (e) => e.type === 'uses'
+    const last = derived(before)
+    this.edits = before.filter((e) => !last.has(e))
+    if (last.size) ({ mods } = this.scan())
+    /** What each class has to take for the templates that stand in other files. */
+    const asks = new Map()
+    for (const file of new Set(this.edits.map((e) => e.file))) {
       const mod = mods.get(file)
       if (langOf(mod ?? {}) !== 'angular') continue
-      for (const { file: home, ...ask } of asksOf(this.live(mod), mod)) if (home !== file && mods.has(home)) wanted.set(home, [...(wanted.get(home) ?? []), ask])
+      for (const { file: home, ...ask } of asksOf(this.live(mod), mod)) if (home !== file && mods.has(home)) asks.set(home, [...(asks.get(home) ?? []), ask])
     }
-    for (const file of new Set([...wanted.keys(), ...before.filter((e) => e.type === 'uses').map((e) => e.file)])) {
+    for (const [file, wanted] of asks) {
       const mod = mods.get(file)
-      const mine = this.edits.filter((e) => e.file === file)
-      // One that others have been made upon stays, and what is new comes after them.
-      const last = mine.at(-1)?.type === 'uses' ? mine.at(-1) : null
-      if (last) this.edits = this.edits.filter((e) => e !== last)
-      const asks = mod ? this.asksFor(file, mods) : []
-      if (!asks.length) continue
-      const edit = { type: 'uses', uid: last?.uid ?? newId(), file, rev: mod.rev, name: '', quiet: true, asks }
-      play(this.live(mod), edit)
+      const known = [...last].find((e) => e.file === file)
+      const edit = { type: 'uses', uid: known?.uid ?? newId(), file, rev: mod.rev, name: '', quiet: true, asks: wanted }
+      try {
+        play(this.live(mod), edit)
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error
+        const isNew = ({ owner, add }) => add.some((one) => !this.kept?.asks.get(file)?.some((ask) => ask.owner === owner && ask.add.some((was) => was.imported === one.imported && was.importPath === one.importPath)))
+        // What stands there already is another story: somebody has changed the class since then, and Angular tells what is wrong with it.
+        if (isStrict && wanted.some(isNew)) throw error
+        continue
+      }
       this.sources[mod.rev] = mod.code
       this.edits = [...this.edits, edit]
     }
     this.learn(this.files())
-    const [was, now] = [before, this.edits].map((edits) => (file) => JSON.stringify(edits.filter((e) => e.type === 'uses' && e.file === file).map((e) => e.asks)))
-    return [...new Set([...before, ...this.edits].filter((e) => e.type === 'uses').map((e) => e.file))].filter((file) => was(file) !== now(file))
-  }
-
-  /** What a class still has to take for the templates that stand in other files, by the drafts as they are now. */
-  asksFor(file, mods) {
-    this.learn(this.files())
-    return [...mods.values()].flatMap((mod) => (mod.file !== file && langOf(mod) === 'angular' && this.editsFor(mod).length ? asksOf(this.live(mod), mod) : [])).filter((ask) => ask.file === file).map(({ file: _, ...ask }) => ask)
+    this.kept = { print: print(), asks }
+    const [was, now] = [before, this.edits].map((edits) => (file) => JSON.stringify(edits.filter((e) => isUses(e) && e.file === file).map((e) => e.asks)))
+    return [...new Set([...before, ...this.edits].filter(isUses).map((e) => e.file))].filter((file) => was(file) !== now(file))
   }
 
   /** Why a change to the drafts would be refused, or null. Nothing stays of it. */
@@ -2577,6 +2618,7 @@ export class Project {
 
   /** New contents of every file with live edits. */
   async output() {
+    this.keepUses()
     const out = []
     const stale = this.stale()
     for (const file of new Set(this.edits.map((e) => e.file))) {
@@ -2624,8 +2666,8 @@ export class Project {
 
   async write() {
     // Everything is rendered and parsed before the first byte is written.
-    const stale = this.stale()
     const written = await this.output()
+    const stale = this.stale()
     if (!written.length) return []
     this.putAll(written)
     /** A picture that has given way to another one has to be kept too, or it could not come back. */

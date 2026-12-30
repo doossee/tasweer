@@ -166,7 +166,7 @@ function written(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = penFor(plain)
   const asks = ownAsks(plain, mod)
-  for (const ask of asks) giveUses(s, plain, ask)
+  giveUses(s, plain, asks)
   const next = asks.length ? tidied(mod, s.toString()) : tidied(mod, plain.code, plain)
   // A script that came for a block goes with it.
   const code = mod.sfc && !mod.sfc.setup && EMPTY_SCRIPT[mod.sfc.lang] ? next.replace(EMPTY_SCRIPT[mod.sfc.lang], '') : next
@@ -209,7 +209,7 @@ export function preview(mod, gate = null, alter = () => {}) {
   openGate(s, mod, gate)
   alter(s)
   // Its templates need it on the page as well.
-  for (const ask of mod.disk ? ownAsks(mod, mod.disk) : []) if (ask.add.length) giveUses(s, mod, { ...ask, drop: [] })
+  if (mod.disk) giveUses(s, mod, ownAsks(mod, mod.disk).filter(({ add }) => add.length).map((ask) => ({ ...ask, drop: [] })))
   for (const el of mod.elements.values()) {
     partTexts(s, mod, el)
     if (el.marked && el.node.isComponent && mod.sfc.lang === 'svelte') {

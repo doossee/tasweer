@@ -96,10 +96,17 @@ export function classesOf(mod, { target, picked }) {
   return look ? classesNow(look, picked) : (looksIn(mod).flatMap(slots).find((x) => x.target === target)?.classes ?? '')
 }
 
+const isBase = () => new EditError('Это основа страницы или компонента, отдельно её не взять.')
+/** An element that stands in this file: the own tag of a component of Angular stands where the component is used. */
+export function present(mod, id) {
+  const element = need(mod.elements, id)
+  if (element.node.isHost) throw isBase()
+  return element
+}
 /** The block has a place of its own among other blocks. */
 function movable(mod, id) {
   const element = need(mod.elements, id)
-  if (!element.list) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
+  if (!element.list) throw isBase()
   if (!element.whole) throw new EditError(element.loop ? 'Этот блок повторяется из списка в коде.' : 'Этот блок собирается в коде, отдельно его не взять.')
   return element
 }
@@ -185,7 +192,7 @@ function takeBranch(s, mod, { node, listNode }) {
   if (langOf(mod) === 'svelte') return takePart(s, node.branch)
   if (langOf(mod) === 'angular') return takeBlock(s, mod, node.branch)
   const { by, next, parts, whole, node: own } = node.branch
-  if (!listNode) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
+  if (!listNode) throw isBase()
   remove(s, mod, { ...listNode, openingElement: listNode.openingElement, children: listNode.children.flatMap((c) => (c === whole ? parts : c)) }, own)
   if (by.name === 'if' && next) s.overwrite(next.start, next.end, next.name === 'else' ? `v-if="!(${by.exp})"` : `v-if=${mod.code.slice(next.start, next.end).replace(/^[^=]*=\s*/, '')}`)
 }
@@ -307,7 +314,7 @@ const change = {
     putBeside(s, mod, last, 'after', unmarked(cut(mod, run(mod, first, last))))
   },
   wrap(s, mod, edit) {
-    const element = need(mod.elements, edit.id)
+    const element = present(mod, edit.id)
     if (element.node.slot) standing(mod, edit.id)
     // `animate:flip` works only right in the list that it moves things of.
     if (attrNode(element, 'key') || element.node.openingElement.attributes.some((a) => /^animate:/.test(a.raw))) throw new EditError('Этот блок повторяется из списка в коде.')
@@ -327,10 +334,10 @@ const change = {
   },
   /** What a template has come to use, or does no longer, for the class of it in another file. */
   uses(s, mod, edit) {
-    for (const ask of edit.asks) giveUses(s, mod, ask)
+    giveUses(s, mod, edit.asks)
   },
   replace(s, mod, edit) {
-    const element = need(mod.elements, edit.id)
+    const element = present(mod, edit.id)
     const local = addImports(s, mod, [edit], { after: edit.id }).get(edit.component)
     const keep = element.className ? layoutClasses(element.className.classes) : ''
     setAttr(s, mod, element, 'className', keep || null, edit.kind)

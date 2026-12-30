@@ -350,7 +350,7 @@ class Markup extends Places {
       else if (kind === 'Block') {
         const parts = this.partsOf(nodes, i)
         i = parts.last
-        out.push(...(this.flat ? this.plainBlocks(parts.all) : [this.block(parts.all)]))
+        out.push(this.flat ? this.plainBlock(parts.all) : this.block(parts.all))
       } else if (node.attrs) out.push(this.element(node))
     }
     return out
@@ -460,14 +460,19 @@ class Markup extends Places {
     return container
   }
 
-  /** For a comparison of two versions a block is a tag like any other, with its parts in it. */
-  plainBlocks(parts) {
-    return parts.map(({ name, node, start, end, open, close, said }) => hidden({
+  /** For a comparison of two versions a block is a tag like any other. What goes on with it, such as `} @else {`, comes in it after what is its own. */
+  plainBlock(parts) {
+    const last = parts.at(-1)
+    const tag = ({ name, node, open, said }, start, close, end, more = []) => hidden({
       type: 'JSXElement', ...this.at(start, end),
-      openingElement: { type: 'JSXOpeningElement', name: { type: 'JSXIdentifier', name: `@${name}`, ...this.at(...offsetOf(node.nameSpan)) }, attributes: said.map(({ text, start, end }) => ({ type: 'JSXDirective', raw: text.replace(/\s+/g, ' '), ...this.at(start, end) })), selfClosing: false, ...this.at(start, open) },
+      openingElement: {
+        type: 'JSXOpeningElement', name: { type: 'JSXIdentifier', name: `@${name}`, ...this.at(start, node.nameSpan.end.offset) }, selfClosing: false, ...this.at(start, open),
+        attributes: said.map(({ text, start, end }) => ({ type: 'JSXDirective', raw: text.replace(/\s+/g, ' '), ...this.at(start, end) })),
+      },
       closingElement: { type: 'JSXClosingElement', ...this.at(close, end) },
-      children: this.children(node.children, false),
-    }, { unmarked: true }))
+      children: [...this.children(node.children, false), ...more],
+    }, { unmarked: true })
+    return tag(parts[0], parts[0].start, last.close, last.end, parts.slice(1).map((part, i) => tag(part, parts[i].close, part.close, part.close)))
   }
 }
 
@@ -532,7 +537,7 @@ function hostElement(one, markup, part) {
   return hidden({
     type: 'JSXElement', ...place,
     openingElement: { type: 'JSXOpeningElement', name: { type: 'JSXIdentifier', name: tag, ...nameAt }, attributes: attrs, selfClosing: false, ...markup.at(open, open) },
-    closingElement: { type: 'JSXClosingElement', ...markup.at(close, close) },
+    closingElement: { type: 'JSXClosingElement', name: { type: 'JSXIdentifier', name: tag, ...markup.at(close, close) }, ...markup.at(close, close) },
     children: part ? markup.children(part.nodes, true) : [],
   }, { isComponent: false, unmarked: true, isHost: true, markAt, settings: meta, by: one.name })
 }

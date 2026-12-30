@@ -894,17 +894,6 @@ export async function openDesk(host, settings = {}) {
     sessions.save()
     return { ...next, ...told }
   }
-  /** All of it or nothing. */
-  const together = (run, title, page) =>
-    change(async () => {
-      const { edits, sources } = project
-      try {
-        return await run()
-      } catch (error) {
-        Object.assign(project, { edits, sources })
-        throw error
-      }
-    }, title, page)
   const travel = async (from, to, back) => {
     const hidden = reveal()
     const before = project.edits
@@ -933,13 +922,13 @@ export async function openDesk(host, settings = {}) {
   const routes = {
     model: () => state(),
     /** Several edits sent together count as one step for undo. */
-    edit: ({ edit, title, page }) => together(() => project.stageAll([edit].flat()), title, page),
+    edit: ({ edit, title, page }) => change(() => project.stageAll([edit].flat()), title, page),
     unstage: ({ uid, changes }) => change(() => [uid].flat().flatMap((one) => project.unstage(one, changes))),
     copy({ ids, clip }) {
       project.copy(ids, clip)
       return {}
     },
-    paste: ({ place, clip, name, title, page }) => together(() => project.paste(place, clip, name), title, page),
+    paste: ({ place, clip, name, title, page }) => change(() => project.paste(place, clip, name), title, page),
     /** A picture for the site. It waits until an edit puts it somewhere. */
     'picture-keep': ({ data }) => new Images(project).keep(data),
     /** One that is dragged out of a browser: it comes with its address only. */
@@ -956,14 +945,14 @@ export async function openDesk(host, settings = {}) {
     'picture-weigh': ({ all }) => new Images(project).weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>
-      together(async () => {
+      change(async () => {
         const files = []
         for (const one of pictures) files.push(...(await new Images(project).lighten(one)).files)
         return files
       }, title, page),
     'picture-named': ({ all }) => new Images(project).named(all),
     /** Pictures of other sites become files of the project. */
-    'picture-take': ({ pictures, title, page }) => together(() => new Images(project).take(pictures), title, page),
+    'picture-take': ({ pictures, title, page }) => change(() => new Images(project).take(pictures), title, page),
     /** Whether something that is being carried can go to a place. */
     fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
     clear: () =>

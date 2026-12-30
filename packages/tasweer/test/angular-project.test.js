@@ -6,6 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { sharesOf, siteIn } from '../src/angular/workspace.js'
 import { detect } from '../src/config.js'
+import { EditError } from '../src/errors.js'
 import { Project } from '../src/project.js'
 import { IconBook } from '../src/iconbook.js'
 import { findIcon } from '../src/icons.js'
@@ -80,6 +81,14 @@ async function shop(t, files = {}) {
       await project.track(() => project.stage(edit))
       model = await project.model()
     },
+    /** Somebody changes files without Tasweer. Null takes one away. */
+    async outside(texts) {
+      for (const [name, text] of Object.entries(texts)) {
+        if (text === null) fs.rmSync(path.join(root, name))
+        else fs.writeFileSync(path.join(root, name), text)
+      }
+      model = await project.model()
+    },
     /** What the edits come to, by file. */
     changes: async () => Object.fromEntries((await project.output()).map(({ file, before, after }) => [file, linesOf(before, after)])),
   }
@@ -141,6 +150,38 @@ test('список imports остаётся таким, каким его вед
   assert.deepEqual(await changes(home("{\n  selector: 'app-home',\n  imports: [Card],\n  templateUrl: './home.html',\n}"), remove), ['- imports: [Card],'])
 })
 
+test('файл с правками исчез, не читается или назван иначе: правки ждут его, а не ломаются', async (t) => {
+  const site = await shop(t)
+  const { project, id, edit, outside, changes } = site
+  await edit({ type: 'text', id: id('src/app/home.html', 'h1'), index: 0, value: 'Кофе' })
+  await edit({ type: 'text', id: id('src/app/about.ts', 'h1'), index: 0, value: 'Мы' })
+  const all = { 'src/app/home.html': ['- <h1>Чай</h1>', '+ <h1>Кофе</h1>'], 'src/app/about.ts': ['- <h1>О нас</h1>', '+ <h1>Мы</h1>'] }
+  assert.deepEqual(await changes(), all)
+
+  // Another branch, where the pages are not there.
+  await outside({ 'src/app/home.html': null, 'src/app/home.ts': null, 'src/app/about.ts': null })
+  assert.equal(project.stale().size, 2)
+  assert.deepEqual(project.lost(), ['src/app/home.html', 'src/app/about.ts'])
+  await outside({ 'src/app/home.html': SHOP['src/app/home.html'], 'src/app/home.ts': SHOP['src/app/home.ts'], 'src/app/about.ts': SHOP['src/app/about.ts'] })
+  assert.deepEqual([project.stale().size, await changes()], [0, all])
+
+  // While the class cannot be read, nobody knows what its template is.
+  await outside({ 'src/app/home.ts': SHOP['src/app/home.ts'].replace("['a', 'b']", '[') })
+  assert.deepEqual([project.stale().size, await changes()], [0, all])
+  await outside({ 'src/app/home.ts': SHOP['src/app/home.ts'] })
+
+  // Called otherwise in the version that is about to come, and so not there yet.
+  const names = new Map([['src/app/home.html', 'src/app/pages/start.html'], ['src/app/home.ts', 'src/app/pages/start.ts'], ['src/app/about.ts', 'src/app/pages/about.ts']])
+  const moved = await project.moved(names)
+  assert.deepEqual([...moved.names], [...names])
+  const next = SHOP['src/app/home.html'].replace('С гор', 'С севера')
+  const drafts = project.forecast(new Map([['src/app/pages/start.html', next]]), { moved, pick: () => undefined })
+  assert.deepEqual([drafts.disputes, drafts.texts.get('src/app/pages/start.html')], [[], next.replace('Чай', 'Кофе')])
+  assert.deepEqual(drafts.edits.map((e) => e.file), ['src/app/pages/start.html', 'src/app/pages/about.ts'])
+  // A file that is no part of the code any more has nothing to edit.
+  assert.equal(await project.moved(new Map([['src/app/about.ts', 'docs/about.ts']])), null)
+})
+
 const MODULES = {
   'src/app/app.module.ts': `import { NgModule } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
@@ -181,6 +222,83 @@ test('в проекте на модулях компонент подключа�
   await site.edit({ type: 'insert', componentKey: 'src/app/shared/tag.component.ts#TagComponent', name: 'Tag', place: { after: site.id('src/app/app.component.html', 'h1') } })
   assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, SharedModule, BadgeComponent],')
 })
+test('страницы одного модуля просят одно и то же, а получает он это один раз', async (t) => {
+  const pages = Object.fromEntries(['home', 'about'].flatMap((name) => {
+    const made = `${name[0].toUpperCase()}${name.slice(1)}Component`
+    return [
+      [`src/app/${name}.ts`, `import { Component } from '@angular/core';\n\n@Component({ selector: 'app-${name}', standalone: false, templateUrl: './${name}.html' })\nexport class ${made} {}\n`],
+      [`src/app/${name}.html`, `<main>\n  <h1>${name}</h1>\n</main>\n`],
+    ]
+  }))
+  const module = MODULES['src/app/app.module.ts'].replace('[AppComponent],\n  imports', '[AppComponent, HomeComponent, AboutComponent],\n  imports').replace("import { AppComponent } from './app.component';\n", "import { AboutComponent } from './about';\nimport { AppComponent } from './app.component';\nimport { HomeComponent } from './home';\n")
+  const site = await shop(t, { ...MODULES, ...pages, 'src/app/app.module.ts': module })
+  const put = (file, componentKey) => site.edit({ type: 'insert', componentKey, name: 'x', place: { after: site.id(file, 'h1') } })
+  for (const file of ['src/app/home.html', 'src/app/about.html']) await put(file, BADGE.componentKey)
+  await put('src/app/about.html', 'src/app/shared/tag.component.ts#TagComponent')
+  assert.deepEqual((await site.changes())['src/app/app.module.ts'], [
+    '- imports: [BrowserModule],', "+ import { SharedModule } from './shared/shared.module';", "+ import { BadgeComponent } from './ui/badge.component';", '+ imports: [BrowserModule, BadgeComponent, SharedModule],',
+  ])
+  // It goes when the last of them has gone.
+  for (const file of ['src/app/home.html', 'src/app/about.html']) await site.edit({ type: 'remove', id: site.id(file, 'BadgeComponent') })
+  assert.deepEqual((await site.changes())['src/app/app.module.ts'].at(-1), '+ imports: [BrowserModule, SharedModule],')
+})
+
+test('правка, которая не удалась на полпути, не оставляет ничего', async (t) => {
+  const { project, id, edit } = await shop(t)
+  await edit({ type: 'text', id: id('src/app/home.html', 'h1'), index: 0, value: 'Кофе' })
+  const before = JSON.stringify([project.edits, project.past])
+  const half = async () => {
+    await project.stage({ ...BADGE, place: { after: id('src/app/home.html', 'h1') } })
+    await project.stage({ type: 'text', id: id('src/app/home.html', 'h1'), index: 7, value: 'Нет такого' })
+  }
+  await assert.rejects(project.track(half), EditError)
+  assert.equal(JSON.stringify([project.edits, project.past]), before)
+})
+
+test('два компонента в одном файле, и каждому нужен один и тот же', async (t) => {
+  const one = (name) => `@Component({\n  selector: 'app-${name.toLowerCase()}',\n  template: \`<h1>${name}</h1>\`,\n})\nexport class ${name} {}\n`
+  const site = await shop(t, { 'src/app/two.ts': `import { Component } from '@angular/core';\n\n${one('First')}\n${one('Second')}` })
+  for (const n of [0, 1]) await site.edit({ ...BADGE, place: { after: site.id('src/app/two.ts', 'h1', n) } })
+  const { after } = (await site.project.output())[0]
+  assert.equal(after.match(/import \{ BadgeComponent \}/g).length, 1)
+  assert.equal(after.match(/imports: \[BadgeComponent\],/g).length, 2)
+})
+
+test('класс изменили снаружи: шаблону всё равно достаётся то, что ему нужно', async (t) => {
+  const site = await shop(t)
+  const { outside, changes } = site
+  const home = SHOP['src/app/home.ts']
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/home.html', 'h1') } })
+  const steps = site.project.past.length
+  await outside({ 'src/app/home.ts': home.replace('imports: [Card]', 'imports: [Card, About]').replace("import { Card }", "import { About } from './about';\nimport { Card }") })
+  assert.deepEqual(await changes(), {
+    'src/app/home.html': ['+ <app-badge>Текст</app-badge>'],
+    'src/app/home.ts': ["- @Component({ selector: 'app-home', imports: [Card, About], templateUrl: './home.html' })", "+ import { BadgeComponent } from './ui/badge.component';", "+ @Component({ selector: 'app-home', imports: [Card, About, BadgeComponent], templateUrl: './home.html' })"],
+  })
+  // Somebody has written the import by hand, and later has taken it back.
+  const own = home.replace('imports: [Card]', 'imports: [Card, BadgeComponent]').replace("import { Card }", "import { BadgeComponent } from './ui/badge.component';\nimport { Card }")
+  await outside({ 'src/app/home.ts': own })
+  assert.deepEqual(Object.keys(await changes()), ['src/app/home.html'])
+  await outside({ 'src/app/home.ts': home })
+  assert.deepEqual((await changes())['src/app/home.ts'].at(-1), "+ @Component({ selector: 'app-home', imports: [Card, BadgeComponent], templateUrl: './home.html' })")
+  assert.deepEqual([site.project.past.length, site.project.stale().size], [steps, 0])
+
+  // An update from the server brings another version of both files, and nobody is asked about what they have never touched.
+  const html = SHOP['src/app/home.html'].replace('С гор', 'С севера')
+  const drafts = site.project.forecast(new Map([['src/app/home.ts', home.replace('imports: [Card]', 'imports: []')], ['src/app/home.html', html]]), { pick: () => undefined })
+  assert.deepEqual(drafts.disputes, [])
+})
+
+test('список imports меняется построчно, а заметки в нём остаются', async (t) => {
+  const rows = (...lines) => `import { Component } from '@angular/core';\nimport { About } from './about';\nimport { Card } from './ui/card';\n\n@Component({\n  selector: 'app-home',\n  imports: [\n${lines.map((line) => `    ${line}\n`).join('')}  ],\n  templateUrl: './home.html',\n})\nexport class Home {}\n`
+  const site = await shop(t, { 'src/app/home.ts': rows('// Страницы', 'About, // нужна в меню', '// Наше', 'Card // карточка'), 'src/app/home.html': '<h1>Чай</h1>\n<app-about />\n<app-card title="Улун">С гор</app-card>\n' })
+  const list = async () => (await site.project.output()).find(({ file }) => file.endsWith('home.ts')).after.match(/imports: \[\n([^\]]*)\n  \]/)[1].split('\n').map((line) => line.trim())
+  await site.edit({ ...BADGE, place: { after: site.id('src/app/home.html', 'h1') } })
+  assert.deepEqual(await list(), ['// Страницы', 'About, // нужна в меню', 'BadgeComponent,', '// Наше', 'Card // карточка'])
+  await site.edit({ type: 'remove', id: site.id('src/app/home.html', 'Card') })
+  assert.deepEqual(await list(), ['// Страницы', 'About, // нужна в меню', 'BadgeComponent', '// Наше'])
+})
+
 const ROUTED = {
   'src/main.ts': "import { bootstrapApplication } from '@angular/platform-browser';\nimport { appConfig } from './app/app.config';\nimport { App } from './app/app';\n\nbootstrapApplication(App, appConfig);\n",
   'src/app/app.ts': "import { Component } from '@angular/core';\nimport { RouterOutlet } from '@angular/router';\n\n@Component({ selector: 'app-root', imports: [RouterOutlet], template: '<header>Лавка</header><router-outlet />' })\nexport class App {}\n",

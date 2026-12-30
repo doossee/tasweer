@@ -52,6 +52,8 @@ const PATIENCE = 60_000
 function copiesOf(project, stage, main) {
   const wanted = new Map([...(stage?.codes ?? [])].map(([file, code]) => [addedAt(file), code]))
   if (stage) wanted.set(changedAt(main), JSON.stringify({ rev: revOf(project.disk(main)), code: project.text(main) + stage.added }))
+  project.follow(project.scan().mods)
+  project.keepUses()
   for (const file of new Set([...project.edits.map((e) => e.file), ...project.trial.keys()])) {
     const drawn = isPicture(file) && project.drawing(file)
     if (drawn) wanted.set(addedAt(file), project.assets.read(drawn))
@@ -64,7 +66,6 @@ function copiesOf(project, stage, main) {
       const mod = isNew ? project.read(file) : project.readOrNull(file)
       // Angular says better what is wrong with the file.
       if (!mod) continue
-      project.follow(new Map([[file, mod]]))
       const shown = project.shown(mod)
       if (!isNew && shown === mod) continue
       text = preview(shown).code

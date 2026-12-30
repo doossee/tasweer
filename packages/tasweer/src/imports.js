@@ -29,10 +29,10 @@ function rename(name, taken) {
 
 /**
  * Make names of other files available in this module, at one place of it at least.
- * @param {{ component: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean, whole?: string, part?: string }[]} wanted `other` is what it goes by where its own name is taken.
+ * @param {{ component: string, key?: string, imported?: string, importPath: string | null, local?: string, other?: string, resolved?: string[], typeOnly?: boolean, whole?: string, part?: string }[]} wanted `other` is what it goes by where its own name is taken.
  *   One with a `part` comes with all others of its family: `import * as Card` for `<Card.Header>`, where `whole` is "Card"
  * @param {Set<string>} [taken] names that mean something else here. A component called Error or Map would take the place of the built-in one this file uses
- * @returns {Map<string, string>} the local name of each
+ * @returns {Map<string, string>} the local name of each, by its `key` where several have the same one
  */
 export function addImports(s, mod, wanted, place, taken = new Set([...mod.names, ...used(mod.ast)])) {
   const locals = new Map()
@@ -40,9 +40,9 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
   const missing = new Map()
   const fresh = []
   const families = new Map()
-  for (const { component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false, whole, part } of wanted) {
+  for (const { component, key: called = component, imported = component, importPath, local: own = component, other, resolved = [], typeOnly = false, whole, part } of wanted) {
     if (part && families.has(importPath)) {
-      locals.set(component, `${families.get(importPath)}.${part}`)
+      locals.set(called, `${families.get(importPath)}.${part}`)
       continue
     }
     const sources = [importPath, ...resolved]
@@ -54,7 +54,7 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
     const local = known?.local ?? (!importPath ? own : [whole ?? component, other].find((name) => name && !taken.has(name)) ?? rename(whole ?? component, taken))
     if (part) families.set(importPath, local)
-    locals.set(component, part ? `${local}.${part}` : local)
+    locals.set(called, part ? `${local}.${part}` : local)
     if (known || !importPath) continue
     taken.add(local)
     if (!typeOnly) fresh.push(local)
