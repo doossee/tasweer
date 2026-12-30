@@ -229,17 +229,17 @@ export const insets = (box, path, kind = '') => ({
     const tellers = arg && (isMixed(arg.value) || Object.keys(own).length) ? tellersIn(arg.value) : null
     const wanted = Object.fromEntries(SIDES.map((side) => [side, sides[side] ?? '0']))
     if (tellers && tellSides(pen, tellers, wanted, own)) return
+    const isDirected = (made?.name ?? kind) === 'EdgeInsetsDirectional'
+    const name = isDirected ? 'EdgeInsetsDirectional' : 'EdgeInsets'
     if (!isSaid) {
       // What has to be there says that there is none.
-      return pen.needs.has(path[0]) ? pen.put(d.call, path, { text: 'EdgeInsets.zero', isConst: true }) : pen.clear(d.call, path, 'EdgeInsets.zero')
+      return pen.needs.has(path[0]) ? pen.put(d.call, path, { text: `${name}.zero`, isConst: true }) : pen.clear(d.call, path, `${name}.zero`)
     }
     if (tellers) {
       // The sides that stay go on by what copies are told.
       for (const { arg: told, sides: about } of tellers.found) for (const side of about) if (before?.said[side] === wanted[side]) wanted[side] = textOf(d.at, placed(told.value))
     }
     const { l, t, r, b } = wanted
-    const isDirected = (made?.name ?? kind) === 'EdgeInsetsDirectional'
-    const name = isDirected ? 'EdgeInsetsDirectional' : 'EdgeInsets'
     const told = (entries) => entries.filter(([, v]) => v !== '0').map(([name, v]) => `${name}: ${v}`).join(', ')
     const text = [t, r, b].every((v) => v === l) ? (l === '0' ? `${name}.zero` : `${name}.all(${l})`)
       : /^from(LTRB|STEB)$/.test(made?.way) ? `${name}.${made.way}(${[l, t, r, b].join(', ')})`

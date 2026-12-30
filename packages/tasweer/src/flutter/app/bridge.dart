@@ -591,6 +591,9 @@ class _Look {
   Object? _letterTheme;
   String? _fault;
   String? _told;
+  /// The number of the code that the fault is of, and of the first that this page has shown.
+  int? _faultIn;
+  int? _begun;
 
   /// Buttons, cards and themes go from one look to another little by little. After an edit that would show the old look once more, and a person has chosen the new one already.
   void arrive() {
@@ -644,7 +647,9 @@ class _Look {
     final int code = version();
     if (code != _code) {
       _code = code;
-      _fault = null;
+      _begun ??= code;
+      // The new code may have failed already when it was drawn for the first time.
+      if (_faultIn != code) _fault = null;
       // What was tried on is in the code now, or it is nowhere. Of words the page knows.
       if (_tried.isNotEmpty || _drawn.isNotEmpty) {
         [..._tried.keys].forEach(_undress);
@@ -713,9 +718,20 @@ class _Look {
   /// Something has failed while the app was drawn. What sticks out by some pixels is only a flaw, and other errors do not harm the page.
   void failed(FlutterErrorDetails details) {
     final String said = details.exceptionAsString();
-    if (!RegExp(r'^(widgets|rendering) library$').hasMatch(details.library ?? '') || said.contains('overflowed by')) return;
-    _fault ??= said.split('\n').first;
+    if (said.contains('overflowed by')) return;
+    final String line = said.split('\n').first;
+    final int code = version();
+    final bool isNew = (_failures[line] ??= code) == code && _begun != null && _begun != code;
+    final String from = details.library ?? '';
+    // What an app does beside its drawing may have failed all the time. Only when it did not before an edit has that to do with the page.
+    if (!RegExp(r'^(widgets|rendering) library$').hasMatch(from) && !(isNew && RegExp(r'^(scheduler|animation|foundation) library$').hasMatch(from))) return;
+    if (_faultIn != code) _fault = null;
+    _faultIn = code;
+    _fault ??= line;
   }
+
+  /// Everything that has failed, with the number of the code that it has failed in first.
+  final Map<String, int> _failures = {};
 
   int _keyOf(Object thing) => _keys[thing] ??= ++_count;
 
@@ -732,7 +748,7 @@ class _Look {
 
   void _visit(Element e, _Way way) {
     final Widget widget = e.widget;
-    if (_isHidden(e)) return;
+    if (_isHidden(e) || (e is RenderObjectElement && _isLost(e.renderObject))) return;
     final String? place = _placeOf(widget);
     _Way next = way;
     if (place != null) next = next.with_(place: place, holder: e);
@@ -846,6 +862,13 @@ class _Look {
     _dress(box, e, ro, isOwn: true);
     return way.into(box, ro, matrix);
   }
+
+  /// Whether Flutter could not find a size for it. Then it has no place on the page, and neither has anything in it.
+  static bool _isLost(RenderObject ro) => switch (ro) {
+    RenderBox() => !ro.hasSize,
+    RenderSliver() => ro.geometry == null,
+    _ => false,
+  };
 
   /// The same widget has the same key for as long as it is there, whatever draws it.
   int _freeKey(Object holder, Object other) => _boxes.containsKey(_keyOf(holder)) ? _keyOf(other) : _keyOf(holder);

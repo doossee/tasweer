@@ -22,6 +22,8 @@ abstract final class Icons {
   static const IconData star = IconData(0xe5f9, fontFamily: 'MaterialIcons');
 }
 
+const Map<int, List<BoxShadow>> kElevationToShadow = <int, List<BoxShadow>>{0: <BoxShadow>[], 4: <BoxShadow>[BoxShadow(blurRadius: 5)]};
+
 class ColorScheme {
   const ColorScheme({required this.primary, required this.onPrimary, required this.surface, required this.onSurface, required this.outline});
   final Color primary;
@@ -40,9 +42,10 @@ class TextTheme {
 }
 
 class ThemeData {
-  ThemeData({this.colorScheme, this.textTheme});
+  ThemeData({this.colorScheme, this.textTheme, this.primaryTextTheme});
   final ColorScheme? colorScheme;
   final TextTheme? textTheme;
+  final TextTheme? primaryTextTheme;
 }
 
 class Theme extends StatelessWidget {
@@ -73,6 +76,64 @@ class AppBar extends StatefulWidget implements PreferredSizeWidget {
   final Color? backgroundColor;
   final Color? foregroundColor;
   final double? elevation;
+}
+
+class Tab extends StatelessWidget implements PreferredSizeWidget {
+  const Tab({super.key, this.text, this.icon, this.child})
+      : assert(text != null || child != null || icon != null),
+        assert(text == null || child == null);
+  final String? text;
+  final Widget? icon;
+  final Widget? child;
+}
+
+class TabBar extends StatefulWidget implements PreferredSizeWidget {
+  const TabBar({super.key, required this.tabs});
+  final List<Widget> tabs;
+}
+
+/// It counts what it holds, and nothing is counted before the app runs.
+class Section extends StatelessWidget {
+  const Section({super.key, this.header, this.children}) : assert((children != null && children.length > 0) || header != null);
+  final Widget? header;
+  final List<Widget>? children;
+}
+
+abstract class PopupMenuEntry<T> extends StatefulWidget {
+  const PopupMenuEntry({super.key});
+}
+
+class PopupMenuDivider extends PopupMenuEntry<Never> {
+  const PopupMenuDivider({super.key});
+}
+
+class PopupMenuItem<T> extends PopupMenuEntry<T> {
+  const PopupMenuItem({super.key, this.value, required this.child});
+  final T? value;
+  final Widget? child;
+}
+
+typedef PopupMenuItemBuilder<T> = List<PopupMenuEntry<T>> Function(BuildContext context);
+
+class PopupMenuButton<T> extends StatefulWidget {
+  const PopupMenuButton({super.key, required this.itemBuilder, this.child});
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final Widget? child;
+}
+
+class SnackBar extends StatefulWidget {
+  const SnackBar({super.key, required this.content});
+  final Widget content;
+}
+
+class ScaffoldMessenger extends StatefulWidget {
+  const ScaffoldMessenger({super.key, required this.child});
+  final Widget child;
+  static ScaffoldMessengerState of(BuildContext context) => throw '';
+}
+
+class ScaffoldMessengerState extends State<ScaffoldMessenger> {
+  void showSnackBar(SnackBar snackBar) {}
 }
 
 class Card extends StatelessWidget {

@@ -244,13 +244,17 @@ export class Pen {
     for (const arg of gone) if (!plain.includes(arg)) this.#unsay(call, arg, null)
     if (plain.length) remove(this.s, this.mod, rowOf(real(call).args), ...plain.map(real))
   }
-  /** Whether what a call is told there may be missing. */
-  #mayMiss(call, { name }) {
+  /**
+   * Whether what a call is told there may be missing.
+   * @param {string | number} name what it goes by, or its place
+   */
+  mayMiss(call, name) {
     const { libraries, scope } = this.at
     const made = madeIn(call)
     if (!made?.name || made.way === 'styleFrom') return call.callee.name === 'copyWith' || made?.way === 'styleFrom'
     const thing = libraries.find(scope, made.name, made.prefix)
-    return Boolean(thing && libraries.toldBy(thing, made.way).find((one) => one.name === name)?.kind?.maybe)
+    const told = thing ? libraries.toldBy(thing, made.way) : []
+    return Boolean((typeof name === 'number' ? told.filter((one) => !one.named)[name] : told.find((one) => one.name === name))?.kind?.maybe)
   }
   /** @param {string | null} none what stands there when there has to be something */
   #unsay(call, arg, none) {
@@ -258,7 +262,7 @@ export class Pen {
     if (value.type === 'Told') throw elsewhere()
     const { beside, told, place } = markOf(value)
     const own = bare(real(arg).value)
-    if (!isMixed(value) && this.#mayMiss(call, arg)) {
+    if (!isMixed(value) && this.mayMiss(call, arg.name)) {
       if (beside && beside === own) return this.#over(beside, this.mod.code.slice(beside.left.start, beside.left.end))
       if (told && place === own && (none === null || typeOf(told)?.maybe)) return this.#loosen(value, null)
     }

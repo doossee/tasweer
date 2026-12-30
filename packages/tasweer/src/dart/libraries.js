@@ -7,21 +7,25 @@ import { read } from './syntax.js'
  * @typedef {{ name: string, prefix: string | null, args: Kind[], maybe: boolean, makes?: boolean, gives?: boolean, takes?: (string | null)[] }} Kind the type of a value. `makes` is set for a function, and then the name is that of what it gives,
  *   `gives` tells whether that may be nothing, and `takes` holds the names of what the function is told, with null for what is told by its place
  * @typedef {{ name: string, named: boolean, required: boolean, kind: Kind | null, value: string | null, note?: string }} Told what a constructor is told
- * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string }} Way one way to make a thing. The usual one has the name '', and `hands` is what it tells the class before: `super(code, fontFamily: 'Lucide')`
+ * @typedef {{ name: string, isConst: boolean, told: Told[], hands?: string, asks?: string[] }} Way one way to make a thing. The usual one has the name '', `hands` is what it tells the class before: `super(code, fontFamily: 'Lucide')`,
+ *   and `asks` is what has to be so with what it is told: `assert(text != null || icon != null)`
  * @typedef {{
- *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type', name: string, unit: Unit, parent?: Kind | null, isAbstract?: boolean, ways?: Map<string, Way>,
+ *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type', name: string, unit: Unit, parent?: Kind | null, also?: Kind[], isAbstract?: boolean, ways?: Map<string, Way>,
  *   values?: string[], fixed?: Map<string, { kind: Kind | null, value: string | null, isConst: boolean }>, kind?: Kind | null, value?: string | null, isConst?: boolean, note?: string,
  *   members?: string[], on?: Kind | null, says?: Map<string, Said>, fields?: Map<string, { kind: Kind }>, isAdded?: boolean, of?: Kind | null, gives?: Map<string, { told: Told[], body: string }>, styles?: Map<string, Told[]>, told?: Told[],
- * }} Thing `fixed` is what a class has for all of its things together, `values` the choices of an enum, `members` what an extension adds to the things that it is `on`, and `says` those of them that only stand for something else.
+ * }} Thing `also` are the classes that one says it is as well, `fixed` is what a class has for all of its things together, `values` the choices of an enum, `members` what an extension adds to the things that it is `on`, and `says` those of them that only stand for something else.
  *   `fields` are what each thing of a class has for others, `isAdded` is set for what an app adds to its theme, `class Palette extends ThemeExtension<Palette>`, and `of` is what `Palette.of(context)` gives. `gives` are functions that give an icon, `PhosphorIcons.house()`,
  *   and `styles` those that give a style of text, `GoogleFonts.inter(fontSize: 16)`, by what they are told. A function of a file that gives one has that in `told`
  * @typedef {{ kind: Kind | null, value: string }} Said
- * @typedef {{ uri: string, as: string | null, only: string[] | null, but: string[] }} Brought a line that brings names from another file
+ * @typedef {{ uri: string, as: string | null, isLater?: boolean, only: string[] | null, but: string[] }} Brought a line that brings names from another file. One that `isLater` gives them only when the app asks for them
  * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing> }} Unit one file
  */
 
-/** @returns {Kind | null} */
-function kindOf(type) {
+/**
+ * The type that is written there.
+ * @returns {Kind | null}
+ */
+export function kindOf(type) {
   if (!type) return null
   if (type.type === 'Shape') return { ...(kindOf(type.returns) ?? { name: 'dynamic', prefix: null, args: [] }), maybe: type.maybe, makes: true, gives: type.returns?.maybe ?? false, takes: (type.params?.list ?? []).map((p) => (p.named ? p.name : null)) }
   if (type.type !== 'Type') return null
@@ -96,20 +100,24 @@ function classOf(node, code, unit) {
     }
   }
   const ways = new Map()
-  const add = (name, isConst, params, hands) => ways.set(name, { name, isConst, told: toldBy(params, fields, code), ...(hands && { hands: sliceOf(code, hands) }) })
-  if (node.params) add('', node.words.has('const'), node.params)
-  for (const m of node.list) if (m.type === 'Constructor' && !m.primary) add(m.name ?? '', m.words.has('const'), m.params, handedBy(m))
+  const add = (name, isConst, params, { starts = [], hands } = {}) => {
+    const asks = starts.filter((one) => one.type === 'Assert').map((one) => sliceOf(code, one.list[0].value))
+    ways.set(name, { name, isConst, told: toldBy(params, fields, code), ...(hands && { hands: sliceOf(code, hands) }), ...(asks.length && { asks }) })
+  }
+  if (node.params) add('', node.words.has('const'), node.params, { starts: node.list.find((m) => m.primary)?.starts })
+  for (const m of node.list) if (m.type === 'Constructor' && !m.primary) add(m.name ?? '', m.words.has('const'), m.params, { starts: m.starts, hands: handedBy(m) })
   if (!ways.size && node.kind === 'class') add('', false, { list: [] })
   // `static Palette of(BuildContext context)`.
   const of = node.list.find((m) => m.type === 'Method' && m.name === 'of' && m.words.has('static') && /^BuildContext$/.test(m.params.list[0]?.of?.name ?? 'BuildContext') && m.params.list.filter((p) => !p.optional).length === 1)
+  const also = [...node.mixed, ...node.keeps].map(kindOf).filter(Boolean)
   return {
-    sort: node.kind === 'enum' ? 'enum' : node.kind === 'extension' ? 'extension' : 'class', name: node.name, unit, parent: kindOf(node.parent), isAbstract: node.words.has('abstract') || node.words.has('sealed'),
+    sort: node.kind === 'enum' ? 'enum' : node.kind === 'extension' ? 'extension' : 'class', name: node.name, unit, parent: kindOf(node.parent), ...(also.length && { also }), isAbstract: node.words.has('abstract') || node.words.has('sealed'),
     ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.kind === 'class' && open.size && !OWN_CODE.test(unit.path) && { fields: open }),
     ...(node.parent?.name === 'ThemeExtension' && { isAdded: true }), ...(of && { of: kindOf(of.returns) }), ...(gives.size && { gives }), ...(styled.size && { styles: styled }),
   }
 }
 
-const broughtBy = (line) => ({ uri: line.address.value, as: line.as?.name ?? line.as ?? null, only: line.only.length ? line.only.map(({ name }) => name) : null, but: line.but.map(({ name }) => name) })
+const broughtBy = (line) => ({ uri: line.address.value, as: line.as?.name ?? line.as ?? null, ...(line.isLater && { isLater: true }), only: line.only.length ? line.only.map(({ name }) => name) : null, but: line.but.map(({ name }) => name) })
 
 /** What one file has, without the rest of its code. */
 export function unitOf(file, code, tree = read(code).file) {

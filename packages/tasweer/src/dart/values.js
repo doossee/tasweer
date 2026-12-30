@@ -1,7 +1,8 @@
 // What the values of Dart code say of a look: sizes, colours, names out of a list. And the same the other way round.
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
-import { comesTo, madeBy } from './names.js'
+import { isCounting } from './asserts.js'
+import { comesTo, knowsItself, madeBy } from './names.js'
 import { read } from './syntax.js'
 
 /**
@@ -373,11 +374,12 @@ export const isRole = (value) => /^[a-z]\w*$/.test(value.replace(/\/.*$/, '')) &
 
 /** What the code there calls the thing that tells a widget where it stands, or null where there is none. */
 export function contextAt(way) {
-  for (const node of [...way].reverse()) {
+  for (const [i, node] of [...way.entries()].reverse()) {
     const params = node.params?.list ?? []
     const own = params.find((p) => p.of?.name === 'BuildContext') ?? params.find((p) => p.name === 'context')
     if (own && own.name !== '_') return own.name
-    if (node.type === 'Class') return madeBy(node).has('context') ? 'context' : null
+    // A state that is only being made has a context, but may ask nothing of it yet.
+    if (node.type === 'Class') return madeBy(node).has('context') && knowsItself(way) && (way[i + 1]?.name !== 'initState' || way.slice(i + 2).some((one) => one.type === 'Function')) ? 'context' : null
   }
   return null
 }
@@ -456,6 +458,8 @@ export function fixPoints(node) {
 /** The word `const` with the gap after it. */
 export const constAt = (code, { start }) => code.slice(start).match(/^const\s*/)?.[0] ?? ''
 export const saysConst = (node) => node.word === 'const' || Boolean(node.fixed) || node.type === 'Const'
+/** All in a piece of code that says it. */
+export const constsIn = (node) => [...(saysConst(node) ? [node] : []), ...[...children(node)].flatMap(constsIn)]
 
 /** Whether a name leads to something that is known before the app runs. */
 function isKnownBefore(path, at) {
@@ -494,7 +498,8 @@ export function canBeConst(node, at) {
     case 'Call': {
       const made = madeIn(e)
       const thing = made?.name && at.libraries.find(at.scope, made.name, made.prefix)
-      return e.word !== 'new' && Boolean(thing?.ways?.get(made.way)?.isConst) && all(e.args.list.map((a) => a.value))
+      const way = thing?.ways?.get(made.way)
+      return e.word !== 'new' && Boolean(way?.isConst) && all(e.args.list.map((a) => a.value)) && !isCounting(e, way, at)
     }
   }
   return false

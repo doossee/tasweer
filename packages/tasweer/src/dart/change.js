@@ -4,27 +4,33 @@ import { EditError } from '../errors.js'
 import { bornId, missing, placeOf, sourceOf, unmarked } from '../ids.js'
 import { indentAt } from '../layout.js'
 import { setPhrase } from '../locales.js'
+import { brokenBy } from './asserts.js'
+import { inForm, isMany, NOTHING, shownIn } from './forms.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
-import { addImports, lackOf, stringOf } from './imports.js'
+import { addImports, isFromFar, lackOf, stringOf } from './imports.js'
 import { markOf, written } from './lex.js'
 import { listIn } from './lists.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart } from './module.js'
 import { freeNames, renames } from './names.js'
+import { narrowAt, narrowIn } from './narrow.js'
 import { repicture } from './pictures.js'
 import { reach } from './reach.js'
 import { insert, isTall, indented, noteOf, outdented, remove, rowOf, startOf } from './rows.js'
+import { unsure } from './sure.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
-import { argOf, bare, canBeConst, constAt, contextAt, fixedBy, fixPoints, isCounted, madeIn, saysConst, unfix, valueOf } from './values.js'
+import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, isCounted, madeIn, placesOf, saysConst, unfix, valueOf } from './values.js'
 import { ways } from './ways.js'
 
 /**
  * A block on its way to a place.
  * @typedef {object} Block
  * @property {boolean} isConst whether it can stand where everything is made once for the whole app
- * @property {(isFixed: boolean) => string} code what is written in a place that is `isFixed`, or that is not, with the first line at the margin
+ * @property {(isFixed: boolean, form?: import('./forms.js').Form) => string} code what is written in a place that is `isFixed`, or that is not, with the first line at the margin
  * @property {string} [note] what stands at the end of its line
  * @property {boolean} [isSliver] a part of a page that scrolls, and not a widget like others
+ * @property {boolean} [isMany] only a list can hold it
+ * @property {(place: import('./narrow.js').Narrow) => boolean} [isFit] whether it is what a place asks for that not every widget can stand in
  */
 
 function need(mod, id) {
@@ -54,6 +60,9 @@ function fitsThere(call, from, to) {
   return isFlex(to) && (from === to || !isFlex(from))
 }
 
+/** Where a piece of a file is that has this around it. */
+const placeIn = (mod, way) => ({ code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way })
+
 /** What a size that is new in a file is counted in. */
 export const unitsIn = (mod) => habitOf(countsOf(mod), librariesNow().counts?.())
 
@@ -72,9 +81,20 @@ function inSteps(mod, ...changes) {
 /** A piece of the file with changes in it, its first line at the margin. */
 const pieceOf = (s, mod, start, end) => outdented(s.snip(start, end).toString(), indentAt(mod.code, start))
 
-/** Puts `const` where a place asks for it, or takes it away where it is said already. */
+/** The widgets that a value may turn out to be. */
+const madeOf = (node) => (madeIn(node) ? [node] : ways(node).flatMap(madeOf))
+/**
+ * Tells whether a block is what a place asks for.
+ * @param {(name: string) => import('./libraries.js').Thing | null} [abroad] finds what the file does not know yet
+ */
+const fits = (mod, node, abroad = () => null) => (place) => madeOf(node).every((call) => {
+  const { name, prefix } = madeIn(call)
+  return place.isFit(call, name ? (librariesNow().libraries.find(mod.unit, name, prefix) ?? abroad(name)) : null)
+})
+
+/** Puts `const` where a place asks for it, or takes it away where all of it is said by something around already. */
 function sayConst(s, mod, node, wasFixed, isFixed, move = (at) => at) {
-  if (isFixed && saysConst(node)) s.remove(node.start, node.start + constAt(mod.code, node).length)
+  if (isFixed) for (const { start } of constsIn(node)) s.remove(start, start + constAt(mod.code, { start }).length)
   if (!isFixed && wasFixed) for (const at of new Set(fixPoints(node).map(move))) s.appendRight(at, 'const ')
 }
 
@@ -82,9 +102,10 @@ function sayConst(s, mod, node, wasFixed, isFixed, move = (at) => at) {
  * A block of a file, ready for another place.
  * @param {string | null} parent the tag of what will hold it, and null when that is not known
  * @param {Map<string, string>} [names] what stands there for names that are not known in the other place
+ * @param {Set<string>} [open] those of them that may be nothing
  * @returns {Block}
  */
-export function blockOf(mod, element, parent, names = new Map()) {
+export function blockOf(mod, element, parent, names = new Map(), open = new Set()) {
   const { whole, way, listNode } = element
   const wasFixed = Boolean(fixedBy(above(way, whole)))
   const from = holderOf(mod, element)?.tag ?? null
@@ -92,11 +113,12 @@ export function blockOf(mod, element, parent, names = new Map()) {
   const start = row ? startOf(mod, whole) : whole.start
   // One condition may show several blocks, and each of them has its own place in the row.
   const stripped = [...mod.elements.values()].filter((el) => el.whole === whole && el.around.length && el.around.some((call) => !fitsThere(call, from, parent)) && parent !== null)
+  const at = placeIn(mod, above(way, whole))
   return {
-    isConst: wasFixed || saysConst(whole) || canBeConst(whole, { code: mod.code, scope: mod.unit, libraries: librariesNow().libraries, way: above(way, whole) }),
-    code(isFixed) {
+    isConst: wasFixed || saysConst(whole) || canBeConst(whole, at),
+    code(isFixed, form) {
       const s = new MagicString(mod.code)
-      for (const { start: from, end, text } of renames(whole, names)) s.overwrite(from, end, text)
+      for (const { start: from, end, text, name } of renames(whole, names)) s.overwrite(from, end, open.has(name) && /^\s*[.[]/.test(mod.code.slice(end)) ? `${text}!` : text)
       const heads = stripped.map(({ around, cover }) => ({ from: around[0].start, to: cover.start, end: cover.end, last: around[0].end, isConst: around.some(saysConst) && !saysConst(cover) }))
       for (const { from, to, end, last } of heads) {
         s.remove(from, to)
@@ -104,28 +126,37 @@ export function blockOf(mod, element, parent, names = new Map()) {
       }
       sayConst(s, mod, whole, wasFixed, isFixed, (at) => heads.find(({ from, to }) => at >= from && at < to)?.to ?? at)
       if (!isFixed) for (const { to, isConst } of heads) if (isConst) s.appendRight(to, 'const ')
+      if (form) inForm(s, whole, form, { ...at, isFixed })
       return pieceOf(s, mod, start, whole.end)
     },
     note: row ? noteOf(mod, row, whole) : '',
+    isMany: isMany(whole),
+    isFit: fits(mod, whole),
     isSliver: [...mod.elements.values()].some((el) => el.whole === whole && isSliver(el)),
   }
 }
 
-/** A block out of code that comes from elsewhere. */
-function newBlock(mod, code, names) {
-  const made = valueOf(code)
-  if (!made.node) throw new EditError('Этот блок в коде не прочитать.')
-  const { node } = made
-  const at = { code: made.code, scope: mod.unit, libraries: librariesNow().libraries, way: [] }
+/** A block out of code that comes from elsewhere, where it may have been one of many: `if (isNew) Badge()`. `needs` tells where its names come from. */
+function newBlock(mod, code, names, needs = []) {
+  const made = valueOf(`[${code}]`)
+  const [node] = made.node?.list ?? []
+  if (!node) throw new EditError('Этот блок в коде не прочитать.')
+  const at = { ...placeIn(mod, []), code: made.code }
   return {
     isConst: saysConst(node) || canBeConst(node, at),
-    code(isFixed) {
+    code(isFixed, form) {
       const s = new MagicString(made.code)
       for (const { start, end, text } of renames(node, names)) s.overwrite(start, end, text)
       if (isFixed) sayConst(s, made, node, false, true)
       else if (!saysConst(node) && canBeConst(node, at) && fixPoints(node)[0] === node.start) s.appendRight(node.start, 'const ')
+      if (form) inForm(s, node, form, { ...at, isFixed })
       return s.snip(node.start, node.end).toString()
     },
+    isMany: isMany(node),
+    isFit: fits(mod, node, (name) => {
+      const uri = needs.find((one) => one.component === name)?.importPath
+      return uri ? at.libraries.named(at.libraries.where(uri, mod.unit.path), name) : null
+    }),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
   }
 }
@@ -138,10 +169,17 @@ const holding = (mod, edit, name, n) => `${name}${markOf(bornId(mod.file, edit.u
  */
 const listed = (name, told, list, key = 'children') => `${name}(\n${[...told, `${key}: [\n${list.map(({ code, note = '' }) => `  ${indented(code, '  ')},${note}\n`).join('')}],`].map((line) => `  ${indented(line, '  ')}\n`).join('')})`
 
+/** A block for a place that holds one thing. What only a list can hold brings a list along. */
+const alone = (mod, edit, block, isFixed, form) => (block.isMany ? listed(holding(mod, edit, 'Column', 2), ['mainAxisSize: MainAxisSize.min,'], [{ code: block.code(isFixed, 'one of many'), note: block.note }]) : block.code(isFixed, form))
+
 /** What a widget must stand in to be a part of a page that scrolls, and the other way round. */
 function suited(mod, edit, block, inSlivers) {
   if (!inSlivers && block.isSliver) throw new EditError('Это часть прокручиваемой страницы, она может стоять только среди таких же частей.')
-  return inSlivers && !block.isSliver ? { ...block, code: (isFixed) => `${holding(mod, edit, 'SliverToBoxAdapter', 1)}(child: ${block.code(isFixed)})` } : block
+  return inSlivers && !block.isSliver ? { ...block, isMany: false, isFit: undefined, code: (isFixed) => `${holding(mod, edit, 'SliverToBoxAdapter', 1)}(child: ${alone(mod, edit, block, isFixed, 'maybe')})` } : block
+}
+/** A menu takes only its items, and a table its rows. */
+function checkFit(narrow, block) {
+  if (narrow && block.isFit?.(narrow) === false) throw new EditError(`Здесь в коде может стоять только ${narrow.name}.`)
 }
 
 /** Whether all is made once for the whole app at the end of a way. If it is and the block cannot be, it is so no longer. */
@@ -159,8 +197,9 @@ function beside(s, mod, edit, goal, side, block) {
   const piece = suited(mod, edit, block, /^slivers?$/.test(attr?.name))
   if (listNode) {
     const up = [...above(way, listNode), listNode]
+    checkFit(narrowAt([...up, unitNode], placeIn(mod, up)), piece)
     const isFixed = fixedFor(s, mod, up, piece)
-    return void insert(s, mod, rowOf(listNode), listNode.list.indexOf(unitNode) + (side === 'after' ? 1 : 0), piece.code(isFixed), piece.note)
+    return void insert(s, mod, rowOf(listNode), listNode.list.indexOf(unitNode) + (side === 'after' ? 1 : 0), piece.code(isFixed, 'one of many'), piece.note)
   }
   const kind = slot.holder?.told.find((t) => t.name === attr.name)?.kind?.name
   if (kind && kind !== 'Widget') throw new EditError('Здесь есть место только для одного блока, рядом с ним ничего не поставить.')
@@ -175,29 +214,34 @@ function beside(s, mod, edit, goal, side, block) {
   const isOnce = !isFixed && saysConst(unitNode) && piece.isConst && !isCounted(told.join(' '))
   const old = new MagicString(mod.code)
   sayConst(old, mod, unitNode, wasFixed, isFixed || isOnce)
-  const both = [{ code: pieceOf(old, mod, unitNode.start, unitNode.end) }, { code: piece.code(isFixed || isOnce), note: piece.note }]
+  inForm(old, unitNode, 'one of many', { ...placeIn(mod, up), isFixed })
+  const both = [{ code: pieceOf(old, mod, unitNode.start, unitNode.end) }, { code: piece.code(isFixed || isOnce, 'one of many'), note: piece.note }]
   if (side === 'before') both.reverse()
   const text = listed(holding(mod, edit, holds, 0), told, both, attr.name === 'sliver' ? 'slivers' : 'children')
   s.overwrite(unitNode.start, unitNode.end, (isOnce ? 'const ' : '') + indented(text, indentAt(mod.code, attr.start)))
 }
 
-/** Something that takes room and shows nothing: it stands where a widget has to be told that it holds something. */
+/** What takes room and shows nothing. */
 const isNothing = (e) => e?.type === 'Null' || (madeIn(e)?.name === 'SizedBox' && (madeIn(e).way === 'shrink' || !e.args.list.length)) || (madeIn(e)?.name === 'SliverToBoxAdapter' && !e.args.list.length)
-const NOTHING = 'SizedBox.shrink()'
 
 /** Puts a block into a widget, by the first of the names that such a widget holds things by. */
 function within(s, mod, edit, goal, side, block) {
   const { node, told, way } = goal
   const name = ['children', 'child', 'slivers', 'sliver', 'body', 'home'].find((one) => told.some((t) => t.name === one))
   if (!name) throw new EditError('Внутрь этого элемента ничего не положить.')
-  const arg = argOf(node, name)
+  const about = told.find((t) => t.name === name)
+  const nth = told.filter((t) => !t.named).indexOf(about)
+  const arg = about.named ? argOf(node, name) : placesOf(node)[nth]
   const isList = /^(children|slivers)$/.test(name)
   const value = arg && ((isList && listIn(arg.value)) || bare(arg.value))
   const piece = suited(mod, edit, block, /^slivers?$/.test(name))
   if (isList && value && value.type !== 'List') throw new EditError('Содержимое этого блока собирается в коде. Попросите Claude.')
+  const at = placeIn(mod, way)
+  // A list may say itself what it holds, `<LabeledRadio>[…]`.
+  checkFit(isList && value ? narrowAt([...way, node.args, arg, value, null], at) : narrowIn(goal, name, isList, at), piece)
   if (isList && value) {
     const isFixed = fixedFor(s, mod, [...way, node.args, arg, value], piece)
-    return void insert(s, mod, rowOf(value), side === 'first' ? 0 : value.list.length, piece.code(isFixed), piece.note)
+    return void insert(s, mod, rowOf(value), side === 'first' ? 0 : value.list.length, piece.code(isFixed, 'one of many'), piece.note)
   }
   if (value && !isNothing(value)) {
     // What takes blocks itself has a place for one more, and then nothing has to stand around both.
@@ -206,9 +250,11 @@ function within(s, mod, edit, goal, side, block) {
     return beside(s, mod, edit, { way: [...way, node.args, arg, arg.value], unitNode: arg.value, slot: { attr: arg } }, side === 'first' ? 'before' : 'after', block)
   }
   const isFixed = fixedFor(s, mod, [...way, node.args, ...(arg ? [arg] : [])], piece)
-  const code = piece.code(isFixed)
+  const code = isList ? piece.code(isFixed, 'one of many') : alone(mod, edit, piece, isFixed, about.kind?.maybe === false ? 'sure' : 'maybe')
   if (arg) return void s.overwrite(arg.value.start, arg.value.end, indented(code, indentAt(mod.code, arg.start)))
-  insert(s, mod, rowOf(node.args), node.args.list.length, isList ? `${name}: ${code.includes('\n') ? `[\n  ${indented(code, '  ')},\n]` : `[${code}]`}` : `${name}: ${code}`)
+  if (!about.named && nth > placesOf(node).length) throw new EditError('Внутрь этого элемента ничего не положить.')
+  const text = isList ? (code.includes('\n') ? `[\n  ${indented(code, '  ')},\n]` : `[${code}]`) : code
+  insert(s, mod, rowOf(node.args), about.named ? node.args.list.length : nth, about.named ? `${name}: ${text}` : text)
 }
 
 function put(s, mod, edit, block) {
@@ -225,11 +271,18 @@ export function parentAt(mod, { into, before, after }) {
   return into ? goal.tag : (holderOf(mod, goal)?.tag ?? null)
 }
 
+/** Something that nobody sees can stand for a widget that is gone, but not for one of a certain kind. */
+function checkGone(mod, way, node) {
+  const up = above(way, node)
+  const narrow = narrowAt([...up, node], placeIn(mod, up))
+  if (narrow && narrow.name !== 'SizedBox') throw new EditError(`Здесь в коде должен стоять ${narrow.name}, поэтому убрать его нельзя.`)
+}
 /** Leaves its place in the code. What has to hold something gets something that nobody sees. */
 function takeOut(s, mod, { whole, listNode, slot, way }) {
   if (listNode) return remove(s, mod, rowOf(listNode), whole)
   const { attr, holder } = slot
   if (attr.name && !holder.told.find((t) => t.name === attr.name)?.required) return remove(s, mod, rowOf(holder.node.args), attr)
+  checkGone(mod, way, attr.value)
   const word = fixedBy(above(way, attr)) ? '' : 'const '
   s.overwrite(attr.value.start, attr.value.end, word + (attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING))
 }
@@ -271,6 +324,7 @@ function takeWay(s, mod, { whole, way, listNode }, node) {
       return void s.remove(home.yes.start, home.no.start)
     }
   }
+  checkGone(mod, way, node)
   s.overwrite(node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
 }
 
@@ -289,7 +343,7 @@ function copyOf(mod, item) {
     if (el.node.start < item.start || el.node.end > item.end) continue
     const key = argOf(el.node, 'key')
     // One made on the spot only has to differ from its neighbours, `key: ValueKey(id)`, and one with a name is there once in the whole app.
-    if (key && (el.whole === item || bare(key.value).type !== 'Call')) remove(s, mod, rowOf(el.node.args), key)
+    if (key && ([el.whole, el.top].includes(item) || bare(key.value).type !== 'Call')) remove(s, mod, rowOf(el.node.args), key)
   }
   return s
 }
@@ -415,8 +469,8 @@ const change = {
     }
     // It stands there already.
     if (!place.into && listNode && goal.listNode === listNode && goal.unit - element.unit === (place.before ? 1 : -1)) return mod
-    const { names } = reach(mod, whole, mod, place)
-    const block = blockOf(mod, element, parentAt(mod, place), names)
+    const { names, open } = reach(mod, whole, mod, place)
+    const block = blockOf(mod, element, parentAt(mod, place), names, open)
     return inSteps(mod, (s, now) => takeOut(s, now, need(now, id)), (s, now) => put(s, now, edit, block))
   },
   remove(mod, edit) {
@@ -433,7 +487,11 @@ const change = {
     const items = run(first, last)
     const { listNode } = last
     return inSteps(mod, (s) => {
-      if (!listNode) return beside(s, mod, edit, last, 'after', { isConst: true, code: () => unmarked(pieceOf(copyOf(mod, last.whole), mod, last.whole.start, last.whole.end)) })
+      if (!listNode) {
+        // Where there may be nothing, there is nothing still when the condition says so.
+        const shown = shownIn(last.whole)
+        return beside(s, mod, edit, { ...last, unitNode: shown }, 'after', { isConst: true, code: () => unmarked(pieceOf(copyOf(mod, shown), mod, shown.start, shown.end)) })
+      }
       const row = rowOf(listNode)
       const texts = items.map((item) => unmarked(pieceOf(copyOf(mod, item), mod, startOf(mod, item), item.end)))
       const hasLines = isTall(mod, row) || texts.some((text) => text.includes('\n'))
@@ -450,6 +508,9 @@ const change = {
     const items = isAlone ? [first.node] : run(movable(mod, edit.id), movable(mod, edit.last))
     const own = [...mod.elements.values()].filter((el) => items.includes(isAlone ? el.node : el.whole))
     if (own.some(isSliver)) throw new EditError('Части прокручиваемой страницы в ряд не собрать.')
+    const up = above(first.way, items[0])
+    const narrow = narrowAt([...up, items[0]], placeIn(mod, up))
+    if (narrow && narrow.name !== kind) throw new EditError(`Здесь в коде может стоять только ${narrow.name}, поэтому обернуть его нельзя.`)
     if (kind === 'Container' && !isAlone) throw new EditError('В блок с отступами кладут что-то одно. Сначала соберите эти блоки в ряд или в колонку.')
     if (!isAlone && own.some((el) => el.around.some((call) => madeIn(call).name === 'Positioned'))) throw new EditError('Эти блоки стоят поверх других, каждый на своём месте. В ряд их не собрать.')
     const parent = holderOf(mod, first)?.tag ?? null
@@ -495,7 +556,7 @@ const change = {
         if (!context) throw new EditError('Здесь код не знает темы приложения, а блоку она нужна.')
         locals.set('context', context)
       }
-      const block = newBlock(mod, edit.code, locals)
+      const block = newBlock(mod, edit.code, locals, edit.needs)
       put(s, mod, edit, block)
     })
   },
@@ -507,14 +568,31 @@ const change = {
 /** Whatever an edit has written, the names in it have to be known in the file. */
 function withImports(before, now) {
   const known = new Set(freeNames(before.ast))
-  const fresh = freeNames(now.ast).filter((name) => /^_?[A-Z]/.test(name) && !known.has(name))
+  const fresh = freeNames(now.ast).filter((name) => isFromFar(name) && !known.has(name))
   // A size that grows with the screen has no name to be found by, and comes from a package all the same.
   if (isCounted(now.code) && !isCounted(before.code) && librariesNow().homes?.('ScreenUtil')) fresh.push('ScreenUtil')
   return fresh.length ? inSteps(now, (s, mod) => void addImports(s, mod, lackOf(mod, fresh.join(' ')))) : now
 }
 
+/** What the code has known of its names, it knows after an edit as well. */
+const withSureNames = (before, now) => inSteps(now, (s) => { for (const at of unsure(before, now)) s.appendLeft(at, '!') })
+
+/** Widgets that say no to what they are told, with the words that they say it by. */
+const brokenIn = (mod) => [...mod.elements.values()].flatMap(({ tag, node, thing, how, way }) => brokenBy(node, thing.ways?.get(how), placeIn(mod, way)).map((text) => ({ tag, text })))
+/** An app stops at a widget that says no: a tab without words and without an icon is none. */
+function checkAsserts(before, now) {
+  const broken = brokenIn(now)
+  const known = broken.length ? brokenIn(before) : []
+  for (const { tag, text } of broken) {
+    const nth = known.findIndex((one) => one.tag === tag && one.text === text)
+    if (nth < 0) throw new EditError(`С этой правкой ${tag} перестанет работать, поэтому она не сделана.`)
+    known.splice(nth, 1)
+  }
+  return now
+}
+
 /** Source of the file after one edit. */
 export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
-  return withImports(mod, change[edit.type](mod, edit)).code
+  return checkAsserts(mod, withSureNames(mod, withImports(mod, change[edit.type](mod, edit)))).code
 }

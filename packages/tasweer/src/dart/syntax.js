@@ -1191,7 +1191,7 @@ class Reader {
         this.next()
         others.push(this.address())
       }
-      this.eat('deferred')
+      const isLater = Boolean(this.eat('deferred'))
       const as = this.eat('as') ? this.name().name : null
       const only = []
       const but = []
@@ -1200,7 +1200,7 @@ class Reader {
         do into.push(this.name()); while (this.eat(','))
       }
       this.need(';')
-      return this.node(v === 'import' ? 'Import' : 'Export', start, { address, others, as, only, but, notes })
+      return this.node(v === 'import' ? 'Import' : 'Export', start, { address, others, as, isLater, only, but, notes })
     }
     if (v === 'library' && (next.v === ';' || this.isName(next)) && this.peek(2).v !== '(' && this.peek(2).v !== '=') {
       while (!this.eat(';')) this.next()

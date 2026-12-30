@@ -603,9 +603,9 @@ export class FlutterProject extends Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     const whole = (!bare && element.whole) || element.top
-    const { uses, names } = reach(live, whole, there, place)
+    const { uses, names, open } = reach(live, whole, there, place)
     const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
-    const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names)
+    const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names, open)
     return { code: unmarked(block.code(false)), needs }
   }
 
@@ -618,7 +618,7 @@ export class FlutterProject extends Project {
     if (line) {
       const uri = this.wholeUri(line.uri, unit.path)
       const known = there.unit.imports.some((i) => i.as === name && libraries.where(i.uri, there.unit.path) === libraries.where(uri, unit.path))
-      return isSame || known ? [] : [{ component: name, importPath: uri, isPrefix: true }]
+      return isSame || known ? [] : [{ component: name, importPath: uri, isPrefix: true, isLater: line.isLater }]
     }
     const thing = libraries.find(unit, name)
     if (thing && thing.unit.path === there.unit.path && name === goal.owner && !isSame) throw new EditError(`${name} нельзя положить внутрь него самого.`)

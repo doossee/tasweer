@@ -86,6 +86,17 @@ class EdgeInsets {
   final double bottom;
 }
 
+class EdgeInsetsDirectional {
+  const EdgeInsetsDirectional.fromSTEB(this.start, this.top, this.end, this.bottom);
+  const EdgeInsetsDirectional.all(double value);
+  const EdgeInsetsDirectional.only({this.start = 0.0, this.top = 0.0, this.end = 0.0, this.bottom = 0.0});
+  static const EdgeInsetsDirectional zero = EdgeInsetsDirectional.only();
+  final double start;
+  final double top;
+  final double end;
+  final double bottom;
+}
+
 abstract class AlignmentGeometry {
   const AlignmentGeometry();
 }
@@ -201,6 +212,12 @@ class Text extends StatelessWidget {
   final String? semanticsLabel;
 }
 
+class DefaultTextStyle extends StatelessWidget {
+  const DefaultTextStyle({super.key, required this.style, required this.child});
+  final TextStyle style;
+  final Widget child;
+}
+
 class Container extends StatelessWidget {
   Container({super.key, this.alignment, this.padding, this.color, this.decoration, double? width, double? height, this.margin, this.child});
   final Alignment? alignment;
@@ -263,6 +280,16 @@ class Wrap extends Widget {
 class Stack extends Widget {
   const Stack({super.key, this.children = const <Widget>[]});
   final List<Widget> children;
+}
+
+class TableRow {
+  const TableRow({this.children = const <Widget>[]});
+  final List<Widget> children;
+}
+
+class Table extends Widget {
+  Table({super.key, this.children = const <TableRow>[]});
+  final List<TableRow> children;
 }
 
 class Positioned extends Widget {
