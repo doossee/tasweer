@@ -4,8 +4,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { shortened } from './browser.js'
+import { FFI, ffiOf, isNative, withNative } from './ffi.js'
 import { Plugins } from './plugins.js'
-import { FFI, ffiOf, isNative, quieted, tried, withoutNative } from './quiet.js'
+import { quieted, tried } from './quiet.js'
 
 const dartIn = (sdk) => path.join(sdk, 'bin', 'cache', 'dart-sdk', 'lib')
 /** Libraries that are for phones and computers alone, and those that are for browsers. */
@@ -28,7 +29,7 @@ const CASE = /if\s*\(\s*dart\.library\.(\w+)\s*(?:==\s*(['"])true\2\s*)?\)\s*(['
 /** What a browser has nothing for, whatever stands in the place of a phone here. */
 const FOR_PHONES = /^[ \t]*import\s+(['"])dart:(ffi|isolate)\1/m
 /** How code finds out where it is when it runs. */
-const IN_BROWSER = /\bbool\.(?:from|has)Environment\(\s*(['"])dart\.library\.(?:js\w*|html)\1[^)]*\)|\bidentical\(0, ?0\.0\)/g
+const IN_BROWSER = /\bbool\.(?:from|has)Environment\(\s*(['"])dart\.library\.(?:js\w*|html)\1[^)]*\)|\bidentical\((?:0, ?0\.0|0\.0, ?0|1, ?1\.0|1\.0, ?1)\)/g
 /** A no that Dart works out only once the code has been read. After a plain `false` it takes what follows for code that is never reached, and does not learn there that a value is not null. */
 const NO = '(1 > 2)'
 /** The same code for one that takes itself to be on a phone. */
@@ -82,7 +83,7 @@ function filesOf(start, own, packages, isAsThere, parts) {
     const code = !isAsThere(name) ? text : forPhone(text).replace(NEXT, (whole, quote, plain, cases) => {
       const other = chosen(plain, cases, has.phone)
       const [there] = placeOf(other, file, name) ?? []
-      if (other === chosen(plain, cases, has.browser) || !there || !fs.existsSync(there) || FOR_PHONES.test(fs.readFileSync(there, 'utf8'))) return whole
+      if (other === chosen(plain, cases, has.browser) || !there || !fs.existsSync(there) || (!ON_MACHINE.has(name) && FOR_PHONES.test(fs.readFileSync(there, 'utf8')))) return whole
       return whole.slice(0, whole.length - cases.length).replace(`${quote}${plain}${quote}`, () => `${quote}${other}${quote}`)
     })
     const next = [...code.matchAll(NEXT)].flatMap(([, , plain, cases]) => takeFrom(chosen(plain, cases, has.browser), file, name))
@@ -103,6 +104,12 @@ function broughtBy(from, files) {
  * of a web socket say. In an app that is only for phones they are the ones of a phone, and so are the plugins that have nothing here for a browser. Databases lie among the files of the app, as there.
  */
 const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common'])
+/** Those that call a library for processors by themselves, and have an engine here for it: see ffi.js. They do their work on other threads too. */
+const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi'])
+
+/** What stands behind that library in the page, and code that has use for it. */
+const PART = new URL('./app/native.dart', import.meta.url)
+const CALLS_AN_ENGINE = /\bsqlite3_open_v2\b/
 
 const written = (text) => JSON.stringify(text).replaceAll('$', '\\$')
 /** What a phone says of the place that it is in, for a plugin that asks in a language of its own. */
@@ -258,7 +265,7 @@ export class Stands {
   /** The very same packages, the same Flutter, and the same code of what stands in their place. */
   #mark() {
     const { phone, packages: { dirs, version } } = this
-    const own = ['browser', 'plugins', 'quiet', 'stands'].map((name) => fs.readFileSync(new URL(`./${name}.js`, import.meta.url), 'utf8'))
+    const own = ['browser', 'ffi', 'plugins', 'quiet', 'stands'].map((name) => fs.readFileSync(new URL(`./${name}.js`, import.meta.url), 'utf8'))
     return createHash('sha256').update(JSON.stringify([phone, version, [...dirs].map(([name, { root }]) => [name, root]), own])).digest('hex')
   }
 
@@ -301,7 +308,7 @@ export class Stands {
   #other(name, code, native) {
     const { swaps, begins, how } = this.#how(name)
     const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
-    const next = native ? withoutNative(quiet) : quiet
+    const next = native ? withNative(quiet) : quiet
     if (next !== code) this.changed.add(name)
     return begins && next.includes(begins.made) ? quieted(next, begins.how) : next
   }
@@ -319,7 +326,7 @@ export class Stands {
   /** Which packages are to have what they have on a phone. */
   #asThere() {
     const isAlone = this.plugins.alone((name) => this.mute.has(name))
-    return (name) => Boolean(this.phone) && !this.plain.has(name) && (AS_THERE.has(name) || isAlone(name))
+    return (name) => Boolean(this.phone) && !this.plain.has(name) && (AS_THERE.has(name) || ON_MACHINE.has(name) || isAlone(name))
   }
 
   /** What the app is made of, without the parts that are left out. */
@@ -341,11 +348,12 @@ export class Stands {
       if (!other.has(name)) other.set(name, new Map())
       other.get(name).set(path.relative(dirs.get(name).root, file).split(path.sep).join('/'), code)
     }
-    let needsNative = false
+    let [needsNative, needsMachine] = [false, false]
     const used = this.#used()
     for (const [file, { name, code, isOther }] of used) {
       const native = isNative(code) && !plain.has(FFI)
       needsNative ||= native
+      needsMachine ||= native && CALLS_AN_ENGINE.test(code)
       if (name === own) continue
       if (isOther) this.changed.add(name)
       const next = shortened(plain.has(name) ? code : this.#other(name, code, native))
@@ -360,11 +368,12 @@ export class Stands {
       if (!at) change(name, this.whole.parts[0].get(name), `class ${made} {\n  ${begin}\n}\n`)
       else if (!/\bregisterWith\b/.test(code)) change(name, at, code.replace(itself, (head) => `${head}\n  ${begin}`))
     }
+    this.needsMachine = needsMachine
     fs.mkdirSync(dir, { recursive: true })
     if (needsNative) {
       const from = path.join(dartIn(sdk), 'ffi')
       const files = new Map(fs.readdirSync(from).filter((name) => name.endsWith('.dart')).map((name) => [name, fs.readFileSync(path.join(from, name), 'utf8')]))
-      for (const [name, code] of ffiOf(files)) put(path.join(dir, FFI, 'lib', name), code)
+      for (const [name, code] of ffiOf(files, fs.readFileSync(PART, 'utf8'))) put(path.join(dir, FFI, 'lib', name), code)
     }
     const known = new Set([...other.keys(), ...(needsNative ? [FFI] : [])])
     for (const name of fs.readdirSync(dir)) if (!known.has(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true })

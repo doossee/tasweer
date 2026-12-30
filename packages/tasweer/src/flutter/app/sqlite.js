@@ -11,6 +11,8 @@ const [READS, MEANS_TO_WRITE, WAITS] = [1, 2, 3]
 /** The same for one part of a table that several have together, and what is asked of it. */
 const [SHARED, ALONE] = [1, 2]
 const [LET_GO, , BE_ALONE] = [1, 4, 8]
+/** What the engines that lock a database say of themselves. */
+const CIPHERS = { cipher: 'chacha20', cipher_version: '4.6.1 community' }
 
 /** The place of a file without turns on the way to it. */
 export function whole(path) {
@@ -31,6 +33,8 @@ function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
   const { SQLITE_BUSY: BUSY, SQLITE_CANTOPEN, SQLITE_IOERR_SHORT_READ, SQLITE_NOTFOUND } = capi
   /** What is open, by the numbers that the engine has for it. */
   const open = new Map()
+  /** What those who have a file open together know of it. It lies in the memory of this engine. */
+  const tables = new WeakMap()
   const others = (me) => [...open.values()].filter((one) => one !== me && one.file === me.file)
   const nameAt = (from) => wasm.cstrToJs(from)
 
@@ -83,13 +87,23 @@ function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
       wasm.poke32(out, [me, ...others(me)].some(({ holds }) => holds >= MEANS_TO_WRITE) ? 1 : 0)
       return 0
     },
-    xFileControl: () => SQLITE_NOTFOUND,
+    // An app that keeps its database under a lock looks first whether the engine can do that. Here is nobody to lock it away from.
+    xFileControl(_, what, about) {
+      const name = what === capi.SQLITE_FCNTL_PRAGMA ? nameAt(wasm.peekPtr(about + wasm.ptr.size)).toLowerCase() : ''
+      if (!CIPHERS[name] || wasm.peekPtr(about + 2 * wasm.ptr.size)) return SQLITE_NOTFOUND
+      const words = new TextEncoder().encode(`${CIPHERS[name]}\0`)
+      const at = capi.sqlite3_malloc(words.length)
+      wasm.heap8u().set(words, at)
+      wasm.pokePtr(about, at)
+      return 0
+    },
     xSectorSize: () => 4096,
     xDeviceCharacteristics: () => 0,
     // Changes may go into a file of their own first. Those who read and write then have a table together that says what is where.
     xShmMap(id, index, size, isMore, out) {
       const me = open.get(id)
-      const table = (me.file.table ??= { parts: [], users: new Set() })
+      if (!tables.has(me.file)) tables.set(me.file, { parts: [], users: new Set() })
+      const table = tables.get(me.file)
       table.users.add(me)
       if (!table.parts[index] && isMore) {
         table.parts[index] = wasm.alloc(size)
@@ -102,7 +116,7 @@ function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
       const me = open.get(id)
       const spots = Array.from({ length: count }, (_, i) => first + i)
       if (!(asked & LET_GO)) {
-        const rest = [...me.file.table.users].filter((one) => one !== me)
+        const rest = [...tables.get(me.file).users].filter((one) => one !== me)
         if (spots.some((spot) => rest.some(({ spots: held }) => held[spot] >= (asked & BE_ALONE ? SHARED : ALONE)))) return BUSY
       }
       for (const spot of spots) me.spots[spot] = asked & LET_GO ? 0 : asked & BE_ALONE ? ALONE : SHARED
@@ -111,12 +125,12 @@ function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
     xShmBarrier() {},
     xShmUnmap(id) {
       const me = open.get(id)
-      const { table } = me.file
+      const table = tables.get(me.file)
       table?.users.delete(me)
       me.spots = []
       if (table?.users.size === 0) {
         for (const part of table.parts) wasm.dealloc(part)
-        delete me.file.table
+        tables.delete(me.file)
       }
       return 0
     },

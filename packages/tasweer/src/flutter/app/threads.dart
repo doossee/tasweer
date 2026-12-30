@@ -12,15 +12,18 @@ void openThreads(Put put) {
   const String library = 'dart:isolate';
   put(library, 'Isolate', <String, Object>{'run': _run, 'spawn': _spawn, 'exit': _exit, 'resolvePackageUri': (Uri _) async => null, 'resolvePackageUriSync': (Uri _) => null});
   final Isolate main = Isolate(_Port().sendPort);
-  put(library, 'Isolate', how: 'read', <String, Object>{'current': () => main, 'packageConfig': () async => null, 'packageConfigSync': () => null});
-  put(library, 'Isolate', how: 'readOfEach', <String, Object>{'debugName': (Isolate _) => 'main'});
+  put(library, 'Isolate', how: 'read', <String, Object>{'current': () => Zone.current[_Thread] ?? main, 'packageConfig': () async => null, 'packageConfigSync': () => null});
+  put(library, 'Isolate', how: 'readOfEach', <String, Object>{'debugName': (Isolate it) => _threads[it] == null ? 'main' : _threads[it]!.name});
   put(library, 'Isolate', how: 'each', <String, Object>{
-    'kill': (Isolate it, {int priority = Isolate.beforeNextEvent}) => _ends[it]?.call(),
-    'addOnExitListener': (Isolate it, SendPort port, {Object? response}) => _after[it]?.add(() => port.send(response)),
+    'kill': (Isolate it, {int priority = Isolate.beforeNextEvent}) => _threads[it]?.end(),
+    'addOnExitListener': (Isolate it, SendPort port, {Object? response}) => _threads[it]?.ends[port] = response,
+    'removeOnExitListener': (Isolate it, SendPort port) => _threads[it]?.ends.remove(port),
+    'addErrorListener': (Isolate it, SendPort port) => _threads[it]?.errors.add(port),
+    'removeErrorListener': (Isolate it, SendPort port) => _threads[it]?.errors.remove(port),
     'ping': (Isolate _, SendPort port, {Object? response, int priority = Isolate.immediate}) => port.send(response),
-    'setErrorsFatal': (Isolate _, bool _) {},
-    for (final String name in <String>['removeOnExitListener', 'addErrorListener', 'removeErrorListener']) name: (Isolate _, SendPort _) {},
-    for (final String name in <String>['_pause', 'resume']) name: (Isolate _, Capability _) {},
+    'setErrorsFatal': (Isolate it, bool isSo) => _threads[it]?.endsAtErrors = isSo,
+    '_pause': (Isolate _, Capability _) {},
+    'resume': (Isolate it, Capability _) => _threads[it]?.begin(),
   });
   // What `ReceivePort()` stands for in the Dart of browsers.
   put(library, '_ReceivePort', <String, Object>{'new': ([String debugName = '']) => _Port()});
@@ -59,9 +62,43 @@ class _Root implements ui.RootIsolateToken {}
 /// Thrown by a thread that ends itself.
 class _End implements Exception {}
 
-/// What to do for a thread to end, and what is to be told then.
-final Expando<void Function()> _ends = Expando<void Function()>();
-final Expando<List<void Function()>> _after = Expando<List<void Function()>>();
+/// The threads that the app has begun.
+final Expando<_Thread> _threads = Expando<_Thread>();
+
+/// One of them, with those who are told of its end and of its errors.
+class _Thread {
+  _Thread(this.name, this._does, {required this.endsAtErrors});
+  final String? name;
+  final void Function() _does;
+  bool endsAtErrors;
+  late final Isolate its;
+  final Map<SendPort, Object?> ends = <SendPort, Object?>{};
+  final Set<SendPort> errors = <SendPort>{};
+  bool _hasBegun = false;
+
+  /// One that has been made to wait begins when it is let go.
+  void begin() {
+    if (_hasBegun) return;
+    _hasBegun = true;
+    runZonedGuarded(() => Timer.run(_does), _fail, zoneValues: <Object?, Object?>{_Thread: its});
+  }
+
+  void end() {
+    _hasBegun = true;
+    ends
+      ..forEach((SendPort port, Object? response) => port.send(response))
+      ..clear();
+  }
+
+  void _fail(Object error, StackTrace stack) {
+    if (error is _End) return end();
+    if (errors.isEmpty) Zone.root.handleUncaughtError(error, stack);
+    for (final SendPort port in errors) {
+      port.send(<Object?>['$error', '$stack']);
+    }
+    if (endsAtErrors) end();
+  }
+}
 
 Future<R> _run<R>(FutureOr<R> Function() computation, {String? debugName}) async => computation();
 
@@ -71,23 +108,11 @@ Never _exit([SendPort? port, Object? message]) {
 }
 
 Future<Isolate> _spawn<T>(void Function(T message) entryPoint, T message, {bool paused = false, bool errorsAreFatal = true, SendPort? onExit, SendPort? onError, String? debugName}) async {
-  final Isolate made = Isolate(_Port().sendPort);
-  _after[made] = <void Function()>[if (onExit != null) () => onExit.send(null)];
-  void end() {
-    final List<void Function()> all = _after[made]!;
-    for (final void Function() tell in all.toList()) {
-      tell();
-    }
-    all.clear();
-  }
-
-  _ends[made] = end;
-  void fail(Object error, StackTrace stack) {
-    if (error is _End) return end();
-    onError == null ? Zone.root.handleUncaughtError(error, stack) : onError.send(<Object?>['$error', '$stack']);
-  }
-
-  runZonedGuarded(() => Timer.run(() => entryPoint(message)), fail);
+  final Isolate made = Isolate(_Port().sendPort, pauseCapability: _Token(), terminateCapability: _Token());
+  final _Thread thread = _threads[made] = _Thread(debugName, () => entryPoint(message), endsAtErrors: errorsAreFatal)..its = made;
+  if (onExit != null) thread.ends[onExit] = null;
+  if (onError != null) thread.errors.add(onError);
+  if (!paused) thread.begin();
   return made;
 }
 

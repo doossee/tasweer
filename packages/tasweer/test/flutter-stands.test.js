@@ -6,10 +6,11 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { forBrowser } from '../src/flutter/browser.js'
+import { ffiOf, isNative, withNative } from '../src/flutter/ffi.js'
 import { isForWeb, optionsIn } from '../src/flutter/firebase.js'
 import { packagesOf } from '../src/flutter/packages.js'
 import { pluginIn, Plugins } from '../src/flutter/plugins.js'
-import { ffiOf, isNative, quieted, tried, withoutNative } from '../src/flutter/quiet.js'
+import { quieted, tried } from '../src/flutter/quiet.js'
 import { isForBrowsers, Shadow } from '../src/flutter/shadow.js'
 import { forPhone, Stands } from '../src/flutter/stands.js'
 import { townOf } from '../src/flutter/town.js'
@@ -167,7 +168,6 @@ test('код для библиотек телефона читается и со
   const code = `import 'dart:ffi' as ffi;
 import "dart:ffi" show Pointer;
 
-@ffi.Native<ffi.Int Function()>()
 external int open(ffi.Pointer<ffi.Char> name);
 
 final class Row extends ffi.Struct {
@@ -180,10 +180,9 @@ final class Row extends ffi.Struct {
 }
 `
   assert.equal(isNative(code), true)
-  assert.equal(withoutNative(code), `import 'package:tasweer_ffi/ffi.dart' as ffi;
+  assert.equal(withNative(code), `import 'package:tasweer_ffi/ffi.dart' as ffi;
 import "package:tasweer_ffi/ffi.dart" show Pointer;
 
-@ffi.Native<ffi.Int Function()>()
 int open(ffi.Pointer<ffi.Char> name) => throw UnsupportedError('dart:ffi');
 
 final class Row extends ffi.Struct {
@@ -199,13 +198,13 @@ final class Row extends ffi.Struct {
   assert.equal(isNative("import 'dart:js_interop';\n@JS()\nexternal void alert(String words);\n"), false)
   assert.equal(isNative("part of 'a.dart';\n@Native()\nexternal Pointer<Void> open();\n"), true)
 
-  const own = ffiOf(new Map([['ffi.dart', 'library;\nimport "dart:_internal" show Since;\npart "native_type.dart";\n@Since(\'2.12\')\nexternal int sizeOf<T extends NativeType>();\n'], ['native_type.dart', 'part of "dart:ffi";\n\nabstract final class NativeType {\n  const NativeType();\n}\n']]))
-  assert.match(own.get('ffi.dart'), /^int sizeOf<T extends NativeType>\(\) => throw UnsupportedError\('dart:ffi'\);$/m)
+  const own = ffiOf(new Map([['ffi.dart', 'library;\nimport "dart:_internal" show Since;\npart "native_type.dart";\n@Since(\'2.12\')\nexternal bool isKnown<T extends NativeType>();\n'], ['native_type.dart', 'part of "dart:ffi";\n\nabstract final class NativeType {\n  const NativeType();\n}\n']]))
+  assert.match(own.get('ffi.dart'), /^bool isKnown<T extends NativeType>\(\) => throw UnsupportedError\('dart:ffi'\);$/m)
   assert.match(own.get('ffi.dart'), /class Since \{/)
   assert.doesNotMatch(own.get('ffi.dart'), /_internal/)
   assert.match(own.get('native_type.dart'), /^part of 'ffi\.dart';/)
   // What may be left out is nothing then, and two of its classes are finished by the machine that runs Dart on a phone.
-  assert.equal(withoutNative("import 'dart:ffi';\nexternal void open({int at, String? name, int by = 1});\n"), "import 'package:tasweer_ffi/ffi.dart';\nvoid open({int? at, String? name, int by = 1}) => throw UnsupportedError('dart:ffi');\n")
+  assert.equal(withNative("import 'dart:ffi';\nexternal void open({int at, String? name, int by = 1});\n"), "import 'package:tasweer_ffi/ffi.dart';\nvoid open({int? at, String? name, int by = 1}) => throw UnsupportedError('dart:ffi');\n")
   const more = ffiOf(new Map([['ffi.dart', 'final class _ArraySize<T extends NativeType> implements Array<T> {\n  final int size;\n}\nabstract final class _Compound {\n  final Object _typedDataBase;\n  final int _offsetInBytes;\n  external _Compound._();\n}\n']])).get('ffi.dart')
   assert.match(more, /_ArraySize<T extends NativeType> implements Array<T> \{\n {2}@override\n {2}dynamic noSuchMethod\(Invocation invocation\) => throw/)
   assert.match(more, /_Compound\._\(\) : _typedDataBase = 0, _offsetInBytes = 0;/)
@@ -429,10 +428,35 @@ test('библиотека телефона становится пакетом 
   })
   assert.deepEqual([...all.put().keys()].sort(), ['bridge', 'tasweer_ffi'])
   assert.match(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), /^import 'package:tasweer_ffi\/ffi\.dart';\nPointer<Void> open\(\) => throw/)
-  assert.match(read('copy/.dart_tool/tasweer/tasweer_ffi/lib/ffi.dart'), /int get address => throw UnsupportedError\('dart:ffi'\);/)
-  assert.deepEqual(fs.readdirSync(path.join(to, 'tasweer_ffi/lib')), ['ffi.dart'])
+  assert.match(read('copy/.dart_tool/tasweer/tasweer_ffi/lib/ffi.dart'), /int get address => _at;/)
+  assert.deepEqual(fs.readdirSync(path.join(to, 'tasweer_ffi/lib')).sort(), ['ffi.dart', 'native.dart'])
+  // It calls nothing that there is an engine for.
+  assert.equal(all.needsMachine, false)
   all.learn('.dart_tool/tasweer/tasweer_ffi/lib/ffi.dart:2:1: Error: x\n.dart_tool/tasweer/bridge/lib/bridge.dart:2:1: Error: x')
   assert.equal(all.put().size, 0)
+})
+
+test('база drift берёт в приложении только для телефона ту часть, что написана для телефона', (t) => {
+  const base = {
+    'app/lib/main.dart': "import 'package:drift_flutter/drift_flutter.dart';\nvoid main() => open();\n",
+    'drift_flutter/lib/drift_flutter.dart': "export 'src/connect.dart';\n",
+    'drift_flutter/lib/src/connect.dart': "import 'none.dart'\n    if (dart.library.js_interop) 'web.dart'\n    if (dart.library.ffi) 'native.dart';\nvoid open() => connect();\n",
+    'drift_flutter/lib/src/none.dart': '', 'drift_flutter/lib/src/web.dart': 'void connect() {}\n',
+    'drift_flutter/lib/src/native.dart': "import 'dart:ffi';\nimport 'dart:isolate';\nimport 'package:sqlite3/sqlite3.dart';\nvoid connect() => sqlite3_open_v2();\n",
+    'sqlite3/lib/sqlite3.dart': "import 'dart:ffi';\nconst hasNativeInts = !identical(0.0, 0);\n@Native<Int Function()>()\nexternal int sqlite3_open_v2();\n",
+    'sdk/bin/cache/dart-sdk/lib/ffi/ffi.dart': 'library dart.ffi;\nabstract final class NativeType {}\n',
+    'sdk/bin/cache/dart-sdk/lib/libraries.json': JSON.stringify({ dartdevc: { libraries: { io: { supported: false }, js_interop: {} } }, vm_common: { libraries: { io: {}, ffi: {}, isolate: {} } } }),
+  }
+  const others = ['drift_flutter', 'sqlite3']
+  const { all, read } = stands(t, base, { phone: 'ios', others })
+  assert.deepEqual([...all.put().keys()].sort(), ['drift_flutter', 'sqlite3', 'store', 'tasweer_ffi'])
+  assert.match(read('copy/.dart_tool/tasweer/drift_flutter/lib/src/connect.dart'), /^import 'native\.dart';\n/)
+  assert.match(read('copy/.dart_tool/tasweer/sqlite3/lib/sqlite3.dart'), /^const hasNativeInts = !\(1 > 2\);\nfinal _sqlite3_open_v2\$ = tasweerFound<Int Function\(\)>\('sqlite3_open_v2'\); @Native/m)
+  assert.equal(all.needsMachine, true)
+  // One that is made for browsers too has a database there already.
+  const web = stands(t, base, { others }).all
+  assert.equal(web.put().size, 0)
+  assert.equal(web.needsMachine, false)
 })
 
 test('Firebase получает настройки проекта, а уведомления в редакторе молчат', (t) => {
@@ -474,7 +498,7 @@ test('в приложении только для телефона запрос�
 
 test('копия для запуска берёт эти пакеты, и её собственный код не зависит от возраста проекта', async (t) => {
   const { root, put } = await shop({ 'pubspec.yaml': 'name: shop\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\n' })
-  const { root: other } = folder(t, PROJECT)
+  const { root: other } = folder(t, { ...PROJECT, 'sdk/bin/cache/dart-sdk/lib/ffi/ffi.dart': 'library dart.ffi;\n' })
   const file = path.join(root, '.dart_tool/package_config.json')
   const config = JSON.parse(fs.readFileSync(file, 'utf8'))
   const [store] = configOf(other).packages.filter((one) => one.name === 'store')
@@ -486,4 +510,11 @@ test('копия для запуска берёт эти пакеты, и её �
   const { packages } = JSON.parse(fs.readFileSync(path.join(dir, '.dart_tool/package_config.json'), 'utf8'))
   assert.equal(packages.find((one) => one.name === 'store').rootUri, pathToFileURL(path.join(dir, '.dart_tool/tasweer/store')).href)
   for (const name of ['main', 'bridge', 'phone', 'line', 'place', 'version']) assert.match(fs.readFileSync(path.join(dir, `lib/tasweer_bridge/${name}.dart`), 'utf8'), /^\/\/ @dart=3\.8\n/, name)
+  const start = () => fs.readFileSync(path.join(dir, 'lib/tasweer_bridge/main.dart'), 'utf8')
+  assert.match(start(), /^void main\(\) \{\n {2}standIn/m)
+  // The app does not wait for the engine that it calls, so that one is there first.
+  put('.dart_tool/package_config.json', JSON.stringify({ ...config, flutterRoot: configOf(other).flutterRoot, packages: [...config.packages.filter((one) => one.name !== 'store'), store] }))
+  put('lib/main.dart', "import 'dart:ffi';\nfinal open = library.lookupFunction<Int Function(), int Function()>('sqlite3_open_v2');\nvoid main() => open();\n")
+  new Shadow({ root, dir, sdk: path.join(root, 'sdk'), name: 'shop', entry: 'lib/main.dart', scripts: [] }).make({ takesArgs: false })
+  assert.match(start(), /^import 'bases\.dart';\nimport 'bridge\.dart';\n[^]*^Future<void> main\(\) async \{\n {2}await haveMachine\(\);\n {2}standIn/m)
 })

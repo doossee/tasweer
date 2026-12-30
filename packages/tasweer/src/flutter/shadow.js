@@ -138,11 +138,11 @@ export class Shadow {
     write(this.start, `${OF_NOW}import 'package:flutter/foundation.dart';
 ${hasPlugins ? `import 'package:flutter_web_plugins/flutter_web_plugins.dart' as plugins;\n` : ''}${units.length ? `import '${counted}' as sizes;\n` : ''}${drawings.length ? `import '${drawn}' as drawings;\n` : ''}${fields ? `import '${fields}' as fields;\n` : ''}${parts.map(({ file }, i) => `import '${file}' as part${i};\n`).join('')}import 'package:${name}/${path.posix.relative('lib', this.entry)}' as app;
 
-import 'bridge.dart';
+${this.stands.needsMachine ? "import 'bases.dart';\n" : ''}import 'bridge.dart';
 import 'phone.dart';
 import 'version.dart';
 
-void main(${takesArgs ? 'List<String> args' : ''}) {
+${this.stands.needsMachine ? 'Future<void>' : 'void'} main(${takesArgs ? 'List<String> args' : ''}) ${this.stands.needsMachine ? 'async {\n  await haveMachine();' : '{'}
   standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
 ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `part${i}.${made}.registerWith`).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});

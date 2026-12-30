@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 
 @JS('tasweerPhone.askBase')
 external JSPromise<_Answer> _ask(String channel, String name, JSAny? told);
+@JS('tasweerPhone.haveMachine')
+external JSPromise<JSAny?> _have();
 
 extension type _Answer._(JSObject _) implements JSObject {
   external JSAny? get said;
@@ -17,6 +19,15 @@ extension type _Failure._(JSObject _) implements JSObject {
   external String get code;
   external String get message;
   external JSAny? get details;
+}
+
+/// The app may call the library of a database by itself, and does not wait for it: so it is there before the app begins.
+Future<void> haveMachine() async {
+  try {
+    await _have().toDart;
+  } catch (error) {
+    print(error);
+  }
 }
 
 Future<Object?> askBase(String channel, String name, Object? told) async {

@@ -105,7 +105,7 @@ function unready({ returns, body }, about) {
 export const tried = (body) => (body.startsWith('async') ? body : `{ try ${body.startsWith('{') ? body : `{ ${body.replace(/^=>\s*/, '')} }`} catch (error) { print(error); } }`)
 
 /** Code with other pieces in the place of some. */
-function patched(code, pieces) {
+export function patched(code, pieces) {
   let [out, at] = ['', 0]
   for (const { start, end, text } of pieces.sort((a, b) => a.start - b.start)) {
     out += code.slice(at, start) + text
@@ -136,46 +136,4 @@ export function quieted(was, { isPlugin = false, own = {}, enums } = {}) {
     if (text !== null) pieces.push({ start: body.start, end: body.end, text })
   }
   return pieces.length ? patched(code, pieces) : code
-}
-
-/** The library of Dart for native code. No browser has it, and here is one of the same shape. */
-const NATIVE = /^([ \t]*(?:import|export)\s+)(['"])dart:ffi\2/gm
-export const FFI = 'tasweer_ffi'
-export const isNative = (code) => code.search(NATIVE) >= 0 || (/^part of\b/m.test(code) && /\bexternal\b/.test(code) && /\b(Pointer|Native)</.test(code))
-const GONE = "=> throw UnsupportedError('dart:ffi');"
-
-/** Code for a native library, which nobody has here: all of it can be read and built, and it fails only when it is asked for something. */
-export function withoutNative(code) {
-  const near = code.replace(NATIVE, `$1$2package:${FFI}/ffi.dart$2`)
-  if (!/\bexternal\b/.test(near)) return near
-  const { file } = read(near)
-  const pieces = []
-  const all = file.list.flatMap((one) => (one.type === 'Class' ? one.list : [one]))
-  for (const { type, words, notes = [], start, end, body, params, of, list } of all) {
-    if (!words?.has('external')) continue
-    const from = notes.at(-1)?.end ?? start
-    const [upTo, before] = /^([^]*?)\bexternal\s+/.exec(near.slice(from, end)) ?? []
-    if (!upTo) continue
-    const head = { start: from + before.length, end: from + upTo.length, text: '' }
-    if (type === 'Field') {
-      const kind = of ? `${near.slice(of.start, of.end)} ` : ''
-      pieces.push({ ...head, end, text: list.map(({ name }) => `${words.has('static') ? 'static ' : ''}${kind}get ${name} ${GONE} ${words.has('static') ? 'static ' : ''}set ${name}(${kind}_) ${GONE}`).join(' ') })
-    } else if (body?.type === 'NoBody') {
-      const isPlain = type === 'Constructor' && !words.has('factory')
-      pieces.push(head, ...(isPlain ? [] : [{ start: body.start, end: body.end, text: ` ${GONE}` }]))
-      // What may be left out has to say what it is then, now that there is a body.
-      for (const { optional, value, of: kind } of params?.list ?? []) if (optional && !value && kind && !kind.maybe && kind.name !== 'dynamic') pieces.push({ start: kind.end, end: kind.end, text: '?' })
-    }
-  }
-  return patched(near, pieces)
-}
-
-/** The files of that library, out of those that Dart has for a phone. */
-export function ffiOf(files) {
-  return new Map([...files].map(([name, code]) => [name, withoutNative(code
-    .replace(/^part of ["']dart:ffi["'];/m, "part of 'ffi.dart';")
-    // These two are finished by the machine that runs Dart on a phone.
-    .replace('external _Compound._();', '_Compound._() : _typedDataBase = 0, _offsetInBytes = 0;')
-    .replace(/^(final )?class _ArraySize<[^{]*\{/m, (head) => `${head}\n  @override\n  dynamic noSuchMethod(Invocation invocation) ${GONE}\n`)
-    .replace(/^import ["']dart:_internal["'] show Since;\n/m, '')) + (name === 'ffi.dart' ? '\nclass Since {\n  const Since(String version);\n}\n' : '')]))
 }

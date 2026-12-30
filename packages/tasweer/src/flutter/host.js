@@ -31,7 +31,7 @@ const NEWS = '/__tasweer/flutter/news'
 const scripts = (...names) => new Map(names.map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
 /** What the page of the app begins with, and what it asks for later. */
 const SCRIPTS = scripts('flate', 'phone', 'mirror')
-const LATER = scripts('sqlite', 'sqflite')
+const LATER = scripts('sqlite', 'sqflite', 'native')
 /** The files of the database engine. */
 const ENGINE = /^\/__tasweer\/flutter\/sqlite\/([\w-]+\.(?:mjs|wasm))$/
 const engineAt = (name) => path.join(path.dirname(createRequire(import.meta.url).resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')), name)

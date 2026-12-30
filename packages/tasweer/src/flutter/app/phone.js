@@ -283,6 +283,12 @@
         return { failed: { code: String(code), message, details } }
       }
     },
+    /** Brings what stands for a library that the app calls by itself, see native.js. An app that begins anew gets a new one, as with a program of a phone. */
+    async haveMachine() {
+      const [{ machineOf }, { begin }] = await Promise.all([import('/__tasweer/flutter/native.js'), import('/__tasweer/flutter/sqlite.js')])
+      window.tasweerPhone.machine?.end()
+      window.tasweerPhone.machine = machineOf(await begin(files))
+    },
     /** Some packages stop an app only because it is in a browser. */
     allow() {
       const dart = libraryOf('dart:_runtime')
