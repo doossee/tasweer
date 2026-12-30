@@ -186,7 +186,8 @@ async function until(isSo, what) {
   }
   throw new Error(`Не дождались: ${what}`)
 }
-let ports = 5820 + (process.pid % 200)
+// Clear of 6000 and 6566: no browser goes there, and `fetch` does not either.
+let ports = 6100 + (process.pid % 400)
 async function open(t, files = {}) {
   const site = folder({ ...SITE, ...files })
   const { url, close } = await openAngular(site.root, { port: ports++, env: process.env })
