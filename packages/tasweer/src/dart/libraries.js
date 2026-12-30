@@ -11,9 +11,10 @@ import { read } from './syntax.js'
  * @typedef {{
  *   sort: 'class' | 'enum' | 'extension' | 'function' | 'value' | 'type', name: string, unit: Unit, parent?: Kind | null, isAbstract?: boolean, ways?: Map<string, Way>,
  *   values?: string[], fixed?: Map<string, { kind: Kind | null, value: string | null, isConst: boolean }>, kind?: Kind | null, value?: string | null, isConst?: boolean, note?: string,
- *   members?: string[], on?: Kind | null, says?: Map<string, Said>, fields?: Map<string, { kind: Kind | null }>, hasOf?: boolean, gives?: Map<string, { told: Told[], body: string }>,
+ *   members?: string[], on?: Kind | null, says?: Map<string, Said>, fields?: Map<string, { kind: Kind }>, isAdded?: boolean, of?: Kind | null, gives?: Map<string, { told: Told[], body: string }>, styles?: Map<string, Told[]>, told?: Told[],
  * }} Thing `fixed` is what a class has for all of its things together, `values` the choices of an enum, `members` what an extension adds to the things that it is `on`, and `says` those of them that only stand for something else.
- *   `fields` are there for what an app adds to its theme, `class Palette extends ThemeExtension<Palette>`, and `hasOf` says that it is got by `Palette.of(context)`. `gives` are functions that give an icon, `PhosphorIcons.house()`
+ *   `fields` are what each thing of a class has for others, `isAdded` is set for what an app adds to its theme, `class Palette extends ThemeExtension<Palette>`, and `of` is what `Palette.of(context)` gives. `gives` are functions that give an icon, `PhosphorIcons.house()`,
+ *   and `styles` those that give a style of text, `GoogleFonts.inter(fontSize: 16)`, by what they are told. A function of a file that gives one has that in `told`
  * @typedef {{ kind: Kind | null, value: string }} Said
  * @typedef {{ uri: string, as: string | null, only: string[] | null, but: string[] }} Brought a line that brings names from another file
  * @typedef {{ path: string, code: string, imports: Brought[], exports: Brought[], parts: string[], of: string | null, things: Map<string, Thing> }} Unit one file
@@ -50,21 +51,46 @@ function toldBy(params, fields, code) {
   }))
 }
 
+const styles = new Map()
+/** The same for a function that gives a style of text. A library of fonts has a thousand of them, and all are told the same. */
+function toldOfStyle({ params, body }, code) {
+  const text = sliceOf(code, params)
+  if (!styles.has(text)) {
+    if (styles.size > 500) styles.clear()
+    styles.set(text, toldBy(params, new Map(), code))
+  }
+  const told = styles.get(text)
+  // Flutter counts the height of a line in sizes of the letters, and some functions are told it in pixels.
+  const line = told.find((one) => /^line_?height$/i.test(one.name))?.name
+  return !line || new RegExp(`\\bheight:\\s*${line}\\s*(?:[,)]|\\?\\?)`).test(sliceOf(code, body) ?? '') ? told : told.filter((one) => one.name !== line)
+}
+const isStyle = (type) => type?.name === 'TextStyle' && !type.maybe
+
 /** What a constructor says to the class before. */
 const handedBy = ({ starts }) => starts.find(({ value }) => value?.type === 'Call' && [value.callee.type, value.callee.value?.type].includes('Super'))?.value
 
+/** Flutter has thousands of classes, and what an app may ask of them is known here by name. */
+const OWN_CODE = /\/packages\/flutter\/lib\//
+
 function classOf(node, code, unit) {
   const fields = new Map()
+  /** What others may ask of a thing of this class, without what they should not ask any more. */
+  const open = new Map()
   const fixed = new Map()
   const says = new Map()
   const gives = new Map()
+  const styled = new Map()
+  const show = (m, name, type) => type && !name.startsWith('_') && !m.words.has('static') && !m.notes?.some((note) => /^deprecated$/i.test(note.name)) && open.set(name, { kind: kindOf(type) })
   for (const m of node.list) {
+    if (m.type === 'Method' && isStyle(m.returns) && m.words.has('static') === (node.kind !== 'extension')) styled.set(m.name, toldOfStyle(m, code))
+    if (m.type === 'Getter') show(m, m.name, m.returns)
     if (m.type === 'Method' && m.words.has('static') && /Icon/.test(m.returns?.name) && m.params.list.every((p) => p.optional)) gives.set(m.name, { told: toldBy(m.params, fields, code), body: sliceOf(code, m.body) })
     const given = m.type === 'Getter' ? comesTo(m.body) : null
     if (given) (m.words.has('static') ? fixed : says).set(m.name, { kind: kindOf(m.returns), value: sliceOf(code, given), ...(m.words.has('static') && { isConst: false }) })
     if (m.type !== 'Field') continue
     const kind = kindOf(m.of)
     for (const { name, value } of m.list) {
+      show(m, name, m.of)
       if (m.words.has('static')) fixed.set(name, { kind, value: sliceOf(code, value), isConst: m.words.has('const') })
       else fields.set(name, { kind, note: noteAbove(code, m.start) })
     }
@@ -74,9 +100,12 @@ function classOf(node, code, unit) {
   if (node.params) add('', node.words.has('const'), node.params)
   for (const m of node.list) if (m.type === 'Constructor' && !m.primary) add(m.name ?? '', m.words.has('const'), m.params, handedBy(m))
   if (!ways.size && node.kind === 'class') add('', false, { list: [] })
+  // `static Palette of(BuildContext context)`.
+  const of = node.list.find((m) => m.type === 'Method' && m.name === 'of' && m.words.has('static') && /^BuildContext$/.test(m.params.list[0]?.of?.name ?? 'BuildContext') && m.params.list.filter((p) => !p.optional).length === 1)
   return {
     sort: node.kind === 'enum' ? 'enum' : node.kind === 'extension' ? 'extension' : 'class', name: node.name, unit, parent: kindOf(node.parent), isAbstract: node.words.has('abstract') || node.words.has('sealed'),
-    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.parent?.name === 'ThemeExtension' && { fields, hasOf: node.list.some((m) => m.type === 'Method' && m.name === 'of' && m.words.has('static')) }), ...(gives.size && { gives }),
+    ways, fixed, note: noteAbove(code, node.start), ...(node.kind === 'enum' && { values: node.constants.map(({ name }) => name) }), ...(node.kind === 'extension' && { members: membersOf(node), on: kindOf(node.on[0]), says }), ...(node.kind === 'class' && open.size && !OWN_CODE.test(unit.path) && { fields: open }),
+    ...(node.parent?.name === 'ThemeExtension' && { isAdded: true }), ...(of && { of: kindOf(of.returns) }), ...(gives.size && { gives }), ...(styled.size && { styles: styled }),
   }
 }
 
@@ -95,7 +124,7 @@ export function unitOf(file, code, tree = read(code).file) {
     else if (line.type === 'PartOf') unit.of = line.address?.value ?? null
     else if (line.type === 'Class') add(classOf(line, code, unit))
     else if (line.type === 'Alias') add({ sort: 'type', name: line.name, kind: kindOf(line.of) })
-    else if (line.type === 'NamedFunction') add({ sort: 'function', name: line.name, kind: kindOf(line.returns), note: noteAbove(code, line.start) })
+    else if (line.type === 'NamedFunction') add({ sort: 'function', name: line.name, kind: kindOf(line.returns), note: noteAbove(code, line.start), ...(isStyle(line.returns) && { told: toldOfStyle(line, code) }) })
     else if (line.type === 'Getter') add({ sort: 'value', name: line.name, kind: kindOf(line.returns), value: null })
     else if (line.type === 'Field') for (const { name, value } of line.list) add({ sort: 'value', name, kind: kindOf(line.of), value: sliceOf(code, value), isConst: line.words.has('const') })
   }
@@ -126,6 +155,8 @@ export class Libraries {
     this.sorts = new Map()
     this.added = new Map()
     this.contexts = new WeakMap()
+    this.styles = new WeakMap()
+    this.palettes = new WeakMap()
     /** Goes up whenever a file of the project has something else for others, or takes something else from them. */
     this.version = 0
   }
@@ -290,6 +321,73 @@ export class Libraries {
     return said
   }
 
+  /**
+   * What an app has for its pages beside the theme of Flutter: a part that it has added to that, `class Palette extends ThemeExtension<Palette>`, or what its own `Palette.of(context)` gives.
+   * @returns {Thing | null} the class that has the colours and the styles
+   */
+  heldBy(thing) {
+    if (thing?.sort !== 'class') return null
+    if (thing.isAdded) return thing
+    const held = !thing.of ? null : thing.of.name === thing.name ? thing : this.find(thing.unit, thing.of.name, thing.of.prefix)
+    return held?.sort === 'class' && this.paletteOf(held).size ? held : null
+  }
+  /**
+   * The colours and the styles of text that a thing of a class has, by the ways to them: `primary`, or `colors.primary` where a part of it has them.
+   * @returns {Map<string, Kind>}
+   */
+  paletteOf(thing, around = []) {
+    const known = around.length ? null : this.palettes.get(thing)
+    if (known?.version === this.version) return known.found
+    const way = [...around, thing]
+    const found = new Map()
+    const parts = []
+    for (let at = thing, n = 0; at?.fields && n < 5; at = this.parentOf(at), n++) {
+      for (const [name, { kind }] of at.fields) {
+        if (/^(Color|TextStyle)$/.test(kind.name)) found.has(name) || found.set(name, kind)
+        else if (way.length < 3 && !kind.maybe && !kind.makes && /^_?[A-Z]/.test(kind.name)) parts.push([name, this.find(at.unit, kind.name, kind.prefix)])
+      }
+    }
+    for (const [name, part] of parts) {
+      // A part may know the whole that it is in.
+      if (part?.sort !== 'class' || !part.fields || way.includes(part)) continue
+      // One that hands on what a part of it has needs no longer way to the same.
+      for (const [key, kind] of this.paletteOf(part, way)) if (!found.has(key)) found.set(`${name}.${key}`, kind)
+    }
+    if (!around.length) this.palettes.set(thing, { version: this.version, found })
+    return found
+  }
+
+  /**
+   * What extensions of a file make of a style of text, by names: `style.bold`, or `style.sized(20)`.
+   * @returns {Map<string, { told: Told[] } | (Said & { unit: Unit })>}
+   */
+  ofStyle(scope) {
+    const known = this.styles.get(scope)
+    if (known?.version === this.version) return known.found
+    const unit = this.unit(scope.path)
+    const own = unit ? this.libraryOf(unit) : []
+    const far = this.extensionsIn(own[0] && own[0] !== unit ? own[0] : scope).map(({ thing }) => thing)
+    const found = new Map()
+    for (const thing of [scope, ...own].flatMap(({ things }) => [...(things?.values() ?? [])]).concat(far)) {
+      if (thing.sort !== 'extension' || thing.on?.name !== 'TextStyle') continue
+      for (const [name, told] of thing.styles ?? []) if (!found.has(name)) found.set(name, { told })
+      for (const [name, one] of thing.says) if (!found.has(name)) found.set(name, { ...one, unit: thing.unit })
+    }
+    this.styles.set(scope, { version: this.version, found })
+    return found
+  }
+  /** What a function of a class is told that gives a style of text: `GoogleFonts.inter`, wherever that class has it from. */
+  styleBy(thing, name) {
+    const told = thing?.styles?.get(name)
+    const [, home, key] = told || !thing?.fixed ? [] : (thing.fixed.get(name)?.value?.match(/^(\w+)\.(\w+)$/) ?? [])
+    return told ?? (home ? this.find(thing.unit, home)?.styles?.get(key) : null) ?? null
+  }
+
+  /** Whether others may ask a thing of this class for that. */
+  hasField(thing, name) {
+    for (let at = thing, n = 0; at && n < 20; at = this.parentOf(at), n++) if (at.fields?.has(name)) return true
+    return false
+  }
   /** The class that a class is made of. */
   parentOf(thing) {
     return thing.parent ? this.find(thing.unit, thing.parent.name, thing.parent.prefix) : null

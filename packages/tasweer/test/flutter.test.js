@@ -310,12 +310,14 @@ test('копия для запуска не трогает сам проект',
   shadow.make({ takesArgs: false })
   const read = (file) => fs.readFileSync(path.join(dir, file), 'utf8')
   const begins = () => read('lib/tasweer_bridge/main.dart')
-  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(name: "[^"]+", country: '\w\w', latitude: -?[\d.]+, longitude: -?[\d.]+\)\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added\);\n {2}run\(app\.main\);/)
+  assert.match(begins(), /import 'package:shop\/main\.dart' as app;[^]*\n {2}standIn\(phone: TargetPlatform\.iOS, isOnlyThere: false, town: \(name: "[^"]+", country: '\w\w', latitude: -?[\d.]+, longitude: -?[\d.]+\)\);\n {2}begin\([^]*TargetPlatform\.iOS, isOnlyThere: false, added: added, given: given\);\n {2}run\(app\.main\);/)
   assert.doesNotMatch(begins(), /plugins/)
   assert.match(read('lib/tasweer_bridge/phone.dart'), /void standIn\(/)
   assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 0;[^]*added\(\) => \{\};/)
-  shadow.number(3, { Palette: ['success', 'faint'] })
-  assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 3;[^]*added\(\) => \{\n {2}'Palette': \{'success': \(dynamic one\) => one\.success, 'faint': \(dynamic one\) => one\.faint\},\n\};/)
+  shadow.number(3, { keys: { Palette: ['success', 'faint'], Skin: ['colors.quiet'] }, from: { Skin: 'package:shop/skin.dart' } })
+  assert.match(read('lib/tasweer_bridge/version.dart'), /int version\(\) => 3;[^]*added\(\) => \{\n {2}'Palette': \{'success': \(dynamic one\) => one\.success, 'faint': \(dynamic one\) => one\.faint\},\n {2}'Skin': \{'colors\.quiet': \(dynamic one\) => one\.colors\.quiet\},\n\};/)
+  // One that is no part of the theme of Flutter is asked itself.
+  assert.match(read('lib/tasweer_bridge/version.dart'), /import 'package:shop\/skin\.dart' as part0;[^]*given\(\) => \{\n {2}'Skin': \(BuildContext context\) => part0\.Skin\.of\(context\),\n\};/)
   assert.match(read('web/index.html'), /<head>\n {2}<script src="\/phone\.js" data-app="shop"><\/script>\n {2}<script src="\/mirror\.js" data-app="shop"><\/script>/)
   assert.equal(read('assets/logo.txt'), 'x')
   // The app cannot be made without the files that it takes along, whatever they are called.

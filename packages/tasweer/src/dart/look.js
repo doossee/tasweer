@@ -1,218 +1,19 @@
 // How a widget looks, in the words that the editor has for a look: `p-16` is its padding, `bg-primary` its colour. Flutter keeps all of
 // that in what a widget is told, `padding: EdgeInsets.all(16)`, so each word knows where it is written there and how.
+import { changeClasses, classKey, tokens } from '../classes.js'
 import { EditError } from '../errors.js'
-import { changeClasses, classKey, knowSize, tokens } from '../classes.js'
-import { indentAt, step } from '../layout.js'
-import { cut, indented, insert, remove, rowOf, startOf } from './rows.js'
-import { addedAs, argOf, bare, canBeConst, chosenIn, colorIn, colorOf, constAt, fixedBy, isSettled, isSure, madeIn, numberOf, pathOf, placesOf, sizeIn, sizeOf, sizedAs, textOf, themed, unfix } from './values.js'
+import { letters } from './letters.js'
+import { alien, elsewhere, follow, isPlain, Pen } from './pen.js'
+import { argOf, bare, chosenIn, colorIn, colorOf, isSettled, madeIn, numberOf, placesOf, sizeIn, sizeOf, sizedAs, textOf } from './values.js'
+import { circle, color, number, size } from './ways.js'
 
 /**
  * A widget with a look of its own. `told` are the names of what its constructor takes, and `around` the widgets that only say how it stands among others: `Expanded(child: …)`.
  * @typedef {{ call: object, tag: string, told: Set<string>, needs: Set<string>, around: object[], inFlex: boolean, isAcross: boolean, isFixed: boolean, hasScheme: boolean, at: import('./values.js').Place, sizes: Map<string, number>, colors: Map<string, string | null> }} Dressed
  * @typedef {{ text: string, isConst: boolean }} Written
  * @typedef {{ classes: string[], can: string[], busy?: string[] }} Read `can` are the properties that may be changed here, and `busy` those that the code picks itself
- * @typedef {{ props: string[], read(d: Dressed): Read, write(pen: Pen, d: Dressed, look: Map<string, string>, changed: string[]): void }} Part `look` are the classes that there will be, by what they are about
+ * @typedef {{ props: string[], read(d: Dressed): Read, write(pen: import('./pen.js').Pen, d: Dressed, look: Map<string, string>, changed: string[]): void }} Part `look` are the classes that there will be, by what they are about
  */
-
-const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
-const alien = () => new EditError('Во Flutter у этого виджета такого вида нет.')
-const needed = () => new EditError('Без этого виджет не работает. Можно задать другое значение, а убрать нельзя.')
-
-/** Whether a call makes what is wanted there: `BoxDecoration`, or `FilledButton.styleFrom` of any button. */
-const isMade = (made, wanted) => (wanted.startsWith('*.') ? made.way === wanted.slice(2) : (made.name ?? wanted) === wanted && made.way === '')
-
-/** Follows what a widget is told inwards: its `decoration`, then the `color` of the BoxDecoration that is there. A number is the place of what is told without a name. */
-export function follow(call, path) {
-  let node = call
-  for (let i = 0; ; i += 2) {
-    const arg = typeof path[i] === 'number' ? (placesOf(node)[path[i]] ?? null) : argOf(node, path[i])
-    if (!arg) return { call: node, missing: path.slice(i) }
-    if (i === path.length - 1) return { call: node, arg }
-    const made = madeIn(arg.value)
-    if (!made || !isMade(made, path[i + 1])) return { call: node, arg, isStuck: true }
-    node = made.call
-  }
-}
-
-/** A value that is written out, and not picked by the code: another one may take its place. */
-const isPlain = (node) => !['Choice', 'Switch', 'Binary', 'Function', 'Assign', 'Cascade', 'Await', 'Throw'].includes(bare(node)?.type)
-
-/** What a widget holds is told last. */
-const HOLDS = /^(child|children|sliver|slivers|body|home)$/
-
-/** Writes into the code of one widget. One pen makes one change. */
-export class Pen {
-  /** @param {import('magic-string').default} s @param {object[]} way from the file down to the widget @param {Dressed} d `needs` of it is what the widget has to be told */
-  constructor(s, mod, way, { needs, at }) {
-    Object.assign(this, { s, mod, way, needs, at })
-  }
-  /** What the app has to work out itself cannot be made once for all of it, whatever stands around that. */
-  settled(written) {
-    return { ...written, isConst: written.isConst && isSettled(written.text, this.at) }
-  }
-  /** What stands around a place inside of the widget. */
-  wayTo(node) {
-    const way = [...this.way]
-    while (way.at(-1) !== node) {
-      const next = inside(way.at(-1), node)
-      if (!next) break
-      way.push(next)
-    }
-    return way
-  }
-  /** `const` goes before a value where nothing around it says so already. */
-  worded({ text, isConst }, way) {
-    return isConst && /^[A-Z.]\w*[.(]/.test(text) && text.endsWith(')') && !fixedBy(way) ? `const ${text}` : text
-  }
-  /** Puts a value in the place of another one. */
-  swap(node, value) {
-    const written = this.settled(value)
-    const way = this.wayTo(node)
-    if (!written.isConst) unfix(this.s, this.mod, way)
-    this.s.overwrite(node.start, node.end, this.worded(written, way.slice(0, -1)))
-  }
-  /** Tells a widget something new. What it holds stays the last. */
-  add(call, name, value) {
-    const written = this.settled(value)
-    const way = this.wayTo(call)
-    if (!written.isConst) unfix(this.s, this.mod, [...way, written])
-    const row = rowOf(call.args)
-    insert(this.s, this.mod, row, HOLDS.test(name) ? row.items.length : this.#placeIn(row), `${name ? `${name}: ` : ''}${this.worded(written, way)}`)
-  }
-  #placeIn({ items }) {
-    const at = items.findIndex((arg) => HOLDS.test(arg.name))
-    return at < 0 ? items.length : at
-  }
-  drop(call, arg) {
-    remove(this.s, this.mod, rowOf(call.args), arg)
-  }
-  /** Writes a value at the end of a path, with all that has to be around it. */
-  put(call, path, written) {
-    const found = follow(call, path)
-    if (found.isStuck) throw elsewhere()
-    if (found.arg) return this.swap(found.arg.value, written)
-    const [name, ...rest] = found.missing
-    let { text } = written
-    for (let i = rest.length - 1; i > 0; i -= 2) text = `${rest[i - 1].replace(/^\*/, () => this.nameOf(call))}(${rest[i]}: ${text})`
-    this.add(found.call, name, { text, isConst: written.isConst && !path.some((part) => part.startsWith('*')) })
-  }
-  /** Says several plain things to one widget at once. Those without a value go. */
-  many(call, told) {
-    const row = rowOf(call.args)
-    const [gone, fresh] = [[], []]
-    if (Object.values(told).some((text) => text !== undefined && !isSettled(text, this.at))) unfix(this.s, this.mod, [...this.wayTo(call), { type: 'New' }])
-    for (const [name, text] of Object.entries(told)) {
-      const arg = argOf(call, name)
-      if (arg && text !== undefined) this.s.overwrite(arg.value.start, arg.value.end, text)
-      else if (arg) gone.push(arg)
-      else if (text !== undefined) fresh.push(`${name}: ${text}`)
-    }
-    // What is new takes the place of what goes.
-    while (gone.length && fresh.length) {
-      const { start, end } = gone.shift()
-      this.s.overwrite(start, end, fresh.shift())
-    }
-    if (gone.length) remove(this.s, this.mod, row, ...gone)
-    if (fresh.length) insert(this.s, this.mod, row, this.#placeIn(row), fresh.join(', '))
-  }
-  /** Where the class is named that a call makes. */
-  classIn(call) {
-    let node = call.callee
-    while (node.type === 'Member' && !/^_?[A-Z]/.test(node.name)) node = node.value
-    if (node.type === 'Typed') node = node.value
-    return node.type === 'Member' ? node.at : node
-  }
-  /** The name of it, with that of the library when the code says it. */
-  nameOf(call) {
-    return this.mod.code.slice(call.callee.start, this.classIn(call).end)
-  }
-  /** Puts a widget around another one. */
-  wrap(call, name, told = '') {
-    const { s, mod } = this
-    const from = call.start + constAt(mod.code, call).length
-    if (!mod.code.slice(call.start, call.end).includes('\n')) {
-      s.appendRight(from, `${name}(${told}child: `)
-      return void s.appendLeft(call.end, ')')
-    }
-    const indent = indentAt(mod.code, call.start)
-    const inner = indent + step(mod.code)
-    const lines = [told.replace(/, $/, ','), `child: ${indented(cut(mod, { start: from, end: call.end }), inner)},`].filter(Boolean)
-    s.overwrite(from, call.end, `${name}(\n${lines.map((line) => `${inner}${line}\n`).join('')}${indent})`)
-  }
-  /** Takes away a widget that is around another one. What somebody has noted there stays. */
-  unwrap(outer, call) {
-    const { s, mod } = this
-    const indent = indentAt(mod.code, outer.start)
-    const notes = mod.notes.filter(({ s: start, e }) => start > outer.start && e < outer.end && (e <= call.start || start >= call.end)).map(({ s: start, e }) => `${mod.code.slice(start, e)}\n${indent}`)
-    const text = `${notes.join('')}${outer.word === 'const' && !call.word ? 'const ' : ''}${indented(cut(mod, call), indent)}`
-    s.overwrite(outer.start, outer.end, text)
-  }
-  /** Takes a value away, with what was there only for it. */
-  clear(call, path) {
-    const found = follow(call, path)
-    if (found.isStuck) throw elsewhere()
-    if (!found.arg) return
-    const outer = path.length > 2 && found.call.args.list.length === 1 ? path.slice(0, -2) : null
-    if (outer && !(outer.length === 1 && this.needs.has(outer[0]))) return this.clear(call, outer)
-    if (path.length === 1 && this.needs.has(path[0])) throw needed()
-    this.drop(found.call, found.arg)
-  }
-}
-function inside(home, node) {
-  for (const key of Object.keys(home)) {
-    const value = home[key]
-    for (const one of Array.isArray(value) ? value : [value]) if (one && typeof one.type === 'string' && one.start <= node.start && one.end >= node.end) return one
-  }
-  return null
-}
-
-// Ways to say a value.
-
-const size = {
-  read: (node, { at, sizes }) => sizeOf(node, at, sizes),
-  write: (value) => ({ text: sizeIn(value), isConst: true }),
-}
-const color = {
-  read: (node, { at, colors }) => colorOf(node, at, colors),
-  write: (value, { at }) => colorIn(value, at),
-}
-/** So many times a size, whatever it is counted in. */
-const times = (said, n) => said.replace(/^[\d.]*\d/, (amount) => String(Math.round(amount * n * 1000) / 1000))
-/** A circle is told how far it goes from its middle, and the look says how large it is. */
-const circle = {
-  read(node, d) {
-    const said = sizeOf(node, d.at)
-    return said && (/^\d/.test(said) ? times(said, 2) : number(2).read(node, d))
-  },
-  write(value) {
-    const text = sizeIn(value)
-    if (!/^\d/.test(text)) throw alien()
-    return { text: times(text, 1 / 2), isConst: true }
-  },
-}
-/** A plain number. `by` is how many of it make one of the look. */
-const number = (by = 1, form = (n) => String(n)) => ({
-  read(node, { at }) {
-    const n = numberOf(node, at)
-    return n === null ? null : form(Math.round(n * by * 1000) / 1000)
-  },
-  write(value) {
-    const n = Number(value.replace(/^\[|(px)?\]$/g, ''))
-    if (Number.isNaN(n)) throw alien()
-    return { text: String(Math.round((n / by) * 10000) / 10000), isConst: true }
-  },
-})
-const WEIGHTS = { thin: 'w100', extralight: 'w200', light: 'w300', normal: 'w400', medium: 'w500', semibold: 'w600', bold: 'w700', extrabold: 'w800', black: 'w900' }
-const weight = {
-  read(node) {
-    const name = chosenIn(node)
-    return name === 'normal' || name === 'bold' ? name : (Object.keys(WEIGHTS).find((key) => WEIGHTS[key] === name) ?? null)
-  },
-  write(value) {
-    if (!WEIGHTS[value]) throw alien()
-    return { text: `FontWeight.${value === 'normal' || value === 'bold' ? value : WEIGHTS[value]}`, isConst: true }
-  },
-}
 
 /** What is not told may be told, if there is a name for it. @returns {Read} */
 const unsaid = (props, d, path, missing) => ({ classes: [], can: missing.length < path.length || d.told.has(path[0]) ? props : [] })
@@ -494,114 +295,6 @@ const cast = (path) => one('shadow', 'shadow', path, {
   },
 })
 
-// Letters.
-
-/** What a style of text is made of: one that has a name, and what is changed in it. */
-function styleOf(node) {
-  const e = bare(node)
-  const made = madeIn(e)
-  if (made && (made.name ?? 'TextStyle') === 'TextStyle' && made.way === '') return { base: null, call: made.call }
-  if (e?.type === 'Call' && e.callee.type === 'Member' && e.callee.name === 'copyWith') return { base: e.callee.value, call: e }
-  return isPlain(e) && e?.type !== 'Call' ? { base: e, call: null } : { base: e, call: null, isOther: true }
-}
-/** What has a style by name: `titleLarge` of the theme, or a constant of the project. */
-function typeOf(node, at) {
-  const path = pathOf(node, at)
-  if (path?.[0] === 'Theme' && path[1] === 'textTheme' && path.length === 3) return path[2]
-  // The rest of the theme are parts that the app has added, by their classes.
-  const own = path?.[0] === 'Theme' ? path.slice(1) : path
-  return own?.length === 2 && /^[A-Z]/.test(own[0]) ? own.join('.') : null
-}
-/** A style of the theme may be missing, and then there is nothing to change in it. */
-function isMaybe(node, at) {
-  const path = pathOf(node, at)
-  if (path?.[0] !== 'Theme' || isSure(node, at)) return false
-  return path[1] === 'textTheme' || Boolean(addedAs(path.slice(1).join('.'), at)?.maybe)
-}
-function typeIn(value, at) {
-  if (/^[a-z]/.test(value)) return { text: themed(['textTheme', value], at), isConst: false, isMaybe: true }
-  const kind = addedAs(value, at)
-  return kind ? { text: themed(value.split('.'), at), isConst: false, isMaybe: kind.maybe } : { text: value, isConst: true, isMaybe: false }
-}
-
-/** The colour of a text and its size are written in the same way, so a constant that is a size has to be known for one. */
-const named = (value) => {
-  if (value?.includes('.') && /^[A-Z]/.test(value)) knowSize(value)
-  return value
-}
-const LETTERS = {
-  fontSize: ['text', 'fontSize', { ...size, read: (node, d) => named(size.read(node, d)) }],
-  weight: ['font', 'fontWeight', weight],
-  color: ['text', 'color', color],
-  leading: ['leading', 'height', number()],
-  tracking: ['tracking', 'letterSpacing', number(1, (n) => `[${n}px]`)],
-}
-const SLANT = { italic: 'italic', 'not-italic': 'normal' }
-const LINES = { underline: 'underline', 'line-through': 'lineThrough', 'no-underline': 'none' }
-const letters = (path) => {
-  const part = (property) => {
-    const [prefix, name, how] = LETTERS[property] ?? {
-      italic: ['', 'fontStyle', { read: (node) => Object.keys(SLANT).find((key) => SLANT[key] === chosenIn(node)) ?? null, write: (value) => ({ text: `FontStyle.${SLANT[value]}`, isConst: true }) }],
-      line: ['', 'decoration', { read: (node) => Object.keys(LINES).find((key) => LINES[key] === chosenIn(node)) ?? null, write: (value) => ({ text: `TextDecoration.${LINES[value]}`, isConst: true }) }],
-    }[property]
-    return { prefix: prefix && `${prefix}-`, name, how }
-  }
-  const props = ['typo', ...Object.keys(LETTERS), 'italic', 'line']
-  /** The code that has the style, and what it is made of. */
-  const found = (d) => {
-    const { arg, isStuck, missing } = follow(d.call, path)
-    return { arg, isStuck, isOpen: missing ? missing.length < path.length || d.told.has(path[0]) : false, ...(arg && !isStuck && styleOf(arg.value)) }
-  }
-  return {
-    props,
-    read(d) {
-      const { arg, isStuck, isOpen, base, call, isOther } = found(d)
-      if (!arg) return { classes: [], can: isOpen ? props : [] }
-      if (isStuck || (isOther && !call && !isPlain(arg.value))) return { classes: [], can: [], busy: props }
-      const type = base && typeOf(base, d.at)
-      const classes = type ? [`textstyle-${type}`] : []
-      const can = ['typo']
-      const busy = []
-      for (const property of props.slice(1)) {
-        const { prefix, name, how } = part(property)
-        const own = call && argOf(call, name)
-        const value = own ? how.read(own.value, d) : null
-        if (value !== null) classes.push(prefix + value)
-        ;(!own || value !== null || isPlain(own.value) ? can : busy).push(property)
-      }
-      return { classes, can, busy }
-    },
-    write(pen, d, look, changed) {
-      const { arg, isStuck, base, call } = found(d)
-      if (isStuck) throw elsewhere()
-      const { at } = d
-      const isTyped = changed.includes('typo')
-      const said = changed.filter((property) => property !== 'typo').map((property) => {
-        const { prefix, name, how } = part(property)
-        const util = look.get(property)
-        return { name, written: util ? how.write(util.slice(prefix.length), d) : null }
-      })
-      const next = isTyped ? (look.get('typo') ? typeIn(look.get('typo').slice(10), at) : null) : base && { text: textOf(at, base), isConst: false, isMaybe: isMaybe(base, at) }
-      // What is changed in the style, as it is written now and with the news.
-      const kept = (call?.args.list ?? []).filter((a) => !said.some((one) => one.name === a.name)).map((a) => ({ text: textOf(at, a), isConst: canBeConst(a.value, at) }))
-      const fresh = said.filter(({ written }) => written).map(({ name, written }) => ({ text: `${name}: ${written.text}`, isConst: written.isConst }))
-      const all = [...kept, ...fresh]
-      if (!next && !all.length) return pen.clear(d.call, path)
-      const text = all.map((one) => one.text).join(', ')
-      const written = !next ? { text: `TextStyle(${text})`, isConst: all.every((one) => one.isConst) } : !all.length ? { text: next.text, isConst: next.isConst } : { text: `${next.text}${next.isMaybe ? '?' : ''}.copyWith(${text})`, isConst: false }
-      if (!isTyped && call && said.length === 1) {
-        // Nothing but one thing of the style changes, and all around it stays the way it was written.
-        const [{ name, written: value }] = said
-        const own = argOf(call, name)
-        if (own && value) return pen.swap(own.value, value)
-        if (!own && value) return pen.add(call, name, value)
-        if (own && call.args.list.length > 1) return pen.drop(call, own)
-        if (!own) return
-      }
-      arg ? pen.swap(arg.value, written) : pen.put(d.call, path, written)
-    },
-  }
-}
 /** How many lines a text may take, and what becomes of the rest. */
 const long = {
   props: ['long'],
@@ -726,7 +419,7 @@ const apart = (part, name, other) => ({ ...part, read: (d) => (argOf(d.call, 'ch
 
 /** @type {Record<string, Part[]>} */
 const PARTS = {
-  Text: text, SelectableText: text, RichText: [align],
+  Text: text, SelectableText: text, AutoSizeText: text, RichText: [align],
   Icon: icon, ImageIcon: icon,
   Image: photo, FadeInImage: picture, SvgPicture: [...picture, tint], CachedNetworkImage: photo, ExtendedImage: photo,
   Container: box, AnimatedContainer: box, Ink: box, DecoratedBox: [painted], ColoredBox: [one('bg', 'bg', ['color'], color, 'Colors.transparent')],

@@ -27,4 +27,6 @@ test('a colour goes by words, and one of the palette by its own name', () => {
   assert.deepEqual(['blue-600', 'whiteboard', '[#ff5500]'].map(colorWords), ['blue-600', 'whiteboard', '#ff5500'])
   // The same in one word, as code has it.
   assert.deepEqual(['textSecondary', 'successLight', 'onSuccess', 'onSale', 'textHuge'].map(colorWords), ['Текст, второстепенный', 'Успех, светлый', 'Текст на «Успех»', 'onSale', 'textHuge'])
+  // A theme of an app itself, with parts or without.
+  assert.deepEqual(['AppTheme.secondaryText', 'AppTheme.accent1', 'AppTheme.colors.primary', 'AppTheme.dark.primary', 'AppTheme.whiteA700', 'Colors.red.shade100'].map(colorWords), ['Второстепенный, текст', 'Акцент 1', 'Главный', 'dark.primary', 'whiteA700', 'red 100'])
 })

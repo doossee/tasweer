@@ -127,3 +127,119 @@ extension PaletteOf on BuildContext {
     if (!imports) assert.match(lab.code(PAGE), /import 'theme\/palette\.dart';/)
   }
 })
+
+test('тема, которую приложение держит в своём классе, видна по именам: AppTheme.of(context).primary', async () => {
+  // Those that go by the theme of Material are not here.
+  const lab = await shop({
+    'lib/pages/home_page.dart': null, 'lib/widgets/app_badge.dart': null, 'lib/widgets/product_card.dart': null,
+    'lib/theme/app_theme.dart': `import 'package:flutter/material.dart';
+
+abstract class AppTheme {
+  static AppTheme of(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? DarkTheme() : LightTheme();
+
+  @Deprecated('Use primary instead')
+  Color get primaryColor => primary;
+
+  late Color primary;
+  late Color inkText;
+  Color? line;
+  double gap = 8;
+  Color _hidden = Colors.red;
+
+  TextStyle get bodyMedium => letters.bodyMedium;
+  Letters get letters => Letters(this);
+  static const Color never = Color(0xFF000000);
+}
+
+class LightTheme extends AppTheme {
+  late Color primary = const Color(0xFF4B39EF);
+}
+
+class DarkTheme extends AppTheme {
+  late Color primary = const Color(0xFF39D2C0);
+}
+
+class Letters {
+  Letters(this.theme);
+  final AppTheme theme;
+  TextStyle get bodyMedium => TextStyle(color: theme.inkText);
+  TextStyle get price => TextStyle(color: theme.primary);
+}
+`,
+    'lib/theme/skin.dart': `import 'package:flutter/material.dart';
+
+class Shades {
+  const Shades(this.quiet);
+  final Color quiet;
+}
+
+class SkinData {
+  const SkinData(this.colors);
+  final Shades colors;
+}
+
+class Skin extends InheritedWidget {
+  const Skin({super.key, required this.data, required super.child});
+  final SkinData data;
+  static SkinData? of(BuildContext context, {bool listen = true}) => context.dependOnInheritedWidgetOfExactType<Skin>()?.data;
+  @override
+  bool updateShouldNotify(Skin old) => data != old.data;
+}
+
+/// What it gives has no colours.
+class Basket {
+  final int count = 0;
+  static Basket of(BuildContext context) => Basket();
+}
+`,
+  })
+  const put = async (widget, imports = `\nimport 'theme/app_theme.dart';\nimport 'theme/skin.dart';\n`, more = {}) => {
+    lab.put(PAGE, pageWith(widget, { imports, ...more }))
+    lab.project.load({ edits: [], sources: {} })
+    const model = await lab.project.model()
+    return { ...model, look: model.elements[lab.at(PAGE, nameOf(widget))].className?.classes }
+  }
+  const { colors, theme } = await put(`Text('а')`)
+  // Not what should not be used any more, not what is for the class itself, and not a longer way to something that is there already.
+  assert.deepEqual(colors.filter((name) => /^[A-Z]/.test(name)), ['AppTheme.primary', 'AppTheme.inkText', 'AppTheme.line', 'AppTheme.never', 'AppColors.brand', 'AppColors.sand', 'Skin.colors.quiet'])
+  assert.deepEqual(Object.keys(theme.typo).filter((name) => /^[A-Z]/.test(name)), ['AppTheme.bodyMedium', 'AppTheme.letters.price'])
+  assert.deepEqual([lab.project.colors()['Skin.colors.quiet'], theme.typo['AppTheme.letters.price']], ['var(--color-Skin-colors-quiet)', 'var(--type-AppTheme-letters-price)'])
+  assert.deepEqual(lab.project.added(), {
+    keys: { AppTheme: ['primary', 'inkText', 'line', 'bodyMedium', 'letters.price'], Skin: ['colors.quiet'] },
+    from: { AppTheme: 'package:shop/theme/app_theme.dart', Skin: 'package:shop/theme/skin.dart' },
+  })
+  // An app that never goes by the theme of Material is not offered that.
+  assert.deepEqual([colors.includes('surface'), 'titleLarge' in theme.typo], [false, false])
+
+  for (const [widget, look] of [
+    [`Container(color: AppTheme.of(context).primary)`, 'bg-AppTheme.primary'],
+    [`Container(color: AppTheme.of(context).line)`, 'bg-AppTheme.line'],
+    [`Container(color: Skin.of(context)!.colors.quiet)`, 'bg-Skin.colors.quiet'],
+    [`Container(color: Skin.of(context, listen: false)?.colors.quiet)`, 'bg-Skin.colors.quiet'],
+    [`Container(color: AppTheme.never)`, 'bg-AppTheme.never'],
+    [`Text('а', style: AppTheme.of(context).bodyMedium)`, 'textstyle-AppTheme.bodyMedium'],
+    [`Text('а', style: AppTheme.of(context).letters.price)`, 'textstyle-AppTheme.letters.price'],
+    // No colour of it.
+    [`Container(width: AppTheme.of(context).gap)`, ''],
+  ]) assert.equal((await put(widget)).look, look, widget)
+
+  for (const [widget, changes, after, imports, more] of [
+    [`Container(child: Text('а'))`, { '/bg': 'bg-AppTheme.inkText' }, `Container(color: AppTheme.of(context).inkText, child: Text('а'))`, ''],
+    [`Container(color: AppTheme.of(context).primary)`, { '/bg': 'bg-AppTheme.inkText/50' }, `Container(color: AppTheme.of(context).inkText.withValues(alpha: 0.5))`],
+    // It may be missing, says the type of this one.
+    [`Container(child: Text('а'))`, { '/bg': 'bg-Skin.colors.quiet' }, `Container(color: Skin.of(context)!.colors.quiet, child: Text('а'))`],
+    // A name that the code around has for it is taken.
+    [`Container(child: Text('а'))`, { '/bg': 'bg-AppTheme.primary' }, `Container(color: skin.primary, child: Text('а'))`, undefined, { before: '    final skin = AppTheme.of(context);\n' }],
+    [`Text('а', style: AppTheme.of(context).bodyMedium)`, { '/typo': 'textstyle-AppTheme.letters.price' }, `Text('а', style: AppTheme.of(context).letters.price)`],
+    [`Text('а', style: AppTheme.of(context).bodyMedium)`, { '/weight': 'font-bold' }, `Text('а', style: AppTheme.of(context).bodyMedium.copyWith(fontWeight: FontWeight.bold))`],
+  ]) {
+    await put(widget, imports, more)
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, nameOf(widget)), changes })
+    assert.ok(lab.code(PAGE).includes(`return ${after};`), lab.code(PAGE))
+    if (imports === '') assert.match(lab.code(PAGE), /import 'theme\/app_theme\.dart';/)
+  }
+
+  // One look that goes by it is enough.
+  const { colors: all, theme: steps } = await put(`Container(color: Theme.of(context).colorScheme.surface, child: Text('а', style: Theme.of(context).textTheme.titleLarge))`, '')
+  assert.deepEqual([all.includes('onSurface'), 'bodySmall' in steps.typo], [true, true])
+})

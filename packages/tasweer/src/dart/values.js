@@ -50,6 +50,15 @@ export function madeOnce(name, at) {
   return null
 }
 
+/** The type that the code around gives to a name: a field, or what a function is told. Null where it does not say. */
+export function typeAround(name, at) {
+  const home = at.way.findLast((node) => node.type !== 'File' && madeBy(node).has(name))
+  const param = home?.params?.list.find((p) => p.name === name)
+  if (param) return param.of ?? null
+  const line = home?.type === 'Class' ? home.list.find((m) => (m.type === 'Getter' && m.name === name) || (m.type === 'Field' && m.list.some((f) => f.name === name))) : home?.type === 'Block' ? home.list.find((l) => l.type === 'Making' && l.list.some((one) => one.name === name)) : null
+  return line?.returns ?? line?.of ?? null
+}
+
 /**
  * What an extension says of the context, `context.colors`. In its own code that is `this.colors`, or `colors` alone.
  * @returns {{ node: object, at: Place, kind: import('./libraries.js').Kind | null } | null} the value that stands for it, and where that is
@@ -89,18 +98,18 @@ export function pathOf(node, at, deep = 0) {
     return added && !more.length && pathOf(e.callee.value, at, deep)?.join('.') === 'Theme' ? ['Theme', added.name] : null
   }
   if (e.callee.value.type !== 'Name') return null
-  const told = e.args.list.map((a) => a.value)
-  if (e.callee.name !== 'of' || told.length !== 1) return null
+  if (e.callee.name !== 'of' || placesOf(e).length !== 1) return null
   const { name } = e.callee.value
-  return { Theme: ['Theme'], ColorScheme: ['Theme', 'colorScheme'], TextTheme: ['Theme', 'textTheme'], CupertinoTheme: ['CupertinoTheme'] }[name] ?? (at.libraries?.find(at.scope, name)?.hasOf ? ['Theme', name] : null)
+  return { Theme: ['Theme'], ColorScheme: ['Theme', 'colorScheme'], TextTheme: ['Theme', 'textTheme'], CupertinoTheme: ['CupertinoTheme'] }[name] ?? (at.libraries?.heldBy(at.libraries.find(at.scope, name)) ? ['Theme', name] : null)
 }
 
 /** A part of the theme that the app has added itself goes by the name of its class. */
 const isAdded = (part) => /^[A-Z]/.test(part)
 /** Whether a name is that of something which an app has added to its theme, `Palette.success`, and what kind of thing it is. */
 export function addedAs(name, { libraries, scope, abroad }) {
-  const [home, key] = name.split('.')
-  return (libraries?.find(scope, home) ?? abroad?.(home))?.fields?.get(key)?.kind ?? null
+  const [home, ...way] = name.split('.')
+  const held = way.length ? libraries?.heldBy(libraries.find(scope, home) ?? abroad?.(home)) : null
+  return (held && libraries.paletteOf(held).get(way.join('.'))) ?? null
 }
 
 /** Whether the code has said of a value that it is there, `titleLarge!`, maybe where it made a name for it. */
@@ -108,6 +117,8 @@ export function isSure(node, at, deep = 0) {
   if (node.type === 'Sure') return true
   if (node.type === 'Brackets') return isSure(node.value, at, deep)
   if (deep > DEEP) return false
+  const given = node.type === 'Call' && node.callee.name === 'of' && node.callee.value?.type === 'Name' ? at.libraries?.find(at.scope, node.callee.value.name)?.of : null
+  if (given) return !given.maybe
   const said = behindContext(node, at)
   if (said) return said.kind ? !said.kind.maybe : isSure(said.node, said.at, deep + 1)
   const made = node.type === 'Name' ? madeOnce(node.name, at) : null
@@ -293,7 +304,11 @@ export function colorOf(node, at, colors, deep = 0) {
   if (said) return deep > DEEP ? null : colorOf(said.node, said.at, colors, deep + 1)
   const path = e?.type === 'Name' || e?.type === 'Member' ? pathOf(e, at) : null
   if (!path) return null
-  if (path[0] === 'Theme') return path.length !== 3 ? null : path[1] === 'colorScheme' ? path[2] : isAdded(path[1]) ? path.slice(1).join('.') : null
+  if (path[0] === 'Theme') {
+    if (path[1] === 'colorScheme') return path.length === 3 ? path[2] : null
+    const name = path.slice(1).join('.')
+    return path.length > 2 && isAdded(path[1]) && addedAs(name, at)?.name === 'Color' ? name : null
+  }
   if (path.join('.') === 'Colors.transparent') return 'transparent'
   if (path.length === 1) {
     const own = madeOnce(path[0], at)
@@ -374,7 +389,8 @@ export function themed(parts, at) {
   }
   if (!context) throw new EditError('Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.')
   const [first, ...rest] = parts
-  if (isAdded(first) && (at.libraries?.find(at.scope, first) ?? at.abroad?.(first))?.hasOf) return [`${first}.of(${context})`, ...rest].join('.')
+  const given = isAdded(first) && (at.libraries?.find(at.scope, first) ?? at.abroad?.(first))?.of
+  if (given) return [`${first}.of(${context})${given.maybe ? '!' : ''}`, ...rest].join('.')
   return [`Theme.of(${context})`, isAdded(first) ? `extension<${first}>()!` : first, ...rest].join('.')
 }
 const fits = (path, wanted) => path[0] === 'Theme' && path.length < wanted.length && path.every((name, i) => name === wanted[i])
@@ -396,7 +412,7 @@ export function colorIn(value, at) {
   if (name === 'transparent') return { text: 'Colors.transparent', isConst: true }
   const tail = share && share !== '100' ? shared(at, Number(share)) : ''
   if (isRole(name)) return { text: themed(['colorScheme', name], at) + tail, isConst: false }
-  if (!/^[A-Z]\w*(\.\w+){1,2}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
+  if (!/^[A-Z]\w*(\.\w+){1,3}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
   if (addedAs(name, at)) return { text: themed(name.split('.'), at) + tail, isConst: false }
   return { text: name + tail, isConst: !tail && name.split('.').length === 2 }
 }

@@ -92,7 +92,7 @@ export class Shadow {
    * Makes all that the app needs beside its own code. `units` are those that it counts its sizes in, `counted` is the library that has them, `added` is what it adds to its theme, and
    * `drawings` is what a drawing of lines may be told, when it has the package for such ones, `drawn`.
    */
-  make({ takesArgs, units = [], counted = '', added = {}, drawings = [], drawn = '' }) {
+  make({ takesArgs, units = [], counted = '', added, drawings = [], drawn = '' }) {
     const { root, dir, name } = this
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
     for (const file of ['pubspec.yaml', 'pubspec.lock']) if (fs.existsSync(path.join(root, file))) write(path.join(dir, file), fs.readFileSync(path.join(root, file), 'utf8'))
@@ -128,7 +128,7 @@ import 'version.dart';
 
 void main(${takesArgs ? 'List<String> args' : ''}) {
   standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
-${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `part${i}.${made}.registerWith`).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', ...more].join(', ')});
+${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `part${i}.${made}.registerWith`).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }
 `)
@@ -258,14 +258,24 @@ ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `pa
     }
   }
 
-  /** From now on new widgets are known to be of this version of the code. `added` is what the app has in its theme beside what Flutter has there. */
-  number(version, added = {}) {
+  /**
+   * From now on new widgets are known to be of this version of the code.
+   * @param {ReturnType<import('./project.js').FlutterProject['added']>} [added] what the app has for its pages beside the theme of Flutter
+   */
+  number(version, { keys = {}, from = {} } = {}) {
     const read = (key) => `'${key}': (dynamic one) => one.${key}`
-    write(path.join(this.dir, 'lib', OWN, 'version.dart'), `${OF_NOW}/// The number of the code that runs now: a widget is told by its place, and places change.
+    const table = (lines) => `{${lines.map((line) => `\n  ${line},`).join('')}${lines.length ? '\n' : ''}}`
+    const given = Object.entries(from)
+    write(path.join(this.dir, 'lib', OWN, 'version.dart'), `${OF_NOW}import 'package:flutter/widgets.dart';
+${given.map(([, uri], i) => `import '${uri}' as part${i};\n`).join('')}
+/// The number of the code that runs now: a widget is told by its place, and places change.
 int version() => ${version};
 
 /// How to read what the app adds to its theme, by the names of the classes.
-Map<String, Map<String, Object? Function(dynamic)>> added() => {${Object.entries(added).map(([home, keys]) => `\n  '${home}': {${keys.map(read).join(', ')}},`).join('')}${Object.keys(added).length ? '\n' : ''}};
+Map<String, Map<String, Object? Function(dynamic)>> added() => ${table(Object.entries(keys).map(([home, all]) => `'${home}': {${all.map(read).join(', ')}}`))};
+
+/// Those of them that are no part of the theme of Flutter, and how to get them.
+Map<String, Object? Function(BuildContext)> given() => ${table(given.map(([home], i) => `'${home}': (BuildContext context) => part${i}.${home}.of(context)`))};
 `)
   }
 }

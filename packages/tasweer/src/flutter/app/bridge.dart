@@ -51,18 +51,23 @@ final _address = _Address();
 /// How to read the colours and styles that an app adds to its theme, by the names of the classes.
 typedef Added = Map<String, Map<String, Object? Function(dynamic)>>;
 
+/// How to get those of them that the app does not keep in the theme of Flutter: `Palette.of(context)`.
+typedef Given = Map<String, Object? Function(BuildContext)>;
+
 /// Makes the widget of a drawing anew, with the one at another address.
 typedef Drawn = Widget Function(dynamic was, String address);
 
 /// Begins before the app does. [version] tells which code runs, [home] is the folder that it is in, and [phone] is what the app is used on.
-/// An app may count its sizes in something that grows with the screen, and [units] tell how many pixels one of each is. What it adds to its theme is read by [added].
+/// An app may count its sizes in something that grows with the screen, and [units] tell how many pixels one of each is. What it adds to its theme is read by [added], and [given] is there for
+/// what it keeps beside that.
 /// Drawings of lines come with a package, and [drawn] is there when the app has that.
-void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added, Drawn? drawn}) {
+void begin(int Function() version, String home, {required TargetPlatform phone, bool isOnlyThere = false, Map<String, num Function()> units = const {}, Added Function()? added, Given Function()? given, Drawn? drawn}) {
   _look
     ..version = version
     ..home = home
     ..units = units
     ..added = added
+    ..given = given
     ..drawn = drawn;
   WidgetsApp.debugAllowBannerOverride = false;
   // An app that has an opinion about its addresses goes on with that.
@@ -482,6 +487,7 @@ class _Look {
   late String home;
   Map<String, num Function()> units = const {};
   Added Function()? added;
+  Given Function()? given;
   Drawn? drawn;
   String _measured = '{}';
   Timer? _resized;
@@ -510,10 +516,17 @@ class _Look {
   Timer? _timer;
   int _rest = 0;
   bool _hasTheme = false;
+
+  /// The page that is seen, and its first widget of the project: it knows all that the app keeps for its pages.
+  bool _isPaged = false;
+  Element? _page;
+  List<Object?> _asked = const [];
+  int _askedAt = 0;
   Object? _theme;
   Map<Object?, Object?> _parts = const {};
   int _painted = 0;
   String? _saidOfTheme;
+  String? _saidOfPage;
   Object? _letterTheme;
   String? _fault;
   String? _told;
@@ -550,12 +563,14 @@ class _Look {
     _drawn.forEach(_redraw);
     final Map<int, _Box> last = _boxes;
     _boxes = {};
-    _hasTheme = false;
+    _hasTheme = _isPaged = false;
+    _page = null;
     _menu = _panel = null;
     _over.clear();
     _inks.clear();
     try {
       _visit(root, const _Way());
+      _askPage();
       _followInk(last);
       _said.removeWhere((int key, String text) => !_boxes.containsKey(key));
       page.show(jsonEncode([..._boxes.values]).toJS, code.toJS);
@@ -626,6 +641,7 @@ class _Look {
     final String? place = _placeOf(widget);
     _Way next = way;
     if (place != null) next = next.with_(place: place, holder: e);
+    if (place != null && _isPaged) _page ??= e;
     if (widget is Container) next = next.with_(container: e);
     if (widget is Icon) next = next.with_(isIcon: true);
     if (widget is Image) next = next.with_(shown: e);
@@ -641,6 +657,7 @@ class _Look {
     if (e is StatefulElement && e.state is ScrollableState && !next.isField) next = _scrolled(e, e.state as ScrollableState, next) ?? next;
     // None of them is a part of Flutter that this can name: an app may do without Material.
     final String name = _names[widget.runtimeType] ??= widget.runtimeType.toString();
+    if (name.startsWith('_ModalScope<')) _isPaged = true;
     if (name == 'SnackBar' || (name.startsWith('_ModalScope<') && (widget as dynamic).route is PopupRoute)) {
       final int key = _keyOf(e);
       _over[key] = e;
@@ -1714,28 +1731,61 @@ class _Look {
       'labelSmall': (dynamic t) => t.labelSmall as TextStyle?,
     };
     final Map<String, String> found = {};
-    // An older Flutter does not have all of them.
-    void tell(String name, String? Function() read) {
-      try {
-        if (read() case final String value) found[name] = value;
-      } catch (_) {}
-    }
-
     for (final MapEntry(key: String name, value: Color Function(dynamic) read) in roles.entries) {
-      tell('--color-$name', () => _css(read(scheme)));
+      _tell(found, '--color-$name', () => _css(read(scheme)));
     }
     for (final MapEntry(key: String name, value: TextStyle? Function(dynamic) read) in styles.entries) {
-      tell('--type-$name', () => _fontOf(read(letters)));
+      _tell(found, '--type-$name', () => _fontOf(read(letters)));
     }
     final Added ways = parts.isEmpty ? const {} : (added?.call() ?? const {});
     for (final Object? part in parts.values) {
-      final String home = '${part.runtimeType}';
-      for (final MapEntry(key: String name, value: Object? Function(dynamic) read) in (ways[home] ?? const {}).entries) {
-        tell('--color-$home-$name', () => read(part) is Color ? _css(read(part)! as Color) : null);
-        tell('--type-$home-$name', () => read(part) is TextStyle ? _fontOf(read(part)! as TextStyle) : null);
-      }
+      _tellPart(found, '${part.runtimeType}', part, ways);
     }
     final String said = jsonEncode(found);
     if (said != _saidOfTheme) _mirror?.theme((_saidOfTheme = said).toJS);
+  }
+
+  /// An older Flutter does not have all of them, and what the app keeps may not be there yet.
+  void _tell(Map<String, String> found, String name, String? Function() read) {
+    try {
+      if (read() case final String value) found[name] = value;
+    } catch (_) {}
+  }
+
+  /// What a thing of the app has, by the ways to it: `primary`, or `colors.primary`.
+  void _tellPart(Map<String, String> found, String home, Object? part, Added ways) {
+    for (final MapEntry(key: String way, value: Object? Function(dynamic) read) in (ways[home] ?? const {}).entries) {
+      final String name = '$home-${way.replaceAll('.', '-')}';
+      _tell(found, '--color-$name', () => read(part) is Color ? _css(read(part)! as Color) : null);
+      _tell(found, '--type-$name', () => read(part) is TextStyle ? _fontOf(read(part)! as TextStyle) : null);
+    }
+  }
+
+  /// What the app keeps for its pages beside the theme of Flutter. Its classes are asked the way that its pages do it.
+  void _askPage() {
+    final Element? page = _page;
+    final Given ways = page == null ? const {} : (given?.call() ?? const {});
+    if (ways.isEmpty) return;
+    final List<Object?> got = [];
+    for (final Object? Function(BuildContext) get in ways.values) {
+      Object? part;
+      try {
+        part = get(page!);
+      } catch (_) {}
+      got.add(part);
+    }
+    // Some make a new one each time that they are asked.
+    final List<Object?> now = [version(), _theme, page, for (final Object? part in got) part.runtimeType];
+    final bool isKnown = listEquals(now, _asked.take(now.length).toList());
+    if (isKnown && (listEquals(got, _asked.skip(now.length).toList()) || _clock.elapsedMilliseconds - _askedAt < 500)) return;
+    _asked = [...now, ...got];
+    _askedAt = _clock.elapsedMilliseconds;
+    final Map<String, String> found = {};
+    final Added all = added?.call() ?? const {};
+    for (final (int i, String home) in ways.keys.indexed) {
+      _tellPart(found, home, got[i], all);
+    }
+    final String said = jsonEncode(found);
+    if (said != _saidOfPage) _mirror?.theme((_saidOfPage = said).toJS);
   }
 }

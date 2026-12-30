@@ -148,7 +148,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const version = places.version + 1
     const changes = [...texts].filter(([file]) => isDart(file)).map(([file, text]) => [file, shadow.texts.get(file) ?? null, text])
     shadow.put(texts)
-    shadow.number(version, project.constants().added)
+    shadow.number(version, project.added())
     for (const edit of project.edits) if (edit.type === 'picture' && edit.piece) for (const word of [edit.was, edit.code]) pictured.add(word)
     gone = gone.after(changes.map(([, ...codes]) => codes), (words) => shadow.says(words))
     tell('places', { version, files: told, gone: [...gone.words] })
@@ -227,7 +227,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   if (!entry) throw new StartError('в папке lib нет файла main.dart, с которого начинается приложение.')
   const main = project.libraries.unit(path.join(root, entry))?.things.get('main')
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()], args: desk.options.args })
-  const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.constants().added, drawings: project.drawings(), drawn: SVG })
+  const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.added(), drawings: project.drawings(), drawn: SVG })
   make()
   const files = [...new Set([...filesIn(root), ...[...project.phrases().files].filter(isWords), ...project.created()])]
   shadow.tidy(files)

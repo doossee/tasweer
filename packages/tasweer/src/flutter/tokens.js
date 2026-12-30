@@ -1,5 +1,5 @@
 // Colours, sizes and styles of text that a project of Flutter has names for: those of its theme, and the constants of its code.
-import { countOf } from '../classes.js'
+import { countOf, tokens } from '../classes.js'
 import { madeIn, numberOf, sizeOf, solid, valueOf } from '../dart/values.js'
 
 /** Colours of the theme of Material, the ones that are used most first. */
@@ -21,8 +21,9 @@ const kindOf = (home, key) => KINDS.find(([, name]) => name.test(key))?.[0] ?? K
 /**
  * @param {Iterable<import('../dart/libraries.js').Unit>} files of the project
  * @param {import('../dart/libraries.js').Libraries} libraries
- * @returns {{ colors: Record<string, string>, sizes: Record<'spacing' | 'text' | 'radius', Record<string, number>>, units: Record<string, string>, styles: Record<string, string>, added: Record<string, string[]> }} by the names that the code has for them.
- *   `units` has what those sizes are counted in that grow with the screen, `styles` how a style looks where the page tells it, and `added` what the page has to tell of the theme beside what Flutter has in it
+ * @returns {{ colors: Record<string, string>, sizes: Record<'spacing' | 'text' | 'radius', Record<string, number>>, units: Record<string, string>, styles: Record<string, string>, added: Record<string, string[]>, given: Record<string, import('../dart/libraries.js').Thing> }} by the names that the code has for them.
+ *   `units` has what those sizes are counted in that grow with the screen, `styles` how a style looks where the page tells it, and `added` what the page has to tell of the theme beside what Flutter has in it.
+ *   `given` are those of them that are no part of the theme of Flutter: the page asks their classes, `Palette.of(context)`
  */
 export function constantsOf(files, libraries) {
   const colors = {}
@@ -30,13 +31,18 @@ export function constantsOf(files, libraries) {
   const units = {}
   const styles = {}
   const added = {}
-  for (const unit of files) for (const { name: home, fixed, fields, sort } of unit.things.values()) {
+  const given = {}
+  for (const unit of files) for (const thing of unit.things.values()) {
+    const { name: home, fixed, sort } = thing
     if (sort !== 'class' || home.startsWith('_')) continue
-    for (const [key, { kind }] of fields ?? []) {
-      if (!/^[a-z]\w*$/.test(key) || !/^(Color|TextStyle)$/.test(kind?.name)) continue
-      if (kind.name === 'Color') colors[`${home}.${key}`] = `var(--color-${home}-${key})`
-      else styles[`${home}.${key}`] = `var(--type-${home}-${key})`
+    const held = libraries.heldBy(thing)
+    for (const [key, kind] of held ? libraries.paletteOf(held) : []) {
+      if (!/^[a-z][\w.]*$/.test(key)) continue
+      const name = `${home}-${key.replaceAll('.', '-')}`
+      if (kind.name === 'Color') colors[`${home}.${key}`] = `var(--color-${name})`
+      else styles[`${home}.${key}`] = `var(--type-${name})`
       ;(added[home] ??= []).push(key)
+      if (!thing.isAdded) given[home] = thing
     }
     for (const [key, { value, kind }] of fixed) {
       if (key.startsWith('_') || !value) continue
@@ -58,11 +64,27 @@ export function constantsOf(files, libraries) {
       if (count?.unit) units[name] = count.unit
     }
   }
-  return { colors, sizes, units, styles, added }
+  return { colors, sizes, units, styles, added, given }
 }
 
 /** The colours of the theme that this version of Flutter knows. What each of them is only the app can tell, and it says so on its page. */
 export const rolesOf = (scheme) => ROLES.filter((name) => new RegExp(`\\b${name}\\b`).test(scheme?.unit.code ?? '')).map((name) => [name, `var(--color-${name})`])
+
+const usedIn = new WeakMap()
+/** Whether the looks in a file go by the colours and the styles of the theme of Material. */
+export function rolesUsed(mod) {
+  if (!usedIn.has(mod)) {
+    const used = { colors: false, styles: false }
+    for (const { className } of mod.elements.values()) {
+      for (const cls of tokens(className?.classes ?? '')) {
+        if (cls.startsWith('textstyle-')) used.styles ||= Object.hasOwn(STYLES, cls.slice(10))
+        else used.colors ||= ROLES.includes(cls.match(/-([a-z][A-Za-z]*)(?:\/\d+)?$/)?.[1])
+      }
+    }
+    usedIn.set(mod, used)
+  }
+  return usedIn.get(mod)
+}
 
 const SPACE = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96, 112, 128, 160, 192, 224, 256, 320, 400, 480, 560, 640]
 const LETTERS = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64]

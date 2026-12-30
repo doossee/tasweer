@@ -61,13 +61,13 @@ const COLORS: Record<string, string> = {
   tertiary: "Дополнительный", onTertiary: "Текст на дополнительном", tertiaryContainer: "Дополнительный, мягкий", onTertiaryContainer: "Текст на мягком дополнительном", onError: "Текст на ошибке", errorContainer: "Ошибка, мягкий", onErrorContainer: "Текст на мягкой ошибке",
   onSurface: "Основной текст", onSurfaceVariant: "Приглушённый текст", surfaceContainerLowest: "Поверхность 1", surfaceContainerLow: "Поверхность 2", surfaceContainer: "Поверхность 3", surfaceContainerHigh: "Поверхность 4", surfaceContainerHighest: "Поверхность 5",
   outline: "Рамка", outlineVariant: "Линии", inverseSurface: "Обратная поверхность", onInverseSurface: "Текст на обратной поверхности", inversePrimary: "Главный на обратной поверхности",
-  brand: "Фирменный", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`, `textSecondary`. */
 const SHADES: Record<string, string> = {
   foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент",
-  secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
+  text: "текст", secondary: "второстепенный", muted: "приглушённый", disabled: "недоступный", hint: "подсказка", light: "светлый", dark: "тёмный", soft: "мягкий", container: "мягкий",
 }
 
 /** Where such corners are, or how large they are. */
@@ -93,14 +93,14 @@ export const valueName = (value: string | number) => {
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
 
-/** `Colors.red.shade100` and `AppColors.brand` are colours by names that a class has for them. */
-const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/\.shade/, " ") : token)
+/** `Colors.red.shade100` and `AppColors.brand` are colours by names that a class has for them, and `AppTheme.colors.brand` has them in a part of it. */
+const inClass = (token: string) => (/^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
   const [written, opacity] = value.split("/")
   const token = inClass(written)
   // Dart and JavaScript write such a name as one word: `textPrimary`.
-  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)+$/.test(token) ? token.split(/(?=[A-Z])/).map((part) => part.toLowerCase()) : token.split("-")
+  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
   const name = known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
@@ -112,8 +112,9 @@ const TYPES: Record<string, [name: string, form: 0 | 1]> = { display: ["Выве
 const LARGE: Record<string, [string, string]> = { Large: ["крупный", "крупная"], Medium: ["средний", "средняя"], Small: ["мелкий", "мелкая"] }
 /** `titleLarge` of the theme, or `AppText.title` that the project has made itself. */
 export function typeWords(code: string) {
-  const [, kind, size] = code.match(/^(display|headline|title|body|label)(Large|Medium|Small)$/) ?? []
-  if (!kind) return code.split(".").at(-1)!
+  const own = code.split(".").at(-1)!
+  const [, kind, size] = own.match(/^(display|headline|title|body|label)(Large|Medium|Small)$/) ?? []
+  if (!kind) return own
   const [name, form] = TYPES[kind]
   return `${name}, ${LARGE[size][form]}`
 }

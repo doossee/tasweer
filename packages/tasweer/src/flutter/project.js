@@ -29,7 +29,7 @@ import { FlutterImages } from './images.js'
 import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { usedOn } from './shadow.js'
-import { constantsOf, rolesOf, themeOf } from './tokens.js'
+import { constantsOf, rolesOf, rolesUsed, themeOf } from './tokens.js'
 import { codeOf, isLeftOut, isWords } from './words.js'
 
 /** What tools write by themselves. */
@@ -423,6 +423,11 @@ export class FlutterProject extends Project {
     if (this.consts?.version !== version) this.consts = { version, ...constantsOf([...this.libraries.units.values()].filter((unit) => this.isInside(unit.path)), this.libraries) }
     return this.consts
   }
+  /** What the page has to tell of the theme beside what Flutter has in it, by the names of the classes, and where those are that it asks by themselves. */
+  added() {
+    const { added, given } = this.constants()
+    return { keys: added, from: Object.fromEntries(Object.entries(given).map(([home, { unit }]) => [home, this.uriOf(this.rel(this.libraries.libraryOf(unit)[0].path))])) }
+  }
   /** A class of the library that the pages are made with. */
   drawn(name) {
     const { libraries } = this
@@ -431,18 +436,24 @@ export class FlutterProject extends Project {
 
   theme() {
     const constants = this.constants()
-    if (this.steps?.constants !== constants) {
-      const value = themeOf(constants, { hasMaterial: Boolean(this.drawn('TextTheme')) })
+    const hasMaterial = Boolean(this.drawn('TextTheme')) && this.goesByRoles('styles')
+    if (this.steps?.constants !== constants || this.steps.hasMaterial !== hasMaterial) {
+      const value = themeOf(constants, { hasMaterial })
       knowSizes(Object.keys(value.text))
-      this.steps = { constants, value }
+      this.steps = { constants, hasMaterial, value }
     }
     return this.steps.value
+  }
+  /** An app that asks a class of its own for the theme, `AppTheme.of(context).primary`, may never go by that of Material, and then what stands there says nothing about it. */
+  goesByRoles(kind) {
+    const { given, [kind]: own } = this.constants()
+    return !Object.keys(own).some((name) => Object.hasOwn(given, name.split('.')[0])) || [...this.cache.values()].some((mod) => mod.dart && rolesUsed(mod)[kind])
   }
 
   /** The names that the project has for its colours go before those of the theme. */
   colors() {
     if (this.options.colors) return Object.fromEntries(this.options.colors.map((name) => [name, `var(--color-${name})`]))
-    return { ...this.constants().colors, ...Object.fromEntries(rolesOf(this.drawn('ColorScheme'))) }
+    return { ...this.constants().colors, ...(this.goesByRoles('colors') && Object.fromEntries(rolesOf(this.drawn('ColorScheme')))) }
   }
 
   /** Themes of an app are made in the code, and cannot be changed here yet. */
