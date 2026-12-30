@@ -511,10 +511,10 @@ test('копия для запуска берёт эти пакеты, и её �
   assert.equal(packages.find((one) => one.name === 'store').rootUri, pathToFileURL(path.join(dir, '.dart_tool/tasweer/store')).href)
   for (const name of ['main', 'bridge', 'phone', 'line', 'place', 'version']) assert.match(fs.readFileSync(path.join(dir, `lib/tasweer_bridge/${name}.dart`), 'utf8'), /^\/\/ @dart=3\.8\n/, name)
   const start = () => fs.readFileSync(path.join(dir, 'lib/tasweer_bridge/main.dart'), 'utf8')
-  assert.match(start(), /^void main\(\) \{\n {2}standIn/m)
+  assert.match(start(), /^Future<void> main\(\) async \{\n {2}await unpack\(\);\n {2}standIn/m)
   // The app does not wait for the engine that it calls, so that one is there first.
   put('.dart_tool/package_config.json', JSON.stringify({ ...config, flutterRoot: configOf(other).flutterRoot, packages: [...config.packages.filter((one) => one.name !== 'store'), store] }))
   put('lib/main.dart', "import 'dart:ffi';\nfinal open = library.lookupFunction<Int Function(), int Function()>('sqlite3_open_v2');\nvoid main() => open();\n")
   new Shadow({ root, dir, sdk: path.join(root, 'sdk'), name: 'shop', entry: 'lib/main.dart', scripts: [] }).make({ takesArgs: false })
-  assert.match(start(), /^import 'bases\.dart';\nimport 'bridge\.dart';\n[^]*^Future<void> main\(\) async \{\n {2}await haveMachine\(\);\n {2}standIn/m)
+  assert.match(start(), /^import 'bases\.dart';\nimport 'bridge\.dart';\n[^]*^Future<void> main\(\) async \{\n {2}await unpack\(\);\n {2}await haveMachine\(\);\n {2}standIn/m)
 })

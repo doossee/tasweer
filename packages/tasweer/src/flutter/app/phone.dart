@@ -24,6 +24,7 @@ import 'views.dart';
 external _Page get _page;
 
 extension type _Page._(JSObject _) implements JSObject {
+  external JSPromise<JSAny?> get ready;
   external _Shelf get files;
   external bool get isOnline;
   external String get language;
@@ -41,7 +42,7 @@ extension type _Got._(JSObject _) implements JSObject {
   external factory _Got({int status, String kind, JSUint8Array bytes});
 }
 
-/// Where the files of the app are. They stay there when it starts anew.
+/// Where the files of the app are. They stay there when it starts anew, and when the page does. See shelf.js.
 extension type _Shelf._(JSObject _) implements JSObject {
   /// Below zero when there is no such file.
   external int size(String path);
@@ -49,6 +50,7 @@ extension type _Shelf._(JSObject _) implements JSObject {
   external void write(String path, JSUint8Array bytes);
   external void put(String path, int at, JSUint8Array part);
   external void cut(String path, int size);
+  external void move(String path, String to);
   external void drop(String path);
   external int since(String path);
   external JSArray<JSString> names();
@@ -56,6 +58,11 @@ extension type _Shelf._(JSObject _) implements JSObject {
 
 /// Gives a message of the app to its plugins.
 typedef Pass = Future<void> Function(String channel, ByteData? data, ui.PlatformMessageResponseCallback? answer);
+
+/// Brings the files that the app has kept until now. It counts on them from its first line on.
+Future<void> unpack() async {
+  await _page.ready.toDart;
+}
 
 /// Comes before all else. [phone] is what the app is used on and [town] is where, and [pass] is there when some of its plugins have something for browsers.
 void standIn({required TargetPlatform phone, required Town town, bool isOnlyThere = false, Pass? pass}) {
@@ -293,9 +300,9 @@ class _File extends _Thing implements File {
   Future<File> copy(String newPath) async => copySync(newPath);
   @override
   File renameSync(String newPath) {
-    final File next = copySync(newPath);
-    deleteSync();
-    return next;
+    if (!existsSync()) throw _gone();
+    _page.files.move(_place, _whole(newPath));
+    return _File(newPath);
   }
 
   @override
@@ -509,8 +516,7 @@ class _Folder extends _Thing implements Directory {
   @override
   Directory renameSync(String newPath) {
     for (final String name in _names) {
-      _page.files.write('${_whole(newPath)}${name.substring(_place.length)}', _page.files.read(name)!);
-      _page.files.drop(name);
+      _page.files.move(name, '${_whole(newPath)}${name.substring(_place.length)}');
     }
     return _Folder(newPath);
   }

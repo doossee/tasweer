@@ -1,26 +1,13 @@
 // Databases of an app: the engine is SQLite itself, its files are those of the app, and what a plugin has for phones is asked in the words of that plugin.
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import { test } from 'node:test'
-import vm from 'node:vm'
 import bring from '@sqlite.org/sqlite-wasm'
+import { Shelf } from '../src/flutter/app/shelf.js'
 import { Sqflite } from '../src/flutter/app/sqflite.js'
 import { begin, openBase, whole } from '../src/flutter/app/sqlite.js'
 
-const PHONE = fs.readFileSync(new URL('../src/flutter/app/phone.js', import.meta.url), 'utf8')
 /** The files of the app, as its page has them. */
-function shelf() {
-  const window = { fetch() {}, XMLHttpRequest: class {}, WebSocket: class {} }
-  class HTMLMediaElement {
-    get src() {
-      return ''
-    }
-    set src(_) {}
-  }
-  vm.runInNewContext(PHONE, { window, HTMLMediaElement, Uint8Array, URL, document: { currentScript: { src: 'http://localhost/phone.js' }, baseURI: 'http://localhost/' }, location: { origin: 'http://localhost' } })
-  return window.tasweerPhone.files
-}
-const files = shelf()
+const files = new Shelf()
 const engine = await begin(files, async () => ({ default: bring }))
 
 /** A plugin with a database, and short ways to ask it. */

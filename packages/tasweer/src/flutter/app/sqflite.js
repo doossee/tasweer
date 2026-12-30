@@ -190,7 +190,7 @@ export class Sqflite {
   /** Makes the folder that a file is in. It is known by a name with a slash at the end. */
   #makeWay(path) {
     const folder = path.slice(0, path.lastIndexOf('/') + 1)
-    if (![...this.files.kept.keys()].some((name) => name.startsWith(folder))) this.files.write(folder, new Uint8Array(0))
+    if (!this.files.names().some((name) => name.startsWith(folder))) this.files.write(folder)
   }
 
   /** What the package asks of the phone and not of a database, by the names that it has for it. */

@@ -30,8 +30,11 @@ type Mirror = {
   reopen(): void
 }
 export type Behind = 'opens' | 'closes'
-/** An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. `files` are the places of the project that have led to that, and `said` is what the app has written down so far. */
-export type Start = { state: 'comes' | 'failed' | 'waits'; problem: string | null; files: string[]; said: string[] }
+/**
+ * An app `comes`, or it has `failed` before its first page over the `problem`, or it only `waits` for what does not come. `files` are the places of the project that have led to that, and `said` is what the app has
+ * written down so far. One that `hasPast` has been open here before and has kept something, and may stumble over that.
+ */
+export type Start = { state: 'comes' | 'failed' | 'waits'; problem: string | null; files: string[]; said: string[]; hasPast?: boolean }
 /** How an app is, beside its page. One that is `unbuilt` shows an older code. */
 export type Condition = { unbuilt: boolean; behind: Behind | null; start: Start | null }
 export const WELL: Condition = { unbuilt: false, behind: null, start: null }
@@ -40,6 +43,8 @@ export const conditionNow = (was: Condition, told: Condition | null = null): Con
   const now = told ?? WELL
   return was.unbuilt === now.unbuilt && was.behind === now.behind && was.start === now.start ? was : now
 }
+/** When its page opens the next time, the app begins as if it had just been installed: its databases, files and settings are gone. See packages/tasweer/src/flutter/app/phone.js. */
+export const forgetPast = () => sessionStorage.setItem('tasweer-forget', 'on')
 export const mirrorOf = (doc: Document | null | undefined) => (doc?.defaultView as { tasweerMirror?: Mirror } | null | undefined)?.tasweerMirror ?? null
 
 /** Where these elements are. */

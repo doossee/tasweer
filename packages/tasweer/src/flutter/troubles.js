@@ -3,7 +3,7 @@
 const LONG = 2000
 const short = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text)
 
-/** @typedef {{ state: 'failed' | 'waits', problem?: string | null, files?: string[], said?: string[] }} Start as the page of the app knows it, see mirror.js */
+/** @typedef {{ state: 'failed' | 'waits', problem?: string | null, files?: string[], said?: string[], hasPast?: boolean }} Start as the page of the app knows it, see mirror.js */
 
 /**
  * What Claude hears of an app that has ended before its first page, or that waits there for something that does not come.
@@ -12,16 +12,17 @@ const short = (text, most) => (text.length > most ? `${text.slice(0, most)}…` 
  * @param {string[]} [without] packages whose part for browsers could not be built, and the app goes without it
  * @returns {{ text: string, again: string, details: string }} the words of the talk, those for the next time, and what the person does not have to read
  */
-export function stuck({ state, problem, files = [], said = [] }, isOnlyThere, without = []) {
+export function stuck({ state, problem, files = [], said = [], hasPast = false }, isOnlyThere, without = []) {
   const waits = state === 'waits' && !problem
   return {
     text: waits ? 'Первого экрана приложения всё нет: похоже, оно чего-то ждёт. Найди, чего, и исправь.' : 'Приложение останавливается до первого экрана. Найди причину и исправь.',
     again: waits ? 'Первого экрана всё ещё нет, приложение чего-то ждёт.' : 'Приложение всё ещё останавливается до первого экрана.',
     details: [
-      `Приложение открыто в Tasweer, а там оно работает в браузере. ${isOnlyThere ? 'Собирали его только для телефона. ' : ''}kIsWeb в нём true, а Platform и defaultTargetPlatform отвечают как на телефоне. Файлы и папки у него есть, но лежат в памяти страницы. Вместо плагинов телефона отвечает Tasweer: разрешения даны, а контактов, покупок и уведомлений нет. Плагины, которых он не знает, отвечают null или false.`,
+      `Приложение открыто в Tasweer, а там оно работает в браузере. ${isOnlyThere ? 'Собирали его только для телефона. ' : ''}kIsWeb в нём true, а Platform и defaultTargetPlatform отвечают как на телефоне. Файлы, папки и базы данных у него есть, они лежат в браузере и остаются до следующего запуска. Вместо плагинов телефона отвечает Tasweer: разрешения даны, а контактов, покупок и уведомлений нет. Плагины, которых он не знает, отвечают null или false.`,
       problem && `Ошибка: ${short(String(problem), LONG)}`,
       files.length > 0 && `Место в коде, от ближнего к дальнему: ${files.slice(0, 8).join(', ')}`,
       said.length > 0 && `Что приложение написало в консоль до этого:\n${short(said.join('\n'), LONG)}`,
+      hasPast && 'Приложение здесь уже открывали, и в браузере лежит то, что оно тогда сохранило: базы, файлы, настройки. Если дело в них, так и скажи: человек очистит их одной кнопкой, и код менять не нужно.',
       without.length > 0 && `Эти пакеты для браузера не собираются, и здесь приложение идёт без них: ${without.join(', ')}. Чаще всего их версии не подходят к остальным.`,
       'Сделай так, чтобы в браузере приложение обходилось без того, что здесь не работает, и доходило до первого экрана, а на телефоне всё осталось как было. Обычно для этого хватает проверки kIsWeb вокруг запуска одного сервиса.',
     ].filter(Boolean).join('\n\n'),

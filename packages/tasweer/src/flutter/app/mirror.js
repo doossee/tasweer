@@ -715,7 +715,7 @@
     flag('app')
   }
   const stop = (state) => {
-    start = { ...start, state }
+    start = { ...start, state, hasPast: tasweerPhone.hasPast }
     bare()
     // What is left of an earlier start is not there any more.
     show('[]', last[1])

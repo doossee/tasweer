@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import bring from '@sqlite.org/sqlite-wasm'
 import { machineOf, shapeOf } from '../src/flutter/app/native.js'
+import { Shelf } from '../src/flutter/app/shelf.js'
 import { begin } from '../src/flutter/app/sqlite.js'
 import { ffiOf, isNative, withNative } from '../src/flutter/ffi.js'
 
@@ -92,16 +93,8 @@ test('типы Dart говорят движку, что ему дают и чт�
 })
 
 /** An engine with an empty shelf, and short ways to ask it as the package does. */
-async function library(kept = new Map()) {
-  const putIn = (file, at, part) => {
-    if (at + part.length > file.bytes.length) file.bytes = Uint8Array.from({ length: (at + part.length) * 2 }, (_, i) => file.bytes[i] ?? 0)
-    file.bytes.set(part, at)
-    file.size = Math.max(file.size, at + part.length)
-  }
-  const cutOff = (file, size) => {
-    file.size = size
-  }
-  const machine = machineOf(await begin({ kept, putIn, cutOff }, async () => ({ default: bring })))
+async function library(files = new Shelf()) {
+  const machine = machineOf(await begin(files, async () => ({ default: bring })))
   const call = (name, type, ...told) => machine.run(machine.find(name), type, told)
   const place = (bytes) => {
     const at = call('malloc', '(IntPtr) => Pointer<Void>', bytes.length)
@@ -182,21 +175,21 @@ test('движок зовёт функции приложения', async () => 
 })
 
 test('приложение начинается заново: базы на месте, а прежний движок их больше не трогает', async () => {
-  const kept = new Map()
-  const before = await library(kept)
+  const files = new Shelf()
+  const before = await library(files)
   const { db } = before.open('/phone/databases/shop.db')
   before.does(db, 'CREATE TABLE goods (name TEXT)')
   before.does(db, "INSERT INTO goods VALUES ('Хлеб')")
   before.does(db, 'BEGIN IMMEDIATE')
   before.does(db, "INSERT INTO goods VALUES ('Не записан')")
   before.machine.end()
-  const now = await library(kept)
+  const now = await library(files)
   const { db: again } = now.open('/phone/databases/shop.db')
   assert.deepEqual(now.row(again, 'SELECT group_concat(name) FROM goods'), ['Хлеб'])
   // What nobody has any more is given back at some later time, and by then the files belong to others.
-  const { size, at } = kept.get('/phone/databases/shop.db')
+  const shop = files.read('/phone/databases/shop.db')
   assert.equal(before.does(db, 'COMMIT'), 0)
-  assert.deepEqual([kept.get('/phone/databases/shop.db').size, kept.get('/phone/databases/shop.db').at], [size, at])
+  assert.deepEqual(files.read('/phone/databases/shop.db'), shop)
   assert.equal(now.does(again, "INSERT INTO goods VALUES ('Мёд')"), 0)
   assert.deepEqual(now.row(again, 'SELECT group_concat(name) FROM goods'), ['Хлеб,Мёд'])
 })

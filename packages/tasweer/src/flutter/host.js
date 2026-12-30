@@ -12,6 +12,7 @@ import { isDart } from '../dart/module.js'
 import { openDesk } from '../desk.js'
 import { BuildError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
+import { portsFor } from '../registry.js'
 import { isPicture } from '../sources.js'
 import { watch } from '../watch.js'
 import { assetsIn, isTaken } from './assets.js'
@@ -31,7 +32,7 @@ const NEWS = '/__tasweer/flutter/news'
 const scripts = (...names) => new Map(names.map((name) => [`/__tasweer/flutter/${name}.js`, fileURLToPath(new URL(`./app/${name}.js`, import.meta.url))]))
 /** What the page of the app begins with, and what it asks for later. */
 const SCRIPTS = scripts('flate', 'phone', 'mirror')
-const LATER = scripts('sqlite', 'sqflite', 'native')
+const LATER = scripts('shelf', 'sqlite', 'sqflite', 'native')
 /** The files of the database engine. */
 const ENGINE = /^\/__tasweer\/flutter\/sqlite\/([\w-]+\.(?:mjs|wasm))$/
 const engineAt = (name) => path.join(path.dirname(createRequire(import.meta.url).resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')), name)
@@ -41,16 +42,31 @@ const ASSETS = '/assets/'
 /** Before Flutter 3.44 these have the address of the tool in them, and a page may not read from another server than its own. */
 const NAMES = /^\/(main_module\.bootstrap\.js|reloaded_sources\.json)(\?|$)/
 
-/** A port that nobody has, this one if it is free. */
-const freePort = (wanted = 0) =>
+/** Any port that nobody has. */
+const freePort = () =>
   new Promise((done, failed) => {
     const server = net.createServer()
-    server.once('error', (error) => (wanted ? freePort().then(done, failed) : failed(error)))
-    server.listen(wanted, '127.0.0.1', () => {
+    server.once('error', failed).listen(0, '127.0.0.1', () => {
       const { port } = server.address()
       server.close(() => done(port))
     })
   })
+/** Whether somebody answers there. */
+const isBusy = (port) =>
+  new Promise((done) => {
+    const line = net.connect(port, 'localhost')
+    line.once('error', () => done(false)).once('connect', () => {
+      line.destroy()
+      done(true)
+    })
+  })
+/** The first of them that nobody has. */
+async function freeOf(ports) {
+  for (const port of ports) if (!(await isBusy(port))) return port
+  return freePort()
+}
+/** From here on an app looks for a port of its own. */
+const FIRST = 5273
 
 const isText = (file) => /\.(arb|json|ya?ml|txt|md|html?|csv|css|js|xml|svg)$/.test(file)
 /** `3.12`, as an app says it of itself. */
@@ -373,7 +389,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     })
     for (const [one, other] of [[socket, upstream], [upstream, socket]]) one.on('error', () => other.destroy())
   })
-  const open = await freePort(port || 5273)
+  const open = await freeOf(port ? [port] : portsFor(root, FIRST))
   await new Promise((done, failed) => server.once('error', failed).listen(open, '127.0.0.1', done))
   const address = `http://localhost:${open}${base}`
   answers(address)

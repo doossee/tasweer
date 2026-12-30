@@ -1,10 +1,8 @@
 // SQLite, for an app that counts on the one that every phone has. It is the engine of its makers, and here it learns to keep databases among the files of the app: an app looks whether one is there,
-// copies a first one out of what it brings along, and takes them away. See phone.js for those files.
+// copies a first one out of what it brings along, and takes them away. See shelf.js for those files.
+import { empty } from './shelf.js'
 
-/**
- * @typedef {{ bytes: Uint8Array, size: number, at: number }} Kept a file. `bytes` may be longer than it is
- * @typedef {{ kept: Map<string, Kept>, putIn: (file: Kept, at: number, part: Uint8Array) => void, cutOff: (file: Kept, size: number) => void }} Files
- */
+/** @typedef {import('./shelf.js').Shelf} Files */
 
 /** How far a file is held. Several may read it. Who wants to write says so, waits for them to end, and is alone with it then. */
 const [READS, MEANS_TO_WRITE, WAITS] = [1, 2, 3]
@@ -29,7 +27,7 @@ export function whole(path) {
  * @param {any} sqlite3
  * @param {Files} files
  */
-function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
+function keepAmong({ capi, wasm, vfs }, files) {
   const { SQLITE_BUSY: BUSY, SQLITE_CANTOPEN, SQLITE_IOERR_SHORT_READ, SQLITE_NOTFOUND } = capi
   /** What is open, by the numbers that the engine has for it. */
   const open = new Map()
@@ -56,11 +54,11 @@ function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
       return SQLITE_IOERR_SHORT_READ
     },
     xWrite(id, from, size, at) {
-      putIn(open.get(id).file, Number(at), wasm.heap8u().subarray(from, from + size))
+      files.putIn(open.get(id).file, Number(at), wasm.heap8u().subarray(from, from + size))
       return 0
     },
     xTruncate(id, size) {
-      cutOff(open.get(id).file, Number(size))
+      files.cutOff(open.get(id).file, Number(size))
       return 0
     },
     xSync: () => 0,
@@ -147,14 +145,10 @@ function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
       methods: {
         xOpen(_, at, id, flags, out) {
           const name = at ? nameAt(at) : null
-          let file = name && kept.get(name)
-          if (!file) {
-            if (name && !(flags & capi.SQLITE_OPEN_CREATE)) return SQLITE_CANTOPEN
-            file = { bytes: new Uint8Array(0), size: 0, at: Date.now() }
-            // One that the engine only works with has no name.
-            if (name) kept.set(name, file)
-          }
-          open.set(id, { file, holds: 0, spots: [] })
+          const known = name && files.known(name)
+          if (name && !known && !(flags & capi.SQLITE_OPEN_CREATE)) return SQLITE_CANTOPEN
+          // One that the engine only works with has no name.
+          open.set(id, { file: known || (name ? files.write(name) : empty()), holds: 0, spots: [] })
           const one = new capi.sqlite3_file(id)
           one.$pMethods = io.pointer
           one.dispose()
@@ -162,11 +156,11 @@ function keepAmong({ capi, wasm, vfs }, { kept, putIn, cutOff }) {
           return 0
         },
         xDelete(_, at) {
-          kept.delete(nameAt(at))
+          files.drop(nameAt(at))
           return 0
         },
         xAccess(_, at, flags, out) {
-          const file = kept.get(nameAt(at))
+          const file = files.known(nameAt(at))
           wasm.poke32(out, file && (file.size > 0 || flags !== capi.SQLITE_ACCESS_EXISTS) ? 1 : 0)
           return 0
         },

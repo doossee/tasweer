@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { AppWindow, ArrowLeft, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eraser, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
@@ -55,7 +55,7 @@ import { useWindow } from "@/lib/heard"
 import { commandOf, COMMANDS, isTyping, lettersFor, nameKeys, PRESS, pressOf, useKeyName, type CommandId, type Keys } from "@/lib/keys"
 import { faceOf, iconIn, rowOf, sizesIcons, swapsFor, told as toldTo, tryIcon, unsized, useIcon } from "@/lib/icons"
 import { useKept } from "@/lib/kept"
-import { type Condition, conditionNow, isFlutter, isHolder, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
+import { type Condition, conditionNow, forgetPast, isFlutter, isHolder, mirrorOf, plainTrouble, WELL } from "@/lib/flutter"
 import { codeName, isOfDart } from "@/lib/glyphs"
 import { fixedLook, isStaged, onlyIn, rootOf, slotOf } from "@/lib/kinds"
 import type { Area, List } from "@/lib/list"
@@ -1186,6 +1186,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       else location.replace(path)
     }
   }
+  /** Only an app keeps things in a place that nobody but Tasweer can clear for it. */
+  const startOver = isFlutter(model)
+    ? () => {
+        forgetPast()
+        reload()
+        say("Данные приложения удалены, оно начинает как после установки")
+      }
+    : undefined
   const pickState = (next: PageState) => {
     keepState(next)
     setPageState(next)
@@ -1425,6 +1433,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     ...SCREENS.filter((s) => s.value !== view).map((s): Item => ({ id: `screen ${s.value}`, label: `Экран: ${s.label.toLowerCase()}`, words: "размер ширина устройство", icon: s.icon, run: () => setView(s.value) })),
     ...ORDER.filter((s) => s !== pageState).map((s): Item => ({ id: `state ${s}`, label: `Состояние: ${STATES[s].label.toLowerCase()}`, words: STATES[s].note, icon: CircleDashed, run: () => pickState(s) })),
     { id: "reload", label: "Обновить страницу", words: "перезагрузить заново", icon: RotateCw, run: reload },
+    ...(startOver ? [{ id: "start-over", label: "Очистить данные приложения", words: "удалить сбросить базу файлы настройки кэш память вход выйти установка начать заново", icon: Eraser, run: startOver }] : []),
     ...(model.edits.some((e) => !e.stale) && !busy && !checking
       ? [
           { id: "apply", label: "Применить правки", words: "записать сохранить в код", icon: Check, run: () => void tryApply() },
@@ -1455,7 +1464,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       clip={Boolean(clip) || canAsk()}
       look={Boolean(look)}
       actions={actions}
-      doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload }}
+      doing={{ ...doing, ...clipboard, paste: () => void pasteAny(), ask: () => askClaude(), whole: onThing.leave, reload, startOver }}
       onSelect={pick}
       onSelectAll={selectAll}
     />
@@ -1913,6 +1922,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 {model.edits.length > 0 && (
                   <Button size="sm" variant="secondary" disabled={busy || !model.canUndo} onClick={() => send("undo")}>
                     Вернуть как было
+                  </Button>
+                )}
+                {stuckAt.hasPast && (
+                  <Button size="sm" variant="secondary" title="Базы, файлы и настройки, которые приложение сохранило здесь раньше. Оно начнёт как после установки." onClick={startOver}>
+                    Очистить данные
                   </Button>
                 )}
                 <Button size="sm" disabled={busy || Boolean(starter && isWorking(starter))} onClick={fixStart}>

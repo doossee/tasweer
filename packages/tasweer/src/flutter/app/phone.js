@@ -161,68 +161,61 @@
 
   // --- What Dart asks of a phone ------------------------------------------------------------------------------------------------------
 
-  /**
-   * The files of the app, by their places. A folder is one with a slash at the end. They are there for as long as the page is, however often the app starts anew.
-   * `bytes` may be longer than the file, for it to grow.
-   */
-  const kept = new Map()
+  /** The files of the app, once they are there. See shelf.js. */
+  let files = null
   /** A file that a person has picked is known to a page by an address, `blob:http://…`, and an app takes that for its place. */
   const picked = (path) => {
     const address = path.replace(/^\/blob:(https?):\//, 'blob:$1://')
-    if (address === path) return undefined
+    if (address === path) return null
     const asking = new Asking()
     try {
       asking.open('GET', address, false)
       asking.overrideMimeType('text/plain; charset=x-user-defined')
       asking.send()
     } catch {
-      return undefined
+      return null
     }
-    files.write(path, Uint8Array.from(asking.responseText, (one) => one.charCodeAt(0)))
-    return kept.get(path)
+    return Uint8Array.from(asking.responseText, (one) => one.charCodeAt(0))
   }
   /** The other way around, a file of the phone may be asked for by its place, `/phone/cache/photo.png`, as if that were an address. */
   function shelved(address) {
     const url = URL.canParse(address, document.baseURI) ? new URL(address, document.baseURI) : null
-    const one = (url?.origin === location.origin || url?.protocol === 'file:') && url.pathname.startsWith('/phone/') ? kept.get(decodeURIComponent(url.pathname)) : null
+    const one = (url?.origin === location.origin || url?.protocol === 'file:') && url.pathname.startsWith('/phone/') ? files?.known(decodeURIComponent(url.pathname)) : null
     return one ? new Blob([one.bytes.subarray(0, one.size)]) : null
   }
-  const files = {
-    kept,
-    size: (path) => (kept.get(path) ?? picked(path))?.size ?? -1,
-    read(path, from = 0, to = Infinity) {
-      const one = kept.get(path) ?? picked(path)
-      return one ? one.bytes.slice(from, Math.min(to, one.size)) : null
-    },
-    /** Who has a file open goes on with the same one. */
-    write(path, bytes) {
-      const now = { bytes, size: bytes.length, at: Date.now() }
-      if (kept.has(path)) Object.assign(kept.get(path), now)
-      else kept.set(path, now)
-    },
-    /** Puts some of it at a place in the file. */
-    put: (path, at, part) => files.putIn(kept.get(path), at, part),
-    putIn(one, at, part) {
-      const size = Math.max(one.size, at + part.length)
-      if (size > one.bytes.length) {
-        const next = new Uint8Array(Math.max(size, one.bytes.length * 2))
-        next.set(one.bytes.subarray(0, one.size))
-        one.bytes = next
-      }
-      one.bytes.set(part, at)
-      Object.assign(one, { size, at: Date.now() })
-    },
-    /** Makes it as long as that. */
-    cut: (path, size) => files.cutOff(kept.get(path), size),
-    cutOff(one, size) {
-      const next = new Uint8Array(size)
-      next.set(one.bytes.subarray(0, Math.min(size, one.size)))
-      Object.assign(one, { bytes: next, size, at: Date.now() })
-    },
-    drop: (path) => void kept.delete(path),
-    since: (path) => kept.get(path)?.at ?? 0,
-    names: () => [...kept.keys()],
+
+  /** By this the editor says that the app is to begin as if it had just been installed. */
+  const FORGET = 'tasweer-forget'
+  /** What the editor keeps for itself lies beside what the app does. */
+  const isApps = (key) => !key.startsWith('tasweer-')
+  const later = (ms) => new Promise((done) => setTimeout(done, ms))
+  async function forget() {
+    for (const key of Object.keys(localStorage).filter(isApps)) localStorage.removeItem(key)
+    const gone = ({ name }) => new Promise((done) => Object.assign(indexedDB.deleteDatabase(name), { onsuccess: done, onerror: done }))
+    // One that is open in another page may stay until that is closed.
+    await Promise.race([Promise.all((await indexedDB.databases()).map(gone)), later(3000)])
+    for (const name of await caches.keys()) await caches.delete(name)
   }
+  /** Whether the app has been here before and has left something. It may be that which it stumbles over now. */
+  let hasPast = false
+  async function openFiles() {
+    // Two pages of the app may begin at once, and what the first of them has kept by then is not what has to go.
+    if (sessionStorage.getItem(FORGET)) {
+      await navigator.locks.request(FORGET, async () => {
+        if (!sessionStorage.getItem(FORGET)) return
+        await forget()
+        sessionStorage.removeItem(FORGET)
+      })
+    }
+    const { Shelf } = await import('/__tasweer/flutter/shelf.js')
+    files = new Shelf(picked)
+    const bases = await indexedDB.databases()
+    hasPast = bases.length > 0 || Object.keys(localStorage).some(isApps)
+    await files.open()
+  }
+  const ready = openFiles().catch((error) => console.warn(`Tasweer cannot keep the files of the app: ${error.message}`))
+  for (const what of ['pointerdown', 'keydown']) addEventListener(what, ({ isTrusted }) => isTrusted && files?.use(), true)
+
   const libraryOf = (name) => window.dartDevEmbedder?.importLibrary(name)
 
   /** The database engine that every phone has. It is brought when an app first asks for it. See sqlite.js. */
@@ -247,7 +240,14 @@
 
   window.tasweerPhone = {
     home,
-    files,
+    /** Resolves when `files` are there. */
+    ready,
+    get files() {
+      return files
+    },
+    get hasPast() {
+      return hasPast
+    },
     sayBriefly,
     get isOnline() {
       return navigator.onLine

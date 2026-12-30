@@ -101,9 +101,10 @@ function broughtBy(from, files) {
 
 /**
  * Packages that ask servers. What they use for that on a phone does its work here too, see app/line.dart, and an app counts on it: it lets a certificate of its own through, or adds to what the first words
- * of a web socket say. In an app that is only for phones they are the ones of a phone, and so are the plugins that have nothing here for a browser. Databases lie among the files of the app, as there.
+ * of a web socket say. In an app that is only for phones they are the ones of a phone, and so are the plugins that have nothing here for a browser. Databases and logs lie among the files of the app, as
+ * there, and what these packages have for browsers only refuses to open a file.
  */
-const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common'])
+const AS_THERE = new Set(['http', 'dio', 'dio_cookie_manager', 'cookie_jar', 'web_socket', 'web_socket_channel', 'socket_io_client', 'universal_io', 'grpc', 'sqflite_common', 'sembast', 'logger'])
 /** Those that call a library for processors by themselves, and have an engine here for it: see ffi.js. They do their work on other threads too. */
 const ON_MACHINE = new Set(['sqlite3', 'drift', 'drift_flutter', 'sqlite_async', 'sqflite_common_ffi'])
 

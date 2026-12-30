@@ -142,8 +142,9 @@ ${this.stands.needsMachine ? "import 'bases.dart';\n" : ''}import 'bridge.dart';
 import 'phone.dart';
 import 'version.dart';
 
-${this.stands.needsMachine ? 'Future<void>' : 'void'} main(${takesArgs ? 'List<String> args' : ''}) ${this.stands.needsMachine ? 'async {\n  await haveMachine();' : '{'}
-  standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
+Future<void> main(${takesArgs ? 'List<String> args' : ''}) async {
+  await unpack();
+${this.stands.needsMachine ? '  await haveMachine();\n' : ''}  standIn(${[used, here, ...(hasPlugins ? ['pass: plugins.webPluginRegistrar.handleFrameworkMessage'] : [])].join(', ')});
 ${parts.length ? `  beginWith(<void Function()>[${parts.map(({ made }, i) => `part${i}.${made}.registerWith`).join(', ')}]);\n` : ''}  begin(version, ${JSON.stringify(pathToFileURL(path.join(dir, 'lib')).href).replaceAll('$', '\\$')}, ${used}, ${['added: added', 'given: given', ...more].join(', ')});
   run(${takesArgs ? '() => (app.main as dynamic Function(List<String>))(args)' : 'app.main'});
 }

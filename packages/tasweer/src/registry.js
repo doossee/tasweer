@@ -37,6 +37,20 @@ export function register(project) {
 
 export const known = () => read().filter((p) => fs.existsSync(p.root))
 
+/**
+ * The ports to open a project at, the best one first. What its pages keep in the browser goes by the port. So it is the one that the project had the last time, and never one that another project has.
+ * @param {string} root
+ * @param {number} first
+ */
+export function* portsFor(root, first) {
+  const at = new Map(known().map((p) => [p.root, URL.canParse(p.url) ? Number(new URL(p.url).port) : 0]))
+  const own = at.get(root)
+  at.delete(root)
+  const others = new Set(at.values())
+  if (own >= first && !others.has(own)) yield own
+  for (let port = first; port < 65536; port++) if (port !== own && !others.has(port)) yield port
+}
+
 /** Whether another process has a project open at this address, whoever started it. A server that starts anew finds itself there. */
 export const isRunning = ({ root, url }, wait = 400) =>
   fetch(new URL('__tasweer/ping', url), { signal: AbortSignal.timeout(wait) }).then((r) => r.json()).then((r) => r.root === root && r.pid !== process.pid, () => false)
