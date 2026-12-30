@@ -294,6 +294,8 @@ export function lookOfAll(attrs, at, target) {
   const made = words(start - 0.5, '', (s, classes) => s.appendLeft(start, isSetting ? `class: '${classes}', ` : `class="${classes}" `))
   const own = attrs[0].isSetting === undefined ? null : found.map(({ spare }) => spare).find(Boolean)
   const spare = all.some(isPlain) ? undefined : (own ?? (isSetting === false ? undefined : made))
+  // `classes(() => badge({ tone: this.tone() }))` has all of it from elsewhere.
+  if (!spare && parts.every(({ ways }) => ways && !ways.some((way) => way?.classes))) return null
   return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
 }
 

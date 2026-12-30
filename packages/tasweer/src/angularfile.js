@@ -40,6 +40,8 @@ const id = (name) => ({ type: 'Identifier', name, ...NOWHERE })
 const offsetOf = ({ start, end }) => [start.offset, end.offset]
 const kindOf = (node) => node.constructor.name.replace(/^_/, '')
 const isBlank = (node) => kindOf(node) === 'Text' && !node.value.trim()
+/** The element that is all of this, whatever it asks before it is there. */
+const elementOf = (node) => (node.type === 'JSXElement' ? node : node.element)
 /** What makes nothing of its own on the page, or only hands on what it is given. */
 const UNMARKED = /^(ng-(content|template|container)|router-outlet|script|style|link)$/
 /** What the page has no tag for: whatever is in it stands in the block around. */
@@ -303,8 +305,8 @@ class Markup extends Places {
     return { type: 'CallExpression', callee: { type: 'MemberExpression', object: list, property: { type: 'Identifier', name: 'map', ...this.at(list.end, list.end) }, computed: false, ...this.at(list.start, list.end) }, arguments: [fn] }
   }
 
-  /** Words, and the values among them. */
-  texts(node, isElement) {
+  /** Words, and the values among them. In a `<textarea>` each sign like `&amp;` ends a piece of them, and a value is not told from words. */
+  texts(nodes, isElement) {
     const out = []
     let from = null
     let value = ''
@@ -312,12 +314,15 @@ class Markup extends Places {
       if (from !== null && to > from) out.push(hidden({ type: 'JSXText', value, ...this.at(from, to) }, { loose: !isElement }))
       ;[from, value] = [null, '']
     }
-    let last = node.sourceSpan.start.offset
-    for (const { parts, sourceSpan } of node.tokens) {
+    let last = nodes[0].sourceSpan.start.offset
+    for (const { parts, sourceSpan } of nodes.flatMap(({ tokens }) => tokens)) {
       const [start, end] = offsetOf(sourceSpan)
       if (parts[0] === '{{') {
         words(start)
         out.push(this.container(this.expression(start + 2, end - 2), start, end))
+      } else if (/\{\{[^]*\}\}/.test(parts[0])) {
+        words(start)
+        out.push(this.container(this.opaque(start, end), start, end))
       } else if (end > start) {
         from ??= start
         value += parts[0]
@@ -335,8 +340,11 @@ class Markup extends Places {
       const node = nodes[i]
       const [start, end] = offsetOf(node.sourceSpan)
       const kind = kindOf(node)
-      if (kind === 'Text') out.push(...this.texts(node, isElement))
-      else if (kind === 'Comment') out.push(this.container({ type: 'JSXEmptyExpression', raw: node.value, ...this.at(start, end) }, start, end))
+      if (kind === 'Text') {
+        const all = [node]
+        while (i + 1 < nodes.length && kindOf(nodes[i + 1]) === 'Text') all.push(nodes[++i])
+        out.push(...this.texts(all, isElement))
+      } else if (kind === 'Comment') out.push(this.container({ type: 'JSXEmptyExpression', raw: node.value, ...this.at(start, end) }, start, end))
       else if (kind === 'Expansion') out.push(this.container(this.opaque(start, end), start, end))
       else if (kind === 'LetDeclaration') out.push(this.named(node))
       else if (kind === 'Block') {
@@ -381,7 +389,7 @@ class Markup extends Places {
     const units = nodes.filter((n) => !isBlank(n) && kindOf(n) !== 'Comment')
     if (!isRow && units.length === 1 && !/^(Text|LetDeclaration)$/.test(kindOf(units[0]))) {
       const [one] = this.children(units, false)
-      if (one) return one.type === 'JSXExpressionContainer' ? one.expression : one
+      if (one) return one.type === 'JSXExpressionContainer' ? hidden(one.expression, { element: one.element }) : one
     }
     const bounds = (type, from, to) => ({ type, ...this.at(from, to) })
     return hidden({ type: 'JSXFragment', openingFragment: bounds('JSXOpeningFragment', open, open), closingFragment: bounds('JSXClosingFragment', close, close), children: this.children(nodes, false), ...this.at(open, close) }, { isBlock: true })
@@ -419,7 +427,8 @@ class Markup extends Places {
       if (!parts[1]) return whole(call)
       const empty = this.shown(parts[1])
       const both = whole({ type: 'LogicalExpression', operator: '??', left: call, right: empty })
-      if (empty.type === 'JSXElement') hidden(empty, { branch: { start: parts[1].start, end: parts[1].end, first: false, test: null, next: null, single: false, whole: both } })
+      const alone = elementOf(empty)
+      if (alone) hidden(alone, { branch: { start: parts[1].start, end: parts[1].end, first: false, test: null, next: null, single: false, whole: both } })
       return both
     }
     // `@defer` with what is there until it comes, and any block that only a newer Angular knows.
@@ -443,8 +452,8 @@ class Markup extends Places {
     }, null)
     const container = whole(made)
     const say = ({ said }) => (said.length ? said.map(({ text }) => text).join('; ') : null)
-    shown.forEach((one, i) => {
-      if (one.type !== 'JSXElement') return
+    shown.map(elementOf).forEach((one, i) => {
+      if (!one) return
       const [part, next] = [parts[i], parts[i + 1]]
       hidden(one, { branch: { start: part.start, end: part.end, first: i === 0, isSwitch, test: part.said[0]?.text ?? null, next: next ? { end: next.open, test: say(next) } : null, single: parts.length === 1, whole: container } })
     })

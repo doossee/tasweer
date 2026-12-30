@@ -128,6 +128,10 @@ test('текст пишется так, чтобы Angular не принял е�
   change('Hi &amp; bye', '&lt;b> &#123;x&#125; &amp; \\`&#64;if\\` $&#123;y&#125; \\\\', { type: 'text', id: 'h1', index: 0, value: '<b> {x} & `@if` ${y} \\' })
   change('Page {{', 'Стр. {{', { type: 'text', id: 'p', index: 0, value: 'Стр.' })
   changeFile('>Off<', '>Off &#64;home `now`<', { type: 'text', id: 'p', index: 0, value: 'Off @home `now`' })
+  // In these Angular ends the words at each sign, and leaves a value among them.
+  const area = '<textarea>Tea &amp; milk&#10;for {{ name }}</textarea>\n<textarea>Tea &amp; milk</textarea>\n'
+  const areas = [...parseModule('src/app/shelf.html', area).elements.values()]
+  assert.deepEqual(areas.map(({ texts }) => texts), [[{ index: 0, value: 'Tea & milk' }], [{ index: 0, value: 'Tea & milk' }]])
   const [said] = findLiterals('src/app/page.ts', PAGE, 'Nothing')
   assert.equal(writeLiteral(PAGE, said, 'No {thing}'), PAGE.replace('Nothing', 'No &#123;thing&#125;'))
 })
@@ -154,6 +158,10 @@ test('у компонента есть и вид собственного тег
   assert.deepEqual(look(made("  @HostBinding('class') look = 'rounded px-2';\n"))[2], ['rounded px-2'])
   assert.deepEqual(look(made("  @HostBinding('class')\n  get look(): string {\n    return `rounded ${TONES[this.tone]}`;\n  }\n"))[2], ['rounded', ['text-ok', 'text-bad']])
   assert.equal(look(made(''))[2], undefined, 'своего вида у тега может и не быть')
+  // All of it is in the variants, and there is no place for more.
+  const [badge, tag] = look(made('  constructor() {\n    classes(() => tagVariants({ tone: this.tone }));\n  }\n').replace(TONES, "const tagVariants = cva('rounded', { variants: { tone: { ok: 'text-ok', bad: 'text-bad' } } });\n"))
+  assert.deepEqual([tag.className ?? null, tag.hasClassName], [null, true])
+  assert.throws(() => play(fold(badge, []).draft, { uid: 'u', type: 'class', target: tag.id, changes: { '/mt': 'mt-4' } }), /собирается в коде/)
 })
 
 test('свойства получают имена и значения по правилам Angular', () => {
@@ -169,6 +177,12 @@ test('когда уходит одна из веток, условие оста�
   change("} @else if (size() === 'lg') {\n        <p>Page {{ size() }}</p>\n      }", '}', { type: 'remove', id: 'p' })
   change("        @case ('sm') {\n          <em>Small</em>\n        }\n", '', { type: 'remove', id: 'em' })
   changeFile('  <img src="a.png" alt="A">\n', '', { type: 'remove', id: 'img' })
+  // The only thing in its part may have a condition of its own.
+  const html = '@if (on) {\n  <b *ngIf="off">A</b>\n} @else {\n  <i *ngTemplateOutlet="b"></i>\n}\n@for (x of xs; track x) {\n  <p>B</p>\n} @empty {\n  <em *ngIf="on">C</em>\n}\n'
+  const without = (tag) => edited('src/app/shelf.html', html, { type: 'remove', id: tag })
+  assert.equal(without('b'), html.replace('@if (on) {\n  <b *ngIf="off">A</b>\n} @else {', '@if (!(on)) {'))
+  assert.equal(without('i'), html.replace(' @else {\n  <i *ngTemplateOutlet="b"></i>\n}', ''))
+  assert.equal(without('em'), html.replace(' @empty {\n  <em *ngIf="on">C</em>\n}', ''))
 })
 
 test('блок Angular переезжает, копируется и оборачивается', () => {
@@ -179,6 +193,8 @@ test('блок Angular переезжает, копируется и обора�
   change(button, `      <div class="flex gap-2">\n  ${button}      </div>\n`, { type: 'wrap', id: 'button', classes: 'flex gap-2' })
   changeFile('  <img src="a.png" alt="A">\n', '  <div class="flex">\n    <img src="a.png" alt="A">\n  </div>\n', { type: 'wrap', id: 'img', classes: 'flex' })
   assert.throws(() => edited('src/app/page.ts', PAGE, { type: 'move', id: 'li', place: { after: 'h1' } }), /повторяется из списка/)
+  // For Angular a paragraph ends where a block begins, and so its own end would be one too many.
+  assert.equal(edited('src/app/shelf.html', '<p>Go <a href="/">on</a></p>\n', { type: 'wrap', id: 'a', classes: 'flex' }), '<p>Go <span class="flex"><a href="/">on</a></span></p>\n')
 })
 
 test('на странице метки стоят в шаблоне, и он остаётся понятен Angular', () => {

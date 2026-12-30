@@ -114,6 +114,12 @@ const NOTHING = /^(Null|Boolean)Literal$/
 /** Whether a condition still has something to show when this block is gone. */
 const shows = (e, node) => e !== node && !NOTHING.test(e.type) && e.name !== 'undefined' && (!ways(e).length || ways(e).some((way) => shows(way, node)))
 
+/** A browser ends a paragraph where a block begins, and Angular and Svelte take that for a mistake. */
+function isInParagraph(mod, { parent }) {
+  const around = mod.elements.get(parent)
+  return Boolean(around) && ((around.node.said ?? around.tag) === 'p' || isInParagraph(mod, around))
+}
+
 /** Neighbours from the first to the last, with all that stands between them, as one piece of markup. */
 function run(mod, first, last) {
   if (first === last) return first.whole
@@ -309,7 +315,8 @@ const change = {
     const { branch } = element.node
     const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
     const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
-    around(s, mod, node, `<div ${dialectOf(mod).classWord}="${edit.classes}"${seat ? ` ${seat}` : ''}>`, '</div>', (text) => (seat ? seated(text, null) : text))
+    const tag = isInParagraph(mod, element) ? 'span' : 'div'
+    around(s, mod, node, `<${tag} ${dialectOf(mod).classWord}="${edit.classes}"${seat ? ` ${seat}` : ''}>`, `</${tag}>`, (text) => (seat ? seated(text, null) : text))
   },
   insert(s, mod, edit) {
     const locals = addImports(s, mod, edit.needs, edit.place)

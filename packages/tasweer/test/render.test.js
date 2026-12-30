@@ -176,6 +176,13 @@ test('empty and self-closing containers open up', () => {
 test('a block is wrapped in a row', () =>
   assert.match(run({ type: 'wrap', id: el('p').id, classes: 'flex gap-4' }), /<div className="flex gap-4">\n {8}<p>\n {10}One\n {10}two\n {8}<\/p>\n {6}<\/div>/))
 
+test('in a paragraph a wrap is no block', () => {
+  const code = 'const A = () => <p>Go <b>on</b></p>\n'
+  const mod = parseModule('a.jsx', code)
+  const draft = play(fold(mod, []).draft, { uid: 'u', type: 'wrap', id: [...mod.elements.keys()][1], classes: 'flex' })
+  assert.equal(output(mod, draft), 'const A = () => <p>Go <span className="flex"><b>on</b></span></p>\n')
+})
+
 test('neighbours are wrapped and copied together', () => {
   const mod = parseModule('t.tsx', `const A = ({ on }) => (
   <main>
