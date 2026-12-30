@@ -8,6 +8,7 @@ import { topNames } from './names.js'
 import { askedIn, speakersIn } from './phrases.js'
 import { read } from './syntax.js'
 import { bare, chosenIn, contextAt, fixedBy, madeIn, madeOnce, valueOf } from './values.js'
+import { coverOf, leadsTo, meet, topOf, ways } from './ways.js'
 
 export const isDart = (file) => /\.dart$/.test(file)
 
@@ -50,19 +51,6 @@ function kindOf(thing, tag, libraries) {
   }
   return kinds.get(thing) ?? tag
 }
-
-/** What a value may turn out to be: the ways of `a ? b : c`, of `if (a) b else c`, and what only stands in a widget that says its place. */
-export function ways(e) {
-  switch (e?.type) {
-    case 'Choice': case 'IfElement': return [e.yes, e.no].filter(Boolean)
-    case 'Brackets': case 'Maybe': case 'Sure': case 'As': case 'Const': return [e.value]
-    case 'Binary': return e.sign === '??' ? [e.left, e.right] : []
-    case 'Switch': return e.cases.map((c) => c.body)
-    case 'Call': return AROUND.has(madeIn(e)?.name) ? e.args.list.filter((a) => a.name === 'child').map((a) => a.value) : []
-  }
-  return []
-}
-export const leadsTo = (e, node) => e === node || ways(e).some((way) => leadsTo(way, node))
 
 /** Context of a widget that has no neighbours to change places with. */
 const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null, around: [] }
@@ -193,15 +181,27 @@ export function parseDart(file, code, draft = false) {
     return name && libraries.choicesOf(thing, told.kind)?.values.includes(name) ? name : undefined
   }
 
+  /** The one widget that a value is, whatever calls it goes through. */
+  const heldIn = (value) => {
+    const e = bare(value)
+    if (e?.type !== 'Call' || widgetOf(e)) return e?.type === 'Call' ? e : null
+    meet(e, { tree, unit, libraries })
+    return ways(e).length === 1 ? heldIn(ways(e)[0]) : null
+  }
   const visitWidget = (node, found, ctx) => {
     const { thing, way: how, tag, at } = found
     const args = node.args.list
     // One that only says where another stands is a part of that one.
     const inner = AROUND.has(tag) ? args.find((a) => a.name === 'child') : null
-    const held = inner && bare(inner.value)
-    if (held?.type === 'Call' && widgetOf(held)) {
-      const next = { ...ctx, way: { node: inner, up: { node: node.args, up: { node, up: ctx.way } } }, around: [...ctx.around, node] }
-      for (const arg of args) if (arg !== inner) visit(arg, { ...next, ...ALONE })
+    const held = inner && heldIn(inner.value)
+    if (held) {
+      const next = { ...ctx, way: { node, up: ctx.way }, around: [...ctx.around, node] }
+      for (let at = node.args; at !== held; ) {
+        const [on] = [...children(at)].filter((one) => one.start <= held.start && one.end >= held.end)
+        for (const other of children(at)) if (other !== on) visit(other, { ...next, ...ALONE, way: { node: at, up: next.way } })
+        next.way = { node: at, up: next.way }
+        at = on
+      }
       return visitWidget(held, widgetOf(held), next)
     }
     const { line, column } = placeAt(at.start)
@@ -252,7 +252,7 @@ export function parseDart(file, code, draft = false) {
       texts: (pieces ?? []).flatMap(({ words: text }, i) => (text?.trim() ? [{ index: i, value: text.trim() }] : [])),
       hasElements: false, dynamicText: Boolean(words) && (!pieces || pieces.some((p) => p.slot)),
       marked: true, node, mark, listNode: ctx.list, unitNode, whole, slot,
-      thing, how, told, around: ctx.around, words, pieces, nameAt: found.nameAt, at: at.start, way, holds: ctx.holds ?? null,
+      thing, how, told, around: ctx.around, cover: coverOf(way), top: topOf(way), words, pieces, nameAt: found.nameAt, at: at.start, way, holds: ctx.holds ?? null,
       takes: told.some((t) => CONTENT.test(t.name)) && !WHOLE.test(tag.split('.')[0]), alone: Boolean(slot) && !ctx.list,
     }
     const inFlex = Boolean(ctx.around.length || (row && /^(Row|Column|Flex)$/.test(ctx.parent?.tag)))
@@ -261,7 +261,7 @@ export function parseDart(file, code, draft = false) {
     if (isDressed(kind) || inFlex) {
       const { props: up, tag: holder } = ctx.parent ?? {}
       element.look = {
-        call: node, tag: kind, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : []))]), around: ctx.around,
+        call: node, tag: kind, told: new Set(told.map((t) => t.name)), needs: new Set([...told.filter((t) => t.required).map((t) => t.name), ...byPlace.flatMap((t, i) => (t.required ? i : []))]), around: ctx.around, cover: element.cover,
         inFlex, isAcross: holder === 'Row' || [up?.direction, up?.scrollDirection].includes('horizontal'), isFixed: Boolean(fixedBy(way)), hasScheme: Boolean(contextAt(way) && thingOf('Theme', null)),
         at: { code, scope: unit, libraries, way, abroad }, sizes: mod.sizes, colors: mod.colors,
       }
@@ -297,6 +297,7 @@ export function parseDart(file, code, draft = false) {
         mod.fills.push({ id: `${file}:${line}:${column}`, row: ctx.parent.id, tag: made.tag, node: fill.fill, at: made.at.start, way: ctx.parent.way })
         return visit(node.callee, next)
       }
+      meet(node, { tree, unit, libraries })
       if (LOOPS.test(node.callee.name) || /Builder(Delegate)?$/.test(madeIn(node)?.name)) next.loop = true
     }
     if (node.type === 'List') return visitRow(node, next)
@@ -352,7 +353,7 @@ function shownBy(node) {
   if (build.body.type === 'Block') build.body.list.forEach(visit)
   return found.filter(Boolean)
 }
-const firstOf = (e) => (e.type === 'Call' && !AROUND.has(madeIn(e)?.name) ? e : ways(e).map(firstOf).find(Boolean))
+const firstOf = (e) => (ways(e).length ? ways(e).map(firstOf).find(Boolean) : e.type === 'Call' ? e : null)
 
 /** What only the code can be told, and nothing that a person chooses. */
 const INNER = /^(key|controller|focusNode|restorationId|semantic\w*|debug\w*|tag|heroTag)$/i

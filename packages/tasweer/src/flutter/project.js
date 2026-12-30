@@ -212,7 +212,7 @@ export class FlutterProject extends Project {
 
   /** What only the server needs to know of a widget leads from one thing to the next without an end. */
   async infoOf(element, mod, mods) {
-    const { thing, how, told, around, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
+    const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
     const info = await super.infoOf(el, mod, mods)
     const { can, busy } = el.className ?? {}
     const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
@@ -542,7 +542,7 @@ export class FlutterProject extends Project {
     const there = this.live(home)
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
-    const whole = (!bare && element.whole) || (element.around[0] ?? element.node)
+    const whole = (!bare && element.whole) || element.top
     const { uses, names } = reach(live, whole, there, place)
     const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
     const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names)

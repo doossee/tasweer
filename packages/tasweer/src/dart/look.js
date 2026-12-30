@@ -9,8 +9,8 @@ import { argOf, bare, chosenIn, colorIn, colorOf, isSettled, madeIn, numberOf, p
 import { circle, color, number, size } from './measures.js'
 
 /**
- * A widget with a look of its own. `told` are the names of what its constructor takes, and `around` the widgets that only say how it stands among others: `Expanded(child: …)`.
- * @typedef {{ call: object, tag: string, told: Set<string>, needs: Set<string>, around: object[], inFlex: boolean, isAcross: boolean, isFixed: boolean, hasScheme: boolean, at: import('./values.js').Place, sizes: Map<string, number>, colors: Map<string, string | null> }} Dressed
+ * A widget with a look of its own. `cover` is the same with the calls that it goes through, `Card().animate()`. `told` are the names of what its constructor takes, and `around` the widgets that only say how it stands among others: `Expanded(child: …)`.
+ * @typedef {{ call: object, cover: object, tag: string, told: Set<string>, needs: Set<string>, around: object[], inFlex: boolean, isAcross: boolean, isFixed: boolean, hasScheme: boolean, at: import('./values.js').Place, sizes: Map<string, number>, colors: Map<string, string | null> }} Dressed
  * @typedef {{ text: string, isConst: boolean }} Written
  * @typedef {{ classes: string[], can: string[], busy?: string[] }} Read `can` are the properties that may be changed here, and `busy` those that the code picks itself
  * @typedef {{ props: string[], read(d: Dressed): Read, write(pen: import('./pen.js').Pen, d: Dressed, look: Map<string, string>, changed: string[]): void }} Part `look` are the classes that there will be, by what they are about
@@ -488,13 +488,13 @@ const share = {
     const isLoose = madeIn(own).name === 'Flexible' && chosenIn(argOf(own, 'fit')?.value) !== 'tight'
     return { classes: [isLoose ? 'flex-auto' : `flex-${n ?? 1}`], can: ['stretch'] }
   },
-  write(pen, { around, call }, look) {
+  write(pen, { around, cover }, look) {
     const own = around.findLast((one) => /^(Expanded|Flexible)$/.test(madeIn(one).name))
     const util = look.get('stretch')
     const name = !util || /^flex-(none|initial)$/.test(util) ? null : util === 'flex-auto' ? 'Flexible' : 'Expanded'
     const n = util?.match(/^flex-(\d+)$/)?.[1]
-    if (!name) return own && pen.unwrap(own, call)
-    if (!own) return pen.wrap(call, name, n && n !== '1' ? `flex: ${n}, ` : '')
+    if (!name) return own && pen.unwrap(own, bare(argOf(own, 'child').value))
+    if (!own) return pen.wrap(cover, name, n && n !== '1' ? `flex: ${n}, ` : '')
     const { start, end } = pen.classIn(own)
     pen.s.overwrite(start, end, name)
     pen.many(own, { flex: n && n !== '1' ? n : undefined, fit: undefined })

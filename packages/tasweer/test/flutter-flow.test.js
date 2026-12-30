@@ -131,3 +131,54 @@ final ways = {'/': (BuildContext context) => const Frame(page: Feed()), '/feed':
   assert.deepEqual(kindOf('Own'), [['single', true, 2]])
   assert.deepEqual(kindOf('Frame'), [['reused', false, 2]])
 })
+
+const HELPERS = `import 'package:flutter/material.dart';
+
+class Model {}
+Widget wrapWithModel<T extends Model>({required T model, required Widget child, required VoidCallback updateCallback}) {
+  return Builder(builder: (context) => child);
+}
+Widget framed({required Widget child}) => Card(child: child);
+extension Moving on Widget {
+  Widget moving([int delay = 0]) => this;
+}
+`
+test('блок ходит вместе с вызовами, которые его только передают дальше', async () => {
+  const lab = await shop({ 'lib/helpers.dart': HELPERS })
+  const page = (widget) => {
+    lab.put(PAGE, pageWith(widget, { imports: `import 'helpers.dart';\n` }))
+    lab.project.load({ edits: [], sources: {} })
+    return lab.project.model()
+  }
+  const code = () => {
+    const text = lab.code(PAGE)
+    return text.slice(text.indexOf('return ') + 7, text.lastIndexOf(';\n  }\n}'))
+  }
+  const wrapped = (words) => `wrapWithModel(model: Model(), updateCallback: () {}, child: Text('${words}'))`
+
+  const { elements } = await page(`Column(children: [${wrapped('а')}, Text('б').moving(2), framed(child: Text('в')), true ? Text('г').moving() : Text('д')])`)
+  const texts = [0, 1, 2, 3, 4].map((n) => elements[lab.at(PAGE, 'Text', n)])
+  assert.deepEqual(texts.map(({ moves }) => moves), [true, true, false, true, true])
+  assert.ok(texts.every(({ parent }) => parent === lab.at(PAGE, 'Column')))
+
+  await lab.project.stage({ type: 'move', id: lab.at(PAGE, 'Text', 0), place: { after: lab.at(PAGE, 'Text', 1) } })
+  assert.equal(code(), `Column(children: [Text('б').moving(2), ${wrapped('а')}, framed(child: Text('в')), true ? Text('г').moving() : Text('д')])`)
+  await lab.project.stage({ type: 'remove', id: lab.at(PAGE, 'Text', 0) })
+  await lab.project.stage({ type: 'remove', id: lab.at(PAGE, 'Text', 2) })
+  assert.equal(code(), `Column(children: [${wrapped('а')}, framed(child: Text('в')), true ? const SizedBox.shrink() : Text('д')])`)
+
+  // What says how it stands among others goes around all of that.
+  const widened = async (widget, stretch, nth = 0) => {
+    await page(widget)
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Text', nth), changes: { '/stretch': stretch } })
+    return code()
+  }
+  assert.equal(await widened(`Row(children: [${wrapped('а')}])`, 'flex-1'), `Row(children: [Expanded(child: ${wrapped('а')})])`)
+  assert.equal(await widened(`Row(children: [Text('а').moving()])`, 'flex-2'), `Row(children: [Expanded(flex: 2, child: Text('а').moving())])`)
+  assert.equal(await widened(`Row(children: [Expanded(child: ${wrapped('а')})])`, null), `Row(children: [${wrapped('а')}])`)
+  assert.equal((await page(`Row(children: [Expanded(flex: 2, child: ${wrapped('а')})])`)).elements[lab.at(PAGE, 'Text')].className.classes, 'flex-2')
+  // In a stack there is no room to share.
+  await page(`Column(children: [Row(children: [Expanded(child: Text('а').moving())]), Stack(children: [Text('б')])])`)
+  await lab.project.stage({ type: 'move', id: lab.at(PAGE, 'Text', 0), place: { after: lab.at(PAGE, 'Text', 1) } })
+  assert.equal(code(), `Column(children: [Row(children: []), Stack(children: [Text('б'), Text('а').moving()])])`)
+})

@@ -135,7 +135,9 @@
   /** What of a text has gone from the code. A short word is one only when it is all of the text. */
   const goneFrom = (text) => {
     if (gone.has(text)) return [text, gone.get(text)]
-    return [...gone].find(([was]) => was.length > 3 && text.includes(was) && alone(was).test(text)) ?? null
+    // Words that have only been added to are in the new ones as well.
+    const isNew = ([was, is]) => Boolean(is?.includes(was) && text.includes(is))
+    return [...gone].find((words) => words[0].length > 3 && text.includes(words[0]) && !isNew(words) && alone(words[0]).test(text)) ?? null
   }
   /** A list of data that the app keeps has the words of the code that made it. The same words as they are now, or null when they are the same. */
   const renamed = (text) => {
