@@ -272,8 +272,9 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
   /** Starts Angular, in the place of the one that runs. */
   const begin = async () => {
     const was = site.base
-    site = siteIn(root, settings().project)
+    // Settings that cannot be read would stop "ng serve" too. The page says what is wrong with them.
     leave()
+    site = siteIn(root, settings().project)
     const url = `http://localhost:${port}${site.base}`
     if (desk && was !== site.base) front.closed(), (desk = null)
     // The drafts have to lie there before Angular looks at the first file.

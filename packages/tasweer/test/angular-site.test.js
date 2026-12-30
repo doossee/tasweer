@@ -299,7 +299,12 @@ test('Angular запускается снова, когда закончился
   put('tsconfig.json', '{ "compilerOptions": { "strict": true } }')
   await until(async () => (await pid().catch(() => second)) !== second, 'другого Angular')
   assert.match(await page(), /<h1[^>]*>Чай/)
-  assert.ok(read('tsconfig.json'))
+  // What is wrong with the settings stands on the page, and not only in the log.
+  const was = read('angular.json')
+  put('angular.json', was.slice(0, -5))
+  await until(async () => /<b>Сайт не запустился<\/b><p>файл angular\.json не прочитать: /.test(await page()), 'слов о настройках')
+  put('angular.json', was)
+  await until(async () => /<h1[^>]*>Чай/.test(await page()), 'страницы с исправленными настройками')
 })
 
 test('Angular, который не слышит о черновиках, не притворяется, что всё в порядке', async (t) => {
