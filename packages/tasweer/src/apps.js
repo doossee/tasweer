@@ -41,13 +41,15 @@ export function openedIn(apps) {
 
 /** What to say of a folder that holds nothing to open: what is in it, as far as that is known, and what would do. */
 export function otherIn(dir) {
-  const has = (...names) => names.some((name) => fs.existsSync(path.join(dir, name)))
   const all = asked(dir)
   const name =
-    has('pubspec.yaml') ? 'Flutter'
-    : 'react-native' in all ? 'React Native'
+    'react-native' in all ? 'React Native'
     : '@angular/core' in all ? 'Angular'
     : 'astro' in all ? 'Astro'
     : null
-  return `${name ? `проект на ${name}, а его Tasweer пока не открывает` : 'нет проекта, который Tasweer умеет открывать'}. Подходят ${FITS}.`
+  const found =
+    fs.existsSync(path.join(dir, 'pubspec.yaml')) ? 'нет файла lib/main.dart, с которого начинается приложение на Flutter'
+    : name ? `проект на ${name}, а его Tasweer пока не открывает`
+    : 'нет проекта, который Tasweer умеет открывать'
+  return `${found}. Подходят ${FITS}.`
 }

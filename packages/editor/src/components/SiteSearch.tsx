@@ -3,6 +3,7 @@ import { AppWindow, Component, FileDiff, MessageSquare, MoveHorizontal, Type } f
 
 import { Search, type Ranked } from "@/components/Search"
 import { getPages, searchSite, type Model, type Task } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { asShown, excerpt, holding, isAmong, learnRoutes, likeness, pageName, pageOf, pagesOf, pickFrom, retyped, saidOn, type Group, type Item, type Said } from "@/lib/search"
 import { gist, requestsOf } from "@/lib/talks"
 import type { Tree } from "@/lib/tree"
@@ -70,7 +71,7 @@ export function SiteSearch({ model, start, middle, frame, path, words, actions, 
     const width = /^\d{3,4}$/.test(typed) && readWidth(typed)
     return [
       ...(address ? [{ name: "Адрес", items: [{ ...toPage(typed), label: `Открыть ${typed}`, note: undefined }], best: 4.5 }] : []),
-      ...(width ? [{ name: "Экран", items: [{ id: "width", label: `Ширина сайта ${width}`, icon: MoveHorizontal, run: () => onWidth(width) }], best: 5 }] : []),
+      ...(width ? [{ name: "Экран", items: [{ id: "width", label: `Ширина ${CALLED.of} ${width}`, icon: MoveHorizontal, run: () => onWidth(width) }], best: 5 }] : []),
       ...pickFrom(groups, typed),
       ...(here.length ? [{ name: "На этой странице", items: here, best: HERE }] : []),
       { name: "Claude", items: [{ id: "ask", label: `Поручить: «${typed}»`, icon: MessageSquare, run: () => onAsk(typed) }], best: 0 },
@@ -85,7 +86,7 @@ export function SiteSearch({ model, start, middle, frame, path, words, actions, 
       const to = pageOf(hit.pages, page)
       return [{ id: `far ${i} ${hit.text}`, label: excerpt(asShown(hit.text), typed), note: isAmong(hit.pages, page) ? "эта страница, сейчас не видно" : (pageName(to) ?? to), icon: Type, run: () => onSeek(hit.pages, hit.text) }]
     })
-    return items.length ? [{ name: "Ещё на сайте", items: items.slice(0, FEW), best: FAR }] : []
+    return items.length ? [{ name: `Ещё ${CALLED.at}`, items: items.slice(0, FEW), best: FAR }] : []
   }
   return <Search start={start} middle={middle} look={look} lookFurther={lookFurther} onClose={onClose} />
 }

@@ -1,5 +1,6 @@
-// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape.
+// Maps what is on screen to source ids by walking the tree of React inside a frame, or that of another framework in the same shape, or what stands for the widgets of Flutter.
 import type { ElementInfo, Model, Place } from './api'
+import { mirrorRoot, placedLook, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
@@ -56,6 +57,14 @@ const makersOf = (fiber: Fiber): (Fiber | Remote)[] => [...(fiber._debugInfo ?? 
 /** @param model what the code says of the blocks, for a page that tells little of itself */
 export function readTree(doc: Document, model?: Model): Tree {
   const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
+  const add = (node: TreeNode) => {
+    ;(node.parent ? node.parent.children : tree.roots).push(node)
+    tree.all.push(node)
+    const same = tree.byId.get(node.id)
+    if (same) same.push(node)
+    else tree.byId.set(node.id, [node])
+    return node
+  }
   const standing = new Map<Fiber | Remote, TreeNode>()
   /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
   const handed = (id: string, maker: Fiber | Remote) => {
@@ -76,16 +85,8 @@ export function readTree(doc: Document, model?: Model): Tree {
         if (own && isWithin(node, own)) continue
         // A component hands its id down to its own root element: that is still the same node.
         if (own || node?.id !== id) {
-          const made: TreeNode = own ?? { id, parent: node, children: [], doms: [], ...handed(id, maker) }
-          if (!own) {
-            ;(node ? node.children : tree.roots).push(made)
-            tree.all.push(made)
-            const same = tree.byId.get(id)
-            if (same) same.push(made)
-            else tree.byId.set(id, [made])
-          }
-          node = made
-          waiting = [...waiting, made]
+          node = own ?? add({ id, parent: node, children: [], doms: [], ...handed(id, maker) })
+          waiting = [...waiting, node]
         }
         standing.set(maker, node!)
       }
@@ -103,6 +104,17 @@ export function readTree(doc: Document, model?: Model): Tree {
   for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
   for (const root of vueRoots(doc)) walk(root, null, [])
   walk(markedRoot(doc, model?.elements), null, [])
+
+  const plant = (holder: Element, parent: TreeNode | null) => {
+    for (const dom of holder.children) {
+      let node = parent
+      for (const id of widgetsAt(dom)) node = add({ id, parent: node, children: [], doms: [dom] })
+      if (node !== parent) tree.byDom.set(dom, node!)
+      plant(dom, node)
+    }
+  }
+  const mirror = mirrorRoot(doc)
+  if (mirror) plant(mirror, null)
   return tree
 }
 
@@ -130,7 +142,7 @@ export function blockOf(tree: Tree | undefined, dom: Node | null): TreeNode | nu
 }
 
 /** How an element looks. A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
-export const lookOf = (dom: Element) => (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom)
+export const lookOf = (dom: Element) => placedLook(dom, (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom))
 
 /** A veil over the whole window, or a box as large as it that only holds another one. */
 const isVeil = (dom: Element, r: DOMRect) => {
@@ -165,7 +177,7 @@ export function isOpen(model: Model, owner: string | null, entered: string | nul
   if (!owner) return false
   const c = model.components[owner]
   if (!c || c.kind !== 'single') return false
-  if (!c.usages.length) return entered === null
+  if (!c.usages.length || c.page) return entered === null
   return isOpen(model, model.elements[c.usages[0]]?.owner ?? null, entered)
 }
 
@@ -227,7 +239,7 @@ export function homeOf(model: Model, id: string, entered: string | null): string
   for (const seen = new Set<string>(); owner && !seen.has(owner); ) {
     seen.add(owner)
     const c: Model['components'][string] | undefined = model.components[owner]
-    if (c?.kind !== 'single' || !c.usages.length) break
+    if (c?.kind !== 'single' || !c.usages.length || c.page) break
     owner = model.elements[c.usages[0]]?.owner ?? null
   }
   return owner
@@ -410,6 +422,7 @@ const SINGLE = 'button, a, label, p, h1, h2, h3, h4, h5, h6, select, summary, sv
 /** A box made to hold other blocks. Texts, buttons and the like are not. */
 export function isBox(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
+  if (el.takes !== undefined) return el.takes && !isShell(model, node)
   const holds = !el.texts.length && (el.component ? el.hasElements && !el.dynamicText : HOLDERS.has(el.tag))
   return holds && !node.doms[0]?.matches(SINGLE) && !isShell(model, node)
 }
@@ -521,8 +534,11 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
   }
   const walk = (node: TreeNode) => {
     for (const n of node.children) {
-      if (!isOpenNode(model, n, entered) || isPlaceOfPage(model, n)) walk(n)
-      else if (model.elements[n.id].list) list(n)
+      const { list: row, alone } = model.elements[n.id] ?? {}
+      // What fills its place alone, and takes blocks itself, is where they go: nothing has to be made to hold it and another one.
+      if (!isOpenNode(model, n, entered) || isPlaceOfPage(model, n) || (alone && isShell(model, n))) walk(n)
+      else if (alone && isBox(model, n)) pages.push(n)
+      else if (row) list(n)
       else if (isBox(model, n)) pages.push(n)
     }
   }
@@ -533,7 +549,9 @@ function insideOf(model: Model, tree: Tree, box: TreeNode, entered: string | nul
 /** Where a new block goes when a box is pressed: the frame of a site gives way to the page in it. */
 export function homeIn(model: Model, tree: Tree, box: TreeNode, entered: string | null): TreeNode {
   const { rows, pages } = insideOf(model, tree, box, entered)
-  return !rows.length && pages.length === 1 ? homeIn(model, tree, pages[0], entered) : box
+  // The header of a page is handed over to it, and is not one of the blocks that it holds.
+  const own = rows.flat().filter(({ id }) => !model.elements[id].alone || model.elements[id].parent)
+  return !own.length && pages.length === 1 ? homeIn(model, tree, pages[0], entered) : box
 }
 
 /** Which way the row goes that a single block stands in: only its box can tell. */

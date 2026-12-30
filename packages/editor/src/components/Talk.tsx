@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
 import { getCode, pictureUrl, type FilePatch, type FilePicture, type Task } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { inDesktop, tell } from "@/lib/desktop"
 import { useLive } from "@/lib/live"
 import { isWorking, lastShown, stateOf } from "@/lib/talks"
@@ -60,7 +61,7 @@ function Outcome({ task, at, busy, send }: { task: Task; at: number; busy: boole
     <>
       <div className="flex flex-wrap items-center gap-1.5">
         {place === "page" && lastShown(task) === at && (
-          <Button variant="secondary" size="sm" disabled={busy} title="Снять эту правку с сайта. Её можно будет вернуть" onClick={() => send("task-hide", body)}>
+          <Button variant="secondary" size="sm" disabled={busy} title={`Снять эту правку ${CALLED.from}. Её можно будет вернуть`} onClick={() => send("task-hide", body)}>
             <Undo2 />
             Вернуть как было
           </Button>
@@ -68,7 +69,7 @@ function Outcome({ task, at, busy, send }: { task: Task; at: number; busy: boole
         {place === "off" && !task.group && (
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => send("task-show", body)}>
             <Eye />
-            Показать на сайте
+            Показать {CALLED.at}
           </Button>
         )}
         <Button variant="ghost" size="sm" aria-expanded={Boolean(code)} className="tabular-nums" onClick={async () => setCode(code ? null : (await getCode(task.id, at).catch(() => ({ files: [] }))).files)}>
@@ -144,7 +145,7 @@ export function Conversation({ task, busy, send, onBack, onRemoved, tools }: Tal
           size="icon-sm"
           disabled={busy}
           aria-label="Удалить разговор"
-          title="Удалить разговор. Правки на сайте останутся"
+          title={`Удалить разговор. Правки ${CALLED.at} останутся`}
           onClick={async () => {
             if (await send("task-remove", { id: task.id })) onRemoved()
           }}

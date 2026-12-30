@@ -1,5 +1,6 @@
 // Finding by typing: what fits the words that are typed, and where the site itself says them.
 import type { LucideIcon } from "lucide-react"
+import { piecesOf } from "tasweer/slots"
 
 import { SITE, type Model } from "@/lib/api"
 import { line, reachable, type Tree, type TreeNode } from "@/lib/tree"
@@ -156,14 +157,13 @@ export function pagesOf(routes: string[], current: string): string[] {
   return [...new Set([...open, ...routes.flatMap((route) => addressOfPage(route) ?? []), ...(routes.length ? [] : [current])])]
 }
 
-const SLOT = /\{\{?[^}]+\}\}?/
 const cleared = (text: string) => line(text.replace(/<\/?[\w-]+\s*\/?>/g, ""))
-/** A phrase as a person sees it: what the code puts in is not known here. */
-export const asShown = (text: string) => cleared(text).split(SLOT).join("…")
+/** A phrase as a person sees it: what the code puts in is not known here. "@tasweer" may be just that. */
+export const asShown = (text: string) => piecesOf(cleared(text)).map((piece, i) => (i % 2 && !piece.startsWith("@") ? "…" : piece)).join("")
 /** Whether words on a page are this phrase, whatever the code has put into it. */
 export function likeness(text: string) {
-  const parts = cleared(text).split(SLOT).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-  const pattern = new RegExp(`^${parts.join(".*")}$`, "iu")
+  const parts = piecesOf(cleared(text)).map((part, i) => (i % 2 ? ".*" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+  const pattern = new RegExp(`^${parts.join("")}$`, "iu")
   return (shown: string) => pattern.test(shown)
 }
 

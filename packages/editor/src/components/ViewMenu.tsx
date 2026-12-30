@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
+import { CALLED } from "@/lib/called"
 import { readWidth } from "@/lib/widths"
 
 export type Screen = { value: string; label: string; icon: LucideIcon; note?: string }
@@ -46,7 +47,7 @@ export function ViewMenu({ screens, value, width, turns, onPick }: Props) {
         <div className="mt-1.5 border-t pt-1.5">
           <OwnWidth width={width} onPick={onPick} onDone={() => setOpen(false)} />
           {turns.length > 0 && (
-            <div className="flex flex-wrap gap-0.5 px-1 pt-1" title="На этих ширинах вид сайта меняется">
+            <div className="flex flex-wrap gap-0.5 px-1 pt-1" title={`На этих ширинах вид ${CALLED.of} меняется`}>
               {turns.map((turn) => (
                 <Button key={turn} variant="ghost" size="sm" className="h-6 px-1.5 font-normal tabular-nums" aria-pressed={value === String(turn)} onClick={() => onPick(String(turn))}>
                   {turn}

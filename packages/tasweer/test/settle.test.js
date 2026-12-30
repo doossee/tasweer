@@ -311,6 +311,18 @@ test('вопрос узнают, каким бы ни было остально�
   assert.notEqual(keyIn('a.tsx', key), keyIn('b.tsx', key))
 })
 
+test('файл заново отформатировали: так он и остаётся, и спрашивать об этом нечего', () => {
+  const list = '        <ul>\n          <li>Первая</li>\n          <li>Вторая</li>\n        </ul>\n'
+  const formatted = [["from './Card'\n", 'from "./Card";\n'], ['<h1 className="text-xl font-semibold">Платежи</h1>', '<h1\n        className="text-xl font-semibold"\n      >\n        Платежи\n      </h1>'], [list, '        <ul>\n          <li>Первая</li> <li>Вторая</li>\n        </ul>\n'.replace('</li> <li>', '</li><li>')]]
+  const own = [['Платежи', 'Выплаты'], ['<li>Вторая</li>', '<li title="да">Вторая</li>']]
+  const { text, told } = joined(...versions(PAGE, own, formatted))
+  assert.deepEqual(told, [])
+  assert.equal(text, versions(PAGE, [...formatted, ...own], [])[1])
+  // New things keep their order there, with what has been around them and what has not.
+  const moved = joined(...versions(PAGE, [[list, '        <ul>\n          <b><li>Раз</li></b>\n          Вторая\n        </ul>\n']], formatted))
+  assert.match(moved.text, /<ul>\s*<b><li>Раз<\/li><\/b>\s*Вторая\s*<\/ul>/)
+})
+
 /** The same numbers on every run. */
 function dice(seed) {
   let a = seed

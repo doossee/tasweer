@@ -14,6 +14,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Tooltip } from "@/components/ui/tooltip"
 import { getDiff, type Changes, type CommitTarget, type Diff, type Edit, type Model, type Told } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import type { IconChoice } from "@/lib/icons"
 import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
@@ -84,7 +85,7 @@ function EditRow({ model, edits, page, onShow, onDrop }: { edits: Edit[] } & Pic
   )
   return (
     <div data-edit="" className="group relative rounded-lg py-1 pr-1 pl-2 hover:bg-accent">
-      {about && <button type="button" aria-label={`Показать на сайте: ${lines[0].text}`} className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onShow(edit)} />}
+      {about && <button type="button" aria-label={`Показать ${CALLED.at}: ${lines[0].text}`} className="absolute inset-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => onShow(edit)} />}
       <div className="pointer-events-none relative">
         {lines.map(({ text, back, mark, uid }) => (
           <div key={text + mark} className="flex min-h-7 items-center gap-1">

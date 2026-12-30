@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/plugin.js",
+    "./called": "./src/called.js",
     "./classes": "./src/classes.js",
+    "./glyphs": "./src/glyphs.js",
     "./hues": "./src/hues.js",
     "./apps": "./src/apps.js",
     "./legacy": "./src/legacy.js",
@@ -13,10 +15,12 @@
     "./keys": "./src/keys.js",
     "./registry": "./src/registry.js",
     "./sessions": "./src/sessions.js",
+    "./slots": "./src/slots.js",
     "./package.json": "./package.json"
   },
   "dependencies": {
     "@babel/parser": "7.29.21",
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "@vue/compiler-dom": "3.5.48",
     "diff": "8.0.4",
     "entities": "7.0.1",
@@ -29,6 +33,7 @@
     "tasweer": "./bin/tasweer.js"
   },
   "devDependencies": {
+    "fake-indexeddb": "6.2.9",
     "linkedom": "0.18.15",
     "svelte": "5.63.0"
   }

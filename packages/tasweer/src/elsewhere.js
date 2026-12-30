@@ -25,7 +25,7 @@ async function bytesOf(answer) {
   let size = 0
   for await (const part of answer.body ?? []) {
     size += part.length
-    if (size > LIMIT) throw new EditError('Картинка больше 40 МБ. Для сайта это слишком много, найдите её поменьше.')
+    if (size > LIMIT) throw new EditError('Картинка больше 40 МБ. Это слишком много, найдите её поменьше.')
     parts.push(part)
   }
   return Buffer.concat(parts)

@@ -1,10 +1,11 @@
 // Where the talk with Claude stands, and how much room it takes.
+import { CALLED } from "@/lib/called"
 import { readKept, useKept } from "@/lib/kept"
 
 export const PLACES = [
-  { id: "line", label: "Строкой под сайтом" },
+  { id: "line", label: `Строкой под ${CALLED.by}` },
   { id: "bottom", label: "Внизу во всю ширину" },
-  { id: "left", label: "Слева от сайта" },
+  { id: "left", label: `Слева от ${CALLED.of}` },
 ] as const
 export type ChatPlace = (typeof PLACES)[number]["id"]
 

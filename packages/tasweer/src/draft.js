@@ -3,9 +3,11 @@
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
 import MagicString from 'magic-string'
+import { dropImports as dropDartImports } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
+import { bornId } from './ids.js'
 import { dropImports } from './imports.js'
 import { sameEnds } from './layout.js'
 import { changeText } from './lists.js'
@@ -17,8 +19,7 @@ import { apply, EditError, mark, unmarked } from './render.js'
 import { setValue } from './skin.js'
 import { isSince } from './sveltefile.js'
 
-/** Id of the n-th element that an edit brought to the page. */
-export const bornId = (file, uid, n = 0) => `${file}:+${uid}:${n}`
+export { bornId }
 
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
@@ -87,8 +88,9 @@ function rewrite(draft, edit) {
 export function play(draft, edit) {
   let next
   try {
-    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft, edit)
-    if (code === draft.code) return draft
+    // A change of Dart may take several steps, and each of them looks for its blocks anew.
+    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft.dart ? start(draft) : draft, edit)
+    if (code === draft.code || code === draft.start?.code) return draft
     next = parseModule(draft.file, code, true)
   } catch (error) {
     if (error instanceof EditError) throw error
@@ -164,7 +166,8 @@ const EMPTY_SCRIPT = {
 function written(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
   const s = new MagicString(plain.code)
-  dropImports(s, plain, mod)
+  if (mod.dart) dropDartImports(s, plain, mod)
+  else dropImports(s, plain, mod)
   // A script that came for a block goes with it.
   const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(EMPTY_SCRIPT[mod.sfc.lang], '') : s.toString()
   return sameEnds(code, mod.code)

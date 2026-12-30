@@ -1,6 +1,7 @@
 import { useRef, useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
+import { CALLED } from "@/lib/called"
 import { cn } from "@/lib/utils"
 
 type Props = {
@@ -28,8 +29,8 @@ export function SiteEdge({ side, width, own, onPull, onReset }: Props) {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Ширина сайта"
-      title="Потяните, чтобы изменить ширину сайта"
+      aria-label={`Ширина ${CALLED.of}`}
+      title={`Потяните, чтобы изменить ширину ${CALLED.of}`}
       data-edge={side}
       className={cn("group absolute inset-y-0 z-10 flex w-2 cursor-ew-resize touch-none items-center justify-center", side === "left" ? "right-full" : "left-full")}
       onPointerDown={(e) => {

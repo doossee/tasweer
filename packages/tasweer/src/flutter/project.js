@@ -1,0 +1,758 @@
+// A project of Flutter: the same drafts as those of a site, over files of Dart and what its packages say.
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { knowSizes, tokens } from '../classes.js'
+import { blockOf, parentAt, unitsIn } from '../dart/change.js'
+import { fieldsIn } from '../dart/fields.js'
+import { wayOf } from '../dart/imports.js'
+import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
+import { Libraries } from '../dart/libraries.js'
+import { spokenIn } from '../dart/locales.js'
+import { isDart, keysIn, knowProject } from '../dart/module.js'
+import { askedOf, freeNames } from '../dart/names.js'
+import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
+import { reach } from '../dart/reach.js'
+import { countsOf, sizedAs, sumOf } from '../dart/units.js'
+import { isSame } from '../dart/uses.js'
+import { contextAt, themed, UNITS } from '../dart/values.js'
+import { EditError } from '../errors.js'
+import { letterOf } from '../glyphs.js'
+import { closest, LEVELS } from '../icons.js'
+import { slotsOf } from '../icu.js'
+import { missing, unmarked } from '../ids.js'
+import { readLocales } from '../locales.js'
+import { parseModule } from '../parse.js'
+import { hash, newId, Project } from '../project.js'
+import { fileOf } from '../renames.js'
+import { readSkin } from '../skin.js'
+import { isPicture } from '../sources.js'
+import { assetsIn, isTaken, PUBSPEC, withAssets, withOther } from './assets.js'
+import { FlutterImages } from './images.js'
+import { packagesOf } from './packages.js'
+import { sampleOf } from './samples.js'
+import { usedOn } from './shadow.js'
+import { constantsOf, rareIn, rolesOf, rolesUsed, stockIn, themeOf } from './tokens.js'
+import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
+
+/** What tools write by themselves. */
+const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper|swagger|reflectable|template)\.dart$|(^|\/)(generated|gen|firebase_options\.dart|generated_plugin_registrant\.dart)(\/|$)/
+/** What belongs to other platforms has no phrases of the app. */
+const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web'])
+/** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
+const DRAWS = /^package:(flutter|material_ui|cupertino_ui)\/(material|material_ui|cupertino|cupertino_ui|widgets)\.dart$/
+const OF_FLUTTER = /\/(flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
+const USUAL = ['package:material_ui/material_ui.dart', 'package:flutter/material.dart', 'package:flutter/widgets.dart']
+
+/** Sizes that grow with the screen come from here. */
+export const SCREEN = 'package:flutter_screenutil/flutter_screenutil.dart'
+
+/** Drawings of lines come from here. */
+export const SVG = 'package:flutter_svg/flutter_svg.dart'
+/** What a drawing may be told, in all versions of that library together. */
+const OF_SVG = new Set(['key', 'width', 'height', 'fit', 'alignment', 'matchTextDirection', 'allowDrawingOutsideViewBox', 'placeholderBuilder', 'colorFilter', 'semanticsLabel', 'excludeFromSemantics', 'clipBehavior', 'errorBuilder', 'imageBuilder', 'renderingStrategy'])
+/** What an app may have among its packages and not use yet. */
+const MORE = { SvgPicture: SVG }
+/** Parts that almost every design system has, whatever stands before their names: `app_button.dart`. */
+const PRIMITIVES = /(^|_)(button|input|text_?field|badge|card|chip|select|dropdown|checkbox|switch|dialog|modal|bottom_?sheet|tooltip|tabs?|avatar|label|radio|loader|spinner|app_?bar|divider|tile|snack_?bar|toast)$/
+
+/** Data and long texts. Nobody has written a larger one by hand. */
+const DATA = /\.(json|md|markdown|txt|csv|ya?ml|html?)$/i
+const LARGE = 2e6
+
+const addressOf = (place) => place.into ?? place.before ?? place.after
+/** A package with more sets of icons than that has collected those of others, and nobody wants to look through them all. */
+const KIN = 8
+const WRAPS = { row: 'flex flex-row gap-', column: 'flex flex-col gap-', box: 'p-' }
+const ROOM = 16
+
+/** The folder with the most parts of a design system, or null when none looks like one. */
+export function findUi(files) {
+  const found = new Map()
+  for (const file of files) {
+    const dir = path.posix.dirname(file)
+    if (PRIMITIVES.test(path.posix.basename(file, '.dart'))) for (const one of [dir, path.posix.dirname(dir)]) found.set(one, (found.get(one) ?? 0) + (one === dir ? 1 : 0.4))
+  }
+  const [best] = [...found].filter(([dir, n]) => n >= 1.5 && dir !== 'lib' && dir !== '.').sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)
+  return best?.[0] ?? null
+}
+
+export class FlutterProject extends Project {
+  /** @param {ConstructorParameters<typeof Project>[0]} about */
+  constructor(about) {
+    super({ ...about, options: { ...about.options, src: 'lib' } })
+    this.name = nameOf(this.root)
+    /** What the files of the project have in them now, with whole files that the drafts have brought. */
+    this.lib = { texts: new Map(), packages: null, stamp: '', isOfWords: madeOfWords(this.root) }
+    this.libraries = new Libraries({
+      resolve: (uri) => (uri.startsWith(`package:${this.name}/`) ? path.join(this.src, uri.slice(this.name.length + 9)) : (this.lib.packages?.resolve(uri) ?? null)),
+      read: (file) => this.lib.texts.get(file) ?? (this.isInside(file) ? null : readText(file)),
+      isFixed: (file) => !this.isInside(file) && !this.lib.near?.some((dir) => file.startsWith(dir)),
+      libOf: (file) => (this.isInside(file) ? this.src : (this.lib.packages?.libOf(file) ?? null)),
+    })
+    this.learn()
+    this.foundUi = about.options?.ui ?? findUi(this.filesLike(/\.dart$/))
+    this.uiDir = this.foundUi ?? 'lib/ui'
+  }
+
+  /** Whether a file is one of those that the person edits here, and not of a package. */
+  isInside(file) {
+    return typeof file === 'string' ? file.startsWith(this.src + path.sep) : false
+  }
+
+  isSource(file) {
+    return isDart(file) && this.isInside(file) && !this.isMade(this.rel(file))
+  }
+  /** Whether some tool has written a file, and will do it again. */
+  isMade(file) {
+    return MADE.test(file) || Boolean(this.lib?.isOfWords(file))
+  }
+
+  /** Where the packages are is written down once more each time they are brought. */
+  findPackages() {
+    const found = packagesOf(this.root)
+    const stamp = found && `${found.file} ${fs.statSync(found.file).mtimeMs}`
+    if (stamp === this.lib.stamp && this.lib.packages) return
+    Object.assign(this.lib, { packages: found, stamp, near: [...(found?.dirs ?? [])].filter(([name, { isNear }]) => isNear && name !== this.name).map(([, { root }]) => root + path.sep) })
+    for (const file of [...this.libraries.units.keys()]) this.libraries.forget(file)
+    for (const kept of [this.libraries.given, this.libraries.sorts]) kept.clear()
+  }
+
+  /** Reads what the files of the project have for each other, with what Claude has made of them in the drafts. */
+  learn() {
+    this.findPackages()
+    this.lib.isOfWords = madeOfWords(this.root)
+    const { libraries } = this
+    // What a file is with its drafts can be told only when it is known what the others have, and that may be new too.
+    for (let n = 0, version = -1; n < 3 && libraries.version !== version; n++) {
+      version = libraries.version
+      const texts = new Map()
+      for (const file of this.filesLike(/\.dart$/)) texts.set(path.join(this.root, file), this.drafts(file) ?? this.disk(file))
+      this.lib.texts = texts
+      for (const file of new Set([...texts.keys(), ...libraries.units.keys()])) if (!libraries.host.isFixed(file)) libraries.unit(file)
+    }
+    if (this.takes?.version === libraries.version) return
+    const uses = new Map()
+    const lines = [...libraries.units].flatMap(([file, { imports }]) => (this.isInside(file) ? imports.map(({ uri }) => uri) : []))
+    const own = `package:${this.name}/`
+    for (const uri of lines) if (/^\w+:/.test(uri) && !uri.startsWith(own)) uses.set(uri, (uses.get(uri) ?? 0) + 1)
+    const used = [...uses].sort((a, b) => b[1] - a[1]).map(([uri]) => uri)
+    this.takes = { version: libraries.version, way: wayOf(lines, own), draws: [...new Set([...used.filter((uri) => DRAWS.test(uri)), ...USUAL])].filter((uri) => libraries.host.resolve(uri)), used: used.filter((uri) => !DRAWS.test(uri)), homes: new Map() }
+    // Versions of a file from git may have to be joined before any page has been read.
+    this.introduce()
+  }
+
+  /** A file that the drafts have rewritten as a whole, by Claude for one, or that has a picture with a name for all of the app. Any other edit changes nothing that the rest of the project knows of. */
+  drafts(file) {
+    if (!this.edits.some((e) => e.file === file && (e.type === 'patch' || (e.type === 'picture' && !e.id)))) return null
+    const mod = this.isModule(file) ? this.readOrNull(file) : null
+    return mod ? unmarked(this.live(mod).code) : null
+  }
+
+  /** The address of a library that has something by this name: first what the pages are made with, then the project itself, then packages that it uses already. */
+  home(name) {
+    const { homes, draws, used } = this.takes
+    if (!homes.has(name)) {
+      const { libraries } = this
+      const has = (uri) => libraries.named(libraries.host.resolve(uri), name)
+      const own = () => [...libraries.units.values()].filter((unit) => this.isInside(unit.path) && unit.things.has(name) && !unit.of).map((unit) => this.uriOf(this.rel(unit.path)))
+      const taken = () => (Object.hasOwn(MORE, name) && new RegExp(`^\\s+${MORE[name].match(/:(\w+)/)[1]}\\s*:`, 'm').test(this.pubspec()) && has(MORE[name]) ? MORE[name] : null)
+      homes.set(name, draws.find(has) ?? own()[0] ?? used.find(has) ?? taken())
+    }
+    return homes.get(name)
+  }
+  /** How a file of the project is called in the code. */
+  uriOf(file) {
+    return `package:${this.name}/${path.posix.relative('lib', file)}`
+  }
+
+  /** The file behind an address in the code. Those of other packages are none of the project. */
+  async resolveFile(source, file) {
+    const own = `package:${this.name}/`
+    const top = source.startsWith(own) ? source.slice(own.length) : source.startsWith('/') ? source : null
+    const at = top ? path.posix.join('lib', top) : /^\w+:/.test(source) ? null : path.posix.join(path.posix.dirname(file), source)
+    return at && this.exists(at) ? at : null
+  }
+
+  /** The parser asks what is known of the project that it reads for. */
+  introduce() {
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields() })
+  }
+  parse(rel, code) {
+    this.introduce()
+    const rev = hash(code)
+    const hit = this.cache.get(rel)
+    const { version } = this.libraries
+    if (hit?.rev === rev && hit.version === version && isSame(hit.readFrom) && (!hit.fields || hit.fields === this.fields())) return hit
+    const mod = Object.assign(parseModule(rel, code), { rev, version })
+    this.cache.set(rel, mod)
+    return mod
+  }
+
+  /** What the app may count its sizes in, beside pixels. An older package does not have all of them. */
+  units() {
+    const { members = [] } = this.libraries.named(this.libraries.host.resolve(SCREEN), 'SizeExtension') ?? {}
+    return [...UNITS].filter((unit) => members.includes(unit))
+  }
+  /** What the theme says of all fields to write in. It is read anew only when one of the files that say so has changed. */
+  fields() {
+    const { texts } = this.lib
+    if (this.dress?.texts !== texts) {
+      const codes = [...texts.values()].filter((code) => code?.includes('InputDecorationTheme'))
+      const isSame = this.dress?.codes.length === codes.length && codes.every((code, i) => code === this.dress.codes[i])
+      this.dress = { texts, codes, value: isSame ? this.dress.value : fieldsIn(codes) }
+    }
+    return this.dress.value
+  }
+  /** How the sizes of the whole project are counted. */
+  counts() {
+    return sumOf([...this.cache.values()].filter((mod) => mod.dart).map(countsOf))
+  }
+
+  /** What a widget of the project shows first is a part of a page that scrolls. */
+  isSliver(thing, deep = 0) {
+    const file = this.rel(thing.unit.path)
+    if (deep > 8 || !this.isModule(file)) return thing.name.startsWith('Sliver')
+    const mod = this.readOrNull(file)
+    const root = mod?.elements.get(mod.components.get(thing.name)?.root)
+    return Boolean(root) && (root.tag.startsWith('Sliver') || this.isSliver(root.thing, deep + 1))
+  }
+
+  scan() {
+    this.learn()
+    const { names } = this
+    const found = super.scan()
+    // A file that is gone tells nothing of the project any more.
+    if (names !== this.names) for (const file of [...this.cache.keys()]) if (!this.exists(file)) this.cache.delete(file)
+    return found
+  }
+
+  keyOfThing(thing) {
+    const file = thing && this.isInside(thing.unit.path) ? this.rel(thing.unit.path) : null
+    return file && this.isModule(file) ? `${file}#${thing.name}` : null
+  }
+
+  /** What only the server needs to know of a widget leads from one thing to the next without an end. */
+  async infoOf(element, mod, mods) {
+    const { thing, how, told, around, cover, top, words, pieces, nameAt, at, way, holds, look, asked, ...el } = element
+    const info = await super.infoOf(el, mod, mods)
+    const { can, busy, asks } = el.className ?? {}
+    const { thing: set } = shownIn(mod, element, this.libraries) ?? {}
+    const component = this.keyOfThing(thing)
+    // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
+    const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
+    const props = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
+    return { ...info, props, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined }
+  }
+
+  /** How the code gets a set of icons: `package:flutter/material.dart#Icons`. */
+  addressOfSet(thing) {
+    const { libraries } = this
+    const { draws, used } = this.takes
+    const known = (this.takes.sets ??= new Map())
+    if (!known.has(thing)) {
+      const has = (uri) => libraries.named(libraries.host.resolve(uri), thing.name) === thing
+      // The libraries of Flutter are large, and whatever is not from there is not looked for in them.
+      const uri = this.isInside(thing.unit.path) ? this.uriOf(this.rel(libraries.libraryOf(thing.unit)[0].path)) : (OF_FLUTTER.test(thing.unit.path) ? draws : used).find(has)
+      known.set(thing, uri ? `${uri}#${thing.name}` : null)
+    }
+    return known.get(thing)
+  }
+  /** Other sets that have come with one: its bold ones, or those that are filled. */
+  kinOfSet(source) {
+    const { libraries } = this
+    const [uri] = source.split('#')
+    const known = (this.takes.kin ??= new Map())
+    if (!known.has(uri)) {
+      const isOwn = uri.startsWith(`package:${this.name}/`) || DRAWS.test(uri)
+      const all = isOwn ? [] : [...libraries.all(libraries.host.resolve(uri), { isOwn: true })].filter((thing) => isSetOfIcons(thing, libraries))
+      known.set(uri, all.length > KIN ? [] : all)
+    }
+    return known.get(uri)
+  }
+  /**
+   * The sets that the app takes its icons from, by their addresses: the one that is used most first, and then their kin.
+   * @returns {Map<string, import('../dart/libraries.js').Thing>}
+   */
+  iconSets() {
+    const uses = new Map()
+    for (const mod of this.cache.values()) if (mod.dart) for (const { thing } of placesIn(mod, this.libraries)) if (thing) uses.set(thing, (uses.get(thing) ?? 0) + 1)
+    const used = [...uses].sort((a, b) => b[1] - a[1]).map(([thing]) => thing)
+    // An app that has no icons yet may have those of Material.
+    if (!used.length && this.drawn('Icons') && /^\s+uses-material-design:\s*true/m.test(readText(path.join(this.root, 'pubspec.yaml')) ?? '')) used.push(this.drawn('Icons'))
+    const sets = new Map(used.flatMap((thing) => (this.addressOfSet(thing) ? [[this.addressOfSet(thing), thing]] : [])))
+    for (const source of [...sets.keys()]) for (const thing of this.kinOfSet(source)) if (this.addressOfSet(thing)) sets.set(this.addressOfSet(thing), thing)
+    return sets
+  }
+  iconsIn(source) {
+    return this.iconSets().has(source) ? source : null
+  }
+  hasSet(source) {
+    return this.iconsIn(source) !== null
+  }
+  /** An icon is told by its letter here, never by a tag. */
+  iconAt() {
+    return null
+  }
+  /** What the code of the app takes from a set, once for each place. */
+  usedIcons(source) {
+    const set = setBy(source, this.libraries)
+    return [...this.cache.values()].flatMap((mod) => (mod.dart ? placesIn(mod, this.libraries).flatMap(({ thing, name }) => (thing === set ? [name] : [])) : []))
+  }
+
+  images() {
+    return new FlutterImages(this)
+  }
+  /** What a drawing of lines can be told here. Nothing when the app does not know such ones. */
+  drawings() {
+    const { libraries } = this
+    const [drawing, loader] = ['SvgPicture', 'SvgNetworkLoader'].map((name) => libraries.named(libraries.host.resolve(SVG), name))
+    return drawing?.ways?.has('') && loader ? libraries.toldBy(drawing).flatMap(({ name }) => (OF_SVG.has(name) ? [name] : [])) : []
+  }
+  /** `pubspec.yaml` with the drafts. */
+  pubspec() {
+    return this.text(PUBSPEC) ?? ''
+  }
+  /** Data and long texts that the app takes along. */
+  data() {
+    const inside = (dir) => (this.exists(dir) ? fs.readdirSync(path.join(this.root, dir)).map((name) => dir + name) : [])
+    const files = assetsIn(this.pubspec()).flatMap((one) => (one.endsWith('/') ? inside(one) : [one])).filter((file) => DATA.test(file) && this.exists(file))
+    return [...new Set(files)].filter((file) => fs.statSync(path.join(this.root, file)).size < LARGE)
+  }
+  /**
+   * Files of the code level by level: these themselves, then those that they take things from, and so on, but not far.
+   * @param {boolean} [isAll] at last all the others too
+   */
+  *around(files, isAll = false) {
+    const seen = new Set()
+    const fresh = (all) => [...new Set(all)].filter((file) => !seen.has(file) && this.isModule(file) && seen.add(file))
+    let near = fresh(files)
+    for (let level = 0; level <= LEVELS && near.length; level++) {
+      yield near
+      near = fresh(near.flatMap((file) => this.takenBy(file)))
+    }
+    if (isAll) yield fresh(this.filesLike(/\.dart$/))
+  }
+
+  /** The widgets that an icon comes through are asked first, and then the data in the files near by. The one that says it nearest has the last word, whatever set it names. */
+  async findIcon({ ids, source, names, said = [] }) {
+    const { libraries } = this
+    const set = setBy(source, libraries)
+    if (!set) return { places: [] }
+    const styles = stylesOf(set, libraries)?.values ?? [null]
+    const letters = new Set(names.flatMap((name) => styles.flatMap((style) => iconNamed(set, name, libraries, style) ?? [])).map(letterOf))
+    const isMeant = ({ glyph }) => letters.has(letterOf(glyph))
+    const sets = [...this.iconSets()]
+    const tell = (places) => ({
+      places: closest(places, said).filter(({ place }) => place.thing === set).map(({ file, place }) => ({
+        file, line: place.line, was: place.name, words: place.words, way: place.way, ...(place.holder && { id: place.holder.id }),
+        sources: sets.filter(([, other]) => takesFrom(place, other, libraries)).map(([id]) => id),
+      })),
+    })
+    const listed = (file, live, isOne) => placesIn(live, libraries).filter((place) => isOne(place) && isMeant(place)).map((place) => ({ file, place, words: place.words }))
+    const files = []
+    for (const id of ids) {
+      const { file, live, element } = this.find(id)
+      if (!element) continue
+      files.push(file)
+      const own = listed(file, live, (place) => place.holder === element)
+      if (own.length) return tell(own)
+    }
+    for (const near of this.around(files)) {
+      const found = near.flatMap((file) => {
+        const live = this.readable(file)
+        return live ? listed(file, live, (place) => !place.holder) : []
+      })
+      if (found.length) return tell(found)
+    }
+    return { places: [] }
+  }
+
+  /** What most icons of the app say about their size, in the code. Often that is nothing. */
+  usualSize() {
+    const uses = new Map()
+    for (const mod of this.cache.values())
+      for (const { thing, className } of mod.dart ? mod.elements.values() : []) {
+        if (!isIconWidget(thing, this.libraries)) continue
+        const size = tokens(className?.classes ?? '').find((cls) => /^size-\d/.test(cls))?.slice(5) ?? null
+        uses.set(size, (uses.get(size) ?? 0) + 1)
+      }
+    return [...uses].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+  }
+  /** The code of a new icon, with all that it takes from elsewhere. */
+  iconCode({ name, source }) {
+    const { libraries } = this
+    const set = this.iconSets().get(source)
+    const icon = set && iconNamed(set, name, libraries)
+    const [uri] = source.split('#')
+    const widget = icon && widgetFor(icon.kind, uri, libraries, (one) => this.home(one))
+    if (!widget?.uri) throw new EditError('Такой иконки в наборе нет.')
+    const size = this.usualSize()
+    return {
+      code: `${widget.name}(${set.name}.${name}${set.gives?.has(name) ? '()' : ''}${size ? `, size: ${size}` : ''})`,
+      needs: [{ component: widget.name, importPath: widget.uri }, { component: set.name, importPath: uri }],
+    }
+  }
+
+  /** Flutter makes a function of a phrase that the code puts something in, and the code tells it only what it has told it until now. */
+  async stagePhrase(edit) {
+    if (isWords(this.phrases().at(edit.space, edit.locale)?.file ?? '')) {
+      const same = this.phrases().phrases.find((p) => p.layers[edit.locale]?.some((l) => l.space === edit.space && l.path.join('.') === edit.path.join('.')))
+      const known = new Set(Object.values(same?.layers ?? {}).flat().flatMap(({ value }) => slotsOf(value)))
+      const fresh = slotsOf(edit.value).find((slot) => !known.has(slot))
+      if (fresh) throw new EditError(`Код не знает, что подставить вместо {${fresh}}. Попросите Claude.`)
+    }
+    return super.stagePhrase(edit)
+  }
+  phrases(read = (rel) => this.text(rel)) {
+    return readLocales(this.root, read, PLATFORMS, this.spoken())
+  }
+  /** Phrases that the code of the app has in itself, and not in files for them. */
+  spoken() {
+    const drafts = new Map(this.showOriginal ? [] : this.drafted().map(({ file, code }) => [file, code]))
+    const texts = new Map([...this.lib.texts].map(([full, code]) => [this.rel(full), code]).map(([file, code]) => [file, drafts.get(file) ?? code]))
+    const { version } = this.libraries
+    const last = this.said
+    if (last?.version !== version || last.texts.size !== texts.size || [...texts].some(([file, code]) => last.texts.get(file) !== code)) {
+      this.introduce()
+      const of = (isMade) => spokenIn(new Map([...texts].filter(([file]) => this.isMade(file) === isMade)))
+      this.said = { version, texts, found: [...of(false), ...of(true).map((one) => ({ ...one, isMade: true }))] }
+    }
+    return this.said.found
+  }
+  /** What a tool has made of the translation files says the same at once, and not only when somebody lets it go over them again. */
+  putPhrase(input) {
+    const copies = this.phrases().copiesOf(input)
+    if (!copies.length) return super.putPhrase(input)
+    const isSame = (e) => e.type === 'locale' && e.space === input.space && e.locale === input.locale && e.path.join('.') === input.path.join('.')
+    const pair = input.pair ?? this.edits.find(isSame)?.pair ?? newId()
+    const done = super.putPhrase({ ...input, pair })
+    const { locale, value } = input
+    return { ...done, files: [...done.files, ...copies.flatMap((copy) => super.putPhrase({ ...copy, locale, value, pair, quiet: true }).files)] }
+  }
+  asks(file, _code, { key }) {
+    return this.timesAsked(file, _code, key) > 0
+  }
+  timesAsked(file, _code, key) {
+    const mod = this.isModule(file) ? this.readOrNull(file) : null
+    return mod ? (keysIn(this.live(mod)).get(key) ?? 0) : 0
+  }
+
+  async componentKey() {
+    return null // Every widget knows itself what it is.
+  }
+
+  /** The app starts by itself, and nothing can take the place of its pages. */
+  async gate() {
+    return null
+  }
+
+  insertableIn(lives, components) {
+    return [...lives.values()].flatMap((mod) =>
+      [...mod.components.values()].flatMap(({ name, thing }) => {
+        const key = `${mod.file}#${name}`
+        const { system, kind, usages, exported } = components[key]
+        if (!exported || (!system && kind !== 'reused') || !this.sample(thing)) return []
+        return [{ key, name, system, uses: usages.length }]
+      })
+    )
+  }
+  sample(thing) {
+    const { version } = this.libraries
+    if (this.samples?.version !== version) this.samples = { version, of: new Map() }
+    const { of } = this.samples
+    if (!of.has(thing)) of.set(thing, sampleOf(thing, this.libraries))
+    return of.get(thing)
+  }
+
+  async loadPalette() {
+    this.theme()
+  }
+
+  constants() {
+    const { version } = this.libraries
+    if (this.consts?.version !== version) this.consts = { version, ...constantsOf([...this.libraries.units.values()].filter((unit) => this.isInside(unit.path)), this.libraries) }
+    return this.consts
+  }
+  /** What the page has to tell of the theme beside what Flutter has in it, by the names of the classes, and where those are that it asks by themselves. */
+  added() {
+    const { added, given } = this.constants()
+    return { keys: added, from: Object.fromEntries(Object.entries(given).map(([home, { unit }]) => [home, this.uriOf(this.rel(this.libraries.libraryOf(unit)[0].path))])) }
+  }
+  /** The library that the fields of the pages are from. An app may do without Material. */
+  fielded() {
+    const { host } = this.libraries
+    return this.takes.draws.find((uri) => ['InputDecorator', 'OutlineInputBorder'].every((name) => this.libraries.named(host.resolve(uri), name))) ?? null
+  }
+  /** A class of the library that the pages are made with. */
+  drawn(name) {
+    const { libraries } = this
+    return this.takes.draws.map((uri) => libraries.named(libraries.host.resolve(uri), name)).find(Boolean) ?? null
+  }
+
+  theme() {
+    const constants = this.constants()
+    const hasMaterial = Boolean(this.drawn('TextTheme')) && this.goesByRoles('styles')
+    if (this.steps?.constants !== constants || this.steps.hasMaterial !== hasMaterial) {
+      const value = themeOf(constants, { hasMaterial })
+      knowSizes(Object.keys(value.text))
+      this.steps = { constants, hasMaterial, value }
+    }
+    return this.steps.value
+  }
+  /** An app that asks a class of its own for the theme, `AppTheme.of(context).primary`, may never go by that of Material, and then what stands there says nothing about it. */
+  goesByRoles(kind) {
+    const { given, [kind]: own } = this.constants()
+    return !Object.keys(own).some((name) => Object.hasOwn(given, name.split('.')[0])) || [...this.cache.values()].some((mod) => mod.dart && rolesUsed(mod)[kind])
+  }
+
+  /** The names that the project has for its colours go before those of the theme. */
+  colors() {
+    if (this.options.colors) return Object.fromEntries(this.options.colors.map((name) => [name, `var(--color-${name})`]))
+    const mods = [...this.cache.values()].filter((mod) => mod.dart)
+    const { colors: own } = this.constants()
+    const theme = { ...(this.goesByRoles('colors') && rolesOf(this.drawn('ColorScheme'))), ...rareIn(mods) }
+    const stock = stockIn(mods, own)
+    return { ...own, ...(mods.some((mod) => rolesUsed(mod).colors) ? { ...theme, ...stock } : { ...stock, ...theme }) }
+  }
+
+  /** Themes of an app are made in the code, and cannot be changed here yet. */
+  skin() {
+    return (this.noSkin ??= readSkin({}, { files: [], text: () => '' }))
+  }
+
+  /** An edit that the app cannot be made with is none: `compile` is there while the app runs, and throws. */
+  async stageAll(edits) {
+    return this.made(await super.stageAll(edits))
+  }
+  async paste(...about) {
+    return this.made(await super.paste(...about))
+  }
+  async made(done) {
+    if (!this.isAsked) await this.compile?.(done.files)
+    return done
+  }
+  /** Asked while a block is carried over the page, and there the app has to stay as it is. */
+  async refusal(change) {
+    this.isAsked = true
+    try {
+      return await super.refusal(change)
+    } finally {
+      this.isAsked = false
+    }
+  }
+
+  /** What is behind the colours that the pages use, whether or not the project has a name for them. */
+  async model() {
+    const model = await super.model()
+    const used = Object.fromEntries([...this.cache.values()].flatMap((mod) => [...this.tried(mod).colors].filter(([, value]) => value)))
+    return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], onPhone: usedOn(this.root).isOnPhone }
+  }
+
+  async prepare(edit, live, mods) {
+    if (edit.type === 'text') edit.was = live.elements.get(edit.id)?.texts.find((t) => t.index === edit.index)?.value
+    if (edit.type === 'wrap') {
+      if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
+      edit.classes = WRAPS[edit.direction] + this.nameOfRoom(ROOM)
+    }
+    // A block that comes from another place is ready.
+    if (edit.type !== 'insert' || edit.needs) return
+    if (edit.icon) return void Object.assign(edit, this.iconCode(edit.icon))
+    edit.needs = []
+    if (edit.block) edit.code = this.block(edit.block, live, live.elements.get(addressOf(edit.place)))
+    else if (edit.componentKey) {
+      const [file, name] = edit.componentKey.split('#')
+      const component = mods.get(file)?.components.get(name)
+      const goal = live.elements.get(addressOf(edit.place))
+      if (component && file === live.file && name === goal?.owner) throw new EditError(`${name} нельзя положить внутрь него самого.`)
+      edit.code = component && this.sample(component.thing)
+      edit.needs.push({ component: name, importPath: file === live.file ? null : this.uriOf(file) })
+    }
+    if (!edit.code) throw new EditError('Это нельзя вставить само по себе. Попросите Claude.')
+  }
+
+  /** The project may have a name of its own for a size: `AppSpacing.md`. */
+  nameOfRoom(size) {
+    return Object.entries(this.constants().sizes.spacing).find(([, px]) => px === size)?.[0] ?? String(size)
+  }
+
+  /** The code of a plain block, as this version of Flutter has it. */
+  block(kind, live, goal) {
+    const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
+    const units = unitsIn(live)
+    const sized = (size, of) => sizedAs(size, of, units)
+    const style = () => (hasTheme ? themed(['textTheme', 'headlineSmall'], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized('24', 'text')}, fontWeight: FontWeight.w600)`)
+    const row = this.drawn('Row')
+    const gap = (of) => (row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${sized(this.nameOfRoom(ROOM), of)},\n` : '')
+    const text = "Text('Текст')"
+    return {
+      heading: () => `Text('Заголовок', style: ${style()})`,
+      text: () => text,
+      row: () => `Row(\n  mainAxisSize: MainAxisSize.min,\n${gap('across')}  children: [${text}],\n)`,
+      column: () => `Column(\n  mainAxisSize: MainAxisSize.min,\n  crossAxisAlignment: CrossAxisAlignment.start,\n${gap('along')}  children: [${text}],\n)`,
+    }[kind]?.()
+  }
+
+  async packed(live, id, place, mods, bare = false) {
+    const element = live.elements.get(id)
+    if (!element) throw missing(id)
+    const target = fileOf(addressOf(place))
+    const home = mods.get(target)
+    if (!home) throw new EditError('Файл не найден в проекте.')
+    const there = this.live(home)
+    const goal = there.elements.get(addressOf(place))
+    if (!goal) throw missing(addressOf(place))
+    const whole = (!bare && element.whole) || element.top
+    const { uses, names } = reach(live, whole, there, place)
+    const needs = [...[...uses.keys()].flatMap((name) => this.needed(name, live, there, goal)), ...this.extended(live, whole, there)]
+    const block = blockOf(live, whole === element.whole ? element : { ...element, whole, listNode: null }, parentAt(there, place), names)
+    return { code: unmarked(block.code(false)), needs }
+  }
+
+  /** What a name of one file is in another: nothing to bring when both know it, or the library that has it. */
+  needed(name, live, there, goal) {
+    const { libraries } = this
+    const { unit } = live
+    const line = unit.imports.find((i) => i.as === name)
+    const isSame = live.file === there.file
+    if (line) {
+      const uri = this.wholeUri(line.uri, unit.path)
+      const known = there.unit.imports.some((i) => i.as === name && libraries.where(i.uri, there.unit.path) === libraries.where(uri, unit.path))
+      return isSame || known ? [] : [{ component: name, importPath: uri, isPrefix: true }]
+    }
+    const thing = libraries.find(unit, name)
+    if (thing && thing.unit.path === there.unit.path && name === goal.owner && !isSame) throw new EditError(`${name} нельзя положить внутрь него самого.`)
+    if (isSame || !thing) return []
+    if (thing.unit.path === there.unit.path) return [{ component: name, importPath: null }]
+    if (name.startsWith('_')) throw new EditError('Часть этого блока есть только на прежнем месте, поэтому сам он не переносится.')
+    const own = libraries.libraryOf(unit).some(({ things }) => things.get(name)?.unit.path === thing.unit.path) ? this.uriOf(this.rel(libraries.libraryOf(unit)[0].path)) : null
+    const from = own ?? libraries.gives(unit, name)?.line.uri
+    // Words such as `String` come with the language itself.
+    return from ? [{ component: name, importPath: own ?? this.wholeUri(from, unit.path) }] : []
+  }
+  /** Extensions that a block uses: their own names are nowhere in it, and `context.l10n` works only where they are known. */
+  extended(live, whole, there) {
+    if (live.file === there.file) return []
+    const { libraries } = this
+    const asked = askedOf(whole)
+    // What is written out tells what it is, and an extension is on one thing.
+    const KIN = { num: /^(num|int|double)$/, String: /^String$/, List: /^(List|Iterable)$/, Map: /^Map$/, BuildContext: /^BuildContext$/ }
+    const isUsed = ({ members, on }) => members.some((name) => [...(asked.get(name) ?? [])].some((of) => !of || !on || !Object.values(KIN).some((kin) => kin.test(on.name)) || KIN[of].test(on.name)))
+    const own = [...live.unit.things.values()].flatMap((thing) => (thing.sort === 'extension' && !thing.name.startsWith('_') ? { thing, line: { uri: this.uriOf(live.file) } } : []))
+    const used = [...own, ...libraries.extensionsIn(live.unit)].filter(({ thing }) => isUsed(thing))
+    if (!used.length) return []
+    const known = new Set([...there.unit.things.values(), ...libraries.extensionsIn(there.unit).map(({ thing }) => thing)].map((thing) => `${thing.unit.path}#${thing.name}`))
+    return used.filter(({ thing }) => !known.has(`${thing.unit.path}#${thing.name}`)).map(({ thing, line }) => ({ component: thing.name, importPath: this.wholeUri(line.uri, live.unit.path) }))
+  }
+  /** The same address from anywhere: a way from one file to another is good for one of them only. */
+  wholeUri(uri, from) {
+    if (/^\w+:/.test(uri)) return uri
+    const file = this.libraries.where(uri, from)
+    return this.isInside(file) ? this.uriOf(this.rel(file)) : uri
+  }
+
+  /** Whether code from another version would run here: all that it asks for has to be there already. */
+  async stands(file, before, after) {
+    try {
+      const [was, is] = [before, after].map((code) => parseModule(file, code))
+      const known = new Set(freeNames(was.ast))
+      return freeNames(is.ast).every((name) => known.has(name) || is.unit.imports.some((line) => line.as === name) || this.libraries.find(is.unit, name))
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return false
+    }
+  }
+
+  /** Each of these files with those of the project that it takes things from. */
+  async waysOut(files) {
+    return files.filter((file) => this.isModule(file)).flatMap((file) => [[file], this.takenBy(file)])
+  }
+  takenBy(file) {
+    const full = path.join(this.root, file)
+    const unit = this.libraries.unit(full)
+    return (unit?.imports ?? []).map((line) => this.libraries.fileOf(line, full)).filter((one) => one && this.isInside(one)).map((one) => this.rel(one))
+  }
+
+  isCode(file) {
+    return isDart(file) && !this.isMade(file)
+  }
+
+  /** A part of an address says nothing of the kind of the file. */
+  isNamed(file) {
+    return super.isNamed(file) || this.edits.some((e) => e.piece && e.picture?.file === file)
+  }
+
+  /** Pictures that lighter ones stand for by now. All that lies in the folders of an app goes along with it, so one that nobody asks for any more would only make it heavier. */
+  spared() {
+    const images = this.images()
+    const all = new Map(this.edits.flatMap(({ picture }) => (picture?.light && picture.was !== picture.file && this.exists(picture.was) ? [[picture.was, picture.file]] : [])))
+    return [...all].filter(([file]) => !images.isAsked(file)).map(([file, instead]) => ({ file, before: this.raw(file), after: null, instead }))
+  }
+
+  /** Pictures that code of Claude names for the first time. */
+  namedByClaude() {
+    const files = new Set(this.edits.flatMap((e) => (e.type === 'patch' && isDart(e.file) ? [e.file] : [])))
+    const said = (mod) => (mod?.dart ? picturesIn(mod, this.libraries).filter((place) => place.value && !packageOf(place, mod, this.libraries)).map((place) => place.value) : [])
+    return [...files].flatMap((file) => {
+      const mod = this.readOrNull(file)
+      const known = new Set(this.exists(file) ? said(mod) : [])
+      return mod ? said(this.live(mod)).filter((name) => !known.has(name)).map((name) => this.images().fileOf(name)) : []
+    })
+  }
+
+  /** The files that the drafts show are to go along with the app. */
+  withAssets(out) {
+    const images = this.images()
+    const ofEdits = this.edits.flatMap((e) => (e.type === 'asset' ? (this.exists(e.file) ? [] : [e.file]) : e.picture ? [e.picture.file, ...(e.picture.files ?? [])] : []))
+    const shown = [...ofEdits, ...this.namedByClaude()].filter((file) => file && isPicture(file) && (out.some((one) => one.file === file && one.after !== null) || (this.exists(file) && !out.some((one) => one.file === file))))
+    const of = out.find((one) => one.file === PUBSPEC)
+    const was = of?.after ?? this.pubspec()
+    const text = out.reduce((text, { file, instead }) => (instead ? withOther(text, images.addressOf(file), images.addressOf(instead)) : text), was)
+    const listed = assetsIn(text)
+    const wanted = [...new Set(shown)].map((file) => images.addressOf(file)).filter((name) => !isTaken(listed, name))
+    if ((!wanted.length && text === was) || !text) return out
+    // Where the project names its files one by one, or has others in that folder that it leaves at home, one more is named by itself.
+    const isWhole = (folder) => !listed.some((one) => path.posix.dirname(one) === folder && !one.endsWith('/')) && !fs.existsSync(path.join(this.root, images.fileOf(`${folder}/`)))
+    const after = wanted.length ? withAssets(text, wanted, isWhole) : text
+    return of ? out.map((one) => (one === of ? { ...one, after } : one)) : [...out, { file: PUBSPEC, before: this.disk(PUBSPEC), after }]
+  }
+
+  /** With other words in a translation file the code that Flutter has made of it changes too. */
+  async output() {
+    const out = this.withAssets([...(await super.output()), ...this.spared()])
+    // What tools make anew wherever it is needed stays on this computer.
+    for (const one of out) if (this.isMade(one.file) && (await isLeftOut(this.root, one.file))) one.isLocal = true
+    const words = new Map(out.filter(({ file }) => isWords(file)).map(({ file, after }) => [file, after]))
+    if (!words.size) return out
+    for (const [file, after] of await codeOf(this.root, this.lib.packages?.sdk, words)) {
+      const before = this.exists(file) ? this.disk(file) : null
+      if (before !== null && before !== after && !(await isLeftOut(this.root, file))) out.push({ file, before, after })
+    }
+    return out
+  }
+
+  /** The way Dart itself lays code out, when the file already followed it. */
+  async formatted(file, before, after) {
+    const sdk = this.lib.packages?.sdk
+    const dart = sdk && path.join(sdk, 'bin', 'cache', 'dart-sdk', 'bin', process.platform === 'win32' ? 'dart.exe' : 'dart')
+    if (!isDart(file) || !dart || !fs.existsSync(dart)) return after
+    const laid = (code) => new Promise((resolve) => {
+      const child = execFile(dart, ['format', '--output=show', '--stdin-name', path.join(this.root, file)], { cwd: this.root, timeout: 20_000, maxBuffer: 1 << 26 }, (error, out) => resolve(error ? null : out))
+      child.stdin.on('error', () => {}) // It may have ended before it was given all of the code.
+      child.stdin.end(code)
+    })
+    const plain = (code) => code.replace(/\r\n/g, '\n')
+    if (plain((await laid(before)) ?? '') !== plain(before)) return after
+    return (await laid(after)) ?? after
+  }
+}
+
+const readText = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+}
+/** What the project is called in its own code. */
+const nameOf = (root) => readText(path.join(root, 'pubspec.yaml'))?.match(/^name:\s*["']?(\w+)/m)?.[1] ?? path.basename(root)

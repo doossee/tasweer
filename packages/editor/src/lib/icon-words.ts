@@ -11,28 +11,28 @@ const WORDS = `
 вниз низ: down bottom
 кошел: wallet
 карт: card map
-банк: bank
-деньг денег денеж финанс: money dollar coin cash wallet
+банк: bank balance
+деньг денег денеж финанс: money dollar coin cash wallet payments
 плат оплат: card wallet money dollar receipt payment
 рубл доллар сум: dollar money coin ruble
 валют обмен: exchange currency convert swap
 монет: coin
 чек квитанц счет: receipt bill invoice
-калькул: calculator
+калькул: calculator calculate
 процент: percent percentage
-скидк акци купон: discount percent coupon ticket sale
-тариф цен прайс: tag price dollar money receipt
-ценник ярлык метк бирк тег: tag label
+скидк акци купон: discount percent coupon ticket sale offer
+тариф цен прайс: tag price dollar money receipt offer sell
+ценник ярлык метк бирк тег: tag label offer sell
 билет талон: ticket
-подар бонус: gift
-наград приз кубок: award cup trophy medal
+подар бонус: gift giftcard redeem
+наград приз кубок: award cup trophy medal premium events
 корон: crown
-магазин: shop store
+магазин: shop store storefront
 покуп заказ: bag cart shopping basket
 корзин: basket cart trash bin
 товар продукт коробк посылк: box package product
 склад архив: archive box warehouse
-достав груз: truck delivery
+достав груз: truck delivery shipping
 машин авто: car
 парков стоян: parking car
 автобус: bus
@@ -49,14 +49,14 @@ const WORDS = `
 въезд: login enter gate car
 выезд: logout exit gate car
 колес руль: wheel steering driving
-мест адрес локац точк располож: location pin map marker gps
+мест адрес локац точк располож: location pin map marker gps place
 навиг компас: compass gps map navigation
-мир глоб планет земл: global globe world earth
+мир глоб планет земл: global globe world earth public
 язык перевод: language translate global
-здан офис компан организац юрлиц: building office company briefcase
+здан офис компан организац юрлиц: building office company briefcase business apartment
 арендат: briefcase building user
-портф бизнес: briefcase
-человек люд пользов профил клиент сотруд аккаунт посетит: user users profile people person
+портф бизнес: briefcase work business
+человек люд пользов профил клиент сотруд аккаунт посетит: user users profile person people account
 групп команд: people users group team
 друз: people users
 контакт: contact user call phone
@@ -67,10 +67,10 @@ const WORDS = `
 щит безопас защит защищ охран шифр зашифр: shield security lock key
 диск накопит: disk drive driver storage save
 права роль роли: shield key lock
-глаз просмотр показ видн: eye view
-скры: eye slash hide off
+глаз просмотр показ видн: eye visibility view
+скры: eye slash hide visibility off
 поиск искат найти лупа: search magnif find
-фильтр: filter funnel
+фильтр: filter funnel tune
 сортир порядок: sort arrow
 список перечень: list task menu
 меню: menu more
@@ -79,13 +79,13 @@ const WORDS = `
 колонк: column
 строк: row
 настро параметр шестер: setting settings gear cog slider candle
-инструмент ремонт обслужив: tool wrench repair hammer setting
+инструмент ремонт обслужив: tool wrench repair hammer setting handyman construction
 добав плюс созда нов: add plus new
 минус убав: minus
 удал мусор: trash delete remove bin
-закры крест отмен: close cancel cross x
-галоч готов успех провер подтв: tick check verify done success
-предупр вниман опасн: warning danger alert
+закры крест отмен: close cancel cross x xmark clear
+галоч готов успех провер подтв: tick check verify done success verified
+предупр вниман опасн: warning danger alert exclamation
 ошибк: danger warning error bug
 запрет нельзя стоп: forbidden ban slash stop
 информ справк подроб: info information
@@ -104,22 +104,22 @@ const WORDS = `
 сохран дискет: save disk archive
 закладк: bookmark archive
 избран звезд рейтинг отзыв: star favorite
-сердц нрав лайк: heart like
+сердц нрав лайк: heart like favorite
 палец: like dislike thumb finger
-календар дат день месяц: calendar date
-час врем: clock time timer watch
+календар дат день месяц: calendar date event today
+час врем: clock time timer watch schedule
 таймер секундом: timer stopwatch
 будильник: alarm clock
 телефон звон трубк: call phone
-мобильн смартфон: mobile phone
+мобильн смартфон: mobile phone smartphone
 почт письм: mail sms envelope email
 сообщ чат перепис комментар смс: message chat comment sms
 уведом колокол оповещ: notification bell
-отправ: send
+отправ: send paperplane
 получ входящ: receive inbox
 подел: share
 вложен скрепк прикреп: attach clip paperclip
-файл документ бумаг договор: document file paper
+файл документ бумаг договор: document file paper doc description article
 папк: folder
 заметк запис: note edit
 задач дел: task list tick note
@@ -133,18 +133,18 @@ const WORDS = `
 наушник: headphone
 воспроизв плей пуст: play
 пауз: pause
-график диаграм статист аналит отчет показат: chart graph diagram stat trend activity presentation presention
-рост тренд: trend up chart
+график диаграм статист аналит отчет показат: chart graph diagram stat trend activity presentation presention analytics insights monitoring
+рост тренд: trend trending up chart
 активн пульс: activity pulse
-цел мишен: target focus
+цел мишен: target focus bullseye crosshairs scope
 ракет запуск старт: rocket
 лампоч иде: lamp bulb light idea
 молни энерг электр быстр: flash zap bolt energy electric
-солнц светл: sun light
-лун ноч темн: moon night
+солнц светл: sun light sunny
+лун ноч темн: moon night nightlight dark
 облак погод: cloud weather
-дожд: rain
-снег мороз: snow
+дожд: rain umbrella thunderstorm
+снег мороз: snow snowflake snowing cold
 вод капл: drop water
 огон огн плам: fire flame
 лист раст дерев природ: tree leaf plant nature
@@ -156,8 +156,8 @@ const WORDS = `
 перетащ двиг перемещ: move drag grip arrow
 еще многоточ: more dots ellipsis
 код програм разраб: code program terminal command
-сервер хостинг: server
-баз данн: data database
+сервер хостинг: server dns storage
+баз данн: data database storage
 компьют монитор экран: monitor computer screen desktop
 ноутбук: laptop
 клавиат: keyboard
@@ -168,13 +168,14 @@ const WORDS = `
 выход выйти: logout signout exit
 выключ питан: power off
 переключ: toggle switch
-игр: game
-робот: robot bot android
+игр: game gamepad controller gamecontroller esports videogame
+робот: robot bot android toy
 маги волшеб умн: magic wand spark star
 здоров медиц врач больниц: health hospital heart medical
-еда ресторан кафе кофе чай: coffee cup food restaurant
-школ учеб образов: teacher book education school graduation
-дет ребен смайл радост: happy smile emoji baby
+еда ресторан обед кухн: food restaurant dining fastfood utensils coffee cup
+кафе кофе чай: coffee cup cafe tea food restaurant
+школ учеб образов: teacher school book education graduation
+дет ребен смайл радост: happy smile emoji baby child
 флаг: flag
 круг: circle
 квадрат: square
@@ -183,6 +184,26 @@ const WORDS = `
 слои слой: layer
 решет: hash
 пазл: puzzle component
+аптек лекарств таблет: pharmacy pill medication medicine
+собак кошк питом живот: pet pets paw dog cat animal
+спорт мяч футбол: sport ball soccer football basketball fitness
+фитнес трениров гантел: fitness dumbbell gym barbell
+душ ванн туалет: shower bath toilet
+кроват спал гостин отел: bed sleep hotel
+диван кресл мебел: sofa couch chair armchair weekend
+одежд рубаш футболк вешал: shirt clothes hanger checkroom
+красот салон спа: spa beauty scissor cut face
+телевиз: tv television monitor
+такси: taxi car
+паспорт удостовер: passport badge card
+семь: family people
+рук ладон: hand
+рукопож сделк сделок партнер: handshake people
+подписк: subscription card
+кнопк: button
+двер: door
+окн: window
+уборк чист: clean broom
 `
 
 const ROWS = WORDS.trim().split("\n").map((row) => row.split(": ").map((side) => side.split(" ")))
@@ -195,14 +216,16 @@ const isRussian = (word: string) => /[а-я]/.test(word)
 /** What a word may be called among icons: "платежи" begins with "плат", and "пла" may go on as "платежи" while it is typed. */
 function partsFor(word: string, typing = false): string[] {
   const [begun, fits] = [STEMS.filter(([stem]) => typing && word.length > 2 && stem.startsWith(word)), STEMS.filter(([stem]) => word.startsWith(stem) && word.length - stem.length < 8)]
+  // "вход" is that word, and "входящие" only begins with it.
+  begun.sort(([a], [b]) => a.length - b.length)
   const most = Math.max(...fits.map(([stem]) => stem.length))
   return [...new Set((begun.length ? begun : fits.filter(([stem]) => stem.length === most)).flatMap(([, parts]) => parts))]
 }
 
 const split = new Map<string, string[]>()
-/** `ArrowCircleLeft2` is "arrow", "circle", "left" and "2". */
+/** `ArrowCircleLeft2` is "arrow", "circle", "left" and "2", and so is `arrow_circle_left_2`. */
 const partsOf = (name: string) => {
-  if (!split.has(name)) split.set(name, name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2").toLowerCase().split(" "))
+  if (!split.has(name)) split.set(name, name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2").toLowerCase().split(/[ _]+/))
   return split.get(name)!
 }
 
@@ -231,8 +254,8 @@ export function findIcons(all: string[][], typed: string): string[][] {
   return found.length ? found : rated(all, wordsIn(retyped(typed)))
 }
 
-/** A shape around an icon says nothing about it. */
-const SHAPES = /^(circle|square|rounded|icon|\d+|.{1,2})$/
+/** A shape around an icon says nothing about it, and neither does the way in which it is drawn. */
+const SHAPES = /^(circle|square|rounded|round|sharp|outlined?|filled|icon|\d+|.{1,2})$/
 /** What else an icon that is called so may be about: next to a lock there are keys and shields. */
 const kinOf = (part: string) => [part, ...ROWS.flatMap(([, parts]) => (parts.includes(part) ? parts : []))]
 

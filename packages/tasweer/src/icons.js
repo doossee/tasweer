@@ -193,7 +193,8 @@ export function changeIconIn(file, code, edit) {
   return rest.toString()
 }
 
-const LEVELS = 3
+/** So far from the file of an element its icons are looked for. */
+export const LEVELS = 3
 const trimmed = (word) => String(word).split(/[?#]/)[0].replace(/(.)\/$/, '$1')
 
 /**
@@ -216,7 +217,6 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
     const given = saidIn(live, source, names).filter((p) => p.start > start && p.end < end && !inner.some((n) => n.start < p.start && n.end > p.end))
     if (given.length) return given.map((p) => ({ ...plain(file, p), by: id }))
   }
-  const heard = new Set(said.flatMap((word) => [String(word), trimmed(word)]))
   const seen = new Set()
   let near = files
   for (let level = 0; level <= LEVELS && near.length; level++) {
@@ -230,7 +230,7 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
       found.push(...saidIn(mod, source, names).map((p) => plain(file, p)))
       for (const i of mod.imports) if (!isSet(i.source)) next.push(await project.resolveFile(i.source, file))
     }
-    if (found.length) return closest(found, heard)
+    if (found.length) return closest(found, said)
     near = next.filter((file) => file && project.exists(file) && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
   }
   return []
@@ -239,7 +239,8 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
 const plain = (file, { way, was, words, line }) => ({ file, way, was, words, line })
 
 /** Of the places that show the same icon, those whose words stand with it on the page. */
-function closest(places, heard) {
+export function closest(places, said) {
+  const heard = new Set(said.flatMap((word) => [String(word), trimmed(word)]))
   const rated = places.map((place) => place.words.filter((word) => heard.has(word) || heard.has(trimmed(word))).length)
   const most = Math.max(...rated)
   return places.filter((_, i) => rated[i] === most)

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 
 import { findNamed, weighPictures, type Model, type Weight } from "@/lib/api"
 import { isDrawing } from "@/lib/drawings"
+import { isFlutter } from "@/lib/flutter"
 import { lighter } from "@/lib/lighter"
 import { bentTo, fileName, holderOf, hostOf, isImage, isOneOfMany, seenUrl, sourceOf, spotOf, tooWide, widthOn } from "@/lib/photos"
 import type { Tree } from "@/lib/tree"
@@ -77,7 +78,8 @@ export async function audit(model: Model, page: Page, again: () => void): Promis
       if (same) same.doms.push(dom)
       else found[flaw].set(key, { key, src, doms: [dom], size, bytes, itself, moves, light, shown })
     }
-    if (isSilent(dom)) add("silent", id)
+    // What an app says to those who cannot see it is not on its page.
+    if (!isFlutter(model) && isSilent(dom)) add("silent", id)
     // The page has taken one of several files, and it alone knows which one and what has come of that.
     if (isOneOfMany(dom)) {
       const { complete, naturalWidth } = dom as HTMLImageElement

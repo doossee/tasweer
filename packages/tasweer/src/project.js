@@ -14,7 +14,7 @@ import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
-import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, knowPackages, needOf, setsOf, tagOf } from './icons.js'
+import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, isSet, knowPackages, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
 import { cut, startOf } from './layout.js'
@@ -43,7 +43,7 @@ import { readAs } from './sveltefile.js'
 import { stockOf, themeOf } from './theme.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
-const newId = () => randomBytes(4).toString('hex')
+export const newId = () => randomBytes(4).toString('hex')
 const posix = (p) => p.split(path.sep).join('/')
 
 /** What `Map.groupBy` gives. Node 20, which many projects still work with, has none. */
@@ -691,7 +691,7 @@ export class Project {
 
   /** The same project with the drafts of a session that is not open. */
   as({ edits, sources, past, future }) {
-    return Object.assign(Object.create(Project.prototype), this, { edits, sources: { ...sources }, past, future, showOriginal: false, trial: new Map() })
+    return Object.assign(Object.create(Object.getPrototypeOf(this)), this, { edits, sources: { ...sources }, past, future, showOriginal: false, trial: new Map() })
   }
 
   /** Follow files that changed on disk: move drafts along with the code they belong to. */
@@ -881,6 +881,7 @@ export class Project {
           takesClass: c.takesClass,
           takesChildren: c.takesChildren,
           props: c.props,
+          ...(c.page && { page: true }),
         }
       }
     }
@@ -894,14 +895,7 @@ export class Project {
     this.importedAs = new Map()
     for (const mod of lives.values()) {
       for (const el of mod.elements.values()) {
-        const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
-        info.component = await this.componentKey(el.tag, mod, lives)
-        info.icon = iconOf(mod, el.tag)?.source
-        // A drawing that another one can take the place of.
-        info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
-        info.owner = el.owner ? `${mod.file}#${el.owner}` : null
-        info.className = className && plainSlot(className)
-        info.line = lineOnDisk(el)
+        const info = await this.infoOf(el, mod, lives)
         elements[el.id] = info
         if (info.component) {
           components[info.component]?.usages.push(el.id)
@@ -913,7 +907,8 @@ export class Project {
     }
     for (const c of Object.values(components)) {
       const looped = c.usages.some((id) => elements[id].loop)
-      c.kind = c.system ? 'system' : c.usages.length > 1 || looped ? 'reused' : 'single'
+      // Several ways may lead to a page, and it is one all the same.
+      c.kind = c.system ? 'system' : !c.page && (c.usages.length > 1 || looped) ? 'reused' : 'single'
     }
     for (const el of Object.values(elements)) {
       const { cva, slot } = components[el.component] ?? {}
@@ -928,18 +923,8 @@ export class Project {
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
     this.buttons = Object.values(components).filter((c) => c.system && c.exported && c.name === 'Button').map((c) => c.key)
-    const insertable = [...lives.values()].flatMap((mod) =>
-      [...new Set(mod.exports.values())].flatMap((name) => {
-        const key = `${mod.file}#${name}`
-        const system = mod.file.startsWith(`${this.uiDir}/`)
-        if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
-        const family = this.familyOf(mod, lives)
-        const made = template(name, family, this.buttonFor(mod.file, lives), langOf(mod))
-        return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${family.home?.get(p) ?? mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
-      })
-    )
     return {
-      insertable,
+      insertable: this.insertableIn(lives, components),
       root: path.basename(this.root),
       elements, components, broken,
       custom: findHandWritten(elements, components, (file, component) => this.canHold(file, component)),
@@ -959,6 +944,33 @@ export class Project {
         return { ...e, stale: stale.has(e), ...(present.has(e) && { present: true }), ...(waits.has(e) && { waits: true }), ...(left && { left }) }
       }),
     }
+  }
+
+  /** What the editor is told about an element. */
+  async infoOf(el, mod, mods) {
+    const { node, mark, listNode, unitNode, whole, slot, direct, className, ...info } = el
+    info.component = await this.componentKey(el.tag, mod, mods)
+    info.icon = iconOf(mod, el.tag)?.source
+    // A drawing that another one can take the place of.
+    info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
+    info.owner = el.owner ? `${mod.file}#${el.owner}` : null
+    info.className = className && plainSlot(className)
+    info.line = lineOnDisk(el)
+    return info
+  }
+
+  /** Components that can be put on a page as they are. Pages and one-off sections are no building blocks. */
+  insertableIn(lives, components) {
+    return [...lives.values()].flatMap((mod) =>
+      [...new Set(mod.exports.values())].flatMap((name) => {
+        const key = `${mod.file}#${name}`
+        const system = mod.file.startsWith(`${this.uiDir}/`)
+        if (!system && !(components[key]?.kind === 'reused' && mod.components.get(name)?.plain)) return []
+        const family = this.familyOf(mod, lives)
+        const made = template(name, family, this.buttonFor(mod.file, lives), langOf(mod))
+        return made ? [{ key, name, system, uses: made.parts.reduce((n, p) => n + (components[`${family.home?.get(p) ?? mod.file}#${p}`]?.usages.length ?? 0), 0) }] : []
+      })
+    )
   }
 
   /** The looks that a file of one component takes from others: they often stand in one beside it. */
@@ -1081,12 +1093,12 @@ export class Project {
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
     if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'head') return stageAbout(this, input)
-    if (input.type === 'picture' && !input.code) return new Images(this).replace(input)
-    if (isAdding(input)) return new Images(this).add(input)
+    if (input.type === 'picture' && !input.code) return this.images().replace(input)
+    if (isAdding(input)) return this.images().add(input)
     const { mods } = this.scan()
     const place = input.place && addressOf(input.place)
     const address = input.id ?? input.target ?? input.cva ?? place
-    // An icon that stands in the data of a file has no address but the file.
+    // An icon or a picture that stands in the data of a file has no address but the file.
     const mod = mods.get(address ? fileOf(address) : input.file)
     if (!mod) throw new EditError('Файл не найден в проекте.')
     this.writable(mod.file)
@@ -1165,11 +1177,20 @@ export class Project {
     this.edits = tidied(this.edits)
   }
 
+  /** What finds the pictures of this project and puts others there. */
+  images() {
+    return new Images(this)
+  }
+
   /** Whether another picture can take the place of one on the page, and where the code names it. */
   findImage(asked) {
     return placesFor(this, asked)
   }
 
+  /** Whether this is a set of icons that the code takes some from. The page may name any package, and only such ones are looked into. */
+  hasSet(source) {
+    return isSet(source) && this.iconsIn(source) !== null
+  }
   /** A file that takes icons from this package. */
   iconsIn(source) {
     return [...this.scan().mods.values()].find((mod) => mod.imports.some((i) => fromSet(i)?.source === source))?.file ?? null
@@ -1286,7 +1307,8 @@ export class Project {
     let left
     for (const { id, live } of this.clip.blocks) {
       const { mods } = this.scan()
-      const asks = live.elements.get(id)?.whole?.expression
+      const { whole } = live.elements.get(id) ?? {}
+      const asks = whole?.expression ?? (whole?.test ? whole : undefined)
       const ready = await this.packed(live, id, place, mods).catch((error) => {
         const { start, end } = asks?.test ?? asks?.left ?? {}
         if (!asks || !(error instanceof EditError)) throw error
@@ -1321,6 +1343,14 @@ export class Project {
 
   phrases(read = (rel) => this.text(rel)) {
     return readLocales(this.root, read)
+  }
+  /** Whether the code of a file names a phrase. */
+  asks(_file, code, phrase) {
+    return asks(code, phrase)
+  }
+  /** How many times it does so by this key. */
+  timesAsked(_file, code, key) {
+    return timesAsked(code, key)
   }
 
   /** Tells what a string of the code says to a person: words, or a phrase by its key. Null for what is there only for the code. */
@@ -1385,9 +1415,9 @@ export class Project {
     const around = spoken ? null : new Set((await this.waysOut(files)).flat())
     const literals = codes.flatMap(([file, code]) => {
       if (!spoken && !around.has(file)) return []
-      return findLiterals(file, code, wanted).flatMap(({ line, name, own }, index) => {
+      return findLiterals(file, code, wanted).flatMap(({ line, name, own, start }, index) => {
         // `t('title', { defaultValue: 'Title' })` says it only as long as there is no phrase.
-        const isRead = (spoken || own) && !(name === 'defaultValue' && phrases.length)
+        const isRead = (spoken || own) && !(name === 'defaultValue' && phrases.length) && !all.isPhrase(file, start)
         return isRead ? { file, line, name, index } : []
       })
     })
@@ -1527,7 +1557,7 @@ export class Project {
     if (phrases.length + literals.length < 2) return { phrases, literals }
     const codes = new Map(this.codes(all))
     for (const around of [...(await this.waysOut(files)), [...codes.keys()]]) {
-      const named = phrases.filter((p) => around.some((file) => codes.has(file) && asks(codes.get(file), p)))
+      const named = phrases.filter((p) => around.some((file) => codes.has(file) && this.asks(file, codes.get(file), p)))
       const written = literals.filter((l) => around.includes(l.file))
       if (named.length || written.length) return { phrases: named, literals: written }
     }
@@ -1619,13 +1649,13 @@ export class Project {
       const shown = values.find((value) => low(value).includes(wanted))
       if (shown) add(shown, { phrase })
     }
-    for (const [file, code] of codes) if (code.toLowerCase().replaceAll('ё', 'е').includes(word)) for (const { value, markup } of stringsIn(file, code)) if (markup || isSaid(value)) add(plainText(value), { file })
+    for (const [file, code] of codes) if (code.toLowerCase().replaceAll('ё', 'е').includes(word)) for (const { value, markup, start } of stringsIn(file, code)) if ((markup || isSaid(value)) && !all.isPhrase(file, start)) add(plainText(value), { file })
     const best = [...hits.values()].sort((a, b) => a.rank - b.rank || a.text.length - b.text.length).slice(0, FOUND)
     if (!best.length) return { found: [] }
     const pages = [...(await this.siteMap(codes))]
     return {
       found: best.map(({ text, files, phrases }) => {
-        for (const [file, code] of codes) if (phrases.some((p) => asks(code, p))) files.add(file)
+        for (const [file, code] of codes) if (phrases.some((p) => this.asks(file, code, p))) files.add(file)
         return { text, pages: closest(pages, [...files]), files: [...files] }
       }),
     }
@@ -1655,7 +1685,7 @@ export class Project {
     for (const [file, code] of codes) {
       // Without the names before it a key means something else in other files.
       const written = new Set([key, key.replace('.', ':'), ...(at?.keys.filter((raw) => isFull(raw) || file === at.file) ?? [])])
-      for (const raw of written) uses += timesAsked(code, raw)
+      for (const raw of written) uses += this.timesAsked(file, code, raw)
     }
     return { uses, id: at?.id, keys: at?.keys, own: uses > 1 && Boolean(at) && this.isCopied(at) }
   }
@@ -1762,7 +1792,7 @@ export class Project {
         const twin = edit?.quiet && own.some((e) => e.locale === locale && e.value === edit.value)
         const done = edit ? twin || (!edit.quiet && (edit.from ?? from) === from) : own.some((e) => e.fits?.from === from && e.fits.languages.includes(as))
         return at.value && !done ? { locale, as, ...at } : []
-      })
+      }).filter((l, i, all) => all.findIndex((o) => nameOf(o.locale, o) === nameOf(l.locale, l)) === i)
       if (!left.length) return []
       const languages = [...new Set([...own, ...left].map((l) => l.locale))]
       const beside = (p) => p !== phrase && !forms.includes(p) && p.path.length === path.length && p.path.slice(0, -1).join() === path.slice(0, -1).join() && languages.every((l) => p.layers[l]?.at(-1).value && !edits.has(nameOf(l, p.layers[l].at(-1))))
@@ -1788,16 +1818,24 @@ export class Project {
   putPhrase({ space, path: way, locale, value, ...more }) {
     const at = this.phrases().at(space, locale)
     if (!at) throw new EditError('Файл перевода не найден.')
-    const { file, index, inner } = at
+    const { file, index, inner, tail } = at
     this.writable(file)
+    const mod = this.isModule(file) ? this.read(file) : null
+    if (mod) this.follow(new Map([[file, mod]]))
     const same = (e) => e.type === 'locale' && e.file === file && e.index === index && e.locale === locale && e.path.join('.') === way.join('.')
     const { quiet, from: _from, aside: _aside, ...old } = this.edits.find(same) ?? {}
-    const edit = { ...old, ...(quiet && { was: old.value }), ...more, type: 'locale', uid: old.uid ?? newId(), ...(old.uid && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
+    const edit = { ...old, ...(quiet && { was: old.value }), ...more, type: 'locale', uid: old.uid ?? newId(), ...(old.uid && { v: (old.v ?? 0) + 1 }), file, rev: mod?.rev ?? '', space, path: way, locale, index, inner, ...(tail && { tail }), value }
     const rest = this.edits.filter((e) => !same(e))
-    const code = this.disk(file)
-    const before = foldText(file, code, rest.filter((e) => e.file === file))
-    const after = foldText(file, code, [...rest, edit].filter((e) => e.file === file))
+    const played = (edits) => {
+      const own = edits.filter((e) => e.file === file && (!mod || e.rev === mod.rev))
+      if (!mod) return foldText(file, this.disk(file), own)
+      const { draft, failed } = fold(mod, own)
+      return { code: draft.code, failed }
+    }
+    const before = played(rest)
+    const after = played([...rest, edit])
     if (after.failed.has(edit)) throw new EditError('Для этого текста нет места в файле перевода.')
+    if (mod) this.sources[mod.rev] = mod.code
     this.edits = before.code === after.code ? rest : [...rest, edit]
     return { files: [file], select: null }
   }
@@ -1832,11 +1870,16 @@ export class Project {
     return this.drafted().find((d) => d.file === file)?.code ?? this.disk(file)
   }
 
+  /** Whether people write the code of the site in this file. */
+  isCode(file) {
+    return /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(file)
+  }
+
   /** The project's own code by file, with drafts included and translations left out. */
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const files = this.files().filter((f) => /\.([jt]sx?|vue|svelte|astro)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
-    const created = this.created().filter((file) => /\.([jt]sx?|vue|svelte|astro)$/.test(file))
+    const files = this.files().map((f) => this.rel(f)).filter((file) => this.isCode(file))
+    const created = this.created().filter((file) => this.isCode(file))
     return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 
@@ -1999,7 +2042,7 @@ export class Project {
       (edit.type === 'text' ? e.id === edit.id && e.index === edit.index
       : edit.type === 'prop' ? e.id === edit.id && e.name === edit.name
       : edit.type === 'class' ? e.target === edit.target
-      : edit.type === 'picture' ? e.id === edit.id && e.name === edit.name && e.at === edit.at
+      : edit.type === 'picture' ? e.id === edit.id && e.name === edit.name && e.at === edit.at && e.way === edit.way
       : edit.type === 'icon' ? e.id === edit.id && e.way === edit.way
       : false)
     const at = edits.findLastIndex(same)
@@ -2179,6 +2222,11 @@ export class Project {
     return result
   }
 
+  /** Whether the page can be made with an edit shows only once it is there. A site always can, and tells of a mistake itself. */
+  async made(done) {
+    return done
+  }
+
   /** Why a change to the drafts would be refused, or null. Nothing stays of it. */
   async refusal(change) {
     const { edits, sources } = this
@@ -2325,7 +2373,7 @@ export class Project {
     return [...files, ...gone.map((e) => e.file)]
   }
 
-  /** New contents of every file with live edits. */
+  /** New contents of every file with live edits. One that `isLocal` belongs to no commit, because git leaves it out. */
   async output() {
     const out = []
     const stale = this.stale()
@@ -2382,7 +2430,7 @@ export class Project {
     const was = (file, before) => (Buffer.isBuffer(before) ? { kept: this.assets.put(before, path.extname(file).slice(1)) } : before)
     this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after, kept }) => [file, { before: was(file, before), after: kept ? { kept } : after }])) })
     this.edits = this.edits.filter((e) => stale.has(e))
-    return written.map((o) => o.file)
+    return written.filter((o) => !o.isLocal).map((o) => o.file)
   }
 }
 

@@ -1,9 +1,12 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
+import { applyDart } from './dart/change.js'
+import { markOf } from './dart/lex.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
+import { missing, placeOf, sourceOf, unmarked } from './ids.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
@@ -16,17 +19,14 @@ import { addHooks, reach } from './reach.js'
 import { changeOf } from './skin.js'
 import { placesOf } from './sources.js'
 
-export { EditError }
+export { EditError, missing, sourceOf, unmarked }
 
 const attrNode = (element, name) =>
   element.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name)
 
 const nameEnd = ({ node: { openingElement: open } }) => (open.typeArguments ?? open.typeParameters ?? open.name).end
 /** Adds the id every element carries while it is a draft. Before spreads, so the page's instance wins. */
-export const mark = (s, element, id, name = MARK) => s.appendLeft(nameEnd(element), ` ${name}="${id}"`)
-export const unmarked = (code) => code.replace(new RegExp(` ${MARK}="[^"]*"`, 'g'), '')
-/** What a piece of code says, wherever it stands. */
-export const sourceOf = (mod, node) => unmarked(mod.code.slice(node.start, node.end)).replace(/\s+/g, ' ')
+export const mark = (s, element, id, name = MARK) => (element.thing ? s.appendLeft((element.node.types ?? element.node.args).start, markOf(id)) : s.appendLeft(nameEnd(element), ` ${name}="${id}"`))
 
 /** @param {import('./dialect.js').Kind} [kind] what the tag is, where that is known better than from its file alone */
 function setAttr(s, mod, element, name, value, kind = element.node.isComponent) {
@@ -47,9 +47,6 @@ function setAttr(s, mod, element, name, value, kind = element.node.isComponent) 
     s.appendLeft(start, `${gap.includes('\n') ? gap : ' '}${text()}`)
   }
 }
-
-/** Why there is no such block among the drafts: the page may show one that is only being tried on. */
-export const missing = (id) => new EditError(id?.includes(':+trial:') ? 'Этого блока пока нет в коде. Сначала закончите выбор в «Изменениях».' : 'Элемент не найден: файл изменился. Обновите страницу редактора.')
 
 function need(map, id) {
   const found = map.get(id)
@@ -161,13 +158,6 @@ function takeBranch(s, mod, { node, listNode }) {
 function takePart(s, { start, end, first, test, next }) {
   if (first && next) s.overwrite(start, next.end, `{#if ${next.test ?? `!(${test})`}}`)
   else s.remove(start, end)
-}
-
-/** Whatever comes or goes beside a text shifts it, so it is known by its words too. */
-function placeOf(texts, { index, was }) {
-  if (was === undefined || texts.some((t) => t.index === index && t.value === was)) return index
-  const same = texts.filter((t) => t.value === was)
-  return same.length === 1 ? same[0].index : -1
 }
 
 const change = {
@@ -325,6 +315,7 @@ function repeats(cva, changes) {
 
 /** Source of the module after one edit. */
 export function apply(mod, edit) {
+  if (mod.dart) return applyDart(mod, edit)
   const s = new MagicString(mod.code)
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Неизвестный тип правки.')
   if (edit.typed && mod.sfc) mod.sfc.typed = true

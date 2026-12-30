@@ -4,6 +4,7 @@ import { useEffect, useReducer, useRef, useState } from "react"
 import type { Say } from "@/App"
 import { keptUrl, pictureFiles, SITE, type EditInput, type Model, type Slot, type Whole } from "@/lib/api"
 import { isDrawing } from "@/lib/drawings"
+import { fileUrl } from "@/lib/flutter"
 import { slotOf } from "@/lib/kinds"
 import { isWhole, trimmed, type Region } from "@/lib/lighter"
 import { arrived, fileName, isImage, isSeen, sourceOf, spotOf, type Goal, type Spot } from "@/lib/photos"
@@ -120,7 +121,7 @@ export function roundOf(dom: Element, seen: Rect): number[] {
 }
 
 /** Whether an address of the page is that of a file of the project. */
-const isAt = (src: string, file: string) => pictureFiles.get(src) === file || encodeURI(`/${file}`).endsWith(src.split("?")[0].slice(SITE.length - 1))
+const isAt = (src: string, file: string) => pictureFiles.get(src) === file || encodeURI(fileUrl(file)).endsWith(src.split("?")[0].slice(SITE.length - 1))
 /** What a picture of the page has been cut from, until that is in the files. */
 const wholeOf = (model: Model, src: string | null): Whole | null => (src && model.edits.find((e) => e.picture?.whole && isAt(src, e.picture.file!))?.picture!.whole) || null
 
@@ -161,6 +162,7 @@ export type Framing = {
 export type Uncut = Size & { file: File; src: string; kept?: string; at?: At }
 
 const cssNameOf = (dom: Element) => (isImage(dom) ? "objectPosition" : "backgroundPosition")
+const propertyFor = (dom: Element) => (isImage(dom) ? "fitAt" : "bgAt")
 
 const PROBE = "tasweer-probe"
 /** Whether a class has a say in where the picture lies: the site may have settled that in a stronger way. */
@@ -217,7 +219,7 @@ export function useFraming({ model, tree, width, entered, current, say, stage, p
       const size = src && (sizeOf(dom) ?? (await learn(src).catch(() => null)))
       if (!size) return
       const slot = model.theme.on && slotFor(dom)
-      if (slot && yields(dom, model.theme.any)) {
+      if (slot && (slot.can?.includes(propertyFor(dom)) ?? yields(dom, model.theme.any))) {
         const place = (one: Element) => lookOf(one)[cssNameOf(dom)]
         const doms = everywhere(tree!.byDom.get(dom)!.id).filter((one) => place(one) === place(dom))
         return setNow({ dom, doms, by: current, slot, whole: null, drawn: false, forAll: false })
@@ -247,7 +249,7 @@ export function useFraming({ model, tree, width, entered, current, say, stage, p
       if (!framing) return
       const { dom, slot, whole } = framing
       if (slot) {
-        const property = isImage(dom) ? "fitAt" : "bgAt"
+        const property = propertyFor(dom)
         const condition = conditionFor(slot.classes, [property], width, model.theme)
         const { util } = spotAt(property, cut.at.x, cut.at.y)
         return stage({ type: "class", target: slot.target, picked: slot.picked, changes: { [`${condition}/${property}`]: condition ? `${condition}:${util}` : util } })

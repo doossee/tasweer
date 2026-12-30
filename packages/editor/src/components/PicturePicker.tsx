@@ -7,6 +7,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { ownUrl, type OwnPicture } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { menuRoom } from "@/lib/desktop"
 import { learn, type Size } from "@/lib/framing"
 import { OUT, stepFrom } from "@/lib/grid"
@@ -193,7 +194,7 @@ export function PicturePicker({ choice: { own, over, near, answer }, trees, plus
               <span className="truncate" title={on.file}>
                 {nameOf(on)}
               </span>
-              <span className="shrink-0 tabular-nums">{on.now ? "сейчас на сайте" : [size && `${size.width} × ${size.height}`, weightOf(on.bytes)].filter(Boolean).join(" · ")}</span>
+              <span className="shrink-0 tabular-nums">{on.now ? `сейчас ${CALLED.at}` : [size && `${size.width} × ${size.height}`, weightOf(on.bytes)].filter(Boolean).join(" · ")}</span>
             </>
           ) : (
             <span className="truncate">{found.length > MOST ? `Показаны первые ${MOST} из ${found.length}` : note}</span>

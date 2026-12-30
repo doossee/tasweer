@@ -3,6 +3,8 @@ import { useEffect, useState } from "react"
 import { splitClass, tokens } from "tasweer/classes"
 
 import { drawIcons, findIcon, openIcons, SITE, whichIcon, type Changes, type EditInput, type ElementInfo, type IconLook, type IconPlace, type Model } from "@/lib/api"
+import { isButton, isFlutter, isMirrored } from "@/lib/flutter"
+import { isOfDart, learnFonts, ownFace, stylesOf, titleOf, type Styles } from "@/lib/glyphs"
 import { slotOf } from "@/lib/kinds"
 import { given, stepBy, stepFor } from "@/lib/properties"
 import { blockOf, chainOf, fiberOf, HOST_TAGS, isOpen, isOpenNode, line, lookOf, type Fiber, type Tree, type TreeNode } from "@/lib/tree"
@@ -14,6 +16,8 @@ export type IconSet = {
   draw(names: string[], look: IconLook): Promise<(string | null)[]>
   /** Its icons know `size`. Without that they are as large as the place lets them be, until a class says otherwise. */
   sized: boolean
+  /** Those that the project has already, each as many times as it is there. Only an app tells them. */
+  used?: string[]
 }
 export type Icon = {
   svg: Element
@@ -33,6 +37,8 @@ export type Icon = {
   places: IconPlace[]
   /** Sets that another one can be taken from, its own first. */
   sources: string[]
+  /** The same icon in the other styles of its set, where each has a name of its own. */
+  kin?: ReturnType<Styles["kin"]>
 }
 export type IconChoice = { source: string; name: string }
 
@@ -54,8 +60,9 @@ export function setOn(model: Model, doc: Document, source: string): Promise<Icon
   const owner = model.drawsIcons ? SERVER : doc
   if (!sets.has(owner)) sets.set(owner, new Map())
   const open = sets.get(owner)!
+  if (isFlutter(model)) void learnFonts()
   if (!open.has(source) && model.drawsIcons)
-    open.set(source, openIcons(source).then(({ all }) => known(all ? { all, namesOf: () => null, draw: async (names, look) => (await drawIcons(source, names, look)).drawn ?? names.map(() => null) } : undefined)))
+    open.set(source, openIcons(source).then(({ all, used }) => known(all ? { all, used, namesOf: () => null, draw: async (names, look) => (await drawIcons(source, names, look)).drawn ?? names.map(() => null) } : undefined)))
   if (!open.has(source))
     open.set(source, new Promise((done) => {
       const script = Object.assign(doc.createElement("script"), { type: "module", src: `${SITE}@id/__x00__virtual:tasweer-icons/${source}` })
@@ -162,7 +169,8 @@ export function iconIn(doms: Element[]): Element | null {
   const [svg] = all
   if (all.size !== 1) return null
   const whole = doms.some((dom) => svg.contains(dom))
-  if (whole) return sizeOf(svg) && !isLarge(svg) ? svg : null
+  // A letter of a font is an icon however large it is written.
+  if (whole) return sizeOf(svg) && (isMirrored(svg) || !isLarge(svg)) ? svg : null
   const { width, height } = doms[0].getBoundingClientRect()
   return width && height && height <= HIGH ? svg : null
 }
@@ -185,6 +193,8 @@ async function read(asked: Asked): Promise<Icon | null> {
   const about = aboutOf(svg)
   const all = await madeBy(model, svg)
   if (!all.length) {
+    const letter = ownFace(svg)
+    if (letter) return { svg, source: null, names: [], called: "", look: {}, face: letter, by, about, places: [], sources: model.icons }
     // A drawing of the project's own gives way as a whole.
     if (!by) return null
     const { file, line } = model.elements[by]
@@ -200,8 +210,17 @@ async function read(asked: Asked): Promise<Icon | null> {
   if (places.length && !mine.length) return null
   const was = mine[0]?.was
   // What is only named in the code is drawn by a tag that is not in sight, and that tag tells every icon the same.
-  const others = await Promise.all(model.icons.map(async (one) => (one === source || mine.every(({ id }) => id) || understands(await setOn(model, svg.ownerDocument, one), one, look, svg) ? [one] : [])))
-  return { sources: [...new Set([source, ...others.flat()])], svg, source, names: was ? [was, ...names.filter((name) => name !== was)] : names, called: calledIn(set, names[0]), look, face: face ?? svg.outerHTML, by, about, places: mine }
+  const fits = async (one: string) => (mine.some(({ sources }) => sources) ? mine.every(({ sources }) => sources?.includes(one)) : mine.every(({ id }) => id) || understands(await setOn(model, svg.ownerDocument, one), one, look, svg))
+  const others = await Promise.all(model.icons.map(async (one) => (one === source || (await fits(one)) ? [one] : [])))
+  const styles = isOfDart(source) ? stylesOf(set.all) : null
+  return {
+    svg, source, look, by, about, places: mine,
+    sources: [...new Set([source, ...others.flat()])],
+    names: was ? [was, ...names.filter((name) => name !== was)] : names,
+    called: calledIn(set, styles?.read(names[0]).base ?? names[0]),
+    face: face ?? ownFace(svg) ?? svg.outerHTML,
+    kin: styles?.kin(was ?? names[0]),
+  }
 }
 
 /** The icon of the selected block, or of the thing of a list that is meant in it. Null when there is none, or none that is its own. */
@@ -222,6 +241,8 @@ const FAMILY = ["size", "variant", "weight", "strokeWidth", "stroke", "color"]
 const isSize = (cls: string) => /^(size|w|h)-/.test(splitClass(cls).util)
 /** What the icons of a set are usually told here, so that a new one looks like the others. */
 export function usualLook(model: Model, source: string): IconLook {
+  // The server knows it by the code of the app.
+  if (isFlutter(model)) return {}
   const looks = new Map<string, number>()
   for (const el of Object.values(model.elements)) {
     if (el.icon !== source) continue
@@ -283,6 +304,8 @@ export function sizesIcons(dom: Element): boolean {
 /** The edits that put another icon in these places. One of another set, or in the place of a drawing, is told how to look in the way of its set, and is as large as the old one. */
 export async function swapsFor(model: Model, icon: Icon, { source, name }: IconChoice, places = icon.places): Promise<EditInput[]> {
   const isOther = icon.source !== source
+  // A letter of a font has nothing to be told but which one it is, and its size and colour are those of any other text.
+  if (isFlutter(model)) return places.map(({ id, way, file, was }) => ({ type: "icon", ...(id ? { id } : { file }), way: way!, was, name, source, ...(icon.source && isOther && { from: icon.source }) }))
   const set = isOther ? await setOn(model, icon.svg.ownerDocument, source) : null
   const [face] = isOther ? ((await set?.draw([name], {})) ?? []) : []
   return places.flatMap(({ id, way, file, was }): EditInput[] => {
@@ -330,14 +353,16 @@ function sharedIn(set: IconSet): RegExp | null {
   return shared.get(set)!
 }
 
-/** The name of an icon in words: "Arrow Circle Left 2" for `ArrowCircleLeft2`. */
-export const calledIn = (set: IconSet, name: string) => name.replace(sharedIn(set) ?? "", "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2")
+/** The name of an icon in words: "Arrow Circle Left 2" for `ArrowCircleLeft2` and for `arrow_circle_left_2`. */
+export const calledIn = (set: IconSet, name: string) =>
+  name.replace(sharedIn(set) ?? "", "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2").replaceAll("_", " ").replace(/(^| )[a-z]/g, (letter) => letter.toUpperCase())
 
 /** Sets that come in one package, by its folders. */
 const FOLDERS: Record<string, string> = { ai: "Ant Design", bi: "Boxicons", bs: "Bootstrap", fa: "Font Awesome", fa6: "Font Awesome 6", fi: "Feather", hi: "Heroicons", hi2: "Heroicons 2", io: "Ionicons", io5: "Ionicons 5", lu: "Lucide", md: "Material", pi: "Phosphor", ri: "Remix", tb: "Tabler" }
 /** What sets are called: "Lucide" for `lucide-react`, and "Heroicons" for `@heroicons/react/24/outline` when there is no other of that family. */
 export function titlesOf(sources: string[]): Map<string, string> {
   const words = sources.map((source): string[] => {
+    if (isOfDart(source)) return titleOf(source)
     const folder = source.match(/^react-icons\/(.+)/)?.[1]
     if (folder) return [FOLDERS[folder] ?? folder]
     const parts = source.replace(/^@/, "").split("/").filter((part, i) => !/^(react|icons-react)$/.test(part) && !(isFiles(source) && i && /^(icons|svg|dist|assets|\*\.svg)$/.test(part))).map((part) => part.replace(/-(react(js)?|icons|static)\b/g, ""))
@@ -357,6 +382,12 @@ export function hasWordsInRow(el: ElementInfo, dom: Element | undefined): boolea
 }
 /** The element of the code that an icon goes into then. A button may be drawn by the link inside of it, which has the words: `<Button asChild><Link>`. */
 export function rowOf(model: Model, node: TreeNode | undefined): string | null {
+  // The words of a button are a widget of their own in an app, and what holds only them gets a row for both.
+  if (isFlutter(model)) {
+    const el = node && model.elements[node.id]
+    const holder = el?.parent ? model.elements[el.parent] : undefined
+    return [el, el?.texts.length ? holder : undefined].find((one) => one && isButton(one))?.id ?? null
+  }
   for (let at = node; at && model.elements[at.id]; at = at.children[0]) {
     const el = model.elements[at.id]
     if (hasWordsInRow(el, at.doms[0])) return el.id
@@ -371,7 +402,7 @@ const LOOKS: [set: RegExp, setting: string, usual: string, values: Record<string
   [/phosphor/, "weight", "regular", { thin: "Тонкие линии", light: "Лёгкие линии", regular: "Линии", bold: "Жирные линии", fill: "Заливка", duotone: "Два тона" }],
 ]
 export function looksOf(source: string | null | undefined) {
-  const [, setting, usual, values] = LOOKS.find(([set]) => source && set.test(source) && !isFiles(source)) ?? []
+  const [, setting, usual, values] = LOOKS.find(([set]) => source && !isOfDart(source) && set.test(source) && !isFiles(source)) ?? []
   return setting ? { setting, usual: usual!, values: values! } : null
 }
 
@@ -391,6 +422,7 @@ export function squareOf(classes: string, condition: string, util: string | null
 
 /** An icon that is told its size and its colour by settings gets new ones there: a class beside `size={18}` would say something else than the setting. */
 export function told(model: Model, edit: EditInput, icon?: Icon | null): EditInput[] {
+  if (isFlutter(model)) return [edit]
   const el: ElementInfo | undefined = edit.type === "class" ? model.elements[edit.target] : undefined
   // The code may choose the icon in another place, and then only the page knows that this is one.
   if (edit.type !== "class" || !el || !(el.icon || (icon?.source && icon.by === el.id))) return [edit]
@@ -432,6 +464,8 @@ export function tryIcon(svg: Element | Element[] | null, markup: string | null) 
       doc.head.append(style)
     }
     const [drawn] = new DOMParser().parseFromString(markup!, "text/html").body.children
+    // An app is only told which letter it is to write. The letter itself would be read as words of the page.
+    if (isMirrored(dom)) drawn.replaceChildren()
     const { x = 0, y = 0 } = (dom as SVGSVGElement).viewBox?.baseVal ?? {}
     for (const [name, value] of Object.entries({ x, y, width: "100%", height: "100%", [DRAWN]: "" })) drawn.setAttribute(name, String(value))
     dom.append(doc.importNode(drawn, true))

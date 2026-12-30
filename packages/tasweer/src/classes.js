@@ -18,7 +18,8 @@ const SIDES = ['t', 'r', 'b', 'l']
 const RULES = [
   ['bgAt', /^bg-((left|right|top|bottom)(-(left|right|top|bottom))?|center|position-.+|\[(position:|center|left|right|top|bottom|-?[\d.]+%).+\])$/],
   ['bg', /^bg-(?!(gradient|linear|radial|conic|cover|contain|center|top|bottom|left|right|repeat|no-repeat|fixed|local|scroll|clip|origin|none|blend|opacity)\b)(?!\[url)/],
-  ['fontSize', /^text-(xs|sm|base|lg|\d*xl|\[[\d.]+(px|rem|em)\])(\/.+)?$/],
+  ['typo', /^textstyle-/],
+  ['fontSize', /^text-(xs|sm|base|lg|\d*xl|\d[\d.]*(\.[a-z]\w*)?|\[[\d.]+(px|rem|em)\])(\/.+)?$/],
   ['align', /^text-(left|center|right|justify|start|end)$/],
   ['long', /^(truncate|line-clamp-(\d+|none)|whitespace-(normal|nowrap)|text-(wrap|nowrap|balance|pretty))$/],
   ['color', /^text-(?!(ellipsis|clip|shadow|opacity)\b)/],
@@ -29,12 +30,12 @@ const RULES = [
   ['italic', /^(not-)?italic$/],
   ['line', /^(underline|line-through|no-underline)$/],
   ['letters', /^(uppercase|lowercase|capitalize|normal-case)$/],
-  ['radius', /^rounded(-(none|xs|sm|md|lg|\d?xl|full|\[.+\]))?$/],
-  ['shadow', /^shadow(-(2xs|xs|sm|md|lg|xl|2xl|none))?$/],
+  ['radius', /^rounded(-(none|xs|sm|md|lg|\d?xl|full|\d[\d.]*(\.[a-z]\w*)?|[A-Z]\w*\.\w+|\[.+\]))?$/],
+  ['shadow', /^shadow(-(2xs|xs|sm|md|lg|xl|2xl|none|\d+))?$/],
   ['opacity', /^opacity-/],
-  ['borderWidth', /^border(-\d+)?$/],
+  ['borderWidth', /^border(-\d[\d.]*(\.[a-z]\w*)?)?$/],
   ['borderStyle', /^border-(solid|dashed|dotted|none)$/],
-  ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-\\d+)?$`)]),
+  ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-(\\d[\\d.]*(\\.[a-z]\\w*)?|[A-Z]\\w*\\.\\w+))?$`)]),
   ['borderColor', /^border-(?!([trblxyse]|solid|dashed|dotted|double|none|collapse|separate|spacing|opacity)(-|$))(?!\[[\d.]+(px|rem|em)\])/],
   ...['p', 'm'].flatMap((box) => ['x', 'y', ...SIDES].map((side) => [box + side, new RegExp(`^${box === 'm' ? '-?' : ''}${box}${side}-`)])),
   ['p', /^p-/],
@@ -58,7 +59,7 @@ const RULES = [
   ['display', /^(block|inline-block|inline|flex|inline-flex|grid|inline-grid|hidden)$/],
   ['direction', /^flex-(row|col)(-reverse)?$/],
   ['wrap', /^flex-(wrap|nowrap|wrap-reverse)$/],
-  ['stretch', /^flex-(1|auto|none|initial)$/],
+  ['stretch', /^flex-(\d+|auto|none|initial)$/],
   ['grow', /^grow(-0)?$/],
   ['shrink', /^shrink(-0)?$/],
   ['cols', /^grid-cols-/],
@@ -75,10 +76,59 @@ const RULES = [
 let sizes = new Set()
 /** @param {Iterable<string>} names */
 export const knowSizes = (names) => void (sizes = new Set(names))
+/** Sizes that are constants of the code, `AppSizes.title`. The colours of an app are written in the same way. */
+const constants = new Set()
+/** @param {string} name */
+export const knowSize = (name) => void constants.add(name)
+
+/** A size in numbers, `p-16`. An app may count in something that grows with the screen, and says so behind the number: `p-16.w`. */
+const COUNTED = /^-?[a-z]+(?:-[a-z]+)*-(\d[\d.]*?)(?:\.([a-z]\w*))?$/
+/**
+ * How many of what a size is. The unit of pixels has no name.
+ * @param {string | null | undefined} util
+ * @returns {{ n: number, unit: string } | null} null for a size that is said in another way
+ */
+export function countOf(util) {
+  const [, n, unit = ''] = util?.match(COUNTED) ?? []
+  return n === undefined ? null : { n: Number(n), unit }
+}
+/** The same size counted in something else, where nothing says yet what it is counted in. Nothing is nothing in any of them. */
+export function inUnit(util, unit) {
+  const count = countOf(util)
+  return unit && count?.n && !count.unit ? `${util}.${unit}` : util
+}
+const ACROSS = /^(w|minW|maxW|px|pl|pr|mx|ml|mr|gapX|left|right)$/
+const ALONG = /^(h|minH|maxH|py|pt|pb|my|mt|mb|gapY|top|bottom)$/
+const KINDS = { p: 'all', m: 'all', fontSize: 'text', radius: 'radius', size: 'icon' }
+/**
+ * Sizes of one kind are counted in one way as a rule: those that go across the screen, along it, or both ways, letters, corners and icons.
+ * @typedef {'across' | 'along' | 'all' | 'text' | 'radius' | 'icon'} SizeKind
+ * @param {string} property
+ * @param {string} [classes] all of the look: the gap of a row goes across
+ * @returns {SizeKind | null}
+ */
+export function sizeKind(property, classes = '') {
+  if (property === 'gap') return /\bflex-row\b/.test(classes) ? 'across' : 'along'
+  return ACROSS.test(property) ? 'across' : ALONG.test(property) ? 'along' : (KINDS[property] ?? null)
+}
+/**
+ * What a new size is counted in: the same as the one that it takes the place of, or as such sizes are around it.
+ * @param {string} property
+ * @param {string | null | undefined} now the class that says the size now
+ * @param {Partial<Record<SizeKind, string>> | null | undefined} units
+ * @param {string} [classes] all of the look
+ * @returns {string}
+ */
+export function unitFor(property, now, units, classes = '') {
+  const count = countOf(now)
+  return count?.n ? count.unit : (units?.[sizeKind(property, classes)] ?? '')
+}
 
 /** Which visual property a class controls, or null when the editor does not handle it. */
 export function propertyOf(util) {
   if (util.startsWith('text-') && sizes.has(util.slice(5).replace(/\/.+$/, ''))) return 'fontSize'
+  const [, kind, name] = util.match(/^(text|border)-([A-Z]\w*\.\w+)$/) ?? []
+  if (constants.has(name)) return kind === 'text' ? 'fontSize' : 'borderWidth'
   for (const [prop, re] of RULES) if (re.test(util)) return prop
   return null
 }
@@ -130,7 +180,7 @@ export function changeClasses(classes, changes) {
 }
 
 const LAYOUT =
-  /^-?(m[trblxyse]?-|w-|min-w-|max-w-|self-|justify-self-|place-self-|col-|row-|order-|grow|shrink|flex-(1|auto|none|initial)|basis-|absolute|relative|sticky|fixed|inset|top-|right-|bottom-|left-|z-|hidden$|block$)/
+  /^-?(m[trblxyse]?-|w-|min-w-|max-w-|self-|justify-self-|place-self-|col-|row-|order-|grow|shrink|flex-(\d+|auto|none|initial)|basis-|absolute|relative|sticky|fixed|inset|top-|right-|bottom-|left-|z-|hidden$|block$)/
 
 /** Classes that place an instance on the page. They survive a swap to a system component. */
 export const layoutClasses = (classes) =>

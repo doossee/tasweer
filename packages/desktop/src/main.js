@@ -358,8 +358,9 @@ const calls = {
     await projects.stop(root)
     return calls.install({ root })
   },
-  async install({ root }) {
-    await projects.install(root)
+  generate: ({ root }) => calls.install({ root, what: 'generate' }),
+  async install({ root, what }) {
+    await projects.install(root, what)
     if (projects.map.get(root)?.status === 'running' && settings.active === root) return open(root)
   },
   cancel() {
@@ -415,6 +416,7 @@ const calls = {
   },
   about: () => appMenu({ claude, light: settings.light, version: app.getVersion() }, menuActions).popup({ window }),
   node: () => shell.openExternal('https://nodejs.org/'),
+  flutter: () => shell.openExternal('https://docs.flutter.dev/install'),
   async claude() {
     if (claude && !claude.installed) return shell.openExternal('https://code.claude.com/docs/en/setup')
     if (claude?.busy) return
