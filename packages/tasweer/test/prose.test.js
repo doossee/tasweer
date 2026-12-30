@@ -73,6 +73,52 @@ test('новые слова остаются словами, а разметка
   assert.deepEqual([about("'Чай'", 'Мята'), about("'Чай'", "Мята 'Луг'"), about('"Чай"', 'Мята')], ["title: 'Мята'", `title: "Мята 'Луг'"`, 'title: "Мята"'], 'кавычки остаются теми же')
 })
 
+const HOME = `---
+banner:
+  title: "Чай **из Кении** прямо к вам"
+  content: >-
+    Мы везём чай сами,
+    без посредников и наценок.
+  button: { label: Смотреть чай, link: /shop }
+features:
+  - title: Быстро
+    slug: Свежо
+    price: 990
+    points:
+      - "По городу"
+      - Через «Почту»
+    button: { label: Подробнее, link: /about }
+  - title: Свежо
+    price: 1490
+    points: [Из Кении, 'It''s fresh']
+    button: { label: Подробнее, link: /care }
+---
+
+**Подробнее** о чае читайте ниже.
+`
+const SORTS = '# Сорта\n- name: Улун\n  note: |\n    Мягкий и\n    сладкий.\n  price: 990\n- name: Пуэр\n  note: Мягкий\n  price: 990\n'
+test('слова находятся и в том, что статья говорит о себе до начала, как бы глубоко они ни стояли', () => {
+  const at = (text, before, after, prose = false, files = [['home.md', HOME], ['sorts.yml', SORTS]]) => proseAt(files, { text, before, after, prose }).map((p) => `${p.file}:${p.line}${p.name ? ` ${p.name}` : ''}`)
+  assert.deepEqual([at('Подробнее', ['Через «Почту»', 'По городу'], ['Свежо']), at('Подробнее', ["It's fresh", 'Из Кении'], [])], [['home.md:15 label'], ['home.md:19 label']])
+  assert.deepEqual([at('Свежо', ['Подробнее'], ['1490']), at('По городу', ['Быстро'], []), at('Из Кении', ['Свежо'], ["It's fresh"])], [['home.md:16 title'], ['home.md:13 points'], ['home.md:18 points']], 'слова адреса никто не читает')
+  assert.deepEqual(at('Мы везём чай сами, без посредников и наценок.', ['прямо к вам'], ['Смотреть чай']), ['home.md:5 content'])
+  // The page makes several texts of one that has marks in it, and a few words of a longer text are the same by chance.
+  assert.deepEqual([at('из Кении', ['Чай'], ['прямо к вам']), at('прямо к вам', ['из Кении', 'Чай'], []), at('прямо к вам', ['из Кении'], []), at('посредников', ['Чай'], [])], [['home.md:3 title'], ['home.md:3 title'], [], []])
+  assert.deepEqual([at('990', ['Быстро'], ['По городу']), at('990', ['Быстро'], [])], [['home.md:11 price'], []], 'число узнаётся по двум соседям')
+  // The same words of a long text are meant when they stand in one on the page.
+  assert.deepEqual([at('Подробнее', [], ['о чае читайте ниже.'], true), at('Подробнее', ['1490', 'Из Кении'], [], false)], [['home.md:22'], ['home.md:19 label']])
+  assert.deepEqual([at('Мягкий и сладкий.', ['Улун'], ['990']), at('Мягкий', ['Пуэр'], ['990']), at('990', ['Мягкий', 'Пуэр'], [])], [['sorts.yml:4 note'], ['sorts.yml:8 note'], ['sorts.yml:9 price']])
+})
+
+test('слова до начала статьи и в YAML пишутся так, как были записаны', () => {
+  assert.deepEqual(turn(HOME, 'Чай', 'Кофе'), ['  title: "Кофе **из Кении** прямо к вам"'])
+  assert.deepEqual(turn(HOME, 'прямо к вам', 'прямо *к вам* <всем>'), ['  title: "Чай **из Кении** прямо &#42;к вам&#42; &lt;всем>"'], 'знаки остаются словами и в Markdown, и в HTML')
+  assert.deepEqual(turn(HOME, 'Мы везём чай сами, без посредников и наценок.', 'Мы везём кофе сами, без посредников.'), ['    Мы везём кофе сами,', '    без посредников.'])
+  assert.deepEqual([turn(HOME, 'Из Кении', 'Из Кении, Уганды'), turn(HOME, "It's fresh", "It's not fresh")], [[`    points: ["Из Кении, Уганды", 'It''s fresh']`], ["    points: [Из Кении, 'It''s not fresh']"]])
+  assert.deepEqual([turn(HOME, '990', '1090'), turn(HOME, '990', '990 ₽'), turn(HOME, 'Подробнее', 'Ещё', 2)], [['    price: 1090'], ['    price: "990 ₽"'], ['**Ещё** о чае читайте ниже.']])
+  assert.deepEqual([turn(SORTS, 'Мягкий и сладкий.', 'Мягкий и *сладкий*: да.', 0, 'sorts.yml'), turn(SORTS, 'Пуэр', 'Пуэр: шу', 0, 'sorts.yml')], [['    *сладкий*: да.'], ['- name: "Пуэр: шу"']])
+})
+
 test('длинный текст читается словами, без знаков разметки', () => {
   assert.equal(saidIn(HELP.slice(HELP.indexOf('# Первые'), HELP.indexOf('| Роль'))), [
     'Первые шаги', 'Откройте адрес в браузере — появится страница (/login).', 'В поле Почта введите выданную вам почту.', 'В поле Пароль введите пароль. Кнопка Войти рядом.', 'Нажмите Войти, и всё «заработает» -- сразу.',
@@ -117,8 +163,10 @@ test('текст из файла правится на сайте, виден с
   const files = {
     'src/help.md': HELP,
     'src/plans.json': PLANS,
+    'src/sorts.yml': SORTS,
+    'src/fold.ts': "export const FOLD = ['Пуэр', 'Свернуть']\n",
     'src/locales/ru.json': '{"enter":"Войти"}',
-    'src/Help.tsx': `import help from './help.md?raw'\nimport plans from './plans.json'\nexport const Help = ({ Markdown }) => <main><Markdown>{help}</Markdown>{plans.map((p) => <b>{p.name}</b>)}</main>\n`,
+    'src/Help.tsx': `import help from './help.md?raw'\nimport plans from './plans.json'\nimport sorts from './sorts.yml?raw'\nexport const Help = ({ Markdown }) => <main><Markdown>{help}</Markdown>{plans.map((p) => <b>{p.name}</b>)}</main>\n`,
     'public/news.md': '# Новости\n\nМы открылись **вчера** утром.\n',
   }
   const site = await open('', { files })
@@ -126,7 +174,7 @@ test('текст из файла правится на сайте, виден с
     const { url, root, call } = site
     const text = async (address) => (await fetch(url + address)).text()
     await text('/src/Help.tsx')
-    await Promise.all([text('/src/help.md?import&raw'), text('/src/plans.json?import'), text('/src/locales/ru.json?import')])
+    await Promise.all([text('/src/help.md?import&raw'), text('/src/plans.json?import'), text('/src/sorts.yml?import&raw'), text('/src/locales/ru.json?import')])
     const about = { keys: [], files: ['src/Help.tsx'], page: [] }
     const { phrases, literals } = await call('words', { ...about, text: 'Войти', prose: true, before: ['Нажмите', 'рядом.'], after: [', и всё «заработает» — сразу.'] })
     assert.deepEqual([phrases, literals], [[], [{ file: 'src/help.md', index: 1, name: null, line: 12 }]], 'такое же слово в переводах ни при чём')
@@ -141,6 +189,11 @@ test('текст из файла правится на сайте, виден с
     assert.deepEqual([plan.file, plan.name], ['src/plans.json', 'name'])
     await edit(plan, 'Один', 'Первый')
     assert.match(await text('/src/plans.json?import'), /Первый/)
+    // The code has the same word elsewhere, and what is read around it tells that this one is from the data.
+    const puer = async (before, after) => (await call('words', { ...about, text: 'Пуэр', before, after })).literals.map(({ file, line }) => `${file}:${line}`)
+    assert.deepEqual([await puer(['990', 'Мягкий и сладкий.'], ['Мягкий']), await puer([], ['Свернуть'])], [['src/sorts.yml:7'], ['src/fold.ts:1']])
+    await edit({ file: 'src/sorts.yml', index: 0 }, 'Пуэр', 'Шу пуэр')
+    assert.match(await text('/src/sorts.yml?import&raw'), /name: Шу пуэр/)
     const [news] = (await call('words', { ...about, text: 'вчера', prose: true, before: ['Мы открылись', 'Новости'], after: ['утром.'] })).literals
     assert.equal(news.file, 'public/news.md')
     await edit(news, 'вчера', 'сегодня')
@@ -149,6 +202,7 @@ test('текст из файла правится на сайте, виден с
     await call('apply', {})
     assert.match(fs.readFileSync(path.join(root, 'src/help.md'), 'utf8'), /> Нажмите \[Вход в кабинет\]\(\/login "вход"\),\n/)
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'src/plans.json'), 'utf8'))[0].name, 'Первый')
+    assert.equal(fs.readFileSync(path.join(root, 'src/sorts.yml'), 'utf8'), SORTS.replace('Пуэр', 'Шу пуэр'))
     assert.equal(fs.readFileSync(path.join(root, 'public/news.md'), 'utf8'), '# Новости\n\nМы открылись **сегодня** утром.\n')
   } finally {
     await site.close()
@@ -180,7 +234,7 @@ gallery:
 ![](/images/neither.jpg)
 \`\`\`
 `
-  const found = picturesIn(text)
+  const found = picturesIn(text, 'a.md')
   assert.deepEqual(found.map((p) => [p.address, p.about]), [
     ['/images/cover.jpg', 'Как мы варим'], ['/images/one.jpg', 'Как мы варим'], ['/images/two.jpg', 'Как мы варим'],
     ['/images/grain.jpg', 'Зерно \\[свежее\\]'], ['/thumbs/cup.jpg', null], ['/images/green tea.jpg', 'Чай с мятой'], ['/images/a_(1).jpg', null], ['images/my_photo.jpg', null],
@@ -251,7 +305,7 @@ test('место между кусками текста узнаётся по с
 
 test('картинка уходит из длинного текста вместе с тем, что было только ради неё', () => {
   const without = (code) => {
-    const place = picturesIn(code).find(({ address }) => address === '/a.jpg')
+    const place = picturesIn(code, 'a.md').find(({ address }) => address === '/a.jpg')
     return place && withoutPicture(code, place)
   }
   // A paragraph of its own goes with one of the gaps beside it, in the middle, at the beginning and at the end.

@@ -19,7 +19,7 @@ import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
 import { cut, startOf } from './layout.js'
 import { findLiterals, literalsBy, plainText, rarest, stringsIn, writeLiteral } from './literals.js'
-import { findSaid, isProse, isText, proseAt, writeProse } from './prose.js'
+import { findSaid, isProse, mayTell, proseAt, writeProse } from './prose.js'
 import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
@@ -1393,6 +1393,14 @@ export class Project {
     })
     if (!phrases.length && !literals.length && !isJoined(all, keys, wanted)) return inProse()
     const found = await this.nearest(phrases, literals, files, all)
+    if (!found.phrases.length && found.literals.length) {
+      // The code may say the same in some other place, while the page has it from an article or from data. The one that says more of what is read around is meant.
+      const told = inProse()
+      const texts = [...before, ...after].map(plainText).filter(Boolean)
+      const saying = new Map([...codes, ...this.prose(loaded)])
+      const count = (places) => Math.max(...places.map(({ file }) => texts.filter((text) => findSaid(file, saying.get(file), text).length).length))
+      if (told.literals.length && count(told.literals) > count(found.literals)) return told
+    }
     return { locale, phrases: found.phrases.slice(0, FOUND), literals: found.literals.slice(0, FOUND), joined: isJoined(all, keys, wanted) }
   }
 
@@ -1401,7 +1409,7 @@ export class Project {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
     const shared = this.shared && this.exists(this.shared) ? [...walk(path.join(this.root, this.shared))].map((full) => this.rel(full)) : []
     const isOurs = (file) => !/^\.\.|(^|\/)node_modules\//.test(file) && this.exists(file) && fs.statSync(path.join(this.root, file)).size < MANY
-    return [...new Set([...loaded, ...shared])].filter((file) => (only ? isText(file) : isProse(file)) && !mayHold(file) && isOurs(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
+    return [...new Set([...loaded, ...shared])].filter((file) => (only ? mayTell(file) : isProse(file)) && !mayHold(file) && isOurs(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 
   /**

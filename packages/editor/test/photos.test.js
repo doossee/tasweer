@@ -5,7 +5,8 @@ import './alias.js'
 // The window of the editor: nothing of a page that is not in its own window has any look here.
 globalThis.window = { getComputedStyle: () => ({ backgroundImage: '' }) }
 globalThis.location = { origin: 'http://localhost:5173' }
-const { fileName, isOneOfMany, pictureIn, sourceOf } = await import('../src/lib/photos.ts')
+globalThis.NodeFilter = { SHOW_TEXT: 4 }
+const { fileName, isOneOfMany, onScreens, pictureIn, sourceOf, spotOf } = await import('../src/lib/photos.ts')
 const { pictureFiles } = await import('../src/lib/api.ts')
 
 test('a picture in a frame is found, also while its page is being loaded anew', () => {
@@ -50,4 +51,20 @@ test('картинка, которую сайт подгоняет под раз
 
   pictureFiles.set('/_next/static/media/tea.1f3b.png', 'src/assets/tea.png')
   assert.deepEqual([fileName('/_next/static/media/tea.1f3b.png'), fileName('/a/green%20tea.png?v=1')], ['tea.png', 'green tea.png'])
+})
+
+test('картинку статьи можно заменить и там, где вокруг неё нет ни одного блока проекта', () => {
+  const texts = ['Греем чашку.', 'Заливаем.'].map((nodeValue) => ({ nodeValue, parentElement: { closest: () => null } }))
+  const walker = () => {
+    let left = { previousNode: [texts[0]], nextNode: [texts[1]] }
+    return { previousNode: () => left.previousNode.shift() ?? null, nextNode: () => left.nextNode.shift() ?? null }
+  }
+  const ownerDocument = { baseURI: 'http://localhost:5173/', createTreeWalker: walker, defaultView: { getComputedStyle: () => ({ backgroundImage: 'url("/fon.png")' }) } }
+  const dom = (localName, more) => ({ localName, ownerDocument, parentNode: null, parentElement: null, style: {}, hasAttribute: () => false, getAttribute: (name) => (name === 'src' ? '/cup.png' : null), ...more })
+  const tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
+  const cup = dom('img')
+  const spot = spotOf(cup, tree)
+  assert.deepEqual(spot, { dom: cup, src: '/cup.png', ids: [], beside: { before: ['Греем чашку.'], after: ['Заливаем.'] } })
+  assert.deepEqual(onScreens(spot, [tree]), [cup])
+  assert.equal(spotOf(dom('div'), tree), null, 'чей это фон, никто не скажет')
 })

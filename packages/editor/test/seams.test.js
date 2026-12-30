@@ -84,3 +84,18 @@ test('a text that a library makes of it has no block of its own, and one of the 
   const library = pageOf(['main', 'page', 100, ['p', 'x-text', 50, 'One'], ['p', 'x-text', 50, 'Two']])
   assert.equal(at(library, treeOf({ main: [library.find('main')], Texts: [library.find('p'), library.find('p', 1)] }), 60), null)
 })
+
+test('a page without any block of the project around its text has places between the pieces too', () => {
+  const [, , , ...pieces] = TEXT
+  // A theme from a package has made all of the page.
+  const theme = pageOf(['body', null, 500, ['main', 'page', 450, ...pieces], ['footer', 'foot', 50, 'Contacts']])
+  assert.equal(textAround(...treeOf({}), theme.find('img')), theme.find('main'))
+  const { prev, next, before } = at(theme, treeOf({}), 135)
+  assert.deepEqual([prev, next, before[0]], [{ words: 'slowly' }, { src: '/cup.jpg' }, 'slowly'])
+  // A page in Markdown lies in a layout of the project: nothing is known of the pieces but what they stand in.
+  const [model, tree] = treeOf({ main: [theme.find('main')] })
+  const main = tree.byDom.get(theme.find('main'))
+  for (const dom of theme.all) if (dom.tag && isIn(dom, theme.find('main'))) tree.byDom.set(dom, main)
+  assert.equal(textAround(model, tree, theme.find('img')), theme.find('main'))
+  assert.deepEqual(at(theme, [model, tree], 135), at(theme, treeOf({}), 135))
+})

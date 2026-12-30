@@ -1,7 +1,7 @@
 // A long text of the site, such as an article in Markdown, comes to the page as a whole: its pieces have no tags of their own in the code.
 // Finds the places between them, and what the server knows them by.
 import type { Model, Seam } from '@/lib/api'
-import { besides, blockOf, line, type Rect, type Tree } from '@/lib/tree'
+import { besides, line, type Rect, type Tree } from '@/lib/tree'
 
 const TEXTUAL = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th, dt, dd'
 /** How far a line stays from the piece that it lies at, where the text ends. */
@@ -27,11 +27,13 @@ function following(dom: Element): Node | null {
 }
 
 /** The code has put this tag on the page itself. */
-const isTag = (model: Model, tree: Tree, dom: Element) => /^[a-z]/.test(model.elements[tree.byDom.get(dom)?.id ?? '']?.tag ?? '')
+const isTag = (model: Model, tree: Tree, dom: Element) => {
+  const node = tree.byDom.get(dom)
+  return Boolean(node?.doms.includes(dom)) && /^[a-z]/.test(model.elements[node!.id]?.tag ?? '')
+}
 
 /** The long text that something on the page belongs to: the box whose children are its pieces. */
 export function textAround(model: Model, tree: Tree, inside: Element): Element | null {
-  if (!blockOf(tree, inside)) return null
   // What makes a page of a long text leaves its tags bare, while libraries of components give classes to theirs.
   const holds = (box: Element) => [...box.children].some((dom) => dom.matches(TEXTUAL) && !dom.hasAttribute('class') && !isTag(model, tree, dom))
   let box: Element | null = null

@@ -271,7 +271,9 @@ export function isFrame(model: Model, tree: Tree, node: TreeNode): boolean {
 export function meant(model: Model, tree: Tree, hit: TreeNode | null, entered: string | null, selected: TreeNode | null = null): TreeNode | null {
   const chain = chainOf(hit)
   const nearer = (a: TreeNode | null, b: TreeNode | null) => (a && b ? (chain.indexOf(b) < chain.indexOf(a) ? b : a) : (a ?? b))
-  let node = reachable(model, hit, entered) ?? (entered ? reachable(model, hit, null) : null)
+  // A page in Markdown only names its layout, and no block says where that one stands. Then it is what the page lays out.
+  const top = chain.length ? (model.elements[chain.at(-1)!.id]?.owner ?? null) : null
+  let node = reachable(model, hit, entered) ?? (entered ? reachable(model, hit, null) : null) ?? (top ? reachable(model, hit, top) : null)
   const around = homesOf(model, selected, entered).find(({ place }) => chain.includes(place))
   if (around) node = nearer(node, reachable(model, hit, around.home))
   while (node && node !== hit && isFrame(model, tree, node)) {

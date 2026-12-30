@@ -14,7 +14,7 @@ import { sameEnds, step } from './layout.js'
 import { plainText } from './literals.js'
 import { madeAround, references, topNames } from './names.js'
 import { isSfc, parseModule, parseSource, tagName } from './parse.js'
-import { around, isText, picturesIn, seamIn, withoutPicture } from './prose.js'
+import { fitting, mayTell, picturesIn, seamIn, withoutPicture } from './prose.js'
 import { sourceOf } from './render.js'
 import { constantsOf } from './sitemap.js'
 import { wordsOf } from './slug.js'
@@ -28,8 +28,8 @@ const [UNKNOWN, VARIES] = ['\0', '\x01']
 const FOLDERS = { import: ['assets/images', 'assets/img', 'assets/pictures', 'assets', 'images', 'img'], address: ['images', 'img', 'assets/images', 'assets/img', 'pictures', 'assets'] }
 /** At the top of the public folder these stand for the site itself, in a tab of the browser or on a phone, and no page shows them. */
 const SIGNS = /^(favicon|apple-touch-icon|android-chrome|mstile|safari-pinned-tab|maskable|pwa-|icon-?\d)/i
-/** Long texts: help and articles. */
-const TEXT = /\.(md|mdx|markdown)$/i
+/** Long texts: help and articles, and data that are written like the beginning of one. */
+const TEXT = /\.(md|mdx|markdown|ya?ml)$/i
 /** Data of the site may be large, and what is larger than this is no list of a page. */
 const MOST_DATA = 2_000_000
 /** Folders of small drawings: a photo has no place there. */
@@ -362,14 +362,14 @@ export class Images {
       }
     }
     if (this.why) return this.itself(shown)
-    const written = beside ? this.inTexts(shown, beside, 1) : []
-    if (written.length) return written
     // One picture may stand for many things of a list. The words beside it tell which one is meant, and so does its place in the row.
     const closer = (places, test) => {
       const found = places.filter(test)
       return found.length ? found : places
     }
     const isNamed = ({ about }) => Boolean(about) && line(words).includes(line(about))
+    const written = beside ? this.inTexts(shown, beside, 1, (places) => closer(places, isNamed)) : []
+    if (written.length) return written
     const isAt = ([at, of]) => ({ lists }) => Boolean(lists?.some((list) => list.at === at && list.size === of))
     /** The same file in a list that says something else and stands in another row: the page has its picture from somewhere else. */
     const isOther = (place) => Boolean(words.trim() && place.about && place.lists.length) && !isNamed(place) && !nth.some((row) => isAt(row)(place))
@@ -393,18 +393,19 @@ export class Images {
    * Places of long texts that show the picture. Of several those are meant that have the same words around them as the picture on the page, which are read `before` and `after` it.
    * One that a tag of the code shows may stand for a text itself, and then it is named where the text begins.
    * @param {number} [least] so many of the words around have to be the same
+   * @param {(places: object[]) => object[]} [told] leaves those of the data that the page tells more of
    */
-  inTexts(shown, { before = [], after = [] } = {}, least = 0) {
+  inTexts(shown, { before = [], after = [] } = {}, least = 0, told = (places) => places) {
     const found = this.texts.flatMap(([file, text]) => this.inText(file, text, shown))
     const inside = before.length || after.length ? found.filter((place) => !place.isSign) : []
-    const all = inside.length ? inside : found
+    const all = inside.length ? inside : told(found)
     const [left, right] = [before, after].map((texts) => texts.map(plainText).filter(Boolean))
-    const counts = all.map((place) => around(place.file, place.text, place, left, right))
+    const counts = all.map((place) => fitting(place.file, place.text, [place], left, right)[0])
     return all.filter((_, i) => counts[i] === Math.max(least, ...counts))
   }
 
   inText(file, text, shown) {
-    return picturesIn(text).flatMap(({ address, ...place }) => {
+    return picturesIn(text, file).flatMap(({ address, ...place }) => {
       const target = this.targetIn(address, file, shown)
       return this.isShown(target, shown) ? [{ ...place, file, text, target, name: null, line: text.slice(0, place.start).split('\n').length }] : []
     })
@@ -517,7 +518,7 @@ export class Images {
 
   /** The same of long texts: other articles tell where a picture of one belongs. */
   ofTexts() {
-    return this.texts.flatMap(([from, text]) => picturesIn(text).flatMap(({ address }) => {
+    return this.texts.flatMap(([from, text]) => picturesIn(text, from).flatMap(({ address }) => {
       const file = address.startsWith('/') ? this.fileAt(address) : null
       return file && this.isShared(file) ? [{ from, file, source: address, form: 'address' }] : []
     }))
@@ -543,7 +544,7 @@ export class Images {
   async folder(from, vector, only = null) {
     const { project } = this
     const src = project.rel(project.src)
-    const examples = [...(await this.examples()), ...(isText(from) ? this.ofTexts() : [])].filter((e) => !e.file.startsWith('..') && (!only || e.form === only))
+    const examples = [...(await this.examples()), ...(mayTell(from) ? this.ofTexts() : [])].filter((e) => !e.file.startsWith('..') && (!only || e.form === only))
     const rated = new Map()
     for (const e of examples) {
       const alike = isVector(e.file) === vector
@@ -1237,7 +1238,7 @@ export class Images {
     if (!found) throw new EditError(ELSEWHERE)
     const { file, code, at, isFirst } = found
     // Where the pictures of a text lie beside it, the new one does too.
-    const near = picturesIn(code).flatMap(({ address }) => {
+    const near = picturesIn(code, file).flatMap(({ address }) => {
       const target = !address.startsWith('/') && this.targetIn(address, file, {})
       return target?.file && isOwn(target.file) ? [{ address, file: target.file }] : []
     })[0]

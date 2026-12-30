@@ -32,6 +32,8 @@ const ICONS = 'virtual:tasweer-icons/'
 const MARKED = { svelte: 'window.tasweerMarks = true', astro: "window.tasweerMarks = 'page'" }
 /** What a module of Vue tells the page when only its template is another one. */
 const REDRAWN = /\bexport const _rerender_only = [^;\n]+/
+/** How close to one another changes have to be, in milliseconds, for a page to ask for all of them at once. */
+const TURN = 1000
 /** The names that the script of a component hands to its template: only those that are used there. */
 const HANDED = /\b__returned__ = (\{[^]*?\});?\s*Object\.defineProperty\(__returned__/
 /** The stage that stands inside the app itself. */
@@ -300,6 +302,8 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       // After the one above, so that it is asked first.
       ...(isStage ? [] : [{ children: states(base, site?.later?.()) }, { children: launcher(base) }]),
       { attrs: moduleAt(PAGE) },
+      // What has been typed stays where it is when a component is drawn anew, also when none of them holds anything itself.
+      ...(desk?.project.lang === 'svelte' ? [{ attrs: moduleAt(KEEP) }] : []),
     ]
   }
 
@@ -328,17 +332,25 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       const [file, query] = id.split('?')
       if (spare || options?.ssr || !scripts.has(file) || (query && !/^(t|v)=/.test(query))) return
       last.set(file, `${scripts.get(file)}\0${code.match(HANDED)?.[1] ?? ''}`)
-      if (!had.has(file)) return
+      const before = had.get(file)
+      if (!before) return
+      const mod = (this.environment ?? clientOf(maker)).moduleGraph.getModuleById(id)
+      const isOnly = before.said === last.get(file) && mod?.lastHMRTimestamp - before.at < TURN && !isBehind(mod)
       // The page asks for the same code once more, with a later time in the address, when something that the script imports is another one. Then all of the component has to be made anew.
       const isFirst = `!(new URL(import.meta.url).searchParams.get("t") > ${Date.now()})`
-      return { code: `${code.replace(REDRAWN, '')}\nexport const _rerender_only = ${had.get(file) === last.get(file) && isFirst}`, map: null }
+      return { code: `${code.replace(REDRAWN, '')}\nexport const _rerender_only = ${isOnly && isFirst}`, map: null }
     },
   }
+  /**
+   * Whether something that a component imports is another one since that moment too: an article, or a file of data. For those Vite has the
+   * component made once more, and nothing in its own file tells why. What takes its changes in by itself does not count.
+   */
+  const isBehind = (mod) => [...mod.importedModules].some((one) => !one.isSelfAccepting && one.file !== mod.file && one.lastHMRTimestamp && one.lastHMRTimestamp > mod.lastHMRTimestamp - TURN)
   /** Files of Vue without their templates. */
   const scripts = new Map()
   /** The same with what they hand to their templates, as the page asked for them last, and as it had them before the last change: it may ask several times for one. A server that makes pages asks too, and that does not count. */
   const [last, had] = [new Map(), new Map()]
-  const remember = (files) => files.forEach((file) => last.has(posix(file)) && had.set(posix(file), last.get(posix(file))))
+  const remember = (files) => files.forEach((file) => last.has(posix(file)) && had.set(posix(file), { said: last.get(posix(file)), at: Date.now() }))
 
   /** What the site was loaded with, but for the words and pictures that it shows only outside of itself. */
   let shownPage = null
