@@ -1,5 +1,6 @@
 // What stands in the place of some packages while the app runs here. Only what the app takes from them in a browser is looked at, and what
 // has to be other gets a file of its own: the rest of the package are links to where it has been.
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { shortened } from './browser.js'
@@ -61,6 +62,7 @@ function filesOf(start, own, packages, isAsThere, parts) {
   /** The file that these words stand for in another one, with the package that it is in. */
   const placeOf = (uri, file, name) => {
     if (uri.startsWith('dart:')) return null
+    if (uri.startsWith('/')) return [path.join(dirs.get(name).lib, decodeURIComponent(uri)), name]
     if (!uri.startsWith('package:')) return [path.resolve(path.dirname(file), decodeURIComponent(uri)), name]
     const from = uri.slice(8).split('/')[0]
     return dirs.has(from) && !isOfFlutter(from) ? [resolve(uri), from] : null
@@ -120,8 +122,9 @@ const placesOf = (home, { name, country, latitude, longitude }) => {
 const silent = (names) => Object.fromEntries(names.split(' ').map((name) => [name, null]))
 const CHROME = 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
 /**
- * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing.
- * @type {Record<string, (about: { options: Record<string, string> | null, isOnlyThere: boolean, town: ReturnType<typeof import('./town.js').townOf> }) => { swaps?: [RegExp, string | ((...found: string[]) => string)][], own?: Record<string, Record<string, string | null>> } | false | null>}
+ * What some packages need beside that, by their names. `swaps` are words for others, and `own` is what the functions of a class do here, null for nothing. `isOnlyThere` says that the Firebase of the app is
+ * for phones alone, and `phone` that all of it is.
+ * @type {Record<string, (about: { options: Record<string, string> | null, isOnlyThere: boolean, phone: 'ios' | 'android' | null, town: ReturnType<typeof import('./town.js').townOf> }) => { swaps?: [RegExp, string | ((...found: string[]) => string)][], own?: Record<string, Record<string, string | null>> } | false | null>}
  */
 const MORE = {
   // A phone reads by itself where the Firebase of the app is.
@@ -153,17 +156,38 @@ const MORE = {
   google_sign_in_platform_interface: () => ({ own: { GoogleSignInPlatform: { supportsAuthenticate: '{ return true; }' } } }),
   // Android closes an app that waits for a picture when it is short of memory, and gives the picture back this way. Nothing has been lost here.
   image_picker_platform_interface: () => ({ own: { ImagePickerPlatform: { retrieveLostData: 'async { return LostData.empty(); }', getLostData: 'async { return LostDataResponse.empty(); }' } } }),
-  // Where a film or a document lies on the phone is known to phone.js, and a page may ask for it by that.
+  // Where a film or a document lies on the phone is known to phone.js and phone.dart, and code for a browser may ask for it by that.
   video_player_web: () => ({ swaps: [[/(case DataSourceType\.file:)\s*return Future<int>\.error\([^;]*;/, '$1\n        uri = dataSource.uri!;\n        break;']] }),
   flutter_pdfview_rust: () => ({ swaps: [[/\bif \((?=!schemes\.contains\(Uri\.tryParse\(filePath\)\?\.scheme\)\) \{)/, "if (!filePath.startsWith('/') && "]] }),
   pdfx: () => ({
-    swaps: [[/\bassert\(\s*checkPdfjsLibInstallation\(\),[^;]*;/, '']],
-    own: { PdfxWeb: { openFile: 'async { return openData((await (await web.window.fetch(filePath.toJS).toDart).arrayBuffer().toDart).toDart.asUint8List(), password: password); }' } },
+    swaps: [[/\bassert\(\s*checkPdfjsLibInstallation\(\),[^;]*;/, ''], [/^(?=import 'dart:async';[^]*\bclass PdfxWeb\b)/, "import 'dart:io' show File; "]],
+    own: { PdfxWeb: { openFile: 'async { return openData(File(filePath).readAsBytes(), password: password); }' } },
   }),
+  // Calls over these need a script of their maker on the page, and an app for phones has none. Here it comes into the call, nobody else does, and what it shows is drawn as a camera.
+  agora_rtc_engine: ({ phone }) => phone && {
+    swaps: [[/\bif \(kIsWeb\)(?=\s*\{\s*return HtmlElementView\()/, `if (${NO})`]],
+    own: { GlobalVideoViewControllerWeb: { setupVideoView: 'async {}' } },
+  },
+  iris_method_channel: ({ phone }) => phone && {
+    own: {
+      IrisMethodChannelInternalWeb: {
+        initilize: 'async { _irisEventHandlerHandle = const IrisEventHandlerHandle(0); return InitilizationResultWeb(); }',
+        dispose: 'async {}',
+        _executeMethodCall: `async {
+    if (RegExp('_joinChannel').hasMatch(methodCall.funcName)) {
+      String told(String what) => RegExp('"$what":"?([^",}]*)').firstMatch(methodCall.params)?[1] ?? '';
+      final String said = '{"connection":{"channelId":"\${told('channelId')}","localUid":\${int.tryParse(told('uid')) ?? 0}},"elapsed":0}';
+      for (final String name in <String>['Ex', '_263e4cd']) Timer.run(() => _irisEventMessageListener?.call(IrisEventMessage('RtcEngineEventHandler_onJoinChannelSuccess$name', said, const [])));
+    }
+    return CallApiResult(irisReturnCode: 0, data: <String, dynamic>{'result': 0});
+  }`,
+      },
+    },
+  },
   // Code that knows that it runs in a browser asks for this one.
-  device_info_plus: () => ({
+  device_info_plus: ({ phone }) => phone && {
     own: { DeviceInfoPlugin: { webBrowserInfo: `async { return WebBrowserInfo.fromMap(<String, dynamic>{'vendor': 'Google Inc.', 'maxTouchPoints': 5, 'userAgent': '${CHROME}'}); }` } },
-  }),
+  },
   geocoding_android: ({ town }) => placesOf('GeocodingAndroid', town),
   geocoding_darwin: ({ town }) => placesOf('GeocodingDarwin', town),
   nfc_manager: () => ({ own: { HostApiPigeon: Object.fromEntries(['nfcAdapterIsEnabled', 'tagSessionReadingAvailable'].map((name) => [name, 'async { return true; }'])) } }),
@@ -211,6 +235,29 @@ export class Stands {
     this.mute = new Set(this.plugins.apart)
     /** Those that go without their part for phones as well. */
     this.gone = new Set()
+    /** Packages in which more is other than how a part begins and long numbers. */
+    this.changed = new Set()
+    const { of, ...learned } = this.#notes()
+    if (of === this.#mark()) for (const [what, names] of Object.entries(learned)) for (const name of names) this[what].add(name)
+  }
+
+  /** What an app has taught when it was made the last time. That goes on being true for the same packages, and it does not have to be made in vain again at every start. */
+  #notes() {
+    try {
+      return JSON.parse(fs.readFileSync(`${this.dir}.json`, 'utf8'))
+    } catch {
+      return {}
+    }
+  }
+  #note() {
+    const [plain, mute, gone] = [this.plain, this.mute, this.gone].map((names) => [...names].filter((name) => !this.packages.dirs.get(name)?.isNear))
+    put(`${this.dir}.json`, JSON.stringify({ of: this.#mark(), plain, mute, gone }, null, 2))
+  }
+  /** The very same packages, the same Flutter, and the same code of what stands in their place. */
+  #mark() {
+    const { phone, packages: { dirs, version } } = this
+    const own = ['browser', 'plugins', 'quiet', 'stands'].map((name) => fs.readFileSync(new URL(`./${name}.js`, import.meta.url), 'utf8'))
+    return createHash('sha256').update(JSON.stringify([phone, version, [...dirs].map(([name, { root }]) => [name, root]), own])).digest('hex')
   }
 
   /** What the app begins with instead of parts for browsers. @returns {Map<string, { file: string, made: string }>} the class that begins each and the file with it, by the names of the packages */
@@ -239,20 +286,22 @@ export class Stands {
   #how(name) {
     this.known ??= new Map()
     if (!this.known.has(name)) {
-      const { own = {}, swaps = [] } = MORE[name]?.({ ...this.firebase, town: this.town }) || {}
+      const { own = {}, swaps = [] } = MORE[name]?.({ ...this.firebase, town: this.town, phone: this.phone }) || {}
       const { made } = this.plugins.web.get(name) ?? {}
       // An app that is also for browsers is to stop where it would.
-      const begins = made && (this.mute.has(name) ? null : this.phone ? tried : undefined)
-      if (begins !== undefined) own[made] = { ...own[made], registerWith: begins }
-      this.known.set(name, { isPlugin: /_(platform_interface|web)$/.test(name) || this.plugins.all.has(name), enums: this.#enums(), own, swaps })
+      const registerWith = this.mute.has(name) ? null : tried
+      const begins = made && (this.phone || !registerWith) ? { made, how: { own: { [made]: { registerWith } } } } : null
+      this.known.set(name, { swaps, begins, how: { isPlugin: /_(platform_interface|web)$/.test(name) || this.plugins.all.has(name), enums: this.#enums(), own } })
     }
     return this.known.get(name)
   }
 
   #other(name, code, native) {
-    const { swaps, ...how } = this.#how(name)
+    const { swaps, begins, how } = this.#how(name)
     const quiet = quieted(swaps.reduce((text, [what, by]) => text.replace(what, by), code), how)
-    return native ? withoutNative(quiet) : quiet
+    const next = native ? withoutNative(quiet) : quiet
+    if (next !== code) this.changed.add(name)
+    return begins && next.includes(begins.made) ? quieted(next, begins.how) : next
   }
 
   /** Names that are lists of what something can be, and nothing else anywhere. */
@@ -296,6 +345,7 @@ export class Stands {
       const native = isNative(code) && !plain.has(FFI)
       needsNative ||= native
       if (name === own) continue
+      if (isOther) this.changed.add(name)
       const next = shortened(plain.has(name) ? code : this.#other(name, code, native))
       if (next !== code || isOther) change(name, file, next)
     }
@@ -327,11 +377,16 @@ export class Stands {
    * @returns {boolean} whether something is to be other from now on, and the app is to be made once more
    */
   learn(said) {
-    const { plain, mute, gone } = this
+    const { plain, mute, gone, changed, packages: { dirs } } = this
     const count = () => plain.size + mute.size + gone.size
     const before = count()
-    for (const [, name] of said.matchAll(/\.dart_tool[\\/]tasweer[\\/](\w+)/g)) if (!mute.has(name)) plain.add(name)
-    const wrong = new Set([...said.matchAll(/^(?:file:\/\/)?(\S.*?\.dart):\d+:\d+: Error:/gm)].map(([, file]) => path.normalize(decodeURI(file))))
+    for (const [, name] of said.matchAll(/\.dart_tool[\\/]tasweer[\\/](\w+)/g)) if (!mute.has(name) && (changed.has(name) || !dirs.has(name))) plain.add(name)
+    // Where hardly anything is other, the package itself would have had the same error.
+    const itself = (file) => {
+      const [, name, rest] = /\.dart_tool[\\/]tasweer[\\/](\w+)[\\/](.+)$/.exec(file) ?? []
+      return rest && dirs.has(name) && !changed.has(name) ? path.join(dirs.get(name).root, rest) : file
+    }
+    const wrong = new Set([...said.matchAll(/^(?:file:\/\/)?(\S.*?\.dart):\d+:\d+: Error:/gm)].map(([, file]) => itself(path.normalize(decodeURI(file)))))
     const { files, parts: [web, there] } = this.whole
     const isAsThere = this.#asThere()
     for (const file of wrong) if (files.has(file) && isAsThere(files.get(file).name)) plain.add(files.get(file).name)
@@ -342,6 +397,7 @@ export class Stands {
     if (count() === before) return false
     // Other packages may bring other files along.
     this.whole = this.known = null
+    this.#note()
     return true
   }
 }

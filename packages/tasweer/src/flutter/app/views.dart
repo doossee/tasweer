@@ -8,6 +8,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 import 'dart:ui_web' as ui_web;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -30,7 +31,7 @@ enum _Kind {
   /// By the name that a plugin has given to its view.
   static _Kind of(String name) {
     const Map<String, _Kind> all = <String, _Kind>{
-      'ad_widget|admob|banner|native_?ad': ad, 'map|[2d]gis': map, 'pdf': sheet, 'apple_?pay|google_?pay': pay, 'video|player|youtube': video, 'web|browser': page, 'camera|scanner|qr|barcode': camera, //
+      'ad_widget|admob|banner|native_?ad': ad, 'map|[2d]gis': map, 'pdf': sheet, 'apple_?pay|google_?pay': pay, 'video|player|youtube': video, 'web|browser': page, 'camera|scanner|qr|barcode|agora|rtc': camera, //
     };
     return all.entries.where((MapEntry<String, _Kind> one) => RegExp(one.key).hasMatch(name.toLowerCase())).firstOrNull?.value ?? other;
   }
@@ -41,6 +42,21 @@ const int camera = 7001;
 
 @JS('document.createElement')
 external JSObject _element(String name);
+
+@JS('tasweerPhone.sayBriefly')
+external void _sayBriefly(String? words, String ground, String color, double size, String place, double seconds, bool isRound);
+
+String _css(int argb) => 'rgb(${argb >> 16 & 255} ${argb >> 8 & 255} ${argb & 255} / ${(argb >> 24 & 255) / 255})';
+
+/// Words that a phone shows over an app for a moment. Null takes them away.
+bool sayBriefly(Map<Object?, Object?>? told) {
+  String color(String name, String otherwise) => told?[name] is int ? _css(told![name]! as int) : otherwise;
+  double number(String name, double otherwise) => (told?[name] as num? ?? otherwise).toDouble();
+  final bool isRound = defaultTargetPlatform != TargetPlatform.iOS;
+  final double seconds = isRound ? (told?['length'] == 'long' ? 3.5 : 2) : number('time', 1).clamp(1, 10);
+  _sayBriefly(told?['msg'] as String?, color('bgcolor', 'rgb(0 0 0 / .8)'), color('textcolor', '#fff'), number('fontSize', 16), '${told?['gravity']}', seconds, isRound);
+  return true;
+}
 
 /// [put] sets a function in the place of one of Flutter that nothing on a page answers.
 void openViews(void Function(String library, String owner, Map<String, Object> all, {String how}) put) {

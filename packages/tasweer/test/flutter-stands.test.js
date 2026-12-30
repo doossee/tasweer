@@ -295,8 +295,8 @@ function stands(t, more = {}, { phone = null, others = [] } = {}) {
   for (const name of others) config.packages.push({ name, rootUri: pathToFileURL(it.at(name)).href, packageUri: 'lib/', languageVersion: '3.8' })
   it.put({ 'app/.dart_tool/package_config.json': JSON.stringify(config) })
   const to = it.at('copy/.dart_tool/tasweer')
-  const all = new Stands(to, { packages: packagesOf(it.at('app')), start: it.at('app/lib/main.dart'), own: 'app', phone, firebase: { options: null, isOnlyThere: true } })
-  return { ...it, to, all }
+  const again = () => new Stands(to, { packages: packagesOf(it.at('app')), start: it.at('app/lib/main.dart'), own: 'app', phone, firebase: { options: null, isOnlyThere: true } })
+  return { ...it, to, all: again(), again }
 }
 
 test('меняются только те файлы пакетов, которые приложение берёт в браузере, остальное остаётся ссылками', (t) => {
@@ -312,6 +312,12 @@ test('меняются только те файлы пакетов, которы
   const { mtimeMs } = fs.statSync(path.join(to, 'store/lib/src/browser.dart'))
   all.put()
   assert.equal(fs.statSync(path.join(to, 'store/lib/src/browser.dart')).mtimeMs, mtimeMs)
+})
+
+test('адреса файлов от начала пакета ведут туда же, куда в Dart', (t) => {
+  const { all, read } = stands(t, { 'store/lib/store.dart': "export '/src/deep/way.dart';\n", 'store/lib/src/deep/way.dart': "export '/src/browser.dart';\n" })
+  assert.deepEqual([...all.put().keys()], ['store'])
+  assert.match(read('copy/.dart_tool/tasweer/store/lib/src/browser.dart'), /open\(\) => Future<void>\.value\(\);/)
 })
 
 test('то, что не собирается, уступает место самому пакету, а часть плагина для браузера не берётся вовсе', (t) => {
@@ -330,6 +336,39 @@ test('то, что не собирается, уступает место сам
   assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:15: Error: Type 'PromiseJsImpl' not found.\n`), false)
   // The app cannot go without what it asks for itself.
   assert.equal(all.learn(`${at('store/lib/src/browser.dart')}:1:1: Error: Type 'X' not found.`), false)
+})
+
+test('часть плагина, в которой почти ничего не менялось, не берётся сразу, без второй попытки с самим пакетом', (t) => {
+  const { all, put } = stands(t, { 'store/lib/src/browser.dart': 'class Store { static void open() {} }\n' }, { phone: 'ios' })
+  assert.deepEqual([...all.put().keys()], ['store'])
+  assert.equal(all.learn('.dart_tool/tasweer/store/lib/src/store_web.dart:2:64: Error: Type \'X\' not found.\n'), true)
+  assert.deepEqual([[...all.plain], [...all.mute]], [[], ['store']])
+  // One of which more is other may have come to that by it.
+  put({ 'store/lib/src/browser.dart': PROJECT['store/lib/src/browser.dart'] })
+  const other = stands(t, {}, { phone: 'ios' }).all
+  other.put()
+  assert.equal(other.learn('.dart_tool/tasweer/store/lib/src/store_web.dart:2:64: Error: Type \'X\' not found.\n'), true)
+  assert.deepEqual([[...other.plain], [...other.mute]], [['store'], []])
+})
+
+test('чему сборка научилась, то помнится до следующего запуска, пока пакеты те же', (t) => {
+  const { all, again, at, put, root } = stands(t)
+  const learned = () => [again().plain, again().mute].map((names) => [...names])
+  all.put()
+  all.learn(".dart_tool/tasweer/store/lib/src/browser.dart:1:20: Error: Type 'X' not found.")
+  assert.deepEqual(learned(), [['store'], []])
+  all.put()
+  all.learn(`${at('bridge/lib/bridge.dart')}:2:15: Error: Type 'PromiseJsImpl' not found.\n`)
+  assert.deepEqual(learned(), [['store'], ['store']])
+  // The same package from another place may be another version of it.
+  const config = 'app/.dart_tool/package_config.json'
+  put({ [config]: JSON.stringify(configOf(root)).replace('/bridge"', '/bridge-2"') })
+  assert.deepEqual(learned(), [[], []])
+  put({ [config]: JSON.stringify(configOf(root)) })
+  assert.deepEqual(learned(), [['store'], ['store']])
+  // Somebody has ended the editor while it was writing that.
+  put({ 'copy/.dart_tool/tasweer.json': '{"of": ' })
+  assert.deepEqual(learned(), [[], []])
 })
 
 test('сбой одного плагина не останавливает приложение, сделанное только для телефона', (t) => {
@@ -358,13 +397,14 @@ test('часть плагина для браузера, о которой го�
 })
 
 test('слишком длинные для браузера числа в пакетах заменяются ближайшими, и тогда, когда остальное не меняется', (t) => {
-  const { all, read, at } = stands(t, { 'app/lib/main.dart': "import 'package:bridge/bridge.dart';\nvoid main() {}\n", 'bridge/lib/bridge.dart': 'const mask = 0xFFFFFFFFFFFFFFFF;\nconst small = 0xFF;\n' })
-  const is = 'const mask = 9223372036854774784;\nconst small = 0xFF;\n'
+  const code = "const mask = 0xFFFFFFFFFFFFFFFF;\nbool open() => throw UnimplementedError('web');\n"
+  const { all, read, at } = stands(t, { 'app/lib/main.dart': "import 'package:bridge/bridge.dart';\nvoid main() {}\n", 'bridge/lib/bridge.dart': code })
+  const is = 'const mask = 9223372036854774784;\n'
   all.put()
-  assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), is)
+  assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), `${is}bool open() { return false; }\n`)
   assert.equal(all.learn('.dart_tool/tasweer/bridge/lib/bridge.dart:2:1: Error: x'), true)
   assert.deepEqual([...all.put().keys()], ['bridge'])
-  assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), is)
+  assert.equal(read('copy/.dart_tool/tasweer/bridge/lib/bridge.dart'), `${is}${code.split('\n')[1]}\n`)
   assert.equal(all.learn(`${at('bridge/lib/bridge.dart')}:2:1: Error: x`), false)
 })
 

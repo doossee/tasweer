@@ -660,7 +660,11 @@
       for (const [name, value] of Object.entries(JSON.parse(json))) document.documentElement.style.setProperty(name, value)
     },
     fault: (text) => flag('app', text),
-    address: (path) => history.replaceState(history.state, '', path),
+    /** An app calls its pages what it likes, and not all of that is an address of this one: `//cart` would be the page of another server. */
+    address(path) {
+      const own = path.replace(/^\/+/, '/')
+      if (URL.canParse(own, document.baseURI) && new URL(own, document.baseURI).origin === location.origin) history.replaceState(history.state, '', own)
+    },
     set app(next) {
       isOther = Boolean(app)
       app = next

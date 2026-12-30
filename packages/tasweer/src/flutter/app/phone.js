@@ -219,9 +219,24 @@
   }
   const libraryOf = (name) => window.dartDevEmbedder?.importLibrary(name)
 
+  let brief
+  /** Words that a phone shows over an app for a moment: with round ends on Android, and with small corners on an iPhone. */
+  function sayBriefly(words, ground, color, size, place, seconds, isRound) {
+    brief?.remove()
+    if (!words) return
+    const one = (brief = document.body.appendChild(Object.assign(document.createElement('div'), { textContent: words })))
+    const at = place === 'top' ? { top: '64px' } : place === 'center' ? { top: '50%', translate: '0 -50%' } : { bottom: isRound ? '64px' : '44px' }
+    Object.assign(one.style, {
+      position: 'fixed', left: '50px', right: '50px', width: 'fit-content', margin: '0 auto', padding: isRound ? '12px 16px' : '10px', borderRadius: isRound ? '40px' : '10px', zIndex: 2147483000,
+      pointerEvents: 'none', background: ground, color, font: `${size}px/1.3 system-ui, sans-serif`, textAlign: isRound ? 'center' : 'start', overflowWrap: 'anywhere', ...at,
+    })
+    one.animate({ opacity: [0, 1, 1, 0], offset: [0, 0.1, 0.9, 1] }, seconds * 1000).onfinish = () => one.remove()
+  }
+
   window.tasweerPhone = {
     home,
     files,
+    sayBriefly,
     get isOnline() {
       return navigator.onLine
     },

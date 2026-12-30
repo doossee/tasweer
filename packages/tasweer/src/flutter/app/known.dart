@@ -2,6 +2,7 @@
 //
 // What a phone knows, by the names of the channels that plugins ask on. Its owner has agreed to everything, has bought nothing, and is in the town that the clock of the computer goes by.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -111,13 +112,48 @@ class Known {
       'compressWithFileAndGetFile': (dynamic told) async => (await File((told as List<Object?>)[0]! as String).copy(told[4]! as String)).path,
     },
     'plugins.hunghd.vn/image_cropper': <String, Answer>{'cropImage': (dynamic told) => (told as Map<Object?, Object?>)['source_path']},
+    'video_compress': <String, Answer>{
+      for (final String asked in <String>['getMediaInfo', 'compressVideo'])
+        asked: (dynamic told) async {
+          final String path = (told as Map<Object?, Object?>)['path']! as String;
+          return jsonEncode(<String, Object>{'path': path, 'title': '', 'author': '', 'width': 1080, 'height': 1920, 'orientation': 0, 'filesize': await File(path).length(), 'duration': 5000, 'isCancel': false});
+        },
+      'getFileThumbnail': (_) => _photo(),
+      'getByteThumbnail': (_) async => File(await _photo()).readAsBytes(),
+    },
     'plugins.justsoft.xyz/video_thumbnail': <String, Answer>{'file': (_) => _photo(), 'data': (_) async => File(await _photo()).readAsBytes()},
     'github.com/aaassseee/screen_brightness': <String, Answer>{
       for (final String asked in <String>['setSystemScreenBrightness', 'setApplicationScreenBrightness', 'setScreenBrightness']) asked: (dynamic told) => _set(() => _brightness = (told as Map<Object?, Object?>)['brightness']! as double),
       for (final String asked in <String>['getSystemScreenBrightness', 'getApplicationScreenBrightness', 'getScreenBrightness']) asked: (_) => _brightness,
     },
     'com.svprdga.torchlight/main': <String, Answer>{'torch_available': (_) => true},
-    'safe_device': <String, Answer>{'isRealDevice': (_) => true},
+    for (final String name in <String>['safe_device', 'jailbreak_root_detection']) name: <String, Answer>{'isRealDevice': (_) => true},
+    'flutter_jailbreak_detection': <String, Answer>{for (final String asked in <String>['jailbroken', 'developerMode']) asked: (_) => false},
+    'flutter_udid': <String, Answer>{'getUDID': (_) => _device['identifierForVendor']},
+    // Bluetooth is on, and nothing is near.
+    'flutter_blue_plus/methods': <String, Answer>{
+      'isSupported': (_) => true,
+      for (final String asked in <String>['flutterRestart', 'connectedCount']) asked: (_) => 0,
+      'getAdapterState': (_) => const <String, Object>{'adapter_state': 4},
+      for (final String asked in <String>['getSystemDevices', 'getBondedDevices']) asked: (_) => const <String, Object>{'devices': <Object>[]},
+      'getPhySupport': (_) => const <String, Object>{'le_2M': true, 'le_coded': true},
+    },
+    // What it has looked at has nothing in it. This is for all of these recognisers, by what each is asked.
+    'google_mlkit': <String, Answer>{
+      for (final String what in <String>['BarcodeScanner', 'DigitalInkRecognizer', 'FaceDetector', 'FaceMeshDetector', 'ImageLabelDetector', 'ObjectDetector', 'PoseDetector']) 'vision#start$what': (_) => const <Object>[],
+      'nlp#startEntityExtractor': (_) => const <Object>[],
+      'vision#startTextRecognizer': (_) => const <String, Object>{'text': '', 'blocks': <Object>[]},
+      'vision#startDocumentScanner': (_) => const <String, Object>{},
+      'nlp#startLanguageIdentifier': (dynamic told) => (told as Map<Object?, Object?>)['possibleLanguages'] == true ? const <Object>[] : 'und',
+      'nlp#startLanguageTranslator': (dynamic told) => (told as Map<Object?, Object?>)['text'],
+      'nlp#startSmartReply': (_) => const <String, Object>{'status': 2, 'suggestions': <Object>[]},
+      for (final String what in <String>['nlp#manageEntityExtraction', 'nlp#manageLanguageModel', 'vision#manageInk', 'vision#manageFirebase']) '${what}Models': (dynamic told) => (told as Map<Object?, Object?>)['task'] == 'check' ? true : 'success',
+    },
+    // The person has closed the window for it.
+    'flutter_barcode_scanner': <String, Answer>{'scanBarcode': (_) => '-1'},
+    'dev.fluttercommunity.plus/share': <String, Answer>{for (final String asked in <String>['share', 'shareUri', 'shareWithResult', 'shareFiles', 'shareFilesWithResult']) asked: (_) => ''},
+    'PonnamKarthik/fluttertoast': <String, Answer>{'showToast': (dynamic told) => sayBriefly(told as Map<Object?, Object?>), 'cancel': (_) => sayBriefly(null)},
+    'vn.hunghd/downloader': <String, Answer>{'enqueue': (_) => 'task-${++_calls}', for (final String asked in <String>['loadTasks', 'loadTasksWithRawQuery']) asked: (_) => const <Object>[]},
     // A walk of the day, and the north.
     'step_count': <String, Answer>{'listen': (_) => _tell('step_count', _steps)},
     'step_detection': <String, Answer>{'listen': (_) => _tell('step_detection', 0)},

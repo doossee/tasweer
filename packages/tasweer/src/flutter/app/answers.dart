@@ -16,6 +16,7 @@ class Answers {
   final Map<String, Map<String, Answer>> _known;
 
   static final RegExp _map = RegExp(r'^plugins\.flutter\.io/google_maps_(\d+)$');
+  static final RegExp _family = RegExp('^google_mlkit(?=_)');
   static final RegExp _question = RegExp(r'(?:^|[^A-Za-z])(?:is|has|can|are)[A-Z]\w*$');
   static final RegExp _permission = RegExp(r'(?:^|[^A-Za-z])(?:request|check|has)\w*(?:Permission|Authorization|Access)s?$');
 
@@ -28,7 +29,7 @@ class Answers {
     final (MethodCodec codec, String name, Object? told) = asked;
     void fail(Object error) => then(codec.encodeErrorEnvelope(code: error is PlatformException ? error.code : 'error', message: error is PlatformException ? error.message : '$error'));
     final String? map = _map.firstMatch(channel)?[1];
-    final Answer? answer = (map == null ? _known[channel] : mapAnswers(int.parse(map)))?[name];
+    final Answer? answer = (map == null ? _known[channel] ?? _known[_family.firstMatch(channel)?[0]] : mapAnswers(int.parse(map)))?[name];
     try {
       final FutureOr<Object?> said = answer != null ? answer(told) : (_permission.hasMatch(name) ? true : (_question.hasMatch(name) ? false : null));
       if (said is Future<Object?>) {
