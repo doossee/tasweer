@@ -2200,7 +2200,10 @@ export class Project {
     this.future = []
   }
 
-  /** Step back (or forward) through draft states. An applied draft also takes its files back. */
+  /**
+   * Step back (or forward) through draft states. An applied draft also takes its files back.
+   * @returns {{ drafts: string[], files: string[] }} the files that look different from now on, and those that have been written
+   */
   travel(from, to, back = true) {
     const step = this[from].at(-1)
     if (!step) return { drafts: [], files: [] }
@@ -2216,11 +2219,13 @@ export class Project {
       const [before, after] = [step.before, step.after].map(contents)
       return back ? { file, before: after, after: before } : { file, before, after }
     }))
-    const files = this.edits.map((e) => e.file)
+    const [was, files] = [this.edits, Object.keys(step.files ?? {})]
     this[from] = this[from].slice(0, -1)
-    this[to] = [...this[to], { ...step, edits: this.edits }]
+    this[to] = [...this[to], { ...step, edits: was }]
     this.edits = step.edits
-    return { drafts: [...new Set([...files, ...this.edits.map((e) => e.file)])], files: Object.keys(step.files ?? {}) }
+    const [had, has] = [was, this.edits].map((edits) => (file) => JSON.stringify(edits.filter((e) => e.file === file)))
+    const drafted = [...new Set([...was, ...this.edits].map((e) => e.file))]
+    return { drafts: drafted.filter((file) => files.includes(file) || had(file) !== has(file)), files }
   }
 
   /** Where a file is on the disk, if it may be changed: nothing is written outside of the project, or where letters would be spoiled. A picture has none. */

@@ -369,7 +369,7 @@ export function settingsFor(root) {
       if (id === `\0${BORDERED}`) return borderedModule
       if (id.startsWith(`\0${OURS}`)) return codeOf(id.slice(OURS.length + 1))
       if (id === `\0${DRAWN}`) return codeOf('astro/drawn.js')
-      if (id === `\0${PATCH}`) return `${codeOf('astro/patch.js')}\nexport const update = start(import.meta.hot, ${JSON.stringify({ news: NEWS, here: HERE, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
+      if (id === `\0${PATCH}`) return `${codeOf('astro/patch.js')}\nexport const update = start(import.meta.hot, ${JSON.stringify({ news: NEWS, here: HERE, texts: baseOf() + TEXTS, told: STATE_TOLD, ping: `${baseOf()}__tasweer/ping` })})\n`
     },
     /** Vite tells the browser of a file on the disk by itself. Of what the server makes with it Astro is silent when the browser has the same file too, and it may be on the page in both ways. */
     hotUpdate({ modules }) {

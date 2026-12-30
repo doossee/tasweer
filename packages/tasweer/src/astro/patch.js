@@ -22,15 +22,19 @@ const isHolder = (node) => node.nodeType === DOCUMENT || node.nodeType === FRAGM
 const isWhole = (node) => isElement(node) && WHOLE.test(node.localName)
 const childrenOf = (node) => (isWhole(node) ? [] : [...node.childNodes])
 const textOf = (node) => (/^(template|noscript)$/.test(node.localName) ? node.innerHTML : node.textContent)
-/** A component has left a comment with its id and its name before what it has drawn. */
-const idIn = (node) => (node?.nodeType === COMMENT ? node.data.match(/^tsv:(\S+)/)?.[1] : undefined)
+/** A component has left a comment with its id and its name before what it has drawn, and another one behind that. */
+const [MARK, END] = [/^tsv:(\S+)(?: (\S+))?/, '/tsv']
+const idIn = (node) => {
+  const id = node?.nodeType === COMMENT ? node.data.match(MARK)?.[1] : undefined
+  return id && decodeURIComponent(id)
+}
 /** The place in the code that a node is from. */
 const placeOf = (node) => idIn(node) ?? (isElement(node) ? (node.getAttribute(ID) ?? (node.localName === ISLAND ? idIn(node.previousSibling) : undefined)) : undefined)
 
-/** The name that a node keeps when it moves or changes. Null for one that has none. */
-function nameOf(node) {
+/** The name that a node keeps when it moves or changes. Null for one that has none. `called` tells how a place is called now. */
+function nameOf(node, called) {
   const [kind, place] = [isElement(node) ? node.localName : node.nodeType, placeOf(node)]
-  if (place !== undefined) return `${kind} ${place}`
+  if (place !== undefined) return `${kind} ${called?.get(place) ?? place}`
   const name = isElement(node) && NAMES.find((one) => node.hasAttribute(one))
   return name ? `${kind} ${name}=${node.getAttribute(name)}` : null
 }
@@ -62,6 +66,66 @@ function* all(node) {
   for (const one of childrenOf(node)) yield* all(one)
 }
 
+/** The places in the code that a page is made of, for each file in their order, with what stands there. */
+function placesIn(root, look) {
+  const [files, seen] = [new Map(), new Set()]
+  const drawnAt = (mark) => {
+    const looked = []
+    for (let [node, open] = [mark.nextSibling, 1]; node; node = node.nextSibling) {
+      if (idIn(node) !== undefined) open++
+      if (node.nodeType === COMMENT && node.data === END && !--open) break
+      looked.push(look(node))
+    }
+    return looked.join()
+  }
+  for (const node of all(root)) {
+    const place = isElement(node) && node.localName === ISLAND ? undefined : placeOf(node)
+    const [, file, line, column] = place?.match(/^(.+):(\d+):(\d+)$/) ?? []
+    if (!file || seen.has(place)) continue
+    seen.add(place)
+    const own = () => [...node.attributes].flatMap(({ name, value }) => (name === ID ? [] : `${name}=${value}`)).join() + childrenOf(node).map((one) => (isWords(one) ? one.data : '')).join('')
+    const said = isElement(node) ? { kind: node.localName, own: own(), whole: look(node) } : { kind: node.data.match(MARK)[2], own: '', whole: drawnAt(node) }
+    push(files, file, { place, at: [Number(line), Number(column)], ...said })
+  }
+  for (const row of files.values()) row.sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1])
+  return files
+}
+
+/** So many pairs of places are looked at for one file. */
+const MOST = 4_000_000
+/**
+ * A place is called by its line and column, and it gets those of its neighbour as soon as a line comes before both. So first the places of each file are laid
+ * side by side, those together that say the most of the same.
+ * @returns {Map<string, string>} how the places of the first page are called in the second one
+ */
+function callsOf(from, to, look) {
+  const called = new Map()
+  const [had, has] = [placesIn(from, look), placesIn(to, look)]
+  for (const [file, before] of had) {
+    let [olds, news] = [before, has.get(file) ?? []]
+    const likeness = (was, now) => (was.kind !== now.kind ? 0 : (was.whole === now.whole ? 4 : was.own === now.own ? 2 : 1) + (was.place === now.place ? 0.5 : 0))
+    const isIt = (was, now) => was.kind === now.kind && was.whole === now.whole
+    const meet = (was, now) => void called.set(was.place, now.place)
+    while (olds.length && news.length && isIt(olds[0], news[0])) meet(olds[0], news[0]), ([olds, news] = [olds.slice(1), news.slice(1)])
+    while (olds.length && news.length && isIt(olds.at(-1), news.at(-1))) meet(olds.at(-1), news.at(-1)), ([olds, news] = [olds.slice(0, -1), news.slice(0, -1)])
+    if (olds.length * news.length > MOST) continue
+    const rows = Array.from({ length: olds.length + 1 }, () => new Float32Array(news.length + 1))
+    for (let i = olds.length - 1; i >= 0; i--)
+      for (let j = news.length - 1; j >= 0; j--) {
+        const alike = likeness(olds[i], news[j])
+        rows[i][j] = Math.max(rows[i + 1][j], rows[i][j + 1], alike && rows[i + 1][j + 1] + alike)
+      }
+    for (let i = 0, j = 0; i < olds.length; ) {
+      const alike = j < news.length ? likeness(olds[i], news[j]) : 0
+      if (alike && rows[i][j] === rows[i + 1][j + 1] + alike) meet(olds[i++], news[j++])
+      // Nothing in the new page is this place.
+      else if (j >= news.length || rows[i + 1][j] >= rows[i][j + 1]) called.set(olds[i].place, `${olds[i++].place} gone`)
+      else j++
+    }
+  }
+  return called
+}
+
 /**
  * What of a page is the same thing in the page that comes after it.
  * @param {(node: Element) => boolean} isClosed whether something else than Astro looks after what is in this element
@@ -69,13 +133,15 @@ function* all(node) {
  */
 export function compare(from, to, isClosed = () => false) {
   const look = looks()
+  const called = callsOf(from, to, look)
+  const nameWas = (node) => nameOf(node, called)
   const [pairs, used] = [new Map(), new Set()]
   const [left, fresh] = [[], []]
   const pair = (was, now) => void (pairs.set(now, was), used.add(was))
-  const placesIn = (root) => new Set([...all(root)].flatMap((node) => (placeOf(node) === undefined ? [] : nameOf(node))))
-  const [before, after] = [placesIn(from), placesIn(to)]
+  const namesIn = (root, name) => new Set([...all(root)].flatMap((node) => (placeOf(node) === undefined ? [] : name(node))))
+  const [before, after] = [namesIn(from, nameWas), namesIn(to, nameOf)]
   /** What the code calls by its own name may stand elsewhere now, or have come from there. */
-  const mayBe = (was, now) => !after.has(nameOf(was)) && !before.has(nameOf(now))
+  const mayBe = (was, now) => !after.has(nameWas(was)) && !before.has(nameOf(now))
 
   // What has been found in another place already is not here any more.
   const isHere = (was) => !used.has(was)
@@ -89,15 +155,15 @@ export function compare(from, to, isClosed = () => false) {
     pair(was, now)
     if (isClosed(was)) return
     let [olds, news] = [childrenOf(was).filter(isHere), childrenOf(now)]
-    const isIt = (one, other) => look(one) === look(other) && nameOf(one) === nameOf(other)
+    const isIt = (one, other) => look(one) === look(other) && nameWas(one) === nameOf(other)
     while (olds.length && news.length && isIt(olds[0], news[0])) same(olds.shift(), news.shift())
     while (olds.length && news.length && isIt(olds.at(-1), news.at(-1))) same(olds.pop(), news.pop())
     const found = []
     const seek = (keyOf, isAllowed = () => true) => {
       const [waiting, taken] = [new Map(), new Set()]
-      for (const one of olds) if (keyOf(one) !== null) push(waiting, keyOf(one), one)
+      for (const one of olds) if (keyOf(one, nameWas) !== null) push(waiting, keyOf(one, nameWas), one)
       news = news.filter((one) => {
-        const row = waiting.get(keyOf(one)) ?? []
+        const row = waiting.get(keyOf(one, nameOf)) ?? []
         const at = row.findIndex((other) => isAllowed(other, one))
         if (at < 0) return true
         const [other] = row.splice(at, 1)
@@ -107,9 +173,9 @@ export function compare(from, to, isClosed = () => false) {
       })
       olds = olds.filter((one) => !taken.has(one))
     }
-    seek((node) => (nameOf(node) === null ? null : `${look(node)} ${nameOf(node)}`))
+    seek((node, name) => (name(node) === null ? null : `${look(node)} ${name(node)}`))
     seek(look, mayBe)
-    seek(nameOf)
+    seek((node, name) => name(node))
     // The rest by its kind, in its order.
     seek((node) => (isElement(node) ? node.localName : String(node.nodeType)), mayBe)
     left.push(...olds)
@@ -122,8 +188,8 @@ export function compare(from, to, isClosed = () => false) {
   const [alike, named] = [new Map(), new Map()]
   for (const node of left.flatMap((one) => [...all(one)])) {
     if (placeOf(node) === undefined) continue
-    push(alike, `${look(node)} ${nameOf(node)}`, node)
-    push(named, nameOf(node), node)
+    push(alike, `${look(node)} ${nameWas(node)}`, node)
+    push(named, nameWas(node), node)
   }
   const free = (row) => {
     while (row?.length) if (isHere(row[0])) return row.shift()
@@ -365,11 +431,11 @@ export function isWanting(to, pairs, ran, isAlive = (name) => Boolean(customElem
 /**
  * Lets the page take over what has changed as soon as the server tells of it.
  * @param {{ on(event: string, heard: (data: any) => void): void, send(event: string, data: any): void }} hot
- * @param {{ news: string, here: string, texts: string, told: string }} names the event that the server tells by, the one that a page tells by how old it is, the address
- *   for the texts of pages, and the header for the state that the page is shown in
+ * @param {{ news: string, here: string, texts: string, told: string, ping: string }} names the event that the server tells by, the one that a page tells by how old it is,
+ *   the address for the texts of pages, the header for the state that the page is shown in, and an address that a server gives an answer at as soon as it runs
  * @returns {() => void} has the page look for itself what is new
  */
-export function start(hot, { news, here, texts, told }) {
+export function start(hot, { news, here, texts, told, ping }) {
   /** What the page was made of the last time, and what of that comes later than the rest. */
   let made = null
   const parsed = (text) => new DOMParser().parseFromString(text, 'text/html')
@@ -421,7 +487,7 @@ export function start(hot, { news, here, texts, told }) {
   const wait = (time) => new Promise((done) => setTimeout(done, time))
   /** Loads the page anew. A server that is just starting anew answers nobody, and then there would be a page of the browser about that. */
   const reload = async () => {
-    while (!(await fetch(`${texts}?0`, { cache: 'no-store' }).then(() => true, () => false))) await wait(300)
+    while (!(await fetch(ping, { cache: 'no-store' }).then(() => true, () => false))) await wait(300)
     location.reload()
   }
   /** Has what has come since then stand in what the page was made of too. */

@@ -16,6 +16,7 @@ import { HERE, LOST, PAGE, pageModule } from './phrases.js'
 import { needsReload } from './reload.js'
 import { editorOf } from './registry.js'
 import { shim } from './remote.js'
+import { STYLES } from './skin.js'
 import { decoded, isPicture } from './sources.js'
 import { stageModule } from './stage.js'
 import { states } from './states.js'
@@ -218,7 +219,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const text = from.shownText(rel)
         if (asked) return `export default ${JSON.stringify(text)}`
         // Vite looks for the pictures of a stylesheet on the disk.
-        return /\.(css|scss|sass|less)$/.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
+        return STYLES.test(rel) ? text.replace(/url\(\s*(["']?)(\.[^"')]+)\1\s*\)/g, (all, quote, address) => {
           const file = path.posix.join(path.posix.dirname(rel), decoded(address))
           return project.drawing(file) ? `url(${quote}${draftedAt(file)}${quote})` : all
         }) : text
@@ -422,7 +423,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       const targets = [...files.map((f) => path.join(root, f)), ...files.flatMap((f) => [...(askers.get(f) ?? [])])]
       remember(targets)
       if (writeClasses()) targets.unshift(...new Set([project.cssFile(), ...sheets].filter(Boolean)))
-      if (files.some((file) => /\.(css|scss|sass|less)$/.test(file))) fs.writeFileSync(touchFile, '')
+      if (files.some((file) => STYLES.test(file))) fs.writeFileSync(touchFile, '')
       const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
       let isOther = false
       let whole = shownPage !== null && files.includes(HEAD) && restOf(project.shownText(HEAD) ?? '') !== shownPage
@@ -448,8 +449,10 @@ export default function tasweer(given = {}, chosen = false, site = null) {
           isThere = true
           env.moduleGraph.invalidateModule(mod)
         }
+        // A style sheet comes with the one that takes it in, though a server may have asked for it alone.
+        const isInside = STYLES.test(file) && all.some((mod) => mod.importers.size)
         // The page has only what the server has made with this file: the data that it brings, or a component that never gets to the browser.
-        if (isThere && !said.has(rel)) site?.redraw ? (isOther = true) : (whole ||= !mods.length)
+        if (isThere && !said.has(rel)) site?.redraw ? (isOther = true) : (whole ||= !mods.length && !isInside)
         // Vite remembers a picture that nobody imports any more, such as one that was taken back. The page has no use for it.
         const isIdle = (mod) => isPicture(rel) && !mod.importers.size
         for (const mod of mods) {
