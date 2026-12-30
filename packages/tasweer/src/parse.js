@@ -1,6 +1,6 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
 import { isDart, parseDart } from './dart/module.js'
-import { classIn, lookOf, lookOfBoth, lookOfTag } from './looks.js'
+import { classIn, lookOf, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
 import { langOf } from './dialect.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
 
@@ -16,18 +16,6 @@ export const tagName = (node) =>
   node.type === 'JSXIdentifier' ? node.name
   : node.type === 'JSXMemberExpression' ? `${tagName(node.object)}.${node.property.name}`
   : `${node.namespace.name}:${node.name.name}`
-
-/** The first plain string that holds classes of a variant: "…", `…` or cn("…", …). */
-function stringNode(node) {
-  if (!node) return null
-  if (node.type === 'StringLiteral') return node
-  if (node.type === 'TemplateLiteral') return node.expressions.length ? null : node
-  if (node.type === 'CallExpression') {
-    const callee = node.callee.name
-    return callee === 'cn' || callee === 'clsx' || callee === 'twMerge' ? stringNode(node.arguments[0]) : null
-  }
-  return null
-}
 
 const isBlank = (node) => node.type === 'JSXText' && node.value.trim() === ''
 
@@ -155,7 +143,9 @@ const wholeOf = ({ unitNode: unit, slot }, node) =>
 const MAKES = /Function|^(Program|BlockStatement|CatchClause|SwitchStatement|For\w*Statement|ObjectMethod|ClassMethod|SnippetExpression)$/
 const makesNames = (node) => MAKES.test(node.type) || Boolean(node.children?.some((c) => c.type === 'VariableDeclaration' || c.expression?.type === 'SnippetExpression'))
 /** Whether a call makes the looks that a component can have. One that makes them for several parts at once says of none which one it is. */
-const isLooks = ({ callee, arguments: [first] }) => callee.name === 'cva' || (callee.name === 'tv' && first?.type === 'ObjectExpression' && first.properties.some((p) => p.key?.name === 'variants') && !first.properties.some((p) => /^(slots|extend)$/.test(p.key?.name)))
+const isLooks = ({ callee, arguments: [first] }) => callee.name === 'cva' || (callee.name === 'tv' && isWhole(first) && !first.properties.some((p) => /^(slots|extend)$/.test(p.key?.name)))
+/** All of a look in one object: `tv({ base: "…", variants: {…} })`. */
+const isWhole = (node) => node?.type === 'ObjectExpression' && node.properties.some((p) => /^(base|variants)$/.test(p.key?.name))
 /** Context of an element that has no siblings to change places with. */
 const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
@@ -174,11 +164,17 @@ export function parseModule(file, code, draft = false) {
     names: new Set(),
     components: new Map(),
     cvas: new Map(),
+    /** What functions are called with, by their names. In a file that is one component. */
+    calls: new Map(),
   }
   if (mod.sfc) mod.exports.set('default', mod.sfc.name)
   const at = (node) => `${file}:${node.loc.start.line}:${node.loc.start.column + 1}`
-  /** A class string and the address edits use for it. Addresses are names, so they outlive edits. */
-  const slotOf = (node, target) => node && { target, classes: code.slice(node.start + 1, node.end - 1), node }
+  /** The classes of a look and the address edits use for them. Addresses are names, so they outlive edits. What comes from other files is left out. */
+  const slotOf = (node, target) => {
+    const { parts = [], ...look } = (node && lookOf(node, { code, way: [ast.program], quote: '"' }, target)) ?? {}
+    const own = parts.map((part) => (part.ways?.length === 1 ? part.ways[0] : part)).filter((part) => part && !part.ways)
+    return own.length ? { ...look, classes: own.flatMap((part) => part.classes || []).join(' '), parts: own } : null
+  }
 
   for (const node of ast.program.body) {
     if (node.type === 'ImportDeclaration') {
@@ -196,22 +192,24 @@ export function parseModule(file, code, draft = false) {
 
   const readCva = (name, call) => {
     const prop = (obj, key) => obj?.properties?.find((p) => (p.key?.name ?? p.key?.value) === key)?.value
-    // `tv` has them all in one: `tv({ base: "…", variants: {…} })`.
-    const [base, options] = call.callee.name === 'tv' ? [prop(call.arguments[0], 'base'), call.arguments[0]] : call.arguments
+    const [first] = call.arguments
+    const [base, options] = isWhole(first) ? [prop(first, 'base'), first] : call.arguments
     const id = `${file}#${name}`
-    const cva = { id, name, base: slotOf(stringNode(base), `${id}/base`), groups: {}, defaults: {} }
+    const cva = { id, name, base: slotOf(base, `${id}/base`), groups: {}, defaults: {} }
     for (const g of prop(options, 'variants')?.properties ?? []) {
       const key = g.key?.name ?? g.key?.value
       if (!key) continue
       const group = (cva.groups[key] = {})
       for (const v of g.value.properties ?? []) {
         const name = v.key?.name ?? v.key?.value
-        const slot = slotOf(stringNode(v.value), `${id}/${key}/${name}`)
-        if (slot) group[name] = slot
+        if (name === undefined) continue
+        // It can be chosen also when its classes are not to be found.
+        group[name] = slotOf(v.value, `${id}/${key}/${name}`)
+        if (v.key.type === 'NumericLiteral') cva.numbers = [...new Set([...(cva.numbers ?? []), key])]
       }
     }
     for (const d of prop(options, 'defaultVariants')?.properties ?? []) {
-      if (d.value.type === 'StringLiteral') cva.defaults[d.key.name ?? d.key.value] = d.value.value
+      if (/^(String|Numeric|Boolean)Literal$/.test(d.value?.type)) cva.defaults[d.key.name ?? d.key.value] = String(d.value.value)
     }
     cva.node = options
     mod.cvas.set(name, cva)
@@ -231,7 +229,9 @@ export function parseModule(file, code, draft = false) {
     const phrases = node.children.flatMap(asked)
     let className = null
     let hasClassName = false
-    const here = { code, way: ctx.way, ...(mod.sfc && { quote: "'" }) }
+    // A component of React in a file of Astro has one attribute for them all, and that takes nothing but words.
+    const own = mod.sfc && node.isComponent !== 'jsx' && OWN[langOf(mod)]
+    const here = { code, way: ctx.way, ...(own && { quote: own.quote }) }
     const looks = []
     for (const attr of open.attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
@@ -244,7 +244,7 @@ export function parseModule(file, code, draft = false) {
       const name = tagName(attr.name)
       if (name === 'className') {
         hasClassName = true
-        if (mod.sfc) looks.push(attr)
+        if (own) looks.push(attr)
         else className = attr.value && lookOf(attr.value, here, id)
         continue
       }
@@ -259,7 +259,7 @@ export function parseModule(file, code, draft = false) {
       }
       if (typeof props[name] === 'string' && namesPhrase(name, tag)) phrases.push(props[name])
     }
-    if (looks.length) className = (langOf(mod) === 'svelte' ? lookOfTag : lookOfBoth)(looks, here, id)
+    if (looks.length) className = own.lookOf(looks, here, id)
     const units = unitsOf(node)
     const whole = wholeOf(ctx, node)
     const slot = whole && ctx.slot
@@ -270,14 +270,16 @@ export function parseModule(file, code, draft = false) {
       owner: ctx.owner,
       parent: ctx.parent?.id ?? null,
       // Blocks that can change places share a `list`; `unit` is the place in it. What an attribute shows, `actions={<Button />}`, is a list of one.
-      list: row ? `${file}:${row.start}` : null,
+      // All that a template holds may begin where its first block does, `<header>…</header><main>…</main>`, and is another list than what is in that one.
+      list: row ? `${file}:${row.start}${row.type === 'JSXFragment' ? ':all' : ''}` : null,
       unit: ctx.unit,
       direct: ctx.unitNode === node,
       moves: Boolean(row && whole && !node.slot),
       loop: ctx.loop,
       props, dynamic, phrases, className, hasClassName,
       units: units.length,
-      texts: node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
+      // What a page shows letter by letter is no text to edit.
+      texts: node.isRaw ? [] : node.children.flatMap((c, i) => (c.type === 'JSXText' && !isBlank(c) ? [{ index: i, value: renderedText(c.value).trim() }] : [])),
       hasElements: node.children.some((c) => c.type !== 'JSXText'),
       dynamicText: node.children.some((c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'StringLiteral' && givesText(c.expression)) || Boolean(node.says),
       marked: mod.sfc ? !node.unmarked : !UNMARKED.has(tag.split('.').at(-1)),
@@ -318,6 +320,7 @@ export function parseModule(file, code, draft = false) {
       if (/^[A-Z]/.test(node.id.name)) next = enter(node.id.name, node, next)
     }
     if (node.type === 'CallExpression' && ['map', 'flatMap', 'from'].includes(node.callee.property?.name)) next = { ...next, loop: true }
+    if (mod.sfc && node.type === 'CallExpression' && node.callee.type === 'Identifier') mod.calls.set(node.callee.name, [...(mod.calls.get(node.callee.name) ?? []), node.arguments[0]])
     for (const child of children(node)) visit(child, next)
   }
 
@@ -341,7 +344,7 @@ export function parseModule(file, code, draft = false) {
     component.takesClass = takesClass(component.fn.params?.[0], body)
     component.takesChildren = takesChildren(component, mod)
     component.needs = requiredProps(component, types)
-    if (mod.sfc) (langOf(mod) === 'svelte' ? aboutSvelte : aboutVue)(component, mod)
+    if (mod.sfc) OWN[langOf(mod)].about(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
   }
   return mod
@@ -371,6 +374,64 @@ function aboutVue(component, mod) {
   component.takesChildren = slots.length > 0
   component.takesClass = !/\binheritAttrs\s*:\s*false/.test(mod.code) || /\$attrs\b|useAttrs|\bclass\??\s*:/.test(mod.code)
   component.asChild = /\basChild\b|\bas-child\b|PrimitiveProps|<Primitive\b/.test(mod.code)
+}
+
+/** What a component of Astro takes: only that which its script says. What is put into it comes to `<slot />`. */
+function aboutAstro(component, mod) {
+  const pattern = patternOf(component)
+  const isObject = pattern?.type === 'ObjectPattern'
+  const given = ['Astro.props', ...(isObject || !pattern ? [] : [pattern.name])].map((name) => name.replace(/[.$]/g, '\\$&')).join('|')
+  component.plain = !component.fn.params.length
+  component.children = [...mod.elements.values()].some((el) => el.tag === 'slot' && !el.props.name && !el.dynamic.includes('name')) || /\bAstro\.slots\.render\(\s*["']default["']/.test(mod.code)
+  component.takesChildren = component.children
+  component.takesClass = (isObject && pattern.properties.some((p) => p.type === 'RestElement' || (p.key?.name ?? p.key?.value) === 'class')) || new RegExp(`(\\.\\.\\.(${given})(?![\\w$.])|(^|[^\\w$.])(${given})(\\.class\\b|\\[["']class["']\\]))`).test(mod.code)
+  component.asChild = false
+}
+
+/** Files that are one component each, by how they are written: the quotes that new classes get, how to read those of a tag, and what is true of the component. */
+const OWN = {
+  vue: { quote: "'", lookOf: lookOfBoth, about: aboutVue },
+  svelte: { quote: "'", lookOf: lookOfTag, about: aboutSvelte },
+  astro: { quote: '"', lookOf: lookOfList, about: aboutAstro },
+}
+
+/**
+ * What a component can look like, by the looks that its code asks for: `class={button({ variant, size })}`. Its parts may have several of
+ * them, and of each only that can be chosen from outside which the code hands over. One where it makes the choice by itself,
+ * `buttonVariants()`, is the look of another component.
+ * @param {{ local: string, cva: object }[]} all by the names that they have here
+ */
+export function looksOf(mod, component, all) {
+  const says = (node, name) => new RegExp(`(?<![\\w$-])${name}(?![\\w$-])`).test(mod.code.slice(node.start, node.end))
+  const pattern = patternOf(component)
+  // It may be worked on before it is handed over: `const shown = tone ? null : variant`.
+  const isGiven = (name, value) => (pattern?.type === 'ObjectPattern' ? pattern.properties.some((p) => p.key?.name === name) : says(value, name) || mod.code.includes(`props.${name}`))
+  const takes = (given, name) => {
+    if (given?.type !== 'ObjectExpression') return Boolean(given)
+    const own = given.properties.findLast((p) => p.type === 'SpreadElement' || (p.key?.name ?? p.key?.value) === name)
+    return own?.type === 'SpreadElement' || Boolean(own && !/Literal$/.test(own.value.type) && isGiven(name, own.value))
+  }
+  const found = all.flatMap(({ local, cva }) => {
+    const calls = mod.calls.get(local)
+    const names = Object.keys(cva.groups)
+    const taken = names.filter((name) => !calls || calls.some((given) => takes(given, name)))
+    return names.length && !taken.length ? [] : [{ local, cva, taken }]
+  })
+  if (!found.length) return null
+  const look = mod.elements.get(component.root)?.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === 'className')
+  const main = found.find(({ local }) => look && says(look, local)) ?? found[0]
+  const [groups, defaults, numbers] = [{}, {}, []]
+  for (const { cva, taken } of found) {
+    for (const name of taken.filter((one) => !(one in groups))) {
+      groups[name] = cva.groups[name]
+      const usual = fallbackOf(component, name) ?? cva.defaults[name]
+      if (usual !== undefined) defaults[name] = String(usual)
+      if (cva.numbers?.includes(name)) numbers.push(name)
+    }
+  }
+  // A new variant goes to where the others are.
+  const home = found.find(({ taken }) => taken.includes('variant')) ?? found.find(({ taken }) => taken.length) ?? main
+  return { id: home.cva.id, base: main.cva.base, groups, defaults, ...(numbers.length && { numbers }) }
 }
 
 /** Whether a className given from outside gets anywhere. */

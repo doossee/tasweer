@@ -301,8 +301,15 @@ test('типы проверяет программа, которая поним�
   assert.deepEqual([...found('vue'), ...found('kits')], [])
   put('kit/package.json', PACKAGE({ check: 'svelte-kit sync && svelte-check --tsconfig ./tsconfig.json' }))
   assert.deepEqual(found('kit'), ['npm run check'])
+  // Astro may have files of Svelte too. What it checks with is a package of its own.
+  make('astro', ['astro', 'svelte'], ['svelte-check'])
+  assert.deepEqual(found('astro'), [])
+  put('astro/node_modules/@astrojs/check/package.json', '{ "version": "0.9.6" }')
+  assert.deepEqual(found('astro'), ['npx astro check'])
+  put('astro/package.json', JSON.stringify({ scripts: { check: 'astro check && prettier --check .' }, dependencies: { astro: '*' } }))
+  assert.deepEqual(found('astro'), ['npm run check'])
 
-  assert.deepEqual(['react', 'vue', 'nuxt', 'kits'].map((name) => makerOf(path.join(dir, name))), [null, null, 'npx nuxt prepare', 'npx svelte-kit sync'])
+  assert.deepEqual(['react', 'vue', 'nuxt', 'kits', 'astro'].map((name) => makerOf(path.join(dir, name))), [null, null, 'npx nuxt prepare', 'npx svelte-kit sync', 'npx astro sync'])
   const next = (version) => {
     make('next', ['next'], [])
     put('next/node_modules/next/package.json', JSON.stringify({ version }))

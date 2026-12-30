@@ -1000,6 +1000,32 @@ test('картинка статьи меняется в её файле Markdown
   assert.match(await (await fetch(`${site.url}/src/help/tea.md?raw&import`)).text(), /chay-novyy\.jpg.*nebo\.jpg/s)
 })
 
+test('картинка из данных YAML и из того, что статья говорит о себе, меняется в своей записи', async (t) => {
+  const site = await gallery(t, {
+    'src/Page.tsx': `import home from './home.md?raw'\nimport sorts from './sorts.yml?raw'\n\nexport const Page = ({ cards }) => (\n  <main>\n    {cards.map((card) => (\n      <img key={card.name} src={card.photo} alt="" />\n    ))}\n  </main>\n)\n`,
+    'src/sorts.yml': '- name: Улун\n  photo: /images/cup.jpg # общий вид\n- name: Пуэр\n  photo: "/images/cup.jpg"\n- { name: Мята, photo: /images/cup.jpg }\n',
+    'src/home.md': '---\nbanner:\n  title: Лавка\n  photo: /images/shop.jpg\n---\nСлова.\n',
+    'public/images/cup.jpg': jpg(1), 'public/images/shop.jpg': jpg(2),
+  })
+  await Promise.all(['home.md', 'sorts.yml'].map((file) => fetch(`${site.url}/src/${file}?raw&import`)))
+  const said = async (src, before, after, words) => (await site.call('image', { src, ids: [site.by('img')], beside: { before, after }, words })).places.map(({ file, line, name, about }) => [`${file}:${line}`, name, about])
+  assert.deepEqual(await said('/images/cup.jpg', ['Улун'], ['Пуэр'], 'Улун'), [['src/sorts.yml:2', null, 'Улун']])
+  assert.deepEqual(await said('/images/shop.jpg', [], [], 'Лавка'), [['src/home.md:4', null, 'Лавка']])
+  // Where no block of the code is known around a picture, what stands beside it is enough.
+  const next = { 'Улун': ['ulun.jpg', 3, [], ['Улун', 'Пуэр']], 'Мята': ['myata.jpg', 4, ['Пуэр'], ['Мята']] }
+  for (const [words, [name, bytes, before, after]] of Object.entries(next)) await site.replace('/images/cup.jpg', words === 'Мята' ? [] : site.by('img'), name, jpg(bytes), { beside: { before, after }, words })
+  await site.replace('/images/shop.jpg', site.by('img'), 'Дом.jpg', jpg(5), { words: 'Лавка' })
+  assert.deepEqual(await site.changes(), {
+    code: `-  photo: /images/cup.jpg # общий вид
++  photo: /images/ulun.jpg # общий вид
+-- { name: Мята, photo: /images/cup.jpg }
++- { name: Мята, photo: /images/myata.jpg }
+-  photo: /images/shop.jpg
++  photo: /images/dom.jpg`,
+    pictures: ['public/images/dom.jpg', 'public/images/myata.jpg', 'public/images/ulun.jpg'],
+  })
+})
+
 test('новая картинка встаёт между абзацами статьи, в её файле Markdown', async (t) => {
   const site = await gallery(t, {
     'src/Page.tsx': `import tea from './help/tea.md?raw'\nimport pot from './help/pot.md?raw'\n\nexport const Page = () => (\n  <main>\n    <article dangerouslySetInnerHTML={{ __html: tea + pot }} />\n  </main>\n)\n`,

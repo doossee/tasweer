@@ -16,7 +16,7 @@ const readJson = (file) => {
 const WHOLE = { scripts: ['check', 'checks', 'check:all', 'validate', 'verify', 'ci', 'precommit', 'pre-commit'], files: ['scripts/check.sh', 'scripts/checks.sh', 'script/check', 'bin/check', 'check.sh'] }
 /** The rest by kind. `known` tells that a bigger command already does it. */
 const KINDS = [
-  { kind: 'types', label: 'Типы', names: ['typecheck', 'type-check', 'types', 'check:types', 'check-types', 'types:check', 'tsc'], known: /\btsc\b|type-?check|check-?types|svelte-check/ },
+  { kind: 'types', label: 'Типы', names: ['typecheck', 'type-check', 'types', 'check:types', 'check-types', 'types:check', 'tsc'], known: /\btsc\b|type-?check|check-?types|svelte-check|\bastro check\b/ },
   { kind: 'lint', label: 'Правила кода', names: ['lint', 'eslint', 'lint:check', 'biome'], known: /\blint\b|eslint|biome|oxlint|\b(flutter|dart) analyze\b/ },
   { kind: 'tests', label: 'Тесты', names: ['test:unit', 'unit', 'test:ci', 'test'], known: /\b(npm|pnpm|yarn|bun) (run )?test\b|test:unit|\bvitest\b|\bjest\b|\b(flutter|dart|very_good) test\b/ },
 ]
@@ -57,11 +57,13 @@ const usesIn = (at) => {
   return (name) => Boolean(dependencies?.[name] ?? devDependencies?.[name])
 }
 
-/** What checks the types where no script does. To `tsc` itself the files of Vue and Svelte are nothing, and it would call every import of one an error. */
+/** What checks the types where no script does. To `tsc` itself the files of Vue, Svelte and Astro are nothing, and it would call every import of one an error. */
 function typesOf(at) {
   const settings = path.join(at, 'tsconfig.json')
   if (!fs.existsSync(settings)) return null
   const uses = usesIn(at)
+  // Without that package Astro asks in the terminal whether to install it.
+  if (uses('astro')) return own(at, '@astrojs/check') ? 'npx astro check' : null
   const tool = uses('svelte') ? 'svelte-check' : uses('nuxt') || uses('vue') ? 'vue-tsc' : 'tsc'
   if (!fs.existsSync(path.join(at, 'node_modules/.bin', tool))) return null
   if (tool === 'svelte-check') return `npx svelte-check --tsconfig ./${fs.existsSync(path.join(at, 'tsconfig.app.json')) ? 'tsconfig.app.json' : 'tsconfig.json'}`
@@ -74,6 +76,7 @@ export function makerOf(at) {
   const uses = usesIn(at)
   if (uses('nuxt')) return 'npx nuxt prepare'
   if (uses('@sveltejs/kit')) return 'npx svelte-kit sync'
+  if (uses('astro')) return 'npx astro sync'
   const [major, minor] = (uses('next') && own(at, 'next')?.version.split('.').map(Number)) || []
   return major > 15 || (major === 15 && minor >= 5) ? 'npx next typegen' : null
 }

@@ -79,7 +79,7 @@ test('страница с сервера говорит, какие правки
   const heard = {}
   let reloads = 0
   const run = (window, isTaken) => {
-    const code = pageModule('/', 'document.taken').replace('import.meta.hot.accept()', '').replaceAll('import.meta.hot', 'hot').replace('import(/* @vite-ignore */ url)', 'load(url)')
+    const code = pageModule('/', { taken: 'document.taken' }).replace('import.meta.hot.accept()', '').replaceAll('import.meta.hot', 'hot').replace('import(/* @vite-ignore */ url)', 'load(url)')
     vm.runInNewContext(code, {
       hot: { on: (name, act) => (heard[name] ??= []).push(act), send: (name, data) => sent.push([name, data]) },
       document: { taken: isTaken, body: { querySelectorAll: () => [] }, documentElement: {} }, window, load() {}, setTimeout() {},

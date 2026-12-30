@@ -25,6 +25,15 @@ test('о поломке говорят окна Vite и Next.js, и видно, 
   assert.deepEqual(told('nextjs-portal', { [OPEN]: '', [LABEL]: 'Build Error', [WORDS]: 'Failed to compile', [ALL]: './src/page.tsx' }), ['Failed to compile ./src/page.tsx', true])
 })
 
+test('Astro говорит о поломке своим окном, и там же место в коде', () => {
+  const at = '/site/src/pages/teas.astro:10:4'
+  const el = (said) => ({ querySelector: () => ({ localName: 'vite-error-overlay', shadowRoot: { querySelector: (selector) => (selector === '#code header h2' ? { title: at } : selector in said ? { textContent: said[selector] } : null) } }) })
+  const both = (said) => (({ message, built }) => [message, built])(complaintIn(el(said)))
+  assert.deepEqual(both({ '#name': 'TypeError', '#title': 'An error occurred.', '#message-content': ' tea is undefined ' }), [`tea is undefined ${at}`, false])
+  assert.deepEqual(both({ '#name': 'CompilerError', '#message-content': 'Unterminated regular expression' }), [`Unterminated regular expression ${at}`, true])
+  assert.deepEqual(both({ '#name': 'LocalImageUsedWrongly', '#title': 'Local image used wrongly.' }), [`Local image used wrongly. ${at}`, true])
+})
+
 test('страница, которой велели показать ошибку, не сломана', () => {
   const at = (defaultView) => ({ defaultView })
   assert.deepEqual([at({ tasweerState: { state: 'error' } }), at({}), at(null)].map(isPosed), [true, false, false])

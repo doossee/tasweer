@@ -146,7 +146,7 @@ const vue = {
     if (!id.split('?')[0].endsWith('.vue')) return
     const [template] = code.match(/<template>[^]*<\/template>/)
     const names = [...code.matchAll(/import (\w+) from/g)].map(([, name]) => name).filter((name) => template.includes(`<${name}`))
-    return { code: `const __returned__ = { ${names.join(', ')} }\nObject.defineProperty(__returned__, '__isScriptSetup', {})\nexport const _rerender_only = __VUE_ONLY__\nexport default __returned__`, map: null }
+    return { code: `${code.match(/^import .+$/gm)?.join('\n') ?? ''}\nconst __returned__ = { ${names.join(', ')} }\nObject.defineProperty(__returned__, '__isScriptSetup', {})\nexport const _rerender_only = __VUE_ONLY__\nexport default __returned__`, map: null }
   },
 }
 const SAYS = '{ "type": "module", "dependencies": { "vue": "^3" } }'
@@ -189,4 +189,47 @@ import Card from './ui/Card.vue'
   assert.deepEqual(await said(), ['false'])
   await site.call('undo', {})
   assert.deepEqual(await said(), ['false'])
+})
+
+test('компонент Vue создаётся заново, когда сменилось то, что взял его скрипт: данные или статья', async (t) => {
+  const page = `<script setup lang="ts">
+import Card from './ui/Card.vue'
+import hours from './hours.json'
+import text from './help.md?raw'
+</script>
+
+<template>
+  <main class="p-4">
+    <h1>Чай</h1>
+    <p>{{ hours.days }}, {{ text }}</p>
+    <Card />
+  </main>
+</template>
+`
+  const files = { 'package.json': SAYS, 'src/Page.vue': page, 'src/ui/Card.vue': CARD, 'src/hours.json': '{ "days": "Будни" }\n', 'src/help.md': 'Заварите чай.\n' }
+  const site = await open('', { files, plugins: [vue] })
+  t.after(() => site.close())
+  const ask = async (file) => (await fetch(`${site.url}/src/${file}`)).text()
+  // The page has all of them, so Vite knows who takes what.
+  const load = async () => {
+    const code = await ask('Page.vue')
+    await Promise.all([ask('hours.json?import'), ask('help.md?import&raw'), ask('ui/Card.vue')])
+    return [...code.matchAll(/_rerender_only = ([^;\n]+)/g)].map(([, value]) => (value === '__VUE_ONLY__' ? value : String(value.startsWith('!'))))
+  }
+  const edit = (given) => site.call('edit', { edit: given })
+  const words = (value) => edit({ type: 'text', id: site.id('h1'), index: 0, value })
+  assert.deepEqual(await load(), ['__VUE_ONLY__'])
+  await words('Кофе')
+  assert.deepEqual(await load(), ['true'], 'сменился только шаблон')
+  await new Promise((done) => setTimeout(done, 1100))
+  // Its own file is as it was, and still nothing that the script has made of the data is right any more.
+  for (const [file, was, value] of [['src/hours.json', 'Будни', 'Выходные'], ['src/help.md', 'Заварите чай.', 'Заварите кофе.']]) {
+    await edit({ type: 'literal', file, index: 0, was, value })
+    assert.deepEqual(await load(), ['false'], value)
+  }
+  await words('Какао')
+  assert.deepEqual(await load(), ['false'], 'страница могла ещё не взять новые данные')
+  await new Promise((done) => setTimeout(done, 1100))
+  await words('Чай')
+  assert.deepEqual(await load(), ['true'], 'данные прежние')
 })
