@@ -76,6 +76,7 @@ const graphsOf = (server) => Object.entries(server.environments ?? {}).flatMap((
  * @property {(s: import('magic-string').default, mod: object, isServer: boolean) => void} [alter] what else is to be another in a module than the ids that it gets
  * @property {(mod: import('vite').EnvironmentModuleNode) => boolean} [isSame] whether what a page has of a file that is another one now is still as it would get it
  * @property {(client?: { send(event: string, data: object): void }) => void} [redraw] the pages can take over by themselves what the server makes otherwise now, and this tells them to. Without it they are loaded anew
+ * @property {() => string} [later] what the addresses begin with that a page asks for parts of itself at which come after the rest
  * @property {(context: import('vite').Rollup.PluginContext, kept: string, id: string) => Promise<string | undefined>} [imported] the code of a module for a picture that so far exists only in drafts, where an import gives more than its address. `kept` is what it is kept under
  * @property {RegExp} [reads] texts that the framework makes code of as it reads them, and so gets the drafts of them by itself
  * @property {(model: object) => string} [staged] the code that a page with components on their own starts with, where the server draws them
@@ -190,7 +191,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       async handler(id) {
         if (spare || !desk) return
         const { project, options } = desk
-        if (id === `\0${PAGE}`) return pageModule(config.base, site?.taken)
+        if (id === `\0${PAGE}`) return pageModule(config.base, { taken: site?.taken, isTold: Boolean(site?.redraw) })
         if (id === `\0${KEEP}`) return keepModule
         if (id.startsWith(`\0${STAGE}`)) {
           if (site?.staged) return site.staged(await project.model())
@@ -296,7 +297,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
       ...[MARKED[desk?.project.lang]].filter(Boolean).map((children) => ({ children })),
       ...(source ? [{ children: shim(base, source, desk.sessions.data.writes) }] : []),
       // After the one above, so that it is asked first.
-      ...(isStage ? [] : [{ children: states(base) }, { children: launcher(base) }]),
+      ...(isStage ? [] : [{ children: states(base, site?.later?.()) }, { children: launcher(base) }]),
       { attrs: moduleAt(PAGE) },
     ]
   }

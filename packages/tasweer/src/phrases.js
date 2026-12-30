@@ -173,15 +173,19 @@ function pageServed(hot, isTaken, save) {
   })
 }
 
-/** @param {string | null} [taken] code that tells whether the scripts of a page have taken over what a server has made of it */
-export const pageModule = (base, taken = null) => `
+/**
+ * @param {object} [how]
+ * @param {string | null} [how.taken] code that tells whether the scripts of a page have taken over what a server has made of it
+ * @param {boolean} [how.isTold] whether the page itself asks if it is old already, as soon as it can do something about that
+ */
+export const pageModule = (base, { taken = null, isTold = false } = {}) => `
 if (import.meta.hot) {
   (${pagePhrases})(import.meta.hot, ${JSON.stringify(base)}, (url) => import(/* @vite-ignore */ url), ${JSON.stringify(NEWS)}, ${JSON.stringify(LOST)});
   (${pageScroll})((save) => {
     import.meta.hot.on('vite:beforeFullReload', async () => (await window.tasweerTyping, save()));${taken ? `
     (${pageServed})(import.meta.hot, () => ${taken}, save)` : ''}
   });
-  if (window.tasweerTurn !== undefined) import.meta.hot.send(${JSON.stringify(HERE)}, { turn: window.tasweerTurn });
+  ${isTold ? '' : `if (window.tasweerTurn !== undefined) import.meta.hot.send(${JSON.stringify(HERE)}, { turn: window.tasweerTurn });`}
   // Nothing changes under the hands of somebody who types right on the page. The editor says when it is over.
   import.meta.hot.on('vite:beforeUpdate', () => window.tasweerTyped);
   import.meta.hot.accept()

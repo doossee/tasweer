@@ -10,6 +10,10 @@ const [ISLAND, SLOT, PASSED] = ['astro-island', 'astro-slot', 'data-astro-templa
 const WHOLE = /^(script|style|title|textarea|template|noscript)$/
 /** What tells an element without an id from others of its kind. */
 const NAMES = ['id', 'data-vite-dev-id', 'component-url', 'src', 'name', 'property', 'rel']
+/** Some components come later than their page. In the place of each stands a script that asks for it, and before that, behind a comment, what is shown until then. */
+const [ASKER, LATER] = ['script[data-island-id]', '[if astro]>server-island-start<![endif]']
+/** So long the rest of a page waits for them. */
+const SOON = 150
 
 const isElement = (node) => node?.nodeType === ELEMENT
 const isWords = (node) => node.nodeType === TEXT
@@ -324,6 +328,22 @@ export function change(from, to, live, { found: { pairs, gone } = compare(from, 
   return now
 }
 
+const askersIn = (root) => [...root.querySelectorAll(ASKER)]
+/** The component that a script asks for. */
+const askedBy = (script) => script.textContent.match(/_server-islands\/([^/?"']+)/)?.[1]
+/**
+ * Puts what has come for one of these scripts into its place, as Astro does it. If that is nothing, then what is shown until then stays.
+ * @param {Node[] | null} nodes
+ */
+function settle(script, nodes) {
+  if (nodes) {
+    window.tasweerLater.clear(script.parentNode, script)
+    script.before(...nodes)
+  }
+  script.remove()
+  return nodes
+}
+
 /** What of a page is run. Data are no scripts. */
 const scriptsOf = (page) => [...page.querySelectorAll('script')].filter(({ type }) => /^(|module|text\/javascript|application\/javascript)$/i.test(type.trim()))
 /** A script by its address, or by its text. */
@@ -344,65 +364,138 @@ export function isWanting(to, pairs, ran, isAlive = (name) => Boolean(customElem
 
 /**
  * Lets the page take over what has changed as soon as the server tells of it.
- * @param {{ on(event: string, heard: (data: any) => void): void }} hot
- * @param {{ news: string, texts: string, told: string }} names the event that the server tells by, the address for the texts of pages, and the header for the state that the page is shown in
+ * @param {{ on(event: string, heard: (data: any) => void): void, send(event: string, data: any): void }} hot
+ * @param {{ news: string, here: string, texts: string, told: string }} names the event that the server tells by, the one that a page tells by how old it is, the address
+ *   for the texts of pages, and the header for the state that the page is shown in
  * @returns {() => void} has the page look for itself what is new
  */
-export function start(hot, { news, texts, told }) {
-  /** What the page was made of the last time. */
+export function start(hot, { news, here, texts, told }) {
+  /** What the page was made of the last time, and what of that comes later than the rest. */
   let made = null
   const parsed = (text) => new DOMParser().parseFromString(text, 'text/html')
   const ran = new Set()
-  const taken = (from, live, url) => {
-    scriptsOf(from).forEach((one) => ran.add(runOf(one)))
-    made = { from, live, url }
+  const taken = (from, live, url) => (made = { from, live, url, late: askersIn(from).map((script) => ({ script, name: askedBy(script), nodes: null })) })
+
+  /** Puts what has come for a script since then into its place as well, the way it was when it came. */
+  const came = (script, live) => {
+    const its = window.tasweerLater?.came.get(script.dataset.islandId)
+    if (!its) return null
+    const box = parsed('').body
+    box.append(...its.copies)
+    its.copies.forEach((copy, i) => bind(copy, its.nodes[i], (node) => its.all.get(node) ?? [], live))
+    askersIn(box).forEach((one) => came(one, live))
+    return settle(script, [...box.childNodes])
+  }
+
+  const Asking = (async () => {}).constructor
+  /** Asks for what a script asks for, and in the same way. Null when that does not come. */
+  const sent = async (script) => {
+    // Then the page shows what it does until then.
+    if (window.tasweerState?.state === 'loading') return null
+    const page = parsed('')
+    const begin = page.createComment(LATER)
+    page.body.append(begin, page.importNode(script, true))
+    let answer = null
+    const run = new Asking('document', 'replaceServerIsland', script.textContent)
+    await run(page, (_, its) => (answer = its)).catch(() => {})
+    // Before Astro 5.8 each script does the rest by itself.
+    const [own] = askersIn(page)
+    if (own && answer?.status === 200 && /^text\/html\b/.test(answer.headers.get('content-type'))) settle(own, [...page.createRange().createContextualFragment(await answer.text()).childNodes])
+    if (begin.parentNode) return null
+    await Promise.all(askersIn(page).map(async (one) => settle(one, await sent(one))))
+    return [...page.body.childNodes]
   }
 
   const ask = async (address) => {
     const state = window.tasweerState?.state
     const answer = await fetch(texts + address, { headers: { accept: 'text/html', ...(state && { [told]: state }) }, cache: 'no-store' })
-    return answer.ok && /\bhtml\b/.test(answer.headers.get('content-type')) ? parsed(await answer.text()) : null
+    return answer.ok && /\bhtml\b/.test(answer.headers.get('content-type')) ? answer.text() : null
   }
   const first = async () => {
     const { number, all: children, url } = window.tasweerMade
-    const from = await ask(`?${number}`)
-    if (!from) throw new Error('The text of the page is not kept any more.')
+    const text = await ask(`?${number}`)
+    if (text === null) throw new Error('The text of the page is not kept any more.')
+    const from = parsed(text)
     taken(from, bind(from, document, (node) => children.get(node) ?? []), url)
   }
   const wait = (time) => new Promise((done) => setTimeout(done, time))
-  const once = async () => {
-    if (!made) await first()
+  /** Loads the page anew. A server that is just starting anew answers nobody, and then there would be a page of the browser about that. */
+  const reload = async () => {
+    while (!(await fetch(`${texts}?0`, { cache: 'no-store' }).then(() => true, () => false))) await wait(300)
+    location.reload()
+  }
+  /** Has what has come since then stand in what the page was made of too. */
+  const catchUp = () => {
+    window.tasweerLater?.look()
+    for (const one of made.late) if (one.script) one.nodes ??= came(one.script, made.live)
+  }
+  /** @param {(Node[] | null)[]} given what has come for the scripts in this text that ask for something */
+  const show = async (text, given) => {
+    catchUp()
     const { from, live, url } = made
-    // The page with components on their own goes to another address for each of them.
-    const { pathname, search } = new URL(window.tasweerStage ? location.href : url)
-    const next = () => ask(`${pathname.slice(1)}${search}`)
-    let to = await next()
-    // The server may not have all of a change yet, such as the articles of a collection. Then it tells of the rest in a moment.
-    for (let tried = 0; !to && tried < 3; tried++) {
-      await wait(500)
-      if (isMore) return
-      to = await next()
-    }
-    // Somebody has gone to another page meanwhile, and that one was made after the change.
-    if (made.from !== from) return
-    const found = to && compare(from, to, (node) => isAwake(live.get(node)))
-    // Without an answer the person has to see what the site has to say.
-    if (!to || isWanting(to, found.pairs, ran)) return location.reload()
+    const to = parsed(text)
+    const late = askersIn(to).map((script, i) => {
+      const hints = [...to.querySelectorAll('link[rel="preload"][as="fetch"]')]
+      hints.filter((one) => script.textContent.includes(one.getAttribute('href'))).forEach((one) => one.remove())
+      return { name: askedBy(script), nodes: settle(script, given[i]) }
+    })
+    scriptsOf(from).forEach((one) => ran.add(runOf(one)))
+    const found = compare(from, to, (node) => isAwake(live.get(node)))
+    if (isWanting(to, found.pairs, ran)) return reload()
     const told = []
-    made = { from: to, live: change(from, to, live, { found, told }), url }
+    made = { from: to, live: change(from, to, live, { found, told }), url, late }
+    window.tasweerLater?.skip()
     document.querySelectorAll('vite-error-overlay').forEach((one) => one.remove())
     // An island takes its time, and puts there what its slots were when it has begun.
     if (told.length) await wait(100)
     if (window.tasweerStage) tasweerStage.drawn = (tasweerStage.drawn ?? 0) + 1
   }
+  const once = async () => {
+    if (!made) await first()
+    const { from, url } = made
+    // The page with components on their own goes to another address for each of them.
+    const { pathname, search } = new URL(window.tasweerStage ? location.href : url)
+    const next = () => ask(`${pathname.slice(1)}${search}`)
+    let text = await next()
+    // The server may not have all of a change yet, such as the articles of a collection. Then it tells of the rest in a moment.
+    for (let tried = 0; text === null && tried < 3; tried++) {
+      await wait(500)
+      if (isMore) return
+      text = await next()
+    }
+    const askers = text === null ? [] : askersIn(parsed(text))
+    const all = Promise.all(askers.map(sent))
+    const isSoon = !askers.length || (await Promise.race([all.then(() => true), wait(SOON)]))
+    // Somebody has gone to another page meanwhile, and that one was made after the change.
+    if (made.from !== from) return
+    // Without an answer the person has to see what the site has to say.
+    if (text === null) return reload()
+    if (!isSoon) {
+      // While they are on their way, what has stood in their places goes on doing so.
+      catchUp()
+      const olds = made.late.filter(({ nodes }) => nodes)
+      const again = (script) => {
+        const at = olds.findIndex(({ name }) => name === askedBy(script))
+        return at < 0 ? null : olds.splice(at, 1)[0].nodes.map((one) => one.cloneNode(true))
+      }
+      await show(text, askers.map(again))
+      const { from: soon } = made
+      await Promise.race([all, new Promise((done) => (called = done))])
+      if (isMore || made.from !== soon) return
+    }
+    await show(text, await all)
+  }
   let going = null
   let isMore = false
+  /** Hears that there is more to do. */
+  let called = () => {}
   /** Whoever leaves the page has nothing to wait for any more. */
   let isLeft = false
   addEventListener('pagehide', () => (isLeft = true))
   addEventListener('pageshow', () => (isLeft = false))
   const update = () => {
     isMore = true
+    called()
     going ??= (async () => {
       while (isMore) {
         isMore = false
@@ -411,10 +504,12 @@ export function start(hot, { news, texts, told }) {
     })().catch((error) => {
       if (isLeft) return
       console.warn('[tasweer]', error)
-      location.reload()
+      return reload()
     }).finally(() => (going = null))
   }
   hot.on(news, update)
+  // Whatever has changed since the page was asked for, it may have come before the page could hear of it.
+  if (window.tasweerTurn !== undefined) hot.send(here, { turn: window.tasweerTurn })
 
   // A site may go from page to page by itself: then it takes what is on the next one out of its text.
   let next = null

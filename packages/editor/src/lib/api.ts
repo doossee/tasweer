@@ -1,6 +1,7 @@
 import { knowSizes } from 'tasweer/classes'
 
 import type { Away } from './dragged'
+import { RETURNED } from './frame'
 
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
@@ -572,8 +573,11 @@ export const watch = ({ onChange, onInterface, onBlocked, onSpeech, onTalk }: Li
   const events = new EventSource(`${API}events`)
   let isBack = false
   events.onopen = () => {
-    // Nobody has told what happened while the line was down.
-    if (isBack) onChange()
+    if (isBack) {
+      // Nobody has told what happened while the line was down.
+      onChange()
+      window.dispatchEvent(new Event(RETURNED))
+    }
     isBack = true
   }
   events.onmessage = onChange

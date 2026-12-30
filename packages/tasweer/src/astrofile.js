@@ -302,7 +302,8 @@ class Markup {
     const given = tag ? this.attributes(isComponent) : (this.take(/\s*>/y), [])
     const openEnd = this.now
     const isClosed = code[openEnd - 2] === '/' && !!tag
-    if (tag === 'head') this.isAside = true
+    // There are no elements in these, and a mark would be read as words.
+    if (/^(head|title|textarea)$/.test(tag)) this.isAside = true
     const isRaw = /^(script|style)$/i.test(tag) || given.some((a) => a.type === 'JSXDirective' && a.name === 'is:raw')
     const isEmpty = isClosed || EMPTY.has(tag)
     const children = isEmpty ? [] : isRaw ? this.raw(tag) : this.children(tag)

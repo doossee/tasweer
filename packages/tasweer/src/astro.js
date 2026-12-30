@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { TOLD, toldOf } from './answers.js'
 import { built } from './aside.js'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
+import { pageLater, pageMade } from './astro/made.js'
 import { BORDERED, borderedModule, DRAWN, leaveBorders, leaveMarks } from './astro/marks.js'
 import { stageIn, stageOfAstro } from './astrostage.js'
 import { frontOf, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
@@ -17,6 +18,7 @@ import { withoutService } from './next/media.js'
 import { notePage } from './next/page.js'
 import { inOrder } from './next/pages.js'
 import { asked as needed } from './packages.js'
+import { HERE } from './phrases.js'
 import tasweer from './plugin.js'
 import { readThrough } from './reads.js'
 import { isPicture } from './sources.js'
@@ -60,19 +62,6 @@ const PICTURES = { address: 'src', tag: 'Image', imported: 'Image', from: 'astro
 /** Astro notes in the address of a picture how large it is. A browser keeps it for a year, so the address has to tell one version from another as well. */
 const withVersion = (code, version) => code.replaceAll('?origWidth=', `?v=${version}&origWidth=`)
 
-/** Runs at the end of a page, before any script that waits for that. Remembers what the page has been made of. It may use nothing from this file. */
-function pageMade(number) {
-  const all = new Map()
-  const isOurs = (node) => node.nodeType === 1 && node.hasAttribute('data-tasweer')
-  const visit = (node) => {
-    const own = [...node.childNodes].filter((one) => !isOurs(one))
-    all.set(node, own)
-    own.forEach(visit)
-  }
-  visit(document)
-  window.tasweerMade = { number, all, url: location.href }
-  document.currentScript.remove()
-}
 const versionOf = (file) => Math.round(fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0).toString(36)
 
 /** The scripts of the editor are no part of the page. */
@@ -169,6 +158,8 @@ export function settingsFor(root) {
       site.stale()
     },
   })
+  /** Components that come later than their page are asked for at addresses that begin like this. */
+  const laterAt = () => baseOf().replace(/\/$/, '') + (config.serverIslands?.routePrefix ?? '/_server-islands/')
   const isStage = (address) => address.split('?')[0] === baseOf() + STAGE
   const stand = async (req, res) => {
     const spec = specs.get(new URL(req.url, 'http://localhost').searchParams.get('spec'))
@@ -206,10 +197,14 @@ export function settingsFor(root) {
     }
     known.add(address)
   }
+  const isLater = (req) => req.url.startsWith(laterAt())
   /** Answers for a page with what is wanted of its data now: a state, or another server that they are to come from. */
   const within = async (req, res, answer) => {
     await settled()
-    res.on('finish', () => (res.statusCode < 500 ? clearTimeout(failing) : (failedAt = Date.now())))
+    res.on('finish', () => {
+      if (res.statusCode >= 500) failedAt = Date.now()
+      else if (!isLater(req)) clearTimeout(failing)
+    })
     const wanted = stateOf(req)
     const source = desk.dataSource()
     if (!wanted && !source) return answer()
@@ -223,15 +218,25 @@ export function settingsFor(root) {
     if (isElsewhere()) req.headers[TOLD] = toldOf({ ...about, gone: undefined, id: abouts.put(about), heard: new URL(baseOf() + HEARD, at) })
     asked.run(about, answer)
   }
+  /** Astro may want each address with a slash at its end, or without one, and has only an error for the others. The editor knows nothing of that, so it is sent on from here. */
+  const rightFor = ({ method, url, headers }) => {
+    const [address, query = ''] = url.split(/(?=\?)/)
+    if (method !== 'GET' || !headers.referer?.includes('/__tasweer/')) return null
+    if (config.trailingSlash === 'never' && /[^/]\/$/.test(address)) return address.slice(0, -1) + query
+    return config.trailingSlash === 'always' && /\/[^/.]+$/.test(address) ? `${address}/${query}` : null
+  }
   const handle = (req, res, next) => {
     const at = req.url.startsWith(baseOf() + TEXTS) ? req.url.slice((baseOf() + TEXTS).length) : null
     if (at === null || !desk) {
       if (desk && req.method === 'POST' && req.url === baseOf() + SPECS) return void take(req, res)
       if (desk && req.method === 'POST' && req.url === baseOf() + HEARD) return void hear(req, res)
       const isPage = Boolean(desk) && isForPage(req)
+      const right = isPage && !isStage(req.url) ? rightFor(req) : null
+      if (right) return void res.writeHead(302, { location: right }).end()
       if (isPage) had = packages()
       return front.handle(req, res, () => {
         if (isPage && isStage(req.url)) return void stand(req, res)
+        if (desk && isLater(req)) return void within(req, res, next)
         if (!isPage) return next()
         const { url } = req
         res.on('finish', () => res.statusCode === 200 && stage.seen(url))
@@ -283,6 +288,7 @@ export function settingsFor(root) {
       for (const { moduleGraph } of makers()) for (const [id, mod] of moduleGraph.idToModuleMap) if (SHEETS.test(id) || (isShown && SHOWN.test(id))) moduleGraph.invalidateModule(mod)
     },
     isSame,
+    later: laterAt,
     /** Astro makes more of a picture than an address, and of a drawing a component. It does so from what lies on the disk. */
     async imported({ environment }, kept, id) {
       const [file, asked] = id.split('?')
@@ -318,11 +324,15 @@ export function settingsFor(root) {
         failing = setTimeout(tell, 800)
       }
       standBefore(server.httpServer, handle)
+      const later = scriptsOf([{ children: `(${pageLater})()` }])
       const patch = scriptsOf([{ attrs: { type: 'module', src: `${server.config.base}@id/__x00__${PATCH}` } }])
-      const here = { ...told, head: (turn) => ours(told.head(turn) + patch + metOf(asked.getStore())), stage: (turn) => ours(told.stage(turn)) }
+      const here = { ...told, head: (turn) => ours(told.head(turn) + later + patch + metOf(asked.getStore())), stage: (turn) => ours(told.stage(turn) + later) }
       server.httpServer.once('close', () => {
         clearTimeout(telling)
         clearTimeout(failing)
+        // Astro may start anew with other settings, and goes on with what is here.
+        telling = null
+        for (const old of [coming, known]) old.clear()
         front.closed(here)
       })
       front.opened(here)
@@ -359,7 +369,7 @@ export function settingsFor(root) {
       if (id === `\0${BORDERED}`) return borderedModule
       if (id.startsWith(`\0${OURS}`)) return codeOf(id.slice(OURS.length + 1))
       if (id === `\0${DRAWN}`) return codeOf('astro/drawn.js')
-      if (id === `\0${PATCH}`) return `${codeOf('astro/patch.js')}\nexport const update = start(import.meta.hot, ${JSON.stringify({ news: NEWS, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
+      if (id === `\0${PATCH}`) return `${codeOf('astro/patch.js')}\nexport const update = start(import.meta.hot, ${JSON.stringify({ news: NEWS, here: HERE, texts: baseOf() + TEXTS, told: STATE_TOLD })})\n`
     },
     /** Vite tells the browser of a file on the disk by itself. Of what the server makes with it Astro is silent when the browser has the same file too, and it may be on the page in both ways. */
     hotUpdate({ modules }) {
@@ -395,9 +405,10 @@ export function settingsFor(root) {
   const integration = {
     name: 'tasweer',
     hooks: {
-      'astro:config:setup'({ injectRoute }) {
+      'astro:config:setup'({ injectRoute, config: { adapter } }) {
         stage.lay()
-        injectRoute({ pattern: `/${PARTS}`, entrypoint: stage.page })
+        // Where the site can make a page for somebody, the components may ask who that is, and so may what lets people in.
+        injectRoute({ pattern: `/${PARTS}`, entrypoint: stage.page, ...(adapter && { prerender: false }) })
       },
       'astro:config:done': (told) => void ({ config } = told),
       'astro:routes:resolved': (told) => void ({ routes } = told),

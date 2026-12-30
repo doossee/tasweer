@@ -52,7 +52,7 @@ const missing = ({ name, exported }: ComponentInfo, platform: string) => (!expor
 
 export function ComponentStage({ component, platform, look, onPick, onReady }: { component: ComponentInfo; platform: string; look: Look; onPick(look: Look): void; onReady(): void }) {
   const iframe = useRef<HTMLIFrameElement>(null)
-  const { staged, drawn } = useStage(iframe, sections(component, look))
+  const { staged, drawn, fault } = useStage(iframe, sections(component, look))
   const ready = staged === "ready"
   useEffect(() => void (ready && onReady()), [ready])
   const [blank, setBlank] = useState(false)
@@ -71,7 +71,15 @@ export function ComponentStage({ component, platform, look, onPick, onReady }: {
     <div className="absolute inset-0 overflow-hidden rounded-2xl border bg-card">
       <iframe ref={iframe} src={STAGE} data-stage="" title={`Компонент ${component.name}`} className="size-full border-0" />
       <div className="absolute inset-0 mr-4 cursor-pointer" onClick={pick} onWheel={(e) => iframe.current?.contentDocument?.querySelector("[data-scroll]")?.scrollBy(e.deltaX, e.deltaY)} />
-      {staged === "coming" && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Готовлю компонент…</p>}
+      {staged === "coming" && !fault && <p className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">Готовлю компонент…</p>}
+      {staged === "coming" && fault && (
+        <StageNote>
+          {component.name} не открывается: в коде ошибка.
+          <span className="mt-2 line-clamp-6 text-xs break-words" title={fault}>
+            {fault}
+          </span>
+        </StageNote>
+      )}
       {blank && <StageNote>{component.name} открывается поверх страницы, отдельно от неё его не видно. Откройте его на сайте: {PRESS} по кнопке, которая его показывает.</StageNote>}
       {ready && !hasOnStage(iframe.current, component.key) && <StageNote>{missing(component, platform)}отдельно от страницы его не показать. Откройте страницу, на которой он стоит.</StageNote>}
     </div>

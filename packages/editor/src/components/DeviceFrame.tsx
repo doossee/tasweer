@@ -17,7 +17,7 @@ import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complai
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
 import { canReplace, isDrawing } from "@/lib/drawings"
-import { addressIn, pageOf } from "@/lib/frame"
+import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { drawingAround, iconIn } from "@/lib/icons"
@@ -443,6 +443,7 @@ export function DeviceFrame(props: Props) {
     }, 400)
     return () => clearInterval(timer)
   }, [])
+  useReturn(iframe, () => latest.current.path)
   /** The frame is made with this address. It learns the later ones here, unless the site has gone there by itself: a new "src" would load the page once more. */
   const [first] = useState(path)
   const given = useRef(path)

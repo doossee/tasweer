@@ -185,6 +185,10 @@ test('страница Astro получает метки, а значения с
   assert.equal(own, `---\nconst a = 1\n---\n<Card data-tsv="a.astro:4:1">One <Fragment set:html={'<!---->'} />{a}</Card>\n<title data-tsv="a.astro:5:1">One {a}</title>\n<b data-tsv="a.astro:6:1">{a}</b>\n`)
   const { code: head } = preview(parseModule('a.astro', '<html><head><meta charset="utf-8"><title>A</title></head><body><slot name="a">B</slot></body></html>'))
   assert.equal(head, '<html data-tsv="a.astro:1:1"><head><meta charset="utf-8"><title>A</title></head><body data-tsv="a.astro:1:58"><slot name="a">B</slot></body></html>')
+  // There is nothing but words in these, and the marks of a component would be some of them.
+  const only = (code) => preview(parseModule('a.astro', `---\nimport Name from './Name.astro'\n---\n${code}`)).code.split('---\n')[2]
+  assert.equal(only('<title><Name /></title>'), '<title data-tsv="a.astro:4:1"><Name /></title>')
+  assert.equal(only('<textarea rows="2"><Name /></textarea><p><Name /></p>'), '<textarea data-tsv="a.astro:4:1" rows="2"><Name /></textarea><p data-tsv="a.astro:4:39"><Name data-tsv="a.astro:4:42" /></p>')
 })
 
 test('две версии файла Astro сравниваются по частям', () => {
