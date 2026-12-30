@@ -12,7 +12,7 @@ import { asked, standBefore as standBeforeFetch } from './asked.js'
 import { pageLater, pageMade } from './astro/made.js'
 import { BORDERED, borderedModule, DRAWN, leaveBorders, leaveMarks } from './astro/marks.js'
 import { stageIn, stageOfAstro } from './astrostage.js'
-import { frontOf, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
+import { frontOf, hostIn, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
 import { handOut } from './handed.js'
 import { withoutService } from './next/media.js'
 import { notePage } from './next/page.js'
@@ -136,12 +136,12 @@ export function settingsFor(root) {
   const packages = () => server.environments.client.depsOptimizer?.metadata.browserHash
 
   /** What the site answers to whoever has sent this request, without anything of the editor. */
-  const ask = (address, { headers }, patience = PATIENCE) =>
+  const ask = (address, req, patience = PATIENCE) =>
     new Promise((done, fail) => {
       const { address: host, port } = server.httpServer.address()
-      const { [':authority']: authority, host: name = authority, cookie = '', 'accept-language': language = '' } = headers
+      const { cookie = '', 'accept-language': language = '' } = req.headers
       const from = { host: /^(::|0\.0\.0\.0)$/.test(host) ? 'localhost' : host, port, path: baseOf() + TEXTS + address.slice(1), rejectUnauthorized: false }
-      const asked = (isSafe ? https : http).get({ ...from, headers: { host: name, cookie, 'accept-language': language, accept: 'text/html', 'sec-fetch-dest': 'empty' } }, (answer) => {
+      const asked = (isSafe ? https : http).get({ ...from, headers: { host: hostIn(req), cookie, 'accept-language': language, accept: 'text/html', 'sec-fetch-dest': 'empty' } }, (answer) => {
         let text = ''
         answer.setEncoding('utf8').on('data', (piece) => (text += piece)).on('end', () => done({ status: answer.statusCode, text })).on('error', fail)
       })
@@ -208,7 +208,7 @@ export function settingsFor(root) {
     const wanted = stateOf(req)
     const source = desk.dataSource()
     if (!wanted && !source) return answer()
-    const at = `${isSafe ? 'https' : 'http'}://${req.headers[':authority'] ?? req.headers.host}${req.url}`
+    const at = `${isSafe ? 'https' : 'http'}://${hostIn(req)}${req.url}`
     const gone = new AbortController()
     res.on('close', () => gone.abort(new DOMException('Страницу больше никто не ждёт.', 'AbortError')))
     const others = desk.options.data?.filter((one) => one !== source).map(({ url }) => new URL(url).origin)

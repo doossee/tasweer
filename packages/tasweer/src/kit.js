@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import MagicString from 'magic-string'
 import { asked, standBefore as standBeforeFetch } from './asked.js'
-import { frontOf, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
+import { frontOf, hostIn, isForPage, metOf, scriptsOf, standBefore, stateOf } from './front.js'
 import { isMeant, layAround, layAsk, layHere, loads } from './kit/loads.js'
 import { pagesOf } from './kit/routes.js'
 import { parseSource } from './nodes.js'
@@ -66,7 +66,7 @@ export function pluginsFor(root) {
     const wanted = isPage ? stateOf(req) : null
     const source = desk.dataSource()
     if (!wanted && !source) return answer()
-    const at = `${isSafe ? 'https' : 'http'}://${req.headers[':authority'] ?? req.headers.host}${req.url}`
+    const at = `${isSafe ? 'https' : 'http'}://${hostIn(req)}${req.url}`
     const gone = new AbortController()
     res.on('close', () => gone.abort(new DOMException('Страницу больше никто не ждёт.', 'AbortError')))
     const others = desk.options.data?.filter((one) => one !== source).map(({ url }) => new URL(url).origin)

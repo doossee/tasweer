@@ -33,7 +33,8 @@ export async function forward(req, res, route, source, { writes, onBlocked }) {
     res.end(JSON.stringify({ error: FORBIDDEN }))
     return true
   }
-  const headers = { ...req.headers, host: target.host }
+  // Over HTTP/2 the request itself stands among them.
+  const headers = { ...Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith(':'))), host: target.host }
   if (headers.origin) headers.origin = target.origin
   if (headers.referer) headers.referer = `${target.origin}/`
   if (body) headers['content-length'] = String(body.length)
@@ -49,7 +50,7 @@ export async function forward(req, res, route, source, { writes, onBlocked }) {
       const back = { ...answer.headers }
       if (back['set-cookie']) back['set-cookie'] = back['set-cookie'].map(localCookie)
       if (back.location?.startsWith(target.origin)) back.location = back.location.slice(target.origin.length) || '/'
-      for (const h of ['connection', 'transfer-encoding', 'strict-transport-security', 'access-control-allow-origin']) delete back[h]
+      for (const h of ['connection', 'keep-alive', 'transfer-encoding', 'strict-transport-security', 'access-control-allow-origin']) delete back[h]
       res.writeHead(answer.statusCode, back)
       answer.pipe(res)
       answer.on('end', resolve)

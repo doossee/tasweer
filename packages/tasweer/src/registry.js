@@ -1,6 +1,8 @@
 // Projects seen on this computer, so the home screen can list them. Kept in ~/.tasweer.
 import { fork } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,9 +39,29 @@ export function register(project) {
 
 export const known = () => read().filter((p) => fs.existsSync(p.root))
 
+/**
+ * Asks the server that has a project open for something of the editor. With https it has a certificate that nobody but its owner vouches for,
+ * and on this computer that is enough.
+ * @param {{ body?: object, wait?: number }} [how]
+ */
+export const call = (url, name, { body, wait } = {}) =>
+  new Promise((done, fail) => {
+    const at = new URL(`__tasweer/${name}`, url)
+    const headers = body && { 'content-type': 'application/json', origin: at.origin }
+    const asked = (at.protocol === 'https:' ? https : http).request(at, { method: body ? 'POST' : 'GET', headers, rejectUnauthorized: false, signal: wait && AbortSignal.timeout(wait) }, async (answer) => {
+      try {
+        let text = ''
+        for await (const piece of answer.setEncoding('utf8')) text += piece
+        done(JSON.parse(text))
+      } catch (error) {
+        fail(error)
+      }
+    })
+    asked.on('error', fail).end(body && JSON.stringify(body))
+  })
+
 /** Whether another process has a project open at this address, whoever started it. A server that starts anew finds itself there. */
-export const isRunning = ({ root, url }, wait = 400) =>
-  fetch(new URL('__tasweer/ping', url), { signal: AbortSignal.timeout(wait) }).then((r) => r.json()).then((r) => r.root === root && r.pid !== process.pid, () => false)
+export const isRunning = ({ root, url }, wait = 400) => call(url, 'ping', { wait }).then((r) => r.root === root && r.pid !== process.pid, () => false)
 
 /** The address of the editor that has a project open. A second one would fight with it over the same drafts. */
 export async function editorOf(root) {

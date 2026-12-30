@@ -19,6 +19,9 @@ export function standBefore(server, handle) {
   server.on('request', (req, res) => fronts.get(server)(req, res, () => own.forEach((answer) => answer.call(server, req, res))))
 }
 
+/** The address and the port that a request has been sent to. A site with https speaks HTTP/2, and there they go by another name. */
+export const hostIn = ({ headers }) => headers[':authority'] ?? headers.host
+
 /** Whether a request is for a page, to be shown in a window or in a frame, and not for a piece of one. */
 export const isForPage = ({ headers }) => (headers['sec-fetch-dest'] ? /^(document|iframe|frame)$/.test(headers['sec-fetch-dest']) : /\btext\/html\b/.test(headers.accept ?? ''))
 
@@ -135,10 +138,11 @@ export function dress(req, res, head, { instead = () => null, last } = {}) {
  * editor says it in a cookie, with the port in its name, since all sites of this computer have the same ones. A window of the site has it
  * too, and there the site is as always. So what a page asks for later says it by itself.
  */
-export function stateOf({ headers }) {
+export function stateOf(req) {
+  const { headers } = req
   if (headers[STATE_TOLD]) return headers[STATE_TOLD]
   if (headers['sec-fetch-dest'] && !/^i?frame$/.test(headers['sec-fetch-dest'])) return null
-  const name = `${STATE_KEY}-${headers.host?.match(/:(\d+)$/)?.[1] ?? ''}`
+  const name = `${STATE_KEY}-${hostIn(req)?.match(/:(\d+)$/)?.[1] ?? ''}`
   return headers.cookie?.split(/;\s*/).find((one) => one.startsWith(`${name}=`))?.slice(name.length + 1) || null
 }
 
