@@ -31,7 +31,7 @@ function called(name, at) {
   const lines = /^(BlockStatement|Program)$/.test(home?.type) ? home.body : home?.children
   if (!lines) return null
   for (const line of lines) {
-    const node = line.type === 'FunctionDeclaration' && line.id.name === name ? line : line.kind === 'const' && line.declarations.find((d) => d.id.name === name)?.init
+    const node = line.type === 'FunctionDeclaration' && line.id?.name === name ? line : line.kind === 'const' && line.declarations.find((d) => d.id.name === name)?.init
     if (node) return { ...at, node: bare(node), way: at.way.slice(0, at.way.indexOf(home) + 1) }
   }
   return null
@@ -144,10 +144,15 @@ function switched({ type, computed, key, value, shorthand }, at) {
   return [words(key.start, own, put), words(key.end, '', without)]
 }
 
-/** `class:font-bold={isOn}` of Svelte: a word that is there or not, in a place of its own beside `class`. */
-function toggled({ start, end, expression, toggles: { name } }, { code }) {
+/** `class:font-bold={isOn}` of Svelte and `[class.font-bold]="isOn"` of Angular: a word that is there or not, in a place of its own beside `class`. */
+function toggled({ start, end, expression, toggles: { name, write = (cls, on) => `class:${cls}={${on}}` } }, { code }) {
   const on = code.slice(expression.start, expression.end)
-  const put = (s, classes) => (classes ? s.overwrite(start, end, tokens(classes).map((cls) => `class:${cls}={${on}}`).join(' ')) : s.remove(start - code.slice(0, start).match(/\s*$/)[0].length, end))
+  const put = (s, classes) => {
+    // One in the settings of a class is no attribute.
+    if (!write) throw lost()
+    if (classes) s.overwrite(start, end, tokens(classes).map((cls) => write(cls, on)).join(' '))
+    else s.remove(start - code.slice(0, start).match(/\s*$/)[0].length, end)
+  }
   const without = () => { throw lost() }
   return { ways: [words(start, name, put), words(end, '', without)] }
 }
@@ -217,6 +222,24 @@ export function lookOfBoth(attrs, at, target) {
   const spare = all.some(isPlain) ? undefined : words(start, '', (s, classes) => s.appendLeft(start, `class="${classes}" `))
   // An address is known by its start, and code may begin right there.
   if (spare) spare.start = start - 0.5
+  return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
+}
+
+/**
+ * The same for one tag of Angular, with its `class`, `[class]` and all the `[class.bold]`, or for `host` of a component, which says the same of the tag that it
+ * stands in. There is always a place for words of its own: a `class` beside the code.
+ * @param {object[]} attrs
+ */
+export function lookOfAll(attrs, at, target) {
+  const isPlain = ({ value }) => value?.type === 'StringLiteral'
+  const all = attrs.filter(({ value, toggles }) => value || toggles).sort((a, b) => isPlain(b) - isPlain(a))
+  const found = all.map((attr) => (attr.toggles ? { parts: [toggled(attr, at)] } : read(attr.value, at)))
+  const parts = found.flatMap((one) => one.parts)
+  const { start, isSetting } = attrs[0]
+  // An address is known by its start, and code may begin right there.
+  const made = words(start - 0.5, '', (s, classes) => s.appendLeft(start, isSetting ? `class: '${classes}', ` : `class="${classes}" `))
+  const own = attrs[0].isSetting === undefined ? null : found.map(({ spare }) => spare).find(Boolean)
+  const spare = all.some(isPlain) ? undefined : (own ?? (isSetting === false ? undefined : made))
   return { target, classes: parts.filter((part) => !part.ways).map((part) => part.classes).join(' '), parts, spare }
 }
 

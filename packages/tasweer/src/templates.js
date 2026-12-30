@@ -1,5 +1,6 @@
 // Markup of a fresh instance of a component, with the parts it cannot do without.
 import { parseSource } from './parse.js'
+import { plainName } from './selectors.js'
 
 /**
  * Families that only work together. Lines starting with "?" are left out when the project lacks a
@@ -156,6 +157,9 @@ const inSvelte = (code) => code
   .replace(/^<Select>/, '<Select type="single">')
   .replace(/<SelectTrigger>\s*<SelectValue placeholder="([^"]*)" \/>\s*<\/SelectTrigger>/, '<SelectTrigger>$1</SelectTrigger>')
 
+/** In Angular only these are put together the same way everywhere. */
+const EVERYWHERE = /^(Breadcrumb|Table|Avatar)$/
+
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 const tagsOf = (code) => [...new Set([...code.matchAll(/<([A-Z]\w*)/g)].map((m) => m[1]))]
 
@@ -166,6 +170,7 @@ const tagsOf = (code) => [...new Set([...code.matchAll(/<([A-Z]\w*)/g)].map((m) 
  * @returns {{ code: string, parts: string[], button: boolean } | null} null when it makes no sense by itself
  */
 export function template(name, mod, button = null, lang = 'jsx') {
+  if (lang === 'angular') return inAngular(name, mod)
   const names = [...new Set(mod.exports.values())].filter((n) => /^[A-Z][a-z]/.test(n))
   const has = (n) => names.includes(n)
   if (Object.hasOwn(FAMILIES, name) && !mod.components.get(name)?.needs.length) {
@@ -212,4 +217,13 @@ export function template(name, mod, button = null, lang = 'jsx') {
   for (const suffix of ['Description', 'Content']) if (own.includes(suffix) && !(suffix === 'Description' && own.includes('Header'))) lines.push(part(suffix, 'Текст'))
   const body = lines.length ? `\n  ${lines.join('\n  ')}\n` : name === 'Button' ? 'Кнопка' : 'Текст'
   return { code: `<${name}${attrs}>${body}</${name}>`, parts, button: false }
+}
+
+/** The same for a class of Angular, which may say in its name what it is and whose: `HlmCardTitle`, `CardTitleComponent`. */
+function inAngular(name, mod) {
+  const given = new Map([...new Set(mod.exports.values())].filter((n) => mod.components.has(n)).map((n) => [plainName(n), n]))
+  const plain = plainName(name)
+  if (given.get(plain) !== name || (Object.hasOwn(FAMILIES, plain) && !EVERYWHERE.test(plain))) return null
+  const made = template(plain, { ...mod, exports: new Map([...given.keys()].map((n) => [n, n])), components: new Map([...given].map(([n, own]) => [n, mod.components.get(own)])) })
+  return made && { ...made, code: made.code.replace(/(<\/?)([A-Z]\w*)/g, (_, sign, n) => sign + (given.get(n) ?? n)), parts: made.parts.map((n) => given.get(n) ?? n) }
 }

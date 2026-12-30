@@ -1,0 +1,341 @@
+// A site on Angular. Its builder runs in a process of its own, and this one stands in front of it: what is asked of the editor goes to the desk,
+// and the rest to Angular. That one gets the files of the site with our marks in them, and with the drafts, which lie beside the site.
+import fs from 'node:fs'
+import http from 'node:http'
+import { createRequire } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { pageScript, stagedScript, waitScript } from './angular/page.js'
+import { Stage } from './angular/stage.js'
+import { configOf, fileOf, sharesOf, siteIn } from './angular/workspace.js'
+import { LINE, notePage } from './apart.js'
+import { aside, built } from './aside.js'
+import { launch } from './child.js'
+import { readConfig } from './config.js'
+import { addedAt, changedAt, Copies, revOf } from './copies.js'
+import { openDesk } from './desk.js'
+import { preview } from './draft.js'
+import { dress, frontOf, isForPage, launcher, scriptsOf } from './front.js'
+import { IconBook } from './iconbook.js'
+import { asked as needed } from './packages.js'
+import { listen } from './ports.js'
+import { proxyTo } from './proxy.js'
+import { shim } from './remote.js'
+import { resolver } from './resolve.js'
+import { linesTo } from './socket.js'
+import { decoded, isPicture } from './sources.js'
+import { states } from './states.js'
+import { watch } from './watch.js'
+
+const [RUN, HOOK] = ['./angular/run.js', './angular/hook.cjs'].map((file) => fileURLToPath(new URL(file, import.meta.url)))
+const { version } = createRequire(import.meta.url)('../package.json')
+const FIRST = 4200
+/** Settings are often saved several times in a row. */
+const SETTLED = 300
+/** Files too: with another branch hundreds of them come and go at once. What is gone in the middle of it is looked for again so many times. */
+const [TOGETHER, AGAIN] = [20, 5]
+/** What has failed to start gets another try only after a while. */
+const REST = 10_000
+/** So long it may take to learn that Angular has ended, once nobody answers there. */
+const MOMENT = 2000
+/** Angular reads these only when it starts. */
+const SETTINGS = /^(\.?angular\.json|tsconfig[\w.-]*\.json|\.?postcss(rc)?(\.config)?\.json|\.browserslistrc|proxy\.conf\.\w+)$/
+
+const isCode = (file) => /\.(?:[cm]?ts|html?)$/.test(file)
+/** So long Angular may take to put the site together once more. */
+const PATIENCE = 60_000
+
+/**
+ * What Angular is to get in place of the files on the disk, by the names that those files have beside the site.
+ * @param {Stage | null} stage components on their own, if somebody wants to see them
+ * @param {string} main the file that starts the site
+ */
+function copiesOf(project, stage, main) {
+  const wanted = new Map([...(stage?.codes ?? [])].map(([file, code]) => [addedAt(file), code]))
+  if (stage) wanted.set(changedAt(main), JSON.stringify({ rev: revOf(project.disk(main)), code: project.text(main) + stage.added }))
+  for (const file of new Set([...project.edits.map((e) => e.file), ...project.trial.keys()])) {
+    const drawn = isPicture(file) && project.drawing(file)
+    if (drawn) wanted.set(addedAt(file), project.assets.read(drawn))
+    if (isPicture(file)) continue
+    const isNew = !project.exists(file)
+    const was = project.disk(file)
+    let text
+    if (!project.isModule(file)) text = project.shownText(file) ?? was
+    else {
+      const mod = isNew ? project.read(file) : project.readOrNull(file)
+      // Angular says better what is wrong with the file.
+      if (!mod) continue
+      project.follow(new Map([[file, mod]]))
+      const shown = project.shown(mod)
+      if (!isNew && shown === mod) continue
+      text = preview(shown).code
+    }
+    if (stage && file === main) text += stage.added
+    if (isNew) wanted.set(addedAt(file), text)
+    else if (text !== was) wanted.set(changedAt(file), JSON.stringify({ rev: revOf(was), code: text }))
+  }
+  return wanted
+}
+
+/**
+ * Starts the site with the editor in front of it.
+ * @param {string} root
+ * @param {{ port?: number, isOnly?: boolean, env: NodeJS.ProcessEnv }} how
+ * @returns {Promise<{ url: string, close(): void }>}
+ */
+export async function openAngular(root, { port: given, isOnly = false, env }) {
+  // In a folder of their own: Tailwind looks after all that lies beside them.
+  const [classFile, touchFile] = ['tasweer-classes.txt', 'tasweer-touch.css'].map((name) => path.join(aside(root, 'styles'), name))
+  for (const file of [classFile, touchFile]) if (!fs.existsSync(file)) fs.writeFileSync(file, '')
+  const copies = new Copies(root, { isExact: true })
+  const settings = () => readConfig(root)
+  let site = siteIn(root, settings().project)
+
+  /** The Angular that runs, or is about to. */
+  let running = null
+  /** The way to it, once it answers. */
+  let proxy = null
+  /** Somebody waits for it, and why it has not come the last time. */
+  let coming = null
+  let failure = null
+  /** @type {Awaited<ReturnType<typeof openDesk>> | null} */
+  let desk = null
+  let watcher = null
+  /** @type {Stage | null} */
+  let stage = null
+  /** How often Angular has been told of something, and who waits for what it makes of that. */
+  let turn = 0
+  let askers = []
+
+  const front = frontOf({ base: () => site.base })
+  const lines = linesTo(() => {})
+  const reload = () => lines.send('reload')
+
+  /** Hands a question on to Angular. When that one ends by itself, it is known here a moment later, and the question goes to the one that takes its place. */
+  const hand = (req, res) =>
+    proxy.request(req, res, async (error) => {
+      await Promise.race([running?.gone, new Promise((done) => setTimeout(done, error.code === 'ECONNREFUSED' ? MOMENT : 0))])
+      await there()
+      if (!res.destroyed) proxy ? proxy.request(req, res) : noSite(res)
+    })
+  const noSite = (res) => {
+    res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(notePage(failure?.waits ? 'Сайт не собрался' : 'Сайт не запустился', failure?.why ?? '', waitScript(site.base)))
+  }
+  const noStage = (res, why) => {
+    if (!res.headersSent) res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(notePage('Компоненты здесь отдельно не показать', why))
+  }
+  /** Components on their own, on a page that nobody has made anything of yet. */
+  const showStage = async (req, res, how) => {
+    await there()
+    if (res.destroyed) return
+    const why = proxy ? await stage.open() : (failure?.why ?? '')
+    if (why !== null) return noStage(res, why)
+    req.url = `${site.base}index.html`
+    dress(req, res, () => head(how))
+    hand(req, res)
+  }
+  const answer = (req, res) => {
+    const { pathname, searchParams } = new URL(req.url.replace(/^\/+/, '/'), 'http://localhost')
+    if (pathname === `${site.base}__tasweer/stage`) return void showStage(req, res, searchParams.has('plain') ? 'plain' : 'inside').catch((error) => noStage(res, error.message))
+    front.handle(req, res, async () => {
+      await there()
+      if (!res.destroyed) proxy ? hand(req, res) : noSite(res)
+    })
+  }
+  const upgrade = async (req, socket, head) => {
+    // Whoever is gone before anybody listens to the line would end all of this.
+    socket.on('error', () => {})
+    if (req.url === site.base.replace(/\/$/, '') + LINE) return lines.accept(req, socket, head, (host) => desk?.allowed(host) ?? false)
+    await there()
+    proxy ? proxy.upgrade(req, socket, head) : socket.destroy()
+  }
+  const serve = () => Object.assign(http.createServer(answer).on('upgrade', upgrade), { requestTimeout: 0 })
+  const server = serve()
+  const port = await listen(server, given ?? site.port ?? FIRST, isOnly)
+  /** Names besides localhost that the site may be edited at. Where one is an address of this computer, that has to be listened at too. */
+  const hosts = (settings().urls ?? []).filter(({ mode }) => mode === 'code').map(({ url }) => new URL(url).hostname)
+  const ours = Object.values(os.networkInterfaces()).flat().filter(({ internal }) => !internal).map(({ address }) => address)
+  const servers = [server, ...hosts.filter((host) => ours.includes(host)).map((host) => serve().on('error', (error) => console.error(`  Tasweer: сайт не открыть по адресу ${host}: ${error.message}`)).listen(port, host))]
+
+  /** What is in the project, with what the drafts add to it. */
+  const filesNow = () => {
+    const { page: project } = desk
+    return [...new Set([...(watcher?.files().map((file) => project.rel(file)) ?? []), ...project.edits.map((e) => e.file)])]
+  }
+  const resolve = resolver(root, { isThere: (file) => desk?.page.created().includes(desk.page.rel(file)) ?? false, names: () => ({}) })
+  /**
+   * Puts down what is to be on the page, and tells Angular of all that is another one now.
+   * @returns {Promise<string | null>} what is wrong with the site, once it has been built like that
+   */
+  const lay = () => {
+    const { page: project } = desk
+    const classes = project.draftClasses().join('\n')
+    const isNew = fs.readFileSync(classFile, 'utf8') !== classes
+    if (isNew) fs.writeFileSync(classFile, classes)
+    const changed = copies.keep(copiesOf(project, stage.isOn ? stage : null, site.main))
+    if (!running || !(changed.length || isNew)) return Promise.resolve(null)
+    running.say({ changed, classes: isNew, turn: ++turn })
+    return new Promise((done) => {
+      const timer = setTimeout(done, PATIENCE, 'Angular долго не отвечает.')
+      askers.push({ turn, done: (why) => (clearTimeout(timer), done(why)) })
+    })
+  }
+  const answered = ({ turn, why }) => {
+    for (const one of askers) if (one.turn <= turn) one.done(why)
+    askers = askers.filter((one) => one.turn > turn)
+  }
+  let laying = null
+  /** The same once somebody else has changed something. */
+  const layLater = (tries = AGAIN, wait = TOGETHER) => {
+    laying ??= setTimeout(() => {
+      laying = null
+      try {
+        // With the last draft written down nothing has to lie beside the site any more.
+        if (desk && (desk.project.edits.length || copies.there.size)) lay()
+      } catch (error) {
+        tries ? layLater(tries - 1, wait * 2) : console.error(error)
+      }
+    }, wait)
+  }
+
+  /** The file that an address of the site stands for. A picture of a style sheet has nothing but its name there. */
+  const behind = (address) => {
+    const at = `/${decoded(address.split(/[?#]/)[0]).slice(site.base.length)}`
+    if (!at.startsWith(`/${site.media}/`)) return fileOf(site, at)
+    const name = path.posix.basename(at)
+    const all = filesNow().filter((file) => isPicture(file) && desk.page.addressAt(file) === null)
+    return [name, name.replace(/-[A-Z\d]{8}(?=\.\w+$)/, '')].map((one) => all.find((file) => path.posix.basename(file) === one)).find(Boolean) ?? null
+  }
+  const icons = new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'), 'angular')
+
+  const openHere = async (listening) => {
+    desk = await openDesk({
+      platform: 'angular',
+      title: 'Angular',
+      root,
+      base: site.base,
+      src: site.src,
+      known: { made: () => site.made, shares: sharesOf(site), head: site.index ?? undefined, relative: true, addressed: /^/, behind },
+      logger: { info: console.log, error: console.error },
+      listening,
+      resolve: async (source, importer) => resolve(source, importer),
+      async refresh(files, said) {
+        if (stage.isOn) await stage.draw()
+        lay()
+        // What the site gives out as it is goes by no news.
+        if (files.some((file) => (isPicture(file) ? desk.isOld(file) : !said.has(file) && desk.page.addressAt(file) !== null))) reload()
+      },
+      reload,
+      send: lines.send,
+      modules: () => [],
+      icons,
+      loaded: () => filesNow().filter((file) => /\.(json|md)$/.test(file) && desk.page.addressAt(file) !== null).map((file) => path.join(root, file)),
+    })
+    stage = new Stage({ project: () => desk.page, about: () => ({ main: site.main, packages: needed(root) }), lay })
+    lay()
+    watcher ??= watch(root, (event, file) => {
+      const rel = desk.project.rel(file)
+      if (SETTINGS.test(rel)) return again()
+      desk.seen(event, file)
+      if (isPicture(rel)) desk.renew([rel])
+      if (isCode(rel)) stage.renew(rel, layLater)
+      layLater()
+    })
+  }
+
+  /** What every page of the site runs before its own code. `staged` tells one with components on their own what is to be around them. */
+  const head = (staged) => {
+    const source = desk.dataSource()
+    return scriptsOf([...(staged ? [{ children: stagedScript(staged) }] : []), { children: pageScript(site.base) }, ...(source ? [{ children: shim(site.base, source, desk.sessions.data.writes) }] : []), { children: states(site.base) }, { children: launcher(site.base) }])
+  }
+
+  /** Tells the desk that the site answers. It may take more than one start until then. */
+  let arrived = () => {}
+  const opened = (at) => {
+    failure = null
+    proxy = proxyTo(at, (error) => `Angular не отвечает. ${error.message}`)
+  }
+  /** Starts Angular, in the place of the one that runs. */
+  const begin = async () => {
+    const was = site.base
+    site = siteIn(root, settings().project)
+    running?.stop()
+    running = proxy = null
+    const url = `http://localhost:${port}${site.base}`
+    if (desk && was !== site.base) front.closed(), (desk = null)
+    // The drafts have to lie there before Angular looks at the first file.
+    if (!desk) await openHere(new Promise((done) => (arrived = done)))
+    front.opened({ desk, head: () => head() })
+    const { name, configuration, builder, index } = site
+    const mine = (running = launch(RUN, {
+      title: 'Angular',
+      before: ['--require', HOOK],
+      settings: { root, config: configOf(root), name, configuration, builder, given: site.given, hosts, index, assets: sharesOf(site).map(({ folder }) => folder), classFile, touchFile, cache: path.join(built(root, 'angular'), version) },
+      env: { ...env, NG_CLI_ANALYTICS: 'false', PORT: '' },
+      heard(what, about) {
+        if (running !== mine) return
+        if (what === 'built') return answered(about)
+        if (what !== 'ready') return
+        // What was wrong in the code is mended now.
+        opened(about)
+        reload()
+      },
+    }))
+    mine.gone.then((isLost) => {
+      if (running === mine && isLost) [running, proxy] = [null, null]
+    })
+    try {
+      opened(await mine.ready)
+    } catch (error) {
+      if (!error.waits) throw error
+      // The editor is there all the same, and Angular goes on when the code is mended.
+      failure = { why: error.message, waits: true, at: Date.now() }
+    }
+    arrived(url)
+    return url
+  }
+  /** The same while somebody may be waiting for a page. */
+  const start = () => {
+    failure = null
+    const mine = begin()
+    const done = (coming = mine.then(() => {}, (error) => (failure = { why: error.message, at: Date.now() })).then(() => {
+      if (coming === done) coming = null
+    }))
+    return mine
+  }
+  /** Angular may have ended by itself. Whoever wants to see a page then gets another one, unless it has just failed to start or waits for the code to be mended. */
+  const there = async () => {
+    if (!proxy && !coming && !failure?.waits && !(failure && Date.now() - failure.at < REST)) start().catch(() => {})
+    while (coming) await coming
+  }
+  let timer
+  const again = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      resolve.renew()
+      start().catch((error) => console.error(`\n  Tasweer: ${error.message}\n`)).then(reload)
+    }, SETTLED)
+  }
+  const stop = () => running?.stop()
+  process.on('exit', stop)
+  const url = await start()
+  return {
+    url,
+    close() {
+      clearTimeout(timer)
+      clearTimeout(laying)
+      process.off('exit', stop)
+      front.closed()
+      watcher?.close()
+      const last = running
+      running = proxy = null
+      last?.stop()
+      lines.close()
+      icons.close()
+      for (const one of servers) one.close()
+    },
+  }
+}

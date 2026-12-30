@@ -2,9 +2,9 @@
 import { children, parseSource, tagName } from './parse.js'
 
 /** What tells a route from any other object with a path in it. */
-const PARTS = new Set(['element', 'Component', 'component', 'lazy', 'children', 'loader', 'getParentRoute', 'index'])
-const DRAWS = /^(element|[Cc]omponent|lazy)$/
-const GONE = /^(Navigate|Redirect|redirect)$/
+const PARTS = new Set(['element', 'Component', 'component', 'lazy', 'children', 'loader', 'getParentRoute', 'index', 'loadComponent', 'loadChildren', 'redirectTo'])
+const DRAWS = /^(element|[Cc]omponent|lazy|loadComponent|loadChildren)$/
+const GONE = /^(Navigate|[Rr]edirect|redirectTo)$/
 /** What a page is called that says there is no such page. */
 const LOST = /(not[-_]?found|404|error)[^/]*$/i
 
@@ -62,14 +62,14 @@ export const plainParts = (path) =>
 /** As it is written in the address line: without the parts that may be left out, and without names of layouts. */
 function joined(parent, path) {
   const parts = (path.startsWith('/') ? path : `${parent}/${path}`).split('/')
-  return `/${parts.filter((p) => p && p !== '*' && p !== '$' && !p.endsWith('?') && !/^(_|\(.*\)$)/.test(p)).join('/')}`
+  return `/${parts.filter((p) => p && !/^(\*\*?|\$)$/.test(p) && !p.endsWith('?') && !/^(_|\(.*\)$)/.test(p)).join('/')}`
 }
 
 /**
  * Every address that a file gives to the router. `own` are the modules that draw the page, `around` those of the routes it stands in.
- * A page that is drawn in the same file has none of its own.
+ * A page that is drawn in the same file has none of its own. `isPart` tells of an address that begins in the file that takes these routes.
  * @param {(name: string) => unknown} named what a name from another file stands for
- * @returns {{ path: string, own: string[], around: string[] }[]}
+ * @returns {{ path: string, own: string[], around: string[], isPart?: true, below?: string[] }[]} one with `below` is no page: those modules have the routes below it
  */
 export function routesIn(file, code, named = () => null) {
   if (!/[Rr]oute/.test(code) || !/\bpath\b|\bindex\b|createFileRoute|createLazyFileRoute/.test(code)) return []
@@ -95,29 +95,40 @@ export function routesIn(file, code, named = () => null) {
   const found = []
   const used = new Set()
   const leaves = (node) => GONE.test(nameOf(node) ?? '') || [...children(node)].some((child) => !isRoute(child) && leaves(child))
-  const add = (path, own, around) => found.push({ path, own: [...own].filter(Boolean), around })
+  const add = (path, own, around, isPart) => found.push({ path, own: [...own].filter(Boolean), around, ...(isPart && { isPart }) })
   const at = (node) => (node.type === 'Identifier' && constants.get(node.name)) || node
-  const visit = (node, parent, around) => {
+  /** Another file has the pages below an address: `loadChildren: () => import('./admin.routes')`, or a list that comes from there. */
+  const leave = (sources, path, around, isPart) => sources?.length && found.push({ path: path || '/', own: [], around, ...(isPart && { isPart }), below: sources })
+  const visit = (node, parent, around, isPart = true) => {
     if (used.has(node)) return
-    if (node.type === 'SpreadElement') return visit(at(node.argument), parent, around)
+    if (node.type === 'SpreadElement') return visit(at(node.argument), parent, around, isPart)
     if (isRoute(node)) {
       used.add(node)
       const written = node.type === 'JSXElement' ? attributeOf(node, 'path') : propOf(node, 'path')
       const given = writtenOut(written, value)
       const own = typeof given === 'string' ? plainParts(given) : given
       const path = typeof own === 'string' ? joined(parent, own) : parent
+      const later = node.type === 'ObjectExpression' ? propOf(node, 'loadChildren') : null
       const modules = loads(node)
       const nested = node.type === 'JSXElement' ? node.children : [propOf(node, 'children')].filter(Boolean)
-      const holds = nested.some((n) => isRoute(n) || (n.type === 'ArrayExpression' && n.elements.length) || n.type === 'Identifier')
+      const holds = later || nested.some((n) => isRoute(n) || (n.type === 'ArrayExpression' && n.elements.length) || n.type === 'Identifier')
       // A catch-all shows what is left when there is no such page.
-      const isLost = /^[*$]$/.test(own) || (/^\/?:[\w-]+[*+]$/.test(own) && [...modules].some((one) => LOST.test(one)))
-      if ((typeof own === 'string' ? !isLost && !holds : !written && !holds && (node.type === 'JSXElement' || propOf(node, 'index'))) && !leaves(node)) add(path || '/', modules, around)
-      for (const child of nested) visit(at(child), path, [...modules, ...around])
+      const isLost = /^(\*\*?|\$)$/.test(own) || (/^\/?:[\w-]+[*+]$/.test(own) && [...modules].some((one) => LOST.test(one)))
+      const isRest = isPart && !(typeof own === 'string' && own.startsWith('/'))
+      if ((typeof own === 'string' ? !isLost && !holds : !written && !holds && (node.type === 'JSXElement' || propOf(node, 'index'))) && !leaves(node)) add(path || '/', modules, around, isRest)
+      if (later) leave([...loads(later)], path, around, isRest)
+      for (const child of nested) {
+        for (const e of child.elements ?? [child]) {
+          const list = e?.type === 'SpreadElement' ? e.argument : e
+          if (list?.type === 'Identifier' && !constants.has(list.name)) leave(brought.get(list.name), path, [...modules, ...around], isRest)
+        }
+        visit(at(child), path, [...modules, ...around], isRest)
+      }
       return
     }
     // createFileRoute("/about")({ component: About })
     if (node.type === 'CallExpression' && /^create(Lazy)?FileRoute$/.test(node.callee.name ?? '') && node.arguments[0]?.type === 'StringLiteral') add(joined('', node.arguments[0].value), [], around)
-    for (const child of children(node)) visit(child, parent, around)
+    for (const child of children(node)) visit(child, parent, around, isPart)
   }
   // A list with a name of its own may belong inside of a route: then its addresses begin with those of the route.
   const inner = new Set()

@@ -1,5 +1,6 @@
 // Reads code into a tree, and goes through it.
 import { parse } from '@babel/parser'
+import { isAngular, parseAngular } from './angularfile.js'
 import { isAstro, parseAstro } from './astrofile.js'
 import { isVueFile, parseSfc } from './sfc.js'
 import { isSvelte, parseSvelte } from './sveltefile.js'
@@ -15,10 +16,11 @@ export const parseSource = (code, file = '', flat = false) =>
   isVueFile(file) ? parseSfc(code, file, flat)
   : isSvelte(file) ? parseSvelte(code, file, flat)
   : isAstro(file) ? parseAstro(code, file, flat)
+  : isAngular(file, code) ? parseAngular(code, file, flat)
   : parse(code, { sourceType: 'module', plugins: /\.[cm]?ts$/.test(file) ? PLUGINS.slice(1) : PLUGINS, errorRecovery: false })
 
 /** A piece of markup is no file by itself: what stands around it for as long as it is read, and what such a file is called. */
-const AROUND = { jsx: ['(<>', '</>)', ''], vue: ['<template>', '</template>', 'a.vue'], svelte: ['', '', 'a.svelte'], astro: ['', '', 'a.astro'] }
+const AROUND = { jsx: ['(<>', '</>)', ''], vue: ['<template>', '</template>', 'a.vue'], svelte: ['', '', 'a.svelte'], astro: ['', '', 'a.astro'], angular: ['', '', 'a.html'] }
 /**
  * A piece of markup as a tree. Its places are `lead` letters further on than in the piece itself.
  * @param {import('./dialect.js').Lang} lang

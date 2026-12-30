@@ -1,10 +1,11 @@
 // Applies one edit to a module. Drafts are a list of edits applied one after another (draft.js).
 import MagicString from 'magic-string'
+import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
-import { addImports } from './imports.js'
+import { addImports, tidied } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { changeList } from './lists.js'
@@ -12,9 +13,12 @@ import { classesNow, redress } from './looks.js'
 import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
+import { outOfQuotes, penFor } from './pen.js'
 import { addHooks, reach } from './reach.js'
 import { changeOf } from './skin.js'
+import { plainName, said } from './selectors.js'
 import { placesOf } from './sources.js'
+import { giveUses } from './uses.js'
 
 export { EditError }
 
@@ -22,16 +26,43 @@ const attrNode = (element, name) =>
   element.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name)
 
 const nameEnd = ({ node: { openingElement: open } }) => (open.typeArguments ?? open.typeParameters ?? open.name).end
-/** Adds the id every element carries while it is a draft. Before spreads, so the page's instance wins. */
-export const mark = (s, element, id, name = MARK) => s.appendLeft(nameEnd(element), ` ${name}="${id}"`)
-export const unmarked = (code) => code.replace(new RegExp(` ${MARK}="[^"]*"`, 'g'), '')
+/** Adds the id every element carries while it is a draft. Before spreads, so the page's instance wins. The tag that a component of Angular stands in has its id in the settings of that. */
+export const mark = (s, element, id, name = MARK) => (element.node.isHost ? s.appendLeft(element.node.markAt, ` /* ${name}="${id}" */`) : s.appendLeft(nameEnd(element), ` ${name}="${id}"`))
+const MARKED = new RegExp(` /\\* ${MARK}="[^"]*" \\*/| ${MARK}=(\\\\?)"[^"\\\\]*\\1"`, 'g')
+export const unmarked = (code) => code.replace(MARKED, '')
 /** What a piece of code says, wherever it stands. */
 export const sourceOf = (mod, node) => unmarked(mod.code.slice(node.start, node.end)).replace(/\s+/g, ' ')
 
+/** What a component of Angular says of the tag that it stands in: `host: { class: 'block' }`. */
+function setHost(s, mod, { node }, name, value) {
+  const { code } = mod
+  const { settings, by } = node
+  const existing = attrNode({ node }, name)
+  if (existing) throw new EditError('Это свойство задано в настройках компонента, здесь его не изменить. Попросите Claude.')
+  if (value === null) return
+  const object = settings && said(settings, 'host')
+  if (!settings || (object && object.type !== 'ObjectExpression')) throw new EditError(`Настройки ${by} собираются в коде, здесь их не изменить. Попросите Claude.`)
+  const text = `${name === 'className' ? 'class' : JSON.stringify(name)}: '${String(value).replace(/[\\']/g, '\\$&')}'`
+  const [first] = object?.properties ?? []
+  if (first) return void s.appendLeft(first.start, `${text}, `)
+  if (object) return void s.overwrite(object.start, object.end, `{ ${text} }`)
+  const last = settings.properties.at(-1)
+  if (!last) return void s.appendLeft(settings.start + 1, ` host: { ${text} } `)
+  const start = code.lastIndexOf('\n', last.start) + 1
+  s.appendLeft(last.end, `,${code.slice(start, last.start).trim() ? ' ' : `\n${code.slice(start, last.start)}`}host: { ${text} }`)
+}
+
+/** Where the attributes end that a component of Angular is known by: `<button appButton`. All others stand after them. */
+const ownEnd = ({ node, mark: own }) => {
+  const [first] = node.openingElement.attributes.filter((a) => a !== own)
+  return node.known?.includes(first?.name?.name) ? first.end : null
+}
+
 /** @param {import('./dialect.js').Kind} [kind] what the tag is, where that is known better than from its file alone */
 function setAttr(s, mod, element, name, value, kind = element.node.isComponent) {
+  if (element.node.isHost) return setHost(s, mod, element, name, value)
   const existing = attrNode(element, name)
-  const text = () => dialectOf(mod).attr(name, value, kind)
+  const text = () => (typeof value === 'string' ? s.typed(element.node.start, dialectOf(mod).attr(name, value, kind)) : dialectOf(mod).attr(name, value, kind))
   // Vue may have `class` and `:class` in one tag, and what is written here takes the place of both.
   if (mod.sfc && existing) for (const other of element.node.openingElement.attributes) if (other !== existing && other.type === 'JSXAttribute' && other.name.name === name) s.remove(other.start - mod.code.slice(0, other.start).match(/\s*$/)[0].length, other.end)
   if (existing && value === null) {
@@ -41,7 +72,7 @@ function setAttr(s, mod, element, name, value, kind = element.node.isComponent) 
   } else if (existing) s.overwrite(existing.start, existing.end, text())
   else if (value !== null) {
     // One attribute per line stays one attribute per line.
-    const start = element.mark?.end ?? nameEnd(element)
+    const start = ownEnd(element) ?? element.mark?.end ?? nameEnd(element)
     const first = element.node.openingElement.attributes.find((a) => a !== element.mark)
     const gap = first ? mod.code.slice(start, first.start).match(/\s*$/)[0] : ''
     s.appendLeft(start, `${gap.includes('\n') ? gap : ' '}${text()}`)
@@ -57,11 +88,6 @@ function need(map, id) {
   return found
 }
 
-function rename(s, element, name) {
-  const { openingElement, closingElement } = element.node
-  s.overwrite(openingElement.name.start, openingElement.name.end, name)
-  if (closingElement) s.overwrite(closingElement.name.start, closingElement.name.end, name)
-}
 
 const slots = (cva) => [cva.base, ...Object.values(cva.groups).flatMap(Object.values)].filter(Boolean)
 /** The classes that an edit of classes changes. `picked` are the ways of the look that the page shows. */
@@ -151,6 +177,7 @@ function takeOut(s, mod, { whole, listNode, slot }) {
 /** One way of `v-if` and `v-else` goes. When it is the first one, the next takes over. */
 function takeBranch(s, mod, { node, listNode }) {
   if (langOf(mod) === 'svelte') return takePart(s, node.branch)
+  if (langOf(mod) === 'angular') return takeBlock(s, mod, node.branch)
   const { by, next, parts, whole, node: own } = node.branch
   if (!listNode) throw new EditError('Это основа страницы или компонента, отдельно её не взять.')
   remove(s, mod, { ...listNode, openingElement: listNode.openingElement, children: listNode.children.flatMap((c) => (c === whole ? parts : c)) }, own)
@@ -161,6 +188,12 @@ function takeBranch(s, mod, { node, listNode }) {
 function takePart(s, { start, end, first, test, next }) {
   if (first && next) s.overwrite(start, next.end, `{#if ${next.test ?? `!(${test})`}}`)
   else s.remove(start, end)
+}
+
+/** The same for `@if (isOpen) {` of Angular. Each part of it ends by itself. */
+function takeBlock(s, { code }, { start, end, first, isSwitch, test, next }) {
+  if (first && next && !isSwitch) s.overwrite(start, next.end, `@if (${next.test ?? `!(${test})`}) {`)
+  else s.remove(start - code.slice(0, start).match(/\s*$/)[0].length, end)
 }
 
 /** Whatever comes or goes beside a text shifts it, so it is known by its words too. */
@@ -177,7 +210,7 @@ const change = {
     if (child?.type !== 'JSXText') throw new EditError(edit.was === undefined ? 'Этот текст приходит из данных, а не из разметки.' : 'Этого текста здесь уже нет: код изменился.')
     const raw = mod.code.slice(child.start, child.end)
     const [lead, tail] = [/^(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*/i, /(\s|&(nbsp|ensp|emsp|thinsp|#160|#xa0);)*$/i].map((blank) => raw.match(blank)[0].length)
-    s.overwrite(child.start + lead, child.end - tail, dialectOf(mod).words(edit.value))
+    s.overwrite(child.start + lead, child.end - tail, s.typed(child.start, dialectOf(mod).words(edit.value)))
   },
   /** The element asks for another phrase. */
   phrase(s, mod, edit) {
@@ -281,7 +314,12 @@ const change = {
   insert(s, mod, edit) {
     const locals = addImports(s, mod, edit.needs, edit.place)
     addHooks(s, mod, edit.place, edit.hooks?.map((hook) => ({ ...hook, line: renamed(hook.line, locals) })))
-    put(s, mod, edit.place, renamed(edit.code, locals, langOf(mod)))
+    const at = mod.elements.get(edit.place.into ?? edit.place.before ?? edit.place.after)?.node.start ?? 0
+    put(s, mod, edit.place, s.typed(at, renamed(edit.code, locals, langOf(mod))))
+  },
+  /** What a template has come to use, or does no longer, for the class of it in another file. */
+  uses(s, mod, edit) {
+    for (const ask of edit.asks) giveUses(s, mod, ask)
   },
   replace(s, mod, edit) {
     const element = need(mod.elements, edit.id)
@@ -294,9 +332,10 @@ const change = {
       s.prependRight(element.node.start, `<${local}${attrs}>`)
       s.appendLeft(element.node.end, `</${local}>`)
     } else {
-      rename(s, element, local)
+      if (langOf(mod) === 'angular') become(s, mod, element, edit.component)
+      else rename(s, element, local)
       // A real button is focusable by itself: drop the props that imitated one.
-      if (edit.component === 'Button' && element.tag !== 'button') for (const p of ['role', 'tabIndex']) if (attrNode(element, p)) setAttr(s, mod, element, p, null)
+      if ((langOf(mod) === 'angular' ? plainName(edit.component) : edit.component) === 'Button' && element.tag !== 'button') for (const p of ['role', 'tabIndex']) if (attrNode(element, p)) setAttr(s, mod, element, p, null)
       for (const [k, v] of props) setAttr(s, mod, element, k, v)
     }
   },
@@ -325,9 +364,9 @@ function repeats(cva, changes) {
 
 /** Source of the module after one edit. */
 export function apply(mod, edit) {
-  const s = new MagicString(mod.code)
+  const s = penFor(mod)
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Неизвестный тип правки.')
   if (edit.typed && mod.sfc) mod.sfc.typed = true
   change[edit.type](s, mod, edit)
-  return s.toString()
+  return edit.type === 'uses' ? tidied(mod, s.toString()) : s.toString()
 }

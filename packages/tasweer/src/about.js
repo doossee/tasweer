@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { EditError } from './errors.js'
-import { HEAD, plainSite, readHead, routesOf, siteOf, spokenSite } from './head.js'
+import { plainSite, readHead, routesOf, siteOf, spokenSite } from './head.js'
 import { Images } from './images.js'
 
 const newId = () => randomBytes(4).toString('hex')
@@ -36,7 +36,7 @@ function siteIn(project, said) {
  * @typedef {{ address: string, file: string | null, version?: string, bytes?: number }} Shown `file` is null for one from elsewhere
  */
 export function aboutOf(project) {
-  const html = project.text(HEAD)
+  const html = project.text(project.head)
   if (!html) return null
   const images = new Images(project)
   const { icon, image, site, ...said } = readHead(html)
@@ -60,11 +60,11 @@ export function aboutOf(project) {
  *   `photo` is for the icon and for a link, null to have none there, and `touch` the same icon for a phone. `site` is the address of the site, as the person writes it
  */
 export async function stageAbout(project, { type, name, value = '', photo, touch, site }) {
-  project.writable(HEAD)
+  project.writable(project.head)
   const before = project.edits
   const at = before.findLastIndex((e) => e.type === type && e.name === name)
   // What has been written over it since stands on it.
-  const last = at >= 0 && !before.slice(at).some((e) => e.file === HEAD && e.type === 'patch') ? before[at] : null
+  const last = at >= 0 && !before.slice(at).some((e) => e.file === project.head && e.type === 'patch') ? before[at] : null
   const now = aboutOf(project)
   if (!now) throw new EditError('У этого сайта нет файла index.html.')
   const pair = last?.pair ?? newId()
@@ -72,11 +72,11 @@ export async function stageAbout(project, { type, name, value = '', photo, touch
   /** Its address says everything there is to say of a picture here, so it has to lie where the site gives files out as they are. */
   const bring = async (kept, given, chosen) => {
     if (!project.shared) throw new EditError('У сайта нет папки public, где лежат такие картинки. Попросите об этом Claude в чате.')
-    const { file, fresh } = await images.place({ kept, name: given + path.extname(kept ?? ''), file: chosen }, { from: HEAD, folder: project.shared, only: 'address' })
+    const { file, fresh } = await images.place({ kept, name: given + path.extname(kept ?? ''), file: chosen }, { from: project.head, folder: project.shared, only: 'address' })
     if (fresh) project.bring({ file, kept, pair })
     return images.addressOf(file)
   }
-  const edit = { type, uid: last?.uid ?? newId(), rev: '', pair, file: HEAD, name, ...(last && { v: (last.v ?? 0) + 1 }) }
+  const edit = { type, uid: last?.uid ?? newId(), rev: '', pair, file: project.head, name, ...(last && { v: (last.v ?? 0) + 1 }) }
   const isPicture = name === 'icon' || name === 'image'
   try {
     // With another picture the one that has come for it before goes.
@@ -98,7 +98,7 @@ export async function stageAbout(project, { type, name, value = '', photo, touch
     const place = last ? before.slice(0, at).filter((e) => rest.includes(e)).length : rest.length
     project.edits = isSame ? rest : rest.toSpliced(place, 0, edit)
     if (!isSame && project.stale().has(edit)) throw new EditError('Файл index.html изменился. Обновите страницу редактора.')
-    return { files: [HEAD, ...(isPicture ? [...before, ...project.edits].filter((e) => e.type === 'asset' && e.pair === pair).map((e) => e.file) : [])], select: null }
+    return { files: [project.head, ...(isPicture ? [...before, ...project.edits].filter((e) => e.type === 'asset' && e.pair === pair).map((e) => e.file) : [])], select: null }
   } catch (error) {
     project.edits = before
     throw error

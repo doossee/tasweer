@@ -1,5 +1,6 @@
 // What the page gets in place of some files of the project: those that have drafts in them. The editor writes it down beside the site, and
-// whoever reads the files for Next takes it from there. A process of Next has no other way to ask: it has several, and they come and go.
+// whoever reads the files for a framework in a process of its own takes it from there. That one has no other way to ask: Next has several
+// processes, Angular several threads, and they come and go.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -10,8 +11,8 @@ const CHANGED = '.tasweer/changed'
 const ADDED = '.tasweer/added'
 /** Stands in a copy that is not needed any more. A file that goes while webpack is at work is never missed there, and one that says something else is. */
 const NOTHING = 'null'
-/** Next hears of a file the moment it is saved, and the drafts in it take a little longer to find their new places. */
-const LATE = 1500
+/** A framework hears of a file the moment it is saved, and the drafts in it take a little longer to find their new places. */
+const [LATE, PAUSE] = [1500, 20]
 
 export const changedAt = (file) => `${CHANGED}/${file}.json`
 export const addedAt = (file) => `${ADDED}/${file}`
@@ -27,23 +28,44 @@ export function changedIn(root, file) {
   }
 }
 
+/** What there is for this version of a file, and `undefined` while that is only being made. */
+function madeOf(root, file, code, rev) {
+  const changed = changedIn(root, file)
+  // The code may have read the drafts already.
+  return !changed || changed.rev === rev || changed.code === code ? changed : undefined
+}
 /** The same for a file that has just been read. One that was made of another version of it is not for this one. */
 export async function changedFor(root, file, code) {
   const rev = revOf(code)
-  for (const until = Date.now() + LATE; ; await new Promise((done) => setTimeout(done, 20))) {
-    const changed = changedIn(root, file)
-    // The code may have read the drafts already.
-    if (!changed || changed.rev === rev || changed.code === code) return changed
-    if (Date.now() > until) return null
+  for (const until = Date.now() + LATE; ; await new Promise((done) => setTimeout(done, PAUSE))) {
+    const changed = madeOf(root, file, code, rev)
+    if (changed !== undefined || Date.now() > until) return changed ?? null
+  }
+}
+/** The same for whoever cannot wait but by standing still. */
+export function changedNow(root, file, code) {
+  const rev = revOf(code)
+  const still = new Int32Array(new SharedArrayBuffer(4))
+  for (const until = Date.now() + LATE; ; Atomics.wait(still, 0, 0, PAUSE)) {
+    const changed = madeOf(root, file, code, rev)
+    if (changed !== undefined || Date.now() > until) return changed ?? null
   }
 }
 
 const filesIn = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath ?? e.path, e.name)) : [])
 
+/** The file of the project that a copy is of. */
+const fileOf = (name) => (name.startsWith(ADDED) ? name.slice(ADDED.length + 1) : name.slice(CHANGED.length + 1, -'.json'.length))
+
 /** The folder with these files. Only one server writes there, and what an earlier one has left goes with the first look. */
 export class Copies {
-  constructor(root) {
+  /**
+   * @param {string} root
+   * @param {{ isExact?: boolean }} [how] whether what is not needed any more goes at once. A framework that makes a page anew only when it is asked for may still ask for it
+   */
+  constructor(root, { isExact = false } = {}) {
     this.root = root
+    this.isExact = isExact
     /** What is there, by the name from the project. */
     this.there = new Map()
     for (const file of [CHANGED, ADDED].flatMap((dir) => filesIn(path.join(root, dir)))) this.there.set(path.relative(root, file).split(path.sep).join('/'), null)
@@ -52,21 +74,25 @@ export class Copies {
   /**
    * Makes the folder hold these files and no others.
    * @param {Map<string, string | Buffer>} wanted
+   * @returns {string[]} the files of the project that the page gets otherwise now
    */
   keep(wanted) {
+    this.fresh = new Set()
     // What is asked for has to be there before anybody asks.
     for (const name of [...wanted.keys()].sort((a, b) => b.startsWith(ADDED) - a.startsWith(ADDED))) this.put(name, wanted.get(name))
     // And a page that still has the old code may ask once more for what is not needed any longer. It goes the next time.
     for (const name of [...this.there.keys()]) {
       if (wanted.has(name)) this.leaving.delete(name)
-      else if (name.startsWith(CHANGED) && this.there.get(name) !== null) this.put(name, NOTHING)
-      else if (this.there.get(name) !== null && !this.leaving.has(name)) this.leaving.add(name)
+      else if (!this.isExact && name.startsWith(CHANGED) && this.there.get(name) !== null) this.put(name, NOTHING)
+      else if (!this.isExact && this.there.get(name) !== null && !this.leaving.has(name)) this.leaving.add(name)
       else {
         fs.rmSync(path.join(this.root, name), { force: true })
+        this.fresh.add(fileOf(name))
         this.there.delete(name)
         this.leaving.delete(name)
       }
     }
+    return [...this.fresh]
   }
 
   leaving = new Set()
@@ -81,5 +107,6 @@ export class Copies {
     fs.writeFileSync(half, text)
     fs.renameSync(half, file)
     this.there.set(name, text)
+    this.fresh.add(fileOf(name))
   }
 }

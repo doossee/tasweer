@@ -6,23 +6,25 @@ import MagicString from 'magic-string'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
-import { dropImports } from './imports.js'
+import { tidied } from './imports.js'
 import { sameEnds } from './layout.js'
 import { changeText } from './lists.js'
 import { setPhrase } from './locales.js'
 import { createHash } from 'node:crypto'
 import { MARK, parseModule } from './parse.js'
+import { penFor } from './pen.js'
 import { lineMap } from './rebase.js'
 import { apply, EditError, mark, unmarked } from './render.js'
 import { setValue } from './skin.js'
 import { isSince } from './sveltefile.js'
+import { giveUses, ownAsks } from './uses.js'
 
 /** Id of the n-th element that an edit brought to the page. */
 export const bornId = (file, uid, n = 0) => `${file}:+${uid}:${n}`
 
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
-  const s = new MagicString(mod.code)
+  const s = penFor(mod)
   let n = 0
   let changed = false
   for (const el of mod.elements.values()) {
@@ -78,7 +80,7 @@ function rewrite(draft, edit) {
       if (next) keep(el, next)
     }
   }
-  const s = new MagicString(after.code)
+  const s = penFor(after)
   for (const [el, id] of kept) mark(s, el, id)
   return s.toString()
 }
@@ -163,10 +165,12 @@ const EMPTY_SCRIPT = {
 }
 function written(mod, draft) {
   const plain = parseModule(mod.file, unmarked(draft.code))
-  const s = new MagicString(plain.code)
-  dropImports(s, plain, mod)
+  const s = penFor(plain)
+  const asks = ownAsks(plain, mod)
+  for (const ask of asks) giveUses(s, plain, ask)
+  const next = asks.length ? tidied(mod, s.toString()) : tidied(mod, plain.code, plain)
   // A script that came for a block goes with it.
-  const code = mod.sfc && !mod.sfc.setup ? s.toString().replace(EMPTY_SCRIPT[mod.sfc.lang], '') : s.toString()
+  const code = mod.sfc && !mod.sfc.setup && EMPTY_SCRIPT[mod.sfc.lang] ? next.replace(EMPTY_SCRIPT[mod.sfc.lang], '') : next
   return sameEnds(code, mod.code)
 }
 
@@ -177,8 +181,8 @@ function written(mod, draft) {
 const markOf = (id) => `${MARK}-${createHash('sha1').update(id).digest('hex').slice(0, 10)}`
 
 /** Values among words, as a file shows them. */
-const VALUE = { vue: /^\{\{/, svelte: /^\{[^@#]/, astro: /^\{/ }
-/** Words and a value next to them come to a page of Vue, of Svelte and of Astro as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
+const VALUE = { vue: /^\{\{/, svelte: /^\{[^@#]/, astro: /^\{/, angular: /^\{\{/ }
+/** Words and a value next to them come to a page of Vue, Svelte, Astro and Angular as one text, in which nobody can tell what is written in the code. A comment keeps them apart. */
 function partTexts(s, { sfc, code }, { tag, node: { children, isComponent, unmarked } }) {
   if (!sfc || /^(textarea|title|option)$/.test(tag)) return
   const isSvelte = sfc.lang === 'svelte'
@@ -202,9 +206,11 @@ const shellOf = ({ id, tag }) => [`{@html '<!--tsv:${id.replace(/[%\\'>\s-]/g, (
  * @param {(s: MagicString) => void} [alter] what else is to be another in it
  */
 export function preview(mod, gate = null, alter = () => {}) {
-  const s = new MagicString(mod.code)
+  const s = penFor(mod)
   openGate(s, mod, gate)
   alter(s)
+  // Its templates need it on the page as well.
+  for (const ask of mod.disk ? ownAsks(mod, mod.disk) : []) if (ask.add.length) giveUses(s, mod, { ...ask, drop: [] })
   for (const el of mod.elements.values()) {
     partTexts(s, mod, el)
     if (el.marked && el.node.isComponent && mod.sfc.lang === 'svelte') {
@@ -214,7 +220,7 @@ export function preview(mod, gate = null, alter = () => {}) {
       s.appendRight(el.node.start, head).prependLeft(el.node.end, tail)
       continue
     }
-    if (el.marked && el.node.isComponent && mod.sfc?.lang !== 'astro') {
+    if (el.marked && el.node.isComponent && !/^(astro|angular)$/.test(mod.sfc?.lang)) {
       if (el.mark) s.overwrite(el.mark.start, el.mark.end, `${markOf(el.id)}="${el.id}"`)
       else mark(s, el, el.id, markOf(el.id))
       continue

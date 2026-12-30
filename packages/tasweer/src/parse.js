@@ -1,5 +1,5 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
-import { classIn, lookOf, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
+import { classIn, lookOf, lookOfAll, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
 import { langOf } from './dialect.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
 
@@ -163,7 +163,9 @@ export function parseModule(file, code, draft = false) {
     /** What functions are called with, by their names. In a file that is one component. */
     calls: new Map(),
   }
-  if (mod.sfc) mod.exports.set('default', mod.sfc.name)
+  // A class of Angular is given out by its own name, and its file may make several.
+  if (mod.sfc && mod.sfc.lang !== 'angular') mod.exports.set('default', mod.sfc.name)
+  if (mod.sfc?.lang === 'angular' && mod.sfc.template) mod.exports.set(mod.sfc.name, mod.sfc.name)
   const at = (node) => `${file}:${node.loc.start.line}:${node.loc.start.column + 1}`
   /** The classes of a look and the address edits use for them. Addresses are names, so they outlive edits. What comes from other files is left out. */
   const slotOf = (node, target) => {
@@ -185,6 +187,8 @@ export function parseModule(file, code, draft = false) {
       }
     }
   }
+  // A template of Angular names no file that its components come from.
+  mod.imports.push(...(mod.sfc?.imports ?? []))
 
   const readCva = (name, call) => {
     const prop = (obj, key) => obj?.properties?.find((p) => (p.key?.name ?? p.key?.value) === key)?.value
@@ -327,7 +331,7 @@ export function parseModule(file, code, draft = false) {
 
   visit(ast.program, { owner: null, ...ALONE, loop: false, way: [] })
 
-  const types = typeTable(ast)
+  const types = ast.types ?? typeTable(ast)
   for (const component of mod.components.values()) {
     const body = code.slice(component.start, component.end)
     component.options = readOptions(component, types)
@@ -383,11 +387,22 @@ function aboutAstro(component, mod) {
   component.asChild = false
 }
 
+/** What is true of a component of Angular: its tag is on the page, so classes from outside get there by themselves, and `<ng-content />` shows what is put into it. */
+function aboutAngular(component, mod) {
+  const isOpen = (el) => el.owner === component.name && el.tag === 'ng-content' && !el.props.select
+  component.plain = !component.fn.params.length
+  component.children = component.fn.kind === 'Directive' || [...mod.elements.values()].some(isOpen)
+  component.takesChildren = component.children
+  component.takesClass = true
+  component.asChild = false
+}
+
 /** Files that are one component each, by how they are written: the quotes that new classes get, how to read those of a tag, and what is true of the component. */
 const OWN = {
   vue: { quote: "'", lookOf: lookOfBoth, about: aboutVue },
   svelte: { quote: "'", lookOf: lookOfTag, about: aboutSvelte },
   astro: { quote: '"', lookOf: lookOfList, about: aboutAstro },
+  angular: { quote: "'", lookOf: lookOfAll, about: aboutAngular },
 }
 
 /**

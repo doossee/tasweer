@@ -139,9 +139,9 @@ function told(edit, file, before, after) {
 
 /** What stands for an edit that has no place of its own any more. `like` is the edit that the person has made. */
 export function rewritten(edit, file, before, after) {
-  const { uid, pair, page, v, name = '', id, like, literal, joint, picture, quiet } = edit
+  const { uid, pair, page, v, name = '', id, like, literal, joint, picture, quiet, takes } = edit
   const next = {
-    type: 'patch', uid, file, name, ...(pair && { pair }), ...(page && { page }), ...(v && { v }), ...(edit.created && { created: true }), ...(picture && { picture }), ...(quiet && { quiet }),
+    type: 'patch', uid, file, name, ...(pair && { pair }), ...(page && { page }), ...(v && { v }), ...(edit.created && { created: true }), ...(picture && { picture }), ...(quiet && { quiet }), ...(takes && { takes }),
     patch: patchOf(file, before, after),
     ...(edit.type === 'patch' ? { ...(id && { id }), ...(like && { like }), ...(literal && { literal }), ...(joint && { joint }) } : { like: edit }),
   }

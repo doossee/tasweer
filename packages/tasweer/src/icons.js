@@ -2,10 +2,11 @@
 // and another one in such a place.
 import path from 'node:path'
 import MagicString from 'magic-string'
-import { dialectOf } from './dialect.js'
+import { become } from './become.js'
+import { dialectOf, langOf } from './dialect.js'
 import { EditError } from './errors.js'
 import { FILE, folderOf, isFiles, nameOfFile, plainName } from './iconnames.js'
-import { addImports, dropImports } from './imports.js'
+import { addImports, tidied } from './imports.js'
 import { references } from './names.js'
 import { filesIn, own, partsOf } from './packages.js'
 import { children, parseModule, tagName } from './parse.js'
@@ -135,20 +136,26 @@ export function saidIn(mod, source, names = null) {
 
 /** What an icon is called in a file that has something else by its name: beside `Link` of a router, `LinkIcon`. */
 const otherName = (name) => `${name.replace(/Icon$/, '')}Icon`
-/** What a tag of an icon needs in its file. */
-export const needOf = ({ name, source, apart }) => {
+/** What a tag of an icon needs in its file. A template of Angular takes nothing by itself: its class is told of what stands in it (uses.js). */
+export const needOf = ({ name, source, apart }, lang = 'jsx') => {
   if (isFiles(source) && !apart) throw new EditError('Такой иконки в наборе нет.')
+  if (lang === 'angular') return { component: name, importPath: null }
   return { component: name, imported: apart ? 'default' : name, importPath: apart ?? source, other: otherName(name) }
 }
 
 /** Attributes that say how a drawing behaves where it stands, and not how it is drawn. */
 export const STAYS = /^(key|ref|className|style|id|role|title|slot|tabIndex|on[A-Z]\w*|aria-.*|data-.*)$/
+/** What else a tag may be told that a component takes as well: `v-if="isOpen"`, `*ngIf="isOpen"`, `[class.big]="isBig"`. */
+const KEEPS = { vue: /^v-(if|else|else-if|for|show|once|memo)\b/, angular: /^(\*|#|\[(class|style)\.)/ }
 
 /**
  * The markup of an icon.
  * @param {import('./dialect.js').Dialect} [dialect]
  */
-export const tagOf = (local, props = {}, more = [], dialect = dialectOf({})) => `<${[local, ...Object.entries(props).map(([name, value]) => dialect.attr(name, value, true)), ...more].join(' ')} />`
+export function tagOf(local, props = {}, more = [], dialect = dialectOf({})) {
+  const { text, tag, ends } = dialect.tag?.(local) ?? { text: local }
+  return `<${[text, ...Object.entries(props).map(([name, value]) => dialect.attr(name, value, true)), ...more].join(' ')}${ends ? `></${tag}>` : ' />'}`
+}
 
 /**
  * Puts another icon where one stands. In a tag only its name changes. A drawing that is written out in the code, or is a component
@@ -171,14 +178,16 @@ export function changeIcon(s, mod, edit) {
   if (!element) throw new EditError('Элемент не найден: файл изменился. Обновите страницу редактора.')
   const { openingElement: open, closingElement: close, start, end } = element.node
   const icon = iconOf(mod, element.tag)
+  const lang = langOf(mod)
   if (edit.was !== null) {
     if (icon?.name !== edit.was) throw gone()
+    if (lang === 'angular') return become(s, mod, element, edit.name)
     const next = icon.whole && icon.source === edit.source ? `${icon.whole}.${edit.name}` : addImports(s, mod, [needOf(edit)], { after: edit.id }).get(edit.name)
     for (const tag of [open, close]) if (tag) s.overwrite(tag.name.start, tag.name.end, next)
     return
   }
-  const local = addImports(s, mod, [needOf(edit)], { after: edit.id }).get(edit.name)
-  const kept = open.attributes.filter((a) => a.type === 'JSXAttribute' && STAYS.test(tagName(a.name))).map((a) => mod.code.slice(a.start, a.end))
+  const local = addImports(s, mod, [needOf(edit, lang)], { after: edit.id }).get(edit.name)
+  const kept = open.attributes.filter((a) => (a.type === 'JSXAttribute' ? STAYS.test(tagName(a.name)) : KEEPS[lang]?.test(mod.code.slice(a.start, a.end)))).map((a) => mod.code.slice(a.start, a.end))
   s.overwrite(start, end, tagOf(local, edit.props, kept, dialectOf(mod)))
 }
 
@@ -187,10 +196,7 @@ export function changeIconIn(file, code, edit) {
   const was = parseModule(file, code)
   const s = new MagicString(code)
   changeIcon(s, was, edit)
-  const now = parseModule(file, s.toString())
-  const rest = new MagicString(now.code)
-  dropImports(rest, now, was)
-  return rest.toString()
+  return tidied(was, s.toString())
 }
 
 const LEVELS = 3
@@ -228,10 +234,11 @@ export async function findIcon(project, { ids, source, names, said = [] }) {
       const mod = project.readable(file)
       if (!mod) continue
       found.push(...saidIn(mod, source, names).map((p) => plain(file, p)))
+      next.push(...project.besides(file))
       for (const i of mod.imports) if (!isSet(i.source)) next.push(await project.resolveFile(i.source, file))
     }
     if (found.length) return closest(found, heard)
-    near = next.filter((file) => file && project.exists(file) && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !file.includes('node_modules/') && !file.startsWith('..'))
+    near = next.filter((file) => file && project.exists(file) && project.isCode(file) && !file.includes('node_modules/') && !file.startsWith('..'))
   }
   return []
 }

@@ -14,6 +14,7 @@ import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
 import { entryOf, findGate } from './gate.js'
+import { HEAD } from './head.js'
 import { apartIn, changeIconIn, findIcon, fromSet, hasFiles, iconOf, knowPackages, needOf, setsOf, tagOf } from './icons.js'
 import { Images, isAdding, placesFor } from './images.js'
 import { isTyped } from './imports.js'
@@ -24,6 +25,7 @@ import { everyClass } from './looks.js'
 import { changeText, fillGaps, isChoice, listsIn, pairUp, thingAt, thingOf } from './lists.js'
 import { findPhrases, fits, formsOf, isAsked, isJoined, languageOf, likeOf, mayHold, plainKey, readLocales, sayer } from './locales.js'
 import { dialectOf, langOf } from './dialect.js'
+import { knowTags, readAs as readAngular, writtenAs } from './angularfile.js'
 import { isOfReact } from './astrofile.js'
 import { RESULTS, writtenIn } from './config.js'
 import { asked } from './packages.js'
@@ -32,15 +34,18 @@ import { isSfc, looksOf, ownKeys, parseModule, parseSource, readExports } from '
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
+import { outOfQuotes, penFor } from './pen.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
 import { isPicture, names } from './sources.js'
+import { hasClasses, plainName, Selectors } from './selectors.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { readAs } from './sveltefile.js'
 import { stockOf, themeOf } from './theme.js'
+import { asksOf } from './uses.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 const newId = () => randomBytes(4).toString('hex')
@@ -58,6 +63,10 @@ const grouped = (list, keyOf) => {
 }
 
 const CODE = /(?<!\.(d|test|spec|stories))\.[cm]?[jt]sx?$/
+/** Files that may put something on a page. */
+const SHOWS = /\.([jt]sx?|vue|svelte|astro)$/
+/** Files that may hold a class of Angular. */
+const CLASSES = /(?<!\.(d|test|spec|stories))\.ts$/
 
 /** All files of a folder, without those of the folders in `apart`. */
 function* walk(dir, apart = new Set(), isInner = false) {
@@ -117,6 +126,8 @@ const timesAsked = (code, key) => ['"', "'", '`'].reduce((n, quote) => n + code.
 const isSaid = (text) => /[^\x00-\x7F]/.test(text) || (/^\p{Lu}|\p{L} \p{L}/u.test(text.trim()) && !tokens(text).some((token) => /-|:|\[/.test(token) && propertyOf(token)))
 /** So many places are enough to choose from. */
 const FOUND = 12
+/** The beginning of an address that no other file has a part of. */
+const NOWHERE = { at: '', around: [] }
 /** The pages of a site map that are made of these files, the closest to them first. */
 const closest = (pages, files) => pages.map(([at, reach]) => [at, Math.min(...files.map((file) => reach.get(file) ?? Infinity))]).filter(([, far]) => far < Infinity).sort((a, b) => a[1] - b[1]).map(([at]) => at)
 
@@ -173,6 +184,7 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
 
 /**
  * What a framework tells of a project that its code does not say. It may change at any time.
+ * @typedef {{ folder: string, at: string }} Share a folder with files that the site gives out as they are, and where they are in its address: `{ folder: 'src/assets', at: '/assets' }`
  * @typedef {object} Known
  * @property {() => Map<string, { file: string, imported: string }>} [names] components that every file may use without an import, by the names they have there
  * @property {() => { path: string, own: string[], around: string[] }[]} [pages] the pages, with the files that each of them is made of and those of what it stands in
@@ -187,6 +199,9 @@ const ASIDE = /(^|\/)(node_modules|\.[^/]+)\//
  * @property {(file: string) => boolean} [still] whether the markup of a file is made on the server only. Nothing in it can answer to what a person does
  * @property {(address: string) => string} [plain] a picture may come through a service that makes it smaller: its address without that
  * @property {() => string[]} [made] folders of the project that the framework puts what it makes of the site in
+ * @property {Share[]} [shares] all folders that the site gives out as they are, where that is more than a public one. New files come to the first
+ * @property {string} [head] the page that says what the site is called and looks like from outside, index.html by default
+ * @property {boolean} [relative] whether addresses in the code count from where the site stands, so that they do without its base
  */
 
 export class Project {
@@ -198,8 +213,12 @@ export class Project {
     this.root = root
     this.base = base
     this.known = known
-    /** The public folder from the project, when it is in it. */
-    this.shared = publicDir.startsWith(root + path.sep) ? this.rel(publicDir) : null
+    /** @type {Share[]} what the site gives out as it is */
+    this.given = known.shares ?? (publicDir && publicDir !== root ? [{ folder: this.rel(publicDir), at: '' }] : [])
+    /** Those of the project itself, and the one that new files come to. */
+    this.shares = this.given.filter(({ folder }) => !folder.startsWith('..'))
+    this.shared = this.shares[0]?.folder ?? null
+    this.head = known.head ?? HEAD
     /** Pictures that wait for the edits to be written. */
     this.assets = new Assets(root)
     /** Names that Claude has been told for the pictures of a talk: `{ file, kept }`. Nobody else may take them. */
@@ -212,9 +231,9 @@ export class Project {
     // A site on Astro may have components of others in its own.
     const others = this.lang === 'astro' ? asked(root) : {}
     if (this.lang === 'svelte' || 'svelte' in others) readAs(root)
+    if (this.lang === 'angular') readAngular(root)
     knowPackages(Object.keys(others))
     this.hasReact = this.lang === 'jsx' || 'react' in others || 'preact' in others
-    this.unnamed = fs.existsSync(this.src) ? this.findUnnamed(this.files()) : new Set()
     this.resolve = resolve
     this.options = options
     this.uiDir = options.ui ?? 'src/components/ui'
@@ -232,6 +251,13 @@ export class Project {
     this.palette = {}
     /** Which files of the code may tell the colours of the site. */
     this.looked = new Map()
+    /** Which component a tag of a template of Angular stands for. */
+    this.selectors = null
+    /** Files of its classes that the drafts have changed, as they are with them. */
+    this.classed = new Map()
+    const files = fs.existsSync(this.src) ? this.files() : []
+    this.learn(files)
+    this.unnamed = this.findUnnamed(files)
   }
 
   rel(file) {
@@ -241,7 +267,20 @@ export class Project {
   /** Everything where the code is. When that is the whole project, what has been made of it and what the site gives out as it is stands there too, and is no code. */
   files() {
     if (path.relative(this.root, this.src)) return [...walk(this.src)]
-    return [...walk(this.src, new Set([...RESULTS, ...(this.known.made?.() ?? []), ...(this.shared ? [this.shared] : [])].map((dir) => path.join(this.root, dir))))]
+    return [...walk(this.src, new Set([...RESULTS, ...(this.known.made?.() ?? []), ...this.shares.map(({ folder }) => folder)].map((dir) => path.join(this.root, dir))))]
+  }
+
+  /** The files that an address of the site may stand for where it gives them out as they are: `public/tea.png` for `/tea.png`. */
+  givenAt(address) {
+    return this.given.flatMap(({ folder, at }) => {
+      const file = address.startsWith(`${at}/`) ? path.posix.join(folder, address.slice(at.length)) : ''
+      return file.startsWith(`${folder}/`) ? [file] : []
+    })
+  }
+  /** The address of such a file, without that of the site. Null for one that the site does not give out. */
+  addressAt(file) {
+    const { folder, at } = this.shares.find((one) => file.startsWith(`${one.folder}/`)) ?? {}
+    return folder ? at + file.slice(folder.length) : null
   }
 
   /** @param {() => string} [codeOf] the code of a file that is about to be there */
@@ -252,8 +291,12 @@ export class Project {
     return this.edits.some((e) => e.created && e.rev && path.join(this.root, e.file) === file) || Boolean(codeOf && this.isUnnamed(file, codeOf))
   }
 
-  /** Whether a file holds something to edit although its name does not tell: beside the components of Vue and Svelte those with the looks that a component can have, `buttonVariants` in button/index.ts, and with some frameworks a plain .js with elements in it. */
+  /** Whether a file holds something to edit although its name does not tell: beside the components of Vue and Svelte those with the looks that a component can have, `buttonVariants` in button/index.ts, in a project on Angular its classes and their templates, and with some frameworks a plain .js with elements in it. */
   isUnnamed(file, codeOf) {
+    if (this.lang === 'angular') {
+      if (file.endsWith('.html')) return Boolean(this.selectors?.of(this.rel(file)))
+      return CLASSES.test(file) && (hasClasses(codeOf()) || /\b(cva|tv)\s*\(/.test(codeOf()))
+    }
     if (this.lang !== 'jsx') return /(?<!\.(d|test|spec|stories))\.[jt]s$/.test(file) && /\b(cva|tv)\s*\(/.test(codeOf())
     return Boolean(this.known.loose) && /\.[cm]?js$/.test(file) && hasMarkup(file, codeOf())
   }
@@ -262,19 +305,73 @@ export class Project {
     return new Set(files.filter((file) => this.isUnnamed(file, () => textAt(file))))
   }
 
-  /** Parse with a cache keyed by content. */
+  /** Parse with a cache keyed by content. What the tags of a template stand for is told by other files. */
   parse(rel, code) {
     const rev = hash(code)
+    const about = this.selectors?.about(rel) ?? ''
     const hit = this.cache.get(rel)
-    if (hit?.rev === rev) return hit
-    const mod = parseModule(rel, code)
-    mod.rev = rev
+    if (hit?.rev === rev && hit.about === about) return hit
+    const mod = Object.assign(parseModule(rel, code), { rev, about })
     this.cache.set(rel, mod)
     return mod
   }
 
+  /** Finds out what the tags of the templates stand for in a project on Angular, by its classes as the drafts have them. */
+  learn(files) {
+    if (this.lang !== 'angular') return
+    const codes = new Map()
+    for (const file of files) {
+      const code = CLASSES.test(file) ? textAt(file) : ''
+      if (hasClasses(code)) codes.set(this.rel(file), code)
+    }
+    /** An edit on the page changes neither what a component is called nor what it takes. Code that is written by Claude may, and so may what comes along with a block. */
+    const written = [...new Set(this.edits.filter(({ type, file }) => /^(patch|uses)$/.test(type) && CLASSES.test(file)).map((e) => e.file))]
+    const keyOf = (file) => hash(JSON.stringify([this.disk(file), this.edits.filter((e) => e.file === file)]))
+    const fresh = []
+    for (const file of written) {
+      const known = this.classed.get(file)
+      if (known?.key !== keyOf(file)) fresh.push(file)
+      else if (hasClasses(known.code)) codes.set(file, known.code)
+      else codes.delete(file)
+    }
+    const more = this.edits.flatMap(({ takes }) => takes ?? [])
+    const meet = () => {
+      this.selectors = new Selectors(this.root, codes, more)
+      knowTags(this.selectors)
+    }
+    meet()
+    if (!fresh.length) return
+    for (const file of fresh) {
+      const code = this.codeWith(file)
+      this.classed.set(file, { key: keyOf(file), code })
+      if (hasClasses(code)) codes.set(file, code)
+      else codes.delete(file)
+    }
+    meet()
+  }
+
+  /** The code of a class with its drafts. When it cannot be read, it is as it is on the disk. */
+  codeWith(file) {
+    try {
+      const mod = this.read(file)
+      return unmarked(this.live(mod).code)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return this.disk(file)
+    }
+  }
+
   exists(rel) {
     return fs.existsSync(path.join(this.root, rel))
+  }
+
+  /** Whether a file has code that puts something on a page. A template of Angular is told from other pages by the class that shows it. */
+  isCode(rel) {
+    return SHOWS.test(rel) || Boolean(this.selectors?.of(rel))
+  }
+  /** The files that belong to this one: in Angular a class and its template are two halves of one component. */
+  besides(rel) {
+    return this.selectors?.besides(rel) ?? []
   }
 
   /** Contents on disk; a file that so far lives only in drafts is empty. */
@@ -351,6 +448,7 @@ export class Project {
     const files = this.files()
     // With a file that has come or gone an import may lead elsewhere. What moves before the watcher is ready, it never tells about.
     const names = files.join('\n')
+    this.learn(files)
     this.unnamed = this.findUnnamed(files)
     if (names !== this.names) Object.assign(this, { names, resolved: new Map() })
     for (const file of files) {
@@ -552,6 +650,9 @@ export class Project {
     const source = this.moduleOf(file, mods)
     if (!source) return null
     const local = source.exports.get(name)
+    // The markup of a component of Angular may stand in a file of its own.
+    const markup = local && this.selectors?.homeOf(file, local).split('#')[0]
+    if (markup && markup !== file && mods.get(markup)) return `${markup}#${local}`
     if (local && (source.components?.has(local) || (any && !source.imports.some((i) => i.local === local)))) return `${file}#${local}`
     const passed = source.passed.get(name) ?? (local && source.imports.find((i) => i.local === local))
     if (passed) return this.exported(await this.resolveFile(passed.source, file), passed.imported, mods, any, depth + 1)
@@ -565,7 +666,7 @@ export class Project {
   /** Where a component may take the place of the app's pages. Null when that cannot be told, or the project says itself what goes around components. */
   async gate() {
     if (this.options.wrap || this.lang !== 'jsx') return null
-    const entry = entryOf(this.disk('index.html'))?.file
+    const entry = entryOf(this.disk(HEAD))?.file
     if (!entry) return null
     const seen = new Map()
     const mods = {
@@ -628,6 +729,11 @@ export class Project {
   async componentKey(tag, mod, mods, any = false) {
     const name = tag.split('.')[0]
     if (!/^[A-Z]/.test(name)) return null
+    if (langOf(mod) === 'angular' && mod.sfc.uses.has(name)) {
+      const { file } = mod.sfc.uses.get(name)
+      const key = file && this.selectors.homeOf(file, name)
+      return key && mods.get(key.split('#')[0])?.components.has(name) ? key : null
+    }
     const isOwn = !mod.sfc || !mod.imports.some((i) => i.local === name && !i.typeOnly)
     if ((isOwn && mod.components.has(name)) || (any && [...mod.exports.values()].includes(name) && !mod.imports.some((i) => i.local === name))) return `${mod.file}#${name}`
     const imported = mod.imports.find((i) => i.local === name)
@@ -866,8 +972,14 @@ export class Project {
       const names = new Map([...mod.exports].map(([given, local]) => [local, given]))
       for (const c of mod.components.values()) {
         const root = mod.elements.get(c.root)
-        const all = c.cva ? [{ local: c.cva, cva: mod.cvas.get(c.cva) }] : mod.sfc ? await this.looksBeside(mod, lives) : []
-        const looks = all.length ? looksOf(mod, c, all) : null
+        // What such a component of Angular says of its own tag is told with the rest of it.
+        if (!this.isWhole(mod.file, c.name)) continue
+        const by = this.selectors?.of(mod.file)
+        const home = by ? lives.get(by.file) : null
+        const [at, own] = home?.components.has(by.name) ? [home, home.components.get(by.name)] : [mod, c]
+        const face = at.elements.get(own.root)
+        const all = own.cva ? [{ local: own.cva, cva: at.cvas.get(own.cva) }] : at.sfc ? await this.looksBeside(at, lives) : []
+        const looks = all.length ? looksOf(at, own, all) : null
         // One that has no variants says nothing of what the props may say.
         const cva = !looks ? c.options : c.options && !Object.keys(looks.groups).length ? { ...c.options, base: plainCva(looks).base } : plainCva(looks)
         components[`${mod.file}#${c.name}`] = {
@@ -876,7 +988,9 @@ export class Project {
           exported: names.has(c.name),
           exportedAs: names.get(c.name),
           usages: [], cva,
-          slot: !cva && root?.className ? plainSlot(root.className) : null,
+          slot: !cva && face?.className ? plainSlot(face.className) : null,
+          // The tag that it stands in has a look of its own, which nothing inside of it has.
+          ...(face?.node.isHost && { host: face.id }),
           empty: !c.takesChildren || isVoid.has(root?.tag),
           takesClass: c.takesClass,
           takesChildren: c.takesChildren,
@@ -927,7 +1041,7 @@ export class Project {
     const waits = new Set([...waiting, ...this.pairedWith(waiting)].filter((e) => stale.has(e) && !present.has(e)))
     const behind = this.behind()
     // Ready to put on a page. Pages and one-off sections are no building blocks.
-    this.buttons = Object.values(components).filter((c) => c.system && c.exported && c.name === 'Button').map((c) => c.key)
+    this.buttons = Object.values(components).filter((c) => c.system && c.exported && this.kindOf(c.name) === 'Button').map((c) => c.key)
     const insertable = [...lives.values()].flatMap((mod) =>
       [...new Set(mod.exports.values())].flatMap((name) => {
         const key = `${mod.file}#${name}`
@@ -942,7 +1056,7 @@ export class Project {
       insertable,
       root: path.basename(this.root),
       elements, components, broken,
-      custom: findHandWritten(elements, components, (file, component) => this.canHold(file, component)),
+      custom: findHandWritten(elements, components, (file, component) => this.canHold(file, component), (name) => this.kindOf(name)),
       strays: findStrays(elements, components, Object.keys(colors)),
       colors: Object.keys(colors),
       colorValues: colors,
@@ -977,10 +1091,24 @@ export class Project {
   familyOf(mod, mods) {
     if (!mod.sfc) return mod
     const dir = path.posix.dirname(mod.file)
+    if (langOf(mod) === 'angular') return this.partsOf(mod, mods, dir)
     const all = [...mods.values()].filter((o) => o.sfc && path.posix.dirname(o.file) === dir)
     const isFamily = all.some((o) => o.sfc.name.toLowerCase() === path.posix.basename(dir).replace(/-/g, '').toLowerCase())
     const parts = isFamily ? all : [mod]
     return { ...mod, exports: new Map(parts.map((o) => [o.sfc.name, o.sfc.name])), components: new Map(parts.map((o) => [o.sfc.name, o.components.get(o.sfc.name)])), home: new Map(parts.map((o) => [o.sfc.name, o.file])) }
+  }
+
+  /** In Angular the parts of a component stand in one file, or each of them has one in the same folder. */
+  partsOf(mod, mods, dir) {
+    if (mod.components.size > 1) return mod
+    const all = [...mods.values()].filter((o) => langOf(o) === 'angular' && path.posix.dirname(o.file) === dir).flatMap((o) => [...o.exports.values()].filter((name) => o.components.has(name) && this.isWhole(o.file, name)).map((name) => ({ name, component: o.components.get(name), file: o.file, mod: o })))
+    const folder = path.posix.basename(dir).replace(/\W/g, '').toLowerCase()
+    const parts = all.some(({ name }) => name.toLowerCase().endsWith(folder)) ? all : all.filter(({ file }) => file === mod.file)
+    return { ...mod, exports: new Map(parts.map(({ name }) => [name, name])), components: new Map(parts.map(({ name, component }) => [name, component])), elements: new Map(parts.flatMap((o) => [...o.mod.elements])), home: new Map(parts.map(({ name, file }) => [name, file])) }
+  }
+  /** Whether all of a component of Angular is in a file. One with its template elsewhere is there only as far as its own tag goes. */
+  isWhole(file, name) {
+    return !this.selectors || this.selectors.homeOf(file, name) === `${file}#${name}`
   }
 
   cssFile() {
@@ -1243,7 +1371,10 @@ export class Project {
     await this.checkHooks(hooks, live.file, mods)
     if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
-    for (const [name, typeOnly] of uses) {
+    const isAngular = langOf(live) === 'angular'
+    if (isAngular && this.standsIn(live, node, `${target}#${goal.owner}`)) throw new EditError(`${goal.owner} нельзя положить внутрь него самого.`)
+    // A template names no files, and what its class has to take is told to that.
+    for (const [name, typeOnly] of isAngular ? [] : uses) {
       const i = live.imports.find((x) => x.local === name)
       const key = i ? await this.keyOf(i, live.file, mods) : `${live.file}#${name}`
       if (key === `${target}#${goal.owner}` && target !== live.file) throw new EditError(`${name} нельзя положить внутрь него самого.`)
@@ -1262,8 +1393,17 @@ export class Project {
     const text = unmarked(cut(live, node, startOf(live, element.listNode, node)))
     // Without its condition: in Vue that stands in the tag itself.
     const { by } = element.node.branch ?? {}
+    if (isAngular && penFor(live).around(node.start)) return { code: outOfQuotes(text), lang: 'angular', needs }
     const code = bare && by ? text.replace(new RegExp(`\\s+${live.code.slice(by.start, by.end).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '') : text
     return { code, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
+  }
+
+  /** Whether a component of Angular is somewhere in a piece of a template. */
+  standsIn(mod, node, key) {
+    return [...mod.elements.values()].some((el) => {
+      const one = el.node.start >= node.start && el.node.end <= node.end && mod.sfc.uses.get(el.tag)
+      return one && one.file && this.selectors.homeOf(one.file, one.name) === key
+    })
   }
 
   /** Remember blocks as they are now. They can be put elsewhere even when they are gone from here by then. */
@@ -1305,6 +1445,11 @@ export class Project {
   canHold(file, component) {
     const [own, theirs] = [file, component].map((one) => one.match(/\.(astro|vue|svelte)$/)?.[1])
     return this.lang !== 'astro' || own === 'astro' || own === theirs
+  }
+
+  /** What a component is, by its name. In Angular that may have more in it: `ButtonComponent`. */
+  kindOf(name) {
+    return this.lang === 'angular' ? plainName(name) : name
   }
 
   /** The system's button as a trigger for the dialogs and menus of a file. */
@@ -1407,7 +1552,7 @@ export class Project {
   /** Files with long texts and data, with drafts included: those that the page has loaded, and those that the site gives out by their address. Phrases have places of their own. */
   prose(loaded, only = false) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const shared = this.shared && this.exists(this.shared) ? [...walk(path.join(this.root, this.shared))].map((full) => this.rel(full)) : []
+    const shared = this.shares.filter(({ folder }) => this.exists(folder)).flatMap(({ folder }) => [...walk(path.join(this.root, folder))]).map((full) => this.rel(full))
     const isOurs = (file) => !/^\.\.|(^|\/)node_modules\//.test(file) && this.exists(file) && fs.statSync(path.join(this.root, file)).size < MANY
     return [...new Set([...loaded, ...shared])].filter((file) => (only ? mayTell(file) : isProse(file)) && !mayHold(file) && isOurs(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
@@ -1441,7 +1586,7 @@ export class Project {
       const fresh = next.map((file) => ({ far, ...listsOf(file) }))
       read.push(...fresh)
       const sources = await Promise.all(fresh.flatMap(({ file, sources }) => sources.map((source) => this.resolveFile(source, file))))
-      next = [...new Set(sources)].filter((file) => file && /\.([jt]sx?|vue|svelte|astro)$/.test(file) && !all.files.has(file) && !read.some((r) => r.file === file))
+      next = [...new Set([...fresh.flatMap(({ file }) => this.besides(file)), ...sources])].filter((file) => file && this.isCode(file) && !all.files.has(file) && !read.some((r) => r.file === file))
       if (far || !next.length) best = this.matchLists(shown, read, says, locale)
     }
     return { lists: best.flatMap((found) => (found ? [found.list] : [])) }
@@ -1515,7 +1660,7 @@ export class Project {
 
   /** Each of these files with those it takes things from right after it. */
   async waysOut(files) {
-    const found = files.filter((f) => this.isModule(f)).map(async (f) => [[f], (await Promise.all(this.read(f).imports.map((i) => this.resolveFile(i.source, f)))).filter(Boolean)])
+    const found = files.filter((f) => this.isModule(f)).map(async (f) => [[f, ...this.besides(f)], (await Promise.all(this.read(f).imports.map((i) => this.resolveFile(i.source, f)))).filter(Boolean)])
     return (await Promise.all(found)).flat()
   }
 
@@ -1558,7 +1703,7 @@ export class Project {
     const code = new Map(codes)
     const asked = new Map()
     const askedIn = (file) => {
-      if (!asked.has(file)) asked.set(file, Promise.all([...[...new Set(askedBy(code.get(file) ?? ''))].map((source) => this.resolveFile(source, file)), ...(isSfc(file) ? this.shownIn(code.get(file) ?? '') : [])]))
+      if (!asked.has(file)) asked.set(file, Promise.all([...this.besides(file), ...[...new Set(askedBy(code.get(file) ?? ''))].map((source) => this.resolveFile(source, file)), ...(isSfc(file) ? this.shownIn(code.get(file) ?? '') : [])]))
       return asked.get(file)
     }
     /** A router knows every page there is, so the way does not lead through it. */
@@ -1570,17 +1715,37 @@ export class Project {
       }
       return reach
     }
+    const resolved = async (sources, file) => (await Promise.all(sources.map((source) => this.resolveFile(source, file)))).filter(Boolean)
+    /** Files with the routes below an address of another file. A module of Angular has them in one more file. */
+    const under = new Map()
+    for (const [file, found] of routes) {
+      for (const { path: at, around, isPart, below } of found) {
+        if (!below) continue
+        let next = await resolved(below, file)
+        for (let deep = 0; deep < 2 && !next.some((one) => routers.has(one)); deep++) next = (await Promise.all(next.map(askedIn))).flat().filter(Boolean)
+        for (const one of new Set(next)) if (routers.has(one) && one !== file) under.set(one, [...(under.get(one) ?? []), { file, at, isPart, around: await resolved(around, file) }])
+      }
+    }
+    /** Every way that the addresses of a file may begin. */
+    const startsOf = (file, seen = []) => {
+      const all = seen.includes(file) ? [] : (under.get(file) ?? [])
+      return all.length ? all.flatMap((one) => (one.isPart ? startsOf(one.file, [...seen, file]) : [NOWHERE]).map(({ at, around }) => ({ at: at + one.at, around: [...one.around, ...around] }))) : [NOWHERE]
+    }
     const pages = new Map()
     for (const { path: at, own, around } of this.known.pages?.() ?? []) pages.set(at, await spread(around, 100, await spread(own, 0, pages.get(at) ?? new Map())))
     for (const [file, found] of routes) {
-      const resolved = (sources) => Promise.all(sources.map((source) => this.resolveFile(source, file)))
-      for (const { path: at, own, around } of found) {
-        const mine = (await resolved(own)).filter(Boolean)
-        const reach = await spread(mine.length ? mine : [file], 0, pages.get(at) ?? new Map())
-        pages.set(at, await spread(await resolved(around), 100, reach))
+      const starts = startsOf(file)
+      for (const { path, own, around, isPart, below } of found) {
+        if (below) continue
+        const [mine, near] = [await resolved(own, file), await resolved(around, file)]
+        for (const start of isPart ? starts : [NOWHERE]) {
+          const at = `/${`${start.at}${path}`.split('/').filter(Boolean).join('/')}`
+          const reach = await spread(mine.length ? mine : [file], 0, pages.get(at) ?? new Map())
+          pages.set(at, await spread([...near, ...start.around], 100, reach))
+        }
       }
     }
-    const entry = !pages.size && entryOf(this.disk('index.html'))?.file
+    const entry = !pages.size && entryOf(this.disk(HEAD))?.file
     if (entry) pages.set('/', await spread([entry], 0, new Map()))
     return pages
   }
@@ -1835,8 +2000,8 @@ export class Project {
   /** The project's own code by file, with drafts included and translations left out. */
   codes(all) {
     const drafted = new Map(this.drafted().map((d) => [d.file, d.code]))
-    const files = this.files().filter((f) => /\.([jt]sx?|vue|svelte|astro)$/.test(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f)).map((f) => this.rel(f))
-    const created = this.created().filter((file) => /\.([jt]sx?|vue|svelte|astro)$/.test(file))
+    const files = this.files().map((f) => this.rel(f)).filter((f) => this.isCode(f) && !/\.(test|spec|stories|d|gen)\.[jt]sx?$/.test(f))
+    const created = this.created().filter((file) => this.isCode(file))
     return [...new Set([...files, ...created])].filter((file) => !all.files.has(file)).map((file) => [file, drafted.get(file) ?? this.disk(file)])
   }
 
@@ -2011,6 +2176,15 @@ export class Project {
     return edit.type === 'move' && edits.at(-1)?.type === 'move' && edits.at(-1).id === edit.id ? edits.length - 1 : -1
   }
 
+  /** What a template of Angular gets from a package. How that is written there has to be known before any class takes it. */
+  taking(live, { name, source }) {
+    if (langOf(live) !== 'angular') return {}
+    const one = { source, imported: name }
+    this.selectors.take(one)
+    if (!this.selectors.waysOf(name).length) throw new EditError('Такой иконки в наборе нет.')
+    return { takes: [one] }
+  }
+
   /** Fill in what the server knows and the editor does not. */
   async prepare(edit, live, mods) {
     // The first import of a page gives it a script, and that is to be one like those of the other files.
@@ -2028,7 +2202,7 @@ export class Project {
       if (mods.get(file)?.components.get(name)?.takesChildren === false) throw new EditError(`Внутрь ${name} ничего не положить: он показывает только своё.`)
     }
     if (edit.type === 'picture' && edit.drawn) edit.code = dialectOf(live).markup(edit.code)
-    if (edit.type === 'icon') edit.apart = this.iconApart(live, edit)
+    if (edit.type === 'icon') Object.assign(edit, { apart: this.iconApart(live, edit) }, edit.id && this.taking(live, edit))
     if (edit.type === 'variant') {
       const cva = [...live.cvas.values()].find((c) => c.id === edit.cva)
       if (cva?.groups[edit.group]?.[edit.name]) throw new EditError(`Вариант «${edit.name}» уже есть.`)
@@ -2047,8 +2221,8 @@ export class Project {
       Object.assign(edit, await this.wanted(edit.componentKey, live, mods))
       if (langOf(live) === 'astro') edit.kind = kindOfTag(file)
       // A button of shadcn-svelte is a link by itself as soon as it has an address, and so is many a one of Astro.
-      const isLink = /^(svelte|astro)$/.test(langOf(mods.get(file))) && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a' || (e.tag === 'Tag' && /['"]a['"]/.test(mods.get(file).code)))
-      edit.wrap = name === 'Button' && !isLink && !['button', 'div', 'span'].includes(element.tag)
+      const isLink = (langOf(live) === 'angular' && writtenAs(name, element.node.said)?.tag === element.node.said) || /^(svelte|astro)$/.test(langOf(mods.get(file))) && element.tag === 'a' && [...mods.get(file).elements.values()].some((e) => e.tag === 'a' || (e.tag === 'Tag' && /['"]a['"]/.test(mods.get(file).code)))
+      edit.wrap = this.kindOf(name) === 'Button' && !isLink && !['button', 'div', 'span'].includes(element.tag)
       if (edit.wrap && !component.asChild) throw new EditError(`${name} в этом проекте не бывает ссылкой, поэтому заменить её на него нельзя.`)
     }
     if (edit.type === 'insert') {
@@ -2061,7 +2235,8 @@ export class Project {
       const theirs = new Set()
       if (edit.icon) {
         const { name, source, props } = edit.icon
-        edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }))
+        Object.assign(edit, this.taking(live, { name, source }))
+        edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }, langOf(live)))
         edit.code = tagOf(name, props)
         if (isOfReact(source)) theirs.add(name)
       } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
@@ -2130,7 +2305,7 @@ export class Project {
   /** How to import a component into this module. */
   async wanted(key, live, mods) {
     const [file, name] = key.split('#')
-    if (file === live.file) return { component: name, importPath: null }
+    if (file === live.file || langOf(live) === 'angular') return { component: name, importPath: null }
     if (!this.canHold(live.file, file)) throw new EditError(`${name} сюда не поставить: он и этот блок сделаны на разных фреймворках. Такие компоненты соединяет только страница или компонент Astro.`)
     if (!this.importedAs) await this.model()
     const said = this.importedAs.get(key)
@@ -2175,8 +2350,48 @@ export class Project {
   async track(change) {
     const before = structuredClone(this.edits)
     const result = await change()
+    const more = this.keepUses()
     if (JSON.stringify(before) !== JSON.stringify(this.edits)) this.remember({ edits: before })
-    return result
+    return Array.isArray(result) ? [...new Set([...result, ...more])] : result
+  }
+
+  /**
+   * A template of Angular knows only the components that its class takes, or the module of that. When these stand in other files, such a file changes along with
+   * the template: `uses` is an edit that nobody has made and nobody is told of. It goes when the template needs nothing of it any more.
+   * @returns {string[]} the files that are others now
+   */
+  keepUses() {
+    if (this.lang !== 'angular' || !this.edits.length) return []
+    const { mods } = this.scan()
+    const before = this.edits
+    const wanted = new Map()
+    for (const file of new Set(before.filter((e) => e.type !== 'uses').map((e) => e.file))) {
+      const mod = mods.get(file)
+      if (langOf(mod ?? {}) !== 'angular') continue
+      for (const { file: home, ...ask } of asksOf(this.live(mod), mod)) if (home !== file && mods.has(home)) wanted.set(home, [...(wanted.get(home) ?? []), ask])
+    }
+    for (const file of new Set([...wanted.keys(), ...before.filter((e) => e.type === 'uses').map((e) => e.file)])) {
+      const mod = mods.get(file)
+      const mine = this.edits.filter((e) => e.file === file)
+      // One that others have been made upon stays, and what is new comes after them.
+      const last = mine.at(-1)?.type === 'uses' ? mine.at(-1) : null
+      if (last) this.edits = this.edits.filter((e) => e !== last)
+      const asks = mod ? this.asksFor(file, mods) : []
+      if (!asks.length) continue
+      const edit = { type: 'uses', uid: last?.uid ?? newId(), file, rev: mod.rev, name: '', quiet: true, asks }
+      play(this.live(mod), edit)
+      this.sources[mod.rev] = mod.code
+      this.edits = [...this.edits, edit]
+    }
+    this.learn(this.files())
+    const [was, now] = [before, this.edits].map((edits) => (file) => JSON.stringify(edits.filter((e) => e.type === 'uses' && e.file === file).map((e) => e.asks)))
+    return [...new Set([...before, ...this.edits].filter((e) => e.type === 'uses').map((e) => e.file))].filter((file) => was(file) !== now(file))
+  }
+
+  /** What a class still has to take for the templates that stand in other files, by the drafts as they are now. */
+  asksFor(file, mods) {
+    this.learn(this.files())
+    return [...mods.values()].flatMap((mod) => (mod.file !== file && langOf(mod) === 'angular' && this.editsFor(mod).length ? asksOf(this.live(mod), mod) : [])).filter((ask) => ask.file === file).map(({ file: _, ...ask }) => ask)
   }
 
   /** Why a change to the drafts would be refused, or null. Nothing stays of it. */
@@ -2427,8 +2642,8 @@ const about = (classes) => {
 const LOOKLESS = /(Trigger|Close|Cancel|Action|Anchor)$/
 
 /** Markup that does the job of a system component without using it. */
-function findHandWritten(elements, components, canHold) {
-  const system = (name, file) => Object.values(components).find((c) => c.system && c.name === name && canHold(file, c.file))?.key
+function findHandWritten(elements, components, canHold, called) {
+  const system = (name, file) => Object.values(components).find((c) => c.system && called(c.name) === name && canHold(file, c.file))?.key
   const found = []
   for (const el of Object.values(elements)) {
     if (!el.owner || components[el.owner]?.system) continue

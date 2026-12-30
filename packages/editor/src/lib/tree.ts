@@ -102,7 +102,7 @@ export function readTree(doc: Document, model?: Model): Tree {
   // An app may be the whole page.
   for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
   for (const root of vueRoots(doc)) walk(root, null, [])
-  walk(markedRoot(doc, model?.elements), null, [])
+  walk(markedRoot(doc, model), null, [])
   return tree
 }
 

@@ -1,0 +1,604 @@
+// Reads what a component of Angular is made of into the same tree that a React component has, as sfc.js does it for Vue. Its class is a function,
+// and its template is what that returns: `@for` is a `map`, and `@if` a condition. A template stands in the file of the class, between quotes, or
+// in an .html beside it, which is a file of its own here. Every node keeps its place in the file.
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { parseExpression } from '@babel/parser'
+import { topNames } from './names.js'
+import { Places } from './places.js'
+import { classesIn, hasClasses, hostOf, paramsOf, readCode, readSelector, said, Selectors, textOf, usualTag } from './selectors.js'
+import { attrName, camel, hidden, pascal } from './sfc.js'
+
+/** The compiler of the project knows best what its templates may say, so it is the one that is asked. */
+let compiler = null
+/** @param {{ HtmlParser: any }} found `@angular/compiler` of the project */
+export const readWith = (found) => void (compiler = found)
+/** The one that is installed in a project. A copy of the project may have none, and then it is that of the last one. */
+export function readAs(root) {
+  try {
+    readWith(createRequire(path.join(root, 'package.json'))('@angular/compiler'))
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error
+  }
+}
+
+/** What the tags of the templates stand for in the project that is open now. */
+let known = null
+export const knowTags = (found) => void (known = found)
+/** What is known of them. */
+export const tags = () => (known ??= new Selectors(''))
+/** How a component is written in a template, on such a tag. Null for one that nobody knows. */
+export const writtenAs = (name, tag) => tags().written(name, tag)
+
+const isTemplate = (file) => /\.html?$/i.test(file ?? '')
+/** Whether a file is one for this reader: a template, or code with classes of Angular in it. Other projects may have both, and those are none of its business. */
+export const isAngular = (file, code) => Boolean(compiler) && (isTemplate(file) || (/\.[cm]?ts$/i.test(file ?? '') && hasClasses(code)))
+
+const MARKUP = { tokenizeExpansionForms: true, tokenizeBlocks: true, tokenizeLet: true, preserveLineEndings: true }
+const NOWHERE = { start: 0, end: 0 }
+const id = (name) => ({ type: 'Identifier', name, ...NOWHERE })
+const offsetOf = ({ start, end }) => [start.offset, end.offset]
+const kindOf = (node) => node.constructor.name.replace(/^_/, '')
+const isBlank = (node) => kindOf(node) === 'Text' && !node.value.trim()
+/** What makes nothing of its own on the page, or only hands on what it is given. */
+const UNMARKED = /^(ng-(content|template|container)|router-outlet|script|style|link)$/
+/** What the page has no tag for: whatever is in it stands in the block around. */
+const PASSES = /^ng-(content|template|container)$/
+/** How an attribute is written tells what it is for: `[src]`, `(click)`, `[(ngModel)]`, `#list`, `*ngIf`, or the long way with words. */
+const SIGNS = [[/^\[\((.+)\)\]$|^bindon-(.+)$/, 'both'], [/^\[(.+)\]$|^bind-(.+)$/, 'bind'], [/^\((.+)\)$|^on-(.+)$/, 'on'], [/^([*#@].+)$|^((?:ref|let)-.+)$/, 'none']]
+const signOf = (name) => {
+  for (const [sign, kind] of SIGNS) {
+    const found = name.match(sign)
+    if (found) return { kind, name: found[1] ?? found[2] }
+  }
+  return { kind: 'said', name }
+}
+
+/** What a component is called whose class nobody has found: by its file. `home/home.component.html` is HomeComponent. */
+export function nameOfTemplate(file) {
+  const name = pascal(file.split('/').at(-1).replace(/\.html?$/i, '').replace(/[^\w$]+/g, '-').replace(/^-+|-+$/g, ''))
+  return /^[A-Z]/.test(name) ? name : `Page${name}`
+}
+
+/**
+ * Finds the pipes in code of a template: `price | currency:'EUR':0`. Nothing else has such signs there.
+ * @returns {{ text: string, pipes: number[] }} the same code with commas in their place, so that Babel can read it, and the places of the pipes
+ */
+function piped(code) {
+  if (!code.includes('|')) return { text: code, pipes: [] }
+  const letters = [...code.split('')]
+  const pipes = []
+  const around = []
+  let here = { isPiped: false, asks: 0 }
+  for (let at = 0; at < code.length; at++) {
+    const letter = code[at]
+    const next = code[at + 1]
+    if (/["'`]/.test(letter)) while (++at < code.length && code[at] !== letter) at += code[at] === '\\'
+    else if (/[([{]/.test(letter)) around.push(here), (here = { isPiped: false, asks: 0 })
+    else if (/[)\]}]/.test(letter)) here = around.pop() ?? here
+    else if (letter === '|' && next === '|') at++
+    else if (letter === '|') pipes.push(at), (letters[at] = ','), (here.isPiped = true)
+    else if (letter === '?' && (next === '?' || (next === '.' && !/\d/.test(code[at + 2] ?? '')))) at++
+    else if (letter === '?') here.asks++
+    else if (letter === ':' && here.asks) here.asks--
+    else if (letter === ':' && here.isPiped) letters[at] = ','
+    else if (/[,;]/.test(letter)) here = { isPiped: false, asks: 0 }
+  }
+  return { text: letters.join(''), pipes }
+}
+/** `price, currency, 'EUR'`, where the first comma was a pipe, is a call. */
+function called(list, pipes) {
+  const out = []
+  let isIn = false
+  for (const node of list) {
+    const last = out.at(-1)
+    const isPipe = last && node?.type === 'Identifier' && pipes.some((at) => at >= (last.extra?.parenEnd ?? last.end) && at < node.start)
+    if (isPipe) out[out.length - 1] = { type: 'CallExpression', callee: node, arguments: [last], isPipe: true, start: last.start, end: node.end, loc: { start: last.loc.start, end: node.loc.end } }
+    else if (isIn && last.isPipe) last.arguments.push(node), (last.end = node.end), (last.loc = { ...last.loc, end: node.loc.end })
+    else out.push(node)
+    isIn ||= isPipe
+  }
+  return out
+}
+function each(node, change) {
+  for (const key of Object.keys(node)) {
+    if (/^(loc|extra|errors|\w*[cC]omments)$/.test(key)) continue
+    const value = node[key]
+    if (Array.isArray(value)) node[key] = change(node, key, value.map((one) => (typeof one?.type === 'string' ? each(one, change) : one)))
+    else if (typeof value?.type === 'string') node[key] = each(value, change)
+  }
+  return change(node, null, node)
+}
+/** The code of a class and that of its template name the same things: `this.title` is `title`. */
+const plain = (node) => each(node, (_, key, value) => (key === null && value.type === 'MemberExpression' && value.object.type === 'ThisExpression' && !value.computed && value.property.type === 'Identifier' ? value.property : value))
+function withPipes(node, pipes) {
+  if (!pipes.length) return node
+  const lists = { SequenceExpression: 'expressions', ArrayExpression: 'elements', CallExpression: 'arguments', OptionalCallExpression: 'arguments' }
+  return each(node, (holder, key, value) => {
+    if (key !== null) return key === lists[holder.type] ? called(value, pipes) : value
+    return value.type === 'SequenceExpression' && value.expressions.length === 1 ? Object.assign(value.expressions[0], value.extra && { extra: value.extra }) : value
+  })
+}
+
+/** Pieces of code with a semicolon between them: `let row of rows; let i = index; trackBy: idOf`. */
+function piecesOf(code) {
+  const found = []
+  let [from, deep] = [0, 0]
+  for (let at = 0; at <= code.length; at++) {
+    const letter = code[at]
+    if (letter !== undefined && /["'`]/.test(letter)) while (++at < code.length && code[at] !== letter) at += code[at] === '\\'
+    else if (letter !== undefined && /[([{]/.test(letter)) deep++
+    else if (letter !== undefined && /[)\]}]/.test(letter)) deep--
+    else if (letter === undefined || (letter === ';' && !deep)) {
+      const text = code.slice(from, at)
+      if (text.trim()) found.push({ text: text.trim(), at: from + text.length - text.trimStart().length })
+      from = at + 1
+    }
+  }
+  return found
+}
+
+class Markup extends Places {
+  /** @param {{ flat?: boolean, near?: string[] }} how `near` are the names that the class of the template takes */
+  constructor(code, { flat = false, near = [] } = {}) {
+    super(code)
+    Object.assign(this, { flat, near })
+    /** Where code stands between quotes, and which ones: a string in it needs others. */
+    this.quoted = []
+    /** Classes that the tags stand for, by their names. */
+    this.used = new Map()
+  }
+
+  opaque = (start, end, more = {}) => ({ type: 'OpaqueExpression', raw: this.code.slice(start, end), ...more, ...this.at(start, end) })
+  container = (expression, start, end) => ({ type: 'JSXExpressionContainer', expression, ...this.at(start, end) })
+
+  /** Code of the template. A pipe is a call here: `price | currency:'EUR'` is `currency(price, 'EUR')`. Some of what a template may say is no JavaScript. */
+  expression(start, end, [before, after] = ['', '']) {
+    const own = this.code.slice(start, end)
+    if (!own.trim()) return { type: 'JSXEmptyExpression', raw: own, ...this.at(start, end) }
+    const { text, pipes } = piped(own)
+    try {
+      const made = parseExpression(before + text + after, this.how(start, before.length))
+      return plain(withPipes(made, pipes.map((at) => start + at)))
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return this.opaque(start, end)
+    }
+  }
+  /** What an event does may be several lines, and not only an expression. */
+  handler(start, end) {
+    const made = this.expression(start, end)
+    return made.type === 'OpaqueExpression' ? Object.assign(this.expression(start, end, ['()=>{', '}']), this.at(start, end)) : made
+  }
+  name = (name, start) => ({ type: 'Identifier', name, ...this.at(start, start + name.length) })
+
+  nameNode(name, start, long = name.length) {
+    return { type: 'JSXIdentifier', name, ...this.at(start, start + long) }
+  }
+
+  /** Reads what stands between two places of the file. A string of the code may have signs in it that stand for others. */
+  nodes(start, end, isInString) {
+    const { line, column } = this.place(start)
+    const { rootNodes, errors } = new compiler.HtmlParser().parse(this.code, '', { ...MARKUP, escapedString: isInString && this.code.slice(start, end).includes('\\'), range: { startPos: start, startLine: line - 1, startCol: column, endPos: end } })
+    const [error] = errors
+    if (error) {
+      const loc = this.place(error.span.start.offset)
+      throw Object.assign(new SyntaxError(`${error.msg} (${loc.line}:${loc.column + 1})`), { loc, line: loc.line })
+    }
+    return rootNodes
+  }
+
+  /** What a tag stands for: a component, or an element that a directive of the project dresses. Two versions of a file are compared by what is written there. */
+  meant(tag, attrs) {
+    if (this.flat) return null
+    const given = new Map(attrs.filter(({ name }) => !/^[*#@]|^(ref|let)-/.test(name)).map(({ name, value }) => [signOf(name).name, value]))
+    const one = tags().meant({ tag, attrs: given, classes: (given.get('class') ?? '').split(/\s+/) }, this.near).find(({ kind, file, name }) => kind === 'Component' || (file && tags().classes.get(`${file}#${name}`).isDressed))
+    if (one) this.used.set(one.name, one)
+    return one ?? null
+  }
+
+  /** The value of an attribute between its quotes: words, or words with values among them. */
+  value(node) {
+    if (!node.valueSpan) return null
+    const [from, to] = offsetOf(node.valueSpan)
+    // In a string of the code the quote may have a sign before it.
+    const lead = this.code.slice(0, from).match(/\\?["']$/)?.[0].length ?? 0
+    const place = this.at(from - lead, to + lead)
+    const values = (node.valueTokens ?? []).filter(({ parts }) => parts[0] === '{{')
+    if (!values.length) return lead ? { type: 'StringLiteral', value: node.value, ...place } : { type: 'JSXExpressionContainer', expression: { type: 'OpaqueExpression', value: node.value, ...place }, ...place }
+    const [quasis, expressions] = [[], []]
+    let at = from
+    const words = (end) => quasis.push({ type: 'TemplateElement', value: { raw: this.code.slice(at, end), cooked: this.code.slice(at, end) }, ...this.at(at, end) })
+    for (const { sourceSpan } of values) {
+      const [start, end] = offsetOf(sourceSpan)
+      words(start)
+      expressions.push(this.expression(start + 2, end - 2))
+      at = end
+    }
+    words(to)
+    return { type: 'JSXExpressionContainer', expression: { type: 'TemplateLiteral', quasis, expressions, ...place }, ...place }
+  }
+
+  attribute(node, isComponent) {
+    const place = this.at(...offsetOf(node.sourceSpan))
+    const { kind, name } = signOf(node.name)
+    const [from, to] = node.valueSpan ? offsetOf(node.valueSpan) : [place.end, place.end]
+    const attr = (name, value) => ({ type: 'JSXAttribute', name: { type: 'JSXIdentifier', name, ...this.at(place.start, place.start + node.name.length) }, value, ...place })
+    const directive = (expression) => ({ type: 'JSXDirective', raw: this.code.slice(place.start, place.end), ...(expression && { expression }), ...place })
+    if (kind === 'said') return attr(isComponent && !/^(class|tabindex)$/.test(name) ? name : attrName(name), this.value(node))
+    if (kind === 'none' || !node.valueSpan) return directive()
+    const quote = this.code[from - 1]
+    this.quoted.push({ start: from, end: to, quote })
+    const lead = /["']/.test(quote) ? (this.code[from - 2] === '\\' ? 2 : 1) : 0
+    const inQuotes = (expression) => this.container(expression, from - lead, to + lead)
+    if (kind === 'on') return attr(camel(`on-${name.replace(/[^\w$]+/g, '-')}`), inQuotes(this.handler(from, to)))
+    const expression = this.expression(from, to)
+    if (kind === 'both') return attr(name, inQuotes(expression))
+    const [, cls] = name.match(/^class\.(.+)$/) ?? []
+    if (cls) return hidden(directive(expression), { toggles: { name: cls, write: (one, on) => `[class.${one}]="${on}"` } })
+    if (/^(class|className|ngClass)$/.test(name)) return attr('className', inQuotes(expression))
+    if (/^(style|ngStyle)$/.test(name)) return attr('style', inQuotes(expression))
+    if (/^(style\.|@|animate\.)/.test(name)) return directive(expression)
+    const own = name.replace(/^attr\./, '')
+    return attr(isComponent && own === name ? name : attrName(own), inQuotes(expression))
+  }
+
+  element(node) {
+    const { code } = this
+    const [start, said] = offsetOf(node.sourceSpan)
+    const [, openEnd] = offsetOf(node.startSourceSpan)
+    const tag = node.name.replace(/^:[^:]*:/, '')
+    const ends = node.endSourceSpan && node.endSourceSpan.start.offset >= openEnd ? offsetOf(node.endSourceSpan) : null
+    const meant = this.meant(tag, node.attrs)
+    const isComponent = Boolean(meant)
+    const children = this.children(node.children, true)
+    // A tag that nobody has ended goes as far as what is in it.
+    const end = Math.max(said, ends?.[1] ?? 0, children.at(-1)?.end ?? 0)
+    const nameAt = (from) => this.nameNode(meant?.name ?? tag, from, tag.length)
+    const made = {
+      type: 'JSXElement', ...this.at(start, end),
+      openingElement: { type: 'JSXOpeningElement', name: nameAt(start + 1), attributes: node.attrs.map((a) => this.attribute(a, isComponent)), selfClosing: /\/>$/.test(code.slice(start, openEnd)), ...this.at(start, openEnd) },
+      closingElement: ends ? { type: 'JSXClosingElement', name: nameAt(ends[0] + 2), ...this.at(...ends) } : null,
+      children,
+    }
+    const lets = node.attrs.filter(({ name }) => name.startsWith('let-'))
+    hidden(made, {
+      ...(meant && { known: tags().waysOf(meant.name).flatMap(({ attrs }) => attrs.map(([name]) => name)) }),
+      isComponent, unmarked: UNMARKED.test(tag), passes: PASSES.test(tag), said: tag,
+      says: node.attrs.some(({ name }) => /^\[(innerHTML|innerText|textContent)\]$/.test(name)),
+      ...(lets.length && { params: lets.map(({ name }) => id(name.slice(4))) }),
+    })
+    const star = node.attrs.find(({ name }) => name.startsWith('*'))
+    return star && !this.flat ? this.starred(made, star) : made
+  }
+
+  /** `*ngIf="isOpen"` and the like: the element is there only when its code says so, or once for each of the things. */
+  starred(element, star) {
+    const { start, end } = element
+    const place = this.at(start, end)
+    const whole = (expression) => hidden({ type: 'JSXExpressionContainer', expression: { ...expression, ...place }, ...place }, { element })
+    const [from, to] = star.valueSpan ? offsetOf(star.valueSpan) : [end, end]
+    const pieces = piecesOf(this.code.slice(from, to)).map(({ text, at }) => ({ text, at: from + at }))
+    const names = pieces.flatMap(({ text, at }) => {
+      const [, made] = text.match(/^let\s+([\w$]+)/) ?? []
+      const [, , said] = text.match(/^(.*?\S)\s+as\s+([\w$]+)$/s) ?? []
+      return made ? [this.name(made, text.indexOf(made, 3) + at)] : said ? [this.name(said, at + text.length - said.length)] : []
+    })
+    const loop = pieces[0]?.text.match(/^let\s+[\w$]+[\s,]+of:?\s+/)
+    if (loop) {
+      const [{ text, at }] = pieces
+      const long = text.replace(/\s+as\s+[\w$]+$/, '').length
+      return whole(this.eachOf(this.expression(at + loop[0].length, at + long), names, element))
+    }
+    const [test] = pieces
+    const long = test?.text.replace(/\s+as\s+[\w$]+$/, '').length ?? 0
+    const isAsked = test && !/^let\s/.test(test.text) && !/^[\w$]+\s*:/.test(test.text)
+    if (names.length) hidden(element, { params: names })
+    return whole({ type: 'LogicalExpression', operator: '&&', left: isAsked ? this.expression(test.at, test.at + long) : this.opaque(from, to), right: element })
+  }
+
+  /** What a function gives for each of the things. */
+  eachOf(list, params, body, more = {}) {
+    const fn = { type: 'ArrowFunctionExpression', params, body, ...more, ...this.at(body.start, body.end) }
+    return { type: 'CallExpression', callee: { type: 'MemberExpression', object: list, property: { type: 'Identifier', name: 'map', ...this.at(list.end, list.end) }, computed: false, ...this.at(list.start, list.end) }, arguments: [fn] }
+  }
+
+  /** Words, and the values among them. */
+  texts(node, isElement) {
+    const out = []
+    let from = null
+    let value = ''
+    const words = (to) => {
+      if (from !== null && to > from) out.push(hidden({ type: 'JSXText', value, ...this.at(from, to) }, { loose: !isElement }))
+      ;[from, value] = [null, '']
+    }
+    let last = node.sourceSpan.start.offset
+    for (const { parts, sourceSpan } of node.tokens) {
+      const [start, end] = offsetOf(sourceSpan)
+      if (parts[0] === '{{') {
+        words(start)
+        out.push(this.container(this.expression(start + 2, end - 2), start, end))
+      } else if (end > start) {
+        from ??= start
+        value += parts[0]
+      }
+      last = end
+    }
+    words(last)
+    return out
+  }
+
+  /** @param {boolean} isElement whether they stand right between the tags of an element, and not in a block */
+  children(nodes, isElement) {
+    const out = []
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]
+      const [start, end] = offsetOf(node.sourceSpan)
+      const kind = kindOf(node)
+      if (kind === 'Text') out.push(...this.texts(node, isElement))
+      else if (kind === 'Comment') out.push(this.container({ type: 'JSXEmptyExpression', raw: node.value, ...this.at(start, end) }, start, end))
+      else if (kind === 'Expansion') out.push(this.container(this.opaque(start, end), start, end))
+      else if (kind === 'LetDeclaration') out.push(this.named(node))
+      else if (kind === 'Block') {
+        const parts = this.partsOf(nodes, i)
+        i = parts.last
+        out.push(...(this.flat ? this.plainBlocks(parts.all) : [this.block(parts.all)]))
+      } else if (node.attrs) out.push(this.element(node))
+    }
+    return out
+  }
+
+  /** `@let total = price * count;` */
+  named(node) {
+    const [start, end] = offsetOf(node.sourceSpan)
+    const place = this.at(start, end)
+    const [from, to] = offsetOf(node.valueSpan)
+    return { type: 'VariableDeclaration', kind: 'const', declarations: [{ type: 'VariableDeclarator', id: this.name(node.name, node.nameSpan.start.offset), init: this.expression(from, to), ...place }], ...place }
+  }
+
+  /** A block with all that go on with it: `@if`, `@else if`, `@else`. */
+  partsOf(nodes, first) {
+    const kindOfBlock = ({ name }) => name.replace(/\s+/g, ' ')
+    const next = { if: /^else( if)?$/, for: /^empty$/, defer: /^(placeholder|loading|error)$/ }[kindOfBlock(nodes[first])]
+    const all = [nodes[first]]
+    let last = first
+    for (let i = first + 1; next && i < nodes.length; i++) {
+      const isOne = kindOf(nodes[i]) === 'Block' && next.test(kindOfBlock(nodes[i]))
+      if (isOne) all.push(nodes[i]), (last = i)
+      else if (kindOf(nodes[i]) !== 'Comment' && !isBlank(nodes[i])) break
+    }
+    return { all: all.map((node) => this.part(node, kindOfBlock(node))), last }
+  }
+  part(node, name) {
+    const [start, end] = offsetOf(node.sourceSpan)
+    const [, open] = offsetOf(node.startSourceSpan)
+    const close = node.endSourceSpan ? node.endSourceSpan.start.offset : end
+    return { name, node, start, end, open, close, said: node.parameters.map(({ expression, sourceSpan }) => ({ text: expression, start: sourceSpan.start.offset, end: sourceSpan.end.offset })), nodes: node.children }
+  }
+
+  /** What a part of a block shows: the only thing that stands in it, or all of them side by side. */
+  shown({ open, close, nodes }, isRow = false) {
+    const units = nodes.filter((n) => !isBlank(n) && kindOf(n) !== 'Comment')
+    if (!isRow && units.length === 1 && !/^(Text|LetDeclaration)$/.test(kindOf(units[0]))) {
+      const [one] = this.children(units, false)
+      if (one) return one.type === 'JSXExpressionContainer' ? one.expression : one
+    }
+    const bounds = (type, from, to) => ({ type, ...this.at(from, to) })
+    return hidden({ type: 'JSXFragment', openingFragment: bounds('JSXOpeningFragment', open, open), closingFragment: bounds('JSXClosingFragment', close, close), children: this.children(nodes, false), ...this.at(open, close) }, { isBlock: true })
+  }
+
+  /** What a block asks: `user(); as one`. */
+  asked(said) {
+    const [test, ...rest] = said
+    const as = rest.map(({ text, start }) => ({ start, name: text.match(/^as\s+([\w$]+)/)?.[1] })).find(({ name }) => name)
+    return { test: test ? this.expression(test.start, test.end) : null, names: as ? [this.name(as.name, this.code.indexOf(as.name, as.start + 2))] : [] }
+  }
+
+  block(parts) {
+    const [first] = parts
+    const place = this.at(first.start, parts.at(-1).end)
+    const whole = (expression) => ({ type: 'JSXExpressionContainer', expression: { ...expression, ...place }, ...place })
+    if (first.name === 'if') return this.choice(parts, whole, parts.map(({ said }) => this.asked(said)))
+    if (first.name === 'switch') {
+      const [on] = first.said
+      const by = on ? this.expression(on.start, on.end) : this.opaque(first.start, first.open)
+      const cases = first.nodes.filter((n) => kindOf(n) === 'Block').map((n) => this.part(n, n.name))
+      if (!cases.length) return whole(by)
+      const asked = cases.map(({ name, said: [one] }) => ({ test: name === 'default' || !one ? null : { type: 'BinaryExpression', operator: '===', left: by, right: this.expression(one.start, one.end), ...this.at(one.start, one.end) }, names: [] }))
+      return this.choice(cases, whole, asked, true)
+    }
+    if (first.name === 'for') {
+      const [head, ...rest] = first.said
+      const [, name, gap] = head?.text.match(/^\(?\s*([\w$]+)(\s+of\s+)/) ?? []
+      const others = rest.filter(({ text }) => /^let\s/.test(text)).flatMap(({ text, start }) => [...text.matchAll(/([\w$]+)\s*=(?!=)/g)].map((m) => this.name(m[1], start + m.index)))
+      const track = rest.find(({ text }) => /^track\s/.test(text))
+      const from = name ? head.start + head.text.indexOf(name) : first.start
+      const list = name ? this.expression(from + name.length + gap.length, head.end) : this.opaque(first.start, first.open)
+      const params = [...(name ? [this.name(name, from)] : []), ...others, ...['$index', '$count', '$first', '$last', '$even', '$odd'].map(id)]
+      const call = { ...this.eachOf(list, params, this.shown(first), track && { each: this.expression(track.start + track.text.match(/^track\s+/)[0].length, track.end) }), ...this.at(first.start, first.end) }
+      if (!parts[1]) return whole(call)
+      const empty = this.shown(parts[1])
+      const both = whole({ type: 'LogicalExpression', operator: '??', left: call, right: empty })
+      if (empty.type === 'JSXElement') hidden(empty, { branch: { start: parts[1].start, end: parts[1].end, first: false, test: null, next: null, single: false, whole: both } })
+      return both
+    }
+    // `@defer` with what is there until it comes, and any block that only a newer Angular knows.
+    const fn = (body) => ({ type: 'ArrowFunctionExpression', params: [], body, ...this.at(body.start, body.end) })
+    return whole({ type: 'AwaitedExpression', argument: { type: 'NullLiteral', ...this.at(first.start, first.start) }, ways: parts.map((part) => fn(this.shown(part, true))) })
+  }
+
+  /** The parts of a block of which the page shows one. */
+  choice(parts, whole, asked, isSwitch = false) {
+    const end = parts.at(-1).end
+    const shown = parts.map((part) => this.shown(part))
+    const made = parts.reduceRight((rest, part, i) => {
+      const { test, names } = asked[i]
+      if (names.length) hidden(shown[i], { params: names })
+      if (!test && !isSwitch) return shown[i]
+      const range = this.at(part.start, end)
+      const by = test ?? this.opaque(part.start, part.open)
+      return rest || parts.length > 1
+        ? { type: 'ConditionalExpression', test: by, consequent: shown[i], alternate: rest ?? { type: 'NullLiteral', ...this.at(end, end) }, ...range }
+        : { type: 'LogicalExpression', operator: '&&', left: by, right: shown[i], ...range }
+    }, null)
+    const container = whole(made)
+    const say = ({ said }) => (said.length ? said.map(({ text }) => text).join('; ') : null)
+    shown.forEach((one, i) => {
+      if (one.type !== 'JSXElement') return
+      const [part, next] = [parts[i], parts[i + 1]]
+      hidden(one, { branch: { start: part.start, end: part.end, first: i === 0, isSwitch, test: part.said[0]?.text ?? null, next: next ? { end: next.open, test: say(next) } : null, single: parts.length === 1, whole: container } })
+    })
+    return container
+  }
+
+  /** For a comparison of two versions a block is a tag like any other, with its parts in it. */
+  plainBlocks(parts) {
+    return parts.map(({ name, node, start, end, open, close, said }) => hidden({
+      type: 'JSXElement', ...this.at(start, end),
+      openingElement: { type: 'JSXOpeningElement', name: { type: 'JSXIdentifier', name: `@${name}`, ...this.at(...offsetOf(node.nameSpan)) }, attributes: said.map(({ text, start, end }) => ({ type: 'JSXDirective', raw: text.replace(/\s+/g, ' '), ...this.at(start, end) })), selfClosing: false, ...this.at(start, open) },
+      closingElement: { type: 'JSXClosingElement', ...this.at(close, end) },
+      children: this.children(node.children, false),
+    }, { unmarked: true }))
+  }
+}
+
+/** The names that a template takes from elsewhere: all classes that its tags stand for, as an import of them would have it. `meant` tells that nobody has written it. */
+const importsOf = (used, file) => [...used.values()].map(({ name, file: home, source }) => ({ local: name, imported: name, source: source ?? path.posix.relative(path.posix.dirname(file), home).replace(/^(?!\.\.?\/)/, './').replace(/\.[cm]?ts$/, ''), typeOnly: false, meant: true }))
+
+/** The value of a member as the page has it: `computed(() => …)` is what the function gives. */
+const settled = (value) => (value?.type === 'CallExpression' && /^(computed|linkedSignal)$/.test(value.callee.name) && /Function/.test(value.arguments[0]?.type) ? value.arguments[0] : value)
+/** A member of a class as a line of a function. */
+function lineOf(member) {
+  const { start, end, loc, key, leadingComments } = member
+  const place = { start, end, loc, leadingComments }
+  if (member.type === 'ClassMethod') return { type: 'FunctionDeclaration', id: member.kind === 'constructor' ? null : key, params: member.params.map((p) => p.parameter ?? p), body: member.body, ...place }
+  if (member.type === 'ClassProperty' && key.type === 'Identifier') {
+    const value = settled(member.value) ?? null
+    return { type: 'VariableDeclaration', kind: value ? 'const' : 'let', declarations: [{ type: 'VariableDeclarator', id: key, init: value, start, end, loc }], ...place }
+  }
+  return { type: 'ExpressionStatement', expression: member.value ?? { type: 'NullLiteral', start: end, end, loc }, ...place }
+}
+
+/** The place for a mark of the tag that a component stands in: a note in its settings. The tag itself is written by whoever uses it. */
+const NOTED = / \/\* data-tsv="([^"]*)" \*\//y
+
+/**
+ * The tag that a component stands in. It is no part of its template, but of what the page shows of it: `host: { class: 'block' }` says what it looks like.
+ * @param {{ open: number, close: number, nodes: object[] } | null} part its template, when that is in this file
+ */
+function hostElement(one, markup, part) {
+  const { code } = markup
+  const { by, meta } = one
+  const [way] = readSelector(textOf(said(meta, 'selector')))
+  const tag = way?.tag ?? usualTag(one.name)
+  const place = markup.at(by.start, one.node.end)
+  const nameAt = markup.at(by.start, by.start + 1)
+  const attrs = hostOf(one).flatMap(({ name: written, value, member, made, start, end }) => {
+    const { kind, name } = signOf(written)
+    if (kind === 'on' || kind === 'none') return []
+    const at = markup.at(start, end)
+    // In the settings of a class a new one may stand beside it.
+    const attr = (name, given) => hidden({ type: 'JSXAttribute', name: { type: 'JSXIdentifier', name, ...markup.at(start, start + 1) }, value: given, ...at }, { isSetting: Boolean(value) })
+    const isText = textOf(value) !== null
+    if (kind === 'said') return value ? [attr(attrName(name), value.type === 'StringLiteral' ? value : markup.container(value, value.start, value.end))] : []
+    const [from, to] = isText ? [value.start + 1, value.end - 1] : [start, end]
+    const given = made?.body ?? (isText ? markup.expression(from, to) : member?.type === 'ClassProperty' ? settled(member.value) : member ? { type: 'Identifier', name: member.key?.name, ...markup.at(member.key.start, member.key.end) } : value)
+    if (!given) return []
+    const [, cls] = name.match(/^class\.(.+)$/) ?? []
+    if (cls) return [hidden({ type: 'JSXDirective', raw: code.slice(start, end), expression: given, ...at }, { toggles: { name: cls, write: null }, isSetting: Boolean(value) })]
+    if (/^(style\.|@|animate\.)/.test(name)) return []
+    return [attr(/^(class|className|ngClass)$/.test(name) ? 'className' : attrName(name.replace(/^attr\./, '')), markup.container(given, given.start, given.end))]
+  })
+  const markAt = meta ? meta.start + 1 : null
+  if (markAt !== null) {
+    NOTED.lastIndex = markAt
+    const mark = NOTED.exec(code)
+    if (mark) attrs.push({ type: 'JSXAttribute', name: { type: 'JSXIdentifier', name: 'data-tsv' }, value: { type: 'StringLiteral', value: mark[1], ...markup.at(markAt, NOTED.lastIndex) }, ...markup.at(markAt + 1, NOTED.lastIndex) })
+  }
+  const [open, close] = part ? [part.open, part.close] : [by.end, by.end]
+  return hidden({
+    type: 'JSXElement', ...place,
+    openingElement: { type: 'JSXOpeningElement', name: { type: 'JSXIdentifier', name: tag, ...nameAt }, attributes: attrs, selfClosing: false, ...markup.at(open, open) },
+    closingElement: { type: 'JSXClosingElement', ...markup.at(close, close) },
+    children: part ? markup.children(part.nodes, true) : [],
+  }, { isComponent: false, unmarked: true, isHost: true, markAt, settings: meta, by: one.name })
+}
+
+/** What a class shows: its template, in the tag that it stands in when that has something of its own to show. */
+function shownBy(one, markup, part, isDressed) {
+  const units = part?.nodes.filter((n) => !isBlank(n) && kindOf(n) !== 'Comment') ?? []
+  if (isDressed || !part || !units.length || units.some((n) => /^(Text|Expansion)$/.test(kindOf(n)) || /^ng-content$/.test(n.name))) return hostElement(one, markup, part)
+  return markup.shown(part, true)
+}
+
+/** The template that stands in the settings of a class, and the quotes around it. */
+function templateOf({ meta }) {
+  const node = said(meta, 'template')
+  return node && textOf(node) !== null ? { start: node.start + 1, end: node.end - 1 } : null
+}
+
+/** Code with classes of Angular in it. Each class that shows something is a function here. */
+function parseClasses(code, file, flat) {
+  const ast = readCode(code)
+  const all = classesIn(ast).filter(({ kind }) => /^(Component|Directive)$/.test(kind))
+  const used = new Map()
+  const [quoted, strings] = [[], []]
+  /** @type {Map<object, object>} */
+  const made = new Map()
+  for (const one of all) {
+    const at = templateOf(one)
+    const isDressed = hostOf(one).some(({ name }) => /^\[?(class|className|ngClass)(\]|\.|$)/.test(name))
+    if (!at && !isDressed) continue
+    const markup = new Markup(code, { flat, near: tags().classes.get(`${file}#${one.name}`)?.uses })
+    const part = at && { open: at.start, close: at.end, nodes: markup.nodes(at.start, at.end, true) }
+    if (at) strings.push({ ...at, quote: code[at.start - 1] })
+    if (flat) {
+      if (part) said(one.meta, 'template') && replaceValue(one.meta, 'template', hidden({ type: 'JSXFragment', openingFragment: markup.at(at.start - 1, at.start), closingFragment: markup.at(at.end, at.end + 1), children: markup.children(part.nodes, false), ...markup.at(at.start - 1, at.end + 1) }, { isBlock: true }))
+      continue
+    }
+    const place = markup.at(one.by.start, one.node.end)
+    const params = paramsOf(one)
+    for (const member of one.node.body.body) plain(member)
+    const shown = shownBy(one, markup, part, isDressed)
+    const body = hidden({ type: 'BlockStatement', body: [...one.node.body.body.map(lineOf), { type: 'ReturnStatement', argument: shown, start: shown.start, end: shown.end, loc: shown.loc }], directives: [], ...place }, { sfc: true })
+    made.set(one.node, hidden({ type: 'FunctionDeclaration', id: one.node.id, body, leadingComments: one.line.leadingComments, ...place }, { params, kind: one.kind, settings: one.meta, uses: markup.used }))
+    for (const [name, two] of markup.used) used.set(name, two)
+    quoted.push(...markup.quoted)
+  }
+  if (flat || !made.size) return ast
+  ast.program.body = ast.program.body.map((line) => (made.has(line) ? made.get(line) : line.declaration && made.has(line.declaration) ? { ...line, declaration: made.get(line.declaration) } : line))
+  const [main] = made.values()
+  return hidden(ast, { sfc: { lang: 'angular', name: main.id.name, options: null, uses: used, quoted, strings, setup: null, plain: null, template: null, head: 0, importEnd: null, imports: importsOf(used, file).filter((i) => !topNames(ast).has(i.local)) } })
+}
+function replaceValue(object, name, value) {
+  for (const p of object.properties) if ((p.key?.name ?? p.key?.value) === name) p.value = value
+}
+
+/** A template in a file of its own. What its class takes from outside is known from there. */
+function parseTemplate(code, file, flat) {
+  const by = tags().of(file)
+  const markup = new Markup(code, { flat, near: by?.uses })
+  const nodes = markup.nodes(code.startsWith('\uFEFF') ? 1 : 0, code.length, false)
+  const all = markup.at(0, code.length)
+  const fileOf = (body) => ({ type: 'File', program: { type: 'Program', sourceType: 'module', directives: [], body, ...all }, comments: [], ...all })
+  if (flat) {
+    // Words between blocks are no lines of code, so they stand in something that may hold them.
+    const lines = markup.children(nodes.filter((n) => !isBlank(n)), false).map((node) => (node.type === 'JSXElement' ? node : { type: 'ExpressionStatement', expression: node, start: node.start, end: node.end, loc: node.loc }))
+    return fileOf(lines)
+  }
+  const own = nodes.filter((n) => !isBlank(n))
+  // Blank lines around it are the ends of the file, and not a place between its blocks.
+  const [from, to] = own.length ? [own[0].sourceSpan.start.offset, Math.max(...own.slice(-1).map((n) => markup.children([n], false).at(-1)?.end ?? n.sourceSpan.end.offset))] : [0, code.length]
+  const shown = markup.shown({ open: from, close: to, nodes: own.length ? nodes.slice(nodes.indexOf(own[0]), nodes.indexOf(own.at(-1)) + 1) : [] }, true)
+  const name = by?.name ?? nameOfTemplate(file)
+  // What its class has is known here, and nowhere else.
+  const body = hidden({ type: 'BlockStatement', body: [{ type: 'ReturnStatement', argument: shown, start: from, end: to, loc: markup.at(from, to).loc }], directives: [], ...all }, { sfc: true, made: by?.members ?? [] })
+  const fn = hidden({ type: 'FunctionDeclaration', id: id(name), body, ...all }, { params: by?.params ?? [], kind: 'Component', uses: markup.used })
+  return hidden(fileOf([fn]), { types: by?.types(), sfc: { lang: 'angular', name, options: null, uses: markup.used, quoted: markup.quoted, strings: [], setup: null, plain: null, template: { start: from, end: to }, head: 0, importEnd: null, by, imports: importsOf(markup.used, file) } })
+}
+
+/**
+ * @param {boolean} [flat] only what stands in the file, one after another, for a comparison of two versions
+ * @returns {object} the file as a tree of Babel. `sfc` tells where its parts are. A file of code without anything to show has none
+ */
+export const parseAngular = (code, file, flat = false) => (isTemplate(file) ? parseTemplate : parseClasses)(code, file, flat)

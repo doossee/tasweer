@@ -6,8 +6,8 @@ import { spaceAt } from './locales.js'
 const { posix } = path
 export const CODE = /\.([cm]?[jt]sx?|vue|svelte|astro)$/
 const STYLES = /\.(css|scss|sass|less)$/
-/** What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`. In a patch it looks the same. */
-const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*)(["'])([^"'\n]+)\2/g
+/** What code takes from other files: `from './a'`, `import '@/a.css'`, `import('./a')`, `require('./a')`, and in Angular `templateUrl: './a.html'`. In a patch it looks the same. */
+const TAKEN = /(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew URL\(\s*|\b(?:templateUrl|styleUrls?)\s*:\s*\[?\s*)(["'])([^"'\n]+)\2/g
 
 /** The file that something is in: an element by its id, a component by its key, or the file itself. */
 export const fileOf = (at) => at.split('#')[0].replace(/:[^:]+:\d+$/, '')

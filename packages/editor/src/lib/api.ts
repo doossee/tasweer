@@ -147,6 +147,8 @@ export type ComponentInfo = {
   usages: string[]
   cva: Cva | null
   slot: Slot | null
+  /** The block that is the look of its own tag, where a framework puts a component into one: in Angular. */
+  host?: string
   empty: boolean
   /** False when it drops a className given from outside. */
   takesClass: boolean

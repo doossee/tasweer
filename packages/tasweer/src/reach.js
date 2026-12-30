@@ -153,7 +153,8 @@ export function reach(from, node, to, place) {
   const before = from.file === to.file ? wayToPlace(from, place) : []
   const { owner } = elementAt(to, place) ?? {}
   const fn = to.components.get(owner)?.fn
-  const used = references(node)
+  // A tag of Angular is no name of the code: which component it stands for is known by its selector.
+  const used = references(node).filter(({ name }) => !from.sfc?.uses?.has(name))
   const uses = new Map()
   const take = (found) => found.forEach(({ name, type }) => top.has(name) && uses.set(name, type && (uses.get(name) ?? true)))
   const hooks = []

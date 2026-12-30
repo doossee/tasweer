@@ -5,7 +5,7 @@ import { preview } from '../draft.js'
 import { parseModule } from '../parse.js'
 import { holdsElements } from '../react.js'
 import { isSheet, tailwindOf, withDrafts, withSource } from '../styles.js'
-import { changedAt, changedFor } from './copies.js'
+import { changedAt, changedFor } from '../copies.js'
 
 const posix = (file) => file.split(path.sep).join('/')
 

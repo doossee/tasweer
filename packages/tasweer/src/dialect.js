@@ -1,5 +1,6 @@
 // How the markup of a file is written: attributes, words, whole pieces. A React component writes JSX, and Vue, Svelte and Astro have ways of their own.
 import MagicString from 'magic-string'
+import { writtenAs } from './angularfile.js'
 import { children, parseSource } from './nodes.js'
 
 /** Attributes of a drawing that have a dash in a file and a capital in React. All others with a capital are the drawing's own: `viewBox`. */
@@ -13,7 +14,7 @@ const dashed = (name) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCa
 export const quotedIn = (value, quote = '"') => quote + (quote === '"' ? value.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : value.replace(/&/g, '&amp;').replace(/'/g, '&#39;')) + quote
 
 /**
- * @typedef {'jsx' | 'vue' | 'svelte' | 'astro'} Lang
+ * @typedef {'jsx' | 'vue' | 'svelte' | 'astro' | 'angular'} Lang
  * @typedef {boolean | 'jsx'} Kind whether a tag is one of a component. In a file of Astro it may be one of React, and then it is 'jsx'
  * @typedef {object} Dialect
  * @property {Lang} lang
@@ -23,6 +24,7 @@ export const quotedIn = (value, quote = '"') => quote + (quote === '"' ? value.r
  * @property {(code: string) => string} code code for a place in an attribute
  * @property {(value: string) => string} words words between tags
  * @property {(jsx: string, theirs?: Set<string>) => string} markup markup that was made for React. `theirs` are names of components in it that are of React themselves
+ * @property {(name: string) => { tag: string, text: string, ends: boolean }} [tag] how the tag of a component is written where it is not its name: all that it begins with, and whether it needs an end of its own when there is nothing in it
  */
 
 /** @type {Dialect} */
@@ -41,11 +43,11 @@ const jsx = {
 }
 
 /** Writes every part of a piece of JSX the way another dialect has it. `spread` and `value` are what it does with code. */
-function rewritten(jsx, { attr, bound, words }, { spread, value, theirs = new Set() }) {
+function rewritten(jsx, { attr, bound, words, tag }, { spread, value, theirs = new Set() }) {
   const s = new MagicString(jsx)
   const slice = (node) => jsx.slice(node.start - 3, node.end - 3)
   const put = (node, text) => s.overwrite(node.start - 3, node.end - 3, text)
-  const visit = (node, isComponent) => {
+  const visit = (node, isComponent, isDrawn) => {
     if (node.type === 'JSXOpeningElement') isComponent = node.name.type !== 'JSXIdentifier' || (/^[A-Z]/.test(node.name.name) && (theirs.has(node.name.name) ? 'jsx' : true))
     if (node.type === 'JSXAttribute') {
       const name = node.name.name.name ? `${node.name.namespace.name}:${node.name.name.name}` : node.name.name
@@ -59,9 +61,15 @@ function rewritten(jsx, { attr, bound, words }, { spread, value, theirs = new Se
       return put(node, e.type === 'StringLiteral' ? words(e.value) : value(slice(e)))
     }
     if (node.type === 'JSXSpreadAttribute') return put(node, spread(slice(node.argument)))
-    for (const child of children(node)) visit(child, isComponent)
+    if (tag && /^JSX(Open|Clos)ingElement$/.test(node.type)) {
+      const { name } = node.name
+      const own = tag(name)
+      if (own.text !== name) put(node.name, node.type === 'JSXOpeningElement' ? own.text : own.tag)
+      if (node.selfClosing && !isDrawn && own.ends) s.overwrite(node.end - 3 - jsx.slice(0, node.end - 3).match(/\s*\/>$/)[0].length, node.end - 3, `></${own.tag}>`)
+    }
+    for (const child of children(node)) visit(child, isComponent, isDrawn || node.openingElement?.name.name === 'svg')
   }
-  for (const child of parseSource(`(<>${jsx}</>)`).program.body[0].expression.children) visit(child, false)
+  for (const child of parseSource(`(<>${jsx}</>)`).program.body[0].expression.children) visit(child, false, false)
   return s.toString()
 }
 
@@ -161,7 +169,46 @@ const astro = {
   markup: (jsx, theirs) => rewritten(jsx, astro, { spread: (code) => `{...${code}}`, value: (code) => `{${code}}`, theirs }),
 }
 
-export const dialects = { jsx, vue, svelte, astro }
+/** Letters that begin something else in a template of Angular: a value, a block. */
+export const noSigns = (text) => text.replace(/[{}]|@(?=[a-z])/gi, (sign) => ({ '{': '&#123;', '}': '&#125;', '@': '&#64;' })[sign])
+const nameInAngular = (name, isComponent) =>
+  NAMES[name]
+  ?? (isComponent ? name
+  : DASHED.test(name) ? dashed(name)
+  : /^(autoComplete|crossOrigin|fetchPriority|referrerPolicy|spellCheck)$/.test(name) ? name.toLowerCase()
+  : name)
+/** What the browser knows only as an attribute, and has no property for. */
+const isOnlyAttr = (name) => /-|^(role|for|d|viewBox|fill|stroke|x\d?|y\d?|r|c[xy]|points|transform)$/.test(name)
+/** @type {Dialect} */
+const angular = {
+  lang: 'angular',
+  classWord: 'class',
+  attr(name, value, isComponent = false) {
+    const own = nameInAngular(name, isComponent)
+    // What a component takes has a kind, and an attribute without a value is an empty string.
+    if (value === true) return isComponent && !/^(aria|data)-/.test(own) ? `[${own}]="true"` : SMALL.test(own) ? own.toLowerCase() : own
+    return typeof value === 'string' || (typeof value === 'number' && !isComponent) ? `${SMALL.test(own) && !isComponent ? own.toLowerCase() : own}=${noSigns(quotedIn(String(value)))}` : `[${isOnlyAttr(own) && !isComponent ? `attr.${own}` : own}]="${betweenQuotes(JSON.stringify(value))}"`
+  },
+  bound(name, code, isComponent = false) {
+    // It is told what to do, and not given a function that does it.
+    if (/^on[A-Z]/.test(name)) return `(${isComponent ? name[2].toLowerCase() + name.slice(3) : name === 'onDoubleClick' ? 'dblclick' : name.slice(2).toLowerCase()})="${betweenQuotes(code.replace(/^\(\)\s*=>\s*(?!\{)/, ''))}"`
+    if (!isComponent && /^-?\d+(\.\d+)?$/.test(code)) return angular.attr(name, code)
+    const own = nameInAngular(name, isComponent)
+    const style = own === 'style' && !isComponent && code.startsWith('{') ? styleIn(code) : null
+    return style ? `style=${quotedIn(style)}` : `[${isOnlyAttr(own) && !isComponent ? `attr.${own}` : own}]="${betweenQuotes(code)}"`
+  },
+  code: betweenQuotes,
+  words: (value) => noSigns(value.replace(/&/g, '&amp;').replace(/</g, '&lt;')),
+  tag(name) {
+    if (!/^[A-Z]/.test(name)) return { tag: name, text: name, ends: !/-|^(svg|area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(name) }
+    const { tag = name, attrs = [], classes = [] } = writtenAs(name) ?? {}
+    // Only a tag that the browser does not know may end right away.
+    return { tag, text: [tag, ...attrs.map(([key, value]) => (value ? `${key}=${quotedIn(value)}` : key)), ...(classes.length ? [`class="${classes.join(' ')}"`] : [])].join(' '), ends: !/-|^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(tag) }
+  },
+  markup: (jsx) => rewritten(jsx, angular, { spread: (code) => `[ngClass]="${betweenQuotes(code)}"`, value: (code) => `{{ ${code} }}` }),
+}
+
+export const dialects = { jsx, vue, svelte, astro, angular }
 /** The dialect of a file of the code. @returns {Lang} */
 export const langOf = (mod) => mod.sfc?.lang ?? 'jsx'
 /** Whether code among the markup is an expression that may have markup in it again. */

@@ -13,7 +13,6 @@ import { plainDisputes } from './disputes.js'
 import { pictureFrom } from './elsewhere.js'
 import { hostIn } from './front.js'
 import { git } from './git.js'
-import { HEAD } from './head.js'
 import { isSet } from './icons.js'
 import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
@@ -836,7 +835,7 @@ export async function openDesk(host, settings = {}) {
       return bytes === null || digest(bytes) !== given.get(file)
     }
     // Phrases find their own way to the page.
-    const isGiven = (file) => publicDir && path.join(root, file).startsWith(publicDir + path.sep) && !mayHold(file)
+    const isGiven = (file) => project.given.some(({ folder }) => file.startsWith(`${folder}/`)) && !mayHold(file)
     if (files.some((file) => isGiven(file) && isOther(file))) host.reload()
   }
   project.loaded = () => host.loaded().flatMap((file) => (isProse(file) ? project.rel(path.normalize(file)) : []))
@@ -1331,7 +1330,7 @@ export async function openDesk(host, settings = {}) {
 
   /** A file of the project has come, gone or changed. */
   const seen = (event, file) => {
-    if (!file.startsWith(project.src) && project.rel(file) !== HEAD) return
+    if (!file.startsWith(project.src) && project.rel(file) !== project.head) return
     // With a file that has come or gone an import may lead elsewhere.
     if (event !== 'change') project.resolved.clear()
     tell('message')
@@ -1373,11 +1372,11 @@ export async function openDesk(host, settings = {}) {
       const { behind, plain = (same) => same } = project.known
       const [way, said] = plain(url.pathname + url.search).split(/[?#]/)
       const at = decoded(way.replace(base, ''))
-      const shared = publicDir && project.rel(path.join(publicDir, at))
+      const shared = project.givenAt(at)
       /** By its place in the code. */
       const own = behind ? behind(way) : at.slice(1)
       // A picture of the drafts. One that has just been written the site may not know yet.
-      const shown = isPicture(at) && !url.searchParams.has('import') && [shared, own].find((file) => file && project.holds(file))
+      const shown = isPicture(at) && !url.searchParams.has('import') && [...shared, own].find((file) => file && project.holds(file))
       if (shown) {
         const bytes = project.bytes(shown)
         if (!new URLSearchParams(said).has('v')) given.set(shown, digest(bytes))
@@ -1386,9 +1385,9 @@ export async function openDesk(host, settings = {}) {
           return res.end(bytes)
         }
       }
-      if (shared && mayHold(shared)) phrases.take(shared, project.shownText(shared))
+      for (const file of shared) if (mayHold(file)) phrases.take(file, project.shownText(file))
       // The page may also have asked for the address of a text in the code, and then for the text.
-      const text = [shared, own && isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
+      const text = [...shared, own && isProse(own) && !url.search ? own : null].find((file) => file && !isPicture(file) && !project.isModule(file) && (project.trial.has(file) || project.edits.some((e) => e.file === file)))
       if (text) {
         res.writeHead(200, { 'content-type': text.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         return res.end(project.shownText(text))
