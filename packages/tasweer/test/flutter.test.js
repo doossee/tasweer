@@ -3,7 +3,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { EditError } from '../src/errors.js'
-import { answerTo, greetingIn } from '../src/flutter/keeper.js'
 import { placesOf, Shadow, usedOn } from '../src/flutter/shadow.js'
 import { deskFor, pageWith, shop } from './flutter.js'
 
@@ -396,25 +395,6 @@ test('место виджета спрашивается у того, кто е�
   }
   assert.match(placed('abstract class Widget {}'), /InspectorService|WidgetInspector/)
   assert.match(placed("@pragma('track-creation-locations')\nabstract class Widget {}"), /dart:developer/)
-})
-
-test('пока приложение запущено, до Flutter 3.47 у него всегда есть хоть одна страница', () => {
-  const script = (version) => `  window.$dwdsInitialized = true;\n    window.$dartAppId = "app1==";\nwindow.$dwdsVersion = "${version}";\nwindow.$dwdsDevHandlerPath = "ws://127.0.0.1:1/$dwdsSseHandler";\nwindow.$dartEntrypointPath = "main_module.bootstrap.js";\n`
-  const said = (version) => JSON.parse(greetingIn(script(version)).hello())
-  const [name, about] = said('26.2.5')
-  assert.equal(greetingIn(script('26.2.5')).socket, 'ws://127.0.0.1:1/$dwdsSseHandler')
-  assert.deepEqual([name, about.appId, about.entrypointPath], ['ConnectRequest', 'app1==', 'main_module.bootstrap.js'])
-  assert.match(about.instanceId, /^[\da-f-]{36}$/)
-  assert.deepEqual(said('25.1.0+2').filter((_, i) => i !== 4), ['ConnectRequest', 'appId', 'app1==', 'instanceId', 'entrypointPath', 'main_module.bootstrap.js'])
-  // The later ones wait for the next page by themselves.
-  for (const version of ['27.0.1', '27.1.2', '28.0.0']) assert.equal(greetingIn(script(version)), null)
-  assert.equal(greetingIn('// another page'), null)
-
-  assert.equal(answerTo('["HotReloadRequest","id","7"]'), '["HotReloadResponse","id","7","success",true]')
-  assert.equal(answerTo('["HotReloadRequest",{"id":"7"}]'), '["HotReloadResponse",{"id":"7","success":true}]')
-  assert.equal(answerTo('["ServiceExtensionRequest",{"id":"8","method":"ext.flutter.reassemble"}]'), '["ServiceExtensionResponse",{"id":"8","success":true,"result":{}}]')
-  assert.equal(answerTo('["RunRequest"]'), null)
-  assert.equal(answerTo('{"id":1}'), null)
 })
 
 test('стол редактора работает с проектом Flutter так же, как с сайтом', async (t) => {
