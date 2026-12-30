@@ -150,6 +150,14 @@ test('условие и список в файле Astro остаются вер
   change('  <!-- Start -->\n', '  <p>New</p>\n  <!-- Start -->\n', { type: 'insert', place: { before: 'section' }, code: '<p>New</p>', needs: [] })
 })
 
+test('блоки без общего тега вокруг меняются местами друг с другом, а не с тем, что внутри первого', () => {
+  for (const head of ['', '---\nconst a = 1\n---\n\n']) {
+    const { elements } = parseModule('src/pages/tea.astro', `${head}<header><h1>A</h1><nav>B</nav></header>\n<main>C</main>\n`)
+    const [header, h1, nav, main] = [...elements.values()]
+    assert.deepEqual([header.list === main.list, h1.list === nav.list, header.list === h1.list], [true, true, false])
+  }
+})
+
 test('блок говорит сам, на каком месте компонента Astro он стоит', () => {
   change('    <em slot', '    <b slot="actions">New</b>\n    <em slot', { type: 'insert', place: { before: 'em' }, code: '<b>New</b>', needs: [] })
   change('    Words <i>inside</i>\n    <em slot="actions">Go</em>', '    Words <em>Go</em><i>inside</i>', { type: 'move', id: 'em', place: { before: 'i' } })

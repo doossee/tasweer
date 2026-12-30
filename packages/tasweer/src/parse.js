@@ -270,7 +270,8 @@ export function parseModule(file, code, draft = false) {
       owner: ctx.owner,
       parent: ctx.parent?.id ?? null,
       // Blocks that can change places share a `list`; `unit` is the place in it. What an attribute shows, `actions={<Button />}`, is a list of one.
-      list: row ? `${file}:${row.start}` : null,
+      // All that a template holds may begin where its first block does, `<header>…</header><main>…</main>`, and is another list than what is in that one.
+      list: row ? `${file}:${row.start}${row.type === 'JSXFragment' ? ':all' : ''}` : null,
       unit: ctx.unit,
       direct: ctx.unitNode === node,
       moves: Boolean(row && whole && !node.slot),
