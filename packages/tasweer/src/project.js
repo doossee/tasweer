@@ -9,7 +9,7 @@ import { aboutOf, stageAbout } from './about.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
-import { isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
+import { isMute, isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
 import { kindOf } from './drawings.js'
@@ -102,14 +102,19 @@ const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** Undo steps kept with a session. */
 const HISTORY = 50
 
+/** What makes a row or a column of blocks: classes, and styles for a site where no class of Tailwind does anything. */
+const WRAPS = {
+  row: ['flex gap-4', "{ display: 'flex', gap: '1rem' }"],
+  column: ['flex flex-col gap-4', "{ display: 'flex', flexDirection: 'column', gap: '1rem' }"],
+}
+const wrapped = ([classes, style], isMute) => `<div ${isMute ? `style={${style}}` : `className="${classes}"`}>\n  <p>Текст</p>\n</div>`
 /** Blocks that need no component. */
 const BLOCKS = {
-  heading: '<h2 className="text-2xl font-semibold">Заголовок</h2>',
-  text: '<p>Текст</p>',
-  row: '<div className="flex gap-4">\n  <p>Текст</p>\n</div>',
-  column: '<div className="flex flex-col gap-4">\n  <p>Текст</p>\n</div>',
+  heading: (isMute) => `<h2${isMute ? '' : ' className="text-2xl font-semibold"'}>Заголовок</h2>`,
+  text: () => '<p>Текст</p>',
+  row: (isMute) => wrapped(WRAPS.row, isMute),
+  column: (isMute) => wrapped(WRAPS.column, isMute),
 }
-const WRAPS = { row: 'flex gap-4', column: 'flex flex-col gap-4' }
 
 /** Hooks of React and of common packages that keep something for one component. */
 const OWN = /^use(State|TemplateRef|Model|Reducer|Ref|Id|Transition|Optimistic|ActionState|Form|Disclosure|Toggle|Boolean)$/
@@ -1121,14 +1126,21 @@ export class Project {
   hasTailwind() {
     return Boolean(this.cssFile() || this.known.tailwind?.())
   }
+  /** Whether a class does nothing where no sheet of Tailwind has been found, as far as the packages, the settings and the code tell. */
+  isMute() {
+    const packages = textAt(path.join(this.root, 'package.json'))
+    if (this.muted?.packages !== packages) this.muted = { packages, is: isMute(this.root, () => this.files()) }
+    return this.muted.is
+  }
 
   /** The steps of spacing, text and the rest that this project has. */
   theme() {
     const file = this.cssFile()
     const css = file ? readCss(file) : ''
-    const on = this.hasTailwind()
-    if (this.steps?.css !== css || this.steps.value.on !== on) {
-      const value = { ...themeOf(this.root, css), on }
+    const on = Boolean(file || this.known.tailwind?.())
+    const mute = !on && this.isMute()
+    if (this.steps?.css !== css || this.steps.value.on !== on || this.steps.value.mute !== mute) {
+      const value = { ...themeOf(this.root, css), on, mute }
       knowSizes(Object.keys(value.text))
       // With other names of sizes a class may mean something else.
       seen.clear()
@@ -2222,8 +2234,9 @@ export class Project {
       if (/["\\]/.test(edit.classes)) throw new EditError('Недопустимые символы в классах.')
     }
     if (edit.type === 'wrap') {
-      edit.classes = WRAPS[edit.direction]
-      if (!edit.classes) throw new EditError('Неизвестное направление.')
+      if (!Object.hasOwn(WRAPS, edit.direction)) throw new EditError('Неизвестное направление.')
+      const [classes, style] = WRAPS[edit.direction]
+      Object.assign(edit, this.theme().mute ? { style } : { classes })
     }
     if (edit.type === 'replace') {
       const [file, name] = edit.componentKey.split('#')
@@ -2251,7 +2264,7 @@ export class Project {
         edit.needs.push(needOf({ name, source, apart: this.iconApart(live, { name, source }) }, langOf(live)))
         edit.code = tagOf(name, props)
         if (isOfReact(source)) theirs.add(name)
-      } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block] : null
+      } else if (edit.block) edit.code = Object.hasOwn(BLOCKS, edit.block) ? BLOCKS[edit.block](this.theme().mute) : null
       else {
         const [file, name] = edit.componentKey.split('#')
         const home = mods.has(file) ? this.familyOf(mods.get(file), mods) : null

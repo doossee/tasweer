@@ -22,7 +22,7 @@ import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, typ
 import type { Block } from "@/lib/blocks"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, isAfloat, isDeaf, keysOf, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, isAfloat, isDeaf, keysOf, MUTE, ownLook, PLACING, slotOf, usualOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Within } from "@/lib/grips"
@@ -183,6 +183,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const style = useStyle(dom, model)
   const fixed = instance && fixedLook(model, instance)
   const deaf = isDeaf(model, el)
+  const { mute } = model.theme
   const wraps = block.moves && !isAfloat(dom)
 
   return (
@@ -300,9 +301,9 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!custom && !slot && (!deaf || wraps) && (
+      {!custom && !slot && (mute ? !instance : !deaf || wraps) && (
         <PanelSection>
-          {deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
+          {mute ? <FixedLook why={MUTE} ask={`Измени вид ${nameOf(model, el)}: `} actions={actions} /> : deaf ? <PanelNote>{nameOf(model, el)} сам решает, сколько места занять. Оберните его в ряд, и размер и отступы можно будет задать ряду.</PanelNote> : <FixedLook why="Вид этого блока приходит из другого места кода." ask="Измени вид этого блока: " actions={actions} />}
         </PanelSection>
       )}
 
@@ -340,7 +341,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {instance?.system && <NewVariant component={instance} from={look.variant} el={el} actions={actions} />}
+      {!mute && instance?.system && <NewVariant component={instance} from={look.variant} el={el} actions={actions} />}
     </>
   )
 }
@@ -352,6 +353,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   const using = (group: string, value: string) => usages.filter((u) => String(u.props[group] ?? cva!.defaults[group]) === value).length
   const base = cva?.base ?? component.slot
   const fixed = fixedLook(model, component)
+  const { mute } = model.theme
   const fields = (slot: Slot) => (
     <ClassFields key={slot.target} slot={slot} theme={model.theme} colors={model.colors} resolveColor={actions.resolveColor} always={slot === base ? ["radius"] : undefined} onChange={(changes) => actions.stage({ type: "class", target: slot.target, changes })} />
   )
@@ -371,7 +373,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
         const value = values[look[group]] ? look[group] : cva!.defaults[group]
         const slot = values[value]
         return (
-          slot && (
+          !mute && slot && (
             <PanelSection key={group} data-section={group}>
               <PanelTitle title={`${group}: ${value}`}>
                 {propName(group)}: {valueName(value).toLowerCase()}
@@ -387,13 +389,13 @@ export function ComponentInspector({ model, component, look, actions }: { model:
           <PanelNote>Чем варианты отличаются, задано в коде. Здесь меняется то, что у них общее.</PanelNote>
         </PanelSection>
       )}
-      {base && (
+      {!mute && base && (
         <PanelSection data-section="base">
           <PanelTitle>{cva ? "Общее для всех вариантов" : "Вид"}</PanelTitle>
           {fields(base)}
         </PanelSection>
       )}
-      <NewVariant component={component} from={look.variant} actions={actions} />
+      {!mute && <NewVariant component={component} from={look.variant} actions={actions} />}
       {usages.length > 0 && (
         <PanelSection>
           <PanelTitle>Где используется</PanelTitle>

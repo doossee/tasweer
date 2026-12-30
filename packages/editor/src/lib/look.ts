@@ -2,7 +2,7 @@
 import { classKey, propertyOf, splitClass, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Model } from "@/lib/api"
-import { slotOf } from "@/lib/kinds"
+import { MUTE, slotOf } from "@/lib/kinds"
 import { PROPERTIES } from "@/lib/properties"
 import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf } from "@/lib/words"
@@ -41,7 +41,7 @@ export function giveLook(model: Model, taken: Taken, el: ElementInfo, dom: Eleme
   const component = isComponent(model, el) ? el.component : null
   if (component !== taken.component) return component ? `Вид ${nameOf(model, el)} задан внутри него, чужой вид ему не дать` : `Вид ${taken.name} можно дать только другому ${taken.name}`
   const slot = slotOf(model, el, dom)
-  if (!slot && !component) return `Вид «${nameOf(model, el)}» собирается в коде, здесь его не изменить`
+  if (!slot && !component) return model.theme.mute ? MUTE : `Вид «${nameOf(model, el)}» собирается в коде, здесь его не изменить`
   const cva = component ? model.components[component].cva : null
   const now = variantsOf(model, el)
   const props = Object.entries(taken.props).filter(([name, value]) => name in now && now[name] !== value)

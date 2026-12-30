@@ -63,14 +63,36 @@ async function rulesFor({ require, config }, classes) {
 
 /** Whether a file can be the one that Tailwind makes something of. */
 export const isSheet = (file) => /\.(css|scss|pcss|postcss)$/.test(file)
-/** Which version of Tailwind makes something of a style sheet, 3 or 4. Null when none does. Both can be asked for with `@import "tailwindcss/utilities"`. */
+/** Which version of Tailwind makes something of a style sheet, 3 or 4. Null when none does. Both can be asked for with `@import "tailwindcss/utilities"`, or with `@use` in Sass. */
 export function tailwindIn(code, root) {
-  const guess = /@import\s+["']tailwindcss/.test(code) ? 4 : /@tailwind\s+utilities/.test(code) ? 3 : null
+  const guess = /@(?:import|use)\s+["']tailwindcss/.test(code) ? 4 : /@tailwind\s+utilities/.test(code) ? 3 : null
   const mine = guess && own(root, 'tailwindcss')
   return mine ? (mine.major < 4 ? 3 : 4) : guess
 }
 /** The same for a sheet with all the parts that it is made of. Whoever makes it takes those from the disk, and nobody else gets to see them. */
 export const tailwindOf = (code, file, root) => tailwindIn(code, root) ?? tailwindIn(withParts(code, file), root)
+
+/** What makes styles out of the classes in the code: Tailwind, and those that know its classes too. */
+const MAKERS = /tailwind|unocss|windicss|twind/i
+/**
+ * Whether nothing says that a class of Tailwind does anything on a site. Its sheet may be out of our sight, in another package, so it is enough that one of them is installed, or that the packages,
+ * the settings or the code have a word of it.
+ * @param {string} root
+ * @param {() => Iterable<string>} files all files of the code, asked for only when nothing else speaks of it
+ */
+export function isMute(root, files) {
+  const speaks = (file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile() && MAKERS.test(fs.readFileSync(file, 'utf8'))
+  const namesIn = (dir) => (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(dir) : [])
+  for (let dir = root, above = null; dir !== above; above = dir, dir = path.dirname(dir)) {
+    // What a package of a package has asked for lies apart in pnpm and Bun, and without any folder in Yarn.
+    if (['', '.pnpm/node_modules', '.bun/node_modules'].some((at) => namesIn(path.join(dir, 'node_modules', at)).some((name) => MAKERS.test(name)))) return false
+    if (speaks(path.join(dir, 'package.json')) || speaks(path.join(dir, '.pnp.cjs'))) return false
+    if (fs.existsSync(path.join(dir, '.git'))) break
+  }
+  // Among all that could be installed a lock names Tailwind too: the tools of Angular would take it if it were there.
+  const beside = namesIn(root).filter((name) => /\.(html|json|[cm]?[jt]s)$/.test(name) && !/^(package-lock|npm-shrinkwrap)\.json$/.test(name)).map((name) => path.join(root, name))
+  return ![...beside, ...[...files()].filter((file) => /\.(html|css|s[ac]ss|less|styl|p(ost)?css|[cm]?[jt]sx?|vue|svelte|astro)$/.test(file))].some(speaks)
+}
 
 const posix = (file) => file.split(path.sep).join('/')
 /**

@@ -316,7 +316,8 @@ const change = {
     const node = edit.last ? run(mod, element, need(mod.elements, edit.last)) : branch?.by && !branch.single ? branch.whole : element.node
     const seat = langOf(mod) === 'astro' ? (element.node.seat?.raw ?? null) : null
     const tag = isInParagraph(mod, element) ? 'span' : 'div'
-    around(s, mod, node, `<${tag} ${dialectOf(mod).classWord}="${edit.classes}"${seat ? ` ${seat}` : ''}>`, `</${tag}>`, (text) => (seat ? seated(text, null) : text))
+    const { classWord, bound } = dialectOf(mod)
+    around(s, mod, node, `<${tag} ${edit.style ? bound('style', edit.style) : `${classWord}="${edit.classes}"`}${seat ? ` ${seat}` : ''}>`, `</${tag}>`, (text) => (seat ? seated(text, null) : text))
   },
   insert(s, mod, edit) {
     const locals = addImports(s, mod, edit.needs, edit.place)

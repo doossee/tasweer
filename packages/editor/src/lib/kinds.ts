@@ -14,8 +14,11 @@ export const isAfloat = (dom: Element | undefined) => [dom, dom?.firstElementChi
 
 /** It is a component that does nothing with the classes it is given. */
 export const isDeaf = (model: Model, el: ElementInfo) => !el.hasClassName && el.component !== null && !model.components[el.component].takesClass
-/** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else. */
+/** Why the look of a block is not changed here on a site without Tailwind. */
+export const MUTE = "На этом сайте нет Tailwind, а вид здесь меняется его классами."
+/** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else, and when classes do nothing on the site. */
 export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined): Slot | null {
+  if (model.theme.mute) return null
   if (el.className) return wornBy(el.className, dom, Boolean(el.component))
   return el.hasClassName || isDeaf(model, el) ? null : { target: el.id, classes: "" }
 }
@@ -30,6 +33,7 @@ export const rootOf = (model: Model, component: ComponentInfo) => Object.values(
 /** The file of the component has no classes to change its look by. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
 export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
   const { name, system, slot, cva } = component
+  if (model.theme.mute) return { why: MUTE, ask: `Измени вид ${name}: ` }
   if (!system || slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean))) return null
   const root = rootOf(model, component)
   // Variants without classes go on to a component from outside of the project. `Comp` of shadcn is a tag in a variable, and parts of Radix have no look.

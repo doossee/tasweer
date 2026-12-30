@@ -409,7 +409,7 @@ export type Branch = { name: string; remote: string | null }
 export type Change = { id: string; title: string; name: string | null; at: string }
 
 /** Steps of the design system by kind. A number is pixels, or a number without a unit. */
-export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
+export type Theme = { /** Every number is a step of spacing. */ any: boolean; /** There are classes for screens up to a width: `max-sm:p-4`. */ max: boolean; /** One class says how wide and how high: `size-4`. */ pair: boolean; /** The site has Tailwind at all. */ on: boolean; /** Nothing on the site makes styles out of classes, so they are not what its look is changed by. */ mute: boolean } & Record<'spacing' | 'text' | 'radius' | 'leading' | 'tracking' | 'weight' | 'maxW' | 'shadow' | 'font' | 'screens', Record<string, number | string>>
 
 /** What an edit does, and to what. `mark` is the language of words. */
 export type Told = { text: string; mark?: string; about: string }

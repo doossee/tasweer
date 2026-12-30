@@ -363,6 +363,21 @@ export function Home() {
   )
 }
 `
+test('где нет Tailwind, ряд и колонка получаются из стилей, а не из классов', async () => {
+  const added = async (packages) => {
+    const { root, p } = project({ 'package.json': packages, 'src/Home.tsx': 'export const Home = () => (\n  <main>\n    <h1>Hi</h1>\n  </main>\n)\n' })
+    const id = async (tag) => Object.values((await p.model()).elements).find((el) => el.tag === tag).id
+    await stage(p, { type: 'wrap', id: await id('h1'), direction: 'column' })
+    await stage(p, { type: 'insert', block: 'row', place: { into: await id('main') } })
+    await stage(p, { type: 'insert', block: 'heading', place: { into: await id('main') } })
+    const [{ code }] = p.drafted()
+    fs.rmSync(root, { recursive: true })
+    return code.match(/<(div|h2)[^>]*>/g).join(' ')
+  }
+  assert.equal(await added('{}'), "<div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}> <div style={{ display: 'flex', gap: '1rem' }}> <h2>")
+  assert.equal(await added('{ "devDependencies": { "tailwindcss": "4.1.0" } }'), '<div className="flex flex-col gap-4"> <div className="flex gap-4"> <h2 className="text-2xl font-semibold">')
+})
+
 const files = {
   'src/Home.tsx': HOME,
   'src/components/ui/button/button.tsx': 'export const Button = ({ children }) => <button className="px-2">{children}</button>\n',
