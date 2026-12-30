@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverClose, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import { paint } from "@/lib/colors"
-import { colorWords, inCode } from "@/lib/names"
+import { colorWords, inCode, namesake } from "@/lib/names"
 import { SkinContext } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 import { colorName, isToken } from "tasweer/classes"
@@ -19,6 +19,8 @@ type Props = {
   label: string
   title?: string
   look?: "field" | "bare"
+  /** It is about letters, not about what they stand on. */
+  ink?: boolean
   /** Token name, possibly with opacity: "primary/90". Anything else is off the system. */
   value: string
   /** The colour on the page: all that can be seen of one that is off the system, or comes from the blocks around. */
@@ -39,13 +41,13 @@ type Props = {
 const NOTHING = "0,0,0,0"
 
 /** Picks a colour token. There is no free colour input on purpose: what a token looks like is changed for the whole site at once. */
-export function ColorField({ label, title, look = "field", value, now, shown, kept, fresh, colors, resolveColor, onPreview, onChange }: Props) {
+export function ColorField({ label, title, look = "field", ink = false, value, now, shown, kept, fresh, colors, resolveColor, onPreview, onChange }: Props) {
   const openSkin = useContext(SkinContext)
   const token = colorName(value)
   const known = colors.includes(token)
   // What it has from the blocks around goes by the name of its token too.
   const seen = !value && now ? paint(now) : NOTHING
-  const same = seen === NOTHING ? undefined : colors.find((c) => paint(resolveColor(c)) === seen)
+  const same = seen === NOTHING ? undefined : namesake(colors.filter((c) => paint(resolveColor(c)) === seen), ink)
   const chosen = known ? token : same
   const color = (known ? "" : now) || resolveColor(token) || "transparent"
   const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : "не из дизайн-системы"

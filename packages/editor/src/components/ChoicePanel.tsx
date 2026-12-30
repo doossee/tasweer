@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { getPages, versionUrl, type Choice, type Dispute, type Model, type Side } from "@/lib/api"
+import { CALLED, capital } from "@/lib/called"
 import { aimOf, allTheirs, colorIn, compared, headOf, isHarmless, optionsOf, saidIn, sharedAim, storyOf, titleOf } from "@/lib/disputes"
 import type { IconChoice } from "@/lib/icons"
 import { point } from "@/lib/pointed"
@@ -100,7 +101,7 @@ export function ChoicePanel({ model, choice, page, isHere, onShow, resolveColor,
           {aim && <p className="text-pretty text-subtle">{aim}</p>}
           <PanelNote>
             {!isUpdate && "Пока они ждали, код в этих местах поменялся. "}
-            Выберите, что оставить: сайт сразу покажет, как будет.
+            Выберите, что оставить: {CALLED.it} сразу покажет, как будет.
             {isUpdate && " Всё остальное соединится само."}
           </PanelNote>
         </div>
@@ -200,7 +201,7 @@ function Card({ model, choice, dispute: d, title, aim, away, side, onChoose, onS
           )
         })}
       </RadioGroup.Root>
-      {isLater && <PanelNote className="px-2 pt-1.5 pb-0.5">{choice.about === "update" ? "На сайте это появится после обновления." : "На сайте это появится, когда вы нажмёте «Готово»."}</PanelNote>}
+      {isLater && <PanelNote className="px-2 pt-1.5 pb-0.5">{`${capital(CALLED.at)} это появится${choice.about === "update" ? " после обновления" : ", когда вы нажмёте «Готово»"}.`}</PanelNote>}
     </section>
   )
 }

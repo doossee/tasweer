@@ -12,7 +12,7 @@ import { BARE } from '../src/apart.js'
 import { otherIn } from '../src/apps.js'
 import { platformOf } from '../src/platforms/index.js'
 import { Project } from '../src/project.js'
-import { claude, temp } from './site.js'
+import { standIn, temp } from './site.js'
 
 const COMPILER = path.dirname(createRequire(import.meta.url).resolve('@angular/compiler/package.json'))
 /** So much of Angular as the editor sees: a page that says what each file of the site has come to, put together anew when somebody tells of a change. */
@@ -234,9 +234,7 @@ test('сайт на Angular открывается с редактором, и �
 })
 
 test('новый компонент от Claude есть на странице, пока его файлов ещё нет', async (t) => {
-  const was = process.env.TASWEER_CLAUDE
-  t.after(() => (was === undefined ? delete process.env.TASWEER_CLAUDE : (process.env.TASWEER_CLAUDE = was)))
-  process.env.TASWEER_CLAUDE = claude(`
+  const claude = standIn(`
     fs.mkdirSync('src/app/price', { recursive: true })
     fs.writeFileSync('src/app/price/price.ts', "import { Component } from '@angular/core';\\nimport { Card } from '../ui/card';\\n\\n@Component({ selector: 'app-price', imports: [Card], templateUrl: './price.html', styleUrl: './price.css' })\\nexport class Price {}\\n")
     fs.writeFileSync('src/app/price/price.html', '<p>100 рублей</p>\\n<app-card title="Чай" />\\n')
@@ -244,7 +242,8 @@ test('новый компонент от Claude есть на странице, 
     swap("import { Card } from './ui/card';", "import { Price } from './price/price';\\nimport { Card } from './ui/card';", 'src/app/home.ts')
     swap('[Card]', '[Card, Price]', 'src/app/home.ts')
     swap('</main>', '  <app-price />\\n</main>', 'src/app/home.html')
-    say('Добавил цену.')`).bin
+    say('Добавил цену.')`)
+  t.after(claude.end)
   const { api, made, has, read } = await open(t)
   const { elements } = await api('model')
   await api('task-new', { id: Object.values(elements).find((e) => e.tag === 'h1').id, text: 'Добавь цену', label: 'Заголовок' })

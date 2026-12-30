@@ -20,6 +20,16 @@ export const valueAt = (object, way) => unwrap(propertyAt(object, way)?.value)
 const isExports = (n) => n?.type === 'AssignmentExpression' && n.left.object?.name === 'module' && n.left.property.name === 'exports'
 /** Words that are written out. Those that the code puts together are null. */
 export const textOf = (n) => (n?.type === 'StringLiteral' ? n.value : n?.type === 'TemplateLiteral' && !n.expressions.length ? n.quasis[0].value.cooked : null)
+/** The phrases of an object, each with the way to it. `at` is where its words begin. */
+export function phrasesOf(object, prefix = []) {
+  return object.properties.flatMap((p) => {
+    const key = keyOf(p)
+    const value = key !== null && unwrap(p.value)
+    if (!value) return []
+    if (value.type === 'ObjectExpression') return phrasesOf(value, [...prefix, key])
+    return textOf(value) === null ? [] : [{ path: [...prefix, key], value: textOf(value), start: p.start, end: p.end, at: value.start }]
+  })
+}
 
 /**
  * The objects with phrases in a module, and `laid`: which of them, from the place `inner` on, take the place of the

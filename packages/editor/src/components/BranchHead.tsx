@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { getNews, lookAtGit, type Branch, type Change, type Git, type Model } from "@/lib/api"
+import { CALLED, capital } from "@/lib/called"
 import { titleOf, whenOf } from "@/lib/changes"
 import { inDesktop, tell } from "@/lib/desktop"
 import { cn } from "@/lib/utils"
@@ -107,7 +108,7 @@ function News({ from, count }: { from?: string; count: number }) {
     getNews(from).then((r) => setChanges(r.changes), () => setChanges("failed"))
   }, [from, count])
   if (!changes) return <LoaderCircle className="mx-auto my-2 size-4 animate-spin text-muted-foreground" />
-  if (changes === "failed" || !changes.length) return <PanelNote className="py-1.5 pr-2 pl-8">{changes.length ? "Не получилось узнать, что нового." : "Сайт от этого не изменится: на сервере только соединили ветки."}</PanelNote>
+  if (changes === "failed" || !changes.length) return <PanelNote className="py-1.5 pr-2 pl-8">{changes.length ? "Не получилось узнать, что нового." : `${capital(CALLED.it)} от этого не изменится: на сервере только соединили ветки.`}</PanelNote>
   return (
     <ul data-news="" className="max-h-52 overflow-y-auto pb-1">
       {changes.map(({ id, title, name, at }) => {

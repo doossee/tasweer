@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { formsIn, messageOf, slotsOf, withForm } from '../src/icu.js'
 import { findPhrases, languageOf, readLocales, setPhrase } from '../src/locales.js'
 
 function phrasesOf(files) {
@@ -158,6 +159,18 @@ test('words on the page tell what a key alone does not', () => {
   assert.equal(languageOf(all, ['Payments', 'Home', 'Платежи']), 'en')
 })
 
+test('a colon in a key may be only a sign, and one key may hold several phrases', () => {
+  const all = phrasesOf({
+    'assets/translations/ru.json': '{ "Total: ": "Итого: ", "day": { "one": "{} день", "two": "{} дня", "other": "{} дней" }, "hello": "Привет, @name", "goods": "Товаров: %s" }',
+    'assets/translations/en.json': '{ "Total: ": "Total: ", "day": { "one": "{} day", "two": "{} days", "other": "{} days" }, "hello": "Hello, @name", "goods": "%s goods" }',
+  })
+  const found = (key, text) => findPhrases(all, [key], [text]).map((p) => `${p.key}: ${p.values.ru}`)
+  assert.deepEqual(found('Total: ', 'Итого: 5'), ['Total: : Итого: '])
+  // What the code says beside the key chooses one of them, and only the words on the page tell which.
+  assert.deepEqual([found('day', '5 дней'), found('day', '1 день'), found('day', 'Сегодня')], [['day.other: {} дней'], ['day.one: {} день'], []])
+  assert.deepEqual([found('nobody', 'Привет, Анна'), found('nobody', 'Товаров: 25'), found('nobody', 'Привет всем')], [['hello: Привет, @name'], ['goods: Товаров: %s'], []])
+})
+
 test('one object with all languages, and namespaces after a colon', () => {
   const own = {
     'src/i18n.ts': 'i18n.init({ resources: {} })\nconst resources = { ru: { translation: { hi: "Привет" } }, en: { translation: { hi: "Hi" } } }\n',
@@ -168,4 +181,42 @@ test('one object with all languages, and namespaces after a colon', () => {
   assert.deepEqual(findPhrases(all, ['hi'], [])[0].values, { ru: 'Привет', en: 'Hi' })
   assert.deepEqual(findPhrases(all, ['common:save'], [])[0].values, { ru: 'Сохранить', en: 'Save' })
   assert.deepEqual(findPhrases(all, ['save'], ['Save'])[0].key, 'common.save')
+})
+
+const ARB = {
+  'lib/l10n/app_ru.arb': '{\n  "@@locale": "ru",\n  "title": "Базар",\n  "@title": { "description": "Имя" },\n  "cart": "{n, plural, one{{n} товар} few{{n} товара} other{{n} товаров}}",\n  "hello": "Привет, {name}!"\n}\n',
+  'lib/l10n/app_uz.arb': '{\n  "title": "Bozor",\n  "cart": "{n} ta mahsulot"\n}\n',
+  'lib/l10n/app_uz_Cyrl.arb': '{ "title": "Бозор" }',
+}
+test('a file of Flutter has its language in its name, and what it says about a phrase is none', () => {
+  const all = phrasesOf(ARB)
+  assert.deepEqual(all.locales.sort(), ['ru', 'uz', 'uz_Cyrl'])
+  assert.deepEqual(all.phrases.map((p) => p.key).sort(), ['cart_few', 'cart_one', 'cart_other', 'hello', 'title'])
+  const [title] = findPhrases(all, ['title'], ['Базар'])
+  assert.deepEqual([title.named, title.values], [true, { ru: 'Базар', uz: 'Bozor', uz_Cyrl: 'Бозор' }])
+  assert.match(write(all, ARB, title, 'ru', 'Мой "Базар"'), /"title": "Мой \\"Базар\\"",\n  "@title"/)
+  assert.deepEqual(findPhrases(all, [], ['Привет, Анна!']).map((p) => p.key), ['hello'])
+})
+
+test('a phrase of Flutter with its forms inside is as many phrases as it has forms', () => {
+  const all = phrasesOf(ARB)
+  for (const [shown, key] of [['1 товар', 'cart_one'], ['3 товара', 'cart_few'], ['5 товаров', 'cart_other']]) assert.deepEqual(findPhrases(all, ['cart'], [shown], 'ru').map((p) => p.key), [key])
+  const [few] = findPhrases(all, ['cart'], ['3 товара'], 'ru')
+  assert.match(write(all, ARB, few, 'ru', '{n} штуки'), /"cart": "\{n, plural, one\{\{n\} товар\} few\{\{n\} штуки\} other\{\{n\} товаров\}\}"/)
+  // Another language says the same with any number.
+  assert.match(write(all, ARB, few, 'uz', '{n} dona'), /"cart": "\{n\} dona"/)
+  // A phrase of its own beside it gets the forms one after another.
+  const { file, index, inner } = all.at('lib/l10n/app', 'ru')
+  let code = ARB[file]
+  for (const [form, value] of [['one', '{n} шт'], ['other', '{n} шт.'], ['few', '{n} шт!']]) code = setPhrase(file, code, { index, inner, path: [`cart2_${form}`], value, after: `cart_${form}` })
+  assert.equal(JSON.parse(code).cart2, '{n, plural, one{{n} шт} few{{n} шт!} other{{n} шт.}}')
+})
+
+test('words around the forms of a phrase are changed for one form only', () => {
+  const text = 'В корзине {n, plural, =0{пусто} one{{n} товар} other{{n} товаров}}.'
+  assert.deepEqual(formsIn(text).map(({ form, value }) => [form, value]), [['zero', 'В корзине пусто.'], ['one', 'В корзине {n} товар.'], ['other', 'В корзине {n} товаров.']])
+  assert.equal(withForm(text, 'other', 'В корзине {n} штук.'), 'В корзине {n, plural, =0{пусто} one{{n} товар} other{{n} штук}}.')
+  assert.equal(withForm(text, 'zero', 'Корзина пуста'), '{n, plural, =0{Корзина пуста} one{В корзине {n} товар.} other{В корзине {n} товаров.}}')
+  assert.equal(formsIn('{sex, select, male{Он} other{Оно}}'), null)
+  assert.deepEqual([slotsOf('{name} и {n, plural, one{item} other{{n} {what}}}'), messageOf('Скидка } 20'), messageOf('{ну')], [['name', 'n', 'what'], null, null])
 })

@@ -59,3 +59,35 @@ jobs:
           path: packages/desktop/out/smoke
           retention-days: 7
           if-no-files-found: ignore
+
+  # The first minutes with an app of Flutter, on a Mac where Flutter has only just been put.
+  flutter:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run package -w @tasweer/desktop -- arm64
+      - name: Install Flutter as its instructions say
+        env:
+          VERSION: 3.50.4
+          SHA256: 1a2b7f8d79929ac65234d9e779f88be6f7ef94b1244abd694637c371ed72f8ed
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/flutter.zip" "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_$VERSION-stable.zip"
+          echo "$SHA256  $RUNNER_TEMP/flutter.zip" | shasum -a 256 -c -
+          mkdir -p ~/develop
+          unzip -q "$RUNNER_TEMP/flutter.zip" -d ~/develop
+          rm "$RUNNER_TEMP/flutter.zip"
+      - name: Make a new app, open it and change it
+        run: npm run smoke:flutter -w @tasweer/desktop
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-flutter
+          path: packages/desktop/out/smoke
+          retention-days: 7
+          if-no-files-found: ignore

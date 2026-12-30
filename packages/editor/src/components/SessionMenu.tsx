@@ -10,6 +10,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RowButton } from "@/components/ui/row-button"
 import type { Model } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { useKeyName } from "@/lib/keys"
 import { STATUS } from "@/lib/words"
 
@@ -68,7 +69,7 @@ export function SessionMenu({ model, send, say, onSwitch, onBare, onChanges }: {
             ))}
           </div>
         ) : (
-          <PanelNote className="px-2 py-1.5">Здесь появятся ваши правки. Просто меняйте сайт, они сохранятся сами.</PanelNote>
+          <PanelNote className="px-2 py-1.5">Здесь появятся ваши правки. Просто меняйте {CALLED.it}, они сохранятся сами.</PanelNote>
         )}
         <div className="mt-1.5 border-t pt-1.5">
           <PopoverClose asChild>
@@ -80,7 +81,7 @@ export function SessionMenu({ model, send, say, onSwitch, onBare, onChanges }: {
           <PopoverClose asChild>
             <RowButton onClick={onBare}>
               <EyeOff />
-              <span className="flex-1">Оставить только сайт</span>
+              <span className="flex-1">Оставить только {CALLED.it}</span>
               <kbd className="font-sans text-xs text-muted-foreground">{nameOf("bare")}</kbd>
             </RowButton>
           </PopoverClose>

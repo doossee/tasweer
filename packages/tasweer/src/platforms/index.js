@@ -5,6 +5,7 @@ import path from 'node:path'
 import { scriptsIn, starts } from '../packages.js'
 import { angular } from './angular.js'
 import { astro } from './astro.js'
+import { flutter } from './flutter.js'
 import { kit } from './kit.js'
 import { next } from './next.js'
 import { nuxt } from './nuxt.js'
@@ -20,7 +21,8 @@ import { vite } from './vite.js'
  * @property {(root: string) => Promise<Found>} check looks whether it can be started, and throws a StartError that tells what is missing. What it finds goes to the two below
  * @property {(root: string, found: Found) => Promise<string>} begin writes tasweer.json when a project is opened for the first time. Returns what to tell the person about the project
  * @property {(root: string, found: Found, how: How) => Promise<string>} start returns the address of the site
- * @property {(root: string) => { name: string, args: string[], dir: string }} [install] the command that brings what the project needs. Without one it is the package manager of the project
+ * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [install] the command that brings what the project needs, and folders where it is looked for before all others. Without one it is the package manager of the project
+ * @property {(root: string) => { name: string, args: string[], dir: string, near?: string[] }} [generate] the command that writes the code which git does not keep, because a program makes it out of the other
  * @typedef {Record<string, any>} Found
  * @typedef {object} How
  * @property {boolean} open whether to show the editor in the browser of the person once it is there
@@ -30,7 +32,7 @@ import { vite } from './vite.js'
  */
 
 /** Those that are told by more than others come first: a site of theirs may have the marks of others too. @type {Platform[]} */
-export const PLATFORMS = [nuxt, next, kit, angular, astro, vite]
+export const PLATFORMS = [flutter, nuxt, next, kit, angular, astro, vite]
 
 /** What can be opened, in a sentence. */
 export const FITS = PLATFORMS.toReversed().map(({ fits }) => fits).join(', ')

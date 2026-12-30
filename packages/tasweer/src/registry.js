@@ -40,6 +40,20 @@ export function register(project) {
 export const known = () => read().filter((p) => fs.existsSync(p.root))
 
 /**
+ * The ports to open a project at, the best one first. What its pages keep in the browser goes by the port. So it is the one that the project had the last time, and never one that another project has.
+ * @param {string} root
+ * @param {number} first
+ */
+export function* portsFor(root, first) {
+  const at = new Map(known().map((p) => [p.root, URL.canParse(p.url) ? Number(new URL(p.url).port) : 0]))
+  const own = at.get(root)
+  at.delete(root)
+  const others = new Set(at.values())
+  if (own >= first && !others.has(own)) yield own
+  for (let port = first; port < 65536; port++) if (port !== own && !others.has(port)) yield port
+}
+
+/**
  * Asks the server that has a project open for something of the editor. With https it has a certificate that nobody but its owner vouches for,
  * and on this computer that is enough.
  * @param {{ body?: object, wait?: number }} [how]

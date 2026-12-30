@@ -1,5 +1,6 @@
 // Talks with Claude in words: what state each one is in, and what can be taken back.
 import type { Task } from "@/lib/api"
+import { CALLED, capital } from "@/lib/called"
 
 export const isWorking = (t: Task) => t.status === "running" || t.status === "waiting"
 
@@ -8,7 +9,7 @@ export const requestsOf = (tasks: Task[]) => tasks.filter((t, i) => !t.group || 
 
 type State = { label: string; tone: "default" | "component" | "custom" | "success" | "destructive" }
 const PLACES: Record<string, State> = {
-  page: { label: "На сайте", tone: "success" },
+  page: { label: capital(CALLED.at), tone: "success" },
   files: { label: "Записано", tone: "success" },
   off: { label: "Убрано", tone: "default" },
 }

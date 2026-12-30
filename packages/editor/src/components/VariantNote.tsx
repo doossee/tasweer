@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { CanvasNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import type { Model, Task } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { useLive } from "@/lib/live"
 import { gist, isWorking } from "@/lib/talks"
 
@@ -26,7 +27,7 @@ export function VariantNote({ model, group, busy, send, onCode, onKept, onClose 
       ? variants[0].problem || variants[0].turns.at(-1)!.answer
       : variants.some(isWorking)
         ? `Claude готовит варианты. ${live?.step ?? ""}`
-        : "Выберите вариант, чтобы увидеть его на сайте"
+        : `Выберите вариант, чтобы увидеть его ${CALLED.at}`
   return (
     <CanvasNote data-variants="">
       {!shown && variants.some(isWorking) && <LoaderCircle className="size-4 shrink-0 animate-spin text-component" />}

@@ -17,8 +17,11 @@ const PAGE = `export function Page() {
 }
 `
 
-/** A stand-in for Claude Code. `script` is run in the copy of the project, with what `open` says of it. */
-export function claude(script) {
+/**
+ * A stand-in for Claude Code. `script` is run in the copy with what Claude was told in "text" and its options in "args", changes `main` with swap(from, to)
+ * and answers with say(message).
+ */
+export function standIn(script, main = 'src/Page.tsx') {
   const bin = path.join(temp('bin'), 'claude')
   const log = path.join(path.dirname(bin), 'log.jsonl')
   fs.writeFileSync(
@@ -29,7 +32,7 @@ import('node:fs').then(async ({ default: fs }) => {
   const text = fs.readFileSync(0, 'utf8')
   const wait = (ms) => new Promise((done) => setTimeout(done, ms))
   const print = (m) => console.log(JSON.stringify(m))
-  const swap = (from, to, file = 'src/Page.tsx') => fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to))
+  const swap = (from, to, file = ${JSON.stringify(main)}) => fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to))
   const say = (result) => print({ type: 'result', subtype: 'success', is_error: false, result })
   fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, text, cwd: process.cwd() }) + '\\n')
   ${script}
@@ -37,12 +40,19 @@ import('node:fs').then(async ({ default: fs }) => {
 `,
     { mode: 0o755 }
   )
-  return { bin, log }
+  const was = process.env.TASWEER_CLAUDE
+  process.env.TASWEER_CLAUDE = bin
+  return {
+    told: () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
+    end() {
+      if (was === undefined) delete process.env.TASWEER_CLAUDE
+      else process.env.TASWEER_CLAUDE = was
+    },
+  }
 }
 
 /**
- * A project with the editor's server and a stand-in for Claude Code. `script` is run in the copy with
- * what Claude was told in "text" and its options in "args", and answers with say(message). A shared
+ * A project with the editor's server and a stand-in for Claude Code that runs `script`. A shared
  * project is in git and has a server that others work with too. `plugins` are those of the project itself,
  * and `pluginsFor` makes all of them for a site of a framework.
  */
@@ -66,9 +76,7 @@ export async function open(script, { inside = '', files = {}, shared = false, pl
     git('remote', 'add', 'origin', origin)
     git('push', '-qu', 'origin', 'main')
   }
-  const { bin, log } = claude(script)
-  const was = process.env.TASWEER_CLAUDE
-  process.env.TASWEER_CLAUDE = bin
+  const claude = standIn(script)
   process.env.TASWEER_OFFLINE = '1'
   const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: pluginsFor(root), server: { port: 0, host: '127.0.0.1' }, optimizeDeps: { noDiscovery: true } })
   await server.listen()
@@ -92,11 +100,10 @@ export async function open(script, { inside = '', files = {}, shared = false, pl
   const id = (tag) => Object.values(model.elements).find((e) => e.tag === tag).id
   return {
     root, url, server, call, until, id, git,
-    told: () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
+    told: claude.told,
     async close() {
       await server.close()
-      if (was === undefined) delete process.env.TASWEER_CLAUDE
-      else process.env.TASWEER_CLAUDE = was
+      claude.end()
     },
   }
 }

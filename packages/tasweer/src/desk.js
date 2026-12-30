@@ -6,15 +6,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTwoFilesPatch } from 'diff'
 import { digest, isSame, typeOf } from './assets.js'
+import { called } from './called.js'
 import { changeConfig, readConfig } from './config.js'
 import { Delivery, sweepCopies } from './delivery.js'
 import { Delta } from './delta.js'
 import { plainDisputes } from './disputes.js'
 import { pictureFrom } from './elsewhere.js'
+import { BuildError } from './errors.js'
 import { hostIn } from './front.js'
 import { git } from './git.js'
-import { isSet } from './icons.js'
-import { Images } from './images.js'
 import { readKeys, saveKeys } from './keys.js'
 import { mayHold } from './locales.js'
 import { adoptProject } from './legacy.js'
@@ -36,7 +36,7 @@ import { parseModule } from './parse.js'
 import { whyNot } from './refusal.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
 import { translate } from './translate.js'
-import { answered, DIRECTIONS, didChange, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
+import { answered, DIRECTIONS, didChange, failureOf, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
 
 /** The editor UI, built from packages/editor. */
 const EDITOR = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -52,6 +52,8 @@ const servers = new Map()
 /** Answers by the numbers of their requests, for as long as somebody who has lost the connection may ask once more. Nothing is done twice. */
 const answers = new Map()
 const REMEMBERED = 10_000
+/** What a set of edits is called that only has to let an app start. */
+const STARTING = 'Запуск приложения'
 
 /**
  * What the desk asks of the server that shows a site.
@@ -72,8 +74,14 @@ const REMEMBERED = 10_000
  * @property {() => Iterable<{ id: string | null, url: string }>} modules what the page is made of, as far as the host knows
  * @property {() => string[]} loaded the files that the page is made of
  * @property {(url: URL) => Promise<string | null>} [stage] the page with components on their own. A host may have none
- * @property {import('./iconbook.js').IconBook} [icons] draws the icons of the project's sets where the page itself cannot
+ * @property {{
+ *   all(source: string): Promise<string[][] | null>, used?(source: string): string[], draw(source: string, names: string[], look: object): Promise<(string | null)[] | null>,
+ *   find(asked: { sources: string[], svg: string, makers: object[] }): Promise<{ source: string, names: string[], look: object }[] | null>,
+ * }} [icons] draws the icons of the project's sets where the page itself cannot
  * @property {(about: ConstructorParameters<typeof Project>[0]) => Project} [makeProject] a project that is read and written in another way
+ * @property {string[]} [tools] folders with the programs that the project is checked with, where they need not be known to the whole computer
+ * @property {string[]} [rules] what Claude has to know about such code
+ * @property {(start: import('./flutter/troubles.js').Start) => { text: string, again: string, details: string }} [stuck] what to ask of Claude when the app does not come to its first page. A site always has one
  */
 
 /**
@@ -167,7 +175,7 @@ export async function openDesk(host, settings = {}) {
   const places = new WeakMap()
   const filesFor = async (task) => {
     const from = baseOf(task)
-    const images = new Images(from)
+    const images = from.images()
     const about = { from: task.file ?? '', owner: task.element && from.find(task.element).element?.owner }
     const given = []
     places.set(task, given)
@@ -185,8 +193,10 @@ export async function openDesk(host, settings = {}) {
     root,
     picture: (name) => pictures.file(name),
     assets: project.assets,
-    uiDir: () => project.uiDir,
-    platform: host.title,
+    uiDir: () => (project.exists(project.uiDir) ? project.uiDir : null),
+    title: host.title,
+    platform: host.platform,
+    rules: host.rules,
     drafted: (task) => baseOf(task).drafted(),
     waiting: (task) => baseOf(task).edits.filter((e) => e.type === 'asset'),
     given: (task) => (placing = placing.catch(() => {}).then(() => filesFor(task))),
@@ -238,15 +248,9 @@ export async function openDesk(host, settings = {}) {
   }
   /** Groups in which the person has already looked for themselves. */
   const compared = new Set()
-  const wear = (task) => {
-    const before = project.edits
-    try {
-      const files = takeOff(task.group)
-      return [...new Set([...files, ...putOn(task, answered(task)).files])]
-    } catch (error) {
-      project.edits = before
-      throw error
-    }
+  const wear = async (task) => {
+    const files = takeOff(task.group)
+    return project.made({ files: [...new Set([...files, ...putOn(task, answered(task)).files])] })
   }
   /** New edits remember the page that they were made on. */
   const signed = async (where, page, run) => {
@@ -255,31 +259,47 @@ export async function openDesk(host, settings = {}) {
     for (const e of where.edits) if (page && !known.has(e.uid)) e.page = page
     return result
   }
+  /** Claude cannot start an app, and does not see that there is none with its code. It is told so once, and does the same anew. The second time it is the person who is told. */
+  const sendBack = (task, i, error) => {
+    const { failure, patches } = task.turns[i]
+    Object.assign(task.turns[i], { answer: '', patches: [], assets: [], failure: failure ? undefined : failureOf(error, patches) })
+    if (failure) Object.assign(task, { status: 'failed', claude: null, problem: `Claude попробовал дважды. ${error.message}` })
+    else tasks.start(task)
+  }
   /** What Claude has done goes to the page at once: it is a draft, and one press takes it back. */
   async function settle(task) {
     const session = sessionOf(task)
     if (!session || task.status !== 'review') return
+    const i = answered(task)
     if (task.group) {
       // Of several variants the first one that is ready shows itself.
       const on = variantsOf(task.group).find(tried)
-      if (session === sessions.current && (on === task || (!on && !compared.has(task.group)))) await change(() => wear(task), undefined, task.where?.page)
+      if (session !== sessions.current || (on ? on !== task : compared.has(task.group))) return
+      try {
+        await change(() => wear(task), undefined, task.where?.page)
+        delete task.turns[i].failure
+      } catch (error) {
+        if (!(error instanceof BuildError)) throw error
+        sendBack(task, i, error)
+      }
       return
     }
-    const i = answered(task)
     try {
       if (session === sessions.current) {
-        if (unchanged(task.turns[i])) sessions.entitle(task.turns[i].text)
-        await change(() => putOn(task, i), undefined, task.where?.page)
+        if (unchanged(task.turns[i])) sessions.entitle(task.about === 'start' ? STARTING : task.turns[i].text)
+        await change(() => project.made(putOn(task, i)), undefined, task.where?.page)
       } else {
         const other = projectOf(task)
         await other.track(() => signed(other, task.where?.page, () => putOn(task, i, other)))
         Object.assign(session, other.state(), { updated: new Date().toISOString() })
       }
       task.status = 'done'
+      delete task.turns[i].failure
       const waiting = deliveries.get(session.id)
       if (waiting?.fixing === task.id && session === sessions.current && waiting.print !== printOf()) await deliver(waiting.auto)
     } catch (error) {
       if (!(error instanceof EditError)) throw error
+      if (error instanceof BuildError) return sendBack(task, i, error)
       // The message stays without an answer, so it can be asked again.
       Object.assign(task.turns[i], { answer: '', patches: [], assets: [] })
       Object.assign(task, { status: 'failed', claude: null, problem: 'Пока Claude работал, это место в коде изменилось, и правка к нему уже не подходит. Повторите, и он сделает то же на новом коде.' })
@@ -321,7 +341,7 @@ export async function openDesk(host, settings = {}) {
     translation = { busy: true, problem: '' }
     let problem = ''
     try {
-      const said = await translate(asked, closing.signal)
+      const said = await translate(asked, closing.signal, host.platform)
       const put = queue.then(() => session === sessions.current && change(() => project.stageTranslations(asked, said)))
       queue = put.catch(() => {})
       await put
@@ -344,22 +364,25 @@ export async function openDesk(host, settings = {}) {
     }
     return text !== head
   }
+  /** What is going to be in the files, without those that git leaves out. */
+  const toGo = async () => (await project.output()).filter((one) => !one.isLocal)
   /** The edits as files: what is written and not in a commit yet, and the drafts over it. */
   const outgoing = async () => {
     const files = new Map()
     const at = (file) => repo.at('HEAD', file)
     for (const file of written) {
-      if (!project.exists(file)) continue
       if (isPicture(file)) {
-        const [mine, head] = [project.raw(file), await repo.bytes('HEAD', file)]
-        files.set(file, { file, mine, base: head, head, disk: mine, mixed: false })
+        // One that a lighter picture stands for may be gone.
+        const [mine, head] = [project.exists(file) ? project.raw(file) : null, await repo.bytes('HEAD', file)]
+        if (mine || head) files.set(file, { file, mine, base: head, head, disk: mine, mixed: false })
         continue
       }
+      if (!project.exists(file)) continue
       const head = await at(file)
       files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
     }
-    for (const { file, before, after, kept } of await project.output()) {
-      const head = await (kept ? repo.bytes('HEAD', file) : at(file))
+    for (const { file, before, after, kept } of await toGo()) {
+      const head = await (kept || after === null ? repo.bytes('HEAD', file) : at(file))
       const base = written.has(file) ? head : before
       if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
     }
@@ -379,6 +402,8 @@ export async function openDesk(host, settings = {}) {
       repo,
       session,
       checks: options.checks,
+      platform: host.platform,
+      tools: host.tools,
       src: options.src,
       off: sessions.off,
       requests: session.tasks.flatMap((t) => t.turns.filter((_, i) => ['page', 'files'].includes(placeOf(t, i))).map((turn) => `${t.label}: ${turn.text}`)),
@@ -917,7 +942,7 @@ export async function openDesk(host, settings = {}) {
     return state()
   }
 
-  const hasSet = (source) => Boolean(host.icons) && isSet(source) && project.iconsIn(source) !== null
+  const hasSet = (source) => Boolean(host.icons) && project.hasSet(source)
 
   const routes = {
     model: () => state(),
@@ -930,29 +955,29 @@ export async function openDesk(host, settings = {}) {
     },
     paste: ({ place, clip, name, title, page }) => change(() => project.paste(place, clip, name), title, page),
     /** A picture for the site. It waits until an edit puts it somewhere. */
-    'picture-keep': ({ data }) => new Images(project).keep(data),
+    'picture-keep': ({ data }) => project.images().keep(data),
     /** One that is dragged out of a browser: it comes with its address only. */
     'picture-from': pictureFrom,
     /** Those that the project has, to choose one of them. */
-    'picture-list': ({ src, drawn }) => ({ pictures: new Images(project).choice(src, drawn) }),
+    'picture-list': ({ src, drawn }) => ({ pictures: project.images().choice(src, drawn) }),
     /** Whether another picture can take the place of this one, and where the code names it. */
     image: (asked) => project.findImage(asked),
     icon: (asked) => project.findIcon(asked),
     /** Sets of icons that the page does not know from the inside. */
-    'icon-set': async ({ source }) => ({ all: hasSet(source) ? await host.icons.all(source) : null }),
+    'icon-set': async ({ source }) => (hasSet(source) ? { all: await host.icons.all(source), used: host.icons.used?.(source) } : { all: null }),
     'icon-draw': async ({ source, names, look }) => ({ drawn: hasSet(source) ? await host.icons.draw(source, names, look) : null }),
     'icon-made': async ({ sources, svg, makers }) => ({ made: (await host.icons?.find({ sources: sources.filter(hasSet), svg, makers: makers.map(({ id, called, look }) => ({ called: [...new Set([(id && project.iconAt(id)?.name) ?? [], called].flat())], look })) })) ?? [] }),
-    'picture-weigh': ({ all }) => new Images(project).weigh(all),
+    'picture-weigh': ({ all }) => project.images().weigh(all),
     /** Lighter files for pictures of the site, each wherever the code names it. */
     'picture-lighten': ({ pictures, title, page }) =>
       change(async () => {
         const files = []
-        for (const one of pictures) files.push(...(await new Images(project).lighten(one)).files)
+        for (const one of pictures) files.push(...(await project.images().lighten(one)).files)
         return files
       }, title, page),
-    'picture-named': ({ all }) => new Images(project).named(all),
+    'picture-named': ({ all }) => project.images().named(all),
     /** Pictures of other sites become files of the project. */
-    'picture-take': ({ pictures, title, page }) => change(() => new Images(project).take(pictures), title, page),
+    'picture-take': ({ pictures, title, page }) => change(() => project.images().take(pictures), title, page),
     /** Whether something that is being carried can go to a place. */
     fits: async ({ edit, place, clip }) => ({ why: await project.refusal(() => (clip ? project.paste(place, clip) : project.stageAll(edit))) }),
     clear: () =>
@@ -1082,8 +1107,8 @@ export async function openDesk(host, settings = {}) {
     'task-show': ({ id, turn }) =>
       change(() => {
         const task = taskOf(id)
-        if (placeOf(task, turn) !== 'off') throw new EditError('Эта правка уже на сайте.')
-        return putOn(task, turn)
+        if (placeOf(task, turn) !== 'off') throw new EditError(`Эта правка уже ${called(host.platform).at}.`)
+        return project.made(putOn(task, turn))
       }, undefined, taskOf(id).where?.page),
     /** The code behind an answer is asked for only when somebody wants to read it. */
     'task-code'({ id, turn }) {
@@ -1092,11 +1117,16 @@ export async function openDesk(host, settings = {}) {
     },
     /** Puts one variant on the page in place of another, or takes them all off. */
     'variant-try': ({ group, id = null }) =>
-      change(() => {
+      change(async () => {
         compared.add(group)
         const task = id && taskOf(id)
         if (task && task.status !== 'review') throw new EditError('Этот вариант ещё не готов.')
-        return task ? wear(task) : takeOff(group)
+        if (!task) return takeOff(group)
+        return wear(task).catch((error) => {
+          if (!(error instanceof BuildError)) throw error
+          sendBack(task, answered(task), error)
+          throw new EditError('С этим вариантом приложение не собирается. Claude его исправляет.')
+        })
       }, undefined, id && taskOf(id).where?.page),
     async 'variant-keep'({ group }) {
       const chosen = keep(group)
@@ -1126,11 +1156,13 @@ export async function openDesk(host, settings = {}) {
       return state()
     },
     async diff() {
-      const output = await project.output()
+      const output = await toGo()
       return {
         files: output.map(({ file, before, after, kept }) => ({
           file,
-          ...(kept
+          ...(after === null
+            ? { gone: true }
+            : kept
             ? { picture: { kept, bytes: after.length } }
             : { patch: createTwoFilesPatch(file, file, before ?? '', after, '', '', { context: 2 }).split('\n').slice(4).join('\n') }),
         })),
@@ -1246,6 +1278,22 @@ export async function openDesk(host, settings = {}) {
       sessions.save()
       return state()
     },
+    /** An app that has nothing to show cannot be pointed at, so Claude hears what is known of its start. When it was not enough, the same talk goes on. */
+    'start-fix'({ start, where, model }) {
+      const { text, again, details } = host.stuck(start)
+      if (!sessions.current) sessions.create()
+      const { current } = sessions
+      const known = current.tasks.find((task) => task.about === 'start')
+      if (known) tasks.say(known, again, { details })
+      else {
+        if (unchanged() && !current.tasks.length) sessions.entitle(STARTING)
+        const task = tasks.create({ element: null, about: 'start', label: 'Запуск', text, details, where, model: MODELS.includes(model) ? model : null })
+        current.tasks.unshift(task)
+        tasks.start(task)
+      }
+      sessions.save()
+      return state()
+    },
     /** `said`: what each edit does and to what, in words. */
     async apply({ said }) {
       const files = await write(said)
@@ -1259,8 +1307,8 @@ export async function openDesk(host, settings = {}) {
       if (!text) throw new EditError('Нужно сообщение коммита.')
       if (target === 'session') {
         const { current } = sessions
-        const files = new Map([...written].map((file) => [file, fs.readFileSync(path.join(root, file))]))
-        for (const { file, after } of await project.output()) files.set(file, after)
+        const files = new Map([...written].map((file) => [file, project.exists(file) ? fs.readFileSync(path.join(root, file)) : null]))
+        for (const { file, after } of await toGo()) files.set(file, after)
         try {
           const commit = await repo.commitTo(current.branch, [...files].map(([file, content]) => ({ file, content })), text)
           current.saved = { commit, edits: fingerprint(project.edits) }
@@ -1320,7 +1368,7 @@ export async function openDesk(host, settings = {}) {
 
   /** A file of the project has come, gone or changed. */
   const seen = (event, file) => {
-    if (!file.startsWith(project.src) && project.rel(file) !== project.head) return
+    if (!file.startsWith(project.src) && project.rel(file) !== project.head && !project.edits.some((e) => e.file === project.rel(file))) return
     // With a file that has come or gone an import may lead elsewhere.
     if (event !== 'change') project.resolved.clear()
     tell('message')
@@ -1400,7 +1448,9 @@ export async function openDesk(host, settings = {}) {
       if (/^(index\.html|assets\/[\w.-]+)$/.test(asset)) {
         const file = path.join(EDITOR, asset)
         if (!fs.existsSync(file)) return send(503, 'text/plain; charset=utf-8', 'Интерфейс Tasweer не собран. Выполните: npm run build:editor')
-        return send(200, TYPES[path.extname(asset)] ?? 'text/html; charset=utf-8', fs.readFileSync(file))
+        if (asset !== 'index.html') return send(200, TYPES[path.extname(asset)] ?? 'application/octet-stream', fs.readFileSync(file))
+        // The texts of the editor speak of a site or of an app from the start.
+        return send(200, 'text/html; charset=utf-8', fs.readFileSync(file, 'utf8').replace('<html ', `<html data-platform="${host.platform}" `))
       }
       const picture = name.match(/^picture\/(.+)$/)?.[1]
       if (picture) {
@@ -1426,7 +1476,7 @@ export async function openDesk(host, settings = {}) {
       // One that the project has, by its place there: on the site it may have no address, or one that Vite cannot read.
       const own = name.match(/^own\/(.+)$/)?.[1]
       if (own) {
-        const file = new Images(project).isHere(path.posix.join('/', decodeURIComponent(own)).slice(1))
+        const file = project.images().isHere(path.posix.join('/', decodeURIComponent(own)).slice(1))
         if (!file) return send(404, 'text/plain', 'Not found')
         res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'max-age=31536000, immutable', ...ALONE })
         return res.end(project.bytes(file))
@@ -1499,6 +1549,7 @@ export async function openDesk(host, settings = {}) {
     dataSource,
     allowed,
     handle,
+    allowed,
     seen,
     renew,
     isOld,

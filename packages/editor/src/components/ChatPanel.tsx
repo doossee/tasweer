@@ -11,6 +11,7 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { RowButton } from "@/components/ui/row-button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Model, Task, Where } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { MIN_HEIGHT, MIN_WIDTH, MODELS, PLACES, useModel, type Chat } from "@/lib/chat"
 import { useKeyName } from "@/lib/keys"
 import { useLive } from "@/lib/live"
@@ -200,7 +201,7 @@ export function ChatPanel({ chat, onChange, onGrow, on, model, busy, subject, op
   const start = (
     <div className="m-auto flex max-w-sm flex-col items-center gap-1.5 p-4 text-center">
       <p className="font-medium">Что поручить Claude?</p>
-      <PanelNote>Выберите элемент на сайте или пишите сразу про всю страницу. Результат сразу появится на сайте, и его можно вернуть одной кнопкой.</PanelNote>
+      <PanelNote>Выберите элемент {CALLED.at} или пишите сразу про всю страницу. Результат сразу появится {CALLED.at}, и его можно вернуть одной кнопкой.</PanelNote>
     </div>
   )
   const whole = task && <Conversation key={task.id} task={task} busy={busy} send={send} onBack={place === "bottom" ? undefined : () => (onOpen(null), setSheet("list"))} onRemoved={() => onOpen(null)} tools={tools} />

@@ -2,36 +2,10 @@
 // a project is opened on its site, a heading changed, the app quit.
 import { execSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { _electron } from 'playwright-core'
+import { check, servers, shot, until, wait } from './packed.js'
 
-const desktop = path.join(import.meta.dirname, '..')
-const demo = path.join(desktop, '../../apps/demo')
-const shots = path.join(desktop, 'out/smoke')
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-smoke-'))
-fs.mkdirSync(shots, { recursive: true })
-
-// The app itself on a Mac; elsewhere the same files run by the Electron from node_modules.
-const launch =
-  process.platform === 'darwin'
-    ? { executablePath: path.join(desktop, `out/Tasweer-darwin-${process.arch}/Tasweer.app/Contents/MacOS/Tasweer`), args: [] }
-    : { args: ['--no-sandbox', path.join(desktop, 'out/app')] }
-// Finder gives an app next to nothing, so neither does this.
-const env = { HOME: os.homedir(), USER: os.userInfo().username, SHELL: process.env.SHELL ?? '/bin/bash', PATH: '/usr/bin:/bin', TMPDIR: os.tmpdir(), TASWEER_HOME: home, TASWEER_USER_DATA: path.join(home, 'app') }
-if (process.env.DISPLAY) Object.assign(env, { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY ?? '' })
-
-const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-async function until(what, check, time = 60_000) {
-  const end = Date.now() + time
-  while (Date.now() < end) {
-    const found = await Promise.resolve().then(check).catch(() => null)
-    if (found) return console.log(`ok  ${what}`), found
-    await wait(250)
-  }
-  throw new Error(`Не дождались: ${what}`)
-}
-const servers = () => execSync('ps ax -o command').toString().split('\n').filter((l) => /^\S*(node|Tasweer|electron)\S* .*bin\/tasweer\.js/.test(l))
+const demo = path.join(import.meta.dirname, '../../../apps/demo')
 
 /** Lets a picture go over a page of the window. */
 const drop = (page, place) =>
@@ -43,24 +17,14 @@ const drop = (page, place) =>
     at.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
   })
 
-const app = await _electron.launch({ ...launch, env, timeout: 60_000 })
-let failed = null
-await app.firstWindow()
-/** The window shows two pages of its own: one under everything, and the list of projects over the editor. */
-const own = (part) => until(`страница ${part}`, () => app.windows().find((p) => p.url().includes(`part=${part}`)))
-const window = await own('window')
-const list = await own('list')
-try {
+const code = await check(async ({ app, window, list, open, editor: opened }) => {
   await until('окно открылось', () => window.getByRole('heading', { name: 'Что меняем?' }).isVisible())
   // Only to look at: a page that has just been covered may have no picture.
-  await window.screenshot({ path: path.join(shots, 'window.png') }).catch(() => {})
+  await shot(window, 'window').catch(() => {})
   await drop(window, 'main')
   await until('картинка без проекта объяснена', () => window.getByText('Откройте проект и перетащите картинку').isVisible())
-  await app.evaluate(({ dialog }, folder) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
-  }, demo)
-  await window.getByRole('button', { name: 'Открыть проект' }).last().click()
-  const editor = await until('проект запустился', () => app.windows().find((p) => new URL(p.url()).pathname.endsWith('/__tasweer/')))
+  await open(demo)
+  const editor = await opened()
   const heading = editor.frameLocator('iframe[data-device]').first().locator('h1')
   await until('сайт виден в редакторе', () => heading.isVisible())
   // The site has the keyboard now, and V must still turn editing on.
@@ -76,11 +40,11 @@ try {
   await field.fill('Проверка на Mac')
   await field.press('Enter')
   await until('правка видна на сайте', async () => (await heading.innerText()) === 'Проверка на Mac')
-  await editor.screenshot({ path: path.join(shots, 'editor.png') })
+  await shot(editor, 'editor')
   // The list has given its room to the properties and comes back after them.
   await editor.getByRole('button', { name: 'Панель справа' }).click()
   await until('набор правок появился в списке', () => list.locator('[data-session][aria-selected=true]').isVisible())
-  await list.screenshot({ path: path.join(shots, 'projects.png') })
+  await shot(list, 'projects')
   const width = () => editor.evaluate(() => document.querySelector('[data-canvas]').clientWidth)
   const narrow = await width()
   await list.getByRole('button', { name: 'Скрыть список' }).click()
@@ -117,7 +81,7 @@ try {
   await until('чат открывается готовым к письму', () => editor.locator('[data-chat] textarea').evaluate((e) => e === document.activeElement))
   await drop(list, '[data-sidebar]')
   await until('картинка над списком попадает в чат', () => editor.getByLabel('Картинки для Claude').locator('img').isVisible())
-  await editor.screenshot({ path: path.join(shots, 'chat.png') })
+  await shot(editor, 'chat')
   if (process.platform === 'darwin') {
     // Full screen has no window buttons, so nothing keeps the place for them. A machine without a display may refuse it.
     if (!(await list.locator('[data-sidebar]').count())) await editor.getByRole('button', { name: 'Показать список' }).click()
@@ -131,13 +95,6 @@ try {
   }
   if (process.env.SHOT) execSync(process.env.SHOT)
   console.log(`    серверы: ${servers().join(' | ')}`)
-} catch (error) {
-  failed = error
-  await window.screenshot({ path: path.join(shots, 'failed.png') }).catch(() => {})
-  console.error(await window.locator('main').innerText().catch(() => ''))
-}
-await app.evaluate(({ app }) => app.quit()).catch(() => {})
-await until('серверы остановлены', () => servers().length === 0, 10_000).catch((error) => (failed ??= error))
+})
 fs.rmSync(path.join(demo, '.tasweer'), { recursive: true, force: true })
-if (failed) console.error(failed)
-process.exit(failed ? 1 : 0)
+process.exit(code)

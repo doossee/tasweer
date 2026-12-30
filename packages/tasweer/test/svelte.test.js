@@ -142,6 +142,14 @@ test('когда уходит одна из веток, условие оста�
   assert.equal(edited('{#if on}\n\t<i>1</i>\n{/if}\n<p>3</p>\n', { type: 'remove', id: 'i' }), '<p>3</p>\n')
 })
 
+test('блоки без общего тега вокруг меняются местами друг с другом, а не с тем, что внутри первого', () => {
+  for (const head of ['', '<script>\n  let a = 1\n</script>\n\n']) {
+    const { elements } = parseModule('Page.svelte', `${head}<header><h1>A</h1><nav>B</nav></header>\n<main>C</main>\n`)
+    const [header, h1, nav, main] = [...elements.values()]
+    assert.deepEqual([header.list === main.list, h1.list === nav.list, header.list === h1.list], [true, true, false])
+  }
+})
+
 test('блок Svelte переезжает, копируется и оборачивается', () => {
   change('\t\t\t<em>{label}</em>\n\t\t\t<i>second</i>', '\t\t\t<i>second</i>\n\t\t\t<em>{label}</em>', { type: 'move', id: 'em', place: { after: 'i' } })
   change('\t\t\t<i>second</i>\n', '\t\t\t<i>second</i>\n\t\t\t<i>second</i>\n', { type: 'duplicate', id: 'i' })

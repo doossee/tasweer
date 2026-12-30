@@ -4,14 +4,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { reads } from './blobs.js'
-import { isAlike, outline } from './outline.js'
+import { isDart } from './dart/module.js'
+import { isAlike } from './outline.js'
 import { lineMap } from './rebase.js'
 import { CODE, codeAt, loose, moves, nameOnDisk, takenBy } from './renames.js'
-import { fileKey, isHarmless, keyIn, settle } from './settle.js'
+import { fileKey, isHarmless, isSound, keyIn, settle } from './settle.js'
 
 /** Written by tools and not by people. The next install makes it right. */
-const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
-const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pubspec\.lock)$/
+const DEPENDENCIES = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pubspec\.(yaml|lock))$/
 /** What git keeps in its own folder for as long as it is in the middle of something. To move commits it may have to merge or to pick some, so that comes first. */
 const MARKS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']
 /** Branches that live on and that nobody works in directly. Any other one is somebody's task. */
@@ -20,8 +21,8 @@ const LASTING = /^(develop|development|dev|main|master|trunk|next|stage|staging|
 const isSame = (a, b) => (a === null || b === null ? a === b : a.equals(b))
 /** Words of a file, or null when it is a picture or the like. A pointer of Git LFS only stands for one. */
 const wordsOf = (bytes) => (bytes === null || bytes.includes(0) || !isUtf8(bytes) || bytes.subarray(0, 40).toString().startsWith('version https://git-lfs') ? null : bytes.toString())
-/** A file that was code on both sides has to stay code. */
-const isSound = (file, text, ...sides) => outline(file, text) !== null || sides.some((side) => outline(file, side) === null)
+/** Files that are joined by what they say, and not only line by line. */
+const READ = /\.([cm]?[jt]sx?|vue|svelte|astro|html|json|dart|arb)$/i
 
 /**
  * A thing that both sides have changed, each in its own way. `layer` tells where the person's version is: in commits, or in files that are in no commit yet.
@@ -64,6 +65,8 @@ export function git(root) {
   let place = null
   /** Where the project is in it, as the beginning of a path. */
   const prefixOf = async () => (place ??= await call(['rev-parse', '--show-prefix']))
+  /** A file by the name that it is read by. What the names in one of Dart are depends on where in the project it stands. */
+  const inProject = async (file) => (isDart(file) ? path.posix.relative(await prefixOf(), file) : file)
   const list = async (args) => (await whole(args, { raw: true })).split('\0').filter(Boolean)
   /** Names that git has for the files in the folder, by what a Mac makes of them. */
   const known = new Map()
@@ -239,7 +242,8 @@ export function git(root) {
     const texts = { base: wordsOf(base), mine: wordsOf(mine), theirs: wordsOf(theirs) }
     const isWhole = Object.values(texts).includes(null)
     const plain = isWhole ? null : await join(texts.mine, texts.base, texts.theirs)
-    if (plain !== null && isSound(file, plain, texts.mine, texts.theirs)) return { content: Buffer.from(plain), disputes: [] }
+    const own = await inProject(file)
+    if (plain !== null && isSound(own, plain, texts)) return { content: Buffer.from(plain), disputes: [] }
     // Half of one drawing and half of another make no picture.
     if (isWhole || /\.svg$/i.test(file)) {
       const by = mine === null ? 'mine' : theirs === null ? 'theirs' : undefined
@@ -247,7 +251,7 @@ export function git(root) {
       const side = pick(key) ?? null
       return { content: side === 'mine' ? mine : theirs, disputes: [{ key, kind: 'file', side, ...(by && { by }), base: null, mine: null, theirs: null, file, texts: { base: null, mine: null, theirs: null }, bytes: { mine, theirs } }] }
     }
-    const { text, disputes } = settle(file, texts, (key) => pick(keyIn(file, key)))
+    const { text, disputes } = settle(own, texts, (key) => pick(keyIn(file, key)))
     return { content: Buffer.from(await shape(file, texts.theirs, text)), disputes: disputes.map((d) => ({ ...d, key: keyIn(file, d.key), file, texts })) }
   }
   /**
@@ -441,8 +445,9 @@ export function git(root) {
         if ((await merge(is, was, wanted)) === is) continue
         // Others may have changed the lines next to it.
         if ([was, wanted, is].some((text) => text.includes('\0'))) return false
-        const { text, disputes } = settle(name, { base: was, mine: wanted, theirs: is })
-        if (disputes.length || !isAlike(name, text, is)) return false
+        const own = await inProject(name)
+        const { text, disputes } = settle(own, { base: was, mine: wanted, theirs: is })
+        if (disputes.length || !isAlike(own, text, is)) return false
       }
       return true
     },
@@ -559,16 +564,16 @@ export function git(root) {
           else commits.set(file, { base, mine, theirs })
         }
         // Line by line two good files may make a bad one: the same import twice, or half of a tag.
-        const touched = (await touchedByBoth(tip)).filter(({ file }) => !joined.files.has(file) && /\.([cm]?[jt]sx?|vue|svelte|astro|html|json)$/i.test(file))
+        const touched = (await touchedByBoth(tip)).filter(({ file }) => !joined.files.has(file) && READ.test(file))
         const together = await Promise.all(touched.map(({ file, start }) => Promise.all([file, ...[start, head, tip, tree].map((at) => blob(`${at}:${file}`))])))
         for (const [file, base, mine, theirs, now] of together) {
-          if (![base, mine, theirs, now].map(wordsOf).includes(null) && !isSound(file, String(now), String(mine), String(theirs))) commits.set(file, { base, mine, theirs, now })
+          if (![base, mine, theirs, now].map(wordsOf).includes(null) && !isSound(await inProject(file), String(now), { base: String(base), mine: String(mine), theirs: String(theirs) })) commits.set(file, { base, mine, theirs, now })
         }
       }
       const [{ changed, mine }, renamed] = await Promise.all([newsIn(tree), renamesIn('HEAD', tree)])
       // git goes along with files that are called otherwise by now, but only in commits. Under that name there may be something of the developer's own already.
       const names = new Map([...renamed].filter(([, file]) => !mine.has(file)))
-      const codes = names.size ? [...mine].filter((f) => CODE.test(f)).map((f) => [f, wordsOf(read(f)) ?? '']) : []
+      const codes = names.size ? [...mine].filter((f) => CODE.test(f) || isDart(f)).map((f) => [f, wordsOf(read(f)) ?? '']) : []
       const moved = moves(names, names.size ? await aliasesOf(names, codes.map(([f, code]) => [f, takenBy(code)])) : undefined)
       // Those that only take something from such files change too.
       const users = codes.filter(([f, code]) => codeAt(code, f, f, moved) !== code).map(([f]) => f)
@@ -788,15 +793,20 @@ export function git(root) {
       return files.filter((f) => changed.has(prefix + f))
     },
     async commit(files, message) {
-      await call(['add', '--', ...files])
+      // What is gone and has never been in a commit leaves nothing to tell.
+      const known = new Set((await call(['ls-files', '-z', '--', ...files], { raw: true })).split('\0'))
+      const all = files.filter((file) => known.has(file) || fs.existsSync(path.join(root, file)))
+      // Without names it would take what the developer has staged.
+      if (!all.length) throw new Error('В коммит нечего положить.')
+      await call(['add', '--', ...all])
       // Only these paths: anything else the developer has staged stays staged.
-      await call(['commit', '-m', message, '--', ...files])
+      await call(['commit', '-m', message, '--', ...all])
       return call(['rev-parse', '--short', 'HEAD'])
     },
     /**
      * Commit to another branch without switching to it: neither the working copy nor the
      * developer's index is touched.
-     * @param {{ file: string, content: string }[]} files
+     * @param {{ file: string, content: string | Buffer | null }[]} files
      */
     async commitTo(branch, files, message) {
       const head = await ref('HEAD')

@@ -1,5 +1,7 @@
 // Words on the page that the markup does not hold: `{ title: 'Orders' }` in a list, or
 // `<Header title="Orders" />`. Finds them in the code and puts other words in their place.
+import { isDart } from './dart/module.js'
+import { stringsInDart, writeString } from './dart/words.js'
 import { dialects, givenTo, noBraces, noSigns, quotedIn } from './dialect.js'
 import { children, parseSource } from './parse.js'
 import { inQuotes } from './pen.js'
@@ -26,6 +28,7 @@ const PLAIN = { svelte: noBraces, angular: noSigns }
  * `outer` are the quotes that the markup itself stands between, in a class of Angular.
  */
 export function stringsIn(file, code) {
+  if (isDart(file)) return stringsInDart(code)
   let ast
   try {
     ast = parseSource(code, file)
@@ -104,7 +107,8 @@ export function literalsBy(file, code) {
 }
 
 /** Written with the quotes and the blanks at both ends that were there: `{"Total: "}{sum}`. */
-export function writeLiteral(code, { start, end, attribute, value: was, lang = 'jsx', quoted, given, loose, outer }, words) {
+export function writeLiteral(code, { start, end, attribute, value: was, lang = 'jsx', quoted, given, loose, outer, dart }, words) {
+  if (dart) return writeString(code, { start, end, value: was, dart }, words)
   const quote = code[start] === '\\' ? code[start + 1] : code[start]
   const value = was.match(/^\s*/)[0] + words + was.match(/\s*$/)[0]
   let text

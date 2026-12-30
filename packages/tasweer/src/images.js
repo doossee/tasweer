@@ -120,6 +120,11 @@ export class Images {
     this.why = null
   }
 
+  /** How the name of a file is written where the others there do not tell. */
+  get style() {
+    return 'kebab'
+  }
+
   /** The code of the project with its drafts, by file. */
   get codes() {
     return (this.all ??= new Map(this.project.codes(this.project.phrases())))
@@ -676,7 +681,7 @@ export class Images {
     if (same) return { file: same.file, fresh: true }
     const kind = path.extname(kept).slice(1)
     const home = folder ?? (await this.folder(from, kind, only))
-    const file = `${home}/${nameFor({ given: name, was, owner, kind, beside: this.inside(home, drafts) })}`
+    const file = `${home}/${nameFor({ given: name, was, owner, kind, beside: this.inside(home, drafts), style: this.style })}`
     if (only === 'address' && !this.isShared(file)) throw new EditError(`Сайт не отдаёт файлы .${kind} по адресу ни из одной папки. Попросите Claude в чате завести такую.`)
     return { file, fresh: true }
   }
@@ -870,9 +875,7 @@ export class Images {
     if (place.itself) return this.anew(place.file, asked)
     const isTag = Boolean(place.id)
     // The same place may have got another picture already: the new one comes instead of that. A lighter file is there for other places too.
-    const last = isTag
-      ? project.edits.find((e) => e.type === 'picture' && e.id === place.id && e.name === place.name && e.at === place.at)
-      : project.edits.findLast((e) => e.file === place.file)
+    const last = this.lastAt(place)
     const again = last?.picture?.file && !last.picture.light && last.picture.file === place.target.file ? last : null
     if (again) return this.instead(again, (images) => images.replace({ ...asked, src: again.picture.src, index: again.picture.index }, again))
     const drawing = isTag && project.edits.find((e) => e.drawn && e.id === place.id && e.picture.file === place.target.file)
@@ -889,6 +892,12 @@ export class Images {
     if (fresh) project.bring({ file, kept, pair })
     project.tidy()
     return { files: [...files, file], select: null }
+  }
+
+  /** The edit that has put a picture there, or that has changed the file last. */
+  lastAt({ id, name, at, file }) {
+    const { edits } = this.project
+    return id ? edits.find((e) => e.type === 'picture' && e.id === id && e.name === name && e.at === at) : edits.findLast((e) => e.file === file)
   }
 
   /** Takes a picture out of a long text. Its file stays, for other places may show it. */
@@ -924,7 +933,7 @@ export class Images {
     const before = project.edits
     project.drop(last)
     try {
-      const { files } = await make(new Images(project))
+      const { files } = await make(project.images())
       // With the picture of the project itself nothing is left of the edit, and the page has to get it back.
       return { files: [...new Set([...files, last.file, last.picture.file])].filter(Boolean), select: null }
     } catch (error) {
@@ -1119,7 +1128,7 @@ export class Images {
       const { edits, sources } = project
       try {
         // Several places may name the same picture. Each of them gets the same file, one after another.
-        files.push(...(await new Images(project).replace({ ...one, index: 0 })).files)
+        files.push(...(await project.images().replace({ ...one, index: 0 })).files)
       } catch (error) {
         if (!(error instanceof EditError)) throw error
         Object.assign(project, { edits, sources })
@@ -1331,14 +1340,14 @@ export class Images {
 /** Whether another picture can take the place of one, and where. Nothing changes. A drawing asks for the file too, once it is known: not every one can stand there. */
 export async function placesFor(project, asked) {
   if (asked.drawn) return drawingFor(project, asked)
-  const images = new Images(project)
+  const images = project.images()
   const places = await images.find(asked)
   return { why: places.length ? null : (images.why ?? FROM_DATA), places: places.map(({ mod, file = mod?.file, line, name, about = null, itself }) => ({ file, line, name, about, ...(itself && { itself }) })) }
 }
 
 async function drawingFor(project, asked) {
   // Nothing of this is meant to stay.
-  const images = new Images(project.as(project.state()))
+  const images = project.as(project.state()).images()
   const place = await images.drawing(asked)
   try {
     if (asked.kept) await images.redraw(asked)

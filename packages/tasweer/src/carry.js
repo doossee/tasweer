@@ -2,6 +2,9 @@
 // place again even when the code around it is another one. It waits for the person only where both sides have changed the same thing.
 import { createTwoFilesPatch } from 'diff'
 import { changeClasses, tokens } from './classes.js'
+import { picturesIn } from './dart/icons.js'
+import { librariesNow } from './dart/module.js'
+import { placesIn } from './dart/pictures.js'
 import { fold, foldText, output, play } from './draft.js'
 import { EditError } from './errors.js'
 import { iconOf, saidIn, setsOf } from './icons.js'
@@ -61,16 +64,35 @@ function* listed(edit, file, old, now) {
 
 /** The same edit where another icon stands by now, maybe one of another set. */
 const overIcon = ({ from, ...edit }, icon) => ({ ...edit, was: icon?.name ?? null, ...(icon && icon.source !== edit.source && { from: icon.source }) })
+/** What an edit puts another one in the place of, by its kind: where a version has such things, which of them the edit is about, and the same edit over another one. */
+const PICTURED = {
+  icon: {
+    in: (mod) => (mod.dart ? picturesIn(mod) : setsOf([mod]).flatMap((source) => saidIn(mod, source).map((place) => ({ ...place, source })))),
+    isIt: (edit, { source, was }) => source === (edit.from ?? edit.source) && was === edit.was,
+    over: (edit, { source, was, way }) => ({ ...overIcon(edit, { source, name: was }), way }),
+  },
+  picture: {
+    in: (mod) => placesIn(mod, librariesNow().libraries).filter(({ value }) => value !== null),
+    isIt: (edit, { value, behind }) => value === edit.was && Boolean(behind) === Boolean(edit.behind),
+    over: ({ behind: _, ...edit }, { value, behind, way }) => ({ ...edit, was: value, way, ...(behind && { behind: true }) }),
+  },
+}
+/** A widget may be told several of them, and which one is meant its name or its place there says. */
+const overOneOf = (edit, mod) =>
+  PICTURED[edit.type].in(mod)
+    .filter(({ holder }) => holder?.id === edit.id)
+    .sort((a, b) => (b.way === edit.way) - (a.way === edit.way))
+    .map((place) => PICTURED[edit.type].over(edit, place))
 
-/** An edit of an icon in the data, `{ '/orders': Cart }`. The thing that it belongs to may stand elsewhere, and have another one. */
+/** An edit of an icon or a picture in the data, `{ '/orders': Cart }`. The thing that it belongs to may stand elsewhere, and have another one. */
 function* pictured(edit, file, old, now) {
-  const [was, is] = [old, now].map((code) => parseModule(file, code))
-  const all = saidIn(was, edit.from ?? edit.source, [edit.was])
-  const { start, end } = all.find(({ way }) => way === edit.way) ?? all[0]
+  const kind = PICTURED[edit.type]
+  const [before, after] = [old, now].map((code) => kind.in(parseModule(file, code)).filter(({ holder }) => !holder))
+  const all = before.filter((place) => kind.isIt(edit, place))
+  const { start, end } = all.find(({ way }) => way === edit.way) ?? all[0] ?? {}
   const { to } = pairs(outline(file, old), outline(file, now))
-  const near = [...unitsOf(outline(file, old))].findLast((u) => to.has(u) && u.start <= start && u.end >= end)
-  const there = to.get(near)
-  for (const source of setsOf([is])) for (const place of saidIn(is, source)) if (place.start >= there.start && place.end <= there.end) yield { ...overIcon(edit, { source, name: place.was }), way: place.way }
+  const there = to.get([...unitsOf(outline(file, old))].findLast((u) => to.has(u) && u.start <= start && u.end >= end))
+  if (there) for (const place of after) if (place.start >= there.start && place.end <= there.end) yield kind.over(edit, place)
 }
 
 /** What an edit brings along may be there already, and be taken from another address: `@/ui/card` instead of `./card`. */
@@ -101,9 +123,11 @@ function* forms(edit, old, now, disputes) {
 
 function* placesOf(edit, old, now, disputes) {
   const ids = addresses(old, now)
+  // A phrase has its own way to its place. The block that shows it may be in another file.
+  if (edit.type === 'locale') return yield edit
   // It only is seen at that block.
   if (edit.type === 'list') return yield* listed({ ...edit, ...(ids.has(edit.id) && { id: ids.get(edit.id) }) }, old.file, unmarked(old.code), unmarked(now.code))
-  if (edit.type === 'icon' && !edit.id) return yield* pictured(edit, old.file, unmarked(old.code), unmarked(now.code))
+  if (PICTURED[edit.type] && !edit.id) return yield* pictured(edit, old.file, unmarked(old.code), unmarked(now.code))
   const next = { ...edit }
   for (const key of ['id', 'last', 'target']) {
     if (!edit[key] || (key === 'target' && edit.target.includes('#'))) continue
@@ -123,6 +147,7 @@ function* placesOf(edit, old, now, disputes) {
     if (Object.keys(changes).length) yield { ...next, was, changes }
     yield { ...next, was }
   } else if (edit.type === 'phrase') for (const { value } of ownKeys(element)) yield { ...next, was: value }
+  else if (now.dart && PICTURED[edit.type]) yield* overOneOf(next, now)
   else if (edit.type === 'icon') yield overIcon(next, iconOf(now, element.tag))
   else if (edit.type === 'remove' && edit.was !== undefined) yield { ...next, was: element.whole ? sourceOf(now, element.whole) : edit.was }
   else if (edit.place) for (const place of placesFor(edit.place, old, ids)) yield { ...next, place }
@@ -201,7 +226,7 @@ export function carry(edits, { file, before, after, onto = [], under = [] }, { i
     if (isMoot) done.moot.add(edit)
     if (isMoot && disputes.length) done.refused.add(edit)
     let next = null
-    const found = { list: listed, icon: pictured }[edit.type]
+    const found = { list: listed, icon: pictured, picture: pictured }[edit.type]
     const tried = edit.type === 'patch' ? [edit] : isModule ? forms(edit, before, now, disputes) : !found ? [edit] : [before, now].every(({ code }) => outline(file, code)) ? found(edit, file, before.code, now.code) : []
     for (const form of tried) {
       try {

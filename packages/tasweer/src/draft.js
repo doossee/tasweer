@@ -2,9 +2,11 @@
 // Ids stay with their elements all the way, whatever moves around them, because every element
 // carries its id as an attribute while it is a draft.
 import { applyPatch } from 'diff'
+import { dropImports as dropDartImports } from './dart/imports.js'
 import { openGate } from './gate.js'
 import { setHead } from './head.js'
 import { changeIconIn } from './icons.js'
+import { bornId } from './ids.js'
 import { tidied } from './imports.js'
 import { sameEnds } from './layout.js'
 import { changeText } from './lists.js'
@@ -18,8 +20,7 @@ import { setValue } from './skin.js'
 import { isSince } from './sveltefile.js'
 import { giveUses, ownAsks } from './uses.js'
 
-/** Id of the n-th element that an edit brought to the page. */
-export const bornId = (file, uid, n = 0) => `${file}:+${uid}:${n}`
+export { bornId }
 
 /** Give every element its id. `uid` names the edit that made the elements without one. */
 function marked(mod, uid) {
@@ -91,8 +92,9 @@ const ENDED = /`<\/([\w-]+)>` attempted to close|Unexpected closing tag "([\w-]+
 export function play(draft, edit) {
   let next
   try {
-    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft, edit)
-    if (code === draft.code) return draft
+    // A change of Dart may take several steps, and each of them looks for its blocks anew.
+    const code = edit.type === 'patch' ? rewrite(draft, edit) : apply(draft.dart ? start(draft) : draft, edit)
+    if (code === draft.code || code === draft.start?.code) return draft
     next = parseModule(draft.file, code, true)
   } catch (error) {
     if (error instanceof EditError) throw error
@@ -172,8 +174,9 @@ function written(mod, draft) {
   const plain = Object.assign(parseModule(mod.file, unmarked(draft.code)), { brought: draft.brought })
   const s = penFor(plain)
   const asks = ownAsks(plain, mod)
-  giveUses(s, plain, asks)
-  const next = asks.length ? tidied(mod, s.toString()) : tidied(mod, plain.code, plain)
+  if (mod.dart) dropDartImports(s, plain, mod)
+  else giveUses(s, plain, asks)
+  const next = mod.dart ? s.toString() : asks.length ? tidied(mod, s.toString()) : tidied(mod, plain.code, plain)
   // A script that came for a block goes with it.
   const code = mod.sfc && !mod.sfc.setup && EMPTY_SCRIPT[mod.sfc.lang] ? next.replace(EMPTY_SCRIPT[mod.sfc.lang], '') : next
   return sameEnds(code, mod.code)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
+import { slotsOf } from "tasweer/slots"
 
 import type { Send } from "@/App"
 import { TextInput } from "@/components/Field"
@@ -7,6 +8,8 @@ import { RestNote } from "@/components/RestNote"
 import { PanelNote, PanelSection, PanelTitle } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findPhrases, findWords, type EditInput, type ElementInfo, type Model, type Phrase } from "@/lib/api"
+import { CALLED } from "@/lib/called"
+import { isFlutter } from "@/lib/flutter"
 import { useKept } from "@/lib/kept"
 import { cn } from "@/lib/utils"
 import { leftIn, places } from "@/lib/words"
@@ -51,12 +54,14 @@ export function PhraseFields({ model, el, keys, shown, files, page, send, onStag
   if (!phrases.length)
     return el.dynamicText && shown.length > 0 ? (
       <PanelSection>
-        <PanelNote>{found.written ? "Этот текст меняется двойным щелчком прямо на сайте." : "Этот текст приходит из данных. Измените его там, где он задан."}</PanelNote>
+        <PanelNote>{found.written ? `Этот текст меняется двойным щелчком прямо ${CALLED.at}.` : "Этот текст приходит из данных. Измените его там, где он задан."}</PanelNote>
       </PanelSection>
     ) : null
   const leftOf = (p: Phrase) => leftIn(model.edits.filter((e) => e.type === "locale" && p.at[e.locale]?.space === e.space && p.at[e.locale].path.join() === e.path.join()))
   const isRead = (l: string) => !locale || l === locale
   const others = [...new Set(phrases.flatMap((p) => Object.keys(p.values)))].filter((l) => l !== locale)
+  // On a site that is somebody's address in the net.
+  const slots = phrases.flatMap((p) => Object.values(p.values).flatMap(slotsOf)).filter((slot) => isFlutter(model) || !slot.startsWith("@"))
   return (
     <PanelSection data-section="phrases">
       <PanelTitle>Тексты</PanelTitle>
@@ -90,7 +95,7 @@ export function PhraseFields({ model, el, keys, shown, files, page, send, onStag
           {all ? "Только этот язык" : `Другие языки: ${others.join(", ")}`}
         </RowButton>
       )}
-      {phrases.some((p) => Object.values(p.values).some((v) => /\{/.test(v))) && <PanelNote>Части в фигурных скобках подставляет код.</PanelNote>}
+      {slots.some((slot) => slot.startsWith("{")) ? <PanelNote>Части в фигурных скобках подставляет код.</PanelNote> : slots[0] && <PanelNote>{slots[0]} подставляет код.</PanelNote>}
     </PanelSection>
   )
 }

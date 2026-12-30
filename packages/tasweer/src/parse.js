@@ -1,4 +1,5 @@
 // Reads one JSX/TSX module and describes what the editor can address in it.
+import { isDart, parseDart } from './dart/module.js'
 import { classIn, lookOf, lookOfAll, lookOfBoth, lookOfList, lookOfTag } from './looks.js'
 import { langOf } from './dialect.js'
 import { bare, children, isSfc, parseSource } from './nodes.js'
@@ -124,7 +125,9 @@ const phraseKeys = (node) => keyNodes(node).flatMap(keyOf)
 const namesPhrase = (name, tag) => name === 'i18nKey' || (name === 'id' && tag === 'FormattedMessage') || (name === 'keypath' && /^(I18nT|I18n)$/.test(tag))
 
 /** The keys that are written out in an element itself, so it can be given others. */
-export function ownKeys({ node, tag }) {
+export function ownKeys({ node, tag, asked }) {
+  // A file of Dart has read them already.
+  if (asked) return asked.filter(({ start }) => start !== undefined)
   const attributes = node.openingElement.attributes.filter((a) => a.value)
   return attributes.flatMap((a) => (namesPhrase(a.name.name, tag) ? [a.value] : keyNodes(a.value))).concat(node.children.flatMap((child) => keyNodes(child))).filter((n) => n.type === 'StringLiteral')
 }
@@ -148,6 +151,7 @@ const ALONE = { parent: null, list: null, slot: null, unit: -1, unitNode: null }
 
 /** @param {boolean} [draft] every known element carries a mark, so one without it is new */
 export function parseModule(file, code, draft = false) {
+  if (isDart(file)) return parseDart(file, code, draft)
   const ast = parseSource(code, file)
   const mod = {
     file, code, ast,

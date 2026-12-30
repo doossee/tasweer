@@ -1,4 +1,4 @@
-import { Download, ExternalLink, Folder, FolderOpen, LoaderCircle, Play, RotateCw } from "lucide-react"
+import { Download, ExternalLink, Folder, FolderOpen, Hammer, LoaderCircle, Play, RotateCw } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
@@ -17,12 +17,12 @@ export function Welcome() {
   return (
     <div className="my-auto flex max-w-md flex-col items-center gap-5 text-center">
       <h1 className="text-4xl font-light tracking-tight">Что меняем?</h1>
-      <p className="text-pretty text-muted-foreground">Выберите папку проекта или перетащите её сюда. Tasweer сам запустит сайт и откроет его для правки.</p>
+      <p className="text-pretty text-muted-foreground">Выберите папку проекта или перетащите её сюда. Tasweer сам запустит его и откроет для правки.</p>
       <Button size="lg" onClick={() => desktop.call("pick")}>
         <FolderOpen />
         Открыть проект
       </Button>
-      <PanelNote>Сайт на React, Vue, Svelte, Angular, Astro, Next.js или Nuxt</PanelNote>
+      <PanelNote>Сайт на React, Vue, Svelte, Angular, Astro, Next.js или Nuxt либо приложение на Flutter</PanelNote>
     </div>
   )
 }
@@ -57,7 +57,7 @@ export function ProjectStatus({ project }: { project: DesktopProject }) {
     return (
       <div className="my-auto flex w-full max-w-lg flex-col items-center gap-4">
         <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
-        <p>{status === "installing" ? "Ставятся зависимости" : step || `Запускается ${name}`}</p>
+        <p>{step || `Запускается ${name}`}</p>
         {status === "installing" && <Log text={log} />}
       </div>
     )
@@ -66,15 +66,15 @@ export function ProjectStatus({ project }: { project: DesktopProject }) {
     <div className="my-auto flex w-full max-w-lg flex-col items-center gap-4 text-center">
       <h1 className="text-xl font-medium">{status === "failed" ? `${name} не запустился` : name}</h1>
       {error ? <p className="max-h-64 max-w-full overflow-y-auto wrap-break-word whitespace-pre-wrap text-subtle select-text">{error}</p> : <p className="text-muted-foreground">Проект остановлен</p>}
-      {needs === "install" ? (
-        <Button onClick={() => desktop.call("install", { root })}>
-          <Download />
-          Установить зависимости
+      {needs === "install" || needs === "generate" ? (
+        <Button onClick={() => desktop.call(needs, { root })}>
+          {needs === "install" ? <Download /> : <Hammer />}
+          {needs === "install" ? "Установить зависимости" : "Сделать недостающий код"}
         </Button>
-      ) : needs === "node" ? (
-        <Button onClick={() => desktop.call("node")}>
+      ) : needs ? (
+        <Button onClick={() => desktop.call(needs)}>
           <ExternalLink />
-          Скачать Node.js
+          {needs === "node" ? "Скачать Node.js" : "Как установить Flutter"}
         </Button>
       ) : null}
       <Button variant={needs ? "secondary" : "default"} onClick={() => desktop.call("open", { root })}>

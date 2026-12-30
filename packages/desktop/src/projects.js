@@ -12,6 +12,19 @@ import { find, nodeFor } from './environment.js'
 const LOCKS = { 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'bun.lock': 'bun', 'bun.lockb': 'bun', 'package-lock.json': 'npm' }
 const plainText = (text) => text.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '')
 
+/** What cannot be found and where to get it, for tools that a person installs themselves. */
+const MISSING = {
+  npm: ['node', 'На компьютере не найден Node.js. Без него зависимости не установить.'],
+  flutter: ['flutter', 'На компьютере не найден Flutter. Без него проект не открыть.'],
+  dart: ['flutter', 'На компьютере не найден Flutter. Без него проект не открыть.'],
+}
+
+/** What can be done for a project that does not start: while it is being done, and when nothing has come of it. */
+const HELP = {
+  install: ['Ставятся зависимости', 'Зависимости не установились.'],
+  generate: ['Делается код, которого не хватает', 'Код сделать не получилось.'],
+}
+
 /** The command that brings what a project needs, and the folder it is run from. For a package manager that is above the app in a monorepo. */
 function installerOf(root) {
   const own = platformOf(root)?.install?.(root)
@@ -97,14 +110,19 @@ export class Projects {
     }
   }
 
-  async install(root) {
+  /** @param {'install' | 'generate'} [what] what the start has asked for, see StartError */
+  async install(root, what = 'install') {
     const project = this.map.get(root)
     if (!project || project.status === 'installing') return
     const env = await this.host.env
-    const { name, args, dir } = installerOf(root)
-    const file = find(name, env)
-    if (!file) return this.set(project, { status: 'failed', needs: 'node', error: name === 'npm' ? 'На компьютере не найден Node.js. Без него зависимости не установить.' : `Проект ставит зависимости через ${name}, а он не найден на компьютере.` })
-    this.set(project, { status: 'installing', error: '', needs: null, log: [name, ...args].join(' ') })
+    const [step, failed] = HELP[what]
+    const { name, args, dir, near = [] } = what === 'install' ? installerOf(root) : platformOf(root)[what](root)
+    const file = find(name, { PATH: [...near, env.PATH].join(path.delimiter) })
+    if (!file) {
+      const [needs, error] = MISSING[name] ?? ['node', `Проект ставит зависимости через ${name}, а он не найден на компьютере.`]
+      return this.set(project, { status: 'failed', needs, error })
+    }
+    this.set(project, { status: 'installing', step, error: '', needs: null, log: [name, ...args].join(' ') })
     const child = spawn(file, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
     project.child = child
     let shown = 0
@@ -122,7 +140,7 @@ export class Projects {
     })
     if (project.child !== child) return
     project.child = null
-    if (code !== 0) return this.set(project, { status: 'failed', needs: 'install', error: 'Зависимости не установились.' })
+    if (code !== 0) return this.set(project, { status: 'failed', needs: what, error: failed })
     project.status = 'stopped'
     return this.start(root)
   }

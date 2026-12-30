@@ -5,6 +5,7 @@ import { PanelNote } from "@/components/ui/panel"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import type { IconLook, Model } from "@/lib/api"
+import { isOfDart, stylesOf } from "@/lib/glyphs"
 import { OUT, stepFrom } from "@/lib/grid"
 import { findIcons, iconsAbout } from "@/lib/icon-words"
 import { calledIn, lookIn, nameIn, setOn, titlesOf, type Icon, type IconChoice, type IconSet } from "@/lib/icons"
@@ -76,8 +77,14 @@ export function IconPicker({ model, doc, icon = null, onTry, onPick, children, f
   const look = useMemo(() => lookIn(model, source, icon), [source])
   const { drawn, ask } = useDrawings(set ?? null, look)
 
-  const all = set?.all ?? []
-  const near = useMemo(() => (typed.trim() ? [] : iconsAbout(all, icon?.about ?? "", icon?.names[0], NEAR * COLUMNS)), [all, icon?.about, typed])
+  /** Some sets have each icon in several styles, by names of their own, and one style is shown at a time. */
+  const styles = useMemo(() => (set && isOfDart(source) ? stylesOf(set.all) : null), [set])
+  const [chosen, setChosen] = useState<string | null>(null)
+  const style = chosen ?? (styles && (icon?.source === source ? styles.read(icon.names[0]).style : styles.usualOf(set?.used ?? []))) ?? ""
+  const baseOf = (name: string) => styles?.read(name).base ?? name
+
+  const all = useMemo(() => styles?.drawnIn(style) ?? set?.all ?? [], [set, styles, style])
+  const near = useMemo(() => (typed.trim() ? [] : iconsAbout(all, icon?.about ?? "", icon?.names[0] && baseOf(icon.names[0]), NEAR * COLUMNS)), [all, icon?.about, typed])
   const rest = useMemo(() => (typed.trim() ? findIcons(all, typed) : all), [all, typed]).filter(([name]) => drawn.get(name) !== null)
   // The nearest ones have lines of their own, however many there are.
   const lines = Math.ceil(near.length / COLUMNS)
@@ -122,7 +129,7 @@ export function IconPicker({ model, doc, icon = null, onTry, onPick, children, f
     if (top < scrollTop || top + CELL > scrollTop + clientHeight) box.current!.scrollTo(0, top < scrollTop ? top : top + CELL - clientHeight)
   }
 
-  const change = (next: string) => next && (setSource(next), search(""))
+  const change = (next: string) => next && (setSource(next), setChosen(null), search(""))
   const titles = titlesOf(sources)
   const called = at === null ? null : cells[at]
   return (
@@ -155,7 +162,21 @@ export function IconPicker({ model, doc, icon = null, onTry, onPick, children, f
           </SelectContent>
         </Select>
       )}
-      <Input autoFocus aria-label="Найти иконку" placeholder="Кошелёк, стрелка, arrow" value={typed} onChange={(e) => search(e.target.value)} onKeyDown={onKeyDown} />
+      <div className="flex gap-1.5">
+        <Input autoFocus aria-label="Найти иконку" placeholder="Кошелёк, стрелка, arrow" value={typed} onChange={(e) => search(e.target.value)} onKeyDown={onKeyDown} />
+        {styles && (
+          <Select value={style} onValueChange={(next) => (setChosen(next), search(typed))}>
+            <SelectTrigger aria-label="Вид иконок" className="w-32 shrink-0" />
+            <SelectContent>
+              {styles.all.map(({ style, title }) => (
+                <SelectItem key={style} value={style}>
+                  {title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
       {children}
       <div ref={box} role="listbox" aria-label="Иконки" className="-mr-1.5 h-72 overflow-y-auto" onScroll={(e) => setTop(e.currentTarget.scrollTop)} onPointerLeave={() => point(null)}>
         {set === null && <PanelNote className="px-1.5 py-1">Набор иконок на этой странице не открывается.</PanelNote>}
@@ -185,7 +206,7 @@ export function IconPicker({ model, doc, icon = null, onTry, onPick, children, f
         </div>
       </div>
       <div className="flex items-center justify-between gap-3 pl-1.5">
-        <PanelNote className="truncate">{called ? calledIn(set!, called[0]) : set ? plural(rest.length, "иконка", "иконки", "иконок") : " "}</PanelNote>
+        <PanelNote className="truncate">{called ? calledIn(set!, baseOf(called[0])) : set ? plural(rest.length, "иконка", "иконки", "иконок") : " "}</PanelNote>
         {foot}
       </div>
     </form>

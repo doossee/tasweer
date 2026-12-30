@@ -13,16 +13,18 @@ import { Menu, MenuContent, MenuItem, MenuLine, MenuTrigger } from "@/components
 import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
+import { CALLED } from "@/lib/called"
 import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { distances } from "@/lib/distances"
+import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
 import { addressIn, pageOf, useReturn } from "@/lib/frame"
 import { useCut } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
 import { drawingAround, iconIn } from "@/lib/icons"
 import { isDeep, isRight, PRESS } from "@/lib/keys"
-import { fixedLook } from "@/lib/kinds"
+import { fixedLook, isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
@@ -96,9 +98,8 @@ type Props = {
   writing: string | null
   onWriting(): void
   onNavigate(path: string): void
-  /** What the page has stumbled over, or null while it is all right. */
-  /** What has broken the page. "posed": it was asked to show itself without data, and has no view for that. */
-  onHealth(problem: string | null, posed: boolean): void
+  /** What the page has stumbled over, or null while it is all right. It is `posed` when it was asked to show itself without its data, and has no view for that. An app tells of itself too. */
+  onHealth(problem: string | null, posed: boolean, app?: Condition | null): void
   /** `texts`: words on the page have changed too. */
   onReady(device: string, doc: Document, tree: Tree, texts: boolean): void
   /** `open`: the component that it is about can be opened. */
@@ -209,7 +210,8 @@ function Coming() {
     <div role="status" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity delay-500 duration-200 starting:opacity-0">
       <Panel className="mx-6 flex-row items-center gap-2 py-2 pr-3.5 pl-3 text-sm shadow-lg">
         <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" />
-        {isLong ? "Страница загружается. В первый раз это может занять минуту" : "Страница загружается"}
+        {isApp ? "Приложение запускается" : "Страница загружается"}
+        {isLong && ". В первый раз это может занять минуту"}
       </Panel>
     </div>
   )
@@ -295,8 +297,10 @@ export function DeviceFrame(props: Props) {
 
   const onLoad = useCallback(() => {
     moving.current = false
-    setComing(false)
     const d = doc()
+    // The page of an app is there long before the app has something to show on it.
+    const isComing = () => mirrorOf(d)?.start?.state === 'comes'
+    setComing(isComing())
     if (!d?.defaultView || here.current === d) return
     here.current = d
     d.defaultView.addEventListener('pagehide', () => setComing(true))
@@ -310,7 +314,9 @@ export function DeviceFrame(props: Props) {
       const { message = null, caught = false } = fault.current ?? {}
       const empty = !tree.roots.length
       if (isPosed(d) && !complaint?.built) return latest.current.onHealth(!caught && (complaint?.message || empty) ? message : null, true)
-      latest.current.onHealth(complaint?.message || (caught || empty ? message : null), false)
+      const mirror = mirrorOf(d)
+      setComing(isComing())
+      latest.current.onHealth(complaint?.message || mirror?.problem || (caught || empty ? message : null), false, mirror && { unbuilt: mirror.isUnbuilt, behind: mirror.behind, start: isComing() ? null : mirror.start })
     }
     const failed = (message: unknown, caught: boolean) => {
       fault.current = { message: String(message || 'неизвестная ошибка'), at: performance.now(), caught }
@@ -471,6 +477,9 @@ export function DeviceFrame(props: Props) {
     given.current = path
     const now = addressIn(iframe.current!)
     if (now === path) return
+    // An app of Flutter goes to its pages by itself, and would be loaded anew from the beginning.
+    const app = mirrorOf(doc())
+    if (app) return app.go(path)
     // Another place on the same page loads nothing.
     moving.current = now !== pageOf(path)
     iframe.current!.contentWindow!.location.replace(path)
@@ -784,7 +793,7 @@ export function DeviceFrame(props: Props) {
     const own = component ? model.components[component] : null
     const part = partAt(model, picked, hit)
     // The design system has a stage, where the look of its components is changed. The parts of any other are worked with right here.
-    const open = own && own.kind !== 'single' && (!part || (own.system && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
+    const open = own && own.kind !== 'single' && (!part || (isStaged(model, own.key) && !fixedLook(model, own))) ? () => props.onSelect(picked.id, { open: true, part }) : null
     const deeper = () => (open ? open() : part && pick(part))
     if (spot) {
       pick(holderOf(model, tree!, spot.dom, entered))
@@ -1060,7 +1069,7 @@ export function DeviceFrame(props: Props) {
                 {icon && <MenuItem keys="двойной щелчок" onSelect={() => props.onIcon(icon, tree!)}>Сменить иконку…</MenuItem>}
                 {button && (
                   <MenuItem keys={PRESS} onSelect={() => press(button)}>
-                    Нажать на сайте
+                    Нажать {CALLED.at}
                   </MenuItem>
                 )}
                 {(words || photo || button) && <MenuLine />}

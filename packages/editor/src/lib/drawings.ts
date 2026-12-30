@@ -1,5 +1,6 @@
 // Drawings that are written in the code itself, as `<svg>`: which of them a file can take the place of, and how the old one is seen there.
 import type { Model, Standing } from "@/lib/api"
+import { isFlutter } from "@/lib/flutter"
 import { isLarge, untried } from "@/lib/icons"
 import { rgba } from "@/lib/rgba"
 import { blockOf, chainOf, isOpenNode, lookOf, type Tree } from "@/lib/tree"
@@ -30,6 +31,7 @@ function drawers({ elements }: Model): Set<string> {
  * it is as large as a picture.
  */
 export function canReplace(model: Model, tree: Tree, svg: Element, entered: string | null): boolean {
+  if (isFlutter(model)) return false
   const blocks = blocksOf(tree, svg).filter(({ id }) => model.elements[id])
   const all = blocks.map(({ id }) => model.elements[id])
   const isDrawn = all[0]?.tag === "svg" ? all[0].drawing : all.some((el) => el.drawing || el.icon || drawers(model).has(el.component ?? ""))

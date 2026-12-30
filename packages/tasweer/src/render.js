@@ -2,9 +2,12 @@
 import MagicString from 'magic-string'
 import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
+import { applyDart } from './dart/change.js'
+import { markOf } from './dart/lex.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
 import { changeDrawing } from './drawings.js'
 import { changeIcon } from './icons.js'
+import { missing, placeOf, sourceOf, unmarked } from './ids.js'
 import { addImports, tidied } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
@@ -20,18 +23,19 @@ import { plainName, said } from './selectors.js'
 import { placesOf } from './sources.js'
 import { giveUses } from './uses.js'
 
-export { EditError }
+export { EditError, missing, sourceOf, unmarked }
 
 const attrNode = (element, name) =>
   element.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name)
 
 const nameEnd = ({ node: { openingElement: open } }) => (open.typeArguments ?? open.typeParameters ?? open.name).end
 /** Adds the id every element carries while it is a draft. Before spreads, so the page's instance wins. The tag that a component of Angular stands in has its id in the settings of that. */
-export const mark = (s, element, id, name = MARK) => (element.node.isHost ? s.appendLeft(element.node.markAt, ` /* ${name}="${id}" */`) : s.appendLeft(nameEnd(element), ` ${name}="${id}"`))
-const MARKED = new RegExp(` /\\* ${MARK}="[^"]*" \\*/| ${MARK}=(\\\\?)"[^"\\\\]*\\1"`, 'g')
-export const unmarked = (code) => code.replace(MARKED, '')
-/** What a piece of code says, wherever it stands. */
-export const sourceOf = (mod, node) => unmarked(mod.code.slice(node.start, node.end)).replace(/\s+/g, ' ')
+export function mark(s, element, id, name = MARK) {
+  const { node, thing } = element
+  if (thing) s.appendLeft((node.types ?? node.args).start, markOf(id))
+  else if (node.isHost) s.appendLeft(node.markAt, ` /* ${name}="${id}" */`)
+  else s.appendLeft(nameEnd(element), ` ${name}="${id}"`)
+}
 
 /** What a component of Angular says of the tag that it stands in: `host: { class: 'block' }`. */
 function setHost(s, mod, { node }, name, value) {
@@ -78,9 +82,6 @@ function setAttr(s, mod, element, name, value, kind = element.node.isComponent) 
     s.appendLeft(start, `${gap.includes('\n') ? gap : ' '}${text()}`)
   }
 }
-
-/** Why there is no such block among the drafts: the page may show one that is only being tried on. */
-export const missing = (id) => new EditError(id?.includes(':+trial:') ? 'Этого блока пока нет в коде. Сначала закончите выбор в «Изменениях».' : 'Элемент не найден: файл изменился. Обновите страницу редактора.')
 
 function need(map, id) {
   const found = map.get(id)
@@ -207,13 +208,6 @@ function takePart(s, { start, end, first, test, next }) {
 function takeBlock(s, { code }, { start, end, first, isSwitch, test, next }) {
   if (first && next && !isSwitch) s.overwrite(start, next.end, `@if (${next.test ?? `!(${test})`}) {`)
   else s.remove(start - code.slice(0, start).match(/\s*$/)[0].length, end)
-}
-
-/** Whatever comes or goes beside a text shifts it, so it is known by its words too. */
-function placeOf(texts, { index, was }) {
-  if (was === undefined || texts.some((t) => t.index === index && t.value === was)) return index
-  const same = texts.filter((t) => t.value === was)
-  return same.length === 1 ? same[0].index : -1
 }
 
 const change = {
@@ -382,6 +376,7 @@ function repeats(cva, changes) {
 
 /** Source of the module after one edit. */
 export function apply(mod, edit) {
+  if (mod.dart) return applyDart(mod, edit)
   const s = penFor(mod)
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Неизвестный тип правки.')
   if (edit.typed && mod.sfc) mod.sfc.typed = true
