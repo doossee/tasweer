@@ -28,6 +28,9 @@ function siteIn(project, said) {
   return typeof told === 'string' && told ? plainSite(told, project.base) : null
 }
 
+/** The address of a picture as it goes after that of the site. In the code of some sites it counts from there, and begins with no sign. */
+const routeOf = (images, file) => images.addressOf(file).replace(/^(?!\/|[a-z]+:)/i, '/')
+
 /**
  * What the site says of itself. Null for one that has no page of its own to say it on.
  * @param {import('./project.js').Project} project
@@ -46,7 +49,7 @@ export function aboutOf(project) {
   }
   const tab = icon ?? (images.fileAt(USUAL) && USUAL)
   const link = image && shown(image, [image, ...routesOf(image)])
-  const at = (link?.file && images.isShared(link.file) ? siteOf(image, images.addressOf(link.file)) : null) ?? siteIn(project, site)
+  const at = (link?.file && images.isShared(link.file) ? siteOf(image, routeOf(images, link.file)) : null) ?? siteIn(project, site)
   const own = tab && shown(tab, [tab])
   const isMark = own && (ICONS.test(tab) || (/\.svg$/i.test(own.file ?? '') && project.bytes(own.file).includes(MARK)))
   const spare = [NAMES.test(said.title) && 'title', isMark && 'icon'].filter(Boolean)
@@ -74,21 +77,21 @@ export async function stageAbout(project, { type, name, value = '', photo, touch
     if (!project.shared) throw new EditError('У сайта нет папки public, где лежат такие картинки. Попросите об этом Claude в чате.')
     const { file, fresh } = await images.place({ kept, name: given + path.extname(kept ?? ''), file: chosen }, { from: project.head, folder: project.shared, only: 'address' })
     if (fresh) project.bring({ file, kept, pair })
-    return images.addressOf(file)
+    return file
   }
   const edit = { type, uid: last?.uid ?? newId(), rev: '', pair, file: project.head, name, ...(last && { v: (last.v ?? 0) + 1 }) }
   const isPicture = name === 'icon' || name === 'image'
   try {
     // With another picture the one that has come for it before goes.
     project.edits = before.filter((e) => e !== last && !(photo !== undefined && e.type === 'asset' && e.pair === pair))
-    if (name === 'icon') Object.assign(edit, { value: await bring(photo.kept, 'favicon', photo.file), was: now.icon?.address ?? '', ...(touch && { touch: await bring(touch, 'apple-touch-icon') }) })
+    if (name === 'icon') Object.assign(edit, { value: images.addressOf(await bring(photo.kept, 'favicon', photo.file)), was: now.icon?.address ?? '', ...(touch && { touch: images.addressOf(await bring(touch, 'apple-touch-icon')) }) })
     else if (name === 'image') {
       const { image } = now
-      const own = image?.file && images.isShared(image.file) ? images.addressOf(image.file) : (image?.address ?? '')
+      const own = image?.file && images.isShared(image.file) ? routeOf(images, image.file) : (image?.address ?? '')
       const address = site === undefined ? now.site : site.trim() && plainSite(site, project.base)
       if (address === null && site !== undefined) throw new EditError('Это не похоже на адрес сайта. Он выглядит так: https://example.uz')
       const known = image?.whole && own !== image.address ? image.address.slice(0, -own.length) : ''
-      const value = photo ? await bring(photo.kept, 'og-image', photo.file) : photo === null ? '' : own
+      const value = photo ? routeOf(images, await bring(photo.kept, 'og-image', photo.file)) : photo === null ? '' : own
       // One from another site has an address of its own.
       Object.assign(edit, { value, site: (value.startsWith('/') && address && plainSite(address, project.base)) || '', was: own, wasSite: known })
     } else Object.assign(edit, { value: value.replace(/\s+/g, ' ').trim(), was: (name.startsWith('link') ? now.link[name.slice(4).toLowerCase()] : now[name]) ?? '' })

@@ -176,6 +176,7 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
 
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
+  const called = (key?: string) => (key ? (model.components[key]?.name ?? key.split("#")[1]) : null)
   const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? e.picture?.name ?? []].flat().map((file) => file.split("/").at(-1)!)
   const added = others.length ? `Новые картинки: ${others.length + 1}` : `Новая картинка: ${shown}`
   const far = (way: string, file: string) => {
@@ -202,11 +203,11 @@ function describe(model: Model, e: Edit): string {
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       if (shown) return added
       if ("icon" in e) return `Новая иконка: ${e.icon.name}`
-      return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
+      return `Вставка: ${called(e.componentKey) ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "replace":
-      return `Самописный элемент заменён на ${e.componentKey.split("#")[1]}`
+      return `Самописный элемент заменён на ${called(e.componentKey)}`
     case "literal":
       return `Текст: ${quote(e.value)}`
     case "locale":

@@ -74,6 +74,7 @@ function optionsOf(target, asked) {
  * @property {Record<string, string | number | boolean>} given what the script says besides
  * @property {number} [port]
  * @property {string} base the address that it stands at, "/" as a rule
+ * @property {boolean} relative whether addresses in its pages count from there: its first page says so as a rule
  * @property {string} builder what serves it, `@angular/build:dev-server`
  * @property {string} maker what puts it together, `@angular/build:application`
  * @property {string} src the folder with its code
@@ -123,6 +124,7 @@ export function siteIn(root, chosen) {
     given: said.given,
     port: said.port ?? (Number(options.port) || undefined),
     base: baseOf(said.given.servePath ?? options.servePath ?? made.baseHref ?? href),
+    relative: (made.baseHref ?? href) !== undefined,
     builder: serve.builder,
     maker: maker.builder ?? '',
     // What it is made of may be in libraries beside it.

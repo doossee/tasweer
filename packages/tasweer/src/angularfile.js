@@ -467,10 +467,14 @@ const importsOf = (used, file) => [...used.values()].map(({ name, file: home, so
 
 /** The value of a member as the page has it: `computed(() => …)` is what the function gives. */
 const settled = (value) => (value?.type === 'CallExpression' && /^(computed|linkedSignal)$/.test(value.callee.name) && /Function/.test(value.arguments[0]?.type) ? value.arguments[0] : value)
+/** What a getter gives, when that is all that there is in it. It goes by its name, as a value does. */
+const givenBy = ({ kind, body }) => (kind === 'get' && body.body.length === 1 && body.body[0].type === 'ReturnStatement' ? body.body[0].argument : null)
 /** A member of a class as a line of a function. */
 function lineOf(member) {
   const { start, end, loc, key, leadingComments } = member
   const place = { start, end, loc, leadingComments }
+  const given = member.type === 'ClassMethod' && key.type === 'Identifier' ? givenBy(member) : null
+  if (given) return { type: 'VariableDeclaration', kind: 'const', declarations: [{ type: 'VariableDeclarator', id: key, init: given, start, end, loc }], ...place }
   if (member.type === 'ClassMethod') return { type: 'FunctionDeclaration', id: member.kind === 'constructor' ? null : key, params: member.params.map((p) => p.parameter ?? p), body: member.body, ...place }
   if (member.type === 'ClassProperty' && key.type === 'Identifier') {
     const value = settled(member.value) ?? null

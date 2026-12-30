@@ -206,7 +206,9 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     const at = `/${decoded(address.split(/[?#]/)[0]).slice(site.base.length)}`
     if (!at.startsWith(`/${site.media}/`)) return fileOf(site, at)
     const name = path.posix.basename(at)
-    const all = filesNow().filter((file) => isPicture(file) && desk.page.addressAt(file) === null)
+    // What the site gives out as it is has an address of its own as a rule.
+    const isOut = (file) => desk.page.addressAt(file) !== null
+    const all = filesNow().filter(isPicture).sort((a, b) => isOut(a) - isOut(b))
     return [name, name.replace(/-[A-Z\d]{8}(?=\.\w+$)/, '')].map((one) => all.find((file) => path.posix.basename(file) === one)).find(Boolean) ?? null
   }
   const icons = new IconBook((source) => path.join(root, desk.page.iconsIn(source) ?? 'package.json'), 'angular')
@@ -218,7 +220,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
       root,
       base: site.base,
       src: site.src,
-      known: { made: () => site.made, shares: sharesOf(site), head: site.index ?? undefined, relative: true, addressed: /^/, behind },
+      known: { made: () => site.made, shares: sharesOf(site), head: site.index ?? undefined, relative: site.relative, addressed: /^/, behind },
       logger: { info: console.log, error: console.error },
       listening,
       resolve: async (source, importer) => resolve(source, importer),
@@ -273,7 +275,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     const mine = (running = launch(RUN, {
       title: 'Angular',
       before: ['--require', HOOK],
-      settings: { root, config: configOf(root), name, configuration, builder, given: site.given, hosts, index, assets: sharesOf(site).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
+      settings: { root, config: configOf(root), name, configuration, builder, base: site.base, given: site.given, hosts, index, assets: sharesOf(site).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
       env: { ...env, NG_CLI_ANALYTICS: 'false', PORT: '' },
       heard(what, about) {
         if (running !== mine) return

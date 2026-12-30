@@ -55,10 +55,21 @@ export function hostOf({ node, meta }) {
   }
   return found
 }
+/** Styles that stand in the settings of the classes of a file, between quotes. */
+export function stylesIn(ast) {
+  const all = [...ast.program.body.map((line) => (line.declaration ?? line).settings), ...classesIn(ast).map(({ meta }) => meta)].map((meta) => said(meta, 'styles'))
+  return all.flatMap((node) => (node?.type === 'ArrayExpression' ? node.elements : [node])).filter((node) => /^(String|Template)Literal$/.test(node?.type))
+}
 const isLook = ({ name }) => /^\[?(class|className|ngClass)(\]|\.|$)/.test(name)
 
 /** What people call a component: `HlmCardTitle` and `CardTitleComponent` are both a CardTitle. */
 export const plainName = (name) => name.replace(/(Component|Directive)$/, '').replace(/^(Hlm|Zard|Ui|App|Ngx|My)(?=[A-Z][a-z])/, '') || name
+/** The same model with the names that people use: where nothing else is a Card, CardComponent is one. */
+export function inPlainNames({ components, insertable, ...model }) {
+  const all = Object.values(components).map(({ name }) => plainName(name))
+  const spoken = (name) => (all.indexOf(plainName(name)) === all.lastIndexOf(plainName(name)) ? plainName(name) : name)
+  return { ...model, components: Object.fromEntries(Object.entries(components).map(([key, one]) => [key, { ...one, name: spoken(one.name) }])), insertable: insertable.map((one) => ({ ...one, name: spoken(one.name) })) }
+}
 const TAGS = { button: /^Button$|(Trigger|Close|Toggle)$/, a: /Link$/, table: /^Table$/, thead: /^T(ableHeader|Head)$/, tbody: /^T(ableB|B)ody$/, tr: /^T(ableRow|r)$/, th: /^T(ableHead|h)$/, td: /^T(ableCell|d)$/, input: /^Input$/, textarea: /^Textarea$/, label: /^Label$/, ol: /^BreadcrumbList$/, li: /^Breadcrumb(Item|Separator)$/, nav: /^Breadcrumb$/, span: /^(BreadcrumbPage|Badge)$/, h3: /Title$/, p: /Description$/ }
 /** The tag for a component that may be put on any, `[appCard]`, by what it is called. */
 export const usualTag = (name) => Object.keys(TAGS).find((tag) => TAGS[tag].test(plainName(name))) ?? 'div'
@@ -165,6 +176,9 @@ function typesOf(root, source) {
   return found
 }
 
+/** Files that the settings of a class name from its own one. */
+const filesIn = (from, ...nodes) => nodes.map(textOf).filter(Boolean).map((url) => path.posix.normalize(path.posix.join(path.posix.dirname(from), url)))
+
 /** What a file of classes says of them, once for each version of it. */
 const files = new Map()
 function readFile(file, code) {
@@ -189,10 +203,10 @@ function readFile(file, code) {
   }
   made.all = classesIn(made.ast).map((one) => {
     const { name, kind, meta } = one
-    const url = textOf(said(meta, 'templateUrl'))
+    const [template] = filesIn(file, said(meta, 'templateUrl'))
     return {
-      one, file, name, kind, selector: textOf(said(meta, 'selector')),
-      template: url ? path.posix.normalize(path.posix.join(path.posix.dirname(file), url)) : null,
+      one, file, name, kind, selector: textOf(said(meta, 'selector')), template: template ?? null,
+      sheets: filesIn(file, said(meta, 'styleUrl'), ...(said(meta, 'styleUrls')?.elements ?? [])),
       uses: namesIn(said(meta, 'imports')), gives: namesIn(said(meta, 'exports')), holds: namesIn(said(meta, 'declarations')),
       isApart: kind !== 'NgModule' && said(meta, 'standalone')?.value === false,
       /** Whether it gives its tag a look of its own. */
@@ -304,6 +318,11 @@ export class Selectors {
   /** The other half of a file: the templates of its classes, or the class that shows this template. */
   besides(file) {
     return this.halves.get(file) ?? []
+  }
+
+  /** The files that may hold styles for what a file shows: those of its class, and the class itself. */
+  sheetsOf(file) {
+    return [...this.classes.values()].filter((one) => one.file === file || one.template === file).flatMap((one) => [one.file, ...one.sheets])
   }
 
   /** Where the markup of a component is: in the file of its class, or in one of its own. */

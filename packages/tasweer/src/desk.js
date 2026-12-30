@@ -26,6 +26,7 @@ import { forget, launch, others, register } from './registry.js'
 import { forward } from './remote.js'
 import { backwards, codeAt, editsAt, isCalledSo, placeAt, talkGoesTo } from './renames.js'
 import { EditError, unmarked } from './render.js'
+import { inPlainNames } from './selectors.js'
 import { fingerprint, Sessions, writtenIn } from './sessions.js'
 import { isHarmless } from './settle.js'
 import { getSpeech, recognise, speech } from './speech.js'
@@ -845,7 +846,7 @@ export async function openDesk(host, settings = {}) {
     const { current } = sessions
     if (current) Object.assign(current, project.state(), { written: [...written] })
     return {
-      ...model,
+      ...(project.lang === 'angular' ? inPlainNames(model) : model),
       platform: host.platform,
       drawsIcons: Boolean(host.icons),
       git: { ...(await stand()), ...news, back: Boolean(undoable?.print) && undoable.print === printNow() },
