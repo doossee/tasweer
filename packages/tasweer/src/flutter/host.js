@@ -13,12 +13,13 @@ import { BuildError, StartError } from '../errors.js'
 import { unmarked } from '../ids.js'
 import { isPicture } from '../sources.js'
 import { watch } from '../watch.js'
+import { assetsIn, isTaken } from './assets.js'
 import { FlutterIcons } from './icons.js'
 import { keep } from './keeper.js'
 import { Letters, LIST } from './letters.js'
 import { holdLine, LINE } from './lines.js'
 import { goOut, OUT } from './outside.js'
-import { Gone, onceIn } from './once.js'
+import { Gone, onceIn, onceInData } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { filesIn, placesOf, Shadow, usedOn } from './shadow.js'
@@ -45,8 +46,6 @@ const freePort = (wanted = 0) =>
     })
   })
 
-/** What the app is made of. All else it asks for while it runs. */
-const isPart = (file) => file.startsWith('lib/') || isWords(file)
 const isText = (file) => /\.(arb|json|ya?ml|txt|md|html?|csv|css|js|xml|svg)$/.test(file)
 /** `3.12`, as an app says it of itself. */
 const dartIn = (sdk) => /^\d+\.\d+/.exec(fs.readFileSync(path.join(sdk, 'bin', 'cache', 'dart-sdk', 'version'), 'utf8'))?.[0] ?? '3.0'
@@ -102,21 +101,27 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** The code of a file as the page is to show it, and where its widgets are then. */
   const shownIn = (project, file) => {
     const mod = project.isModule(file) ? project.readOrNull(file) : null
-    if (!mod) return { text: project.isCode(file) || isText(file) ? project.shownText(file) : null, places: [] }
+    if (!mod) return { text: project.isCode(file) || isText(file) || project.edits.some((e) => e.file === file) ? project.shownText(file) : null, places: [] }
     // The file may have changed on the disk, and the drafts go on in it.
     project.follow(new Map([[file, mod]]))
     const live = project.shown(mod)
     return { text: unmarked(live.code), places: placesOf(live) }
   }
   const isThere = (project, file) => project.exists(file) || project.created().includes(file)
+  /** What the app is made of, and the data that it takes along. Pictures it asks for one by one. */
+  const isPart = (file) => file.startsWith('lib/') || isWords(file) || (isText(file) && !isPicture(file) && isTaken(assetsIn(desk.page.pubspec()), file))
+  /** A file as the app has it. */
+  const hadOf = (project, file) => (shadow.texts.has(file) ? shadow.texts.get(file) : project.disk(file))
   /** Words of the code that stand for a picture: `honey`, when the app shows `assets/$name.png`. They are remembered, because an edit of one may be taken back. */
   const pictured = new Set()
-  const isShown = (word) => isAddress(word) || pictured.has(word)
-  /** Whether some code that has run once is another one now. */
+  /** Whether something that the app has read once is another one now. Words are not, as long as the page can put the new ones in their places. */
   const isOther = ({ libraries }, file, before, after) => {
     if (before === null || after === null) return false
+    if (!isDart(file) && !/\.json$/.test(file)) return before !== after
+    const left = gone.left([before, after, !isDart(file)])
+    const isShown = (word) => isAddress(word) || pictured.has(word) || left.has(word)
     const { things } = libraries.unit(path.join(root, file)) ?? {}
-    const [was, is] = [before, after].map((code) => onceIn(code, (name) => libraries.sortOf(things?.get(name)), isShown))
+    const [was, is] = [before, after].map((text) => (isDart(file) ? onceIn(text, (name) => libraries.sortOf(things?.get(name)), isShown) : onceInData(text, isShown)))
     return was !== null && is !== null && was !== is
   }
   /** Puts the code as it is into the app. Where it is not enough that the app goes on with it, the app starts again. */
@@ -144,14 +149,15 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       else texts.set(file, now.text)
       if (isDart(file)) told[file.slice(4)] = now.places
     }
-    if (!hasOther && ![...texts].some(([file, text]) => shadow.texts.get(file) !== text)) return desk.project.problem
+    if (!hasOther && ![...texts].some(([file, text]) => hadOf(project, file) !== text)) return desk.project.problem
     const version = places.version + 1
-    const changes = [...texts].filter(([file]) => isDart(file)).map(([file, text]) => [file, shadow.texts.get(file) ?? null, text])
+    // Flutter makes code out of its own translations each time.
+    const changes = [...texts].filter(([file]) => !isWords(file)).map(([file, text]) => [file, hadOf(project, file), text])
     shadow.put(texts)
     shadow.number(version, project.added())
     for (const edit of project.edits) if (edit.type === 'picture' && edit.piece) for (const word of [edit.was, edit.code]) pictured.add(word)
-    gone = gone.after(changes.map(([, ...codes]) => codes), (words) => shadow.says(words))
-    tell('places', { version, files: told, gone: [...gone.words] })
+    gone = gone.after(changes.map(([file, was, is]) => [was, is, !isDart(file)]), (words) => shadow.says(words))
+    tell('places', { version, files: told, gone: gone.told((pattern) => shadow.like(pattern)) })
     places = { version, files: { ...places.files, ...told } }
     return run(version, changes.some((change) => isOther(project, ...change)))
   }
@@ -161,14 +167,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const files = changed.filter(isPart)
     // Code that was wrong before says nothing about this edit.
     if (!runner.isOpen || project.showOriginal || project.problem) return
-    const before = new Map(files.map((file) => [file, shadow.texts.get(file) ?? null]))
+    const before = new Map(files.map((file) => [file, hadOf(project, file)]))
     const [{ files: at }, had] = [places, gone]
     const problem = await show(files)
     if (!problem) return
     shadow.put(before)
     places = { ...places, files: at }
     gone = had
-    tell('places', { version: places.version, files: Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), at[file.slice(4)] ?? []])), gone: [...gone.words] })
+    tell('places', { version: places.version, files: Object.fromEntries(files.filter(isDart).map((file) => [file.slice(4), at[file.slice(4)] ?? []])), gone: gone.told((pattern) => shadow.like(pattern)) })
     const [first] = problemsIn(problem)
     const said = problem.slice(0, LONGEST)
     if (first?.phrase) throw new BuildError('Эту фразу Flutter не прочитает. В фигурных скобках стоит то, что подставляет код, поэтому лишних скобок в ней быть не может.', said)
@@ -176,12 +182,17 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   }
   /** The pictures that the app has asked for, by what was in them then. */
   const given = new Map()
+  /** Those that have become others since the tool of Flutter has taken them along. */
+  const newer = new Set()
   /** Lets the app forget those that are others by now. It keeps a drawing of lines for as long as it runs. */
   const renew = async (files) => {
     const { project } = desk
     const others = files.filter((file) => given.has(file) && project.bytes(file) && digest(project.bytes(file)) !== given.get(file))
     if (!others.length || !runner.isOpen) return
-    for (const file of others) given.delete(file)
+    for (const file of others) {
+      given.delete(file)
+      newer.add(file)
+    }
     tell('pictures', { names: others.map((file) => project.images().addressOf(file)) })
     if (others.some((file) => /\.svg$/i.test(file))) await run(places.version, true)
   }
@@ -219,7 +230,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     reload: () => tell('reload'),
     send: tell,
     modules: () => [],
-    loaded: () => [],
+    loaded: () => desk.project.data().map((file) => path.join(root, file)),
   }
   desk = await openDesk(host)
   const { project } = desk
@@ -229,7 +240,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   shadow = new Shadow({ root, sdk, dir: aside(root, 'flutter'), name: project.name, entry, scripts: [...SCRIPTS.keys()], args: desk.options.args })
   const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.added(), drawings: project.drawings(), drawn: SVG })
   make()
-  const files = [...new Set([...filesIn(root), ...[...project.phrases().files].filter(isWords), ...project.created()])]
+  const phrases = [...project.phrases().files].filter(isPart)
+  const files = [...new Set([...filesIn(root), ...phrases.filter(isWords), ...project.created(), ...project.edits.map((e) => e.file).filter(isPart)])]
   shadow.tidy(files)
   const told = {}
   for (const file of files) {
@@ -241,6 +253,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     shadow.put(new Map([[file, text]]))
     if (isDart(file)) told[file.slice(4)] = at
   }
+  for (const file of project.data()) if (!shadow.texts.has(file)) shadow.texts.set(file, project.disk(file))
   places = { version: 0, files: told }
 
   project.compile = (files) => inTurn(() => compile(files))
@@ -317,13 +330,14 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     const picture = route.startsWith(ASSETS) && isPicture(route) ? desk.project.images().fileAt(route) : null
     if (picture) {
       const { project } = desk
+      const own = () => res.writeHead(200, { 'content-type': typeOf(picture) ?? 'application/octet-stream', 'cache-control': 'no-store' }).end(project.bytes(picture))
       given.set(picture, digest(project.bytes(picture)))
       // The drafts may have another picture there. One that the app does not take along yet the tool has never heard of.
       req.url = `/${picture.split('/').map(encodeURIComponent).join('/')}`
       return void desk.handle(req, res, (error) => {
         req.url = url
         if (error) return failed(error)
-        pass(req, res, url, () => res.writeHead(200, { 'content-type': typeOf(picture) ?? 'application/octet-stream', 'cache-control': 'no-store' }).end(project.bytes(picture)))
+        newer.has(picture) ? own() : pass(req, res, url, own)
       })
     }
     void desk.handle(req, res, (error) => {
@@ -350,7 +364,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
 
   let timer
   const changed = new Set()
-  const watcher = watch(path.join(root, 'lib'), (_, file) => {
+  const seen = (_, file) => {
     changed.add(file)
     clearTimeout(timer)
     timer = setTimeout(async () => {
@@ -359,9 +373,12 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       for (const one of files) desk.seen(fs.existsSync(one) ? 'change' : 'unlink', one)
       await host.refresh(files.map((one) => desk.project.rel(one)))
     }, 60)
-  })
+  }
+  /** The code, and folders with what the app takes along or is translated by. What it takes from its packages is none of the project. */
+  const homes = [...new Set(['lib', ...[...assetsIn(project.pubspec()), ...phrases].map((file) => path.posix.dirname(`${file}.`))])].filter((home) => !/^(\.|packages\/)/.test(home) && fs.existsSync(path.join(root, home)))
+  const watchers = homes.filter((home) => !homes.some((other) => home.startsWith(`${other}/`))).map((home) => watch(path.join(root, home), seen))
   server.once('close', () => {
-    watcher.close()
+    for (const one of watchers) one.close()
     clearTimeout(timer)
     runner.close()
     desk.close()

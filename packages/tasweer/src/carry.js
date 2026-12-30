@@ -123,6 +123,8 @@ function* forms(edit, old, now, disputes) {
 
 function* placesOf(edit, old, now, disputes) {
   const ids = addresses(old, now)
+  // A phrase has its own way to its place. The block that shows it may be in another file.
+  if (edit.type === 'locale') return yield edit
   // It only is seen at that block.
   if (edit.type === 'list') return yield* listed({ ...edit, ...(ids.has(edit.id) && { id: ids.get(edit.id) }) }, old.file, unmarked(old.code), unmarked(now.code))
   if (PICTURED[edit.type] && !edit.id) return yield* pictured(edit, old.file, unmarked(old.code), unmarked(now.code))

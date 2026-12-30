@@ -124,20 +124,47 @@
     one.dom.remove()
   }
 
+  const escape = (words) => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   /** Words that the code writes out and those that it puts in are apart, as they are on any other page. */
   const partsOf = (text, said) => {
-    const escaped = said.map((words) => (words === null ? '([\\s\\S]*?)' : `(${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`))
+    const escaped = said.map((words) => (words === null ? '([\\s\\S]*?)' : `(${escape(words)})`))
     return text.match(new RegExp(`^${escaped.join('')}$`))?.slice(1) ?? null
   }
   /** Words that the app may have from an older code, each with those that stand there now, or null when nobody knows that. */
   let gone = new Map()
-  const alone = (words) => new RegExp(`(?<![\\p{L}\\p{N}])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u')
+  /** Phrases among them that the code puts something into, `Привет, @name`. */
+  let filled = []
+  const SIGN = '[\\p{L}\\p{N}]'
+  /** "Мёд" stands apart in "Мёд с гор", and in "Медовый" it does not. */
+  const alone = (words) => new RegExp(`(?<!${SIGN}(?=${SIGN}))${escape(words)}(?!(?<=${SIGN})${SIGN})`, 'u')
+  /** What a phrase looks like, a whole text or a part of one. */
+  const looksOf = (pieces) => {
+    const inside = pieces.map((piece, i) => (i % 2 ? '([\\s\\S]+?)' : escape(piece))).join('')
+    return { whole: new RegExp(`^${inside}$`), part: new RegExp(inside), length: pieces.filter((_, i) => i % 2 === 0).join('').length }
+  }
+  /** @param {string[]} was its pieces @param {string[] | null} is those of the new one @param {string[][]} others those of all that the code says besides, and that looks like it */
+  const fill = (was, is, others) => ({ is, others: others.map(looksOf), slots: was.filter((_, i) => i % 2), old: looksOf(was), now: is && looksOf(is) })
+  /** `{}` and `%s` go one after another, and all others have their names. */
+  const isNext = (slot) => /^(\{\}|%[^$]*)$/.test(slot)
+  /** The same for a phrase of which only the code knows how it looks here: "Привет, Анна". What stands there now is null when it cannot be put together out of that. */
+  const goneFilled = (text) => {
+    for (const { is, others, slots, old, now } of filled) {
+      // The new one may have all the words of the old one, and some more.
+      if (!old.part.test(text) || others.some(({ whole }) => whole.test(text)) || (now?.length > old.length && now.part.test(text))) continue
+      const values = is && text.match(old.whole)?.slice(1)
+      if (!values) return [text, null]
+      const next = values.filter((_, i) => isNext(slots[i]))
+      const said = is.map((piece, i) => (i % 2 === 0 ? piece : isNext(piece) ? next.shift() : values[slots.indexOf(piece)]))
+      return [text, said.includes(undefined) ? null : said.join('')]
+    }
+    return null
+  }
   /** What of a text has gone from the code. A short word is one only when it is all of the text. */
   const goneFrom = (text) => {
     if (gone.has(text)) return [text, gone.get(text)]
     // Words that have only been added to are in the new ones as well.
     const isNew = ([was, is]) => Boolean(is?.includes(was) && text.includes(is))
-    return [...gone].find((words) => words[0].length > 3 && text.includes(words[0]) && !isNew(words) && alone(words[0]).test(text)) ?? null
+    return [...gone].find((words) => words[0].length > 3 && text.includes(words[0]) && !isNew(words) && alone(words[0]).test(text)) ?? goneFilled(text)
   }
   /** A list of data that the app keeps has the words of the code that made it. The same words as they are now, or null when they are the same. */
   const renamed = (text) => {
@@ -634,6 +661,7 @@
   const learn = ({ version, files, gone: words = [] }) => {
     bare()
     gone = new Map(words)
+    filled = words.flatMap(([, , was, is, others]) => (was ? [fill(was, is, others)] : []))
     const told = Object.fromEntries(Object.entries(files).map(([file, places]) => [file, new Map(places.map((place) => [place.at, place]))]))
     versions.set(version, { ...[...versions.values()].at(-1), ...told })
     for (const old of [...versions.keys()].slice(0, -MANY)) versions.delete(old)

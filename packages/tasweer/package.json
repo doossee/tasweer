@@ -15,6 +15,7 @@
     "./keys": "./src/keys.js",
     "./registry": "./src/registry.js",
     "./sessions": "./src/sessions.js",
+    "./slots": "./src/slots.js",
     "./package.json": "./package.json"
   },
   "dependencies": {

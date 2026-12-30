@@ -4,12 +4,29 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { isLocale } from '../laid.js'
 
 const run = promisify(execFile)
 /** A setting of `l10n.yaml`: `arb-dir: lib/l10n`. */
 const told = (text, name) => text.match(new RegExp(`^${name}:\\s*["']?([^"'#\\n]+?)["']?\\s*(?:#.*)?$`, 'm'))?.[1]
 
 export const isWords = (file) => file.endsWith('.arb')
+
+/** Where a project has its translations, and what the code is called that Flutter makes of them. */
+function settingsOf(root) {
+  const file = path.join(root, 'l10n.yaml')
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+  const home = path.posix.normalize(told(text ?? '', 'arb-dir') ?? 'lib/l10n')
+  return { isThere: text !== null, home, out: path.posix.normalize(told(text ?? '', 'output-dir') ?? home), name: (told(text ?? '', 'output-localization-file') ?? 'app_localizations.dart').replace(/\.dart$/, '') }
+}
+/** Tells which files of code Flutter has made from the translations. Others beside them people have written. */
+export function madeOfWords(root) {
+  const { out, name } = settingsOf(root)
+  return (file) => {
+    const own = path.posix.parse(file)
+    return own.dir === out && own.ext === '.dart' && (own.name === name || (own.name.startsWith(`${name}_`) && isLocale(own.name.slice(name.length + 1))))
+  }
+}
 
 /** What was asked last, and the answer: the same is wanted for a look at the changes and for writing them. */
 let last = { key: '', made: Promise.resolve(new Map()) }
@@ -22,9 +39,8 @@ let last = { key: '', made: Promise.resolve(new Map()) }
  * @returns {Promise<Map<string, string>>} files of code by their names. None when the project does not leave this to Flutter
  */
 export function codeOf(root, sdk, texts) {
-  const settings = path.join(root, 'l10n.yaml')
-  if (!sdk || !fs.existsSync(settings)) return Promise.resolve(new Map())
-  const home = path.posix.normalize(told(fs.readFileSync(settings, 'utf8'), 'arb-dir') ?? 'lib/l10n')
+  const { isThere, home } = settingsOf(root)
+  if (!sdk || !isThere) return Promise.resolve(new Map())
   const files = new Map(['pubspec.yaml', 'l10n.yaml', ...fs.readdirSync(path.join(root, home)).filter((name) => !/\.dart$/.test(name) && fs.statSync(path.join(root, home, name)).isFile()).map((name) => path.posix.join(home, name))]
     .map((file) => [file, texts.get(file) ?? fs.readFileSync(path.join(root, file), 'utf8')]))
   const key = JSON.stringify([root, sdk, ...files])

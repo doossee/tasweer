@@ -41,7 +41,7 @@ import { readAs } from './sveltefile.js'
 import { stockOf, themeOf } from './theme.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
-const newId = () => randomBytes(4).toString('hex')
+export const newId = () => randomBytes(4).toString('hex')
 const posix = (p) => p.split(path.sep).join('/')
 
 /** What `Map.groupBy` gives. Node 20, which many projects still work with, has none. */
@@ -1388,9 +1388,9 @@ export class Project {
     const around = spoken ? null : new Set((await this.waysOut(files)).flat())
     const literals = codes.flatMap(([file, code]) => {
       if (!spoken && !around.has(file)) return []
-      return findLiterals(file, code, wanted).flatMap(({ line, name, own }, index) => {
+      return findLiterals(file, code, wanted).flatMap(({ line, name, own, start }, index) => {
         // `t('title', { defaultValue: 'Title' })` says it only as long as there is no phrase.
-        const isRead = (spoken || own) && !(name === 'defaultValue' && phrases.length)
+        const isRead = (spoken || own) && !(name === 'defaultValue' && phrases.length) && !all.isPhrase(file, start)
         return isRead ? { file, line, name, index } : []
       })
     })
@@ -1614,7 +1614,7 @@ export class Project {
       const shown = values.find((value) => low(value).includes(wanted))
       if (shown) add(shown, { phrase })
     }
-    for (const [file, code] of codes) if (code.toLowerCase().replaceAll('ё', 'е').includes(word)) for (const { value, markup } of stringsIn(file, code)) if (markup || isSaid(value)) add(plainText(value), { file })
+    for (const [file, code] of codes) if (code.toLowerCase().replaceAll('ё', 'е').includes(word)) for (const { value, markup, start } of stringsIn(file, code)) if ((markup || isSaid(value)) && !all.isPhrase(file, start)) add(plainText(value), { file })
     const best = [...hits.values()].sort((a, b) => a.rank - b.rank || a.text.length - b.text.length).slice(0, FOUND)
     if (!best.length) return { found: [] }
     const pages = [...(await this.siteMap(codes))]
@@ -1783,16 +1783,24 @@ export class Project {
   putPhrase({ space, path: way, locale, value, ...more }) {
     const at = this.phrases().at(space, locale)
     if (!at) throw new EditError('Файл перевода не найден.')
-    const { file, index, inner } = at
+    const { file, index, inner, tail } = at
     this.writable(file)
+    const mod = this.isModule(file) ? this.read(file) : null
+    if (mod) this.follow(new Map([[file, mod]]))
     const same = (e) => e.type === 'locale' && e.file === file && e.index === index && e.locale === locale && e.path.join('.') === way.join('.')
     const { quiet, from: _from, aside: _aside, ...old } = this.edits.find(same) ?? {}
-    const edit = { ...old, ...(quiet && { was: old.value }), ...more, type: 'locale', uid: old.uid ?? newId(), ...(old.uid && { v: (old.v ?? 0) + 1 }), file, rev: '', space, path: way, locale, index, inner, value }
+    const edit = { ...old, ...(quiet && { was: old.value }), ...more, type: 'locale', uid: old.uid ?? newId(), ...(old.uid && { v: (old.v ?? 0) + 1 }), file, rev: mod?.rev ?? '', space, path: way, locale, index, inner, ...(tail && { tail }), value }
     const rest = this.edits.filter((e) => !same(e))
-    const code = this.disk(file)
-    const before = foldText(file, code, rest.filter((e) => e.file === file))
-    const after = foldText(file, code, [...rest, edit].filter((e) => e.file === file))
+    const played = (edits) => {
+      const own = edits.filter((e) => e.file === file && (!mod || e.rev === mod.rev))
+      if (!mod) return foldText(file, this.disk(file), own)
+      const { draft, failed } = fold(mod, own)
+      return { code: draft.code, failed }
+    }
+    const before = played(rest)
+    const after = played([...rest, edit])
     if (after.failed.has(edit)) throw new EditError('Для этого текста нет места в файле перевода.')
+    if (mod) this.sources[mod.rev] = mod.code
     this.edits = before.code === after.code ? rest : [...rest, edit]
     return { files: [file], select: null }
   }
@@ -2316,7 +2324,7 @@ export class Project {
     return [...files, ...gone.map((e) => e.file)]
   }
 
-  /** New contents of every file with live edits. */
+  /** New contents of every file with live edits. One that `isLocal` belongs to no commit, because git leaves it out. */
   async output() {
     const out = []
     const stale = this.stale()
@@ -2373,7 +2381,7 @@ export class Project {
     const was = (file, before) => (Buffer.isBuffer(before) ? { kept: this.assets.put(before, path.extname(file).slice(1)) } : before)
     this.remember({ edits: this.edits, files: Object.fromEntries(written.map(({ file, before, after, kept }) => [file, { before: was(file, before), after: kept ? { kept } : after }])) })
     this.edits = this.edits.filter((e) => stale.has(e))
-    return written.map((o) => o.file)
+    return written.filter((o) => !o.isLocal).map((o) => o.file)
   }
 }
 

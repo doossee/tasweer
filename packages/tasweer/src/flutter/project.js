@@ -7,6 +7,7 @@ import { blockOf, parentAt, unitsIn } from '../dart/change.js'
 import { wayOf } from '../dart/imports.js'
 import { iconNamed, isIconWidget, isSetOfIcons, placesIn, setBy, shownIn, stylesOf, takesFrom, widgetFor } from '../dart/icons.js'
 import { Libraries } from '../dart/libraries.js'
+import { spokenIn } from '../dart/locales.js'
 import { isDart, keysIn, knowProject } from '../dart/module.js'
 import { askedOf, freeNames } from '../dart/names.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
@@ -20,7 +21,7 @@ import { slotsOf } from '../icu.js'
 import { missing, unmarked } from '../ids.js'
 import { readLocales } from '../locales.js'
 import { parseModule } from '../parse.js'
-import { hash, Project } from '../project.js'
+import { hash, newId, Project } from '../project.js'
 import { fileOf } from '../renames.js'
 import { readSkin } from '../skin.js'
 import { isPicture } from '../sources.js'
@@ -30,10 +31,10 @@ import { packagesOf } from './packages.js'
 import { sampleOf } from './samples.js'
 import { usedOn } from './shadow.js'
 import { constantsOf, rolesOf, rolesUsed, themeOf } from './tokens.js'
-import { codeOf, isLeftOut, isWords } from './words.js'
+import { codeOf, isLeftOut, isWords, madeOfWords } from './words.js'
 
 /** What tools write by themselves. */
-const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper|swagger|reflectable|template)\.dart$|(^|\/)(generated|gen|l10n|firebase_options\.dart|generated_plugin_registrant\.dart)(\/|$)/
+const MADE = /\.(g|gr|gen|freezed|config|mocks|pb|pbenum|pbjson|pbserver|chopper|swagger|reflectable|template)\.dart$|(^|\/)(generated|gen|firebase_options\.dart|generated_plugin_registrant\.dart)(\/|$)/
 /** What belongs to other platforms has no phrases of the app. */
 const PLATFORMS = new Set(['android', 'ios', 'macos', 'windows', 'linux', 'web'])
 /** Libraries that everything on a page is made of. Newer apps take Material from a package of its own. */
@@ -52,6 +53,10 @@ const OF_SVG = new Set(['key', 'width', 'height', 'fit', 'alignment', 'matchText
 const MORE = { SvgPicture: SVG }
 /** Parts that almost every design system has, whatever stands before their names: `app_button.dart`. */
 const PRIMITIVES = /(^|_)(button|input|text_?field|badge|card|chip|select|dropdown|checkbox|switch|dialog|modal|bottom_?sheet|tooltip|tabs?|avatar|label|radio|loader|spinner|app_?bar|divider|tile|snack_?bar|toast)$/
+
+/** Data and long texts. Nobody has written a larger one by hand. */
+const DATA = /\.(json|md|markdown|txt|csv|ya?ml|html?)$/i
+const LARGE = 2e6
 
 const addressOf = (place) => place.into ?? place.before ?? place.after
 /** A package with more sets of icons than that has collected those of others, and nobody wants to look through them all. */
@@ -76,7 +81,7 @@ export class FlutterProject extends Project {
     super({ ...about, options: { ...about.options, src: 'lib' } })
     this.name = nameOf(this.root)
     /** What the files of the project have in them now, with whole files that the drafts have brought. */
-    this.lib = { texts: new Map(), packages: null, stamp: '' }
+    this.lib = { texts: new Map(), packages: null, stamp: '', isOfWords: madeOfWords(this.root) }
     this.libraries = new Libraries({
       resolve: (uri) => (uri.startsWith(`package:${this.name}/`) ? path.join(this.src, uri.slice(this.name.length + 9)) : (this.lib.packages?.resolve(uri) ?? null)),
       read: (file) => this.lib.texts.get(file) ?? (this.isInside(file) ? null : readText(file)),
@@ -94,7 +99,11 @@ export class FlutterProject extends Project {
   }
 
   isSource(file) {
-    return isDart(file) && this.isInside(file) && !MADE.test(this.rel(file))
+    return isDart(file) && this.isInside(file) && !this.isMade(this.rel(file))
+  }
+  /** Whether some tool has written a file, and will do it again. */
+  isMade(file) {
+    return MADE.test(file) || Boolean(this.lib?.isOfWords(file))
   }
 
   /** Where the packages are is written down once more each time they are brought. */
@@ -110,6 +119,7 @@ export class FlutterProject extends Project {
   /** Reads what the files of the project have for each other, with what Claude has made of them in the drafts. */
   learn() {
     this.findPackages()
+    this.lib.isOfWords = madeOfWords(this.root)
     const { libraries } = this
     // What a file is with its drafts can be told only when it is known what the others have, and that may be new too.
     for (let n = 0, version = -1; n < 3 && libraries.version !== version; n++) {
@@ -291,6 +301,12 @@ export class FlutterProject extends Project {
   pubspec() {
     return this.text(PUBSPEC) ?? ''
   }
+  /** Data and long texts that the app takes along. */
+  data() {
+    const inside = (dir) => (this.exists(dir) ? fs.readdirSync(path.join(this.root, dir)).map((name) => dir + name) : [])
+    const files = assetsIn(this.pubspec()).flatMap((one) => (one.endsWith('/') ? inside(one) : [one])).filter((file) => DATA.test(file) && this.exists(file))
+    return [...new Set(files)].filter((file) => fs.statSync(path.join(this.root, file)).size < LARGE)
+  }
   /**
    * Files of the code level by level: these themselves, then those that they take things from, and so on, but not far.
    * @param {boolean} [isAll] at last all the others too
@@ -377,7 +393,30 @@ export class FlutterProject extends Project {
     return super.stagePhrase(edit)
   }
   phrases(read = (rel) => this.text(rel)) {
-    return readLocales(this.root, read, PLATFORMS)
+    return readLocales(this.root, read, PLATFORMS, this.spoken())
+  }
+  /** Phrases that the code of the app has in itself, and not in files for them. */
+  spoken() {
+    const drafts = new Map(this.showOriginal ? [] : this.drafted().map(({ file, code }) => [file, code]))
+    const texts = new Map([...this.lib.texts].map(([full, code]) => [this.rel(full), code]).map(([file, code]) => [file, drafts.get(file) ?? code]))
+    const { version } = this.libraries
+    const last = this.said
+    if (last?.version !== version || last.texts.size !== texts.size || [...texts].some(([file, code]) => last.texts.get(file) !== code)) {
+      this.introduce()
+      const of = (isMade) => spokenIn(new Map([...texts].filter(([file]) => this.isMade(file) === isMade)))
+      this.said = { version, texts, found: [...of(false), ...of(true).map((one) => ({ ...one, isMade: true }))] }
+    }
+    return this.said.found
+  }
+  /** What a tool has made of the translation files says the same at once, and not only when somebody lets it go over them again. */
+  putPhrase(input) {
+    const copies = this.phrases().copiesOf(input)
+    if (!copies.length) return super.putPhrase(input)
+    const isSame = (e) => e.type === 'locale' && e.space === input.space && e.locale === input.locale && e.path.join('.') === input.path.join('.')
+    const pair = input.pair ?? this.edits.find(isSame)?.pair ?? newId()
+    const done = super.putPhrase({ ...input, pair })
+    const { locale, value } = input
+    return { ...done, files: [...done.files, ...copies.flatMap((copy) => super.putPhrase({ ...copy, locale, value, pair, quiet: true }).files)] }
   }
   asks(file, _code, { key }) {
     return this.timesAsked(file, _code, key) > 0
@@ -614,7 +653,7 @@ export class FlutterProject extends Project {
   }
 
   isCode(file) {
-    return isDart(file) && !MADE.test(file)
+    return isDart(file) && !this.isMade(file)
   }
 
   /** A part of an address says nothing of the kind of the file. */
@@ -660,6 +699,8 @@ export class FlutterProject extends Project {
   /** With other words in a translation file the code that Flutter has made of it changes too. */
   async output() {
     const out = this.withAssets([...(await super.output()), ...this.spared()])
+    // What tools make anew wherever it is needed stays on this computer.
+    for (const one of out) if (this.isMade(one.file) && (await isLeftOut(this.root, one.file))) one.isLocal = true
     const words = new Map(out.filter(({ file }) => isWords(file)).map(({ file, after }) => [file, after]))
     if (!words.size) return out
     for (const [file, after] of await codeOf(this.root, this.lib.packages?.sdk, words)) {

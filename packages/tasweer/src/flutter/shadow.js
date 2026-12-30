@@ -8,6 +8,7 @@ import { MARKED } from '../dart/lex.js'
 import { isDart } from '../dart/module.js'
 import { stringsInDart } from '../dart/words.js'
 import { unmarked } from '../ids.js'
+import { shapeOf } from '../slots.js'
 import { assetsIn, PUBSPEC } from './assets.js'
 import { forBrowser } from './browser.js'
 import { isForWeb, optionsIn } from './firebase.js'
@@ -76,16 +77,26 @@ export class Shadow {
     this.strings = new Map()
   }
 
-  /** Whether the code has a string with exactly these words anywhere. */
-  says(words) {
+  /** The strings of each file of code or data that the app is made of. */
+  *#said() {
     for (const [file, text] of this.texts) {
-      if (text === null || !isDart(file)) continue
-      const known = this.strings.get(file)
-      const all = known?.text === text ? known.all : new Set([...text.matchAll(/'([^'\\\n]*)'|"([^"\\\n]*)"/g)].map(([, one, other]) => one ?? other))
-      if (known?.text !== text) this.strings.set(file, { text, all })
-      if (all.has(words)) return true
+      if (text === null || !/\.(dart|json)$/.test(file)) continue
+      if (this.strings.get(file)?.text !== text) {
+        const all = new Set([...text.matchAll(/'([^'\\\n]*)'|"([^"\\\n]*)"/g)].map(([, one, other]) => one ?? other))
+        this.strings.set(file, { text, all, shapes: new Set([...all].map(shapeOf)) })
+      }
+      yield this.strings.get(file)
     }
+  }
+  /** Whether the code has a string with these words anywhere, whatever it puts among them. */
+  says(words) {
+    const shape = shapeOf(words)
+    for (const { shapes } of this.#said()) if (shapes.has(shape)) return true
     return false
+  }
+  /** @param {RegExp} pattern @returns {string[]} the strings that look like this */
+  like(pattern) {
+    return [...this.#said()].flatMap(({ all }) => [...all].filter((words) => pattern.test(words)))
   }
 
   /**

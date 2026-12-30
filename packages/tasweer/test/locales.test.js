@@ -159,6 +159,18 @@ test('words on the page tell what a key alone does not', () => {
   assert.equal(languageOf(all, ['Payments', 'Home', 'Платежи']), 'en')
 })
 
+test('a colon in a key may be only a sign, and one key may hold several phrases', () => {
+  const all = phrasesOf({
+    'assets/translations/ru.json': '{ "Total: ": "Итого: ", "day": { "one": "{} день", "two": "{} дня", "other": "{} дней" }, "hello": "Привет, @name", "goods": "Товаров: %s" }',
+    'assets/translations/en.json': '{ "Total: ": "Total: ", "day": { "one": "{} day", "two": "{} days", "other": "{} days" }, "hello": "Hello, @name", "goods": "%s goods" }',
+  })
+  const found = (key, text) => findPhrases(all, [key], [text]).map((p) => `${p.key}: ${p.values.ru}`)
+  assert.deepEqual(found('Total: ', 'Итого: 5'), ['Total: : Итого: '])
+  // What the code says beside the key chooses one of them, and only the words on the page tell which.
+  assert.deepEqual([found('day', '5 дней'), found('day', '1 день'), found('day', 'Сегодня')], [['day.other: {} дней'], ['day.one: {} день'], []])
+  assert.deepEqual([found('nobody', 'Привет, Анна'), found('nobody', 'Товаров: 25'), found('nobody', 'Привет всем')], [['hello: Привет, @name'], ['goods: Товаров: %s'], []])
+})
+
 test('one object with all languages, and namespaces after a colon', () => {
   const own = {
     'src/i18n.ts': 'i18n.init({ resources: {} })\nconst resources = { ru: { translation: { hi: "Привет" } }, en: { translation: { hi: "Hi" } } }\n',

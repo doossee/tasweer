@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Gone, onceIn, wordsGone } from '../src/flutter/once.js'
+import { Gone, onceIn, onceInData, wordsGone } from '../src/flutter/once.js'
 
 const SORTS = { Home: 'widget', HomeState: 'state' }
 const once = (code) => onceIn(code, (name) => SORTS[name] ?? null)
@@ -53,4 +53,36 @@ test('слова, которых в коде больше нет, помнятс
   assert.deepEqual(say('Ржаной'), { Бородинский: 'Ржаной', Столичный: 'Ржаной' })
   // The same words in another place say that they are not gone.
   assert.equal(new Gone().after([[`f('Да')`, `f('Нет')`]], () => true).words.size, 0)
+})
+
+test('в данных, которые приложение читает при запуске, слова тоже не важны', () => {
+  const isOther = (before, after) => onceInData(before) !== onceInData(after)
+  assert.ok(!isOther('{ "title": "Рынок", "count": 5 }', '{"title":"Базар","count":5}'))
+  assert.ok(isOther('{ "title": "Рынок" }', '{ "title": "Рынок", "title2": "Базар" }'))
+  assert.ok(isOther('[{ "name": "Мёд", "price": 120 }]', '[{ "name": "Мёд", "price": 130 }]'))
+  // The app goes on with the picture that it was told.
+  assert.ok(isOther('{ "photo": "assets/tea.jpg" }', '{ "photo": "assets/bread.jpg" }'))
+  assert.equal(onceInData('# Правила'), null)
+  assert.deepEqual(wordsGone('{ "title": "Рынок", "enter": "Войти" }', '{ "title": "Базар", "enter": "Войти" }', true), [['Рынок', 'Базар']])
+})
+
+test('приложение начинает сначала, когда слова на странице не узнать', () => {
+  const change = ['{ "title": "Войти", "enter": "Войти" }', '{ "title": "Вход", "enter": "Войти" }', true]
+  // They stand in another place still, so nobody can tell which of them on the page are the old ones.
+  const gone = new Gone().after([change], (word) => change[1].includes(`"${word}"`))
+  assert.deepEqual([[...gone.words], [...gone.left(change)]], [[], ['Войти']])
+  const other = ['{ "title": "Рынок", "pieces": "%s шт" }', '{ "title": "Базар", "pieces": "%s штук" }', true]
+  const next = new Gone().after([other], () => false)
+  // There are too few words around the number to know the second one by.
+  assert.deepEqual([...next.left(other)], ['%s шт'])
+})
+
+test('фразу, в которую код что-то подставляет, страница получает по частям', () => {
+  const said = ['Привет, @name', 'Привет, друзья', 'Рынок']
+  const like = (pattern) => said.filter((words) => pattern.test(words))
+  const gone = new Gone().after([[`final a = ['Здравствуйте, @name', 'Базар'];`, `final a = ['Привет, @name', 'Рынок'];`]], () => false)
+  assert.deepEqual(gone.told(like), [['Здравствуйте, @name', 'Привет, @name', ['Здравствуйте, ', '@name', ''], ['Привет, ', '@name', ''], []], ['Базар', 'Рынок']])
+  // What the code says besides, and looks the same on the page, is not to be changed there.
+  const back = new Gone().after([[`final a = 'Привет, {}';`, `final a = 'Добрый день, {}';`]], () => false)
+  assert.deepEqual(back.told(like)[0].at(-1), [['Привет, ', '@name', ''], ['Привет, друзья']])
 })

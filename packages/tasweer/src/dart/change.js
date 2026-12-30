@@ -3,6 +3,7 @@ import MagicString from 'magic-string'
 import { EditError } from '../errors.js'
 import { bornId, missing, placeOf, sourceOf, unmarked } from '../ids.js'
 import { indentAt } from '../layout.js'
+import { setPhrase } from '../locales.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, lackOf, stringOf } from './imports.js'
 import { markOf, written } from './lex.js'
@@ -312,6 +313,12 @@ const change = {
         else s.remove(next.start - mod.code.slice(0, next.start).match(/\s*$/)[0].length, next.end)
       }
     })
+  },
+  /** Other words of a phrase that the code has in itself. */
+  locale(mod, edit) {
+    const code = setPhrase(mod.file, mod.code, edit)
+    if (code === null) throw new EditError('Для этого текста нет места в файле перевода.')
+    return parseDart(mod.file, code, true)
   },
   /** The widget asks for another phrase. */
   phrase(mod, { id, was, value }) {

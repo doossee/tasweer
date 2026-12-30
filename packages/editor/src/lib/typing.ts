@@ -1,4 +1,6 @@
 // Typing right on the page, over the words that are there.
+import { piecesOf } from 'tasweer/slots'
+
 import { painted } from './corners'
 import { isMirrored, mirrorOf } from './flutter'
 import { isOnText, seenAt, textAt } from './seen'
@@ -47,16 +49,19 @@ export function rangeOf(words: Words): Range {
 /** A piece of a text: words, or a part that the code puts in. */
 export type Part = string | { code: string; shown: string }
 
-const SLOT = /\{\{?[^}]+\}\}?/g
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** "Осталось {{n}} мест" where the page says "Осталось 5 мест". Nothing where the page says something else. */
 export function partsOf(phrase: string, shown: string): Part[] | null {
-  const said = line(phrase)
-  const words = said.split(SLOT)
-  const codes = said.match(SLOT) ?? []
-  const found = said ? shown.match(new RegExp(`^${words.map(escape).join('(.+)')}$`)) : null
-  return found && words.flatMap((word, i): Part[] => [...(i ? [{ code: codes[i - 1], shown: found[i] }] : []), ...(word ? [word] : [])])
+  const pieces = piecesOf(line(phrase))
+  const found = pieces.join('') ? shown.match(new RegExp(`^${pieces.map((piece, i) => (i % 2 ? '(.+)' : escape(piece))).join('')}$`)) : null
+  // What the page says as it is written was no name for something else: "Пишите @tasweer".
+  const isWords = (piece: string, i: number) => i % 2 === 0 || found![(i + 1) / 2] === piece
+  return found && pieces.reduce((parts: Part[], piece, i) => {
+    const last = parts.at(-1)
+    if (!isWords(piece, i)) return [...parts, { code: piece, shown: found[(i + 1) / 2] }]
+    return typeof last === 'string' ? [...parts.slice(0, -1), last + piece] : piece ? [...parts, piece] : parts
+  }, [])
 }
 
 /** Lays the box over the page. In a window it has to be inside: many of them take the keyboard back. */

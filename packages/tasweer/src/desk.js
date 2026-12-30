@@ -363,6 +363,8 @@ export async function openDesk(host, settings = {}) {
     }
     return text !== head
   }
+  /** What is going to be in the files, without those that git leaves out. */
+  const toGo = async () => (await project.output()).filter((one) => !one.isLocal)
   /** The edits as files: what is written and not in a commit yet, and the drafts over it. */
   const outgoing = async () => {
     const files = new Map()
@@ -378,7 +380,7 @@ export async function openDesk(host, settings = {}) {
       const head = await at(file)
       files.set(file, { file, mine: project.disk(file), base: head, head, disk: project.disk(file), mixed: await isMixed(file, head) })
     }
-    for (const { file, before, after, kept } of await project.output()) {
+    for (const { file, before, after, kept } of await toGo()) {
       const head = await (kept || after === null ? repo.bytes('HEAD', file) : at(file))
       const base = written.has(file) ? head : before
       if (after !== base) files.set(file, { ...files.get(file), file, mine: after, base, head, disk: before })
@@ -1164,7 +1166,7 @@ export async function openDesk(host, settings = {}) {
       return state()
     },
     async diff() {
-      const output = await project.output()
+      const output = await toGo()
       return {
         files: output.map(({ file, before, after, kept }) => ({
           file,
@@ -1316,7 +1318,7 @@ export async function openDesk(host, settings = {}) {
       if (target === 'session') {
         const { current } = sessions
         const files = new Map([...written].map((file) => [file, project.exists(file) ? fs.readFileSync(path.join(root, file)) : null]))
-        for (const { file, after } of await project.output()) files.set(file, after)
+        for (const { file, after } of await toGo()) files.set(file, after)
         try {
           const commit = await repo.commitTo(current.branch, [...files].map(([file, content]) => ({ file, content })), text)
           current.saved = { commit, edits: fingerprint(project.edits) }
@@ -1376,7 +1378,7 @@ export async function openDesk(host, settings = {}) {
 
   /** A file of the project has come, gone or changed. */
   const seen = (event, file) => {
-    if (!file.startsWith(project.src) && project.rel(file) !== HEAD) return
+    if (!file.startsWith(project.src) && project.rel(file) !== HEAD && !project.edits.some((e) => e.file === project.rel(file))) return
     // With a file that has come or gone an import may lead elsewhere.
     if (event !== 'change') project.resolved.clear()
     tell('message')
