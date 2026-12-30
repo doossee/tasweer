@@ -6,7 +6,7 @@ import { metOf } from '../src/front.js'
 import { rulesOf, states, STATE_KEY } from '../src/states.js'
 
 /** A page with the script in it, whose server always has two records. */
-function page(state, { framed = true } = {}) {
+function page(state, { framed = true, later } = {}) {
   const asked = []
   const told = []
   class XMLHttpRequest {
@@ -20,7 +20,7 @@ function page(state, { framed = true } = {}) {
     fetch: async (url, init) => (asked.push(url), told.push(new Headers(init?.headers).get('x-tasweer-state')), Response.json({ total: 2, hasMore: true, items: [{ id: 1 }, { id: 2 }], owner: { name: 'A', roles: ['x'] } })),
   }
   window.parent = framed ? {} : window
-  vm.runInNewContext(states('/'), {
+  vm.runInNewContext(states('/', later), {
     window, XMLHttpRequest, Response, Request, Headers, URL,
     location: { href: 'http://localhost:5173/list', origin: 'http://localhost:5173' },
     sessionStorage: { getItem: (key) => (key === STATE_KEY ? state : null) },
@@ -58,6 +58,17 @@ test('вход, файлы сайта и страница вне редакто�
   const { window, asked } = page('error', { framed: false })
   await window.fetch('/api/items')
   assert.equal(asked.length, 1)
+})
+
+test('часть страницы, которая приходит после неё, тоже знает о состоянии', async () => {
+  const later = '/_server-islands/'
+  const { window, asked, told } = page('empty', { later })
+  await window.fetch(`${later}Basket?p=1`)
+  // The browser may have got the same address already, and has said nothing of the state then.
+  assert.deepEqual([asked.map(String), told], [[`http://localhost:5173${later}Basket?p=1&x-tasweer-state=empty`], ['empty']])
+  const waiting = page('loading', { later })
+  assert.equal(await Promise.race([waiting.window.fetch(`${later}Basket?p=1`), new Promise((done) => setTimeout(done, 20, 'ждём'))]), 'ждём')
+  assert.deepEqual([waiting.asked, waiting.window.tasweerState.caught], [[], 1])
 })
 
 test('данные могут называться как файл', async () => {

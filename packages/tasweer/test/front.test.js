@@ -69,6 +69,21 @@ test('страница, которая приходит по частям, ид�
   assert.equal(given.length, Math.ceil(whole.length / 7))
 })
 
+test('в конец страницы встаёт то, что зависит от неё целиком', async (t) => {
+  const given = []
+  const site = await dressed(t, (req, res) => {
+    if (req.url === '/data') return res.setHeader('content-type', 'application/json').end('{}')
+    res.writeHead(200, { 'content-type': 'text/html' })
+    const words = Buffer.from('<html><head></head><body>Зелёный чай</body></html>')
+    // In the middle of a letter.
+    res.write(words.subarray(0, 32))
+    setTimeout(() => res.end(words.subarray(32)), 5)
+  }, { last: (html) => (given.push(html), '<i>конец</i>') })
+  assert.equal(await (await site.get('/')).text(), `<html><head>${HEAD}</head><body>Зелёный чай</body></html><i>конец</i>`)
+  assert.equal(await (await site.get('/data')).text(), '{}')
+  assert.deepEqual(given, ['<html><head></head><body>Зелёный чай</body></html>'])
+})
+
 test('ответ сервера понимается во всех видах, а то, что не страница, остаётся собой', async (t) => {
   const site = await dressed(t, (req, res) => {
     const page = '<html><head></head></html>'
