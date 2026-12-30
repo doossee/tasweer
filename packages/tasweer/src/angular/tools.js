@@ -29,11 +29,17 @@ const drafts = {
   name: 'tasweer',
   setup(build) {
     look()
-    build.onResolve({ filter: /./ }, ({ path: source, importer, resolveDir, kind }) => {
+    build.onResolve({ filter: /./ }, async ({ path: source, importer, resolveDir, kind, namespace, pluginData }) => {
       if (!hasBorn || !resolveDir) return undefined
       // The sheet of a component is put together by itself, and is where that begins.
       const full = kind === 'entry-point' ? path.resolve(resolveDir, source) : resolve(source, placeOf(importer) ? importer : path.join(resolveDir, 'index.ts'))
-      return full && isBorn(full) ? { path: full } : undefined
+      if (full && isBorn(full)) return { path: full }
+      if (!isBorn(resolveDir)) return undefined
+      // Nothing is found from a folder that is not there, not even a package.
+      let dir = resolveDir
+      while (isBorn(dir)) dir = path.dirname(dir)
+      const found = await build.resolve(source.startsWith('.') ? `./${path.relative(dir, path.resolve(resolveDir, source)).split(path.sep).join('/')}` : source, { importer, resolveDir: dir, kind, namespace, pluginData })
+      return found.errors.length ? { errors: found.errors, warnings: found.warnings } : found
     })
     build.onLoad({ filter: PLAIN, namespace: 'file' }, async ({ path: full }) => {
       const file = placeOf(full)

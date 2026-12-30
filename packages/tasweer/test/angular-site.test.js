@@ -17,6 +17,8 @@ const COMPILER = path.dirname(createRequire(import.meta.url).resolve('@angular/c
 /** So much of Angular as the editor sees: a page that says what each file of the site has come to, put together anew when somebody tells of a change. */
 const ANGULAR = {
   'node_modules/@angular/core/package.json': '{ "name": "@angular/core", "version": "22.3.4" }',
+  'node_modules/@angular/common/package.json': '{ "name": "@angular/common", "version": "22.3.4" }',
+  'node_modules/@angular/platform-browser/package.json': '{ "name": "@angular/platform-browser", "version": "22.3.4" }',
   'node_modules/@angular-devkit/core/package.json': '{ "name": "@angular-devkit/core", "version": "22.3.2" }',
   'node_modules/@angular-devkit/core/index.js': `
 exports.json = { schema: { CoreSchemaRegistry: class { addPostTransform() {} }, transforms: {} } }
@@ -53,24 +55,57 @@ exports.createWatcher = (dir) => {
     },
   }
 }`,
+  // A program of its own, that knows nothing of what Node is told about the disk. It finds nothing at all from a folder that is not there.
+  'node_modules/esbuild/package.json': '{ "name": "esbuild", "version": "0.28.1" }',
+  'node_modules/esbuild/index.js': `
+const fs = require('node:fs'), path = require('node:path')
+const isThere = (at, what) => fs.lstatSync(at, { throwIfNoEntry: false })?.[what]() ?? false
+exports.build = async () => {}
+exports.context = async ({ plugins }) => {
+  const known = []
+  const find = (source, dir) => {
+    if (!isThere(dir, 'isDirectory')) return null
+    if (source.startsWith('.')) return [source, source + '.ts'].map((one) => path.resolve(dir, one)).find((at) => isThere(at, 'isFile')) ?? null
+    const [name] = source.match(/^(@[^/]+\\/)?[^/]+/)
+    for (let at = dir; at !== path.dirname(at); at = path.dirname(at)) if (isThere(path.join(at, 'node_modules', name), 'isDirectory')) return path.join(at, 'node_modules', source)
+    return null
+  }
+  const build = {
+    initialOptions: {},
+    onLoad() {},
+    onResolve: ({ filter }, call) => known.push([filter, call]),
+    async resolve(source, asked) {
+      for (const [filter, call] of known) {
+        const said = filter.test(source) && (await call({ path: source, namespace: 'file', ...asked }))
+        if (said) return { errors: [], warnings: [], ...said }
+      }
+      const found = find(source, asked.resolveDir)
+      return found ? { path: found, errors: [], warnings: [] } : { errors: [{ text: 'Could not resolve ' + source }], warnings: [] }
+    },
+  }
+  for (const { setup } of plugins) await setup(build)
+  return build
+}`,
   'node_modules/@angular/build/index.js': `
 const fs = require('node:fs'), http = require('node:http'), path = require('node:path')
+const esbuild = require('esbuild')
 const { createWatcher } = require('./watcher')
-/** What the site is made of, from its first file on, as TypeScript and Angular look for it. */
-function madeOf(main) {
+/** What the site is made of, from its first file on. Its code is found by the bundler, and what belongs to a component by Angular itself. */
+async function madeOf(main, bundler) {
   const all = new Map()
-  const follow = (file) => {
+  const follow = async (file) => {
     if (all.has(file)) return
     const code = fs.readFileSync(file, 'utf8')
     all.set(file, code)
-    for (const { 1: way, index } of code.matchAll(/(?:\\bfrom|\\bimport\\(?|\\w+Url:)\\s*['"](\\.[^'"]+)['"]/g)) {
-      const at = path.resolve(path.dirname(file), way)
-      const found = [at, at + '.ts'].find((one) => fs.statSync(one, { throwIfNoEntry: false })?.isFile())
+    for (const { 1: word, 2: way, index } of code.matchAll(/(\\bfrom|\\bimport\\(?|\\w+Url:)\\s*['"]([^'"]+)['"]/g)) {
+      const resolveDir = path.dirname(file)
+      const own = path.resolve(resolveDir, way)
+      const { path: found } = !word.endsWith('Url:') ? await bundler.resolve(way, { importer: file, resolveDir, kind: 'import-statement' }) : { path: fs.statSync(own, { throwIfNoEntry: false }) && own }
       if (!found) throw Object.assign(new Error('TS2307: Cannot find module \\'' + way + '\\''), { file, line: code.slice(0, index).split('\\n').length })
-      follow(found)
+      if (!found.includes('node_modules')) await follow(found)
     }
   }
-  follow(main)
+  await follow(main)
   return all
 }
 exports.serve = async ({ root, workspace, target, options, logger }, tell) => {
@@ -78,7 +113,7 @@ exports.serve = async ({ root, workspace, target, options, logger }, tell) => {
   let all = null
   const make = async () => {
     try {
-      all = madeOf(path.join(root, build.options.browser))
+      all = await madeOf(path.join(root, build.options.browser), bundler)
       for (const sheet of build.options.styles ?? []) all.set(path.join(root, sheet), await fs.promises.readFile(path.join(root, sheet), 'utf8'))
     } catch ({ message, file, line }) {
       logger.error('Application bundle generation failed.\\n\\n\\u2718 [ERROR] ' + message + ' [plugin angular-compiler]\\n\\n    ' + path.relative(root, file) + ':' + line + ':7:\\n      ' + line + ' \\u2502 import\\n')
@@ -97,6 +132,7 @@ exports.serve = async ({ root, workspace, target, options, logger }, tell) => {
     res.end(page.replace('</body>', () => [...all].map(([file, code]) => '<!-- ' + path.relative(root, file) + '\\n' + code + '-->').join('\\n') + '</body>'))
   })
   const watcher = createWatcher(path.join(root, 'src'))
+  const bundler = await esbuild.context({ plugins: [] })
   await make()
   for (;;) {
     const { done } = await watcher.next()
@@ -200,8 +236,8 @@ test('новый компонент от Claude есть на странице, 
   t.after(() => (was === undefined ? delete process.env.TASWEER_CLAUDE : (process.env.TASWEER_CLAUDE = was)))
   process.env.TASWEER_CLAUDE = claude(`
     fs.mkdirSync('src/app/price', { recursive: true })
-    fs.writeFileSync('src/app/price/price.ts', "import { Component } from '@angular/core';\\n\\n@Component({ selector: 'app-price', templateUrl: './price.html', styleUrl: './price.css' })\\nexport class Price {}\\n")
-    fs.writeFileSync('src/app/price/price.html', '<p>100 рублей</p>\\n')
+    fs.writeFileSync('src/app/price/price.ts', "import { Component } from '@angular/core';\\nimport { Card } from '../ui/card';\\n\\n@Component({ selector: 'app-price', imports: [Card], templateUrl: './price.html', styleUrl: './price.css' })\\nexport class Price {}\\n")
+    fs.writeFileSync('src/app/price/price.html', '<p>100 рублей</p>\\n<app-card title="Чай" />\\n')
     fs.writeFileSync('src/app/price/price.css', 'p { color: green }\\n')
     swap("import { Card } from './ui/card';", "import { Price } from './price/price';\\nimport { Card } from './ui/card';", 'src/app/home.ts')
     swap('[Card]', '[Card, Price]', 'src/app/home.ts')
@@ -220,7 +256,7 @@ test('новый компонент от Claude есть на странице, 
   await until(async () => !/100 рублей/.test(await made()), 'страницы без него')
   await api('redo')
   await api('apply', { said: {} })
-  assert.equal(read('src/app/price/price.html'), '<p>100 рублей</p>\n')
+  assert.equal(read('src/app/price/price.html'), '<p>100 рублей</p>\n<app-card title="Чай" />\n')
   await until(async () => /100 рублей/.test(await made()), 'записанного компонента')
   await api('undo')
   await until(() => !has('src/app/price'), 'проекта без нового и без пустой папки от него')
