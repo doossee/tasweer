@@ -5,12 +5,12 @@ import { changeClasses, tokens } from "tasweer/classes"
 import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, type Sheets } from "@/lib/api"
 import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
 import { isFlutter } from "@/lib/flutter"
-import { hasClasses } from "@/lib/kinds"
-import { around, fewFor, fullName, groundOf, inside, kindsIn, nameOf, PART, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
+import { hasClasses, isWorded, ownLook, PLACING, propsIn } from "@/lib/kinds"
+import { around, fewFor, fullName, groundOf, hasFrame, inside, kindsIn, nameOf, PART, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
-import { chainOf, reachable, samplesAround, type Tree, type TreeNode } from "@/lib/tree"
-import { nameOf as calledOf } from "@/lib/words"
+import { chainOf, lookOf, reachable, samplesAround, speaks, toldAt, typeOf, type Tree, type TreeNode } from "@/lib/tree"
+import { nameOf as calledOf, nodeOn, pressedOn } from "@/lib/words"
 import { writtenOn, type Reach, type Written } from "@/lib/written"
 
 /** What is open: a component of the project by its key, or by its id a block of a library that stands on a page by itself. */
@@ -32,16 +32,75 @@ export const mayBeMade = (model: Model, el: ElementInfo | undefined) => Boolean(
 export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<Written, "nameOf" | "theirName"> | null): boolean {
   const el = model.elements[node.id]
   const [root] = node.doms
-  if (!el || !root || root.localName === "svg" || isFlutter(model)) return false
+  // A chart has its look from what its code says, not from a stylesheet.
+  if (!el || !root || el.chart || root.localName === "svg" || isFlutter(model)) return false
   if (el.component ? tree.byDom.get(root) !== node : !isForeign(el) && !mayBeDressed(model, el)) return false
   // One with classes of its own is changed by those, as long as no library has dressed it before: a link of a router has no look but these.
-  if (el.component ? hasClasses(model.components[el.component]) : el.className || !isForeign(el)) return Boolean(written?.theirName(root))
+  if (el.component ? hasClasses(model.components[el.component]) : isWorded(el.className) || !isForeign(el)) return Boolean(written?.theirName(root))
   return !written || written.nameOf(root) !== null
 }
-/** The same for what is open. */
-export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block }: Open, written: Parameters<typeof isMade>[3]): boolean {
+/**
+ * The component that a copy on the page has its look from, and the copy of it that is seen there. Many a component does no more than put another one
+ * into its place, an `OrderStatus` a `Badge`: nothing of its own is seen, and whoever wants it to look different means that one. With a press on it, `hit`,
+ * it is whichever of them has put there what was pressed: a window, or the form that stands in it.
+ */
+export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = null): { key: string; node: TreeNode } {
+  const own = model.elements[node.id].component!
+  /** The components that it is made of on the way to the first thing that is seen, each with its copy and the component that has it. */
+  const homes = new Map<string | null, { node: TreeNode; within: string | null }>([[own, { node, within: null }]])
+  /** Whose code that thing stands in. */
+  let by: string | null = own
+  for (let at = node; !isFlutter(model); ) {
+    // What it has handed all on to stands there as the copy itself first.
+    const inside = at.children.flatMap((n) => (n.of ? n.children : [n])).filter(({ doms }) => doms.length)
+    const owners = inside.map(({ id }) => model.elements[id]?.owner ?? null)
+    // What is put into it from outside is none of it.
+    const mine = [...homes.keys()].find((key) => key !== null && owners.includes(key))
+    // Nothing of its own is there where it has told another component of all that it knows, to be shown around the page.
+    const told: string | null | undefined = mine ? null : model.elements[model.components[by!].hands ?? ""]?.component
+    if (told && !homes.has(told)) {
+      homes.set(told, { node: at, within: by })
+      by = told
+      continue
+    }
+    if (!mine) break
+    by = mine
+    if (inside.length > 1) break
+    const [next] = inside
+    const el = model.elements[next.id]
+    if (el.component) {
+      // It is given a look right there.
+      if (ownLook(el.className?.classes ?? "").some((property) => !PLACING.includes(property.replace(/^m\w$/, "m")))) break
+      homes.set(el.component, { node: next, within: by })
+      by = el.component
+    } else if (el.icon || isForeign(el) || speaks(next.doms[0]) || hasFrame(lookOf(next.doms[0]))) break
+    at = next
+  }
+  const chain = chainOf(hit)
+  const inner = chain.slice(0, Math.max(0, chain.indexOf(node)))
+  // A press goes on into whatever holds what was pressed. A part of the design system is a copy there, with settings of its own.
+  for (const at of isFlutter(model) ? [] : inner.toReversed()) {
+    const { component, owner } = model.elements[at.id] ?? {}
+    if (component && owner && homes.has(owner) && !homes.has(component) && !model.components[component].system) homes.set(component, { node: at, within: owner })
+  }
+  // An icon goes with what it stands in.
+  const pressed = lineOf(model, inner.find(({ id }) => !model.elements[id]?.icon && homes.has(model.elements[id]?.owner ?? null)) ?? null, hit, true)
+  if (pressed) by = [...homes].find(([, home]) => home.node === pressed)?.[0] ?? model.elements[pressed.id].owner
+  // One that stands in a single place is open together with what it stands in.
+  while (by !== own && model.components[by!].kind === "single") by = homes.get(by)!.within
+  return { key: by!, node: homes.get(by)!.node }
+}
+/** The same for a block of the page, with how this copy of it looks. */
+export function lookHome(model: Model, id: string) {
+  const node = nodeOn(id)
+  const { key, node: copy } = node ? dresserOf(model, node, pressedOn()) : { key: model.elements[id].component!, node: null }
+  return { key, name: model.components[key].name, look: propsIn(copy ? toldAt(model, copy) : model.elements[id]) }
+}
+
+/** The same for what is open. A copy of another component that stands in it is changed as one everywhere. */
+export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block }: Omit<Open, "stage">, written: Parameters<typeof isMade>[3]): boolean {
   const el = model.elements[node.id]
-  const isInside = block !== null ? node.id === block : key !== null && (el?.component === key || el?.owner === key)
+  const isInside = block !== null ? node.id === block : key !== null && (el?.component === key || (el?.owner === key && !el.component))
   return isInside && isMade(model, tree, node, written)
 }
 /** What a press goes to in the component that is open: a block of its own, or its copy where none of them is on the page. */
@@ -53,10 +112,31 @@ export function ownAt(model: Model, hit: TreeNode | null, { key, block }: Open):
   return copy ? (part && chain.indexOf(part) < chain.indexOf(copy) ? part : copy) : null
 }
 
+/**
+ * What is meant by words that a component only puts into a line, `<p className="text-sm"><Money value={sum} /></p>`: that line. It says how they look, and in
+ * the component, which is the same wherever it stands, nothing is said of that. Where it `isOpen`, the line may be a part of what a library has made, like a tab.
+ */
+export function lineOf(model: Model, node: TreeNode | null, hit: TreeNode | null, isOpen = false): TreeNode | null {
+  const line = node?.parent
+  if (!node || !line || isFlutter(model)) return node
+  const [el, around] = [node, line].map(({ id }) => model.elements[id])
+  const isTheirs = isForeign(around)
+  if (!el.component || around.component || around.owner !== el.owner || (isTheirs && !isOpen)) return node
+  const [dom] = node.doms
+  const box = isTheirs ? dom?.parentElement : line.doms[0]
+  const words = hit?.doms[0]
+  // There is nothing in it but what the component has put there.
+  if (!box?.parentElement || !words || !speaks(words) || speaks(box) || [...box.children].some((one) => !node.doms.includes(one))) return node
+  const [look, outer] = [lookOf(dom), lookOf(box)]
+  // What can be pressed, or has an edge, is a thing of its own.
+  if (hasFrame(look) || look.cursor !== outer.cursor || typeOf(words) !== typeOf(box)) return node
+  return isTheirs || typeOf(box) !== typeOf(box.parentElement) ? line : node
+}
+
 /** Where on the page the component stands that a block is a part of. */
 const scopeOf = (model: Model, node: TreeNode, { key, block }: Open): TreeNode => {
   const chain = chainOf(node)
-  return block !== null ? node : (chain.find((n) => model.elements[n.id]?.component === key) ?? chain.findLast((n) => model.elements[n.id]?.owner === key) ?? node)
+  return block !== null ? node : (chain.find((n) => !n.of && model.elements[n.id]?.component === key) ?? chain.findLast((n) => model.elements[n.id]?.owner === key) ?? node)
 }
 
 const users = new WeakMap<Model["elements"], Map<string, ElementInfo[]>>()
@@ -208,7 +288,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
     const [dom] = node?.doms ?? []
     const el = node && model.elements[node.id]
     if (!dom || !component || el?.component !== key || !written || piece || model.theme.mute) return null
-    const variants: Variants = variantsOn(component, el, dom)
+    const variants: Variants = variantsOn(component, toldAt(model, node!), dom)
     const slots = slotsFor(component, variants)
     return { dom, variants, slots, quick: slots.length ? without(() => fewFor(dom)) : [] }
   }, [node, component, Boolean(piece), Boolean(written), model])

@@ -16,11 +16,12 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Changes, Model, Slot } from "@/lib/api"
+import { lookHome } from "@/lib/design"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { hasOwnLook, isMuted, propsIn, quickOf, slotOf, wearerOf } from "@/lib/kinds"
+import { hasOwnLook, isMuted, quickOf, slotOf, wearerOf } from "@/lib/kinds"
 import { isLike, type Match } from "@/lib/match"
-import { inCode, propName, valueName } from "@/lib/names"
+import { inCode, propName, propWords, valueName } from "@/lib/names"
 import type { Shown } from "@/lib/paints"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
@@ -222,11 +223,13 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const isOwn = hasOwnLook(model, el)
   const wearer = wearerOf(model, el, dom)
   const slot = !isOwn && ((instance && !ownCorners) || (wearer.component && !model.components[wearer.component].takesClass)) ? null : own
-  const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
+  // One that the code decides cannot be chosen here, and one without words for it says nothing to who has not read the code. The panel has them all.
+  const groups = Object.entries(instance?.cva?.groups ?? {}).filter(([group]) => propWords(group) && !el.dynamic.includes(group)).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
-  const toLook = (instance ? !isMuted(model, instance) : made) && (
-    <Tooltip label={!instance ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${instance.name}, сразу везде, где он стоит`}>
-      <Button variant="ghost" size="sm" className="px-2" aria-label={instance ? `Изменить вид ${instance.name}` : "Изменить вид"} onClick={() => (instance ? actions.open(instance.key, { look: propsIn(el) }) : actions.openBlock(id))}>
+  const home = instance && lookHome(model, id)
+  const toLook = (home ? !isMuted(model, model.components[home.key]) : made) && (
+    <Tooltip label={!home ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${home.name}, сразу везде, где он стоит`}>
+      <Button variant="ghost" size="sm" className="px-2" aria-label={home ? `Изменить вид ${home.name}` : "Изменить вид"} onClick={() => (home ? actions.open(home.key, { look: home.look }) : actions.openBlock(id))}>
         <Paintbrush />
         {!isOwn && "Изменить вид"}
       </Button>
@@ -325,12 +328,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             groups.map(([group, values]) => {
               const fallback = instance.cva!.defaults[group]
               return (
-                <Select
-                  key={group}
-                  disabled={el.dynamic.includes(group)}
-                  value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
-                  onValueChange={(v) => actions.stage(variantEdit(instance.cva!, id, group, v))}
-                >
+                <Select key={group} value={String(el.props[group] ?? fallback)} onValueChange={(v) => actions.stage(variantEdit(instance.cva!, id, group, v))}>
                   <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
                     {propName(group)}
                   </SelectTrigger>

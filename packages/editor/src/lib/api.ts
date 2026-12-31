@@ -165,6 +165,14 @@ export type ComponentInfo = {
   props: Prop[]
   /** What stands in a sample for the data that it cannot do without. */
   stubs?: Record<string, unknown>
+  /** The block that it starts with and hands all that it is told on to. */
+  hands?: string
+  /** Those deeper in it that it hands all on to as well. */
+  passes?: string[]
+  /** What it keeps to itself of all that, by name. */
+  takes?: string[]
+  /** The block in it that wears the classes given from outside, where the one that it starts with has none. */
+  face?: string
   /** A whole page, however many ways lead to it. */
   page?: boolean
 }

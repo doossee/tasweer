@@ -16,7 +16,7 @@ import { findWords, type EditInput, type Git, type Model, type Place } from "@/l
 import { CALLED } from "@/lib/called"
 import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
-import { isMade, ownAt, type Design } from "@/lib/design"
+import { isMade, lineOf, ownAt, type Design } from "@/lib/design"
 import { distances } from "@/lib/distances"
 import { type Condition, isApp, mirrorOf } from "@/lib/flutter"
 import { canReplace, isDrawing } from "@/lib/drawings"
@@ -627,7 +627,10 @@ export function DeviceFrame(props: Props) {
     const isInside = chosen[0]?.doms.some((dom) => dom !== svg && svg.contains(dom))
     return ((iconIn([svg]) || (!isInside && draws(svg))) && nodeOf(svg)) || hit
   }
-  const aimedAt = (hit: TreeNode | null) => (design.isOpen ? ownAt(model, hit, design.open) : null) ?? meant(model, tree!, wholeDrawing(hit), entered, chosen[0])
+  const aimedAt = (hit: TreeNode | null) => {
+    const own = design.isOpen ? ownAt(model, hit, design.open) : null
+    return lineOf(model, own ?? meant(model, tree!, wholeDrawing(hit), entered, chosen[0]), hit, own !== null)
+  }
   /** What a press there would select. */
   const under = (e: Pointer & Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
     const hit = nodeAt(e)

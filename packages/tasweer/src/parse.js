@@ -306,6 +306,9 @@ export function parseModule(file, code, draft = false, brought = undefined) {
     if (ctx.owner) {
       const component = mod.components.get(ctx.owner)
       component.root ??= id
+      // What stands in no other block of it. What a function in it makes, `render={(row) => <Row {...props} />}`, others show.
+      const isOwn = ctx.way.findLast(({ type }) => type.includes('Function')) === component.fn
+      if (isOwn && !(component.shown.at(-1)?.node.end > node.start)) component.shown.push(element)
     }
     // Attributes hold their own trees (icons, route elements): no shared parent with children.
     for (const attr of open.attributes) visit(attr, { ...ctx, ...ALONE, ...(attr.value && { slot: { attr, holder: element }, unit: 0, unitNode: attr.value }) })
@@ -340,7 +343,7 @@ export function parseModule(file, code, draft = false, brought = undefined) {
 
   const enter = (name, node, ctx) => {
     if (ctx.owner) return ctx
-    mod.components.set(name, { name, fn: node, root: null, line: node.loc.start.line, start: node.start, end: node.end })
+    mod.components.set(name, { name, fn: node, root: null, shown: [], line: node.loc.start.line, start: node.start, end: node.end })
     return { ...ctx, owner: name, ...ALONE, loop: false }
   }
 
@@ -359,11 +362,15 @@ export function parseModule(file, code, draft = false, brought = undefined) {
     component.asChild = /\basChild\b/.test(body)
     component.takesClass = takesClass(component.fn.params?.[0], body)
     component.takesChildren = takesChildren(component, mod)
+    Object.assign(component, handsOn(component, mod))
     if (mod.sfc) OWN[langOf(mod)].about(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
     component.looks = component.cva ? null : readLooks(component, mod, slotOf)
     component.needs = requiredIn(component, types).map((m) => m.key.name)
     component.stubs = stubsOf(component, types)
+    component.face = faceOf(component, mod)
+    // The look of the component itself is on that one, and the block needs none of its own.
+    if (component.cva) component.passes = component.passes.filter((id) => !wears(mod, mod.elements.get(id), component.cva))
   }
   return mod
 }
@@ -491,7 +498,7 @@ export function looksOf(mod, component, all) {
     return names.length && !taken.length ? [] : [{ local, cva, taken }]
   })
   if (!found.length) return null
-  const look = mod.elements.get(component.root)?.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === 'className')
+  const look = classAttr(mod.elements.get(component.root))
   const main = found.find(({ local }) => look && says(look, local)) ?? found[0]
   const [groups, defaults, numbers] = [{}, {}, []]
   for (const { cva, taken } of found) {
@@ -513,6 +520,45 @@ function takesClass(param, body) {
   if (!pattern) return false
   if (pattern.type !== 'ObjectPattern') return /\bclassName\b|\{\s*\.\.\./.test(body)
   return pattern.properties.some((p) => p.type === 'RestElement' || p.key?.name === 'className')
+}
+
+/**
+ * The blocks that a component hands all that it is told on to, `<Button size="lg" {...props}>`: the page then takes such a one for the copy itself.
+ * `hands` is the one that it starts with, null when that is one of several. `passes` are those that stand in others of its blocks, and `takes` is
+ * what it keeps to itself.
+ */
+function handsOn(component, mod) {
+  const [names, takes] = [new Set(), []]
+  const take = (pattern) => {
+    const isObject = pattern?.type === 'ObjectPattern'
+    const all = isObject ? pattern.properties.find((p) => p.type === 'RestElement')?.argument : pattern
+    if (all?.type !== 'Identifier') return
+    names.add(all.name)
+    if (isObject) takes.push(...pattern.properties.flatMap((p) => p.key?.name ?? p.key?.value ?? []))
+  }
+  take(patternOf(component))
+  // `const { label, ...rest } = props`
+  for (const { declarations = [] } of component.fn.body.body ?? []) for (const { id, init } of declarations) if (names.has(init?.name)) take(id)
+  const isGiven = ({ node }) => node.openingElement.attributes.some(({ type, argument }) => type === 'JSXSpreadAttribute' && names.has(argument.name))
+  const first = component.shown.filter(isGiven)
+  const passes = [...mod.elements.values()].filter((el) => el.owner === component.name && !component.shown.includes(el) && isGiven(el))
+  return { hands: first.length === 1 ? first[0].id : null, passes: passes.map(({ id }) => id), takes }
+}
+
+/** The code of the classes that a block has. */
+const classAttr = (el) => el?.node.openingElement.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === 'className')
+/** Whether a name is spoken of there. */
+const wears = (mod, el, name) => {
+  const at = classAttr(el)
+  return Boolean(at) && new RegExp(`(?<![\\w$-])${name}(?![\\w$-])`).test(mod.code.slice(at.start, at.end).replace(/^className/, ''))
+}
+/** The block that wears what a component is given to wear, where the one that it starts with has no classes: the window in `<Portal><Content className={cn('…', className)}>`. */
+function faceOf(component, mod) {
+  if (mod.sfc || component.cva || !component.takesClass || classAttr(mod.elements.get(component.root))) return null
+  const pattern = patternOf(component)
+  const given = pattern?.type === 'ObjectPattern' ? pattern.properties.find((p) => p.key?.name === 'className')?.value : null
+  const name = (given?.type === 'AssignmentPattern' ? given.left : given)?.name ?? 'className'
+  return [...mod.elements.values()].find((el) => el.owner === component.name && el.id !== component.root && wears(mod, el, name))?.id ?? null
 }
 
 /** Elements that hold no markup of their own. */

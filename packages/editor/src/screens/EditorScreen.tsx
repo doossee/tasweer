@@ -68,7 +68,7 @@ import { fixedLook, isStaged, onlyIn, propsIn, rootOf, slotOf } from "@/lib/kind
 import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
-import { CLOSED as SHUT, isMade, mayBeMade, useDesign, type At, type Open } from "@/lib/design"
+import { CLOSED as SHUT, isMade, isTaken, lineOf, mayBeMade, useDesign, type At, type Open } from "@/lib/design"
 import { giveLook, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { ASK, aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
@@ -396,7 +396,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const timer = setTimeout(() => setTeaching(false), HINT)
     return () => (clearTimeout(timer), setTeaching(false))
   }, [design.isOpen, entered, open.block])
-  knowPage(frame?.tree, [chosen, ...more.map((id) => frame?.tree.byId.get(id)?.[moreAt?.[id] ?? 0])].filter((n) => n !== undefined))
+  knowPage(frame?.tree, [chosen, ...more.map((id) => frame?.tree.byId.get(id)?.[moreAt?.[id] ?? 0])].filter((n) => n !== undefined), touched)
   /** The component whose insides are worked with: the one that is open, or else the one that the selected block is a part of. */
   const home = current ? homeOf(model, current, entered) : entered
   const asWhole = (id: string) => wholeOf(model, frame?.tree, id, homeOf(model, id, entered))
@@ -608,12 +608,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       // One that is put together of others for some place is seen only there.
       if (!isHere && !isApart && frame && !isFlutter(model) && model.components[key].usages.length) return void actions.find(key)
       // It starts with the copy that was selected, and in it with what was pressed.
-      const near = chosen && copies.find((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n))
-      const place = near ?? copies[0]
+      const hit = dom && !isApart ? blockOf(frame?.tree, dom) : null
+      const near = chosen ? copies.filter((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n)) : []
+      const place = near.find((n) => chainOf(hit).includes(n)) ?? near[0] ?? copies[0]
       const within = (n: TreeNode) => (place ? chainOf(n).includes(place) : !chosen || chainOf(n).includes(chosen))
-      const pressed = dom && !isApart ? reachable(model, blockOf(frame?.tree, dom), key) : null
-      const isPart = (n: TreeNode) => isMade(model, frame!.tree, n, design.written)
-      let first = isApart ? undefined : (own.find((n) => n === part) ?? (pressed && within(pressed) ? pressed : null) ?? own.find((n) => within(n) && isPart(n)) ?? own.find(within) ?? own[0])
+      const pressed = lineOf(model, reachable(model, hit, key), hit, true)
+      const isPart = (n: TreeNode) => isTaken(model, frame!.tree, n, { key, block: null }, design.written)
+      const { face } = model.components[key]
+      let first = isApart ? undefined : (own.find((n) => n === part) ?? (pressed && within(pressed) ? pressed : null) ?? own.find((n) => within(n) && (face ? n.id === face : isPart(n))) ?? own.find(within) ?? own[0])
       // A box that only holds a button is as large as that, and it is the button that is meant.
       while (first && first !== part && isHolder(first.doms[0], first.id)) {
         const inside = first.children.filter((n) => own.includes(n))

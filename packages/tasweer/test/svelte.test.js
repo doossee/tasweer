@@ -109,6 +109,11 @@ test('старый вид Svelte тоже понятен', () => {
   assert.throws(() => apply(mod, { type: 'move', id: only(mod, 'button').id, place: { into: 'nowhere' } }))
 })
 
+test('известно, какому блоку компонент отдаёт всё, что ему сказано', () => {
+  const mod = parseModule('src/Send.svelte', '<script>\n\tlet { label, ...rest } = $props();\n</script>\n\n{#if label}<Button size="lg" {...rest}>{label}</Button>{/if}\n')
+  assert.equal([...mod.components.values()][0].hands, only(mod, 'Button').id)
+})
+
 test('текст пишется так, чтобы Svelte не принял его за код', () => {
   change('Hi &amp; bye', '&lt;b> &#123;x&#125; &amp; "q"', { type: 'text', id: 'h1', index: 0, value: '<b> {x} & "q"' })
   const [said] = findLiterals('src/lib/Page.svelte', PAGE, 'Nothing')

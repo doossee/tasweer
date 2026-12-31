@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { isForeign, isMade, mayBeMade, ownAt } = await import('../src/lib/design.ts')
+const { dresserOf, isForeign, isMade, isTaken, lineOf, mayBeMade, ownAt } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
-const { homeOfPiece, linesOf } = await import('../src/lib/words.ts')
+const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, shadow: {}, screens: {} }
 const element = (id, given) => ({ id, tag: 'div', owner: null, component: null, icon: null, phrases: [], className: null, hasClassName: false, props: {}, dynamic: [], ...given })
@@ -41,6 +41,131 @@ test('a plain tag of Angular may be dressed by a directive, and then it has part
   // Anywhere else nobody but the code gives a plain tag its classes.
   assert.equal(is('cell', cell, { ...model, platform: 'vite' }), false)
   assert.deepEqual([mayBeMade(model, model.elements.cell), mayBeMade(model, model.elements.classed), mayBeMade(model, undefined)], [true, false, false])
+})
+
+test('in an open component its own parts are changed one by one, and copies of other components as copies', () => {
+  const [form, field, send, bars] = ['ant-form', 'ant-input', 'ant-btn', 'chart'].map(dom)
+  const model = modelOf(
+    [
+      element('form', { tag: 'Form', component: 'EditForm', owner: 'Page' }),
+      element('field', { tag: 'Input', owner: 'EditForm' }),
+      element('send', { tag: 'Button', component: 'Button', owner: 'EditForm' }),
+      element('bars', { tag: 'BarChart', owner: 'EditForm', chart: { data: [] } }),
+      element('given', { tag: 'Panel', owner: 'EditForm', className: { target: 'given', classes: '', parts: [[null]] } }),
+    ],
+    { EditForm: { key: 'EditForm', slot: null, cva: null }, Button: { key: 'Button', slot: { target: 'button', classes: '', parts: [[null]] }, cva: null } }
+  )
+  const written = { nameOf: (one) => [...one.classList][0], theirName: () => null }
+  const tree = treeOf(...Object.entries({ form, field, send, bars, given: dom('panel') }).map(([id, one]) => ({ id, doms: [one] })))
+  const taken = (key) => tree.all.filter((node) => isTaken(model, tree, node, { key, block: null }, written)).map(({ id }) => id)
+  assert.deepEqual([taken('EditForm'), taken('Button'), taken(null)], [['form', 'field', 'given'], ['send'], []])
+  // The look of a chart is what its code says, and classes that only a copy is given are no look of a component.
+  assert.deepEqual(['bars', 'send'].map((id) => isMade(model, tree, tree.all.find((node) => node.id === id), written)), [false, true])
+})
+
+test('words that a component only puts into a line are changed by that line', () => {
+  const plain = { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', boxShadow: 'none', cursor: 'auto', fontSize: '16px', fontWeight: '400', color: 'black' }
+  const seen = (parentElement, { says, ...look }) => {
+    const dom = { localName: 'span', parentElement, children: [], childNodes: says ? [{ nodeType: 3, nodeValue: says }] : [], ownerDocument: { defaultView: { getComputedStyle: () => ({ ...plain, ...look }) } } }
+    parentElement?.children.push(dom)
+    return dom
+  }
+  const model = modelOf([
+    element('line', { tag: 'p', owner: 'Page' }),
+    element('sum', { tag: 'Money', component: 'Money', owner: 'Page' }),
+    element('given', { tag: 'Money', component: 'Money', owner: 'Card' }),
+    element('own', { owner: 'Page' }),
+    element('text', { tag: 'span', owner: 'Money' }),
+    element('list', { tag: 'Segmented', owner: 'Page', dynamicTag: true, dynamicText: true }),
+  ])
+  const small = { fontSize: '12px', color: 'grey' }
+  /** Which of `line`, the block in it and the words in that a press on the words is about. */
+  const meant = ({ id = 'sum', line = small, block = small, words = small, beside = false } = {}) => {
+    const box = { id: 'line', parent: null, doms: [seen(seen(null, {}), line)], children: [] }
+    const node = { id, parent: box, doms: [seen(box.doms[0], block)], children: [] }
+    const hit = { id: 'text', parent: node, doms: [seen(node.doms[0], { says: '12', ...words })], children: [] }
+    if (beside) seen(box.doms[0], {})
+    return lineOf(model, node, hit).id
+  }
+  assert.equal(meant(), 'line')
+  // The component says itself how they look, or the line says nothing of that.
+  assert.deepEqual([meant({ words: { ...small, color: 'red' } }), meant({ line: {}, block: {}, words: {} })], ['sum', 'sum'])
+  // It can be pressed, or has an edge.
+  assert.deepEqual([meant({ block: { ...small, cursor: 'pointer' } }), meant({ block: { ...small, backgroundColor: 'rgb(1, 2, 3)' } })], ['sum', 'sum'])
+  // Something else stands there too, the line has words of its own, or it is the line of another component.
+  assert.deepEqual([meant({ beside: true }), meant({ line: { ...small, says: 'Sum:' } }), meant({ id: 'given' })], ['sum', 'sum', 'given'])
+  assert.equal(meant({ id: 'own' }), 'own', 'a block of the page itself has classes of its own')
+  assert.equal(lineOf(model, null, null), null)
+  // What a library makes of a list says nothing of a line that can be changed there, until the component is open and shows its parts.
+  const list = { id: 'list', parent: null, doms: [seen(null, {})], children: [] }
+  const item = seen(list.doms[0], small)
+  const name = { id: 'sum', parent: list, doms: [seen(item, small)], children: [] }
+  const said = { id: 'text', parent: name, doms: [seen(name.doms[0], { says: '12', ...small })], children: [] }
+  assert.deepEqual([false, true].map((isOpen) => lineOf(model, name, said, isOpen).id), ['sum', 'list'])
+})
+
+test('a component that only puts another one into its place has its look from that one', () => {
+  const plain = { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', boxShadow: 'none' }
+  const seen = ({ says, ...look }) => ({ localName: 'span', childNodes: says ? [{ nodeType: 3, nodeValue: says }] : [], ownerDocument: { defaultView: { getComputedStyle: () => ({ ...plain, ...look }) } } })
+  const tree = ([id, look, ...inside], parent = null) => {
+    const node = { id, parent, doms: look ? [seen(look)] : [] }
+    return Object.assign(node, { children: inside.map((one) => tree(one, node)) })
+  }
+  const components = Object.fromEntries(['Status', 'Badge', 'Card', 'State', 'Once', 'Shell', 'Frame'].map((key) => [key, { key, name: key, kind: key === 'Once' ? 'single' : 'reused', ...(key === 'Shell' && { hands: 'start' }) }]))
+  const model = modelOf([
+    element('status', { tag: 'Status', component: 'Status', owner: 'Page' }),
+    element('row', { tag: 'span', owner: 'Status', dynamicText: true }),
+    element('badge', { tag: 'Badge', component: 'Badge', owner: 'Status' }),
+    element('dressed', { tag: 'Badge', component: 'Badge', owner: 'Status', className: { classes: 'ml-2 bg-primary' } }),
+    element('placed', { tag: 'Badge', component: 'Badge', owner: 'Status', className: { classes: 'ml-2 shrink-0' } }),
+    element('mode', { tag: 'Badge', component: 'Badge', owner: 'Status' }),
+    element('given', { tag: 'Badge', component: 'Badge', owner: 'Page' }),
+    element('state', { tag: 'State', component: 'State', owner: 'Status' }),
+    element('inner', { tag: 'Badge', component: 'Badge', owner: 'State' }),
+    element('once', { tag: 'Once', component: 'Once', owner: 'Status' }),
+    element('line', { owner: 'Once' }),
+    element('frame', { tag: 'Card', component: 'Card', owner: 'Once' }),
+    element('box', { owner: 'Card' }),
+    element('last', { tag: 'Badge', component: 'Badge', owner: 'Once' }),
+    element('tag', { tag: 'Tag', owner: 'Badge' }),
+    element('sign', { tag: 'Clock', owner: 'Status', icon: 'lucide-react' }),
+    element('shell', { tag: 'Shell', component: 'Shell', owner: 'Page' }),
+    element('start', { tag: 'Frame', component: 'Frame', owner: 'Shell' }),
+    element('side', { owner: 'Frame' }),
+    element('main', { owner: 'Frame' }),
+  ], components)
+  const of = (...made) => { const { key, node } = dresserOf(model, tree(made)); return `${key} ${node.id}` }
+  const from = (...inside) => of('status', {}, ...inside)
+  const tag = ['tag', {}]
+  assert.deepEqual([from(['badge', {}, tag]), from(['row', {}, ['badge', {}, tag], ['mode', null]]), from(['row', {}, ['placed', {}, tag]]), from(['state', {}, ['inner', {}, tag]])], ['Badge badge', 'Badge badge', 'Badge placed', 'Badge inner'])
+  // Something of its own is seen, in it or around the other one, or it is given a look right there.
+  assert.deepEqual([from(['row', { backgroundColor: 'red' }, ['badge', {}, tag]]), from(['row', { says: 'New' }, ['badge', {}, tag]]), from(['row', {}, ['badge', {}, tag], ['mode', {}, tag]]), from(['row', {}, ['dressed', {}, tag]])], Array(4).fill('Status status'))
+  // What a page has put into it is no part of it.
+  assert.deepEqual([from(['row', {}, ['given', {}, tag]]), from()], ['Status status', 'Status status'])
+  // One that stands in a single place is open with it, and a frame around what it holds is none of the two.
+  const framed = (...held) => from(['once', {}, ['frame', {}, ['box', {}, ['line', {}, ...held]]]])
+  assert.deepEqual([framed(['last', {}, tag]), framed(['last', {}, tag], ['last', {}, tag]), from(['once', {}, ['line', { boxShadow: '0 1px 2px black' }, ['last', {}, tag]]])], ['Badge last', 'Status status', 'Status status'])
+  // Several things that it has put into another one side by side are its own.
+  assert.deepEqual([from(['badge', {}, ['row', {}], ['state', {}]]), from(['state', {}, ['row', {}], ['inner', {}]])], ['Status status', 'Status status'])
+  // A press tells whose things are meant: those of the one around, or those that it holds. An icon goes with what it stands in.
+  const window = tree(['status', {}, ['badge', {}, ['tag', {}, ['row', {}, ['state', {}, ['inner', {}]]], ['sign', {}]]]])
+  const [badge] = window.children, [inside] = badge.children, [row, sign] = inside.children
+  const state = row.children[0]
+  assert.deepEqual([null, badge, inside, row, sign, window].map((hit) => dresserOf(model, window, hit).key), ['Badge', 'Badge', 'Badge', 'Status', 'Badge', 'Badge'])
+  // It goes on into what those hold, up to a part of the design system: that one is a copy there, with settings of its own.
+  const at = (hit, parts = {}) => { const { key, node } = dresserOf({ ...model, components: { ...model.components, ...parts } }, window, hit); return `${key} ${node.id}` }
+  assert.deepEqual([at(state), at(state.children[0]), at(state, { State: { ...model.components.State, system: true } })], ['State state', 'State state', 'Status status'])
+  // What it has handed all on to stands there as the copy itself first, and is what it has put there all the same.
+  const handed = tree(['status', {}, ['row', {}, ['status', {}, ['badge', {}, tag]]]])
+  handed.children[0].children[0].of = handed
+  assert.deepEqual([null, handed.children[0].children[0].children[0].children[0]].map((hit) => { const { key, node } = dresserOf(model, handed, hit); return `${key} ${node.id}` }), ['Badge badge', 'Badge badge'])
+  // One that hands all that it is told on to another is a copy of that one too, wherever the page shows it.
+  assert.deepEqual([of('shell', {}, ['start', {}, ['side', {}], ['main', {}]]), of('shell', {}, ['side', {}], ['main', {}]), of('shell', {}, ['given', {}, tag])], ['Frame start', 'Frame shell', 'Frame shell'])
+})
+
+test('the block that is all that is seen of a component has its name', () => {
+  const model = modelOf([element('window', { tag: 'Primitive.Content', owner: 'Dialog' }), element('shade', { tag: 'Primitive.Overlay', owner: 'Dialog' })], { Dialog: { key: 'Dialog', name: 'Dialog', face: 'window' } })
+  assert.deepEqual(['window', 'shade'].map((id) => nameOf(model, model.elements[id])), ['Dialog', 'Primitive.Overlay'])
 })
 
 test('a press goes to a block of the component that is open, and to nothing beside it', () => {

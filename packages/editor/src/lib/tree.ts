@@ -4,7 +4,7 @@ import { mirrorRoot, placedLook, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
-export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
+export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode; /** The id that it has on the page, where that is the one of the copy around it. */ as?: string }
 export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]>; /** It is that of the samples over the page. */ samples: boolean }
 export type Rect = { left: number; top: number; right: number; bottom: number }
 
@@ -53,8 +53,12 @@ export function sentFrom(words: Node): string[] {
 
 const isWithin = (node: TreeNode | null, outer: TreeNode): boolean => node === outer || Boolean(node && isWithin(node.parent, outer))
 const isRemote = (maker: Fiber | Remote): maker is Remote => maker.tag === undefined
+/** The component that has made it. */
+const ownerOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.owner : maker._debugOwner)
 /** What tells one kind of components from another. */
 const kindOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.name : maker.type)
+/** `memo(Card)` and the card in it are one component. */
+const isKept = ({ type, return: outer }: Fiber) => (outer?.type as { type?: unknown } | null)?.type === type
 /** What stands behind a fiber, the farthest first: components that have worked on the server, and the fiber itself. */
 const makersOf = (fiber: Fiber): (Fiber | Remote)[] => [...(fiber._debugInfo ?? []).filter(({ name, props }) => name && props), fiber]
 
@@ -63,6 +67,13 @@ function drawnApart(portal: Fiber, node: TreeNode | null): TreeNode[] {
   const to = (portal.stateNode as { containerInfo?: SVGElement } | null)?.containerInfo
   const drawing = to && (to.ownerSVGElement ?? to)
   return drawing ? chainOf(node).filter(({ doms }) => doms.some((dom) => (dom as SVGElement).ownerSVGElement === drawing)) : []
+}
+
+/** A copy of a component may show nothing. Those that are seen come first, so the number of one is the same wherever the others are left out. */
+function seenFirst(tree: Tree): Tree {
+  const isBlank = ({ doms }: TreeNode) => Number(!doms.length)
+  for (const nodes of tree.byId.values()) if (nodes.some(isBlank)) nodes.sort((one, other) => isBlank(one) - isBlank(other))
+  return tree
 }
 
 /** @param model what the code says of the blocks, for a page that tells little of itself */
@@ -77,12 +88,28 @@ export function readTree(doc: Document, model?: Model): Tree {
     else tree.byId.set(node.id, [node])
     return node
   }
+  /** The block that a component starts with, when it hands all that it is told on to that one and that one is a component too. */
+  const startOf = (id: string) => {
+    const start = model?.elements[model.components[model.elements[id]?.component ?? '']?.hands ?? '']
+    return start?.component ? start.id : undefined
+  }
   const standing = new Map<Fiber | Remote, TreeNode>()
-  /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
+  /**
+   * A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is
+   * not that but another copy: a component can stand in itself. Whatever a library makes anew on the way stands between the part and its maker.
+   */
   const handed = (id: string, maker: Fiber | Remote) => {
-    const by = isRemote(maker) ? maker.owner : maker._debugOwner
-    const outer = by && (standing.get(by) ?? (isRemote(by) ? undefined : standing.get(by.alternate!)))
-    return outer?.id === id && kindOf(by!) !== kindOf(maker) ? { of: outer.of ?? outer } : null
+    for (let by = tree.byId.has(id) ? ownerOf(maker) : null; by; by = ownerOf(by)) {
+      const outer = standing.get(by) ?? (isRemote(by) ? undefined : standing.get(by.alternate!))
+      if (outer && (outer.as ?? outer.id) === id) return kindOf(by) !== kindOf(maker) ? outer : null
+    }
+    return null
+  }
+  /** Which block of the component that part is. Where it gives all to several, the tag tells them apart. */
+  const partOf = (id: string, maker: Fiber | Remote) => {
+    const kind = kindOf(maker)
+    const fits = (model?.components[model.elements[id]?.component ?? '']?.passes ?? []).filter((one) => (typeof kind === 'string' && !isRemote(maker) ? model!.elements[one]?.tag === kind : /^[A-Z]|\./.test(model!.elements[one]?.tag ?? '')))
+    return fits.length === 1 ? fits[0] : undefined
   }
 
   const walk = (first: Fiber | null, parent: TreeNode | null, pending: TreeNode[]) => {
@@ -95,10 +122,16 @@ export function readTree(doc: Document, model?: Model): Tree {
         // What has worked on the server may have left several things that stand side by side, and each of them tells of it.
         const own = isRemote(maker) ? standing.get(maker) : undefined
         if (own && isWithin(node, own)) continue
-        // A component hands its id down to its own root element: that is still the same node.
-        if (own || node?.id !== id) {
-          node = own ?? add({ id, parent: node, children: [], doms: [], ...handed(id, maker) })
+        // A component hands its id down to its own root element: that is still the same node. Where that is a component too, the code says which block it is.
+        const isHanded = !own && node !== null && (node.as ?? node.id) === id
+        const inner = isHanded && typeof kindOf(maker) !== 'string' && !isKept(fiber) ? startOf(node!.id) : undefined
+        if (!isHanded || inner) {
+          const whole = own || inner ? null : handed(id, maker)
+          node = own ?? add({ ...(inner ? { id: inner, as: id } : whole ? { id: whole.id, as: whole.as, of: whole.of ?? whole } : { id }), parent: node, children: [], doms: [] })
           waiting = [...waiting, node]
+          // It is a block of its own as well, with a look that the component gives it.
+          const part = whole && partOf(whole.id, maker)
+          if (part) waiting = [...waiting, (node = add({ id: part, as: id, parent: node, children: [], doms: [] }))]
         }
         standing.set(maker, node!)
       }
@@ -115,7 +148,7 @@ export function readTree(doc: Document, model?: Model): Tree {
 
   if (samples) {
     walk(reactIn(samples), null, [])
-    return tree
+    return seenFirst(tree)
   }
   // An app may be the whole page.
   for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
@@ -132,7 +165,7 @@ export function readTree(doc: Document, model?: Model): Tree {
   }
   const mirror = mirrorRoot(doc)
   if (mirror) plant(mirror, null)
-  return tree
+  return seenFirst(tree)
 }
 
 /** Whether some of the page has come from the server and still waits for its app to take it over: until then nothing is known of its blocks but how they look. */
@@ -161,6 +194,13 @@ export function blockOf(tree: Tree | undefined, dom: Node | null): TreeNode | nu
 
 /** How an element looks. A page that is being loaded anew has left its window, and in this one nothing of it has any look. */
 export const lookOf = (dom: Element) => placedLook(dom, (dom.ownerDocument.defaultView ?? window).getComputedStyle(dom))
+/** Words straight in the element, not in the blocks that it holds. */
+export const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && Boolean(node.nodeValue!.trim()))
+/** How words look there. */
+export function typeOf(dom: Element) {
+  const { fontSize, fontWeight, color } = lookOf(dom)
+  return [fontSize, fontWeight, color].join()
+}
 
 /** A veil over the whole window, or a box as large as it that only holds another one. */
 const isVeil = (dom: Element, r: DOMRect) => {
@@ -236,7 +276,8 @@ export function isOpenNode(model: Model, node: TreeNode, entered: string | null)
 /** `<Button asChild><a/></Button>` is one thing on screen, the button. In a trigger the thing is what stands there. */
 export function isDressed(model: Model, node: TreeNode): boolean {
   const { parent } = model.elements[node.id]
-  const outer = parent !== null && node.parent?.id === parent ? model.elements[parent] : null
+  const around = node.parent?.of && node.as !== undefined ? node.parent.parent : node.parent
+  const outer = parent !== null && around?.id === parent ? model.elements[parent] : null
   return Boolean(outer?.props.asChild && !outer.bare)
 }
 
@@ -247,6 +288,20 @@ export function reachable(model: Model, node: TreeNode | null, entered: string |
     if (isOpenNode(model, n, entered) && !isDressed(model, n) && !isAround) return n
   }
   return null
+}
+
+/** What a block is told where it stands on the page. One that its component hands all on to has been told that as well. */
+export function toldAt(model: Model, node: TreeNode): ElementInfo {
+  let told = model.elements[node.id]
+  for (let n = node, from = node.of ?? node.parent; n.as !== undefined && from; n = from, from = n.of ?? n.parent) {
+    if (from.id === n.id) continue
+    const el = model.elements[from.id]
+    const isPassed = (name: string) => !model.components[el.component ?? '']?.takes?.includes(name)
+    const [props, dynamic] = [Object.fromEntries(Object.entries(el.props).filter(([name]) => isPassed(name))), el.dynamic.filter(isPassed)]
+    const kept = Object.entries(told.props).filter(([name]) => !dynamic.includes(name))
+    told = { ...told, props: { ...Object.fromEntries(kept), ...props }, dynamic: [...new Set([...told.dynamic.filter((name) => !(name in props)), ...dynamic])] }
+  }
+  return told
 }
 
 /** The component that has to be open for this block to be worked with: the one that is, or else the one it is a part of. */

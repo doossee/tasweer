@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, chainOf, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom, toldAt } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -207,29 +207,98 @@ test('what opens a window is the button there, not the trigger around it, and a 
 /** What React keeps on the element that it has been given. */
 const rootOf = (child) => ({ __reactContainer$1: { stateNode: { current: { child } } } })
 
-test('a part that a component has given its own id is no copy of it, and a component that stands in itself is one', () => {
-  /** React's own notes about a page: `[type, id, made by, ...inside]`, where a string is a tag. */
+/** React's own notes about a page: `[name, type, id, made by, ...inside]`, where a type that is a string is a tag. */
+function notesOf(page) {
   const fibers = {}
-  const read = ([name, type, id, by, ...inside]) => {
+  const read = ([name, type, id, by, ...inside], outer = null) => {
     const isTag = typeof type === 'string'
-    const fiber = { tag: isTag ? 5 : 0, type, memoizedProps: { 'data-tsv': id }, stateNode: isTag ? { name } : null, _debugOwner: fibers[by] ?? null, child: null, sibling: null }
+    const fiber = { tag: isTag ? 5 : 0, type, memoizedProps: { 'data-tsv': id }, stateNode: isTag ? { name } : null, _debugOwner: fibers[by] ?? null, return: outer, child: null, sibling: null }
     fibers[name] = fiber
-    const all = inside.map(read)
+    const all = inside.map((one) => read(one, fiber))
     all.forEach((one, i) => (one.sibling = all[i + 1] ?? null))
     fiber.child = all[0] ?? null
     return fiber
   }
+  return { querySelector: () => null, querySelectorAll: () => [rootOf(read(page))] }
+}
+
+test('a part that a component has given its own id is no copy of it, and a component that stands in itself is one', () => {
   const [Question, Answer] = [() => {}, () => {}]
-  const page = read(['page', 'div', 'page', null,
+  const { byId, byDom } = readTree(notesOf(['page', 'div', 'page', null,
     ['question', Question, 'one', null, ['head', 'h3', 'head', 'question', ['button', 'button', 'one', 'question', ['words', 'b', 'words', 'question']]]],
     ['answer', Answer, 'two', null, ['li', 'li', 'li', 'answer', ['under', Answer, 'reply', 'answer', ['li-under', 'li', 'li', 'under', ['deep', Answer, 'reply', 'under', ['li-deep', 'li', 'li', 'deep']]]]]],
-  ])
-  const { byId, byDom } = readTree({ querySelector: () => null, querySelectorAll: () => [rootOf(page)] })
+  ]))
   const [question, part] = byId.get('one')
   assert.deepEqual([question.of, part.of], [undefined, question])
   assert.deepEqual([question, part].map(({ doms }) => doms.map((dom) => dom.name)), [['head'], ['button']])
   assert.equal(byDom.get(part.doms[0]), part)
   assert.deepEqual(['reply', 'li', 'head'].map((id) => byId.get(id).map((n) => Boolean(n.of))), [[false, false], [false, false, false], [false]])
+})
+
+test('a copy that shows nothing is counted after those that are seen', () => {
+  const Count = () => {}
+  const { all, byId } = readTree(notesOf(['page', 'div', 'page', null, ...[null, 'first', null, 'second'].map((name, i) => [`${i}`, Count, 'count', null, ...(name ? [[name, 'b', 'b', 'count']] : [])])]))
+  // Whoever leaves the others out finds the same copy by its number. In the tree each stays in its place.
+  assert.deepEqual([byId.get('count'), all.filter(({ id }) => id === 'count')].map((copies) => copies.map(({ doms }) => doms[0]?.name ?? null)), [['first', 'second', null, null], [null, 'first', null, 'second']])
+})
+
+test('a component that hands all it is told on to another one stands on the page as both', () => {
+  const [Send, Button, kept] = [() => {}, () => {}, {}]
+  kept.type = Button
+  const el = (id, owner, component, props = {}, dynamic = []) => [id, { id, owner, component, props, dynamic }]
+  const site = {
+    components: { Send: { hands: 'start' }, Button: { hands: 'root' } },
+    elements: Object.fromEntries([el('page', 'Page', null), el('send', 'Page', 'Send', { size: 'lg' }, ['disabled']), el('start', 'Send', 'Button', { size: 'sm', variant: 'outline', disabled: true }, ['onClick']), el('root', 'Button', null)]),
+  }
+  /** `<Send size="lg" />`, its `<Button size="sm" {...props}>`, and the `<button {...props}>` of that. All three say that they are `send`. */
+  const page = (...made) => ['page', 'div', 'page', null, ['one', Send, 'send', null, made.reduceRight((inside, type, i) => [`${i}`, type, 'send', 'one', ...(inside ? [inside] : [])], null)]]
+  for (const made of [[Button, 'button'], [kept, Button, 'button']]) {
+    const { byId, byDom } = readTree(notesOf(page(...made)), site)
+    const [[send], [start]] = [byId.get('send'), byId.get('start')]
+    assert.deepEqual([byId.get('send').length, byId.get('start').length, byId.has('root')], [1, 1, false])
+    assert.deepEqual([start.parent, send.parent.id, byDom.get(send.doms[0]), send.doms[0]], [send, 'page', start, start.doms[0]])
+    // What the copy is told wins over what the component says itself.
+    const { props, dynamic } = toldAt(site, start)
+    assert.deepEqual([props, dynamic], [{ size: 'lg', variant: 'outline' }, ['onClick', 'disabled']])
+    assert.equal(toldAt(site, send), site.elements.send)
+  }
+  // Where the code does not say so, it is one block.
+  assert.deepEqual([...readTree(notesOf(page(Button, 'button')), { ...site, components: { Send: {}, Button: {} } }).byId.keys()], ['page', 'send'])
+})
+
+test('a part that is given all that its component is told is a block of that component as well', () => {
+  const [Field, Picker, Row, Slot] = [() => {}, () => {}, () => {}, () => {}]
+  const el = (id, tag, owner, component = null, props = {}, dynamic = []) => [id, { id, tag, owner, component, props, dynamic }]
+  const site = {
+    components: { Page: { kind: 'single', usages: [] }, Field: { passes: ['input'] }, Picker: { kind: 'reused', passes: ['row'], takes: ['names'] }, Row: { kind: 'reused', passes: ['go', 'link'] } },
+    elements: Object.fromEntries([
+      el('page', 'div', 'Page'), el('field', 'Field', 'Page', 'Field'), el('box', 'div', 'Field'), el('input', 'input', 'Field'),
+      el('pick', 'Picker', 'Page', 'Picker', { note: 'home', names: 'a, b' }, ['onPick']), el('nav', 'nav', 'Picker'), el('row', 'Row', 'Picker', 'Row', { size: 'sm' }, ['name']),
+      el('line', 'li', 'Row'), el('go', 'button', 'Row'), el('link', 'a', 'Row'),
+    ]),
+  }
+  const read = (...inside) => readTree(notesOf(['page', 'div', 'page', null, ...inside]), site)
+  /** The way up from what a name stands for, `one<two` where one has the id of two on the page, and a dash where the copy itself comes once more. */
+  const way = ({ all }, name) => chainOf(all.findLast(({ doms }) => doms[0]?.name === name)).map((n) => (n.of ? `-${n.id}` : n.as ? `${n.id}<${n.as}` : n.id)).join(' ')
+
+  const field = ['one', Field, 'field', null, ['box', 'div', 'box', 'one', ['typed', 'input', 'field', 'one']]]
+  assert.equal(way(read(field), 'typed'), 'input<field -field box field page')
+  const rows = (open) => layerRows(site, read(field), open, new Map(), new Set()).map(({ nodes, depth }) => ' '.repeat(depth) + nodes[0].id)
+  assert.deepEqual([rows(null), rows('Field')], [['page', ' field'], ['box', ' input']])
+  // What a library makes anew on the way has made it, by the hand of the component.
+  assert.equal(way(read(['one', Field, 'field', null, ['box', 'div', 'box', 'one', ['slot', Slot, undefined, 'one', ['typed', 'input', 'field', 'slot']]]]), 'typed'), 'input<field -field box field page')
+  // A component is a copy there, and may give it all to a part of its own.
+  const row = (name, ...inside) => [name, Row, 'pick', 'two', ...inside]
+  const picker = (...rows) => ['two', Picker, 'pick', null, ['nav', 'nav', 'nav', 'two', ...rows]]
+  const tree = read(picker(row('a', ['line', 'li', 'line', 'a', ['go', 'button', 'pick', 'a']]), row('b', ['b-line', 'li', 'line', 'b', ['b-go', 'a', 'pick', 'b']])))
+  assert.deepEqual([way(tree, 'line'), way(tree, 'go'), way(tree, 'b-go')], ['line row<pick -pick nav pick page', 'go<pick -row line row<pick -pick nav pick page', 'link<pick -row line row<pick -pick nav pick page'])
+  // It has been told what the component was, but for what that keeps to itself.
+  const { props, dynamic } = toldAt(site, tree.byId.get('row')[0])
+  assert.deepEqual([props, dynamic], [{ size: 'sm', note: 'home' }, ['name', 'onPick']])
+  assert.deepEqual(toldAt(site, tree.byId.get('go')[0]).props, { size: 'sm', note: 'home' })
+  // While it is closed, a press is about the copy, by that part of it. Open, it is about the block.
+  const at = tree.byDom.get(tree.byId.get('go')[0].doms[0])
+  assert.deepEqual([null, 'Picker', 'Row'].map((open) => { const { id, of } = reachable(site, at, open); return [id, Boolean(of)] }), [['pick', true], ['row', true], ['go', false]])
 })
 
 test('the chosen option in a field is known by the option that it comes from', () => {
