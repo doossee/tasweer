@@ -649,8 +649,11 @@ export function canBeConst(node, at) {
   return false
 }
 
-/** The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. */
-export const isUsual = (way) => way.some(({ type }) => type === 'Param' || type === 'Start')
+/** The usual value of a setting stands where a component or a function says what it is told, and has to be known there before the app runs. What a function does in there is done later. */
+export function isUsual(way) {
+  const near = way.slice(way.findLastIndex(({ type }) => type === 'Function') + 1)
+  return near.some(({ type }, i) => type === 'Param' || (type === 'Start' && near[i - 1]?.words.has('const')))
+}
 export const unready = () => new EditError('В этом месте кода может стоять только то, что известно ещё до запуска приложения, а это собирается на экране. Попросите Claude.')
 /**
  * Something at the end of the way is no longer made once for the whole app, so nothing around it can be. All else that was, stays so.

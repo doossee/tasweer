@@ -160,6 +160,8 @@ test('то же видно и там, где блок стоит отдельн�
     [page('', `    final names = ['а', 'б'];\n    return TabBar(tabs: names.map<Tab>((name) => Tab(text: name)).toList());`), 'Tab', 'Tab'],
     [page('', `    final bar = AppBar(title: Text('верх'));\n    return Scaffold(appBar: bar, body: Text('низ'));`), 'AppBar', sized],
     [page('', `    final tabs = <Tab>[];\n    tabs.add(Tab(text: 'а'));\n    return TabBar(tabs: tabs);`), 'Tab', 'Tab'],
+    // The list of Dart itself says only that it takes whatever is in it.
+    [`${page('', `    List<Tab> tabs = [];\n    for (var i = 0; i < 3; i++) tabs.add(Tab(text: 'а'));\n    return TabBar(tabs: tabs);`)}\nclass List<E> {\n  void add(E value) {}\n}\n`, 'Tab', 'Tab'],
     [page('', `    final items = [PopupMenuItem(value: 1, child: Text('а'))];\n    return PopupMenuButton<int>(itemBuilder: (context) => items);`), 'PopupMenuItem', 'PopupMenuEntry'],
     [page(`  final Color? tint = null;\n  factory Page.red() => Page();`, `    return Text('а');`), 'Page', 'Page'],
     [page(`  factory Page.red() {\n    return const Page();\n  }`, `    return Text('а');`), 'Page', 'Page'],
@@ -171,6 +173,17 @@ test('то же видно и там, где блок стоит отдельн�
   for (const bar of ['AppBar()', 'isNew ? AppBar() : AppBar(title: Text(\'б\'))']) {
     await assert.rejects(edited(`Column(children: [Shell(bar: ${bar})])`, remove('AppBar'), { files, imports: `import 'shell.dart';\n`, before: '    final isNew = context == null;\n' }), { message: 'Здесь в коде должен стоять AppBar, поэтому убрать его нельзя.' }, bar)
   }
+})
+
+test('то, что собирается на экране, постоянным не становится и в начале конструктора', async () => {
+  const route = (start, call) => `import 'package:flutter/material.dart';\n\nclass Slide extends PageRouteBuilder {\n  ${start}Slide({this.page}) : super(${call});\n  final Widget? page;\n}\n`
+  const wrapped = async (code, tag) => (await edited(code, wrap(tag))).code(PAGE).match(/super\((.*?)\);\n  final/s)[1].replace(/\s+/g, ' ').replace(/, (?=[\])])/g, '').replace(/(?<=[[(]) /g, '')
+  const row = (inside) => `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [${inside}])`
+  const moving = `Align(child: Icon(Icons.home, size: animation.value))`
+  assert.equal(await wrapped(route('', `transitionsBuilder: (context, animation, second, child) {\n    return ${moving};\n  }`), 'Align'), `transitionsBuilder: (context, animation, second, child) { return ${row(moving)}; }`)
+  assert.equal(await wrapped(route('', `page: Text('а')`), 'Text'), `page: ${row(`Text('а')`)}`)
+  // What stands there with nothing said about it has to be known before the app runs only where the whole is.
+  assert.equal(await wrapped(route('const ', `page: const Text('а')`), 'Text'), `page: const ${row(`Text('а')`)}`)
 })
 
 const SOME = `Column(children: [if (count > 0) Text('1'), Text('2'), Center(child: Text('3')), Container(child: count > 1 ? Text('4') : null), SizedBox(), ...[Text('5'), Text('6')]])`

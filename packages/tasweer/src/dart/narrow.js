@@ -85,13 +85,16 @@ function toldTo(way, i, at) {
     const { kind } = mine(at.libraries.toldBy(thing, made.way)) ?? {}
     return kind ? { kind, unit: thing.unit } : null
   }
+  const { callee } = call
+  // `List` itself says no more of it than `add(E value)`.
+  const isAdded = !made?.name && !arg.name && /^(add|insert)$/.test(callee.name) && callee.value?.type === 'Name'
+  const listed = isAdded ? listedIn(callee.value.name, { ...at, way: way.slice(0, i) }) : null
+  if (listed) return listed
   const found = askedIn(call, { ...at, way: way.slice(0, i) })
   if (found) return typed(mine(found.asked.params?.list)?.of, found.unit)
-  const { callee } = call
   if (callee.type !== 'Member' || arg.name) return null
   // `Get.showSnackbar(GetSnackBar(…))` asks no class: `Get` is a thing.
-  if (Object.hasOwn(ASKED, callee.name)) return { kind: { name: ASKED[callee.name], prefix: null, args: [], maybe: false }, unit: at.scope }
-  return !made?.name && /^(add|insert)$/.test(callee.name) && callee.value.type === 'Name' ? listedIn(callee.value.name, { ...at, way: way.slice(0, i) }) : null
+  return Object.hasOwn(ASKED, callee.name) ? { kind: { name: ASKED[callee.name], prefix: null, args: [], maybe: false }, unit: at.scope } : null
 }
 /** The class of a thing that the code around has a name for: `final _pages = PageController();` is a PageController. @returns {Thing | null} */
 function classOf(node, at, deep = 0) {
