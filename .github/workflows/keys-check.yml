@@ -1,6 +1,6 @@
 name: Keys check (temporary)
 
-# Handles on the page and distances in the packed app, by a real mouse.
+# Menus, columns, charts and components in the packed app, by a real mouse.
 on:
   push:
     branches: [claude/mac-keys-check]
@@ -16,6 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: lines, run: 'lines-app.mjs x' }
           - { name: dress, run: 'dress-app.mjs x' }
     steps:
       - uses: actions/checkout@v7
