@@ -1,5 +1,5 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
-import { isFlutter, mean, widgetName } from "@/lib/flutter"
+import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
@@ -180,6 +180,9 @@ export function linesOf(model: Model, e: Edit): { text: string; back?: Changes; 
   return all.length ? all.map(({ key, value, back }) => ({ text: describeChange(key, value, model.theme), back })) : [{ text: describe(model, e) }]
 }
 
+/** Plain blocks, the way they stand in a sentence. */
+const BLOCKS: Record<string, string> = { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }
+
 function describe(model: Model, e: Edit): string {
   const name = (id: string) => (model.elements[id] ? nameOf(model, model.elements[id]) : "элемент")
   const [shown, ...others] = [e.picture?.file ?? e.picture?.files ?? e.picture?.name ?? []].flat().map((file) => file.split("/").at(-1)!)
@@ -208,7 +211,7 @@ function describe(model: Model, e: Edit): string {
       if (e.from) return `${e.pair ? "Перенос" : "Копия"}${far("из", e.from)}: ${e.name}`
       if (shown) return added
       if ("icon" in e) return `Новая иконка: ${e.icon.name}`
-      return `Вставка: ${e.componentKey?.split("#")[1] ?? { heading: "заголовок", text: "абзац", row: "ряд", column: "колонка" }[e.block!]}`
+      return `Вставка: ${e.componentKey?.split("#")[1] ?? BLOCKS[e.block!] ?? readyName(e.block!).toLowerCase()}`
     case "class":
       return changesOf(e.changes).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
     case "replace":

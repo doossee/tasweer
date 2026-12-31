@@ -1,5 +1,5 @@
 // Variants of a component: `variant`, `size`. The editor knows them by their names, and the code may mean something else by such a name.
-import type { ComponentInfo, Cva, EditInput } from "@/lib/api"
+import type { ComponentInfo, Cva, EditInput, ElementInfo } from "@/lib/api"
 
 /** `wide={true}` and `columns={2}` are no words. */
 const valueIn = ({ typed, numbers }: Cva, group: string, name: string) => (typed ? name : numbers?.includes(group) ? Number(name) : /^(true|false)$/.test(name) ? name === "true" : name)
@@ -12,6 +12,13 @@ export const written = (cva: Cva | null, look: Record<string, string>) =>
   Object.fromEntries(Object.entries(given(cva, look)).map(([group, value]) => [group, String(value) === cva?.defaults[group] && !cva.required?.includes(group) ? null : value]))
 
 export const variantEdit = (cva: Cva, id: string, group: string, name: string): EditInput => ({ type: "prop", id, name: group, value: written(cva, { [group]: name })[group] })
+
+/** What a copy can be another one of: the groups of variants of its component, or the kinds that a ready widget comes in. */
+type Choice = { name: string; values: string[]; now: string; edit(value: string): EditInput }
+export const choicesOf = (el: ElementInfo, component: ComponentInfo | null): Choice[] =>
+  component
+    ? Object.entries(component.cva?.groups ?? {}).map(([name, values]) => ({ name, values: Object.keys(values), now: String(el.props[name] ?? component.cva!.defaults[name]), edit: (value) => variantEdit(component.cva!, el.id, name, value) }))
+    : (el.settings ?? []).filter((p) => p.name === "variant").map(({ name, values }) => ({ name, values: values!.map(String), now: String(el.props[name]), edit: (value) => ({ type: "prop", id: el.id, name, value }) }))
 
 /** So many looks are enough to compare something with. A component with five groups has thousands. */
 const MOST = 120

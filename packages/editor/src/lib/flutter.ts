@@ -147,7 +147,7 @@ const WIDGETS: Record<string, string> = {
   InkWell: 'Нажимаемый блок', GestureDetector: 'Нажимаемый блок', InkResponse: 'Нажимаемый блок', Dismissible: 'Смахиваемая строка', Tooltip: 'Подсказка', Hero: 'Плавный переход',
   TextField: 'Поле', TextFormField: 'Поле', CupertinoTextField: 'Поле', SearchBar: 'Поиск', CupertinoSearchTextField: 'Поиск', DropdownButton: 'Список выбора', DropdownButtonFormField: 'Список выбора', DropdownMenu: 'Список выбора', Autocomplete: 'Поле с подсказками', Form: 'Форма',
   Checkbox: 'Галочка', CheckboxListTile: 'Строка с галочкой', Switch: 'Выключатель', CupertinoSwitch: 'Выключатель', SwitchListTile: 'Строка с выключателем', Radio: 'Кружок выбора', RadioListTile: 'Строка с выбором', Slider: 'Ползунок', RangeSlider: 'Ползунок', CupertinoSlider: 'Ползунок',
-  Card: 'Карточка', ListTile: 'Строка списка', CupertinoListTile: 'Строка списка', ExpansionTile: 'Раскрывающаяся строка', ExpansionPanelList: 'Раскрывающийся список', Chip: 'Метка', ActionChip: 'Метка', FilterChip: 'Метка', ChoiceChip: 'Метка', InputChip: 'Метка', Badge: 'Метка', Stepper: 'Шаги',
+  Card: 'Карточка', ListTile: 'Строка списка', CupertinoListTile: 'Строка списка', ExpansionTile: 'Аккордеон', ExpansionPanelList: 'Аккордеон', Chip: 'Метка', ActionChip: 'Метка', FilterChip: 'Метка', ChoiceChip: 'Метка', InputChip: 'Метка', Badge: 'Метка', Stepper: 'Шаги',
   AlertDialog: 'Окно', SimpleDialog: 'Окно', Dialog: 'Окно', CupertinoAlertDialog: 'Окно', BottomSheet: 'Нижнее окно', SnackBar: 'Сообщение', MaterialBanner: 'Сообщение', CircularProgressIndicator: 'Загрузка', LinearProgressIndicator: 'Полоса загрузки', CupertinoActivityIndicator: 'Загрузка',
   MaterialApp: 'Приложение', CupertinoApp: 'Приложение', WidgetsApp: 'Приложение', Theme: 'Тема', SliverToBoxAdapter: 'Часть страницы', SliverFillRemaining: 'Часть страницы',
 }
@@ -160,3 +160,5 @@ export function widgetName({ tag, hasElements }: Pick<ElementInfo, 'tag' | 'hasE
   if (name === 'SizedBox' && !hasElements) return 'Промежуток'
   return Object.hasOwn(WIDGETS, name) ? WIDGETS[name] : /[a-z]Icon$/.test(name) ? WIDGETS.Icon : tag
 }
+/** What a new widget is called that Flutter has ready: `Model.ready`. */
+export const readyName = (tag: string) => widgetName({ tag, hasElements: true })

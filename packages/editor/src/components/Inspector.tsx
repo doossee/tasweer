@@ -177,11 +177,12 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const slot = slotOf(model, el, dom)
   const settled = settledIn(icon?.icon, el, Boolean(slot))
-  const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
+  const props = propsOf(el, instance?.props ?? el.settings).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
   /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
   const words = props.filter((p) => p.kind === "text")
-  const spoken = !instance || el.texts.length > 0 || words.some((p) => p.name in el.props)
-  const content = !instance ? props : spoken ? words : []
+  const spoken = el.texts.length > 0 || words.some((p) => p.name in el.props)
+  /** The kinds that a ready widget comes in stand where a component has its variants. */
+  const content = !instance ? props.filter((p) => p.kind !== "choice") : spoken ? words : []
   const settings = props.filter((p) => !content.includes(p))
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
   const style = useStyle(dom, model)
@@ -267,6 +268,12 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : "Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий."}</PanelNote>
             </>
           )}
+        </PanelSection>
+      )}
+
+      {!instance && settings.length > 0 && (
+        <PanelSection>
+          <PropFields el={el} props={settings} onChange={setProp} />
         </PanelSection>
       )}
 

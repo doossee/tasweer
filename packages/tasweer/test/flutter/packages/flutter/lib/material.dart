@@ -15,6 +15,7 @@ abstract final class Colors {
 }
 
 abstract final class Icons {
+  static const IconData favorite_border = IconData(0xe25c, fontFamily: 'MaterialIcons');
   static const IconData home = IconData(0xe318, fontFamily: 'MaterialIcons');
   static const IconData home_outlined = IconData(0xf107, fontFamily: 'MaterialIcons');
   static const IconData house = IconData(0xe318, fontFamily: 'MaterialIcons');
@@ -70,9 +71,10 @@ class Scaffold extends StatefulWidget {
 }
 
 class AppBar extends StatefulWidget implements PreferredSizeWidget {
-  AppBar({super.key, this.title, this.actions, this.backgroundColor, this.foregroundColor, this.elevation});
+  AppBar({super.key, this.title, this.actions, this.centerTitle, this.backgroundColor, this.foregroundColor, this.elevation});
   final Widget? title;
   final List<Widget>? actions;
+  final bool? centerTitle;
   final Color? backgroundColor;
   final Color? foregroundColor;
   final double? elevation;
@@ -204,6 +206,8 @@ class ScaffoldMessengerState extends State<ScaffoldMessenger> {
 
 class Card extends StatelessWidget {
   const Card({super.key, this.color, this.elevation, this.margin, this.child});
+  const Card.filled({super.key, this.color, this.elevation, this.margin, this.child});
+  const Card.outlined({super.key, this.color, this.elevation, this.margin, this.child});
   final Color? color;
   final double? elevation;
   final EdgeInsets? margin;
@@ -286,8 +290,35 @@ class InkWell extends StatelessWidget {
 
 class FilledButton extends StatefulWidget {
   const FilledButton({super.key, required this.onPressed, required this.child});
+  const FilledButton.tonal({super.key, required this.onPressed, required this.child});
+  factory FilledButton.icon({Key? key, required VoidCallback? onPressed, Widget? icon, required Widget label}) => throw '';
   final VoidCallback? onPressed;
   final Widget child;
+}
+
+class OutlinedButton extends StatefulWidget {
+  const OutlinedButton({super.key, required this.onPressed, this.style, required this.child});
+  factory OutlinedButton.icon({Key? key, required VoidCallback? onPressed, ButtonStyle? style, Widget? icon, required Widget label}) => throw '';
+  final VoidCallback? onPressed;
+  final ButtonStyle? style;
+  final Widget child;
+  static ButtonStyle styleFrom({Color? foregroundColor, Color? backgroundColor, double? elevation, TextStyle? textStyle, EdgeInsets? padding, BorderSide? side, ShapeBorder? shape}) => throw '';
+}
+
+class IconButton extends StatelessWidget {
+  const IconButton({super.key, this.iconSize, this.color, required this.onPressed, this.tooltip, required this.icon});
+  const IconButton.filled({super.key, this.iconSize, this.color, required this.onPressed, this.tooltip, required this.icon});
+  final double? iconSize;
+  final Color? color;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final Widget icon;
+}
+
+class Checkbox extends StatefulWidget {
+  const Checkbox({super.key, required this.value, required this.onChanged});
+  final bool? value;
+  final void Function(bool?)? onChanged;
 }
 
 abstract class InputBorder {
@@ -312,10 +343,12 @@ class OutlineInputBorder extends InputBorder {
 }
 
 class InputDecoration {
-  const InputDecoration({this.labelText, this.labelStyle, this.hintText, this.hintStyle, this.isDense, this.contentPadding, this.prefixIcon, this.filled, this.fillColor, this.border, this.enabledBorder, this.focusedBorder, this.errorBorder});
+  const InputDecoration({this.label, this.labelText, this.labelStyle, this.helperText, this.hintText, this.hintStyle, this.isDense, this.contentPadding, this.prefixIcon, this.filled, this.fillColor, this.border, this.enabledBorder, this.focusedBorder, this.errorBorder});
   const InputDecoration.collapsed({required this.hintText, this.filled = false, this.fillColor}) : labelText = null, border = InputBorder.none;
+  final Widget? label;
   final String? labelText;
   final TextStyle? labelStyle;
+  final String? helperText;
   final String? hintText;
   final TextStyle? hintStyle;
   final bool? isDense;
@@ -339,12 +372,14 @@ class InputDecorationTheme {
 }
 
 class TextField extends StatefulWidget {
-  const TextField({super.key, this.controller, this.decoration = const InputDecoration(), this.style, this.textAlign = TextAlign.start, this.obscureText = false});
+  const TextField({super.key, this.controller, this.decoration = const InputDecoration(), this.style, this.textAlign = TextAlign.start, this.obscureText = false, this.maxLines = 1, this.enabled});
   final TextEditingController? controller;
   final InputDecoration? decoration;
   final TextStyle? style;
   final TextAlign textAlign;
   final bool obscureText;
+  final int? maxLines;
+  final bool? enabled;
 }
 
 class TextFormField extends StatefulWidget {

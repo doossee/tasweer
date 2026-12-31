@@ -32,7 +32,7 @@ export function PropFields({ el, props, onChange }: Props) {
     <>
       {props.filter(isShown).map((p) => {
         const given = el.props[p.name]
-        const label = propName(p.name)
+        const label = propName(p.as ?? p.name)
         const title = inCode(label, p.name, p.note)
         if (p.kind === "flag") {
           const usual = p.fallback === true
@@ -48,8 +48,8 @@ export function PropFields({ el, props, onChange }: Props) {
               <Select value={String(given ?? p.fallback ?? "")} onValueChange={(v) => set(p, p.values!.find((o) => String(o) === v)!)}>
                 <SelectTrigger aria-label={label}>Выберите</SelectTrigger>
                 <SelectContent>
-                  {p.values!.map((v) => (
-                    <SelectItem key={v} value={String(v)} title={inCode(valueName(v), v)}>
+                  {p.values!.map(String).map((v) => (
+                    <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
                       {valueName(v)}
                     </SelectItem>
                   ))}
@@ -67,7 +67,9 @@ export function PropFields({ el, props, onChange }: Props) {
             placeholder={p === WANTED ? "Что на ней видно" : undefined}
             focus={p.name === adding}
             onLeave={() => setAdding(null)}
-            onCommit={(v) => {
+            onCommit={(typed) => {
+              // Many write a fraction with a comma.
+              const v = number ? typed.replace(",", ".") : typed
               if (number && v.trim() && Number.isNaN(Number(v))) return
               set(p, !v.trim() && p.optional ? null : number ? Number(v) : v)
             }}

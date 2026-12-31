@@ -4,6 +4,7 @@ import { EditError } from '../errors.js'
 import { bornId, missing, placeOf, sourceOf, unmarked } from '../ids.js'
 import { indentAt } from '../layout.js'
 import { setPhrase } from '../locales.js'
+import { children } from '../nodes.js'
 import { brokenBy } from './asserts.js'
 import { inForm, isMany, NOTHING, shownIn } from './forms.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
@@ -20,6 +21,7 @@ import { withOwn } from './own.js'
 import { isLed, withPairs } from './pairs.js'
 import { repicture } from './pictures.js'
 import { reach } from './reach.js'
+import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
 import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
 import { withRoom } from './stand.js'
 import { copyOf, inSteps, pieceOf } from './steps.js'
@@ -137,27 +139,34 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
   }
 }
 
-/** A block out of code that comes from elsewhere, where it may have been one of many: `if (isNew) Badge()`. `needs` tells where its names come from. */
-function newBlock(mod, code, names, needs = []) {
+/** Where code that Tasweer has written itself says that something is made once for the whole app: all is that can be. */
+const constPoints = (node, at) => (canBeConst(node, at) ? fixPoints(node) : [...children(node)].flatMap((child) => constPoints(child, at)))
+/** A block out of code that comes from elsewhere, where it may have been one of many: `if (isNew) Badge()`. `needs` tells where its names come from, and `isOurs` that nobody has written it yet. */
+function newBlock(mod, code, names, needs = [], isOurs = false) {
   const made = valueOf(`[${code}]`)
   const [node] = made.node?.list ?? []
   if (!node) throw new EditError('Этот блок в коде не прочитать.')
-  const at = { ...placeIn(mod, []), code: made.code }
+  const { libraries, ...here } = placeIn(mod, [])
+  const brought = (name) => {
+    const uri = needs.find((one) => one.component === name)?.importPath
+    return uri ? libraries.named(libraries.where(uri, mod.unit.path), name) : null
+  }
+  // What it brings along is known here as well, though the file does not import it yet.
+  const all = Object.create(libraries, { find: { value: (unit, name, prefix) => libraries.find(unit, name, prefix) ?? (prefix ? null : brought(name)) } })
+  const at = { ...here, libraries: all, code: made.code }
   return {
     isConst: saysConst(node) || canBeConst(node, at),
     code(isFixed, form) {
       const s = new MagicString(made.code)
       for (const { start, end, text } of renames(node, names)) s.overwrite(start, end, text)
       if (isFixed) sayConst(s, made, node, false, true)
+      else if (isOurs) for (const point of constPoints(node, at)) s.appendRight(point, 'const ')
       else if (!saysConst(node) && canBeConst(node, at) && fixPoints(node)[0] === node.start) s.appendRight(node.start, 'const ')
       if (form) inForm(s, node, form, { ...at, isFixed })
       return s.snip(node.start, node.end).toString()
     },
     isMany: isMany(node),
-    isFit: fits(mod, node, (name) => {
-      const uri = needs.find((one) => one.component === name)?.importPath
-      return uri ? at.libraries.named(at.libraries.where(uri, mod.unit.path), name) : null
-    }),
+    isFit: fits(mod, node, brought),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
   }
 }
@@ -409,9 +418,14 @@ const change = {
     })
   },
   prop(mod, edit) {
-    const { node, told, thing } = need(mod, edit.id)
+    const element = need(mod, edit.id)
+    const { node, told, thing } = element
     const about = told.find((t) => t.name === edit.name)
+    if (!about && edit.name === KIND && kindsOf(element)) return inSteps(mod, (s) => turn(s, mod, element, edit.value))
+    const path = withinOf(element, edit.name)
+    if (path) return inSteps(mod, (s) => tellWithin(s, mod, element, path, edit.value))
     if (!about) throw new EditError('Этот виджет такого не принимает.')
+    if (about.kind?.name === 'int' && typeof edit.value === 'number' && !Number.isInteger(edit.value)) throw new EditError('Здесь может стоять только целое число.')
     const places = node.args.list.filter((a) => !a.name)
     const nth = told.filter((t) => !t.named).indexOf(about)
     const arg = about.named ? argOf(node, edit.name) : places[nth]
@@ -583,7 +597,7 @@ const change = {
         if (!context) throw new EditError('Здесь код не знает темы приложения, а блоку она нужна.')
         locals.set('context', context)
       }
-      const block = newBlock(mod, edit.code, locals, edit.needs)
+      const block = newBlock(mod, edit.code, locals, edit.needs, Boolean(edit.block || edit.componentKey))
       put(s, mod, edit, block)
     })
   },

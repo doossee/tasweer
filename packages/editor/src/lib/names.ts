@@ -3,7 +3,7 @@
 /** What a component may have in it. */
 const THINGS: Record<string, string> = {
   title: "Заголовок", heading: "Заголовок", subtitle: "Подзаголовок", sub: "Подзаголовок", eyebrow: "Надзаголовок", label: "Подпись", caption: "Подпись", description: "Описание", text: "Текст", body: "Текст", content: "Текст", quote: "Цитата", question: "Вопрос", answer: "Ответ",
-  value: "Значение", hint: "Подсказка", tooltip: "Подсказка", helperText: "Подсказка", placeholder: "Подсказка в поле", message: "Сообщение", error: "Ошибка", note: "Примечание", reason: "Причина", info: "Сведения",
+  value: "Значение", hint: "Подсказка", tooltip: "Подсказка", helperText: "Пояснение под полем", placeholder: "Подсказка в поле", message: "Сообщение", error: "Ошибка", note: "Примечание", reason: "Причина", info: "Сведения",
   icon: "Иконка", arrow: "Стрелка", image: "Картинка", photo: "Фото", avatar: "Фото", logo: "Логотип", cover: "Обложка", video: "Видео", badge: "Метка", tag: "Метка", button: "Кнопка", cta: "Кнопка", link: "Ссылка", header: "Шапка", footer: "Нижняя часть", search: "Поиск", controls: "Кнопки управления", backButton: "Кнопка назад",
   border: "Рамка", divider: "Разделитель", shadow: "Тень", fill: "Заливка", loading: "Загрузка", loader: "Значок загрузки", loadingIndicator: "Значок загрузки", spinner: "Значок загрузки", progress: "Прогресс", percent: "Процент", count: "Количество", total: "Итог", number: "Номер", status: "Статус", state: "Состояние",
   price: "Цена", oldPrice: "Старая цена", discount: "Скидка", amount: "Сумма", currency: "Валюта", unit: "Единица", rating: "Оценка", category: "Категория", code: "Код",
@@ -33,7 +33,9 @@ const PROPS: Record<string, string> = {
   // Widgets are told these.
   style: "Вид", textStyle: "Вид текста", decoration: "Вид", backgroundColor: "Фон", foregroundColor: "Цвет текста", borderRadius: "Скругление", elevation: "Высота тени", opacity: "Непрозрачность", alignment: "Выравнивание", textAlign: "Выравнивание",
   textColor: "Цвет текста", fillColor: "Заливка", borderColor: "Цвет рамки", borderWidth: "Толщина рамки", iconColor: "Цвет иконки", iconSize: "Размер иконки", buttonSize: "Размер кнопки", fontSize: "Размер текста", obscureText: "Скрывать буквы",
-  spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись",
+  threeLine: "В три строки", initiallyExpanded: "Сразу развёрнуто", centerTitle: "Заголовок по центру", scrollable: "Прокручивается", labelBehavior: "Подписи", labelVisible: "Показывать метку",
+  thickness: "Толщина", indent: "Отступ в начале", endIndent: "Отступ в конце", divisions: "Делений", aspectRatio: "Ширина к высоте", widthFactor: "Доля ширины", heightFactor: "Доля высоты",
+  spacing: "Промежуток", runSpacing: "Промежуток между рядами", flex: "Доля места", fit: "Картинка в рамке", crossAxisCount: "Колонок", leading: "В начале", trailing: "В конце", actions: "Кнопки", hintText: "Подсказка в поле", labelText: "Подпись", prefixText: "Перед значением", suffixText: "После значения",
 }
 /** A switch that puts one of them in: `showIcon`, `withTime`. */
 const PUTS = /^(?:show|with|has)(?=[A-Z])/
@@ -50,7 +52,7 @@ const VALUES: Record<string, string> = {
   default: "Обычный", outline: "Контурный", ghost: "Прозрачный", link: "Как ссылка", solid: "Сплошной", soft: "Мягкий",
   xs: "Очень маленький", sm: "Маленький", md: "Средний", lg: "Большой", xl: "Очень большой", icon: "Под иконку",
   left: "Слева", right: "Справа", top: "Сверху", bottom: "Снизу", start: "В начале", center: "По центру", end: "В конце", horizontal: "В ряд", vertical: "В колонку", none: "Нет", auto: "Авто",
-  small: "Маленький", medium: "Средний", large: "Большой", compact: "Компактный", full: "Целиком", short: "Короткий", long: "Длинный", dark: "Тёмный", light: "Светлый", plain: "Простой", subtle: "Едва заметный", text: "Текст", button: "Кнопка", switch: "Переключатель", underline: "Подчёркнутый", filled: "С заливкой", outlined: "Контурный", tonal: "Мягкий",
+  small: "Маленький", medium: "Средний", large: "Большой", compact: "Компактный", full: "Целиком", short: "Короткий", long: "Длинный", dark: "Тёмный", light: "Светлый", plain: "Простой", subtle: "Едва заметный", text: "Текст", button: "Кнопка", switch: "Переключатель", underline: "Подчёркнутый", filled: "С заливкой", outlined: "Контурный", tonal: "Мягкий", elevated: "С тенью", alwaysShow: "Всегда", alwaysHide: "Никогда", onlyShowSelected: "У выбранного",
   rounded: "Скруглённый", square: "Квадратный", circle: "Круглый", pill: "Капсула", row: "В ряд", column: "В колонку", inline: "В строке", stacked: "Друг под другом", between: "По краям", stretch: "Растянуто", cover: "Заполняет", contain: "Помещается целиком", iconOnly: "Только иконка",
   asc: "По возрастанию", desc: "По убыванию", always: "Всегда", never: "Никогда", hover: "Под мышкой", click: "По щелчку", single: "Один", multiple: "Несколько", warn: "Внимание", good: "Хорошо", bad: "Плохо", active: "Активный", inactive: "Неактивный", loading: "Загрузка", empty: "Пусто",
 }

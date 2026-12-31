@@ -39,7 +39,7 @@ test('за каждым именем набора стоит буква шриф
   const { libraries } = lab.project
   const lettersOf = (source, style) => Object.fromEntries([...iconsOf(setBy(source, libraries), libraries, style)].map(([name, icon]) => [name, letterOf(icon)]))
   lab.project.scan()
-  assert.deepEqual(lettersOf(MATERIAL), { home: `${0xe318} MaterialIcons`, home_outlined: `${0xf107} MaterialIcons`, house: `${0xe318} MaterialIcons`, search: `${0xe567} MaterialIcons`, star: `${0xe5f9} MaterialIcons` })
+  assert.deepEqual(lettersOf(MATERIAL), { favorite_border: `${0xe25c} MaterialIcons`, home: `${0xe318} MaterialIcons`, home_outlined: `${0xf107} MaterialIcons`, house: `${0xe318} MaterialIcons`, search: `${0xe567} MaterialIcons`, star: `${0xe5f9} MaterialIcons` })
   assert.deepEqual(lettersOf(BRANDS), { telegram: `${0xf2c6} packages/brand_icons/Brands`, github: `${0xf09b} packages/brand_icons/Brands` })
   assert.deepEqual(lettersOf(REGULAR), { house: `${0xe001} packages/shape_icons/ShapeRegular`, bell: `${0xe002} packages/shape_icons/ShapeRegular` })
   // One that is told its style gives another letter for each of them.
@@ -235,7 +235,7 @@ test('наборы для редактора: имена по иконкам, р
   lab.project.scan()
   const icons = new FlutterIcons(() => lab.project, () => `http://127.0.0.1:${server.address().port}`)
   // One icon has two names, and the shorter one is the first.
-  assert.deepEqual(await icons.all(MATERIAL), [['home', 'house'], ['home_outlined'], ['search'], ['star']])
+  assert.deepEqual(await icons.all(MATERIAL), [['favorite_border'], ['home', 'house'], ['home_outlined'], ['search'], ['star']])
   assert.deepEqual(await icons.all(SHAPES), [['bell'], ['house']])
   // What the app has already tells in which style a new one should be drawn.
   placesOf(`Row(children: [Icon(Icons.home_outlined), Icon(Icons.home_outlined), Icon(ShapeIconsRegular.bell)])`, { imports })

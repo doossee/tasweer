@@ -391,6 +391,13 @@ function isFilled(thing) {
   return [...thing.ways.keys()].some((way) => libraries.toldBy(thing, way).some((t) => shows(t.kind)))
 }
 
+/** What a person can tell a widget by one of its names: a choice, a switch, words or a number. Null for all that only the code can say. */
+export function settingBy(thing, t) {
+  const choice = known.libraries.choicesOf(thing, t.kind)
+  const kind = choice ? 'choice' : !t.kind?.makes && !t.kind?.args.length ? KINDS[t.kind?.name] : null
+  return kind && !INNER.test(t.name) ? { name: t.name, kind, ...(choice && { values: choice.values }), optional: !t.required, fallback: fallbackOf(t.value), ...(t.note && { note: t.note }) } : null
+}
+
 /** What can be done with a widget of the project: its choices, what it is told, and what it holds. */
 export function about(component, mod) {
   const { libraries } = known
@@ -404,10 +411,8 @@ export function about(component, mod) {
   const places = told.filter((t) => !t.named)
   const looks = new Set(wornBy(thing, '', known).parts.flatMap(({ ends }) => ends?.[0]?.way ?? []).map((way) => places[way]?.name ?? way))
   const props = told.flatMap((t) => {
-    const choice = choices.find((c) => c.name === t.name)
-    const kind = choice ? 'choice' : !t.kind?.makes && !t.kind?.args.length ? KINDS[t.kind?.name] : null
-    if (!kind || INNER.test(t.name)) return []
-    return [{ name: t.name, kind, ...(choice && { values: choice.values }), optional: !t.required, fallback: fallbackOf(t.value), ...(t.note && { note: t.note }), ...(looks.has(t.name) && { isLook: true }) }]
+    const setting = settingBy(thing, t)
+    return setting ? [{ ...setting, ...(looks.has(t.name) && { isLook: true }) }] : []
   })
   const holds = told.find((t) => /^(child|children)$/.test(t.name))
   const roots = [component.fn, ...component.states].flatMap(shownBy)

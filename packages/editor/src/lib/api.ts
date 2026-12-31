@@ -127,6 +127,8 @@ export type ElementInfo = {
   alone?: boolean
   /** It stands in a list, and what is put beside it goes into its own place there: a cell of a table. */
   apart?: true
+  /** What a widget that Flutter has ready can be told. For those of the project `ComponentInfo` has that. */
+  settings?: Prop[]
 }
 
 export type Cva = {
@@ -143,7 +145,7 @@ export type Cva = {
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
-export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean }
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number | boolean)[]; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean; /** Another setting that says better what it means: the value of a checkbox is that it is `checked`. */ as?: string }
 
 export type ComponentInfo = {
   key: string
@@ -270,6 +272,9 @@ export type IconPlace = { file: string; line: number; was: string | null; id?: s
 /** Where the code names it. `about` is what the data around says of itself. With `itself` the code does not say what the file is called, and it can only get another picture under its own name. */
 export type PhotoPlace = { file: string; line: number | null; name: string | null; about: string | null; itself?: true }
 
+/** A new block: a plain one, or a widget of those that `Model.ready` names. */
+export type Block = 'heading' | 'text' | 'row' | 'column' | (string & {})
+
 /** What a block is wrapped in. A `box` gives one block room and a look of its own, where a row has none. */
 export type Around = 'row' | 'column' | 'box'
 
@@ -288,7 +293,7 @@ export type EditInput =
   | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; said: string; name: string; id?: string }
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
-  | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
+  | { type: 'insert'; place: Place; block: Block; componentKey?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; icon: { name: string; source: string; props: IconLook }; block?: undefined; componentKey?: undefined; from?: undefined }
   /** Another icon of the set `source`. The old one is known by its name, `was`, and by its own set, `from`, where that is another one. `props` are for the place of a drawing that is no icon of a set. */
   | ({ type: 'icon'; was: string | null; name: string; source: string; from?: string; props?: IconLook } & ({ id: string; way?: string } | { file: string; way: string }))
@@ -474,6 +479,8 @@ export type Model = {
   theme: Theme
   /** The sets that the project takes its icons from, the one that is used most first. */
   icons: string[]
+  /** The widgets of Flutter that an app can get, by the names of their classes. */
+  ready?: string[]
   /** What the last edit put on the page. */
   select?: string | null
   /** The condition that a pasted block was shown on, when nobody knows in its new place what it asks about. */

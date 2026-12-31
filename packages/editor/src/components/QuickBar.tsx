@@ -26,7 +26,7 @@ import { useStyle } from "@/lib/style"
 import { nameOfThing, type Thing, type ThingDoing } from "@/lib/things"
 import type { Rect, TreeNode } from "@/lib/tree"
 import { cn } from "@/lib/utils"
-import { variantEdit } from "@/lib/variants"
+import { choicesOf } from "@/lib/variants"
 import { isElsewhere } from "@/lib/ways"
 import { isComponent, labelOf, nameOf, REPEATS, timesOf, type Part } from "@/lib/words"
 
@@ -168,7 +168,7 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
   const ownCorners = tokens(own?.classes ?? "").some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
   const isOwn = hasOwnLook(model, el)
   const slot = !isOwn && ((instance && !ownCorners) || (el.component && !model.components[el.component].takesClass)) ? null : own
-  const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
+  const choices = choicesOf(el, instance).slice(0, 2)
   const swap = icon && (
     <IconSwap model={model} doing={icon} by="bar">
       <Button variant="ghost" size="sm" className="px-2" aria-label="Сменить иконку">
@@ -251,29 +251,20 @@ export function QuickBar({ model, id, dom, copies, width, match, part, thing, on
             </Button>
           )}
 
-          {instance &&
-            groups.map(([group, values]) => {
-              const fallback = instance.cva!.defaults[group]
-              return (
-                <Select
-                  key={group}
-                  disabled={el.dynamic.includes(group)}
-                  value={el.dynamic.includes(group) ? "" : String(el.props[group] ?? fallback)}
-                  onValueChange={(v) => actions.stage(variantEdit(instance.cva!, id, group, v))}
-                >
-                  <SelectTrigger look="bare" aria-label={propName(group)} title={[propName(group), inCode(propName(group), group)].filter(Boolean).join(": ")}>
-                    {propName(group)}
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.keys(values).map((v) => (
-                      <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
-                        {valueName(v)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )
-            })}
+          {choices.map(({ name, values, now, edit }) => (
+            <Select key={name} disabled={el.dynamic.includes(name)} value={el.dynamic.includes(name) ? "" : now} onValueChange={(v) => actions.stage(edit(v))}>
+              <SelectTrigger look="bare" aria-label={propName(name)} title={[propName(name), inCode(propName(name), name)].filter(Boolean).join(": ")}>
+                {propName(name)}
+              </SelectTrigger>
+              <SelectContent>
+                {values.map((v) => (
+                  <SelectItem key={v} value={v} title={inCode(valueName(v), v)}>
+                    {valueName(v)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ))}
           {instance && (
             <Tooltip label={fixedLook(model, instance) ? "Посмотреть все варианты" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : "Цвет, скругление и форма меняются в компоненте, сразу у всех копий"}>
               <Button variant="ghost" size="sm" className="px-2" aria-label={`Открыть ${instance.name}`} onClick={() => actions.open(instance.key, Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, String(v)])))}>

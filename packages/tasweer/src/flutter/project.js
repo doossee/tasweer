@@ -15,11 +15,12 @@ import { askedOf, freeNames } from '../dart/names.js'
 import { itemFor } from '../dart/pairs.js'
 import { isAddress, packageOf, placesIn as picturesIn } from '../dart/pictures.js'
 import { reach } from '../dart/reach.js'
+import { readyCode, readyIn, settingsOf } from '../dart/ready.js'
 import { wideIn } from '../dart/room.js'
 import { asShares } from '../dart/stand.js'
 import { countsOf, sizedAs, sumOf } from '../dart/units.js'
 import { isSame } from '../dart/uses.js'
-import { contextAt, themed, UNITS } from '../dart/values.js'
+import { contextAt, themed, UNITS, valueOf } from '../dart/values.js'
 import { EditError } from '../errors.js'
 import { letterOf } from '../glyphs.js'
 import { closest, LEVELS } from '../icons.js'
@@ -257,9 +258,10 @@ export class FlutterProject extends Project {
     const component = this.keyOfThing(thing)
     // One of several choices is a matter of the look of a widget from elsewhere, and a picture is chosen in its own way.
     const isChosen = (name) => Boolean(this.libraries.choicesOf(thing, told.find((t) => t.name === name)?.kind))
-    const props = component ? info.props : Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name))))
+    const ready = component ? null : settingsOf(mod, element)
+    const props = component ? info.props : { ...Object.fromEntries(Object.entries(info.props).filter(([name, value]) => typeof value !== 'string' || !(isAddress(value) || isChosen(name)))), ...ready.props }
     return {
-      ...info, props, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined,
+      ...info, props, settings: ready?.settings.length ? ready.settings : undefined, className: info.className && { ...info.className, can, busy, asks, units: unitsIn(mod) ?? undefined }, component, icon: (set && this.addressOfSet(set)) || undefined,
       apart: (element.listNode && isLone(mod, element)) || undefined,
     }
   }
@@ -565,7 +567,8 @@ export class FlutterProject extends Project {
   async model() {
     const model = await super.model()
     const used = Object.fromEntries([...this.cache.values()].flatMap((mod) => [...this.tried(mod).colors].filter(([, value]) => value)))
-    return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], onPhone: usedOn(this.root).isOnPhone }
+    const stands = (name) => Object.values(model.elements).some(({ tag }) => tag.split('.')[0] === name)
+    return { ...model, colorValues: { ...used, ...model.colorValues }, icons: [...this.iconSets().keys()], ready: readyIn(stands('CupertinoApp') && !stands('MaterialApp')), onPhone: usedOn(this.root).isOnPhone }
   }
 
   async prepare(edit, live, mods) {
@@ -589,6 +592,8 @@ export class FlutterProject extends Project {
       edit.needs.push({ component: name, importPath: file === live.file ? null : this.uriOf(file) })
     }
     if (!edit.code) throw new EditError('Это нельзя вставить само по себе. Попросите Claude.')
+    // A project may have a card of its own by the name that Flutter has for one.
+    if (edit.block && !edit.needs.length) edit.needs = freeNames(valueOf(edit.code).node).flatMap((name) => (/^[A-Z]/.test(name) && this.home(name) ? { component: name, importPath: this.home(name) } : []))
   }
 
   /** The project may have a name of its own for a size: `AppSpacing.md`. */
@@ -601,16 +606,16 @@ export class FlutterProject extends Project {
     const hasTheme = Boolean(goal && contextAt(goal.way) && this.drawn('Theme'))
     const units = unitsIn(live)
     const sized = (size, of) => sizedAs(size, of, units)
-    const style = () => (hasTheme ? themed(['textTheme', 'headlineSmall'], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized('24', 'text')}, fontWeight: FontWeight.w600)`)
+    const style = (name, px) => (hasTheme ? themed(['textTheme', name], { code: live.code, scope: live.unit, libraries: this.libraries, way: goal.way }) : `TextStyle(fontSize: ${sized(String(px), 'text')}, fontWeight: FontWeight.w600)`)
     const row = this.drawn('Row')
     const gap = (of) => (row && this.libraries.toldBy(row).some((t) => t.name === 'spacing') ? `  spacing: ${sized(this.nameOfRoom(ROOM), of)},\n` : '')
     const text = "Text('Текст')"
     return {
-      heading: () => `Text('Заголовок', style: ${style()})`,
+      heading: () => `Text('Заголовок', style: ${style('headlineSmall', 24)})`,
       text: () => text,
       row: () => `Row(\n  mainAxisSize: MainAxisSize.min,\n${gap('across')}  children: [${text}],\n)`,
       column: () => `Column(\n  mainAxisSize: MainAxisSize.min,\n  crossAxisAlignment: CrossAxisAlignment.start,\n${gap('along')}  children: [${text}],\n)`,
-    }[kind]?.()
+    }[kind]?.() ?? readyCode(kind, { style, size: (px, of) => sized(this.nameOfRoom(px), of) })
   }
 
   async packed(live, id, place, mods, bare = false) {

@@ -7,14 +7,15 @@ import './alias.js'
 
 const { copyAround, isAbout, saidBy } = await import('../src/lib/copies.ts')
 const { optionsOf, storyOf, titleOf } = await import('../src/lib/disputes.ts')
-const { isHolder, mean, plainTrouble } = await import('../src/lib/flutter.ts')
+const { isHolder, mean, plainTrouble, readyName } = await import('../src/lib/flutter.ts')
 const { hasOwnLook, isDeaf, isStaged, onlyInAll, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
 const { listOf, propertiesOf, shownNow, stepBy, stepFor, stepsOf, themeFor } = await import('../src/lib/properties.ts')
-const { colorWords, typeWords } = await import('../src/lib/names.ts')
+const { colorWords, propName, typeWords, valueName } = await import('../src/lib/names.ts')
 const { preview } = await import('../src/lib/preview.ts')
 const { decidesOn, withRoom } = await import('../src/lib/sides.ts')
 const { findDrops, homeIn, isBox, lookOf, readTree } = await import('../src/lib/tree.ts')
-const { nameOf } = await import('../src/lib/words.ts')
+const { choicesOf } = await import('../src/lib/variants.ts')
+const { linesOf, nameOf } = await import('../src/lib/words.ts')
 
 const [HOME, BADGE, BUTTON] = ['lib/pages/home_page.dart', 'lib/widgets/app_badge.dart', 'lib/widgets/app_button.dart']
 const { project, at } = await shop()
@@ -42,6 +43,18 @@ test('of a widget only that is shown which it can be told', () => {
   assert.deepEqual(onlyInAll([card, card], true, true), ['stretch'])
   assert.deepEqual([isDeaf(model, widget('lib/main.dart', 'MaterialApp')), isDeaf(model, widget(HOME, 'Text'))], [true, false])
   assert.ok(!isStaged(model, model.insertable[0].key), 'there is no page with its variants')
+})
+
+test('a widget that Flutter has ready comes in kinds, and is called by its name in the list of changes', () => {
+  assert.deepEqual(model.ready.map(readyName), ['Кнопка', 'Кнопка с иконкой', 'Поле', 'Карточка', 'Строка списка', 'Галочка', 'Аватар', 'Линия'])
+  const button = widget(BUTTON, 'FilledButton')
+  const [kind, ...more] = choicesOf(button, null)
+  assert.deepEqual([kind.name, kind.now, kind.values.map(valueName), more], ['variant', 'solid', ['Сплошной', 'Мягкий', 'С тенью', 'Контурный'], []])
+  assert.deepEqual(kind.edit('outline'), { type: 'prop', id: button.id, name: 'variant', value: 'outline' })
+  assert.deepEqual(choicesOf(widget(HOME, 'Row'), null), [])
+  const said = (edit) => linesOf(model, edit).map(({ text }) => text)
+  assert.deepEqual(['FilledButton', 'TextField', 'row'].map((block) => said({ type: 'insert', block, place: { after: button.id } })), [['Вставка: кнопка'], ['Вставка: поле'], ['Вставка: ряд']])
+  assert.deepEqual(['labelText', 'hintText', 'helperText', 'centerTitle'].map(propName), ['Подпись', 'Подсказка в поле', 'Пояснение под полем', 'Заголовок по центру'])
 })
 
 test('a copy that is told its look is changed right where it stands', () => {
