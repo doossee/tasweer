@@ -161,6 +161,8 @@ export type ComponentInfo = {
   takesClass: boolean
   takesChildren: boolean
   props: Prop[]
+  /** What stands in a sample for the data that it cannot do without. */
+  stubs?: Record<string, unknown>
   /** A whole page, however many ways lead to it. */
   page?: boolean
 }

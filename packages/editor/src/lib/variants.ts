@@ -1,5 +1,6 @@
 // Variants of a component: `variant`, `size`. The editor knows them by their names, and the code may mean something else by such a name.
 import type { ComponentInfo, Cva, EditInput } from "@/lib/api"
+import { propName } from "@/lib/names"
 
 /** `wide={true}` and `columns={2}` are no words. */
 const valueIn = ({ typed, numbers }: Cva, group: string, name: string) => (numbers?.includes(group) ? Number(name) : typed ? name : /^(true|false)$/.test(name) ? name === "true" : name)
@@ -10,6 +11,16 @@ export const given = (cva: Cva | null, look: Record<string, string>) => Object.f
 /** The same for one that stands in the code. The usual variant needs no words there, unless nobody knows which it is. */
 export const written = (cva: Cva | null, look: Record<string, string>) =>
   Object.fromEntries(Object.entries(given(cva, look)).map(([group, value]) => [group, String(value) === cva?.defaults[group] && !cva.required?.includes(group) ? null : value]))
+
+/** Words that most of a component is there for. */
+const MAIN = /^(label|title|heading|text)$/
+/** One page of one, or a list of one thing, may be nothing to show. */
+const SOME = 3
+/** What a sample is told in the place of what a page would give it: words, numbers, and lists with nothing in them. */
+export const fillOf = ({ stubs, props }: ComponentInfo): Record<string, unknown> => ({
+  ...stubs,
+  ...Object.fromEntries(props.flatMap(({ name, kind, optional }): [string, unknown][] => (kind === "number" && !optional ? [[name, SOME]] : kind === "text" && (!optional || MAIN.test(name)) ? [[name, propName(name)]] : []))),
+})
 
 export const variantEdit = (cva: Cva, id: string, group: string, name: string): EditInput => ({ type: "prop", id, name: group, value: written(cva, { [group]: name })[group] })
 

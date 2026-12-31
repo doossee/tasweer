@@ -1,0 +1,219 @@
+// Samples of a component in all that it can look like, over the page that it stands on. The page makes them itself, so they have its data, its theme and all else that is around the component.
+import type * as ReactOf from "react"
+import type { Root } from "react-dom/client"
+
+import { SITE, type ComponentInfo } from "@/lib/api"
+import { reactIn } from "@/lib/marks"
+import { sectionsOf, type Look } from "@/lib/stage"
+import { HOST_TAGS, lookOf, PORTAL, type Fiber } from "@/lib/tree"
+
+/** What a page has to make samples with. */
+type Kit = { React: typeof ReactOf; createRoot(at: Element, options?: object): Root; components: Record<string, (() => Promise<unknown>) | undefined> }
+
+const kits = new WeakMap<Document, Promise<Kit | null>>()
+/** Null for a page that cannot make any: another framework has built it, or it cannot be asked. */
+export function kitOf(doc: Document): Promise<Kit | null> {
+  let kit = kits.get(doc)
+  if (!kit) {
+    kit = new Promise((done) => {
+      const script = Object.assign(doc.createElement("script"), { type: "module", src: `${SITE}@id/__x00__virtual:tasweer-samples` })
+      script.onload = () => done((doc.defaultView as (Window & { tasweerSamples?: Kit }) | null)?.tasweerSamples ?? null)
+      script.onerror = () => done(null)
+      doc.head.append(script)
+    })
+    kits.set(doc, kit)
+  }
+  return kit
+}
+
+const PROVIDER = 10
+type Provided = { type: unknown; value: unknown }
+/** What stands around something on a page: elements, and what the code gives to all that is in a place, a theme or a language. */
+type Surroundings = { dom: Element | null; around: Provided[] }
+/** A place where a component stands, with what it is told there. */
+export type Copy = Surroundings & { id: string; type: unknown; props: Record<string, unknown> }
+
+/** The first element that a component has drawn. None for one that shows itself over the page: its samples would all lie in one place. */
+function drawnBy(fiber: Fiber): Element | null {
+  for (let one = fiber.child; one; one = one.sibling) {
+    const dom = one.tag === PORTAL ? null : HOST_TAGS.has(one.tag) ? (one.stateNode as Element) : drawnBy(one)
+    if (dom) return dom
+  }
+  return null
+}
+
+/** Goes through all that React has made on a page, and is told by `take` when that is enough. */
+function visit(doc: Document, take: (fiber: Fiber, around: Provided[]) => boolean | void) {
+  const walk = (first: Fiber | null, around: Provided[]): boolean => {
+    for (let fiber = first; fiber; fiber = fiber.sibling) {
+      if (take(fiber, around)) return true
+      if (walk(fiber.child, fiber.tag === PROVIDER ? [...around, { type: fiber.type, value: fiber.memoizedProps?.value }] : around)) return true
+    }
+    return false
+  }
+  for (const at of [doc, ...doc.querySelectorAll("body, body > *")]) if (walk(reactIn(at), [])) return
+}
+
+const isSeen = (dom: Element | null) => Boolean(dom?.isConnected && dom.getClientRects().length)
+const isUnder = (fiber: Fiber, top: Fiber): boolean => Boolean(fiber.return && (fiber.return === top || fiber.return === top.alternate || isUnder(fiber.return, top)))
+/** Where a component stands on the page: the copy that `near` is a part of, or that has been taken before, or the first one that is seen. */
+export function copyOn(doc: Document, isCopy: (id: string) => boolean, near: Element | null, before?: string): Copy | null {
+  const found: Copy[] = []
+  let last: Fiber | null = null
+  visit(doc, (fiber, around) => {
+    const id = fiber.memoizedProps?.["data-tsv"]
+    if (typeof id !== "string" || HOST_TAGS.has(fiber.tag) || !isCopy(id)) return
+    // It may hand all that it is told on to a part of it, and that is no other copy.
+    if (last?.memoizedProps?.["data-tsv"] === id && isUnder(fiber, last)) return
+    last = fiber
+    const dom = drawnBy(fiber)
+    if (isSeen(dom)) found.push({ id, type: fiber.elementType, props: fiber.memoizedProps!, around, dom })
+  })
+  return found.find(({ dom }) => near && (dom!.contains(near) || near.contains(dom))) ?? found.find(({ id }) => id === before) ?? found[0] ?? null
+}
+/** What stands around the pages of the site. A component that is not on this one gets its theme and its language from there. */
+function amid(doc: Document): Surroundings {
+  const main = doc.querySelector("main, [role=main]")
+  let place: Surroundings = { dom: null, around: [] }
+  visit(doc, (fiber, around) => {
+    if (!HOST_TAGS.has(fiber.tag) || (place.dom && fiber.stateNode !== main)) return
+    place = { dom: fiber.stateNode as Element, around }
+    return !main || place.dom === main
+  })
+  return place
+}
+
+const nothing = () => {}
+/** What a sample is told: the same as the copy, without what is only about that one, and nothing that it does reaches the page. */
+export const toldLike = (props: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(props).flatMap(([name, value]) => (/^(ref|id|autoFocus|className|style|data-tsv)$/.test(name) ? [] : [[name, typeof value === "function" && /^on[A-Z]/.test(name) ? nothing : value]])))
+
+/** They do more than hold what is in them, and are repeated as boxes that do not. */
+const LIVELY = /^(details|dialog|form|label|a|button|select|iframe|object|video|audio|canvas|picture)$|-/
+/** It takes no part in the layout. What it says of that would still be read by whoever looks for the boxes around something. */
+const BOXLESS = "display:contents!important;position:static!important;overflow:visible!important;transform:none!important"
+/** Makes an element go by the names of another one, for the rules that name what is around a component. */
+function liken(dom: HTMLElement, to: Element) {
+  const names = [...to.attributes].filter(({ name }) => /^(class|id|dir|lang|data-(?!tsv|samples|cell|look).+)$/.test(name))
+  for (const { name } of [...dom.attributes]) if (name !== "style" && !names.some((one) => one.name === name)) dom.removeAttribute(name)
+  for (const { name, value } of names) if (dom.getAttribute(name) !== value) dom.setAttribute(name, value)
+  const style = `${to.getAttribute("style") ?? ""};${BOXLESS}`
+  if (dom.getAttribute("style") !== style) dom.setAttribute("style", style)
+}
+/** The colour that something stands on. */
+function paperUnder(dom: Element | null, doc: Document): string {
+  for (let at = dom?.parentElement ?? doc.body; at; at = at.parentElement!) {
+    const { backgroundColor } = lookOf(at)
+    if (!/^transparent$|, 0\)$/.test(backgroundColor)) return backgroundColor
+  }
+  return "#fff"
+}
+/** Over all that is on the page now, and under what will be opened: a list of a sample can still be seen. */
+const above = (doc: Document) => [...doc.body.querySelectorAll("*")].reduce((most, dom) => Math.max(most, Number(lookOf(dom).zIndex) || 0), 0) + 1
+
+const same = (a: Record<string, unknown>, b: Record<string, unknown>) => a === b || (Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((name) => a[name] === b[name]))
+const isAlike = (a: Copy, b: Copy) => a.type === b.type && same(a.props, b.props) && a.around.length === b.around.length && a.around.every((one, i) => same(one, b.around[i]))
+
+/** The name of what catches the errors of the samples: they are nothing that the site does wrong. */
+export const GUARD = "TasweerGuard"
+/** The element that one of the samples stands in, without its caption. */
+export const ONE = "tasweer-one"
+const LACK = "Не показать без данных"
+const CAPTION = { display: "block", font: "12px/16px system-ui", letterSpacing: 0, textTransform: "none", textAlign: "start", opacity: 0.65 }
+/** So much of the room around it a component takes that is as wide as its place. */
+const WIDE = 0.9
+
+/** Why nothing is seen of a component by itself: it cannot do without data, or it shows itself over the page. */
+export type Lack = "data" | "place" | null
+export type Samples = ReturnType<typeof samplesOver>
+export function samplesOver(doc: Document, { React, createRoot }: Kit) {
+  type Guarded = { instead: ReactOf.ReactNode; turn: number; children?: ReactOf.ReactNode }
+  const h = React.createElement as unknown as (type: unknown, props: object | null, ...children: unknown[]) => ReactOf.ReactElement
+  // Another sample, or other data, is another try.
+  const Guard = { [GUARD]: class extends React.Component<Guarded, { failed: boolean }> {
+    state = { failed: false }
+    static getDerivedStateFromError = () => ({ failed: true })
+    componentDidUpdate(was: Guarded) {
+      if (this.state.failed && was.turn !== this.props.turn) this.setState({ failed: false })
+    }
+    render() {
+      return this.state.failed ? this.props.instead : this.props.children
+    }
+  } }[GUARD]
+  const plus = h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2 }, h("path", { d: "M12 5v14M5 12h14" }))
+
+  const holder = doc.createElement("tasweer-over")
+  Object.assign(holder.style, { position: "fixed", inset: "0", overflow: "auto", display: "block", zIndex: String(above(doc)) })
+  const at = doc.createElement("tasweer-samples")
+  at.dataset.samples = ""
+  at.style.display = "contents"
+  const root = createRoot(at, { onCaughtError: nothing })
+  let wraps: HTMLElement[] = []
+  /** Puts the samples among the same elements as the copy. */
+  const settle = (dom: Element | null) => {
+    const outer: Element[] = []
+    for (let one = dom?.parentElement; one && one !== doc.body && one !== doc.documentElement; one = one.parentElement) outer.unshift(one)
+    const names = outer.map((one) => (LIVELY.test(one.localName) || one.namespaceURI !== doc.body.namespaceURI ? "div" : one.localName))
+    if (!holder.isConnected || names.join() !== wraps.map((one) => one.localName).join()) {
+      wraps = names.map((name) => doc.createElement(name))
+      ;[holder, ...wraps, at].reduce((outer, inner) => (outer.replaceChildren(inner), inner))
+      if (!holder.isConnected) doc.body.append(holder)
+    }
+    wraps.forEach((one, i) => liken(one, outer[i]))
+    const paper = paperUnder(dom, doc)
+    if (holder.dataset.paper !== paper) holder.style.background = holder.dataset.paper = paper
+  }
+
+  let shown: { copy: Copy; spec: string } | null = null
+  let turn = 0
+  return {
+    holder,
+    /** @param plain what the component is, where no copy of it stands on the page; `id` is what the samples go by there */
+    show(component: ComponentInfo, look: Look, copy: Copy | null, plain: { type: unknown; id: string }) {
+      const now: Copy = copy ?? { ...plain, ...amid(doc), props: {} }
+      const sections = sectionsOf(component, look)
+      const spec = JSON.stringify([component.name, sections])
+      settle(now.dom)
+      if (shown?.spec === spec && isAlike(shown.copy, now)) return
+      shown = { copy: now, spec }
+      turn++
+      const live = copy && toldLike(copy.props)
+      const hasIcon = String(copy?.props.size ?? component.cva?.defaults.size ?? "").startsWith("icon")
+      const room = copy?.dom?.parentElement?.clientWidth ?? 0
+      const { width = 0 } = copy?.dom?.getBoundingClientRect() ?? {}
+      const wide = room > 0 && width > room * WIDE ? Math.round(width) : null
+      const guarded = (instead: ReactOf.ReactNode, sample: ReactOf.ReactNode) => h(Guard, { instead, turn }, h(React.Suspense, { fallback: null }, sample))
+      const lack = h("tasweer-note", { "data-lack": "", style: CAPTION }, LACK)
+      const drawn = sections.map(({ title, cells }) =>
+        h("tasweer-row", { key: title, style: { display: "block" } },
+          h("tasweer-note", { style: { ...CAPTION, fontWeight: 600, padding: "0 12px 4px" } }, title),
+          h("tasweer-cells", { style: { display: "flex", flexWrap: "wrap", alignItems: "end", gap: 4 } },
+            cells.map(({ id, label, look, props, more, icon, children }) => {
+              const { placeholder: _, ...own } = props
+              const inside = icon ? plus : children
+              const make = (told: object, inside: ReactOf.ReactNode) => h(now.type, { ...told, "data-tsv": now.id }, ...(inside === null ? [] : [inside]))
+              const tries = [
+                ...(live ? [make({ ...live, ...own }, icon === hasIcon ? null : inside)] : []),
+                ...[more, {}].flatMap((more) => [...new Set([inside, null])].map((inside) => make({ ...more, ...props }, inside))),
+              ]
+              return h("tasweer-cell", { key: id, "data-cell": id, "data-look": JSON.stringify(look), style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", justifyItems: "start", gap: 8, padding: 12, boxSizing: "border-box", maxWidth: "100%", width: wide ? wide + 24 : undefined } },
+                h(ONE, { style: { display: "block", maxWidth: "100%", width: wide ? "100%" : undefined } },
+                  tries.reduceRight<ReactOf.ReactNode>(guarded, lack)),
+                h("tasweer-note", { style: CAPTION }, label))
+            }))))
+      const all = h("tasweer-rows", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 32, padding: 32, boxSizing: "border-box", width: "100%" } }, ...drawn)
+      root.render(now.around.reduceRight((inside, { type, value }) => h(type, { value }, inside), all))
+    },
+    lack(): Lack {
+      const cells = [...at.querySelectorAll(ONE)]
+      if (!cells.length) return null
+      if (cells.every((cell) => cell.querySelector("[data-lack]"))) return "data"
+      return cells.some((cell) => [...cell.querySelectorAll("*")].some((dom) => dom.getClientRects().length)) ? null : "place"
+    },
+    stop() {
+      holder.remove()
+      // React may be drawing right now.
+      setTimeout(() => root.unmount())
+    },
+  }
+}

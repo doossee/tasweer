@@ -1052,6 +1052,7 @@ export class Project {
           takesClass: c.takesClass,
           takesChildren: c.takesChildren,
           props: c.props,
+          ...(Object.keys(c.stubs ?? {}).length > 0 && { stubs: c.stubs }),
           ...(c.page && { page: true }),
         }
       }

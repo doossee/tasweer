@@ -7,7 +7,7 @@ import { ApplyButton } from "@/components/ApplyButton"
 import { LEFT, useBranch } from "@/components/BranchHead"
 import { ChangesPanel, retell } from "@/components/ChangesPanel"
 import { ComponentHead } from "@/components/ComponentHead"
-import { ComponentStage, type Look } from "@/components/ComponentStage"
+import { ComponentStage, StageNote } from "@/components/ComponentStage"
 import { DataMenu } from "@/components/DataMenu"
 import { DeviceFrame, type Device, type Picking } from "@/components/DeviceFrame"
 import { ElementMenu } from "@/components/ElementMenu"
@@ -19,6 +19,7 @@ import { Handles } from "@/components/Handles"
 import { ComponentInspector, ElementInspector, type Actions } from "@/components/Inspector"
 import { Layers } from "@/components/Layers"
 import { ComponentList, Findings } from "@/components/LeftPanel"
+import { COMING, PageSamples } from "@/components/PageSamples"
 import { PictureAim } from "@/components/PictureAim"
 import { PictureCheck } from "@/components/PictureCheck"
 import { PictureFraming } from "@/components/PictureFraming"
@@ -53,6 +54,7 @@ import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { copyAround, isAbout } from "@/lib/copies"
 import { inDesktop, tell, useFrame } from "@/lib/desktop"
 import { canReplace } from "@/lib/drawings"
+import { lookIn } from "@/lib/dress"
 import { addressIn } from "@/lib/frame"
 import { useFraming } from "@/lib/framing"
 import { useWindow } from "@/lib/heard"
@@ -80,7 +82,7 @@ import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
-import { useStage } from "@/lib/stage"
+import { hasLooks, useStage, type Look } from "@/lib/stage"
 import { itemOf, nameOfThing, stepsOf, useThings } from "@/lib/things"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
@@ -361,7 +363,15 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const lab = useRef<HTMLIFrameElement>(null)
 
   const component = entered ? (model.components[entered] ?? null) : null
-  const staged = open.stage && isStaged(model, entered) ? component : null
+  /** All that the component can look like is shown, instead of the page. */
+  const apart = open.stage && isStaged(model, entered) ? component : null
+  /** The samples that the page itself makes for that. */
+  const [sampled, setSampled] = useState(COMING)
+  /** What they are made after. */
+  const nearby = useRef<Element | null>(null)
+  const makesSamples = model.platform === "vite"
+  /** Where it cannot make any, the component stands on a page of its own. */
+  const staged = makesSamples && sampled.state !== "none" ? null : apart
   const current = selected && model.elements[selected] ? selected : null
   const picks = useMemo(() => (current ? [current, ...more.filter((id) => model.elements[id])] : []), [current, more, model])
   const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
@@ -375,7 +385,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model, entered])
-  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && (model.elements[chosen.id]?.component || isForeign(model.elements[chosen.id]))) })
+  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && (model.elements[chosen.id]?.component || isForeign(model.elements[chosen.id]))), isAway: Boolean(apart) && sampled.state !== "on" })
   // Whoever opens a component for the first times is told what to press there.
   useEffect(() => {
     if (!design.isOpen || taught >= TOLD) return
@@ -496,6 +506,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (cameFrom?.part && model.elements[cameFrom.part.id]) setPart(cameFrom.part)
     else setSelected(cameFrom?.id && model.elements[cameFrom.id] ? cameFrom.id : null, cameFrom?.copy)
   }
+  /** From where a component stands on the page to all that it can look like, and back. */
+  const toStage = (on: boolean) => {
+    if (on) {
+      nearby.current = design.scope?.doms[0] ?? null
+      setOpen((now) => ({ ...now, stage: true }))
+      return setSelected(null)
+    }
+    const isOnPage = staged ? frame?.tree.all.some((n) => model.elements[n.id]?.component === entered) : sampled.isOnPage
+    isOnPage ? actions.open(entered!, { look: cell }) : void actions.find(entered!)
+  }
   const goTo = (next: string) => {
     setPath(next)
     setSelected(null)
@@ -572,11 +592,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const doms = dressed().flatMap(({ dom, own }) => within(dom).map((one) => (kept.set(one, own), one)))
       preview(doms, look, (dom, name) => isAbout(kept.get(dom)!, name))
     },
-    open(key, { look, part, dom = touched, stage = false, from } = {}) {
+    open(key, options = {}) {
+      const { look, part, dom = touched, stage = false, from } = options
+      if (frame?.tree.samples && !stage) {
+        setOpen((now) => ({ ...now, stage: false }))
+        return setAwaited([key, options])
+      }
       const shown = frame ? frame.tree.all.filter((n) => n.doms.length && model.elements[n.id]) : []
       const own = shown.filter((n) => model.elements[n.id].owner === key)
       const copies = isFlutter(model) ? [] : shown.filter((n) => model.elements[n.id].component === key && !n.of && rectOf([n]))
-      const isApart = isStaged(model, key) && (stage || !(own.length || copies.length))
+      const isHere = own.length > 0 || copies.length > 0
+      const isApart = isStaged(model, key) && (stage || !isHere)
+      // One that is put together of others for some place is seen only there.
+      if (!isHere && !isApart && frame && !isFlutter(model) && model.components[key].usages.length) return void actions.find(key)
       // It starts with the copy that was selected, and in it with what was pressed.
       const near = chosen && copies.find((n) => chainOf(n).includes(chosen) || chainOf(chosen).includes(n))
       const place = near ?? copies[0]
@@ -591,6 +619,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
         first = inside[0]
       }
       stepInto(key, first?.id, from)
+      if (isApart) nearby.current = place?.doms[0] ?? null
       setEntered(key, isApart)
       setCell({ ...model.components[key].cva?.defaults, ...(place && propsIn(model.elements[place.id])), ...look })
       if (tool === "view") setTool("select")
@@ -651,7 +680,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Where something is done. A start page without a name of its own says nothing. */
   const here = (what = "") => {
     const at = onSite(path)
-    return [staged?.name ?? (at === "/" && what ? pageName(at) : placeName(at)), what].filter(Boolean).join(": ")
+    return [apart?.name ?? (at === "/" && what ? pageName(at) : placeName(at)), what].filter(Boolean).join(": ")
   }
   /** What a set of edits is called when this is the first thing done in it. */
   const titleOf = (edit: EditInput | EditInput[]) => {
@@ -715,11 +744,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const setPart = (part: At) => setPicked({ id: null, copy: 0, more: [], part })
   const select = (id: string | null, options: Picking = {}) => {
+    const look = lookIn(options.at)
+    if (look) setCell(look)
     if (id && options.way !== undefined && !options.open) return setPart({ id, copy: options.copy ?? 0, path: options.way })
     if (id && options.add) return addSelected(id, options.copy)
     if (!id || !options.open) {
-      // A press beside the component that is open leaves it.
-      if ((entered || open.block) && !options.stay && !(id && entered && isOpen(model, model.elements[id].owner, entered))) setEntered(null)
+      // A press beside the component that is open leaves it. Among its samples there is nothing else to go to.
+      if ((entered || open.block) && !options.stay && !frame?.tree.samples && !(id && entered && isOpen(model, model.elements[id].owner, entered))) setEntered(null)
       setSelected(id, options.copy)
       return setTouched(options.at ?? null)
     }
@@ -736,7 +767,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     work()
     const { owner } = model.elements[id]
     // A part of the design system that this page does not show can still be seen on the stage of its component.
-    const isAway = !frame?.tree.byId.has(id)
+    const isAway = !frame?.tree.byId.has(id) || (frame.tree.samples && owner === entered)
     setEntered(isStaged(model, owner) ? owner : null, isAway)
     setSelected(id, copy)
   }
@@ -780,6 +811,13 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     return () => timers.forEach(clearTimeout)
   }, [sought])
   useEffect(() => void (current && setSought(null)), [current])
+  /** What is to be opened on the page, as soon as that is back from behind the samples. */
+  const [awaited, setAwaited] = useState<Parameters<Actions["open"]> | null>(null)
+  useEffect(() => {
+    if (!awaited || frame?.tree.samples) return
+    setAwaited(null)
+    actions.open(...awaited)
+  }, [awaited, frame])
 
   /** The part of a component that is to be selected, by its name, once the component is open. */
   const [wanted, setWanted] = useState<string | null>(null)
@@ -1217,6 +1255,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (model.showOriginal) compare(false)
     else if (thing?.inner) onThing.leave()
     else if (selected && !(entered && selected === cameFrom?.first)) setSelected(null)
+    // Among the samples a component is looked at as a whole again first.
+    else if (at && open.stage) setSelected(null)
     else if (entered || open.block) goBack()
     else setOpened(null)
   }
@@ -1328,7 +1368,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const pickLayer = useCallback((id: string, copy: number, add?: boolean) => {
     work()
     // From the stage of a component it is back to the page.
-    setOpen((now) => (now.stage || now.block ? SHUT : now))
+    setOpen((now) => ((now.stage && !latestMove.current.isAmongSamples()) || now.block ? SHUT : now))
     add ? addSelected(id, copy) : setSelected(id, copy)
     latestMove.current.tellHidden(id)
   }, [])
@@ -1340,8 +1380,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
   const locked = (message: string, ask: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude(ask) })
   const tellHidden = (id: string) => frame!.tree.byId.get(id)?.every(({ doms }) => !doms.length) && sayHidden("Этого блока")
-  const latestMove = useRef({ moveBlock, tryMove, locked, tellHidden })
-  latestMove.current = { moveBlock, tryMove, locked, tellHidden }
+  const isAmongSamples = () => Boolean(frame?.tree.samples)
+  const latestMove = useRef({ moveBlock, tryMove, locked, tellHidden, isAmongSamples })
+  latestMove.current = { moveBlock, tryMove, locked, tellHidden, isAmongSamples }
   const moveLayer = useCallback((id: string, place: Place) => void latestMove.current.moveBlock(id, place), [])
   const tryLayer = useCallback((id: string, place: Place) => latestMove.current.tryMove(id, place), [])
   const sayLocked = useCallback((message: string, ask: string) => latestMove.current.locked(message, ask), [])
@@ -1410,7 +1451,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const core = component && isStaged(model, entered) ? rootOf(model, component) : null
   const isOpened = Boolean(at && (design.label || component))
   const partOfDesign = at && isOpened ? { id: core && model.elements[at.id]?.component ? core.id : at.id, name: [component?.name, design.label].filter(Boolean).join(": "), reach: component && component.usages.length > 1 ? `в ${places(component.usages.length)}` : null, where: { ...where(), ...(design.label && { piece: { name: design.label, code: design.selector } }) } } : null
-  const subject = partOfDesign ? partOfDesign : staged && core ? { id: core.id, name: staged.name, reach: staged.usages.length > 1 ? `в ${places(staged.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
+  const subject = partOfDesign ? partOfDesign : apart && core ? { id: core.id, name: apart.name, reach: apart.usages.length > 1 ? `в ${places(apart.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
   const reachOf = (c: ComponentInfo) => (c.usages.length ? `изменится в ${places(c.usages.length)}` : "пока нигде не стоит")
   const askClaude = (text?: string) => {
     enter("chat")
@@ -1662,7 +1703,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <ComponentInspector model={model} component={staged} look={cell} actions={actions} onSite={false} />
               ) : design.look ? (
                 <PieceInspector design={design} model={model} doing={onDesign} />
-              ) : design.isReading ? null : component && !current && design.isOpen ? (
+              ) : design.isReading ? null : component && !current && (design.isOpen || apart) ? (
                 <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite parts={<PartList design={design} onPick={onDesign.pick} />} />
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
@@ -1876,8 +1917,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <ComponentHead
                   name={design.title || component?.name || ""}
                   reach={component ? reachOf(component) : "вид меняется на всём сайте"}
-                  stage={isStaged(model, entered) && component?.exported ? open.stage : null}
-                  onStage={(on) => (on ? (setOpen((now) => ({ ...now, stage: true })), setSelected(null)) : frame?.tree.all.some((n) => model.elements[n.id]?.component === entered) ? actions.open(entered!, { look: cell }) : actions.find(entered!))}
+                  stage={isStaged(model, entered) && component?.exported && (open.stage || hasLooks(component)) ? open.stage : null}
+                  onStage={toStage}
                   back={cameFrom?.title || null}
                   onBack={goBack}
                 >
@@ -2056,6 +2097,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                   />
                 ))}
             </div>
+            {apart && makesSamples && Object.entries(frames).map(([id, { doc }]) => <PageSamples key={id} doc={doc} model={model} component={apart} look={cell} near={nearby.current} onChange={id === devices[0].id ? setSampled : ignore} />)}
+            {apart && !staged && sampled.lack && (
+              <StageNote act={apart.usages.length > 0 && <Button size="sm" onClick={() => toStage(false)}>Показать на странице</Button>}>
+                {sampled.lack === "data" ? `Отдельно ${apart.name} не показать: ему нужны данные страницы или блок, внутри которого он стоит.` : `Сам по себе ${apart.name} ничего не показывает: он открывается поверх страницы или ждёт её данных.`}
+              </StageNote>
+            )}
             {staged && <ComponentStage key={staged.key} component={staged} platform={model.platform} look={cell} onPick={setCell} onReady={paintPages} />}
             {comparing && (
               <iframe ref={lab} src={STAGE} data-lab="" tabIndex={-1} aria-hidden="true" title="Образцы для сравнения" className="pointer-events-none invisible absolute top-0 -left-full h-screen w-7xl border-0" />

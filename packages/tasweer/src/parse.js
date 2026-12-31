@@ -362,7 +362,8 @@ export function parseModule(file, code, draft = false, brought = undefined) {
     if (mod.sfc) OWN[langOf(mod)].about(component, mod)
     component.cva = [...mod.cvas.keys()].find((name) => new RegExp(`\\b${name}\\b`).test(body)) ?? null
     component.looks = component.cva ? null : readLooks(component, mod, slotOf)
-    component.needs = requiredProps(component, types)
+    component.needs = requiredIn(component, types).map((m) => m.key.name)
+    component.stubs = stubsOf(component, types)
   }
   return mod
 }
@@ -623,6 +624,9 @@ const INNER = /^(key|ref|className|style|children|id|type|role|name|htmlFor|as|a
 /** Any markup fits here, and a name like this says that words are meant. */
 const WORDS = /label|title|text|description|sub|hint|note|caption|heading|message|name$/i
 
+/** Types of what is drawn, and of what draws it. */
+const DRAWN = /(Node|Element|Component|ComponentType|Icon)$/
+
 /** What kind of value a prop takes, of those that can be given without writing code. */
 function kindOf(type, types, name, depth = 0) {
   if (!type || depth > 6) return null
@@ -660,13 +664,27 @@ function readProps(component, types) {
 }
 
 /** Props that a new instance could not do without, and that nobody but the developer can fill in. */
-function requiredProps(component, types) {
+function requiredIn(component, types) {
   const { groups = {}, numbers = [] } = component.looks ?? component.options ?? {}
   return membersOf(propsType(component, types), types).filter((m) => {
     const name = m.key?.name
     if (!name || m.optional || (name in groups && !numbers.includes(name))) return false
     return name !== 'children' || m.typeAnnotation?.typeAnnotation.type === 'TSFunctionType'
-  }).map((m) => m.key.name)
+  })
+}
+
+/** What stands for the data among them in a sample: a list that is empty, or a thing that nothing is known of. */
+function stubsOf(component, types) {
+  const known = (type, depth = 0) => {
+    const inner = /^TS(ParenthesizedType|TypeOperator)$/.test(type?.type) ? type.typeAnnotation : type?.type === 'TSTypeReference' && types.get(typeName(type))
+    return inner && depth < 6 ? known(inner, depth + 1) : type
+  }
+  return Object.fromEntries(requiredIn(component, types).flatMap((m) => {
+    const type = known(m.typeAnnotation?.typeAnnotation)
+    const name = type?.type === 'TSTypeReference' ? typeName(type) : ''
+    if (!type || type.type === 'TSFunctionType' || m.type !== 'TSPropertySignature' || DRAWN.test(name) || kindOf(type, types, m.key.name)) return []
+    return [[m.key.name, /^TS(Array|Tuple)Type$/.test(type.type) || /^(Readonly)?Array$/.test(name) ? [] : {}]]
+  }))
 }
 
 /**

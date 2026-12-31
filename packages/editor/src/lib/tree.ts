@@ -5,7 +5,7 @@ import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
 export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
-export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]> }
+export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]>; /** It is that of the samples over the page. */ samples: boolean }
 export type Rect = { left: number; top: number; right: number; bottom: number }
 
 export type Fiber = {
@@ -32,7 +32,11 @@ export const fiberOf = (dom: Node) => (dom as unknown as Record<string, Fiber | 
 /** Kinds of fibers that are elements of the page. */
 export const HOST_TAGS = new Set([5, 26, 27])
 /** What stands in one place of the code and is shown in another place of the page. */
-const PORTAL = 4
+export const PORTAL = 4
+
+/** The samples of a component, while they lie over the page. Then nothing else of it can be reached. */
+export const samplesIn = (doc: Document) => doc.querySelector('[data-samples]')
+export const samplesAround = (dom: Element) => dom.closest('[data-samples]')
 
 /** The blocks that some words come from, the nearest first, when a library shows them somewhere else: the option that is chosen stands in the field too. */
 export function sentFrom(words: Node): string[] {
@@ -56,7 +60,8 @@ const makersOf = (fiber: Fiber): (Fiber | Remote)[] => [...(fiber._debugInfo ?? 
 
 /** @param model what the code says of the blocks, for a page that tells little of itself */
 export function readTree(doc: Document, model?: Model): Tree {
-  const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map() }
+  const samples = samplesIn(doc)
+  const tree: Tree = { roots: [], all: [], byDom: new Map(), byId: new Map(), samples: Boolean(samples) }
   const add = (node: TreeNode) => {
     ;(node.parent ? node.parent.children : tree.roots).push(node)
     tree.all.push(node)
@@ -100,6 +105,10 @@ export function readTree(doc: Document, model?: Model): Tree {
     }
   }
 
+  if (samples) {
+    walk(reactIn(samples), null, [])
+    return tree
+  }
   // An app may be the whole page.
   for (const at of [doc, ...doc.querySelectorAll('body, body > :not(astro-island)')]) walk(reactIn(at), null, [])
   for (const root of vueRoots(doc)) walk(root, null, [])
@@ -119,10 +128,11 @@ export function readTree(doc: Document, model?: Model): Tree {
 }
 
 /** Whether some of the page has come from the server and still waits for its app to take it over: until then nothing is known of its blocks but how they look. */
-export const isAsleep = (doc: Document, tree: Tree) => [...doc.querySelectorAll('[data-tsv]')].some((dom) => !tree.byDom.has(dom))
+export const isAsleep = (doc: Document, tree: Tree) => !tree.samples && [...doc.querySelectorAll('[data-tsv]')].some((dom) => !tree.byDom.has(dom))
 
 /** Whether the page still consists of the same blocks, whatever happened to their looks and texts. */
 export const sameTree = (a: Tree, b: Tree) =>
+  a.samples === b.samples &&
   a.all.length === b.all.length &&
   a.all.every((n, i) => {
     const m = b.all[i]

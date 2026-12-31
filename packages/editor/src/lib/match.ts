@@ -2,9 +2,10 @@
 import type { ComponentInfo } from './api'
 import { rgba } from './rgba'
 import { lookOf } from './tree'
-import { everyLook, given } from './variants'
+import { everyLook, fillOf, given } from './variants'
 
-export type Cell = { id: string; component: string; props: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
+/** `more` is what it is told in the place of what it would get from a page. Without that it may do better. */
+export type Cell = { id: string; component: string; props: Record<string, unknown>; more?: Record<string, unknown>; children: string | null; icon?: boolean; label?: string }
 export type Match = { props: Record<string, string>; score: number; differs: string[] }
 
 type Look = { bg: number[]; backdrop: number[]; color: number[]; border: number[] | null; radius: number; height: number; padding: number; font: number; weight: number }
@@ -60,7 +61,7 @@ function compare(a: Look, b: Look) {
 }
 
 /** The component in everything that it can look like. */
-export const samples = (c: ComponentInfo): Cell[] => everyLook(c).map((look) => ({ id: `${c.key} ${JSON.stringify(look)}`, component: c.key, props: given(c.cva, look), children: c.empty ? null : 'Текст' }))
+export const samples = (c: ComponentInfo): Cell[] => everyLook(c).map((look) => ({ id: `${c.key} ${JSON.stringify(look)}`, component: c.key, props: given(c.cva, look), more: fillOf(c), children: c.empty ? null : 'Текст' }))
 
 /** An island of Astro is only around its component. One that only a browser could make says so itself when that has failed too. */
 const isAround = (el: Element) => /^astro-(island|slot)$/.test(el.localName) && (el.childElementCount > 0 || el.getAttribute('client') !== 'only')

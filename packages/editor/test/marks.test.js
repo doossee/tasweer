@@ -13,7 +13,7 @@ const dom = (localName, id, ...childNodes) => {
 /** What a component has drawn, between its marks. */
 const drawn = (id, name, ...nodes) => [{ nodeType: 8, data: `tsv:${encodeURIComponent(id)} ${name}` }, ...nodes.flat(), { nodeType: 8, data: '/tsv' }]
 const words = (nodeValue) => ({ nodeType: 3, nodeValue })
-const pageOf = (nodes, view = {}, scripts = []) => ({ defaultView: { tasweerMarks: true, ...view }, scripts, body: { childNodes: nodes.flat() }, querySelectorAll: () => [] })
+const pageOf = (nodes, view = {}, scripts = []) => ({ defaultView: { tasweerMarks: true, ...view }, scripts, body: { childNodes: nodes.flat() }, querySelector: () => null, querySelectorAll: () => [] })
 const trail = (tree, el) => chainOf(tree.byDom.get(el)).map(({ id }) => id)
 
 test('страница с метками читается в том же виде, что дерево React', () => {

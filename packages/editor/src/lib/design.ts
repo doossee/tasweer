@@ -9,12 +9,12 @@ import { hasClasses } from "@/lib/kinds"
 import { around, fewFor, fullName, groundOf, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
 import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
-import { chainOf, reachable, type Tree, type TreeNode } from "@/lib/tree"
+import { chainOf, reachable, samplesAround, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf as calledOf } from "@/lib/words"
 import { writtenOn, type Written } from "@/lib/written"
 
 /** What is open: a component of the project by its key, or by its id a block of a library that stands on a page by itself. */
-export type Open = { key: string | null; block: string | null; /** It is looked at apart from the page, in all its variants. */ stage: boolean }
+export type Open = { key: string | null; block: string | null; /** It is looked at in all its variants. */ stage: boolean }
 export const CLOSED: Open = { key: null, block: null, stage: false }
 /** What is meant in it: a part of what a library has made, by the way to it from its outermost element. Without a way it is all of the block. */
 export type At = { id: string; copy: number; path: number[] | null }
@@ -96,7 +96,9 @@ function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Mo
       clearTimeout(timer)
     }
   }, [on, model, beat])
-  const [top] = scope?.doms ?? []
+  const [first] = scope?.doms ?? []
+  // The samples change all together: each of them shows the look of the one that was pressed.
+  const top = (first && samplesAround(first)) ?? first
   useEffect(() => {
     if (!on || !doc) return
     let timer = 0
@@ -134,11 +136,13 @@ type Asked = {
   chosen: TreeNode | undefined
   /** Another block may be opened next, and then it is good to know how the page is dressed. */
   soon: boolean
+  /** What is open is not on the page now. */
+  isAway: boolean
 }
 export type Design = ReturnType<typeof useDesign>
-export function useDesign({ model, frame, open, at, chosen, soon }: Asked) {
+export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Asked) {
   const { key, block } = open
-  const isOpen = (key !== null || block !== null) && !open.stage && Boolean(frame) && !isFlutter(model)
+  const isOpen = (key !== null || block !== null) && !isAway && Boolean(frame) && !isFlutter(model)
   const { tree, doc } = frame ?? {}
   const copies = (at && tree?.byId.get(at.id)?.filter((n) => n.doms[0]?.isConnected)) || []
   const node = isOpen && at ? (copies[at.copy] ?? copies[0] ?? null) : null
@@ -201,7 +205,8 @@ export function useDesign({ model, frame, open, at, chosen, soon }: Asked) {
     return slot && tree && component ? wearers(model, tree, component, slot, property, width) : []
   }
   const alike = useMemo(() => {
-    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", within)).filter((dom) => !piece.includes(dom))
+    // What stands on the page behind the samples cannot be seen.
+    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", within)).filter((dom) => !piece.includes(dom) && (!tree?.samples || samplesAround(dom)))
     return dress?.quick.length ? worn(dress.quick[0]).filter((dom) => dom !== dress.dom) : []
   }, [look, within, dress])
 

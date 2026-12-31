@@ -18,7 +18,7 @@ import { editorOf } from './registry.js'
 import { shim } from './remote.js'
 import { STYLES } from './skin.js'
 import { decoded, isPicture } from './sources.js'
-import { stageModule } from './stage.js'
+import { samplesModule, stageModule } from './stage.js'
 import { states } from './states.js'
 import { isSheet, tailwindOf, withDrafts, withSource } from './styles.js'
 import { stageOfSvelte } from './svelte.js'
@@ -26,6 +26,8 @@ import { forBrowser, isSince } from './sveltefile.js'
 import { iconsOfVue, stageOfVue } from './vue.js'
 
 const STAGE = 'virtual:tasweer-stage'
+/** For the samples that a page of the site makes by itself. */
+const SAMPLES = 'virtual:tasweer-samples'
 /** Followed by the package that the icons come from. */
 const ICONS = 'virtual:tasweer-icons/'
 /** What the page is told by, so that the editor can read it: one of Svelte or Astro has nothing but marks for that. With Astro all of the page has them, and has them from the beginning. */
@@ -174,7 +176,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
     async resolveId(source, importer) {
       if (spare || !desk) return
       const { project } = desk
-      if ([STAGE, STAGE + INSIDE, PAGE, KEEP].includes(source) || source.startsWith(ICONS)) return `\0${source}`
+      if ([STAGE, STAGE + INSIDE, SAMPLES, PAGE, KEEP].includes(source) || source.startsWith(ICONS)) return `\0${source}`
       // A set may belong to a package of a shared repository that the app itself knows nothing of.
       if (importer === `\0${ICONS}${source}`) return this.resolve(source, path.join(root, project.iconsIn(source) ?? 'index.html'), { skipSelf: true })
       const [plain, question] = source.split(/\?(.*)/)
@@ -196,6 +198,7 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         const { project, options } = desk
         if (id === `\0${PAGE}`) return pageModule(config.base, { taken: site?.taken, isTold: Boolean(site?.redraw) })
         if (id === `\0${KEEP}`) return keepModule
+        if (id === `\0${SAMPLES}`) return project.lang === 'jsx' && !site ? samplesModule(await project.model(), { fileAt }) : ''
         if (id.startsWith(`\0${STAGE}`)) {
           if (site?.staged) return site.staged(await project.model())
           const inside = id.endsWith(INSIDE)

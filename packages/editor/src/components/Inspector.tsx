@@ -453,7 +453,7 @@ export function ComponentInspector({ model, component, look, actions, onSite, pa
       )}
       {fixed && onSite && !isMuted(model, component) && (
         <PanelSection>
-          <PanelNote>Нажмите на любую часть {component.name} на странице, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
+          <PanelNote>Нажмите на любую часть {component.name}, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
         </PanelSection>
       )}
       {parts}

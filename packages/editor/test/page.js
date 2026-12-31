@@ -72,12 +72,15 @@ function rulesIn(text, sheet) {
 export function dom(what, children = [], style = '') {
   const [localName, ...classes] = what.split('.')
   const one = {
-    localName, children, parentElement: null, dataset: {}, isConnected: true,
+    localName, children, childNodes: children, parentElement: null, dataset: {}, isConnected: true,
     className: classes.join(' '),
     classList: Object.assign([...classes], { contains: (name) => classes.includes(name) }),
     style: styleOf(style),
     getAttribute: () => null,
-    matches: (selector) => fits(one, selector),
+    matches: (selector) => selector.split(/,(?![^(]*\))/).some((part) => fits(one, part)),
+    closest: (selector) => { for (let at = one; at; at = at.parentElement) if (at.matches(selector)) return at; return null },
+    querySelectorAll: (selector) => children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]),
+    querySelector: (selector) => one.querySelectorAll(selector)[0] ?? null,
     contains: (other) => { for (let at = other; at; at = at.parentElement) if (at === one) return true; return false },
   }
   for (const child of children) child.parentElement = one

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, meant, partAt, reachable, readTree, sentFrom } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, meant, partAt, reachable, readTree, sameTree, sentFrom } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -204,6 +204,9 @@ test('what opens a window is the button there, not the trigger around it, and a 
   assert.deepEqual(layerRows(site, { roots: [all.get('page')] }, null, new Map(), new Set()).map(({ nodes, depth }) => ' '.repeat(depth) + nodes[0].id), ['page', ' save', ' go', ' word'])
 })
 
+/** What React keeps on the element that it has been given. */
+const rootOf = (child) => ({ __reactContainer$1: { stateNode: { current: { child } } } })
+
 test('a part that a component has given its own id is no copy of it, and a component that stands in itself is one', () => {
   /** React's own notes about a page: `[type, id, made by, ...inside]`, where a string is a tag. */
   const fibers = {}
@@ -221,7 +224,7 @@ test('a part that a component has given its own id is no copy of it, and a compo
     ['question', Question, 'one', null, ['head', 'h3', 'head', 'question', ['button', 'button', 'one', 'question', ['words', 'b', 'words', 'question']]]],
     ['answer', Answer, 'two', null, ['li', 'li', 'li', 'answer', ['under', Answer, 'reply', 'answer', ['li-under', 'li', 'li', 'under', ['deep', Answer, 'reply', 'under', ['li-deep', 'li', 'li', 'deep']]]]]],
   ])
-  const { byId, byDom } = readTree({ querySelectorAll: () => [{ __reactContainer$1: { stateNode: { current: { child: page } } } }] })
+  const { byId, byDom } = readTree({ querySelector: () => null, querySelectorAll: () => [rootOf(page)] })
   const [question, part] = byId.get('one')
   assert.deepEqual([question.of, part.of], [undefined, question])
   assert.deepEqual([question, part].map(({ doms }) => doms.map((dom) => dom.name)), [['head'], ['button']])
@@ -242,12 +245,19 @@ test('the chosen option in a field is known by the option that it comes from', (
 test('a page that has come from the server is asleep until its app knows every block of it', () => {
   const [main, title] = [{}, {}]
   const fiber = (stateNode, id, child = null) => ({ tag: 5, type: 'p', memoizedProps: { 'data-tsv': id }, stateNode, child, sibling: null })
-  const doc = (...known) => {
-    const own = known.reduceRight((inside, [dom, id]) => fiber(dom, id, inside), null)
-    return { querySelectorAll: (which) => (which === '[data-tsv]' ? [main, title] : own ? [{ __reactContainer$1: { stateNode: { current: { child: own } } } }] : [{}]) }
+  const treeFrom = (known) => known.reduceRight((inside, [dom, id]) => fiber(dom, id, inside), null)
+  const doc = (known, samples = null) => {
+    const own = treeFrom(known)
+    return { querySelector: () => samples && rootOf(treeFrom(samples)), querySelectorAll: (which) => (which === '[data-tsv]' ? [main, title] : own ? [rootOf(own)] : [{}]) }
   }
   const asleep = (page) => isAsleep(page, readTree(page))
-  assert.deepEqual([doc(), doc([main, 'main']), doc([main, 'main'], [title, 'title'])].map(asleep), [true, true, false])
+  assert.deepEqual([doc([]), doc([[main, 'main']]), doc([[main, 'main'], [title, 'title']])].map(asleep), [true, true, false])
+  // The samples of a component lie over all of that, and nothing under them can be pressed.
+  const sample = {}
+  const [page, over] = [doc([[main, 'main']]), doc([[main, 'main']], [[sample, 'button']])]
+  const [before, now] = [page, over].map((one) => readTree(one))
+  assert.deepEqual([[...now.byId.keys()], now.byDom.get(sample).id, now.byDom.has(main), asleep(over)], [['button'], 'button', false, false])
+  assert.deepEqual([[now, readTree(over)], [before, now]].map((two) => sameTree(...two)), [true, false])
 })
 
 test('a page in Markdown only names its layout, and what that lays out can be pressed all the same', () => {
