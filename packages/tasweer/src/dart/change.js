@@ -724,7 +724,7 @@ const change = {
     const parent = holderOf(mod, first)?.tag ?? null
     // What takes the room that is left takes it in the row that it stands in, so the new one has to do it for them.
     const isWide = !isAlone && own.some((el) => el.around.length)
-    return inSteps(mod, (s) => {
+    const wrapped = inSteps(mod, (s) => {
       if (isOther) widen(s, narrow)
       const from = isAlone ? items[0].start : startOf(mod, items[0])
       const end = items.at(-1).end
@@ -750,7 +750,9 @@ const change = {
         : isShort ? `${name}(mainAxisSize: MainAxisSize.min, children: [${inside}])` : listed(name, ['mainAxisSize: MainAxisSize.min,'], list)
       const outer = isWide ? (text.includes('\n') ? `Expanded(\n  child: ${indented(text, '  ')},\n)` : `Expanded(child: ${text})`) : text
       s.overwrite(from, end, indented(outer, indentAt(mod.code, from)))
-    }, (s, now) => {
+    })
+    // A file that only says which page is where knows no rows yet.
+    return inSteps(withImports(mod, wrapped), (s, now) => {
       // What keeps them apart goes the way of the new row. A box that cannot, `gapH8`, is of no use there.
       const [was, is] = [first.listNode && first.holds && mainOf({ node: first.holds.node, site: siteOf(first.holds.way, { unit: mod.unit }) }), mainBy(kind)]
       const { node, way } = need(now, id)

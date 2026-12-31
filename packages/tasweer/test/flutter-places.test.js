@@ -61,6 +61,18 @@ test('обёртка берёт с собой то, что вызвано у б�
   assert.equal(await wrapped(`Text('а').loud().center()`, 'row'), `Row( mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [ Text('а').loud(), ], ).center()`)
 })
 
+test('страницу можно обернуть и там, где файл только говорит, какая страница где', async () => {
+  const after = async (code, direction) => {
+    const lab = await shop({ 'lib/ways.dart': code })
+    await lab.project.stage({ type: 'wrap', id: lab.at('lib/ways.dart', 'HomePage'), direction })
+    return lab.code('lib/ways.dart').replace(/\s+/g, ' ')
+  }
+  const ways = `import 'pages/home_page.dart';\n\nfinal ways = {'/': (context) => const HomePage()};\n`
+  // The page takes all the room that there is, and a row has to give it that.
+  assert.match(await after(ways, 'row'), /^import 'package:flutter\/material\.dart'; .*\(context\) => Row\( mainAxisSize: MainAxisSize\.min, spacing: AppSpacing\.md, children: \[ const Expanded\(child: HomePage\(\)\), \], \)/)
+  assert.match(await after(ways, 'box'), /\(context\) => Container\(\s?padding: const EdgeInsets\.all\(AppSpacing\.md\), child: const HomePage\(\),?\s?\)/)
+})
+
 test('у вещи, которую код берёт из списка по номеру, рядом не встанет ничего другого', async () => {
   const tabs = classOf(`  final List<Tab> tabs = <Tab>[Tab(text: 'а'), Tab(text: 'б')];\n\n${BUILD(`    if (count > 0) tabs[1] = Tab(text: 'в');\n    return Column(children: [tabs[1], Text('г')]);`)}\n  int count = 0;`)
   await assert.rejects(edited(tabs, copy('Tab')), { message: 'Здесь в коде может стоять только Tab, поэтому рядом с ним ничего не поставить.' })
