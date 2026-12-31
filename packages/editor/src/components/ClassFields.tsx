@@ -61,7 +61,7 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
   }
   if (def.color)
     return (
-      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} ink={property === "color"} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
+      <ColorField label={def.label} fresh={fresh} title={look === "bare" ? title : undefined} look={look} ink={property === "color"} value={util.replace(/^[a-z]+-/, "")} now={now} shown={shown} kept={kept} colors={colors} isFree={theme.mute} resolveColor={resolveColor} onPreview={onPreview && ((c) => paint(c ? resolveColor(c) : undefined))} onChange={(c) => onChange(c && `${def.color}-${c}`)} />
     )
   if (def.icons)
     return (
@@ -107,9 +107,9 @@ export function ClassControl({ property, util, shown, faint, now, fresh, kept, n
   return <StepField label={def.label} title={title} fresh={fresh} step={step} steps={steps} shown={shown} kept={kept} find={def.sized ? (typed) => stepFor(property, typed, theme) : undefined} onPreview={show} onChange={onChange} />
 }
 
-/** Said under a size that the design system does not have. A press takes the closest one of those it has. */
+/** Said under a size that the design system does not have, where the site has one. A press takes the closest one of those it has. */
 export function OffScale({ property, util, theme, side, onPick }: { property: string; util: string; theme: Theme; /** Which of several fields it is about. */ side?: string; onPick(util: string): void }) {
-  const near = nearestTo(property, stepBy(property, util, theme), theme)
+  const near = theme.mute ? null : nearestTo(property, stepBy(property, util, theme), theme)
   if (!near) return null
   return (
     <PanelNote data-off="">
