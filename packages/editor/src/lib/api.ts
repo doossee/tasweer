@@ -1,7 +1,9 @@
+import { APART } from 'tasweer/apart'
 import { knowSizes, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
+import { turns } from './turns'
 
 /**
  * Where classes are written. `parts` are there when the code picks from several looks: words that stand always, and lists of those that
@@ -596,11 +598,23 @@ const SILENT = "Сервер проекта не отвечает. Возмож�
 /** How long the server may be away: it starts anew when a file that its settings are made of has been written. */
 const AWAY = 8000
 
+/**
+ * A browser has six lines to one server, and some of them stay open for news. An app that gets new code asks for it over the same lines, and an edit waits until
+ * the app has it. So what waits for the server anyway leaves the others free. Two are enough to keep it busy without a pause.
+ */
+const inTurn = turns(2)
+
 async function ask(name: string, init: RequestInit) {
-  for (const start = Date.now(); Date.now() - start < AWAY; await new Promise((done) => setTimeout(done, 250))) {
-    const res = await fetch(API + name, init).catch(() => null)
-    if (res && (res.status < 502 || res.status > 504)) return res
+  let since = 0
+  const send = () => {
+    since ||= Date.now()
+    return fetch(API + name, init).catch(() => null)
   }
+  do {
+    const res = await (APART.has(name) ? send() : inTurn(send))
+    if (res && (res.status < 502 || res.status > 504)) return res
+    await new Promise((done) => setTimeout(done, 250))
+  } while (Date.now() - since < AWAY)
   throw new Error(SILENT)
 }
 
