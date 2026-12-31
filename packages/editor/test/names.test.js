@@ -18,6 +18,12 @@ test('a switch that puts something in says so', () => {
   assert.deepEqual(['showMax', 'withStatusMark', 'showroom', 'show'].map(propName), ['showMax', 'withStatusMark', 'showroom', 'show'])
 })
 
+test('a setting of one thing in a component names both', () => {
+  assert.deepEqual(['reasonRequired', 'footerAlign', 'titleSuffix', 'linkHref', 'saveDisabled', 'showReset', 'oldPriceColor'].map(propName), ['Причина: обязательно', 'Нижняя часть: выравнивание', 'Заголовок: что после него', 'Ссылка: куда ведёт', 'Кнопка сохранения: недоступно', 'Показать кнопку сброса', 'Старая цена: цвет'])
+  // One word that nobody knows is enough to leave it as it is.
+  assert.deepEqual(['tenantOptional', 'reasonOf', 'timeZone', 'titleId'].map(propName), ['tenantOptional', 'reasonOf', 'timeZone', 'titleId'])
+})
+
 test('a value of several words is told only when all of them are known', () => {
   assert.deepEqual(['asc', 'icon-sm', 'icon-huge', 3].map(valueName), ['По возрастанию', 'Под иконку, маленький', 'icon-huge', '3'])
 })
@@ -29,6 +35,8 @@ test('a value says what is meant by it in its setting', () => {
 test('a colour goes by words, and one of the palette by its hue and its step', () => {
   assert.deepEqual(['primary', 'primary-foreground', 'primary/90', 'white', 'black/50', 'transparent'].map(colorWords), ['Главный', 'Главный, текст', 'Главный 90%', 'Белый', 'Чёрный 50%', 'Прозрачный'])
   assert.deepEqual(['blue-600', 'lightBlue', 'navy', 'whiteboard', '[#ff5500]'].map(colorWords), ['Синий 600', 'Голубой', 'Тёмно-синий', 'whiteboard', '#ff5500'])
+  // Things that have colours of their own.
+  assert.deepEqual(['button-border', 'danger-button-hover', 'alert-success-bg', 'plate-white', 'icon'].map(colorWords), ['Кнопка, рамка', 'Опасность, кнопка, при наведении', 'Сообщение, успех, фон', 'plate-white', 'Иконка'])
   // The same in one word, as code has it.
   assert.deepEqual(['textSecondary', 'successLight', 'onSuccess', 'onSale', 'textHuge'].map(colorWords), ['Текст, второстепенный', 'Успех, светлый', 'Текст на «Успех»', 'onSale', 'textHuge'])
   // A theme of an app itself, with parts or without.
