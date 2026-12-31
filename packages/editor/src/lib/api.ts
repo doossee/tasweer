@@ -650,6 +650,10 @@ export const findLists = (query: { groups: { items: string[][]; at: number | nul
 export const findPaints = (query: { id: string }) => call<{ paints: Paint[]; sets: NamedColors[] }>('paints', query)
 /** What settings of a block may come to that the code chooses for it by what the data says. */
 export const findOutcomes = (query: { id: string; names: string[] }) => call<{ outcomes: Record<string, Outcome[]> }>('outcomes', query)
+/** A press that does nothing else but open something: the handler of a block, with what it has to be told. One that is `given` something is told what has been pressed, a row of a table. */
+export type Opener = { id: string; name: string; args?: unknown[]; given?: true }
+/** What brings a block to the page that is not there, among what is `seen` on it. One that is not `closed` waits for data and not for a press. */
+export const findOpeners = (query: { id: string; seen: string[] }) => call<{ openers: Opener[]; closed: boolean }>('openers', query)
 /**
  * What something has to be like, by its type. All things of a `list` and a `set` are of one shape, a `row` has its own for each place and a `thing` for each name,
  * and `call` is a function that gives one back. `one` is a certain value, `words` a function that has the words for a phrase, `block` whatever can be drawn, and
@@ -666,8 +670,8 @@ export type Shapes = Record<string, Shape & { optional?: boolean }>
 export const findShapes = (key: string) => call<{ shapes: Shapes }>('shapes', { key })
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
-/** Where the code of the site says something. The pages closest to that place come first. */
-export type Hit = { text: string; pages: string[]; files: string[] }
+/** Where the code of the site says something. The pages closest to that place come first, and `ids` are the blocks that say it. */
+export type Hit = { text: string; pages: string[]; files: string[]; ids: string[] }
 export const searchSite = (query: { text: string; page: string[] }) => call<{ found: Hit[] }>('search', query)
 export const openProject = (folder: string) => call<{ url: string }>('project-open', { folder })
 export const forgetProject = (root: string) => call<{ projects: OtherProject[] }>('project-forget', { root })

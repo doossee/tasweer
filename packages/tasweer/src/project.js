@@ -32,6 +32,7 @@ import { isSfc, looksOf, ownKeys, parseModule, parseSource, propsType, readExpor
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, madeBy, topNames } from './names.js'
+import { openersOf } from './openers.js'
 import { outcomesOf } from './outcomes.js'
 import { CHANGED, paintsOf } from './paints.js'
 import { stagePiece } from './pieces.js'
@@ -958,6 +959,7 @@ export class Project {
       // Several ways may lead to a page, and it is one all the same.
       c.kind = c.system ? 'system' : !c.page && (c.usages.length > 1 || looped) ? 'reused' : 'single'
     }
+    this.usages = new Map(Object.values(components).map(({ key, usages }) => [key, usages]))
     if (this.lang === 'jsx') await this.findStill(lives, elements, components)
     for (const el of Object.values(elements)) {
       const { cva, slot } = components[el.component] ?? {}
@@ -1595,6 +1597,26 @@ export class Project {
     return { outcomes: Object.fromEntries(await Promise.all(told.map(async (name) => [name, await outcomesOf(live, id, name, (source, from) => this.takenFrom(source, from))]))) }
   }
 
+  /** What brings a block to the page that is not there, among what is `seen` on it. */
+  async findOpeners({ id, seen }) {
+    if (!this.usages) await this.model()
+    const { live, element } = this.find(id)
+    if (!element || live.dart) return { openers: [], closed: false }
+    const files = new Map()
+    /** A file is read once for all that is asked here: a state is known by its place in what has been read. */
+    const modIn = (file) => files.get(file) ?? files.set(file, this.readable(file)).get(file)
+    const read = async (source, from) => {
+      const file = await this.resolveFile(source, from)
+      const mod = file && modIn(file)
+      return mod ? { file, ast: mod.ast, code: mod.code } : null
+    }
+    const usesOf = (file, fn) => {
+      const own = [...(modIn(file)?.components?.values() ?? [])].find((one) => one.fn === fn)
+      return this.usages.get(`${file}#${own?.name}`) ?? []
+    }
+    return openersOf(modIn(fileOf(id)), id, seen, { read, modOf: (id) => modIn(fileOf(id)), usesOf })
+  }
+
   /** The list that fits each group best, or the best group for each one `beside` a list. `whole` is set when nothing in the group is left without a thing of the list. */
   matchLists(groups, read, says, locale, beside) {
     const shown = new Set(groups.flatMap(({ items }) => items.flat()))
@@ -1756,7 +1778,7 @@ export class Project {
   }
 
   /**
-   * Where the site says these words, or a part of them, with the pages closest to that place.
+   * Where the site says these words, or a part of them, with the pages closest to that place and the blocks there that say them.
    * @param {{ text: string, page?: string[] }} asked `page` with words that are on screen: they tell which language it is
    */
   async search({ text, page = [] }) {
@@ -1789,9 +1811,14 @@ export class Project {
     return {
       found: best.map(({ text, files, phrases }) => {
         for (const [file, code] of codes) if (phrases.some((p) => this.asks(file, code, p))) files.add(file)
-        return { text, pages: closest(pages, [...files]), files: [...files] }
+        return { text, pages: closest(pages, [...files]), files: [...files], ids: [...files].flatMap((file) => this.saying(file, text, phrases)).slice(0, FOUND) }
       }),
     }
+  }
+  /** The blocks of a file that say these words. */
+  saying(file, text, phrases) {
+    const says = ({ texts, props, phrases: asked }) => asked.some((raw) => phrases.some((p) => isAsked(p, raw))) || [...texts.map(({ value }) => value), ...Object.values(props)].some((said) => typeof said === 'string' && plainText(said) === plainText(text))
+    return [...((this.isModule(file) && this.readable(file)?.elements?.values()) || [])].filter(says).map(({ id }) => id)
   }
 
   /** The module of an element with its drafts, and the element itself. */

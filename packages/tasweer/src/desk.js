@@ -1055,6 +1055,7 @@ export async function openDesk(host, settings = {}) {
     lists: (asked) => project.findLists(asked),
     paints: (asked) => project.findPaints(asked),
     outcomes: (asked) => project.findOutcomes(asked),
+    openers: (asked) => project.findOpeners(asked),
     shapes: (asked) => project.findShapes(asked),
     sheets: () => sheetsOf(project),
     pages: (asked) => project.pages(asked),

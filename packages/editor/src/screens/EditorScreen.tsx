@@ -78,6 +78,7 @@ import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, 
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
 import { fullName, groundOf, pathTo, pieceAt } from "@/lib/pieces"
+import { isShown, openersFor, press, startsOf } from "@/lib/openers"
 import { useOutcomes } from "@/lib/outcomes"
 import { usePaints } from "@/lib/paints"
 import { keepPreview, preview } from "@/lib/preview"
@@ -115,7 +116,7 @@ const CAPTION = 28
 /** An address as the site knows it. */
 const onSite = (path: string) => `/${path.slice(SITE.length)}`
 /** What the site is searched for. */
-type Sought = { text: string } | { id: string; /** The component that is to be opened there. */ open?: string; /** The page that it was looked for from. */ from?: string }
+type Sought = { text: string; /** The blocks that say it. */ ids: string[] } | { id: string; /** The component that is to be opened there. */ open?: string; /** The page that it was looked for from. */ from?: string; /** Where to look when it does not come here. */ then?: { pages: string[]; id: string } }
 /** Longer than this, a key is held rather than pressed. */
 const HOLD = 350
 const HINT = 12_000
@@ -636,6 +637,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const { look, part, dom = touched, stage = false, from } = options
       seeking.current++
       setSought(null)
+      hush()
       if (frame?.tree.samples && !stage) {
         setOpen((now) => ({ ...now, stage: false }))
         return setAwaited([key, options])
@@ -686,13 +688,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const usages = model.components[key].usages.map((id) => model.elements[id])
       const files = [...new Set(usages.map((el) => el.file))].slice(0, FILES)
       const turn = ++seeking.current
-      for (const file of files) {
-        const { pages, all } = await getPages(file).catch(() => ({ pages: [], all: [] }))
-        // Something else has been asked for since.
-        if (turn !== seeking.current) return
-        learnRoutes(all)
-        if (pages.length) return seek(pages, { id: usages.find((el) => el.file === file)!.id, open: key, from: onSite(path) })
-      }
+      const from = onSite(path)
+      const found = await Promise.all(files.map(async (file) => ({ file, ...(await getPages(file).catch(() => ({ pages: [], all: [] }))) })))
+      // Something else has been asked for since.
+      if (turn !== seeking.current) return
+      learnRoutes(found.flatMap(({ all }) => all))
+      // This page is the nearest, and one that has an address of its own can be opened at once.
+      const farOf = ({ pages }: { pages: string[] }) => (isAmong(pages, from) ? 0 : isAmong(pages, pageOf(pages, from)) ? 1 : 2)
+      const [best, other] = found.filter(({ pages }) => pages.length).toSorted((one, other) => farOf(one) - farOf(other))
+        .map(({ file, pages }) => ({ pages, id: usages.find((el) => el.file === file)!.id }))
+      if (best) return seek(best.pages, { id: best.id, open: key, from, then: farOf(best) ? undefined : other })
       say("Не нашлось страницы, на которой он стоит", false, { label: "Поручить Claude", run: () => askClaude(fixedLook(model, model.components[key])?.ask) })
     },
     swap(id, match) {
@@ -822,7 +827,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const latestSelect = useRef(select)
   useEffect(() => void (latestSelect.current = select))
-  const sayHidden = (what: string) => say(`${what} сейчас нет на экране. Откройте окно с ним${tool === "view" ? "" : `: ${PRESS} по кнопке`}.`)
+  const missed = useRef(0)
+  const sayMissed = (...words: Parameters<Say>) => {
+    missed.current = Date.now()
+    say(...words)
+  }
+  /** That something is not there is of no interest once another thing is looked for. */
+  const hush = () => {
+    if (Date.now() - missed.current < 2 * PATIENCE) say("")
+    missed.current = 0
+  }
   /** Pointing at something in a list means working on it, not using the site. */
   const work = () => setTool((t) => (t === "view" ? "select" : t))
   const reveal = (id: string, copy = 0) => {
@@ -846,6 +860,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Opens a page that has it, or one that leads there, and waits until it is seen. */
   const seek = (pages: string[], what: Sought, to = pageOf(pages, onSite(path))) => {
     const here = to === onSite(path)
+    hush()
     leave()
     if (!here) goTo(SITE + to.slice(1))
     setSought({ ...what, pages, here, led: !isAmong(pages, to) })
@@ -855,7 +870,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!sought || !frame || ![path, frame.doc.defaultView?.location.pathname ?? ""].every((at) => isAmong(sought.pages, onSite(at)))) return
     if ("id" in sought) {
       const { id, open: key, from } = sought
-      if (!(key ? frame.tree.all.some((n) => n.doms.length && model.elements[n.id]?.component === key) : frame.tree.byId.has(id))) return
+      if (!(key ? frame.tree.all.some((n) => n.doms.length && model.elements[n.id]?.component === key) : isShown(frame.tree, id))) return
       setSought(null)
       return key ? actions.open(key, { from }) : reveal(id)
     }
@@ -864,15 +879,47 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setSought(null)
     pickSaid(said)
   }, [sought, frame, path])
-  // Once their window is open, they are found by themselves.
+  const latestFrame = useRef(frame)
+  latestFrame.current = frame
+  // What they stand in is opened for them, one thing after another. Where only the user can do that, they are found by themselves afterwards.
   useEffect(() => {
     if (!sought) return
+    const { pages, here, led } = sought
+    const key = "id" in sought ? sought.open : undefined
     const what = "id" in sought ? "блок" : "текст"
-    const tell = () => (sought.led ? say(`Этот ${what} на странице, которая открывается отсюда. Откройте её, и ${what} выделится.`) : sayHidden(`Этого ${what}а`))
-    const timers = [setTimeout(tell, sought.here || sought.led ? LANDED : PATIENCE), setTimeout(() => setSought(null), WANTED)]
-    return () => timers.forEach(clearTimeout)
+    const starts = key ? startsOf(model, key) : "id" in sought ? [sought.id] : sought.ids
+    const ask = key && fixedLook(model, model.components[key])?.ask
+    const tell = ({ openers, closed }: Awaited<ReturnType<typeof openersFor>>) =>
+      sayMissed(
+        openers.some(({ given }) => given) ? `Этот ${what} открывается нажатием на строку списка, а строк на странице сейчас нет.`
+        : closed ? `Этого ${what}а сейчас нет на экране. Откройте окно с ним${tool === "view" ? "" : `: ${PRESS} по кнопке`}.`
+        : `Этого ${what}а сейчас нет на странице: он появляется вместе с данными.`,
+        false, ask ? { label: "Поручить Claude", run: () => askClaude(ask) } : undefined,
+      )
+    const pressed = new Set<string>()
+    let until = Date.now() + (here ? LANDED : PATIENCE)
+    let isOver = false
+    const look = async () => {
+      const now = latestFrame.current
+      const isLanded = now && isAmong(pages, onSite(now.doc.defaultView?.location.pathname ?? ""))
+      const found = (isLanded && (await openersFor(model, now.tree, starts).catch(() => null))) || { openers: [], closed: true }
+      if (isOver) return
+      const next = found.openers.find((one) => !pressed.has(JSON.stringify(one)) && press(latestFrame.current!.tree, one))
+      if (next) pressed.add(JSON.stringify(next))
+      // A window may ask for its data first.
+      if (next) until = Date.now() + PATIENCE
+      else if (Date.now() > until) return "id" in sought && sought.then ? seek(sought.then.pages, { id: sought.then.id, open: key, from: sought.from }) : tell(found)
+      timer = setTimeout(look, next ? 2 * LANDED : LANDED)
+    }
+    let timer = led ? setTimeout(() => sayMissed(`Этот ${what} на странице, которая открывается отсюда. Откройте её, и ${what} выделится.`), LANDED) : setTimeout(look, here ? 0 : LANDED)
+    const end = setTimeout(() => setSought(null), WANTED)
+    return () => {
+      isOver = true
+      clearTimeout(timer)
+      clearTimeout(end)
+    }
   }, [sought])
-  useEffect(() => void (current && setSought(null)), [current])
+  useEffect(() => void (current && setSought((now) => (now && "id" in now && now.id === current ? now : null))), [current])
   // Those that are put together in the project may show nothing with data that is made up for them, and are looked at where they stand.
   const isBare = apart && !apart.system && (sampled.lack || sampled.state === "none") ? apart.key : null
   useEffect(() => {
@@ -912,7 +959,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (isPieceEdit(e)) return showPiece(e)
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, { look, stage: true })
-    if (id && frame?.tree.byId.has(id)) return reveal(id)
+    if (id && isShown(frame?.tree, id)) return reveal(id)
     const page = e.page ?? onSite(path)
     if (id) return seek([page], { id }, page)
     if (page !== onSite(path)) goTo(SITE + page.slice(1))
@@ -1472,7 +1519,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const moveBlock = (id: string, place: Place) => (together(id) ? doing.move(place) : actions.stage(movesOf(id, place)))
   const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
   const locked = (message: string, ask: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude(ask) })
-  const tellHidden = (id: string) => frame!.tree.byId.get(id)?.every(({ doms }) => !doms.length) && sayHidden("Этого блока")
+  const tellHidden = (id: string) => frame!.tree.byId.has(id) && !isShown(frame!.tree, id) && seek([onSite(path)], { id })
   const isAmongSamples = () => Boolean(frame?.tree.samples)
   const latestMove = useRef({ moveBlock, tryMove, locked, tellHidden, isAmongSamples })
   latestMove.current = { moveBlock, tryMove, locked, tellHidden, isAmongSamples }
@@ -2379,7 +2426,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           }}
           onTalk={openTalk}
           onSaid={pickSaid}
-          onSeek={(pages, text) => seek(pages, { text })}
+          onSeek={(pages, text, ids) => seek(pages, { text, ids })}
           onAsk={askClaude}
           onClose={() => setSearching(null)}
         />

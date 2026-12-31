@@ -35,10 +35,15 @@ test('addresses of a router made of tags', () => {
           <Route index element={<Home />} />
           <Route path="users"><Route index element={<Users />} /><Route path=":id" element={<User />} /></Route>
           <Route path="old" element={<Navigate to="/users" />} />
+          <Route path="older" element={<ToUser />} />
         </Route>
         <Route path="*" element={<Lost />} />
       </Routes>
-    )`), ['/', '/users', '/users/:id'])
+    )
+    function ToUser() {
+      const { id } = useParams()
+      return id ? <Navigate to={"/users/" + id} /> : <Navigate to="/users" />
+    }`), ['/', '/users', '/users/:id'])
 })
 
 test('addresses that files name themselves, and objects that are no routes', () => {
@@ -104,6 +109,10 @@ test('words are found on the pages that say them', async () => {
   // What stands around the pages is on each of them, and what they share on those that have it.
   assert.deepEqual(await find('выйти'), [['Выйти из системы', ['/home', '/tenants', '/tenants/:id']]])
   assert.deepEqual(await find('подробнее'), [['Подробнее', ['/home', '/tenants/:id']]])
+  // The blocks that say them are told too: by those a closed window is opened.
+  const saying = async (text) => (await project.search({ text })).found.flatMap((f) => f.ids.map((id) => id.split(':')[0]))
+  assert.deepEqual(await saying('выручк'), ['src/pages/Home.tsx', 'src/pages/Tenant.tsx'])
+  assert.deepEqual(await saying('арендаторы:'), ['src/pages/Tenants.tsx'])
   // Classes, keys and addresses are no words of the site.
   assert.deepEqual([await find('flex'), await find('tenants.title'), await find('/ho'), await find('')], [[], [], [], []])
 })

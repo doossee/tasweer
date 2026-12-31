@@ -26,7 +26,7 @@ export const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value :
 export const keyOf = ({ computed, property }) => (!computed ? property.name : /^(String|Numeric)Literal$/.test(property.type) ? String(property.value) : null)
 
 /** What a function gives back, in the order of the code. */
-function givenBy(fn) {
+export function givenBy(fn) {
   if (fn.body.type !== 'BlockStatement') return [fn.body]
   const all = []
   const visit = (node) => {
