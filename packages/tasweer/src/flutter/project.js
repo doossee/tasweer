@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { knowSizes, tokens } from '../classes.js'
+import { knowSteps, tokens } from '../classes.js'
 import { blockOf, unitsIn } from '../dart/change.js'
 import { fieldsIn } from '../dart/fields.js'
 import { wayOf } from '../dart/imports.js'
@@ -533,7 +533,7 @@ export class FlutterProject extends Project {
     const hasMaterial = Boolean(this.drawn('TextTheme')) && this.goesByRoles('styles')
     if (this.steps?.constants !== constants || this.steps.hasMaterial !== hasMaterial) {
       const value = themeOf(constants, { hasMaterial })
-      knowSizes(Object.keys(value.text))
+      knowSteps(value)
       this.steps = { constants, hasMaterial, value }
     }
     return this.steps.value

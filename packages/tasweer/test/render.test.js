@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { createTwoFilesPatch } from 'diff'
-import { changeClasses, classKey, isToken, knowSizes, layoutClasses, splitClass, strongly } from '../src/classes.js'
+import { changeClasses, classKey, isToken, knowSteps, layoutClasses, splitClass, strongly } from '../src/classes.js'
 import { parseModule } from '../src/parse.js'
 import { git } from '../src/git.js'
 import { fold, output, play, preview } from '../src/draft.js'
@@ -256,9 +256,19 @@ test('a link is wrapped, also when it moves', () => {
 
 test('размер текста со своим именем не путается с цветом', () => {
   assert.equal(classKey('text-row'), '/color')
-  knowSizes(['row'])
+  knowSteps({ text: { row: 13 } })
   assert.deepEqual([classKey('text-row'), classKey('md:text-row/6'), classKey('text-rows')], ['/fontSize', 'md/fontSize', '/color'])
-  knowSizes([])
+  knowSteps({})
+})
+
+test('скругление, тень и жирность со своими именами сменяются такими же', () => {
+  const look = 'rounded-card hover:shadow-soft font-heavy font-serif p-4'
+  assert.deepEqual(['rounded-card', 'shadow-soft', 'font-heavy'].map(classKey), [null, null, '/font'])
+  knowSteps({ radius: { card: 14 }, shadow: { soft: '' }, weight: { heavy: 850 } })
+  assert.deepEqual(['rounded-card', 'hover:shadow-soft', 'font-heavy', 'font-serif', 'shadow-brand'].map(classKey), ['/radius', 'hover/shadow', '/weight', '/font', null])
+  assert.equal(changeClasses(look, { '/radius': 'rounded-lg', 'hover/shadow': 'hover:shadow-none', '/weight': 'font-bold' }), 'rounded-lg hover:shadow-none font-bold font-serif p-4')
+  assert.equal(changeClasses('rounded-lg p-4', { '/radius': 'rounded-card' }), 'rounded-card p-4')
+  knowSteps({})
 })
 
 test('стороны встают на место общего отступа', () => {

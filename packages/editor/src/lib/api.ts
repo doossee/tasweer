@@ -1,4 +1,4 @@
-import { knowSizes, type SizeKind } from 'tasweer/classes'
+import { knowSteps, type SizeKind } from 'tasweer/classes'
 
 import type { Away } from './dragged'
 import { RETURNED } from './frame'
@@ -615,7 +615,7 @@ function unpack({ delta, ...rest }: Omit<Model, 'elements' | 'components'> & { d
     delete (name.startsWith('files') ? files : components)[name.slice(at + 1)]
   }
   Object.assign(held, { number: delta.number, files, components })
-  knowSizes(Object.keys(rest.theme.text))
+  knowSteps(rest.theme)
   return { ...rest, elements: Object.assign({}, ...Object.values(files)), components }
 }
 

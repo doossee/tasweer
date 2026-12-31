@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { aboutOf, stageAbout } from './about.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
-import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
+import { changeClasses, classKey, isToken, knowSteps, propertyOf, splitClass, tokens } from './classes.js'
 import { classesAsked } from './cssmodules.js'
 import { isMute, isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
 import { applyPatch, createTwoFilesPatch } from 'diff'
@@ -1340,8 +1340,8 @@ export class Project {
     if (this.steps?.css !== css || this.steps.value.on !== on || this.steps.value.mute !== mute) {
       const found = themeOf(this.root, css, this.homes)
       const value = { ...(on ? found : withUsual(found)), on, mute }
-      knowSizes(Object.keys(value.text))
-      // With other names of sizes a class may mean something else.
+      knowSteps(value)
+      // With other names of steps a class may mean something else.
       seen.clear()
       this.steps = { css, value }
     }

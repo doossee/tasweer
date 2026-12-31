@@ -79,10 +79,12 @@ const RULES = [
   ['z', /^-?z-/],
 ]
 
-/** Sizes of text that the project has named itself: "text-row" would pass for a colour. */
-let sizes = new Set()
-/** @param {Iterable<string>} names */
-export const knowSizes = (names) => void (sizes = new Set(names))
+/** What the steps of a project are said with. */
+const STEPS = { text: ['text', 'fontSize'], weight: ['font', 'weight'], radius: ['rounded', 'radius'], shadow: ['shadow', 'shadow'] }
+/** Steps that the project has named itself: "text-row" would pass for a colour, "font-heavy" for a font, and "rounded-card" for nothing at all. @type {Map<string, string>} */
+let named = new Map()
+/** @param {{ [kind in keyof typeof STEPS]?: object }} theme */
+export const knowSteps = (theme) => void (named = new Map(Object.entries(STEPS).flatMap(([kind, [word, property]]) => Object.keys(theme[kind] ?? {}).map((name) => [`${word}-${name}`, property]))))
 /** Sizes that are constants of the code, `AppSizes.title`. The colours of an app are written in the same way. */
 const constants = new Set()
 /** @param {string} name */
@@ -133,7 +135,8 @@ export function unitFor(property, now, units, classes = '') {
 
 /** Which visual property a class controls, or null when the editor does not handle it. */
 export function propertyOf(util) {
-  if (util.startsWith('text-') && sizes.has(util.slice(5).replace(/\/.+$/, ''))) return 'fontSize'
+  const step = named.get(util.replace(/\/.+$/, ''))
+  if (step) return step
   const [, kind, name] = util.match(/^(text|border)-([A-Z]\w*\.\w+)$/) ?? []
   if (constants.has(name)) return kind === 'text' ? 'fontSize' : 'borderWidth'
   for (const [prop, re] of RULES) if (re.test(util)) return prop
