@@ -2,6 +2,7 @@
 import { tokens } from "tasweer/classes"
 
 import type { Around, EditInput, ElementInfo, Model, Place } from "@/lib/api"
+import { isInChart } from "@/lib/charts"
 import { reachable, type Tree } from "@/lib/tree"
 import { isComponent, labelAll, labelOf } from "@/lib/words"
 
@@ -31,6 +32,7 @@ export const nthOf = (model: Model, copy: string, n: number) => {
 
 /** Whether they stand in one box, so that they can be wrapped together. */
 export const inOneBox = (blocks: ElementInfo[]) => blocks.every((el) => el.list && el.list === blocks[0].list)
+export const canWrap = (model: Model, blocks: ElementInfo[]) => inOneBox(blocks) && !blocks.some((el) => isInChart(model, el))
 /** Nothing else stands between them. */
 const inOneRow = (blocks: ElementInfo[]) => inOneBox(blocks) && blocks.every((el, i) => !i || el.unit === blocks[i - 1].unit + 1)
 

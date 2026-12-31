@@ -251,8 +251,8 @@ test('блок переходит на другую страницу вмест�
   await changes((at) => ({ type: 'move', id: at(HOME, 'Text', 1), place: { after: at(CART, 'Divider') } }),
     [HOME, `          // The first thing that people see.\n${HEADING}`, ''],
     [CART, `const Divider(),\n`, `const Divider(),\n${deeper(HEADING, 2).replace('theme.', 'Theme.of(context).')}`])
-  await assert.rejects(changes((at) => ({ type: 'move', id: at(HOME, 'AppButton', 0), place: { after: at(CART, 'Divider') } })), /данные, которых в этом месте нет: setState, _count/)
-  await assert.rejects(changes((at) => ({ type: 'move', id: at(CART, 'ListTile'), place: { after: at(HOME, 'Row', 1) } })), /нет: name, price/)
+  await assert.rejects(changes((at) => ({ type: 'move', id: at(HOME, 'AppButton', 0), place: { after: at(CART, 'Divider') } })), /показывает данные \(setState, _count\), а здесь их нет/)
+  await assert.rejects(changes((at) => ({ type: 'move', id: at(CART, 'ListTile'), place: { after: at(HOME, 'Row', 1) } })), /данные \(name, price\)/)
 })
 
 test('правки складываются: новый блок можно менять, переносить и отменять', async () => {

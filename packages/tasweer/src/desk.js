@@ -1053,6 +1053,7 @@ export async function openDesk(host, settings = {}) {
     },
     words: (asked) => project.findWords({ ...asked, loaded: project.loaded() }),
     lists: (asked) => project.findLists(asked),
+    paints: (asked) => project.findPaints(asked),
     sheets: () => sheetsOf(project),
     pages: (asked) => project.pages(asked),
     search: (asked) => project.search(asked),

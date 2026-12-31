@@ -30,6 +30,9 @@ const PROPS: Record<string, string> = {
   collapsible: "Сворачивается", closable: "Можно закрыть", dismissible: "Можно закрыть", clearable: "Можно очистить", allowClear: "Можно очистить", searchable: "С поиском", multiple: "Можно несколько", editable: "Можно править", removable: "Можно убрать",
   defaultOpen: "Сразу открыто", defaultValue: "Значение сначала", defaultChecked: "Сразу отмечено", autoFocus: "Сразу готово к вводу", autoPlay: "Начинается само", loop: "По кругу",
   onClick: "Что делает нажатие", onPressed: "Что делает нажатие", onTap: "Что делает нажатие", onLongPress: "Что делает долгое нажатие", onChange: "Что делает изменение", onChanged: "Что делает изменение", onSubmit: "Что делает отправка", onSubmitted: "Что делает отправка",
+  // Columns of tables are told these.
+  sortable: "Можно сортировать", enableSorting: "Можно сортировать", filterable: "Можно фильтровать", enableHiding: "Можно скрыть", resizable: "Ширина меняется мышью", enableResizing: "Ширина меняется мышью",
+  hideBelow: "Скрыть", tableLayout: "Ширина колонок", fixed: "Закрепить", ellipsis: "Обрезать длинное", headerAlign: "Выравнивание заголовка", minSize: "Ширина не меньше", maxSize: "Ширина не больше",
   // Widgets are told these.
   style: "Вид", textStyle: "Вид текста", decoration: "Вид", backgroundColor: "Фон", foregroundColor: "Цвет текста", borderRadius: "Скругление", elevation: "Высота тени", opacity: "Непрозрачность", alignment: "Выравнивание", textAlign: "Выравнивание",
   textColor: "Цвет текста", fillColor: "Заливка", borderColor: "Цвет рамки", borderWidth: "Толщина рамки", iconColor: "Цвет иконки", iconSize: "Размер иконки", buttonSize: "Размер кнопки", fontSize: "Размер текста", obscureText: "Скрывать буквы",
@@ -75,6 +78,13 @@ const HUES: Record<string, string> = {
   red: "Красный", pink: "Розовый", purple: "Фиолетовый", deepPurple: "Тёмно-фиолетовый", indigo: "Индиго", blue: "Синий", lightBlue: "Голубой", cyan: "Лазурный", teal: "Бирюзовый", green: "Зелёный", lightGreen: "Салатовый",
   lime: "Лаймовый", yellow: "Жёлтый", amber: "Янтарный", orange: "Оранжевый", deepOrange: "Тёмно-оранжевый", brown: "Коричневый", grey: "Серый", blueGrey: "Серо-синий",
 }
+/** Names that sites have for their own colours besides those. */
+const TINTS: Record<string, string> = {
+  ...HUES,
+  gray: "Серый", slate: "Серо-синий", zinc: "Холодный серый", stone: "Тёплый серый", navy: "Тёмно-синий", sky: "Небесный", violet: "Фиалковый", lavender: "Лавандовый", fuchsia: "Фуксия", magenta: "Пурпурный", rose: "Малиновый",
+  emerald: "Изумрудный", mint: "Мятный", turquoise: "Бирюзовый", olive: "Оливковый", gold: "Золотой", silver: "Серебряный", bronze: "Бронзовый", coral: "Коралловый", salmon: "Лососёвый", beige: "Бежевый", maroon: "Бордовый",
+  axis: "Оси", grid: "Сетка",
+}
 /** What stands after the name of a colour: `primary-foreground`, `success-bg`, `textSecondary`. */
 const SHADES: Record<string, string> = {
   foreground: "текст", fg: "текст", background: "фон", bg: "фон", border: "рамка", ring: "обводка", fill: "заливка", hover: "при наведении", primary: "главный", accent: "акцент",
@@ -98,11 +108,24 @@ export function propWords(name: string): string | null {
   return thing && `Показать ${asObject(small(thing))}`
 }
 export const propName = (name: string) => propWords(name) ?? name
+/** Colours that the code gives to a tag, or to something in it: `tick={{ fill: '#999' }}`. */
+const PAINTS: Record<string, string> = {
+  stroke: "Цвет линии", stopColor: "Цвет",
+  "tick.fill": "Цвет подписей", "label.fill": "Цвет подписи", "axisLine.stroke": "Линия оси", "tickLine.stroke": "Чёрточки", "cursor.fill": "Полоса под мышкой", "cursor.stroke": "Линия под мышкой",
+  "style.color": "Цвет текста", "style.background": "Фон", "style.backgroundColor": "Фон", "style.borderColor": "Цвет рамки",
+}
+export const paintName = (name: string) => known(PAINTS, name) ?? propName(name.split(".").at(-1)!)
 /** `icon-sm` is made of two known words. */
 export const valueName = (value: string | number) => {
   const words = String(value).split("-").map((part) => known(VALUES, part))
   return words.every(Boolean) ? words.map((word, i) => (i ? word!.toLowerCase() : word)).join(", ") : String(value)
 }
+/** `hideBelow: "lg"` hides a thing on every screen that is narrower than a laptop. */
+const NARROWER: Record<string, string> = { sm: "На телефоне", md: "На маленьком планшете и меньше", lg: "На планшете и меньше", xl: "На ноутбуке и меньше" }
+/** Columns are as wide as what stands in them, or as they are told to be. */
+const LAID: Record<string, string> = { auto: "По содержимому", fixed: "Как задано" }
+/** The same where the setting says what is meant by it. */
+export const valueOf = (value: string | number, setting = "") => (/Below$/.test(setting) && NARROWER[value]) || (setting === "tableLayout" && LAID[value]) || valueName(value)
 
 /** `Colors.grey.shade600` is a step of a hue, and `Colors.black87` a black that so much is seen of. */
 function stockWords(token: string): string | null {
@@ -110,6 +133,13 @@ function stockWords(token: string): string | null {
   const hue = known(HUES, name)
   if (hue) return hue + (accent ? ", яркий" : "") + (step ? ` ${step}` : "")
   return step && /^(black|white)$/.test(name) ? `${COLORS[name]} ${step}%` : null
+}
+
+/** `lightBlue` and `emerald-500`: a hue, and maybe a step of it. */
+function tintWords(token: string): string | null {
+  const [, name, step] = token.match(/^([a-z][a-zA-Z]*?)(?:[- ]?(\d+))?$/) ?? []
+  const tint = known(TINTS, name)
+  return tint && tint + (step ? ` ${step}` : "")
 }
 
 /** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
@@ -122,7 +152,7 @@ export function colorWords(value: string) {
   const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
-  const name = stockWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : token.replace(/^\[(.+)\]$/, "$1"))
+  const name = stockWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : (tintWords(token) ?? token.replace(/^\[(.+)\]$/, "$1")))
   return opacity ? `${name} ${opacity}%` : name
 }
 

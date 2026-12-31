@@ -30,13 +30,13 @@ function fixedLines(node) {
   return lines
 }
 
-/** Source of a node with its own first line at the margin. */
-export function cut(mod, node, start = node.start) {
+/** Source of a node with its own first line at the margin, or for a place with another indentation, `to`. */
+export function cut(mod, node, start = node.start, to = '') {
   const indent = indentAt(mod.code, start)
   const fixed = fixedLines(node)
   const first = node.loc.start.line - (mod.code.slice(start, node.start).split('\n').length - 1)
   return mod.code.slice(start, node.end).split('\n')
-    .map((line, i) => (i && !fixed.has(first + i) && line.startsWith(indent) ? line.slice(indent.length) : line))
+    .map((line, i) => (i && !fixed.has(first + i) && line.startsWith(indent) && !(to && !line.trim()) ? to + line.slice(indent.length) : line))
     .join('\n')
 }
 

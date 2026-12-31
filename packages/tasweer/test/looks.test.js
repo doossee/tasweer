@@ -235,6 +235,12 @@ test('кнопку с несколькими видами не предлага�
   assert.equal(elements[idOf({ elements }, 'button', 1)].className.parts, undefined)
 })
 
+test('кнопку, которая выглядит как слова или картинка, не предлагают заменить на готовую', async () => {
+  const page = `export const Tabs = () => <><button className="text-primary hover:underline">All</button><button className="cursor-pointer border-0 bg-transparent p-0"><img src="a.png" /></button><button className="h-8 text-sm">Next</button><button>Go</button></>\n`
+  const { custom, elements } = await project({ 'src/Tabs.tsx': page }).model()
+  assert.deepEqual(custom.map((c) => c.id), [idOf({ elements }, 'button', 2), idOf({ elements }, 'button', 3)])
+})
+
 test('кнопку, которая открывает окно, предлагают заменить на готовую, а ссылку с видом кнопки нет', async () => {
   const page = 'export const Tabs = () => <><DialogTrigger asChild><button className="px-4">Open</button></DialogTrigger><Button asChild><a className="bg-x px-4">Go</a></Button></>\n'
   const dialog = 'export const DialogTrigger = (props) => <Primitive.Trigger {...props} />\n'

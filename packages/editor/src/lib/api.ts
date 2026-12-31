@@ -121,6 +121,8 @@ export type ElementInfo = {
   icon?: string
   /** It draws something that a file can take the place of. */
   drawing?: true
+  /** A library draws it: a chart, or a part of one, where classes do nothing. */
+  chart?: 'whole' | 'part'
   /** Whether other blocks are put into it, where its tag does not tell that. */
   takes?: boolean
   /** It is all that the block around it has room for. */
@@ -141,7 +143,7 @@ export type Cva = {
 }
 
 /** What a copy of a component can be told, by its props type. `note` is what the developers have written about it. */
-export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean }
+export type Prop = { name: string; kind: 'choice' | 'flag' | 'text' | 'number'; values?: (string | number)[]; /** A text that is a number when it reads like one. */ numbers?: true; optional: boolean; fallback: string | number | boolean | null; note?: string; /** It is a part of its look, and stands with that. */ isLook?: boolean; /** What it is called here, and its values, when the names alone say something else. */ label?: string; words?: Record<string, string> }
 
 export type ComponentInfo = {
   key: string
@@ -272,6 +274,16 @@ export type IconPlace = { file: string; line: number; was: string | null; id?: s
 /** Where the code names it. `about` is what the data around says of itself. With `itself` the code does not say what the file is called, and it can only get another picture under its own name. */
 export type PhotoPlace = { file: string; line: number | null; name: string | null; about: string | null; itself?: true }
 
+/** Where the code says a colour: `way` leads to it from an attribute of the tag `id`, or from a name of the file. */
+export type PaintPlace = { file: string; id?: string; way: string[]; was: string }
+/** A colour that the code has a name for. `code` or `text` is what to write for it, one without a value is a colour of the site, and one of its `own` is said right there, so it can be another one for everybody. */
+export type NamedColor = { name: string; value: string | null; code?: string; text?: string; own?: true }
+export type NamedColors = { name: string; file: string; way: string[]; colors: NamedColor[] }
+/** A colour that a tag may have. `at` is what a part of the page has it by: its number, or what its data says. It is said once for so many `uses`, or in another file that is `shared` with others. */
+export type PaintColor = { places: PaintPlace[]; value: string | null; called?: string; set?: number; at?: string; uses?: number; shared?: true }
+/** A gradient has several colours at once, and `part` tells them apart. */
+export type Paint = { name: string; part?: number; colors: PaintColor[] }
+
 /** What a block is wrapped in. A `box` gives one block room and a look of its own, where a row has none. */
 export type Around = 'row' | 'column' | 'box'
 
@@ -287,7 +299,9 @@ export type EditInput =
   /** `id` is the block that shows the words. */
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
-  | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove'; to?: number; said: string; name: string; id?: string }
+  | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove' | 'set'; to?: number; /** The way to another list that it goes to. */ into?: string; /** What it is told, or null when nothing of this any more. */ key?: string; value?: Setting; said: string; name: string; id?: string }
+  /** Another colour where the code says one by itself: a name that it has for it, or a `text`. `name` is the attribute, `by` the block that shows it, `said` what the new one is called, and `also` are other places with the same colour, like the stops of a gradient. */
+  | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string })
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: 'heading' | 'text' | 'row' | 'column'; componentKey?: undefined; from?: undefined }
@@ -595,10 +609,15 @@ export const findWords = (query: { text: string; keys: string[]; files: string[]
  * A list of the code. `items` tells which of its things each one on the page is, or -1, and `ordered` is false when the page sorts them by itself.
  * One that is `named` has only its name in the list: what it is the code says somewhere else. `words` is the edit that calls it something else.
  */
-export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; things: ListThing[] }
-type ListThing = { name: string; was: string; line: number; named?: true; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
+export type ThingList = { group: number; file: string; path: string; index: number; ordered: boolean; items: number[]; /** What each of them can be told. */ settings?: Prop[]; things: ListThing[] }
+export type Setting = string | number | boolean | null
+/** `props` is what it is told in plain values, and `codes` what other code decides there. */
+type ListThing = { name: string; was: string; line: number; named?: true; props?: Record<string, string | number | boolean>; codes?: string[]; words?: { type: 'locale'; space: string; path: string[]; locale: string } | { type: 'literal'; file: string; index: number; was: string } }
 /** Lists behind what stands side by side around a place, the closest first: `items` holds the words of each thing, and `at` tells which one the place is in, or null when any will do. */
-export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[] }) => call<{ lists: ThingList[] }>('lists', query)
+/** `beside`: only those are looked for that the things of this list may go to as well. */
+export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[]; beside?: { file: string; path: string } }) => call<{ lists: ThingList[] }>('lists', query)
+/** Colours that the code gives to a tag by themselves and not in classes, and the names that may stand in their place. */
+export const findPaints = (query: { id: string }) => call<{ paints: Paint[]; sets: NamedColors[] }>('paints', query)
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first. */
