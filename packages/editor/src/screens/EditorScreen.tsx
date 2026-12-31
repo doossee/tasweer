@@ -80,6 +80,8 @@ import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/past
 import { keep, usePictures } from "@/lib/pictures"
 import { useOwn } from "@/lib/own"
 import { fullName, groundOf, pathTo, pieceAt, WIDE } from "@/lib/pieces"
+import { isShown, openersFor, press, startsOf } from "@/lib/openers"
+import { useOutcomes } from "@/lib/outcomes"
 import { usePaints } from "@/lib/paints"
 import { keepPreview, preview } from "@/lib/preview"
 import { acting, limitOf, listOf, splitKey, stronger, turnsOf, worksOn } from "@/lib/properties"
@@ -88,7 +90,7 @@ import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
 import { paintSkin, SkinContext, type Trial } from "@/lib/skin"
 import { isGliding, useGlide, useMovingSite } from "@/lib/glide"
-import { hasLooks, useStage, type Look } from "@/lib/stage"
+import { hasLooks, standsApart, useStage, type Look } from "@/lib/stage"
 import { calledOf, itemOf, listEdit, nameOfThing, stepsOf, useThings } from "@/lib/things"
 import { keepState, ORDER, STATES, type PageState } from "@/lib/states"
 import { gist, isOver, isWorking, newsOf, requestsOf } from "@/lib/talks"
@@ -116,7 +118,7 @@ const CAPTION = 28
 /** An address as the site knows it. */
 const onSite = (path: string) => `/${path.slice(SITE.length)}`
 /** What the site is searched for. */
-type Sought = { text: string } | { id: string; /** The component that is to be opened there. */ open?: string; /** The page that it was looked for from. */ from?: string }
+type Sought = { text: string; /** The blocks that say it. */ ids: string[] } | { id: string; /** The component that is to be opened there. */ open?: string; /** The page that it was looked for from. */ from?: string; /** Where to look when it does not come here. */ then?: { pages: string[]; id: string } }
 /** Longer than this, a key is held rather than pressed. */
 const HOLD = 350
 const HINT = 12_000
@@ -374,14 +376,21 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   const component = entered ? (model.components[entered] ?? null) : null
   /** All that the component can look like is shown, instead of the page. */
-  const apart = open.stage && isStaged(model, entered) ? component : null
+  const apart = open.stage && standsApart(model, entered) ? component : null
+  /** The last thing that a page was looked for, or that has been opened instead. */
+  const seeking = useRef(0)
+  /** Components that nothing is seen of by themselves. */
+  const bare = useRef(new Set<string>())
   /** The samples that the page itself makes for that. */
   const [sampled, setSampled] = useState(COMING)
   /** What they are made after. */
   const nearby = useRef<Element | null>(null)
   const makesSamples = model.platform === "vite"
   /** Where it cannot make any, the component stands on a page of its own. */
-  const staged = makesSamples && sampled.state !== "none" ? null : apart
+  const staged = (makesSamples && sampled.state !== "none") || !apart?.system ? null : apart
+  /** The page itself, also while the samples of a component lie over it. */
+  const ground = useRef<Tree>(undefined)
+  if (frame && !frame.tree.samples) ground.current = frame.tree
   const current = selected && model.elements[selected] ? selected : null
   const picks = useMemo(() => (current ? [current, ...more.filter((id) => model.elements[id])] : []), [current, more, model])
   const copies = (current && frame?.tree.byId.get(current)?.filter((n) => n.doms[0]?.isConnected)) || []
@@ -629,6 +638,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
     open(key, options = {}) {
       const { look, part, dom = touched, stage = false, from } = options
+      seeking.current++
+      setSought(null)
+      hush()
       if (frame?.tree.samples && !stage) {
         setOpen((now) => ({ ...now, stage: false }))
         return setAwaited([key, options])
@@ -637,7 +649,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const own = shown.filter((n) => model.elements[n.id].owner === key)
       const copies = isFlutter(model) ? [] : shown.filter((n) => model.elements[n.id].component === key && !n.of && rectOf([n]))
       const isHere = own.length > 0 || copies.length > 0
-      const isApart = isStaged(model, key) && (stage || !isHere)
+      const isApart = standsApart(model, key) && (stage || (!isHere && !bare.current.has(key)))
       // One that is put together of others for some place is seen only there.
       if (!isHere && !isApart && frame && !isFlutter(model) && model.components[key].usages.length) return void actions.find(key)
       // It starts with the copy that was selected, and in it with what was pressed.
@@ -678,11 +690,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     async find(key) {
       const usages = model.components[key].usages.map((id) => model.elements[id])
       const files = [...new Set(usages.map((el) => el.file))].slice(0, FILES)
-      for (const file of files) {
-        const { pages, all } = await getPages(file).catch(() => ({ pages: [], all: [] }))
-        learnRoutes(all)
-        if (pages.length) return seek(pages, { id: usages.find((el) => el.file === file)!.id, open: key, from: onSite(path) })
-      }
+      const turn = ++seeking.current
+      const from = onSite(path)
+      const found = await Promise.all(files.map(async (file) => ({ file, ...(await getPages(file).catch(() => ({ pages: [], all: [] }))) })))
+      // Something else has been asked for since.
+      if (turn !== seeking.current) return
+      learnRoutes(found.flatMap(({ all }) => all))
+      // This page is the nearest, and one that has an address of its own can be opened at once.
+      const farOf = ({ pages }: { pages: string[] }) => (isAmong(pages, from) ? 0 : isAmong(pages, pageOf(pages, from)) ? 1 : 2)
+      const [best, other] = found.filter(({ pages }) => pages.length).toSorted((one, other) => farOf(one) - farOf(other))
+        .map(({ file, pages }) => ({ pages, id: usages.find((el) => el.file === file)!.id }))
+      if (best) return seek(best.pages, { id: best.id, open: key, from, then: farOf(best) ? undefined : other })
       say("Не нашлось страницы, на которой он стоит", false, { label: "Поручить Claude", run: () => askClaude(fixedLook(model, model.components[key])?.ask) })
     },
     swap(id, match) {
@@ -692,9 +710,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     async show(id) {
       const { file, line, owner } = model.elements[id]
       if (frame?.tree.byId.has(id) || isStaged(model, owner)) return reveal(id)
+      const turn = ++seeking.current
       const { pages, all } = await getPages(file).catch(() => ({ pages: [], all: [] }))
+      if (turn !== seeking.current) return
       learnRoutes(all)
       if (pages.length) seek(pages, { id })
+      else if (standsApart(model, owner)) reveal(id)
       else say("Не нашлось страницы, на которой это видно", false, { label: "Открыть код", run: () => openInEditor(file, line) })
     },
     ask: (text) => askClaude(text),
@@ -792,6 +813,19 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setPart({ id: node.id, copy: tree.byId.get(node.id)!.indexOf(node), path: isMade(model, tree, node, design.written) ? ((piece.length > 0 && pathTo(piece, ground)) || [0]) : null })
   }
   const setPart = (part: At) => setPicked({ id: null, copy: 0, more: [], part })
+  /** The component whose samples have been begun with. */
+  const begun = useRef<string | null>(null)
+  // One without a look of its own has nothing in the panel to begin with, so its first part is selected, as it is on a page.
+  useEffect(() => {
+    if (!apart) begun.current = null
+    if (!apart || apart.system || apart.slot || begun.current === apart.key || current || sampled.state !== "on" || !frame?.tree.samples) return
+    if (apart.cva && (apart.cva.base || Object.values(apart.cva.groups).some((looks) => Object.values(looks).some(Boolean)))) return
+    const first = frame.tree.all.find((n) => n.doms.length && model.elements[n.id]?.owner === apart.key)
+    if (!first) return
+    begun.current = apart.key
+    if (isTaken(model, frame.tree, first, { key: apart.key, block: null }, design.written)) pickIn(first)
+    else setSelected(first.id, frame.tree.byId.get(first.id)!.indexOf(first))
+  })
   const select = (id: string | null, options: Picking = {}) => {
     const look = lookIn(options.at)
     if (look) setCell(look)
@@ -809,7 +843,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }
   const latestSelect = useRef(select)
   useEffect(() => void (latestSelect.current = select))
-  const sayHidden = (what: string) => say(`${what} сейчас нет на экране. Откройте окно с ним${tool === "view" ? "" : `: ${PRESS} по кнопке`}.`)
+  const missed = useRef(0)
+  const sayMissed = (...words: Parameters<Say>) => {
+    missed.current = Date.now()
+    say(...words)
+  }
+  /** That something is not there is of no interest once another thing is looked for. */
+  const hush = () => {
+    if (Date.now() - missed.current < 2 * PATIENCE) say("")
+    missed.current = 0
+  }
   /** Pointing at something in a list means working on it, not using the site. */
   const work = () => setTool((t) => (t === "view" ? "select" : t))
   const reveal = (id: string, copy = 0) => {
@@ -817,7 +860,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const { owner } = model.elements[id]
     // A part of the design system that this page does not show can still be seen on the stage of its component.
     const isAway = !frame?.tree.byId.has(id) || (frame.tree.samples && owner === entered)
-    setEntered(isStaged(model, owner) ? owner : null, isAway)
+    setEntered(isStaged(model, owner) || (isAway && standsApart(model, owner)) ? owner : null, isAway)
     setSelected(id, copy)
   }
 
@@ -833,6 +876,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   /** Opens a page that has it, or one that leads there, and waits until it is seen. */
   const seek = (pages: string[], what: Sought, to = pageOf(pages, onSite(path))) => {
     const here = to === onSite(path)
+    hush()
     leave()
     if (!here) goTo(SITE + to.slice(1))
     setSought({ ...what, pages, here, led: !isAmong(pages, to) })
@@ -842,7 +886,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (!sought || !frame || ![path, frame.doc.defaultView?.location.pathname ?? ""].every((at) => isAmong(sought.pages, onSite(at)))) return
     if ("id" in sought) {
       const { id, open: key, from } = sought
-      if (!(key ? frame.tree.all.some((n) => n.doms.length && model.elements[n.id]?.component === key) : frame.tree.byId.has(id))) return
+      if (!(key ? frame.tree.all.some((n) => n.doms.length && model.elements[n.id]?.component === key) : isShown(frame.tree, id))) return
       setSought(null)
       return key ? actions.open(key, { from }) : reveal(id)
     }
@@ -851,15 +895,54 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     setSought(null)
     pickSaid(said)
   }, [sought, frame, path])
-  // Once their window is open, they are found by themselves.
+  const latestFrame = useRef(frame)
+  latestFrame.current = frame
+  // What they stand in is opened for them, one thing after another. Where only the user can do that, they are found by themselves afterwards.
   useEffect(() => {
     if (!sought) return
+    const { pages, here, led } = sought
+    const key = "id" in sought ? sought.open : undefined
     const what = "id" in sought ? "блок" : "текст"
-    const tell = () => (sought.led ? say(`Этот ${what} на странице, которая открывается отсюда. Откройте её, и ${what} выделится.`) : sayHidden(`Этого ${what}а`))
-    const timers = [setTimeout(tell, sought.here || sought.led ? LANDED : PATIENCE), setTimeout(() => setSought(null), WANTED)]
-    return () => timers.forEach(clearTimeout)
+    const starts = key ? startsOf(model, key) : "id" in sought ? [sought.id] : sought.ids
+    const ask = key && fixedLook(model, model.components[key])?.ask
+    const tell = ({ openers, closed }: Awaited<ReturnType<typeof openersFor>>) =>
+      sayMissed(
+        openers.some(({ given }) => given) ? `Этот ${what} открывается нажатием на строку списка, а строк на странице сейчас нет.`
+        : closed ? `Этого ${what}а сейчас нет на экране. Откройте окно с ним${tool === "view" ? "" : `: ${PRESS} по кнопке`}.`
+        : `Этого ${what}а сейчас нет на странице: он появляется вместе с данными.`,
+        false, ask ? { label: "Поручить Claude", run: () => askClaude(ask) } : undefined,
+      )
+    const pressed = new Set<string>()
+    let until = Date.now() + (here ? LANDED : PATIENCE)
+    let isOver = false
+    const look = async () => {
+      const now = latestFrame.current
+      const isLanded = now && isAmong(pages, onSite(now.doc.defaultView?.location.pathname ?? ""))
+      const found = (isLanded && (await openersFor(model, now.tree, starts).catch(() => null))) || { openers: [], closed: true }
+      if (isOver) return
+      const next = found.openers.find((one) => !pressed.has(JSON.stringify(one)) && press(latestFrame.current!.tree, one))
+      if (next) pressed.add(JSON.stringify(next))
+      // A window may ask for its data first.
+      if (next) until = Date.now() + PATIENCE
+      else if (Date.now() > until) return "id" in sought && sought.then ? seek(sought.then.pages, { id: sought.then.id, open: key, from: sought.from }) : tell(found)
+      timer = setTimeout(look, next ? 2 * LANDED : LANDED)
+    }
+    let timer = led ? setTimeout(() => sayMissed(`Этот ${what} на странице, которая открывается отсюда. Откройте её, и ${what} выделится.`), LANDED) : setTimeout(look, here ? 0 : LANDED)
+    const end = setTimeout(() => setSought(null), WANTED)
+    return () => {
+      isOver = true
+      clearTimeout(timer)
+      clearTimeout(end)
+    }
   }, [sought])
-  useEffect(() => void (current && setSought(null)), [current])
+  useEffect(() => void (current && setSought((now) => (now && "id" in now && now.id === current ? now : null))), [current])
+  // Those that are put together in the project may show nothing with data that is made up for them, and are looked at where they stand.
+  const isBare = apart && !apart.system && (sampled.lack || sampled.state === "none") ? apart.key : null
+  useEffect(() => {
+    if (!isBare) return
+    bare.current.add(isBare)
+    void actions.find(isBare)
+  }, [isBare])
   /** What is to be opened on the page, as soon as that is back from behind the samples. */
   const [awaited, setAwaited] = useState<Parameters<Actions["open"]> | null>(null)
   useEffect(() => {
@@ -892,7 +975,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     if (isPieceEdit(e)) return showPiece(e)
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, { look, stage: true })
-    if (id && frame?.tree.byId.has(id)) return reveal(id)
+    if (id && isShown(frame?.tree, id)) return reveal(id)
     const page = e.page ?? onSite(path)
     if (id) return seek([page], { id }, page)
     if (page !== onSite(path)) goTo(SITE + page.slice(1))
@@ -927,6 +1010,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     onStuck: () => say("Для копии нужно изменить сразу несколько мест кода. Это сделает Claude", false, { label: "Поручить Claude", run: () => askClaude("Сделай рядом копию и назови её ") }),
   })
   const paints = usePaints({ model, id: free && picks.length === 1 ? current : null, copies, copy })
+  const outcomes = useOutcomes(model, free && picks.length === 1 && chosen ? chosen : null)
   const paste = (from: Clip) => {
     if (!target || !frame?.tree.byId.has(target.id)) return setCarried(from)
     const to = isBeside(from, model, blocks[0]) ? { after: blocks[0].id } : place
@@ -1485,7 +1569,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const moveBlock = (id: string, place: Place) => (together(id) ? doing.move(place) : actions.stage(movesOf(id, place)))
   const tryMove = (id: string, place: Place) => findRefusal({ edit: movesOf(id, place) })
   const locked = (message: string, ask: string) => say(message, false, { label: "Поручить Claude", run: () => askClaude(ask) })
-  const tellHidden = (id: string) => frame!.tree.byId.get(id)?.every(({ doms }) => !doms.length) && sayHidden("Этого блока")
+  const tellHidden = (id: string) => frame!.tree.byId.has(id) && !isShown(frame!.tree, id) && seek([onSite(path)], { id })
   const isAmongSamples = () => Boolean(frame?.tree.samples)
   const latestMove = useRef({ moveBlock, tryMove, locked, tellHidden, isAmongSamples })
   latestMove.current = { moveBlock, tryMove, locked, tellHidden, isAmongSamples }
@@ -1529,7 +1613,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** A component is changed in the properties. Leaving it brings back what stood there. */
   const wasOpen = useRef(dock)
-  const looked = open.block ?? (isStaged(model, entered) ? entered : null)
+  const looked = open.block ?? (isStaged(model, entered) || apart ? entered : null)
   useEffect(() => {
     if (!looked) return
     wasOpen.current = dock
@@ -1554,7 +1638,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     ...(picks.length > 1 && { also: picks.slice(1).map((id) => ({ id, label: labelOf(model, id) })) }),
     ...(thing && { thing: { name: nameOfThing(thing, thing.index), file: thing.list.file, line: thing.list.things[thing.index].line, code: thing.list.things[thing.index].was } }),
   })
-  const core = component && isStaged(model, entered) ? rootOf(model, component) : null
+  const core = component && (isStaged(model, entered) || apart) ? rootOf(model, component) : null
   const isOpened = Boolean(at && (design.label || component))
   const partOfDesign = at && isOpened ? { id: core && model.elements[at.id]?.component ? core.id : at.id, name: [component?.name, design.label].filter(Boolean).join(": "), reach: component && component.usages.length > 1 ? `в ${places(component.usages.length)}` : null, where: { ...where(), ...(design.label && { piece: { name: design.label, code: design.selector } }) } } : null
   const subject = partOfDesign ? partOfDesign : apart && core ? { id: core.id, name: apart.name, reach: apart.usages.length > 1 ? `в ${places(apart.usages.length)}` : null, where: where() } : current ? { id: current, name: thing?.inner || thing?.outer ? nameOfThing(thing, thing.index) : labelAll(model, picks), reach: (picks.length === 1 && !thing?.inner && part?.reach) || null, where: where() } : page ? { id: page, name: "Вся страница", reach: null, where: where() } : null
@@ -1814,7 +1898,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : picks.length > 1 ? (
                 <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
-                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} part={entered ? null : part} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
+                <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} onPick={onDesign.pick} />} part={entered ? null : part} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (
                 <div className="flex flex-col gap-2 p-2">
                   <PanelNote className="p-2">{tool === "view" ? `Включите правку${hint("edit")} и нажмите на элемент ${CALLED.of}.` : `Нажмите на элемент ${CALLED.of}, и здесь будут его свойства.`}</PanelNote>
@@ -1915,7 +1999,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       case "system":
         return (
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <ComponentList model={model} entered={entered} onOpen={(key) => actions.open(key)} />
+            <ComponentList model={model} tree={ground.current} entered={entered} onOpen={(key) => actions.open(key)} />
           </div>
         )
       case "keys":
@@ -2025,7 +2109,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 <ComponentHead
                   name={design.title || component?.name || ""}
                   reach={design.reach?.wide ? `${design.reach.isWhole ? "вид" : "часть вида"} меняется на всём сайте` : component ? reachOf(component) : design.reach ? `вид меняется ${design.reach.here}` : null}
-                  stage={isStaged(model, entered) && component?.exported && (open.stage || hasLooks(component)) ? open.stage : null}
+                  stage={standsApart(model, entered) && component?.exported && (open.stage ? component.usages.length : hasLooks(component)) ? open.stage : null}
                   onStage={toStage}
                   back={cameFrom?.title || null}
                   onBack={goBack}
@@ -2139,7 +2223,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                         <SelectionBar model={model} blocks={blocks} count={picks.length} doing={doing} full={seen("props")} onFull={() => toggleTab("props")} />
                       ) : (
                         <SkinContext value={openSkin}>
-                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
+                          <QuickBar key={current} model={model} id={current} dom={chosen?.doms[0]} copies={times.length} width={device.width} match={matches[current] ?? null} made={made} own={own} onOwn={onOwn} full={seen("props")} part={entered ? null : part} thing={thing?.own ? thing : null} onThing={onThing} onWhole={onThing.leave} actions={actions} outside={outside} onSelect={pick} picture={picture} icon={iconDoing} paints={paints} outcomes={outcomes} onSwap={swapPicture} onMove={movePicture} onFull={() => toggleTab("props")} />
                         </SkinContext>
                       ))
                     }
@@ -2209,7 +2293,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
                 ))}
             </div>
             {apart && makesSamples && Object.entries(frames).map(([id, { doc }]) => <PageSamples key={id} doc={doc} model={model} component={apart} look={cell} near={nearby.current} onChange={id === devices[0].id ? setSampled : ignore} />)}
-            {apart && !staged && sampled.lack && (
+            {apart?.system && !staged && sampled.lack && (
               <StageNote act={apart.usages.length > 0 && <Button size="sm" onClick={() => toStage(false)}>Показать на странице</Button>}>
                 {sampled.lack === "data" ? `Отдельно ${apart.name} не показать: ему нужны данные страницы или блок, внутри которого он стоит.` : `Сам по себе ${apart.name} ничего не показывает: он открывается поверх страницы или ждёт её данных.`}
               </StageNote>
@@ -2395,7 +2479,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
           }}
           onTalk={openTalk}
           onSaid={pickSaid}
-          onSeek={(pages, text) => seek(pages, { text })}
+          onSeek={(pages, text, ids) => seek(pages, { text, ids })}
           onAsk={askClaude}
           onClose={() => setSearching(null)}
         />

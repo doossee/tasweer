@@ -1060,6 +1060,8 @@ export function DeviceFrame(props: Props) {
   const roundOf = (dom: Element) => cornersOf(dom).replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown))
   const round = ({ doms }: TreeNode) => (doms.length === 1 ? roundOf(doms[0]) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
+  /** The blocks that show the component that is pointed at. */
+  const called = pointed && model.components[pointed] ? [...new Set(tree?.all.flatMap((n) => (!n.of && n.doms.length && model.elements[n.id]?.component === pointed ? n.id : [])))] : []
   /** What a list has scrolled away lies behind other things, and nothing is drawn over them. */
   const openings: Seen = new Map()
   /** All copies of an element, of which one may be meant. */
@@ -1148,6 +1150,7 @@ export function DeviceFrame(props: Props) {
                   {!editing && !drop && !aimed && known(hover?.id) && (over && isTaken(hover) ? over[0] !== inside?.[0] && piece(over[0], "hover", "over", design.nameOf(over)) : (tree?.samples ? hover !== chosen[0] : !isPicked(hover.id)) && outline(hover.id, "hover", undefined, tree?.samples ? hover : undefined))}
                   {loose?.isConnected && !editing && !drop && !aimed && <Outline kind="hover" tone="plain" style={place(loose.getBoundingClientRect())} inside={false} />}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
+                  {called.map((id, i) => outline(id, "hover", i ? undefined : model.components[pointed!].name))}
                   {!editing && !aimed && more.filter(known).map((id) => outline(id, "selected"))}
                   {!editing && !aimed && known(selected) && !inside && outline(selected, part ? "twin" : "selected", near || named ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
                   {!editing && !aimed && part && (inside ? piece(inside[0], "selected", "inside", near ? undefined : design.nameOf(inside)) : <Outline kind="selected" tone="plain" style={place(part)} label={near || !named ? undefined : nameOfThing(named, named.index)} inside={false} />)}

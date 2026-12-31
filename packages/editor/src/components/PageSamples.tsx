@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react"
 
-import type { ComponentInfo, Model } from "@/lib/api"
-import { copyOn, kitOf, samplesOver, type Lack } from "@/lib/samples"
+import { findShapes, type ComponentInfo, type Model } from "@/lib/api"
+import { copyOn, kitOf, samplesOver, sayerOf, type Lack } from "@/lib/samples"
 import type { Look } from "@/lib/stage"
 
 /** `isOnPage` tells whether a copy of the component stands behind the samples. "none": the page cannot make any. */
@@ -29,18 +29,19 @@ export function PageSamples(props: Props) {
     const start = async () => {
       let before: string | undefined
       const find = () => copyOn(doc, (id) => latest.current.model.elements[id]?.component === key, near, before)
-      const kit = await kitOf(doc)
+      const [kit, { shapes }] = await Promise.all([kitOf(doc), findShapes(key).catch(() => ({ shapes: {} }))])
       const type = kit && (find()?.type ?? (await kit.components[key]?.().catch(() => null)))
-      const id = latest.current.component.usages[0] ?? null
+      const say = kit && (await sayerOf(kit))
+      const id = latest.current.component.usages[0]
       if (isOver) return
-      if (!type || !id) return tell({ ...COMING, state: "none" })
-      const samples = samplesOver(doc, kit)
+      if (!type) return tell({ ...COMING, state: "none" })
+      const samples = samplesOver(doc, kit, say!)
       draw.current = () => {
         const from = performance.now()
         const { component, look } = latest.current
         const copy = find()
         before = copy?.id ?? before
-        samples.show(component, look, copy, { type, id })
+        samples.show(component, look, copy, { type, id, shapes })
         took = performance.now() - from
         clearTimeout(checking)
         checking = window.setTimeout(() => tell({ state: "on", lack: samples.lack(), isOnPage: Boolean(copy) }), SETTLED)

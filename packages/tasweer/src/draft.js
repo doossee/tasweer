@@ -143,8 +143,25 @@ export function fold(mod, edits) {
   return { draft, drafts, failed }
 }
 
+/** What each file was asked for last. Most calls repeat it, and to read the code anew takes time. */
+const asked = new Map()
+/** So much text is not kept: a file of translations may be long, and there is one for each edit. */
+const HEAVY = 4e6
+
 /** Drafts of a file that is not a component: styles, translations, plain code. `codes` are what it was after each edit. */
 export function foldText(file, before, edits) {
+  const json = JSON.stringify(edits)
+  const last = asked.get(file)
+  if (last?.before !== before || last.json !== json) {
+    const { failed, ...found } = foldAnew(file, before, edits)
+    const known = { before, json, found, failed: edits.map((edit) => failed.has(edit)) }
+    if ((before?.length ?? 0) * edits.length < HEAVY) asked.set(file, known)
+    else asked.delete(file)
+    return { ...found, failed }
+  }
+  return { ...last.found, failed: new Set(edits.filter((_, i) => last.failed[i])) }
+}
+function foldAnew(file, before, edits) {
   const failed = new Set()
   const codes = []
   let code = before

@@ -1298,7 +1298,7 @@ test('страницы находятся по маршрутам, и те, чт
   const pages = async (file) => (await project.pages({ file })).pages
   assert.deepEqual((await pages()).toSorted(), ['/', '/about', '/admin/orders', '/admin/orders/:id'])
   assert.deepEqual([await pages('src/app/home.html'), await pages('src/app/admin/orders.html'), await pages('src/app/ui/badge.component.ts')], [['/'], ['/admin/orders'], ['/admin/orders/:id']])
-  assert.deepEqual((await project.search({ text: 'неделю' })).found, [{ text: 'Заказы за неделю', pages: ['/admin/orders'], files: ['src/app/admin/orders.html'] }])
+  assert.deepEqual((await project.search({ text: 'неделю' })).found, [{ text: 'Заказы за неделю', pages: ['/admin/orders'], files: ['src/app/admin/orders.html'], ids: ['src/app/admin/orders.html:1:1'] }])
 })
 
 test('у модуля маршруты лежат ещё в одном файле, и страницы находятся и там', async (t) => {
