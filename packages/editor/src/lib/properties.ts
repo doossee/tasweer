@@ -260,6 +260,15 @@ export function letterStep(property: string, said: string, theme: Theme): Step |
   return stepsOf(property, theme).find(isIt) ?? { util: `${property}-[${its.css}]`, ...its }
 }
 
+/** What stands behind the name of a class that is no step, `[4/3]` or `55`, as people would say it and as CSS does. Nobody has words for a shadow of some other kind. */
+function valueIn(property: string, tail: string): { name: string; css: string } | null {
+  const inside = tail.match(/^\[(.+)\]$/)?.[1].replace(/(?<!\\)_/g, " ").replaceAll("\\_", "_")
+  const isEdge = /^border([TRBL]|Width)$/.test(property)
+  if (inside === undefined && !(isEdge || /^(opacity|z|aspect|stretch)$/.test(property))) return null
+  const css = inside ?? (isEdge ? `${tail}px` : property === "opacity" ? String(Number(tail) / 100) : tail.replace("/", " / "))
+  const name = property === "shadow" ? "Своя" : property === "cols" && /auto-fi(t|ll)/.test(css) ? "сколько влезет" : property === "opacity" ? `${round(Number(css) * 100)}%` : property === "aspect" ? css.replace(/\s*\/\s*/, ":") : isEdge ? css.replace(/px$/, "") : css
+  return { name, css }
+}
 /** What a class sets, in the words of its property. One that is not among the steps is named by its size, or as it is written. */
 export function stepBy(property: string, util: string, theme: Theme): Step | null {
   if (!util) return null
@@ -281,16 +290,23 @@ export function stepBy(property: string, util: string, theme: Theme): Step | nul
   const [, size, unit] = tail?.match(/^\[(-?[\d.]+)(px|rem)\]$/) ?? []
   const named = tail && theme.spacing[tail]
   const px = size ? Number(size) * (unit === "rem" ? 16 : 1) : typeof named === "number" ? named : theme.any && tail && /^[\d.]+$/.test(tail) ? Number(tail) * Number(theme.spacing["1"]) : null
-  if (px === null || !PROPERTIES[property].sized) return { util, name: util }
+  if (px === null || !PROPERTIES[property].sized) return { util, name: util, ...(tail && !theme.plain && valueIn(property, sign + tail)) }
   return { util, name: sign + round(px), code: size ? undefined : tail, px: sign ? -px : px, css: `${sign}${px}px` }
 }
 
+/** A share of the room around, of the window or of the letters: `42%`, `60vh`, `70ch`. Null where a size cannot be one. */
+function shareFor(property: string, typed: string, theme: Theme): Step | null {
+  const [, count, unit] = typed.replace(",", ".").match(/^(\d*\.?\d+)\s*(%|[sd]?v[wh]|ch)$/) ?? []
+  const named = stepsOf(property, theme).find((s) => s.util.endsWith(`-${s.code}`))
+  if (!count || !named || theme.plain || property === "fontSize" || (property === "radius" && unit !== "%")) return null
+  return stepBy(property, `${named.util.slice(0, -named.code!.length)}[${Number(count)}${unit}]`, theme)
+}
 /** The step that was asked for by its name, or a size exactly as it was typed: a step of the design system where there is one. */
 export function stepFor(property: string, typed: string, theme: Theme): Step | null {
   const steps = stepsOf(property, theme)
   const text = typed.trim().toLowerCase()
   const size = Number(text.replace(",", ".").replace(/\s*(px|пикс\S*)$/, ""))
-  if (!text || !Number.isFinite(size)) return steps.find((s) => [s.name.toLowerCase(), s.code, s.util].includes(text)) ?? null
+  if (!text || !Number.isFinite(size)) return steps.find((s) => [s.name.toLowerCase(), s.code, s.util].includes(text)) ?? shareFor(property, text, theme)
   const sign = size < 0 && /^(m[xytrbl]?|top|right|bottom|left)$/.test(property) ? "-" : ""
   const px = sign ? -size : Math.max(0, size)
   const step = steps.find((s) => s.px === px)

@@ -123,3 +123,13 @@ globalThis.CSSStyleSheet = class {
   deleteRule() {}
 }
 globalThis.CSS = { escape: (name) => name.replace(/[^\w-]/g, '\\$&') }
+/** A canvas that knows `#142878` and some colours by their names, and paints nothing for the rest. */
+const PAINTS = { black: '#000000', gray: '#808080', white: '#ffffff', red: '#ff0000', blue: '#0000ff' }
+const brush = {
+  clearRect() {}, fillRect() {},
+  getImageData() {
+    const parts = (PAINTS[brush.fillStyle] ?? brush.fillStyle).match(/^#(..)(..)(..)$/)
+    return { data: parts ? [...parts.slice(1).map((two) => Number.parseInt(two, 16)), 255] : [0, 0, 0, 0] }
+  },
+}
+globalThis.document ??= { createElement: () => ({ getContext: () => brush }) }

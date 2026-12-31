@@ -165,7 +165,7 @@ export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone }: T
       const [his, its] = [from.states[state][name], to.states[state][name]]
       /** Said once more, it is no other look. */
       const isAsAtRest = (text: string) => [from.rest[name].value, from.rest[name].seen].some((one) => isAlike(one, text))
-      if (his !== undefined && !isAsAtRest(his)) return his !== its && isThere(his, name) ? [{ state, name, value: his, isGone: false }] : []
+      if (his !== undefined && !isAsAtRest(his)) return his !== its && isThere(his, name) ? [{ state, name, value: hexIn(his) ?? his, isGone: false }] : []
       // What only this one does under the mouse is not to happen any more.
       return its === undefined || isAsAtRest(its) ? [] : [{ state, name, value: told(from.rest[name], name), isGone: isAlone(name, state) }]
     })

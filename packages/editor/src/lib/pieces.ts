@@ -2,8 +2,8 @@
 import { changeClasses, colorName, tokens } from "tasweer/classes"
 
 import type { Changes, EditInput, ElementInfo, Slot, Theme, Way, Wish } from "@/lib/api"
-import { split, type But, type PageRule } from "@/lib/cascade"
-import { isClear } from "@/lib/colors"
+import { split, type But, type PageRule, type Said } from "@/lib/cascade"
+import { hexOf, isClear, rgbOf } from "@/lib/colors"
 import { isAbout, isKept, wornFrom, type Own } from "@/lib/copies"
 import type { Look } from "@/lib/preview"
 import { chainTo, endsOf, given, isOfLetters, letterStep, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
@@ -240,6 +240,13 @@ const SHADOWS: Record<string, string> = {
   "shadow-none": "none", "shadow-xs": "0 1px 2px 0 rgb(0 0 0 / 0.05)", "shadow-sm": "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)", "shadow-md": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
   "shadow-lg": "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)", "shadow-xl": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)", "shadow-2xl": "0 25px 50px -12px rgb(0 0 0 / 0.25)",
 }
+/** The same shadows in the same words, whoever has written them: `rgba(0, 0, 0, 0.1) 0px 1px 3px 0px` is `0 1px 3px rgb(0 0 0 / 0.1)`. */
+const shadowIn = (value: string) =>
+  split(value).map((one) => {
+    const parts = split(one, " ")
+    const [sizes, others] = [parts.filter((part) => /^-?[\d.]+(px)?$/.test(part)).map(Number.parseFloat), parts.filter((part) => !/^-?[\d.]+(px)?$/.test(part) && part !== "inset")]
+    return [...[0, 1, 2, 3].map((i) => sizes[i] ?? 0), ...others.map((color) => (/^rgba?\(/.test(color) ? (color.match(/[\d.]+/g) ?? []).map(Number).join() : color)), parts.includes("inset")].join(" ")
+  }).join()
 /** What a class says in CSS. A colour is only named here: the code has its own words for it. */
 function cssOf(property: string, util: string, theme: Theme): string | null {
   const icon = PROPERTIES[property]?.icons?.[util]
@@ -249,8 +256,27 @@ function cssOf(property: string, util: string, theme: Theme): string | null {
 }
 
 const ROUND = 999
-/** The names of sizes that classes have in other words. */
-const WORDS: Record<string, string> = { minW: "min-w", maxW: "max-w", minH: "min-h", maxH: "max-h" }
+/** How the classes of some properties begin, where that is another word. */
+const WORDS: Record<string, string> = { minW: "min-w", maxW: "max-w", minH: "min-h", maxH: "max-h", weight: "font", stretch: "flex", cols: "grid-cols", radius: "rounded" }
+/** One line may be said in several ways, and the browser has one more for some of them. */
+const ALIKE: Record<string, Record<string, string>> = {
+  stretch: { "0 0 auto": "none", "1 1 0px": "1 1 0%", "1 1 0": "1 1 0%" }, aspect: { "1 / 1": "1" }, weight: { bold: "700", normal: "400" }, align: { start: "left" },
+  items: { start: "flex-start", end: "flex-end" }, justify: { start: "flex-start", end: "flex-end" }, self: { start: "flex-start", end: "flex-end" },
+}
+/** A class for what no step says, `opacity-[0.55]`. Null for a value that nobody would know again. */
+function utilFor(property: string, said: string): string | null {
+  const [, side] = property.match(/^border([TRBL])$/) ?? []
+  if (side) return /^[\d.]+px$/.test(said) ? `border-${side.toLowerCase()}-${Number.parseFloat(said)}` : null
+  if (property === "stretch" && /^[\d.]+ 1 0(%|px)?$/.test(said)) return `flex-[${Number.parseFloat(said)}]`
+  if (property === "shadow") {
+    // The colour stands in front where the browser says it, and behind in every other place.
+    return split(said).map((one) => split(one, " ").toSorted((a, b) => Number(/^[^-\d]/.test(a)) - Number(/^[^-\d]/.test(b))).join(" ")).join()
+      .replace(/^(.+)$/, (all) => (/^-?[\d.]/.test(all) ? `shadow-[${inBrackets(all)}]` : "")) || null
+  }
+  const isKnown = { weight: /^\d+$/, opacity: /^[\d.]+$/, z: /^-?\d+$/, aspect: /^[\d.]+( \/ [\d.]+)?$/, stretch: /^[\d.]+ [\d.]+ \S+$/, cols: /^(?!none|subgrid)/, radius: /^[\d.]+%$/ }[property]?.test(said)
+  return isKnown ? `${WORDS[property] ?? property}-[${inBrackets(said)}]` : null
+}
+const inBrackets = (css: string) => css.replaceAll("_", "\\_").replace(/\s*([/,])\s*/g, "$1").replace(/\s+/g, "_")
 /** So many columns of the same width, `repeat(3, 1fr)`. */
 const columnsIn = (value: string): number | null => {
   const isEven = (one: string) => /^(minmax\(0(px)?, ?1fr\)|1fr)$/.test(one)
@@ -268,10 +294,21 @@ const shareOf = (css: string | undefined) => {
 /** A colour without what Tailwind adds to every one of them. */
 const plainColor = (value: string) => value.replace(/\s*\/\s*(var\(--tw-[\w-]+(,\s*[\d.]+)?\)|<alpha-value>|1|100%)\s*(?=\))/, "").replace(/\s+/g, " ").trim()
 export const hexIn = (color: string) => {
-  const [r, g, b, a = "1"] = color.match(/[\d.]+/g) ?? []
-  const two = (n: number) => Math.round(n).toString(16).padStart(2, "0")
-  return /^rgba?\(/.test(color) ? `#${[r, g, b].map((n) => two(Number(n))).join("")}${Number(a) < 1 ? two(Number(a) * 255) : ""}` : null
+  const [, r, g, b, a = "1"] = color.match(/^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/) ?? []
+  return r === undefined ? null : hexOf([Number(r), Number(g), Number(b), Number(a)])
 }
+/** The same for a colour in any words, `oklch(0.6 0.2 250)`. Null for what is none by itself. */
+function hexFor(color: string): string | null {
+  const plain = hexIn(color)
+  if (plain || /\bcurrentcolor\b|var\(/i.test(color) || !/^(#[\da-f]+|[a-z]+|[a-z-]+\(.+\))$/i.test(color)) return plain
+  const rgb = rgbOf(color)
+  // Nothing is painted where the words are no colour.
+  return rgb[3] ? hexOf(rgb) : null
+}
+/** What a line says once every variable in it is what it stands for there, and its sizes are in pixels. */
+const meant = ({ dom, value }: Said) =>
+  value.replace(/var\(\s*(--[\w-]+)\s*(?:,[^()]*)?\)/g, (all, name: string) => lookOf(dom).getPropertyValue(name).trim() || all)
+    .replace(/^(-?[\d.]+)rem$/, (_, n) => `${Number(n) * Number.parseFloat(lookOf(dom.ownerDocument.documentElement).fontSize)}px`)
 /** The name that the site has for a colour of its code, `primary/50` with some of it see-through. */
 function colorIn(value: string, values: Record<string, string>): string | null {
   const said = plainColor(value)
@@ -365,33 +402,34 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const def = PROPERTIES[property]
     // How large it comes out is up to the room around it: `100%` and `auto` are what the code says.
     const isLaid = /^(m[trbl]|[wh]|(min|max)[WH]|top|right|bottom|left)$/.test(property) && !/^(-?[\d.]+(px|rem|em)|0)$|var\(|calc\(|clamp\(/.test(first.line.value)
-    const said = state || (isLaid && first.theme === null) ? first.line.value : now[0]
+    const said = state ? meant(first.line) : isLaid && first.theme === null ? first.line.value : now[0]
     if (def.color) {
       const name = first.theme?.color ?? colorIn(first.line.value, colorValues) ?? (!state && isClear(now[0]) ? "transparent" : null)
-      const hex = name ? null : hexIn(state ? "" : now[0])
+      const hex = name ? null : hexFor(said)
       return name || hex ? `${def.color}-${name ?? `[${hex}]`}` : null
     }
     if (property === "h" && isAtLeast && first.theme === null && first.line.name !== "min-height") return null
     if (isOfLetters(property) && first.theme === null) {
       // A share of other letters comes here in pixels.
       const isItself = first.line.dom === dom || !/(em|%)$/.test(first.line.value)
-      return ((isItself ? letterStep(property, first.line.value, theme) : null) ?? (state ? null : letterStep(property, now[0], theme)))?.util ?? null
+      return ((isItself ? letterStep(property, state ? said : first.line.value, theme) : null) ?? (state ? null : letterStep(property, now[0], theme)))?.util ?? null
     }
     const size = first.theme?.px !== undefined && state ? `${first.theme.px}px` : said
     // Nobody means the number, but corners that are as round as they can be.
     if (property === "radius" && Number.parseFloat(size) >= ROUND) return "rounded-full"
     if (/^-?[\d.]+px$/.test(size) && def.sized) return stepFor(property, String(Math.round(Number.parseFloat(size) * 100) / 100), theme)?.util ?? null
-    if (property === "cols") return PROPERTIES.cols.steps!(theme).find(({ name }) => Number(name) === columnsIn(first.line.value))?.util ?? null
-    if (def.icons) return Object.entries(def.icons).find(([, [, , css]]) => css === (said === "start" ? "left" : said))?.[0] ?? null
-    const step = stepsOf(property, theme).find((step) => step.css === said || (property === "shadow" && SHADOWS[step.util] === said) || shareOf(step.css) === said)
-    return step?.util ?? (isLaid && /^[\d.]+(%|[a-z]+)$/.test(said) ? `${WORDS[property] ?? property}-[${said}]` : null)
+    if (property === "cols") return PROPERTIES.cols.steps!(theme).find(({ name }) => Number(name) === columnsIn(first.line.value))?.util ?? utilFor(property, first.line.value)
+    const plain = ALIKE[property]?.[said] ?? said
+    if (def.icons) return Object.entries(def.icons).find(([, [, , css]]) => css === plain)?.[0] ?? null
+    const step = stepsOf(property, theme).find((step) => step.css === plain || (property === "shadow" && shadowIn(SHADOWS[step.util] ?? "") === shadowIn(plain)) || shareOf(step.css) === plain)
+    return step?.util ?? (isLaid && /^[\d.]+(%|[a-z]+)$/.test(said) ? `${WORDS[property] ?? property}-[${said}]` : utilFor(property, said))
   }
   const classes: string[] = []
   const put = (util: string | null, state: string) => util && classes.push(state ? `${state}:${util}` : util)
   for (const state of ["", ...WHENS]) {
     for (const property of [...TEXT, "bg", "radius", "borderColor", "borderStyle", "shadow", ...(row || isBlock ? ["direction", "items", "justify", "wrap"] : []), "opacity", "w", "h", "minW", "maxW", ...(isBlock ? ["minH", "maxH", ...MORE] : [])]) {
-      // One line says all three of them: how it grows, how it gives way, and from what size.
-      if (!/^(grow|shrink)$/.test(property) || !utilOf("stretch", state)) put(utilOf(property, state), state)
+      // One line says all three of them: how it grows, how it gives way, and from what size. And how high a block is at least is told by that name.
+      if ((!/^(grow|shrink)$/.test(property) || !utilOf("stretch", state)) && !(property === "h" && isBlock && isAtLeast)) put(utilOf(property, state), state)
     }
     // Sides that are the same are said together, as anyone would say it.
     for (const whole of ["p", "m", "borderWidth", ...(row ? ["gap"] : [])]) {

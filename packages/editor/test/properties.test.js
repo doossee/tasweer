@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { acting, given, nearestTo, spotAt, stepBy, stronger } = await import('../src/lib/properties.ts')
+const { acting, given, letterStep, nearestTo, spotAt, stepBy, stepFor, stronger } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -14,6 +14,38 @@ test('a size of its own is told the closest step, and only when it is close', ()
   assert.equal(near('maxW', 'max-w-[120px]'), null, 'every step is far from it')
   assert.equal(near('mt', '-mt-[7px]'), '-mt-2')
   assert.equal(near('mt', 'mt-2'), null)
+})
+
+test('what is no step is told in the words that it was said in', () => {
+  const theme = { any: true, spacing: { 1: 4 }, tracking: {}, leading: { normal: 1.5 }, text: {}, radius: { md: 6 }, weight: {}, shadow: {} }
+  const told = Object.entries({
+    'z-[5]': '5', 'z-60': '60', '-z-1': '-1', 'opacity-55': '55%', 'opacity-[0.55]': '55%', 'aspect-4/3': '4:3', 'aspect-[4/3]': '4:3', 'border-3': '3', 'border-l-[3px]': '3', 'font-[550]': '550',
+    'flex-2': '2', 'flex-[2_2_0%]': '2 2 0%', 'shadow-[0_1px_2px_#000]': 'Своя', 'grid-cols-[200px_1fr]': '200px 1fr', 'grid-cols-[repeat(auto-fit,minmax(200px,1fr))]': 'сколько влезет', 'w-[42%]': '42%', 'rounded-[50%]': '50%', 'w-[30px]': '30',
+  })
+  assert.deepEqual(told.map(([util]) => [util, stepBy(propertyOf(util), util, theme).name]), told)
+  assert.equal(stepBy('z', 'z-60', theme).css, '60')
+  assert.equal(stepBy('opacity', 'opacity-55', theme).css, '0.55')
+  // A colour of a shadow and a family of letters are something else.
+  assert.deepEqual(['shadow-[#50d71e]', 'shadow-black/50', 'font-[Inter]', 'border-[#fff]', 'border-[3px]'].map(propertyOf), [null, null, null, 'borderColor', 'borderWidth'])
+})
+
+test('a size may be typed as a share of the room, of the window or of the letters', () => {
+  const theme = { any: true, spacing: { 1: 4, 4: 16 }, text: { sm: 14 }, radius: { md: 6 }, leading: {}, weight: {} }
+  const typed = (property, text) => { const step = stepFor(property, text, theme); return step && [step.util, step.css ?? null] }
+  assert.deepEqual([typed('w', '42%'), typed('w', '50%'), typed('minH', '60 vh'), typed('maxW', '70ch'), typed('mt', '10%')], [['w-[42%]', '42%'], ['w-1/2', 'calc(100% * 1/2)'], ['min-h-[60vh]', '60vh'], null, ['mt-[10%]', '10%']])
+  assert.deepEqual([typed('radius', '50%'), typed('radius', '5vw'), typed('fontSize', '120%'), typed('w', '4 apples')], [['rounded-[50%]', '50%'], null, null, null])
+  assert.equal(stepFor('w', '42%', { ...theme, plain: true }), null, 'an app of Flutter has no such words')
+})
+
+test('the height of a line is a share of its letters or so many pixels, and so is the room between them', () => {
+  const theme = { any: true, spacing: { 5: 20 }, leading: { tight: 1.25 }, tracking: { wide: '0.025em', normal: '0em' } }
+  const typed = (property, ...all) => all.map((text) => { const step = letterStep(property, text, theme); return step && [step.util, step.name] })
+  assert.deepEqual(typed('leading', '1.45', '145%', '1,25', '26px', '20px', '26', '0', 'normal'), [
+    ['leading-[1.45]', '145%'], ['leading-[1.45]', '145%'], ['leading-tight', '125%'], ['leading-[26px]', '26 px'], ['leading-5', '20 px'], ['leading-[26px]', '26 px'], null, null,
+  ])
+  assert.deepEqual(typed('tracking', '0.02em', '2%', '-0.24px', '2.5%', '0', '1'), [['tracking-[0.02em]', '2%'], ['tracking-[0.02em]', '2%'], ['tracking-[-0.24px]', '-0.24 px'], ['tracking-wide', '2.5%'], ['tracking-normal', '0%'], ['tracking-[1px]', '1 px']])
+  // The class is read back as the same.
+  for (const [property, util, name, css] of [['leading', 'leading-[1.45]', '145%', '1.45'], ['tracking', 'tracking-[-0.24px]', '-0.24 px', '-0.24px']]) assert.deepEqual([propertyOf(util), stepBy(property, util, theme)], [property, { util, name, css }])
 })
 
 test('which part of a picture is seen has names for its ends, and shares for the rest', () => {
