@@ -8,7 +8,7 @@ import { BACK, inDesktop } from "@/lib/desktop"
 import { freeKeyboard } from "@/lib/focus"
 import { KeysContext, keysWith } from "@/lib/keys"
 import { useList } from "@/lib/list"
-import { useSlide } from "@/lib/slide"
+import { useGlide } from "@/lib/glide"
 import { getModel, lookAtGit, post, watch, type Model } from "@/lib/api"
 import { hear } from "@/lib/live"
 import { preview } from "@/lib/preview"
@@ -37,7 +37,7 @@ const fresh = params.has("new")
 export function App() {
   const [model, setModel] = useState<Model | null>(null)
   const list = useList()
-  const [listDrawn, listBox] = useSlide<HTMLDivElement>(list.shown, "left")
+  const [listDrawn, listBox] = useGlide<HTMLDivElement>(list.shown, "left")
   const keys = useMemo(() => keysWith(model?.keys ?? {}), [model?.keys])
   const [busy, setBusy] = useState(false)
   /** Why there is nothing to show yet. */
@@ -143,11 +143,12 @@ export function App() {
   return (
     <KeysContext value={keys}>
       <TooltipProvider delayDuration={400}>
-        <div className="flex h-full">
-          {model && listDrawn && (
-            <div ref={listBox} className="flex w-64 shrink-0">
-              {/* In the app the list is a page of its own, laid over this place. */}
-              {!inDesktop && <ProjectsSidebar model={model} list={list} send={send} say={say} />}
+        <div className="relative flex h-full overflow-clip">
+          {/* In the app the list is a page of its own, laid over this place. */}
+          {model && inDesktop && list.shown && <div className="w-64 shrink-0" />}
+          {model && !inDesktop && listDrawn && (
+            <div ref={listBox} className="relative inset-y-0 z-30 flex w-64 shrink-0 bg-side">
+              <ProjectsSidebar model={model} list={list} send={send} say={say} />
             </div>
           )}
           {model && (
@@ -196,7 +197,7 @@ export function App() {
 /** What there is to read in place of the editor. */
 function Stopped({ title, text, act }: { title: string; text: string; act: string }) {
   return (
-    <main className="fixed inset-0 m-auto flex h-fit max-w-md flex-col items-center gap-3 p-6 text-center">
+    <main className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center *:max-w-md">
       <h1 className="text-base font-medium">{title}</h1>
       <p className="text-pretty wrap-break-word text-muted-foreground">{text}</p>
       <Button variant="secondary" onClick={() => location.reload()}>

@@ -7,6 +7,7 @@
     <title>Tasweer</title>
     <script>
       if ((new URLSearchParams(location.search).get('theme') ?? localStorage.getItem('%DEV%' === 'true' ? 'tasweer-inner-theme' : 'tasweer-theme')) === 'light') document.documentElement.classList.add('light')
+      if (/Mac OS X.* Tasweer\//.test(navigator.userAgent)) document.documentElement.classList.add('glass')
     </script>
   </head>
   <body>

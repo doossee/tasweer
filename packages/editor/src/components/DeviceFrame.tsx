@@ -997,7 +997,7 @@ export function DeviceFrame(props: Props) {
         </figcaption>
       )}
       <div className="relative">
-        <div data-on={props.on || undefined} className="relative overflow-clip rounded-xl" style={{ width: device.width * scale, height, background: paper }}>
+        <div data-on={props.on || undefined} className="relative overflow-clip" style={{ width: device.width * scale, height, background: paper }}>
           <iframe
             ref={iframe}
             src={first}
