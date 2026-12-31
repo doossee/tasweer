@@ -14,6 +14,11 @@ export function splitClass(cls) {
 }
 
 const SIDES = ['t', 'r', 'b', 'l']
+/** A name that the code of an app has for a colour or a size, `AppSizes.title`. One that is in no class has its file before the dot: `lib_ui_sizes.kTitle`. */
+const OWN = '(?:[A-Z]|lib_)\\w*\\.\\w+'
+/** Whether a value of a look begins with such a name. */
+export const isOwn = (value) => IS_OWN.test(value)
+const IS_OWN = new RegExp(`^${OWN}`)
 /** @type {[string, RegExp][]} The first rule that fits says what a class is about. */
 const RULES = [
   ['bgAt', /^bg-((left|right|top|bottom)(-(left|right|top|bottom))?|center|position-.+|\[(position:|center|left|right|top|bottom|-?[\d.]+%).+\])$/],
@@ -30,12 +35,12 @@ const RULES = [
   ['italic', /^(not-)?italic$/],
   ['line', /^(underline|line-through|no-underline)$/],
   ['letters', /^(uppercase|lowercase|capitalize|normal-case)$/],
-  ['radius', /^rounded(-(none|xs|sm|md|lg|\d?xl|full|\d[\d.]*(\.[a-z]\w*)?|[A-Z]\w*\.\w+|\[.+\]))?$/],
+  ['radius', new RegExp(`^rounded(-(none|xs|sm|md|lg|\\d?xl|full|\\d[\\d.]*(\\.[a-z]\\w*)?|${OWN}|\\[.+\\]))?$`)],
   ['shadow', /^shadow(-(2xs|xs|sm|md|lg|xl|2xl|none|\d+))?$/],
   ['opacity', /^opacity-/],
   ['borderWidth', /^border(-\d[\d.]*(\.[a-z]\w*)?)?$/],
   ['borderStyle', /^border-(solid|dashed|dotted|none)$/],
-  ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-(\\d[\\d.]*(\\.[a-z]\\w*)?|[A-Z]\\w*\\.\\w+))?$`)]),
+  ...SIDES.map((side) => [`border${side.toUpperCase()}`, new RegExp(`^border-${side}(-(\\d[\\d.]*(\\.[a-z]\\w*)?|${OWN}))?$`)]),
   ['borderColor', /^border-(?!([trblxyse]|solid|dashed|dotted|double|none|collapse|separate|spacing|opacity)(-|$))(?!\[[\d.]+(px|rem|em)\])/],
   ...['p', 'm'].flatMap((box) => ['x', 'y', ...SIDES].map((side) => [box + side, new RegExp(`^${box === 'm' ? '-?' : ''}${box}${side}-`)])),
   ['p', /^p-/],
@@ -80,6 +85,7 @@ export const knowSizes = (names) => void (sizes = new Set(names))
 const constants = new Set()
 /** @param {string} name */
 export const knowSize = (name) => void constants.add(name)
+const SIZED = new RegExp(`^(text|border)-(${OWN})$`)
 
 /** A size in numbers, `p-16`. An app may count in something that grows with the screen, and says so behind the number: `p-16.w`. */
 const COUNTED = /^-?[a-z]+(?:-[a-z]+)*-(\d[\d.]*?)(?:\.([a-z]\w*))?$/
@@ -127,7 +133,7 @@ export function unitFor(property, now, units, classes = '') {
 /** Which visual property a class controls, or null when the editor does not handle it. */
 export function propertyOf(util) {
   if (util.startsWith('text-') && sizes.has(util.slice(5).replace(/\/.+$/, ''))) return 'fontSize'
-  const [, kind, name] = util.match(/^(text|border)-([A-Z]\w*\.\w+)$/) ?? []
+  const [, kind, name] = util.match(SIZED) ?? []
   if (constants.has(name)) return kind === 'text' ? 'fontSize' : 'borderWidth'
   for (const [prop, re] of RULES) if (re.test(util)) return prop
   return null

@@ -66,6 +66,7 @@ class Eye {
   }
   meet(mod) {
     const top = { mod, told: NOTHING, own: NOTHING }
+    const head = this.libraries.host.headOf(mod.unit.path)
     const add = (name, kind, node, way) => {
       if (!node || (kind && kind.name !== 'Color') || this.constants.has(name)) return
       const found = { name, spot: { ...top, node, way } }
@@ -74,7 +75,7 @@ class Eye {
     }
     for (const line of mod.ast.list) {
       const way = [mod.ast, line]
-      if (line.type === 'Field') for (const made of line.list) isPrivate(made.name) || add(made.name, line.of, made.value, [...way, made])
+      if (line.type === 'Field') for (const made of line.list) isPrivate(made.name) || add(`${head}.${made.name}`, line.of, made.value, [...way, made])
       if (line.type !== 'Class' || isPrivate(line.name) || this.isWidget(mod, line.name)) continue
       for (const m of line.list) {
         if (!m.words?.has('static')) continue
@@ -644,7 +645,7 @@ export function skinIn({ mods, libraries, root, main = null, roles, given, rare 
   for (const { name, spot } of eye.constants.values()) {
     const paint = eye.paint(spot, 'light')
     if (!paint) continue
-    const only = name.includes('.') ? modeIn(name.split('.')[0]) : null
+    const only = /^[A-Z]/.test(name) ? modeIn(name.split('.')[0]) : null
     const value = whole(paint)
     colors.push({ name, prop: propOf(name), within: null, isConst: true, values: Object.fromEntries(ids.filter((id) => !id || !only || id === only).map((id) => [id, value])) })
   }

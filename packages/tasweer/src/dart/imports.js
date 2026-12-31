@@ -2,9 +2,11 @@
 import path from 'node:path'
 import { EditError } from '../errors.js'
 import { lineStart } from '../layout.js'
+import { children } from '../nodes.js'
 import { written } from './lex.js'
 import { librariesNow } from './module.js'
 import { askedOf, freeNames } from './names.js'
+import { isTaken } from './values.js'
 
 /** Dart itself comes first, then packages, and the files next door last. The usual rules for its code ask for that. */
 const rank = (uri) => (uri.startsWith('dart:') ? 0 : uri.startsWith('package:') ? 1 : 2)
@@ -90,8 +92,8 @@ function clashes(mod, file) {
 
 /**
  * Makes names of other libraries known in this file.
- * @param {{ component: string, importPath: string | null, isPrefix?: boolean, isLater?: boolean }[]} wanted `importPath` is the address of the library, and null is this very file. `isPrefix` is there for the name that a library as a whole goes by,
- *   and `isLater` for one that an app loads only when it needs it
+ * @param {{ component: string, importPath: string | null, isPrefix?: boolean, isLater?: boolean, isHidden?: boolean }[]} wanted `importPath` is the address of the library, and null is this very file. `isPrefix` is there for the name that a library as a whole goes by,
+ *   `isLater` for one that an app loads only when it needs it, and `isHidden` for a name that means something nearer where it is going to stand
  * @returns {Map<string, string>} what each of them is called here
  */
 export function addImports(s, mod, wanted = []) {
@@ -99,7 +101,7 @@ export function addImports(s, mod, wanted = []) {
   const { unit } = mod
   const locals = new Map()
   const lines = new Map()
-  for (const { component: name, importPath: uri, isPrefix, isLater = false } of wanted) {
+  for (const { component: name, importPath: uri, isPrefix, isLater = false, isHidden = false } of wanted) {
     locals.set(name, name)
     if (!uri) continue
     if (isPrefix) {
@@ -112,25 +114,25 @@ export function addImports(s, mod, wanted = []) {
     }
     const thing = libraries.named(libraries.where(uri, unit.path), name)
     const there = libraries.find(unit, name)
-    if (isSame(there, thing) || (there && !thing)) continue
+    if (!isHidden && (isSame(there, thing) || (there && !thing))) continue
     const known = unit.imports.find((line) => line.as && isSame(libraries.gives({ path: unit.path, imports: [line] }, name, line.as)?.thing, thing))
     if (known) {
       locals.set(name, `${known.as}.${name}`)
       continue
     }
     // Two things of one name cannot stand side by side, so one of them goes by the name of its library too.
-    const isTaken = Boolean(there) || mod.names.has(name)
-    const line = lines.get(uri) ?? { isTaken: false, names: [] }
-    lines.set(uri, { isTaken: line.isTaken || isTaken, names: [...line.names, name] })
+    const isApart = isHidden || Boolean(there) || mod.names.has(name)
+    const line = lines.get(uri) ?? { isApart: false, names: [] }
+    lines.set(uri, { isApart: line.isApart || isApart, names: [...line.names, name] })
   }
-  for (const [uri, { isTaken, names }] of [...lines].sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1))) {
+  for (const [uri, { isApart, names }] of [...lines].sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1))) {
     const file = libraries.where(uri, unit.path)
     const node = mod.importNodes.find((n) => !n.as && n.only.length && libraries.where(uriOf(n), unit.path) === file)
-    if (!isTaken && node) {
+    if (!isApart && node) {
       s.appendLeft(node.only.at(-1).end, names.map((name) => `, ${name}`).join(''))
       continue
     }
-    if (!isTaken) {
+    if (!isApart) {
       addLine(s, mod, uri, clashes(mod, file) ? ` show ${names.join(', ')}` : '')
       continue
     }
@@ -155,6 +157,37 @@ export function lackOf(mod, text) {
     if (!importPath) throw new EditError(`В этом файле нет ${name}, и где это взять, неизвестно.`)
     return [{ component: name, importPath }]
   })
+}
+
+/**
+ * A constant that is in no class goes by its file in a look, `lib__sizes.kGap`, and so it does in the code that an edit has just written. Here it gets the name that this file has for it, and an import where it has none.
+ * @param {import('magic-string').default} s
+ */
+export function nameConstants(s, mod) {
+  if (!/\blib_\w*\.\w/.test(mod.code)) return
+  const { libraries, uriOf } = librariesNow()
+  const taken = new Set(mod.unit.imports.map((line) => line.as))
+  /** @type {Map<string, { node: object, isHidden: boolean }[]>} */
+  const found = new Map()
+  const visit = (node, way) => {
+    const head = node.type === 'Member' && node.value.type === 'Name' && /^lib_/.test(node.value.name) && !taken.has(node.value.name) ? node.value.name : null
+    const home = head && libraries.find(mod.unit, head)
+    if (head && !isTaken(head, way) && (!home || home.sort === 'file')) {
+      if (!home?.fixed.has(node.name)) throw new EditError(`В проекте больше нет ${node.name}.`)
+      return void found.set(head, [...(found.get(head) ?? []), { node, isHidden: isTaken(node.name, way) }])
+    }
+    for (const child of children(node)) visit(child, [...way, node])
+  }
+  visit(mod.ast, [])
+  const own = new Set(libraries.libraryOf(mod.unit).map((unit) => unit.path))
+  for (const [head, places] of found) {
+    const { unit } = libraries.find(mod.unit, head)
+    const hidden = new Set(places.flatMap(({ node, isHidden }) => (isHidden ? node.name : [])))
+    if (own.has(unit.path) && hidden.size) throw new EditError(`Здесь именем ${[...hidden][0]} названо другое.`)
+    const importPath = own.has(unit.path) ? null : uriOf(libraries.libraryOf(unit)[0].path)
+    const locals = addImports(s, mod, [...new Set(places.map(({ node }) => node.name))].map((component) => ({ component, importPath, isHidden: hidden.has(component) })))
+    for (const { node } of places) s.overwrite(node.start, node.end, locals.get(node.name))
+  }
 }
 
 /** A library whose things are used without a name: `list.firstOrNull` comes with `package:collection`. */

@@ -8,7 +8,7 @@ import { children } from '../nodes.js'
 import { brokenBy } from './asserts.js'
 import { inForm, isMany, NOTHING, shownIn } from './forms.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
-import { addImports, isFromFar, lackOf, stringOf } from './imports.js'
+import { addImports, isFromFar, lackOf, nameConstants, stringOf } from './imports.js'
 import { markOf, written } from './lex.js'
 import { OF_FLUTTER } from './libraries.js'
 import { listIn } from './lists.js'
@@ -661,5 +661,6 @@ const isMoving = ({ type, changes = {} }) => ['insert', 'move', 'duplicate', 'wr
 export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
   const changed = withOwn(mod, withPairs(mod, change[edit.type](mod, edit), edit))
-  return checkAsserts(mod, withSureNames(mod, withImports(mod, isMoving(edit) ? withRoom(mod, changed, edit) : changed))).code
+  const named = inSteps(isMoving(edit) ? withRoom(mod, changed, edit) : changed, nameConstants)
+  return checkAsserts(mod, withSureNames(mod, withImports(mod, named))).code
 }

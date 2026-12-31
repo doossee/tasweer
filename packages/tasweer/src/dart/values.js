@@ -1,4 +1,5 @@
 // What the values of Dart code say of a look: sizes, colours, names out of a list. And the same the other way round.
+import { isOwn } from '../classes.js'
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
 import { isCounting } from './asserts.js'
@@ -159,13 +160,29 @@ function constantOf(path, at) {
   const value = thing?.fixed?.get(second)?.value
   return value ? { value, unit: thing.unit, home: thing } : null
 }
+/** Whether something around a place has taken a name for itself, so that it is not that of the file there. */
+export const isTaken = (name, way) => way.some((home) => home.type !== 'File' && madeBy(home).has(name))
+/**
+ * What a look calls that which the code there calls `path`: `AppColors.brand`, and `lib_ui_colors.kBrand` for a constant that is in no class. Both may stand behind the name that the file has given to a library.
+ * @param {string[]} path
+ */
+export function calledIn(path, at) {
+  const { libraries, scope, way, home } = at
+  if (!libraries || isTaken(path[0], way)) return path
+  if (home?.fixed.has(path[0])) return [home.name, ...path]
+  const prefix = scope.imports?.some(({ as }) => as === path[0]) ? path[0] : null
+  const names = prefix ? path.slice(1) : path
+  const thing = names.length ? libraries.find(scope, names[0], prefix) : null
+  if (thing?.sort !== 'value') return thing ? names : path
+  const head = libraries.host.headOf(thing.unit.path)
+  return head ? [head, ...names] : path
+}
 /** The same place for the value that a constant has. */
 const inside = ({ libraries }, { unit, home, code }) => ({ code, libraries, scope: unit, way: [], home })
 
 /** What a constant says, whatever constants it is made of. `say` reads the value. */
 function behind(path, at, say, deep) {
-  // Inside of a class its own constants go by their short names.
-  const found = (at.home && path.length === 1 && constantOf([at.home.name, path[0]], at)) || constantOf(path, at)
+  const found = constantOf(calledIn(path, at), at)
   if (!found || deep > DEEP) return null
   const { code, node } = valueOf(found.value)
   return node && say(node, inside(at, { ...found, code }), deep + 1)
@@ -220,7 +237,8 @@ export function numberOf(node, at, deep = 0) {
   if (path.join('.') === 'double.infinity') return Infinity
   const made = e.type === 'Name' ? madeOnce(e.name, at) : null
   if (made) return deep > DEEP ? null : numberOf(made.node, { ...at, way: made.way }, deep + 1)
-  return behind(path, at, numberOf, deep)
+  // What a widget is told may go by the name of a constant too.
+  return e.type === 'Name' && isTaken(e.name, at.way) ? null : behind(path, at, numberOf, deep)
 }
 
 const round = (n) => String(Math.round(n * 1000) / 1000)
@@ -235,10 +253,11 @@ export function sizeOf(node, at, sizes) {
   if (n === null || Number.isNaN(n)) return null
   if (n === Infinity) return 'full'
   const e = bare(node)
-  const path = e.type === 'Member' ? pathOf(e, at) : null
-  if (path?.length === 2 && constantOf(path, at)) {
-    sizes?.set(path.join('.'), n)
-    return path.join('.')
+  const path = e.type === 'Member' ? pathOf(e, at) : e.type === 'Name' ? [e.name] : null
+  const called = path && calledIn(path, at)
+  if (called?.length === 2 && constantOf(called, at)) {
+    sizes?.set(called.join('.'), n)
+    return called.join('.')
   }
   return round(n)
 }
@@ -249,13 +268,13 @@ export function sizeIn(value) {
   if (exact ?? /^-?[\d.]+$/.test(value)) return round(Number(exact ?? value))
   const [, amount, unit] = value.match(/^(-?\d[\d.]*?)\.([a-z]\w*)$/) ?? []
   if (UNITS.has(unit)) return `${round(Number(amount))}.${unit}`
-  if (/^[A-Z_]\w*\.\w+$/.test(value)) return value
+  if (/^([A-Z_]|lib_)\w*\.\w+$/.test(value)) return value
   throw new EditError('Такого размера во Flutter нет.')
 }
 /** Whether a piece of a look is known before the app runs. A size that grows with the screen is not, and what goes by a name may be made each time that it is asked for. */
 export function isSettled(text, { libraries, scope, abroad }) {
   if (isCounted(text)) return false
-  return [...text.matchAll(/(?<![\w$.])([A-Z_]\w*)\.(\w+)(?!\w*\()/g)].every(([, home, key]) => (libraries.find(scope, home) ?? abroad?.(home))?.fixed?.get(key)?.isConst ?? true)
+  return [...text.matchAll(/(?<![\w$.])((?:[A-Z_]|lib_)\w*)\.(\w+)(?!\w*\()/g)].every(([, home, key]) => (libraries.find(scope, home) ?? abroad?.(home))?.fixed?.get(key)?.isConst ?? true)
 }
 
 /** The name that is chosen from a list: `TextAlign.center` or `.center`. */
@@ -339,9 +358,10 @@ export function colorOf(node, at, colors, deep = 0) {
     const own = madeOnce(path[0], at)
     if (own && deep < DEEP) return colorOf(own.node, { ...at, way: own.way }, colors, deep + 1)
   }
-  const isKnown = /^[A-Z]/.test(path[0]) && (path.length === 2 || (path.length === 3 && /^shade\d+$/.test(path[2]))) && constantOf(path.slice(0, 2), at)
+  const called = calledIn(path, at)
+  const name = called.join('.')
+  const isKnown = isOwn(name) && (called.length === 2 || (called.length === 3 && /^shade\d+$/.test(called[2]))) && constantOf(called.slice(0, 2), at)
   if (!isKnown) return null
-  const name = path.join('.')
   if (colors && !colors.has(name)) colors.set(name, solid(name, at))
   return name
 }
@@ -365,7 +385,11 @@ export function solid(name, at, deep = 0) {
     const usual = made?.name === 'CupertinoDynamicColor' ? argOf(made.call, 'color')?.value : null
     const value = colorOf(usual ?? node, inner, null, n)
     if (!value) return null
-    return value.startsWith('[') ? solidOf(value) : value.includes('.') && n < DEEP ? solid(value, inner, n + 1) : null
+    if (value.startsWith('[')) return solidOf(value)
+    // Another constant, or so much of it: `Colors.black.withValues(alpha: 0.1)`.
+    const [other, share] = value.split('/')
+    const whole = other.includes('.') && n < DEEP ? solid(other, inner, n + 1) : null
+    return whole && share ? whole.slice(0, 7) + hex((Number(share) / 100) * (parseInt(whole.slice(7) || 'FF', 16))) : whole
   }
   return behind([home, key], at, say, deep)
 }
@@ -440,7 +464,7 @@ export function colorIn(value, at) {
   if (name === 'transparent') return { text: 'Colors.transparent', isConst: true }
   const tail = share && share !== '100' ? shared(at, Number(share)) : ''
   if (isRole(name)) return { text: themed(BESIDE_SCHEME.has(name) ? [name] : ['colorScheme', name], at) + tail, isConst: false }
-  if (!/^[A-Z]\w*(\.\w+){1,3}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
+  if (!isOwn(name) || !/^\w+(\.\w+){1,3}$/.test(name)) throw new EditError('Такого цвета во Flutter нет.')
   if (addedAs(name, at)) return { text: themed(name.split('.'), at) + tail, isConst: false }
   return { text: name + tail, isConst: !tail && name.split('.').length === 2 }
 }

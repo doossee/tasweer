@@ -1,4 +1,5 @@
 // Writes into what one widget is told, wherever a value stands in it: `decoration: BoxDecoration(color: …)`.
+import { isOwn } from '../classes.js'
 import { EditError } from '../errors.js'
 import { indentAt, step } from '../layout.js'
 import { freeNames, homeOf } from './names.js'
@@ -138,7 +139,7 @@ export class Pen {
     const above = way.slice(0, -1)
     if (isUsual(way)) {
       // A shade of a colour is no constant by its name, but one by its number.
-      const shade = /^[A-Z]\w*\.\w+\.shade\d+$/.test(written.text) ? solid(written.text, this.at) : null
+      const shade = isOwn(written.text) && /^\w+\.\w+\.shade\d+$/.test(written.text) ? solid(written.text, this.at) : null
       const once = written.isConst ? written.text : [written.text, ...sameAs(written.text), ...(shade ? [colorIn(`[${shade}]`, this.at).text] : [])].find((text) => this.#isOnce(text))
       return once === undefined ? this.#loosen(node, written.text) : this.#over(real(node), this.worded({ text: once, isConst: true }, above))
     }

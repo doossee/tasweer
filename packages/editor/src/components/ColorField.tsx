@@ -10,7 +10,7 @@ import { Swatch } from "@/components/ui/swatch"
 import { CALLED } from "@/lib/called"
 import { hexOf, paint, rgbOf, type Rgb } from "@/lib/colors"
 import { isApp } from "@/lib/flutter"
-import { colorWords, inCode, namesake } from "@/lib/names"
+import { colorWords, inCode, namesake, wordsAmong } from "@/lib/names"
 import { SkinContext } from "@/lib/skin"
 import { cn } from "@/lib/utils"
 import { colorName, isToken } from "tasweer/classes"
@@ -62,7 +62,8 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   const [red, green, blue, alpha] = rgbOf(color)
   /** `Colors.teal` is a colour of Flutter, and no app can make another one of it. */
   const whole = chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
-  const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : colors.length ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
+  const wordsOf = wordsAmong(colors)
+  const taken = same ? wordsOf(same) : seen === NOTHING ? "нет" : colors.length ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
   return (
     <Popover defaultOpen={fresh} onOpenChange={(open) => (setTurning(false), open || onPreview?.(null))}>
       <PopoverTrigger asChild>
@@ -71,9 +72,9 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             {value || seen !== NOTHING ? <Swatch color={color} /> : <Palette />}
           </Button>
         ) : (
-          <RowButton aria-label={label} title={inCode(value ? colorWords(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isToken(value, colors) && "border-custom")}>
+          <RowButton aria-label={label} title={inCode(value ? wordsOf(value) : taken, value || same || taken)} className={cn("justify-between border bg-input px-2.5 text-foreground", value && colors.length > 0 && !isToken(value, colors) && "border-custom")}>
             <Swatch color={color} />
-            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? colorWords(value) : shown || taken}</span>
+            <span className={cn("flex-1 truncate", !value && "text-muted-foreground")}>{value ? wordsOf(value) : shown || taken}</span>
             <ChevronDown className="text-muted-foreground" />
           </RowButton>
         )}
@@ -92,9 +93,9 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
         )}
         {!turning && colors.map((c) => (
           <PopoverClose asChild key={c}>
-            <RowButton aria-selected={c === token} title={inCode(colorWords(c), c)} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
+            <RowButton aria-selected={c === token} title={inCode(wordsOf(c), c)} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
               <Swatch color={resolveColor(c)} />
-              <span className="truncate">{colorWords(c)}</span>
+              <span className="truncate">{wordsOf(c)}</span>
             </RowButton>
           </PopoverClose>
         ))}

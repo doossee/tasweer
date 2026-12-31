@@ -1,9 +1,10 @@
 // How a text looks. What it is told is a style in layers: one that has a name, `titleLarge` of the theme, or one that the code makes,
 // `GoogleFonts.inter(fontSize: 16)`, and what is changed in it on the way to the text, `titleLarge?.copyWith(fontSize: 20)`.
+import { isOwn } from '../classes.js'
 import { children } from '../nodes.js'
 import { elsewhere, follow, isPlain, needed } from './pen.js'
 import { isPicked, isTold, markOf, placed, real } from './told.js'
-import { addedAs, argOf, bare, canBeConst, chosenIn, isSure, madeIn, pathOf, placesOf, textOf, themed, typeAround, valueOf } from './values.js'
+import { addedAs, argOf, bare, calledIn, canBeConst, chosenIn, isSure, madeIn, pathOf, placesOf, textOf, themed, typeAround, valueOf } from './values.js'
 import { color, named, number, size, weight } from './measures.js'
 
 /**
@@ -64,7 +65,10 @@ const argAt = ({ call, names }, property) => {
 function typeOf(node, at) {
   const path = pathOf(node, at)
   if (!path) return null
-  if (path[0] !== 'Theme') return path.length === 2 && /^[A-Z]/.test(path[0]) ? path.join('.') : null
+  if (path[0] !== 'Theme') {
+    const called = calledIn(path, at)
+    return called.length === 2 && isOwn(called.join('.')) ? called.join('.') : null
+  }
   if (path[1] === 'textTheme') return path.length === 3 ? path[2] : null
   // The rest of the theme are parts that the app has made, by their classes.
   const name = path.slice(1).join('.')
@@ -87,7 +91,7 @@ function isOpen(node, at) {
   return Boolean(widget && at.libraries?.find(at.scope, widget.name)?.fields?.get(e.name)?.kind.maybe)
 }
 function typeIn(value, at) {
-  if (/^[a-z]/.test(value)) return { text: themed(['textTheme', value], at), isConst: false, isMaybe: true }
+  if (!isOwn(value)) return { text: themed(['textTheme', value], at), isConst: false, isMaybe: true }
   const kind = addedAs(value, at)
   return kind ? { text: themed(value.split('.'), at), isConst: false, isMaybe: kind.maybe } : { text: value, isConst: true, isMaybe: false }
 }

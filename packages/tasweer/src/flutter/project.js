@@ -85,6 +85,9 @@ export function findUi(files) {
   return best?.[0] ?? null
 }
 
+/** What a look puts before a constant that is in no class: `lib__ui__sizes` for `lib/ui/sizes.dart`. */
+const headOf = (file) => file.replace(/\.dart$/, '').split('/').map((part) => part.replace(/\W+/g, '_')).join('__')
+
 export class FlutterProject extends Project {
   /** @param {ConstructorParameters<typeof Project>[0]} about */
   constructor(about) {
@@ -97,6 +100,7 @@ export class FlutterProject extends Project {
       read: (file) => this.lib.texts.get(file) ?? (this.isInside(file) ? null : readText(file)),
       isFixed: (file) => !this.isInside(file) && !this.lib.near?.some((dir) => file.startsWith(dir)),
       libOf: (file) => (this.isInside(file) ? this.src : (this.lib.packages?.libOf(file) ?? null)),
+      headOf: (file) => (this.isInside(file) ? headOf(this.rel(file)) : null),
     })
     this.learn()
     this.foundUi = about.options?.ui ?? findUi(this.filesLike(/\.dart$/))
@@ -184,7 +188,7 @@ export class FlutterProject extends Project {
 
   /** The parser asks what is known of the project that it reads for. */
   introduce() {
-    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide() })
+    knowProject({ libraries: this.libraries, root: this.root, name: this.name, way: this.takes.way, homes: (name) => this.home(name), uriOf: (file) => this.uriOf(this.rel(file)), addressOf: (set) => this.addressOfSet(set), isSliver: (thing) => this.isSliver(thing), counts: () => this.counts(), fields: () => this.fields(), copiesOf: (thing, unit) => this.copiesOf(thing, unit), wide: () => this.wide() })
   }
   parse(rel, code) {
     this.introduce()

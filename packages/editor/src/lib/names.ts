@@ -78,6 +78,7 @@ const COLORS: Record<string, string> = {
   // FlutterFlow calls them so.
   primaryText: "Основной текст", secondaryText: "Второстепенный текст", primaryBackground: "Фон страниц", secondaryBackground: "Фон карточек",
   ground: "Фон", ink: "Текст", line: "Линии", brand: "Фирменный", alternate: "Другой", divider: "Разделитель", overlay: "Затемнение", shadow: "Тень", surface: "Поверхность", sidebar: "Боковое меню", chart: "График",
+  link: "Ссылки", icon: "Иконки", button: "Кнопки", header: "Шапка", price: "Цена", discount: "Скидка", rating: "Рейтинг", star: "Звёзды", favorite: "Избранное", hint: "Подсказки", disabled: "Недоступное",
   white: "Белый", black: "Чёрный", transparent: "Прозрачный", current: "Как текст", inherit: "Как вокруг", text: "Текст",
 }
 /** Those that Material has in stock for any app: `Colors.teal`. */
@@ -183,10 +184,14 @@ function tintWords(token: string): string | null {
   return tint && tint + (step ? ` ${step}` : "")
 }
 
-/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. A file may have `kBrandColor` without any class. */
-const inClass = (token: string) =>
-  /^[A-Z]\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ")
-  : token.replace(/^k([A-Z])(?=\w*Color$)/, (_, first: string) => first.toLowerCase())
+/** A constant that is in no class has its file before the dot, `lib__ui__colors.kBrand`, and the code calls it `kBrand`. */
+export const codeName = (name: string) => name.replace(/(^|-)lib_\w*\./, "$1")
+/** The class that has a colour, or the file of one that is in no class. */
+const homeOfColor = (name: string) => name.match(/^((?:[A-Z]|lib_)\w*)\./)?.[1].split("__").at(-1)
+/** `AppColors.brand` is a colour by the name that a class has for it, and `AppTheme.colors.brand` has it in a part of that. */
+const unhomed = (token: string) => (/^([A-Z]|lib_)\w*\./.test(token) ? token.replace(/^\w+\./, "").replace(/^(colors?|palette)\./, "").replace(/\.shade/, " ") : token)
+/** The same without the letter that some put before all their constants: `kBrandColor`. */
+const inClass = (token: string) => unhomed(token).replace(unhomed(token) === token ? /^k([A-Z])(?=\w*Color$)/ : /^k([A-Z])/, (_, first: string) => first.toLowerCase())
 /** "primary/90", or a colour that is written out: "[#ff5500]". */
 export function colorWords(value: string) {
   const [written, opacity] = value.split("/")
@@ -198,8 +203,19 @@ export function colorWords(value: string) {
   const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
-  const name = stockWords(written) ?? partWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : (tintWords(token) ?? token.replace(/^\[(.+)\]$/, "$1")))
+  const name = stockWords(written) ?? partWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : (tintWords(token) ?? unhomed(written).replace(/^\[(.+)\]$/, "$1")))
   return opacity ? `${name} ${opacity}%` : name
+}
+
+/** What each of several colours is called. The theme of an app and the project itself may both have one for the same thing, and then the second one says where it is from too: "Поверхность (AppColors)". */
+export function wordsAmong(names: string[]): (value: string) => string {
+  const times = new Map<string, number>()
+  for (const words of names.map(colorWords)) times.set(words, (times.get(words) ?? 0) + 1)
+  return (value) => {
+    const [name] = value.split("/")
+    const home = times.get(colorWords(name))! > 1 && homeOfColor(name)
+    return colorWords(value) + (home ? ` (${home})` : "")
+  }
 }
 
 /** `onSurface`, `muted-foreground`, `primaryText` */
@@ -225,4 +241,4 @@ export const cornerName = (name: string) => known(CORNERS, name) ?? (name || "О
 export const rawName = (name: string) => name.replace(/^--(color-)?/, "")
 
 /** For the tooltip of such words: what the code calls it, and what the developers have written about it. */
-export const inCode = (said: string, code: string | number, note?: string) => [said !== String(code) && code, note].filter(Boolean).join(": ") || undefined
+export const inCode = (said: string, code: string | number, note?: string) => [said !== codeName(String(code)) && codeName(String(code)), note].filter(Boolean).join(": ") || undefined

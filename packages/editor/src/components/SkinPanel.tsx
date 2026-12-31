@@ -12,7 +12,7 @@ import { CALLED } from "@/lib/called"
 import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/colors"
 import { isApp, turnDark } from "@/lib/flutter"
 import { pressOf } from "@/lib/keys"
-import { colorWords, cornerName, inCode, rawName } from "@/lib/names"
+import { colorWords, cornerName, inCode, rawName, wordsAmong } from "@/lib/names"
 import { cssOf, groundUnder, isStyles, namedOn, onPage, shownOn, themeOn, type Trial } from "@/lib/skin"
 import type { Tree } from "@/lib/tree"
 import { cn } from "@/lib/utils"
@@ -143,11 +143,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
   if (!theme || !skin.colors.length) return <PanelNote className="p-4">Цвета {isApp ? "этого приложения" : "этого сайта"} записаны не в одном месте, поэтому сразу все их не поменять. Попросите об этом Claude в чате.</PanelNote>
 
   const isOne = skin.themes.length < 2
-  /** The theme of an app and the project itself may both have a colour for the same thing, and then the second one goes by its class too: "Поверхность (AppColors)". */
-  const wordsOf = ({ name }: SkinColor) => {
-    const [words, home] = [colorWords(name), name.match(/^([A-Z]\w*)\./)?.[1]]
-    return home && colors.some((one) => one.name !== name && colorWords(one.name) === words) ? `${words} (${home})` : words
-  }
+  const wordsOf = wordsAmong(colors.map(({ name }) => name))
   const save = async (edit: Token) => {
     await onChange(edit)
     onTry(null)
@@ -160,7 +156,7 @@ export function SkinPanel({ model, page, asked, onTry, onChange, onDrop, onLeave
     const isOpen = opened === color.name
     const mine = edited(value.at)
     const inPalette = isStyles(place) ? [] : paletteOf(skin, value.of)
-    const words = wordsOf(color)
+    const words = wordsOf(color.name)
     const about = { name: color.name, ...(!isOne && !(isApp && isShared(color)) && { theme: theme.name }) }
     const put = (text: string) => save({ type: "token", file: place.file, way: place.way, value: text, ...about, ...(also.length && { also: also.map(({ file, way }) => ({ file, way })) }) })
     const textOf = (rgb: Rgb) => (isStyles(place) ? writtenLike(rgb, value.color, color.within) : hexOf(rgb))
