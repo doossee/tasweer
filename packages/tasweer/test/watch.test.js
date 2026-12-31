@@ -63,4 +63,13 @@ test('то, о чём система промолчала, пока готови
   for (let i = 0; i < 40 && !seen.length; i++) await wait(25)
   assert.deepEqual(seen.toSorted(), ['add d.txt', 'change a.txt', 'unlink b.txt'])
   assert.deepEqual(watcher.files().map((file) => path.basename(file)).sort(), ['a.txt', 'c.txt', 'd.txt'])
+
+  // Nobody has to wait for that.
+  seen.length = 0
+  fs.writeFileSync(path.join(root, 'c.txt'), 'третий')
+  fs.rmSync(path.join(root, 'd.txt'))
+  watcher.look()
+  assert.deepEqual(seen, ['unlink d.txt', 'change c.txt'])
+  watcher.look()
+  assert.equal(seen.length, 2, 'об одном и том же дважды не говорят')
 })

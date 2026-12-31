@@ -22,7 +22,7 @@ const stampOf = (file) => {
 /**
  * @param {string} root
  * @param {(event: 'add' | 'change' | 'unlink', file: string) => void} seen
- * @returns {{ files(): string[], close(): void }} `files` are those that are there now
+ * @returns {{ files(): string[], look(): void, close(): void }} `files` are those that are there now, and `look` finds at once what the system has not told of yet
  */
 export function watch(root, seen) {
   const known = new Map()
@@ -95,6 +95,7 @@ export function watch(root, seen) {
   open(root)
   return {
     files: () => [...known.keys()],
+    look: lookAgain,
     close() {
       for (const timer of waiting.values()) clearTimeout(timer)
       forget()
