@@ -16,6 +16,7 @@ import { HERE, LOST, PAGE, pageModule } from './phrases.js'
 import { needsReload } from './reload.js'
 import { editorOf } from './registry.js'
 import { shim } from './remote.js'
+import { stylesOf } from './sfc.js'
 import { STYLES } from './skin.js'
 import { decoded, isPicture } from './sources.js'
 import { samplesModule, stageModule } from './stage.js'
@@ -220,7 +221,15 @@ export default function tasweer(given = {}, chosen = false, site = null) {
         if (asked && (asked !== 'raw' || project.isModule(rel))) return
         const from = desk.page
         if (!from.trial.has(rel) && !from.edits.some((e) => e.file === rel)) return
-        if (project.isModule(rel)) return project.exists(rel) ? undefined : ''
+        if (project.isModule(rel)) {
+          if (!project.exists(rel)) return ''
+          // Vue cuts them out of what it has read of the file last. After a change on the disk that is without the drafts.
+          const [, n] = (/\.vue$/.test(rel) && id.match(/[?&]vue&type=style&index=(\d+)/)) || []
+          const mod = n && !/[?&]src=/.test(id) ? project.readOrNull(rel) : null
+          if (!mod) return
+          from.follow(new Map([[rel, mod]]))
+          return stylesOf(from.shown(mod).code)[n] ?? undefined
+        }
         const text = from.shownText(rel)
         if (asked) return `export default ${JSON.stringify(text)}`
         // Vite looks for the pictures of a stylesheet on the disk.
