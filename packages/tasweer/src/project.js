@@ -41,7 +41,7 @@ import { isPicture, names } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { readAs } from './sveltefile.js'
-import { stockOf, themeOf } from './theme.js'
+import { stockOf, themeOf, withUsual } from './theme.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
 export const newId = () => randomBytes(4).toString('hex')
@@ -1011,7 +1011,8 @@ export class Project {
     const css = file ? readCss(file) : ''
     const on = this.hasTailwind()
     if (this.steps?.css !== css || this.steps.value.on !== on) {
-      const value = { ...themeOf(this.root, css), on }
+      const found = themeOf(this.root, css)
+      const value = { ...(on ? found : withUsual(found)), on }
       knowSizes(Object.keys(value.text))
       // With other names of sizes a class may mean something else.
       seen.clear()
