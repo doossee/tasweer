@@ -114,7 +114,7 @@ const classOf = (members, { before = '', name = 'Page' } = {}) => `import 'packa
 const BUILD = (body) => `  @override\n  Widget build(BuildContext context) {\n${body}\n  }`
 
 test('блок не уходит туда, где нет того, что он берёт у кода вокруг', async () => {
-  const lacks = (name) => ({ message: `Блок использует данные, которых в этом месте нет: ${name}.` })
+  const lacks = (name) => ({ message: `Этот блок показывает данные (${name}), а здесь их нет.` })
   // The number of a thing in a list is a name like others.
   await assert.rejects(edited(`Column(children: [Text('а'), ListView.builder(itemCount: 3, itemBuilder: (context, index) => Center(child: Text(names[index])))])`, move('Text', 1, (at) => ({ before: at('Text') })), { before: `    final names = ['а', 'б'];\n` }), lacks('index'))
   // A variable has no value before it is given one.
@@ -247,9 +247,9 @@ test('скопированные блоки с данными своего эк�
   assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') })), both)
   // It is the same list also when it has got another look by then.
   assert.equal(await pasted(lists, ['Text', 'Text'], (at) => ({ after: at('Divider') }), (at) => ({ type: 'class', target: at('ListView.builder'), changes: { '/p': 'p-3' } })), both.replace(')), ListView', '), padding: const EdgeInsets.all(3)), ListView'))
-  await assert.rejects(pasted(lists, ['Text'], (at) => ({ after: at('Card') })), { message: 'Блок использует данные, которых в этом месте нет: index.' })
+  await assert.rejects(pasted(lists, ['Text'], (at) => ({ after: at('Card') })), { message: 'Этот блок показывает данные (index), а здесь их нет.' })
 
   const loops = `    return Column(children: [for (final title in titles) Column(children: [Text(title), Divider()]), ...titles.map((title) => Card(child: Text(title)))]);`
   assert.equal(await pasted(loops, ['Text', 'Text'], (at) => ({ after: at('Divider') })), loops.replace('Divider()', 'Divider(), Text(title), Text(title)'))
-  await assert.rejects(pasted(loops, ['Text'], (at) => ({ into: at('Card') })), { message: 'Блок использует данные, которых в этом месте нет: title.' })
+  await assert.rejects(pasted(loops, ['Text'], (at) => ({ into: at('Card') })), { message: 'Этот блок показывает данные (title), а здесь их нет.' })
 })

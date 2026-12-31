@@ -1,5 +1,5 @@
-import { useContext } from "react"
-import { ChevronDown, Palette, SwatchBook } from "lucide-react"
+import { useContext, useState } from "react"
+import { ArrowLeft, ChevronDown, Palette, SwatchBook } from "lucide-react"
 
 import { ColorPicker } from "@/components/ColorPicker"
 import { PickList } from "@/components/StepField"
@@ -32,6 +32,8 @@ type Props = {
   /** Open from the start. */
   fresh?: boolean
   colors: string[]
+  /** What the chosen name stands for can be another colour, for all who go by it. */
+  onTurn?: { label: string; color: string; onTry(color: Rgb): void; onChange(color: Rgb): void }
   resolveColor(token: string): string
   /** The pointer is on a colour, and it may be tried on the page. */
   onPreview?(value: string | null): void
@@ -47,8 +49,9 @@ const loose = (color: Rgb) => `[${hexOf(color)}]`
  * Picks a colour token. A site that has names for its colours gets no free input on purpose: what a token looks like is changed for the whole site at once.
  * One that has none would have nothing to choose from.
  */
-export function ColorField({ label, title, look = "field", ink = false, value, now, shown, kept, fresh, colors, resolveColor, onPreview, onChange }: Props) {
+export function ColorField({ label, title, look = "field", ink = false, value, now, shown, kept, fresh, colors, onTurn, resolveColor, onPreview, onChange }: Props) {
   const openSkin = useContext(SkinContext)
+  const [turning, setTurning] = useState(false)
   const token = colorName(value)
   const known = colors.includes(token)
   // What it has from the blocks around goes by the name of its token too.
@@ -61,7 +64,7 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
   const whole = chosen && /^(Cupertino)?Colors\./.test(chosen) ? undefined : chosen
   const taken = same ? colorWords(same) : seen === NOTHING ? "нет" : colors.length ? "не из дизайн-системы" : hexOf([red, green, blue, alpha])
   return (
-    <Popover defaultOpen={fresh} onOpenChange={(open) => open || onPreview?.(null)}>
+    <Popover defaultOpen={fresh} onOpenChange={(open) => (setTurning(false), open || onPreview?.(null))}>
       <PopoverTrigger asChild>
         {look === "bare" ? (
           <Button variant="ghost" size="icon-sm" aria-label={label} title={title}>
@@ -76,7 +79,18 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
         )}
       </PopoverTrigger>
       <PickList align="end" className="w-60" onPointerLeave={() => onPreview?.(null)}>
-        {colors.map((c) => (
+        {turning && onTurn && (
+          <>
+            <RowButton onClick={() => setTurning(false)}>
+              <ArrowLeft className="text-muted-foreground" />
+              {onTurn.label}
+            </RowButton>
+            <div className="p-1.5">
+              <ColorPicker color={rgbOf(onTurn.color)} onTry={onTurn.onTry} onChange={onTurn.onChange} />
+            </div>
+          </>
+        )}
+        {!turning && colors.map((c) => (
           <PopoverClose asChild key={c}>
             <RowButton aria-selected={c === token} title={inCode(colorWords(c), c)} onPointerEnter={() => onPreview?.(c)} onFocus={() => onPreview?.(c)} onClick={() => onChange(c)}>
               <Swatch color={resolveColor(c)} />
@@ -95,7 +109,15 @@ export function ColorField({ label, title, look = "field", ink = false, value, n
             <RowButton onClick={() => onChange(null)}>Убрать цвет</RowButton>
           </PopoverClose>
         )}
-        {openSkin && colors.length > 0 && (
+        {onTurn && !turning && (
+          <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={() => onPreview?.(null)}>
+            <RowButton onClick={() => setTurning(true)}>
+              <SwatchBook className="text-muted-foreground" />
+              {onTurn.label}
+            </RowButton>
+          </div>
+        )}
+        {openSkin && colors.length > 0 && !onTurn && (
           <div className="sticky -bottom-1.5 -mx-1.5 mt-1 -mb-1.5 border-t bg-popover p-1.5" onPointerEnter={() => onPreview?.(null)}>
             <PopoverClose asChild>
               <RowButton title={whole && `Изменить «${colorWords(whole)}» сразу везде`} onFocus={() => onPreview?.(null)} onClick={() => openSkin(whole)}>

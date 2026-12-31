@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, meant, partAt, reachable, readTree, sameTree, sentFrom } = await import('../src/lib/tree.ts')
+const { around, aroundAll, besides, homesOf, isAsleep, isFrame, isProse, linesOf, meant, partAt, reachable, readTree, sameTree, sentFrom, toldAt } = await import('../src/lib/tree.ts')
 const { insidesOf, layerRows } = await import('../src/lib/layers.ts')
 const { partOf, timesSeen } = await import('../src/lib/words.ts')
 
@@ -207,29 +207,56 @@ test('what opens a window is the button there, not the trigger around it, and a 
 /** What React keeps on the element that it has been given. */
 const rootOf = (child) => ({ __reactContainer$1: { stateNode: { current: { child } } } })
 
-test('a part that a component has given its own id is no copy of it, and a component that stands in itself is one', () => {
-  /** React's own notes about a page: `[type, id, made by, ...inside]`, where a string is a tag. */
+/** React's own notes about a page: `[name, type, id, made by, ...inside]`, where a type that is a string is a tag. */
+function notesOf(page) {
   const fibers = {}
-  const read = ([name, type, id, by, ...inside]) => {
+  const read = ([name, type, id, by, ...inside], outer = null) => {
     const isTag = typeof type === 'string'
-    const fiber = { tag: isTag ? 5 : 0, type, memoizedProps: { 'data-tsv': id }, stateNode: isTag ? { name } : null, _debugOwner: fibers[by] ?? null, child: null, sibling: null }
+    const fiber = { tag: isTag ? 5 : 0, type, memoizedProps: { 'data-tsv': id }, stateNode: isTag ? { name } : null, _debugOwner: fibers[by] ?? null, return: outer, child: null, sibling: null }
     fibers[name] = fiber
-    const all = inside.map(read)
+    const all = inside.map((one) => read(one, fiber))
     all.forEach((one, i) => (one.sibling = all[i + 1] ?? null))
     fiber.child = all[0] ?? null
     return fiber
   }
+  return { querySelector: () => null, querySelectorAll: () => [rootOf(read(page))] }
+}
+
+test('a part that a component has given its own id is no copy of it, and a component that stands in itself is one', () => {
   const [Question, Answer] = [() => {}, () => {}]
-  const page = read(['page', 'div', 'page', null,
+  const { byId, byDom } = readTree(notesOf(['page', 'div', 'page', null,
     ['question', Question, 'one', null, ['head', 'h3', 'head', 'question', ['button', 'button', 'one', 'question', ['words', 'b', 'words', 'question']]]],
     ['answer', Answer, 'two', null, ['li', 'li', 'li', 'answer', ['under', Answer, 'reply', 'answer', ['li-under', 'li', 'li', 'under', ['deep', Answer, 'reply', 'under', ['li-deep', 'li', 'li', 'deep']]]]]],
-  ])
-  const { byId, byDom } = readTree({ querySelector: () => null, querySelectorAll: () => [rootOf(page)] })
+  ]))
   const [question, part] = byId.get('one')
   assert.deepEqual([question.of, part.of], [undefined, question])
   assert.deepEqual([question, part].map(({ doms }) => doms.map((dom) => dom.name)), [['head'], ['button']])
   assert.equal(byDom.get(part.doms[0]), part)
   assert.deepEqual(['reply', 'li', 'head'].map((id) => byId.get(id).map((n) => Boolean(n.of))), [[false, false], [false, false, false], [false]])
+})
+
+test('a component that hands all it is told on to another one stands on the page as both', () => {
+  const [Send, Button, kept] = [() => {}, () => {}, {}]
+  kept.type = Button
+  const el = (id, owner, component, props = {}, dynamic = []) => [id, { id, owner, component, props, dynamic }]
+  const site = {
+    components: { Send: { hands: 'start' }, Button: { hands: 'root' } },
+    elements: Object.fromEntries([el('page', 'Page', null), el('send', 'Page', 'Send', { size: 'lg' }, ['disabled']), el('start', 'Send', 'Button', { size: 'sm', variant: 'outline', disabled: true }, ['onClick']), el('root', 'Button', null)]),
+  }
+  /** `<Send size="lg" />`, its `<Button size="sm" {...props}>`, and the `<button {...props}>` of that. All three say that they are `send`. */
+  const page = (...made) => ['page', 'div', 'page', null, ['one', Send, 'send', null, made.reduceRight((inside, type, i) => [`${i}`, type, 'send', 'one', ...(inside ? [inside] : [])], null)]]
+  for (const made of [[Button, 'button'], [kept, Button, 'button']]) {
+    const { byId, byDom } = readTree(notesOf(page(...made)), site)
+    const [[send], [start]] = [byId.get('send'), byId.get('start')]
+    assert.deepEqual([byId.get('send').length, byId.get('start').length, byId.has('root')], [1, 1, false])
+    assert.deepEqual([start.parent, send.parent.id, byDom.get(send.doms[0]), send.doms[0]], [send, 'page', start, start.doms[0]])
+    // What the copy is told wins over what the component says itself.
+    const { props, dynamic } = toldAt(site, start)
+    assert.deepEqual([props, dynamic], [{ size: 'lg', variant: 'outline' }, ['onClick', 'disabled']])
+    assert.equal(toldAt(site, send), site.elements.send)
+  }
+  // Where the code does not say so, it is one block.
+  assert.deepEqual([...readTree(notesOf(page(Button, 'button')), { ...site, components: { Send: {}, Button: {} } }).byId.keys()], ['page', 'send'])
 })
 
 test('the chosen option in a field is known by the option that it comes from', () => {
@@ -240,6 +267,24 @@ test('the chosen option in a field is known by the option that it comes from', (
   assert.deepEqual(sentFrom(words([text], [tag], [portal], [component, 'window'])), [], 'a window of the site holds words of its own')
   assert.deepEqual(sentFrom(words([text], [component, 'button'], [tag, 'button'])), [])
   assert.deepEqual(sentFrom({}), [], 'not made by React')
+})
+
+test('an axis has its words with it, though a chart draws them in another layer', () => {
+  const [svg, words] = [{ localName: 'svg' }, { localName: 'g' }]
+  const drawn = (localName) => ({ localName, ownerSVGElement: svg })
+  const [box, line, label, tip] = [{ localName: 'div' }, drawn('line'), drawn('text'), { localName: 'div' }]
+  const fiber = (tag, more) => ({ tag, type: 'x', memoizedProps: null, child: null, sibling: null, stateNode: null, ...more })
+  /** What stands in the axis itself, and then what it shows in another place. */
+  const page = (to, shown) => {
+    const portal = fiber(4, { stateNode: { containerInfo: to }, child: fiber(5, { stateNode: shown }) })
+    const axis = fiber(0, { memoizedProps: { 'data-tsv': 'axis' }, child: fiber(5, { stateNode: line, child: portal }) })
+    const chart = fiber(5, { memoizedProps: { 'data-tsv': 'chart' }, stateNode: box, child: fiber(5, { stateNode: svg, child: axis }) })
+    return readTree({ querySelector: () => null, querySelectorAll: () => [rootOf(chart)] })
+  }
+  const inside = page({ ...words, ownerSVGElement: svg }, label)
+  assert.deepEqual([inside.byId.get('axis')[0].doms, inside.byId.get('chart')[0].doms, inside.byDom.get(label).id], [[line, label], [box], 'axis'])
+  // A window over the page is no part of the drawing.
+  assert.deepEqual(page({ localName: 'body' }, tip).byId.get('axis')[0].doms, [line])
 })
 
 test('a page that has come from the server is asleep until its app knows every block of it', () => {
@@ -283,4 +328,19 @@ test('a page in Markdown only names its layout, and what that lays out can be pr
   assert.deepEqual([picked(bar), picked(main)], ['header', 'main'])
   assert.equal(reachable(site, main, null), null, 'сам макет закрыт: им пользуются и другие страницы')
   assert.equal(picked(null), undefined)
+})
+
+test('a block that the data repeats comes with all of its lines, its own first', () => {
+  const node = (id, parent, more) => {
+    const one = { id, parent, children: [], ...more }
+    parent?.children.push(one)
+    return one
+  }
+  const list = node('list', null)
+  const [first, second, drawn, third] = [node('line', list), node('line', list), node('line', list, { of: {} }), node('line', list)]
+  const foot = node('foot', list)
+  assert.deepEqual(linesOf(node('words', second)), [second, first, third])
+  // Another place that shows the same one is no line of the list.
+  assert.ok(!linesOf(first).includes(drawn))
+  assert.deepEqual(linesOf(foot), [])
 })

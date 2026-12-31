@@ -116,7 +116,7 @@ test('moves that would break the code are refused', () => {
   assert.throws(() => run(move('i', { before: el('h1').id })), EditError)
   const local = parseModule('t.tsx', 'const A = ({ a }) => <p><b>{a}</b></p>\nconst B = () => <i><u>1</u></i>\n')
   const [, b, i, u] = [...local.elements.keys()]
-  assert.throws(() => render(local, [{ type: 'move', id: b, place: { into: i } }]), /: a\./)
+  assert.throws(() => render(local, [{ type: 'move', id: b, place: { into: i } }]), /данные \(a\)/)
   assert.match(render(local, [{ type: 'move', id: u, place: { after: b } }]).code, /\{a\}<\/b><u>1<\/u><\/p>/)
   assert.throws(() => run({ type: 'remove', id: el('main').id }), EditError)
 })
@@ -477,7 +477,7 @@ test('a place is tried without a trace', async () => {
   const id = (tag) => Object.values(elements).find((e) => e.tag === tag).id
   const tried = (tag, place) => p.refusal(() => p.stageAll([{ type: 'move', id: id(tag), name: tag, place }]))
   assert.equal(await tried('h1', { after: id('p') }), null)
-  assert.match(await tried('p', { after: id('h1') }), /нет: name/)
+  assert.match(await tried('p', { after: id('h1') }), /данные \(name\)/)
   assert.deepEqual([p.edits, p.past], [[], []])
   await stage(p, { type: 'text', id: id('h1'), index: 0, value: 'Hi' })
   // The file changes meanwhile: the edit still finds its way there.
@@ -1065,6 +1065,24 @@ export function Pick({ options }: P) { return <ul className="p-2">{options}</ul>
   const calendar = parseModule('c.tsx', `import { DayPicker } from 'react-day-picker'\nexport function Calendar({ className, ...props }) { return <DayPicker className={className} {...props} /> }`)
   assert.equal(calendar.components.get('Calendar').takesClass, true)
   assert.equal(template('Calendar', calendar).code, '<Calendar />')
+})
+
+test('известно, какому блоку компонент отдаёт всё, что ему сказано', () => {
+  const tagOf = (body, said = '{ label, ...props }') => {
+    const mod = parseModule('a.tsx', `export const One = (${said}) => { ${body} }`)
+    return mod.elements.get(mod.components.get('One').hands)?.tag ?? null
+  }
+  assert.equal(tagOf('return <Button size="lg" {...props}>{label}</Button>'), 'Button')
+  assert.equal(tagOf('return <Button {...props} />', 'props: Props'), 'Button')
+  assert.equal(tagOf('const { label, ...rest } = props\n  return <Button {...rest}>{label}</Button>', 'props'), 'Button')
+  assert.equal(tagOf('return on ? <Button {...props} /> : <i />'), 'Button')
+  assert.equal(tagOf('return <><Modal {...props} /><Toast /></>'), 'Modal')
+  // Which of them it is, only the page knows. What stands inside, or what others show, is not the copy itself.
+  assert.equal(tagOf('return on ? <Button {...props} /> : <Link {...props} />'), null)
+  assert.equal(tagOf('return <div><Modal {...props} /></div>'), null)
+  assert.equal(tagOf('return <Card extra={<><Row {...props} /></>} />'), null)
+  assert.equal(tagOf('return <Table render={(row) => <Row row={row} {...props} />} />'), null)
+  assert.equal(tagOf('return <Button {...ICON} />'), null)
 })
 
 test('блок не уезжает из условия, от которого зависят его данные', () => {

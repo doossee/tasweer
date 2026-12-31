@@ -14,10 +14,10 @@ export type Piece = HTMLElement[]
 const SIDES = ["Top", "Right", "Bottom", "Left"] as const
 const isClear = (color: string) => /^transparent$|[,/] 0\)$/.test(color)
 const hasLine = (style: CSSStyleDeclaration) => SIDES.some((side) => Number.parseFloat(style[`border${side}Width`]) > 0 && !isClear(style[`border${side}Color`]))
-const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
+export const hasFrame = (style: CSSStyleDeclaration) => !isClear(style.backgroundColor) || style.backgroundImage !== "none" || style.boxShadow !== "none" || hasLine(style)
 const roomIn = (style: CSSStyleDeclaration) => SIDES.reduce((sum, side) => sum + (Number.parseFloat(style[`padding${side}`]) || 0), 0)
 const isHtml = (dom: Element | null): dom is HTMLElement => dom !== null && "style" in dom
-const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && node.nodeValue!.trim())
+export const speaks = (dom: Element) => [...dom.childNodes].some((node) => node.nodeType === 3 && node.nodeValue!.trim())
 const isSeen = (dom: Element) => {
   const { width, height } = dom.getBoundingClientRect()
   const { visibility, opacity } = lookOf(dom)

@@ -1,10 +1,11 @@
 import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/lib/api"
+import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
-import { colorWords, cornerName, propName, rawName, valueName } from "@/lib/names"
+import { colorWords, cornerName, paintName, propName, rawName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
-import { chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
+import { blockOf as blockAt, chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { called } from "tasweer/called"
 import { tokens } from "tasweer/classes"
 
@@ -30,6 +31,7 @@ export const TAGS: Record<string, string> = {
 /** What a person would call this element, instead of its tag. */
 export function nameOf(model: Model, el: ElementInfo): string {
   if (el.component) return model.components[el.component].name
+  if (el.chart) return chartName(model, el)
   if (isFlutter(model)) return widgetName(el)
   if (el.icon) return TAGS.svg
   // `motion.div` is a block like any other.
@@ -59,17 +61,22 @@ const CALLED: Record<string, string> = {
 export const calledOf = (name: string) => name.split(/(?=[A-Z])/).flatMap((part) => CALLED[part.toLowerCase()] ?? []).join(" ")
 
 let page: Tree | undefined
-/** An element as it stands on the page, the copy that is picked before others. */
-export const domOf = (id: string): Element | undefined => (meant.find((n) => n.id === id) ?? page?.byId.get(id)?.[0])?.doms[0]
+/** A block as it stands on the page, the copy that is picked before others. */
+export const nodeOn = (id: string): TreeNode | undefined => meant.find((n) => n.id === id) ?? page?.byId.get(id)?.[0]
+export const domOf = (id: string): Element | undefined => nodeOn(id)?.doms[0]
 let meant: TreeNode[] = []
-/** The page that is open, and the blocks that are picked there. A block whose words come from somewhere else is told from others by what it shows there, and each of its copies shows its own. */
-export function knowPage(tree: Tree | undefined, picked: TreeNode[]) {
-  ;[page, meant] = [tree, picked]
+let pressed: Element | null = null
+/** The block that was pressed when the one that is picked was meant by that. */
+export const pressedOn = (): TreeNode | null => blockAt(page, pressed)
+/** The page that is open, the blocks that are picked there, and what of them was pressed. A block whose words come from somewhere else is told from others by what it shows there, and each of its copies shows its own. */
+export function knowPage(tree: Tree | undefined, picked: TreeNode[], at: Element | null = null) {
+  ;[page, meant, pressed] = [tree, picked, at]
   mean(picked.map((n) => n.id))
 }
 
-/** The first words of a block, as they stand in the code or on the page. */
+/** The first words of a block, as they stand in the code or on the page. Those of a chart are numbers along its sides, which name nothing. */
 export function wordsOf(model: Model, id: string) {
+  if (model.elements[id].chart) return ""
   const node = chainOf(meant[0] ?? null).find((n) => n.id === id) ?? page?.byId.get(id)?.[0]
   return model.elements[id].texts[0]?.value ?? (node ? firstWords(node) : "")
 }
@@ -124,10 +131,10 @@ export function partOf(model: Model, tree: Tree, node: TreeNode): Part | null {
 }
 
 /** The value of a setting: a word of the design system or what was typed. */
-const toldOf = (value: string | number | boolean | null) => {
+const toldOf = (value: string | number | boolean | null, of?: string) => {
   if (value === null) return "по умолчанию"
   if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
-  return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
+  return valueOf(value, of) === value ? quote(value) : lowered(valueOf(value, of))
 }
 export const lowered = (s: string) => s && s[0].toLowerCase() + s.slice(1)
 export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
@@ -168,7 +175,7 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
       return cva.base?.target === target ? { key } : at
     })[0] ?? {}
   // A block that the edit has made, or the one that it was made on.
-  const ids = [`${e.file}:+${e.uid}:0`, target, "id" in e ? e.id : null, model.tasks.find((t) => t.id === e.pair?.split("/")[0])?.element]
+  const ids = [`${e.file}:+${e.uid}:0`, target, "by" in e ? e.by : null, "id" in e ? e.id : null, model.tasks.find((t) => t.id === e.pair?.split("/")[0])?.element]
   return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
 }
 
@@ -206,8 +213,12 @@ function describe(model: Model, e: Edit): string {
   switch (e.type) {
     case "text":
       return `Текст: ${quote(e.value)}`
-    case "prop":
-      return `${propName(e.name)}: ${toldOf(e.value)}`
+    case "prop": {
+      const el = model.elements[e.id]
+      const { label = propName(e.name), words } = (el?.chart && settingsOfPart(el).find((p) => p.name === e.name)) || {}
+      const word = words?.[String(e.value)]
+      return `${label}: ${word ? lowered(word) : toldOf(e.value)}`
+    }
     case "move":
       return `Перенос: ${e.name}`
     case "remove":
@@ -216,6 +227,7 @@ function describe(model: Model, e: Edit): string {
     case "duplicate":
       return `Копия: ${e.name}`
     case "list":
+      if (e.act === "set") return `${e.name}, ${lowered(propName(e.key!))}: ${toldOf(e.value!, e.key)}`
       return `${{ move: "Перенос", copy: "Копия", remove: "Удаление" }[e.act]}: ${e.name}`
     case "wrap":
       return `${e.name}: в ${{ row: "ряд", column: "колонку", box: "блок" }[e.direction]}`
@@ -230,6 +242,8 @@ function describe(model: Model, e: Edit): string {
       return `Самописный элемент заменён на ${e.componentKey.split("#")[1]}`
     case "literal":
       return `Текст: ${quote(e.value)}`
+    case "paint":
+      return `${paintName(e.name)}: ${e.said ? lowered(colorWords(e.said)) : e.text}`
     case "locale":
       return `Текст: ${quote(e.value)}`
     case "phrase":

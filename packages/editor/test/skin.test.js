@@ -100,7 +100,7 @@ test('an edit of the skin is said in words, with its colours before and after', 
   const edit = { type: 'token', uid: 'a', file: FILE, way: ['light', 'primary'], value: 'yellow-500', was: 'yellow-500', name: 'primary', theme: 'Светлая' }
   assert.equal(linesOf({ skin: SKIN, elements: {}, components: {} }, edit)[0].text, 'Цвет сайта «Главный», тема «Светлая»')
   assert.deepEqual(turnOf(SKIN, edit), ['#edba00', '#edba00'])
-  assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['palette', 'yellow-500'], name: 'yellow-500', theme: undefined })[0].text, 'Цвет палитры «yellow-500»')
+  assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['palette', 'yellow-500'], name: 'yellow-500', theme: undefined })[0].text, 'Цвет палитры «Жёлтый 500»')
   assert.equal(linesOf({ skin: SKIN }, { ...edit, way: ['radii', 'card'], name: 'card', theme: undefined })[0].text, 'Скругление углов «Карточки» на всём сайте')
 })
 

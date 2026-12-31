@@ -175,16 +175,41 @@ function read(node, at) {
   return { parts, spare: words(items[0].start, '', (s, classes) => s.appendLeft(items[0].start, `${quote}${classes}${quote}, `)) }
 }
 
+/** Whether a component has words of its own for what it is not told: `({ className = "" }) =>`. */
+const isFilled = (name, { way }) => {
+  const home = way.findLast((node) => madeBy(node).has(name))
+  return Boolean(home?.params?.some(({ type, properties }) => type === 'ObjectPattern' && properties.some(({ value }) => value?.type === 'AssignmentPattern' && value.left.name === name && isString(value.right))))
+}
+
 /**
- * What the value of `className` says, or null when all of it comes from elsewhere.
+ * A place for words of its own in a block that only wears what its component is given: `className={className}` becomes `className={`mt-4 ${className}`}`,
+ * and in a file that knows a function for that `className={cn("mt-4", className)}`.
+ */
+function besideGiven(node, at) {
+  const e = bare(node.expression ?? node)
+  const given = e.type === 'LogicalExpression' && e.operator !== '&&' && (isNothing(e.right) || e.right.value === '') ? bare(e.left) : e
+  const name = given.type === 'Identifier' ? given.name : /^(Optional)?MemberExpression$/.test(given.type) && !given.computed ? given.property.name : ''
+  if (!/class(name)?$/i.test(name)) return undefined
+  const join = at.way[0]?.body.flatMap((line) => line.specifiers ?? []).find(({ local }) => JOINS.has(local?.name))?.local.name
+  const quote = at.code.match(/\bfrom\s+(["'])/)?.[1] ?? '"'
+  return words(e.start, '', (s, classes) => {
+    if (join) return s.appendLeft(e.start, `${join}(${quote}${classes}${quote}, `).appendRight(e.end, ')')
+    const code = at.code.slice(given.start, given.end)
+    s.overwrite(e.start, e.end, `\`${classes} \${${code}${isFilled(name, at) ? '' : ` ?? ${quote}${quote}`}}\``)
+  })
+}
+
+/**
+ * What the value of `className` says, or null when all of it comes from elsewhere and there is no place for words beside it.
  * @param {Place} at
  * @returns {Look | null}
  */
 export function lookOf(node, at, target) {
   const { parts, spare } = read(node, at)
   const always = parts.filter((part) => !part.ways)
-  if (!always.length && !parts.some(({ ways }) => ways.some((way) => way?.classes))) return null
-  return { target, classes: always.map((part) => part.classes).join(' '), parts, spare }
+  const isSaid = always.length > 0 || parts.some(({ ways }) => ways.some((way) => way?.classes))
+  const place = isSaid ? spare : at.quote ? undefined : besideGiven(node, at)
+  return isSaid || place ? { target, classes: always.map((part) => part.classes).join(' '), parts, spare: place } : null
 }
 
 /**

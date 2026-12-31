@@ -8,8 +8,10 @@ import { IconField } from "@/components/IconField"
 import type { IconDoing } from "@/components/IconSwap"
 import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
+import { PaintFields } from "@/components/PaintFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
+import { ThingFields } from "@/components/ThingFields"
 import { ThingRows } from "@/components/ThingRows"
 import { StyleFields } from "@/components/StyleFields"
 import { Badge } from "@/components/ui/badge"
@@ -21,12 +23,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { openInEditor, type ComponentInfo, type EditInput, type ElementInfo, type Model, type Slot } from "@/lib/api"
 import type { Block } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
+import { isInChart, toldFor } from "@/lib/charts"
+import { lookHome } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
 import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
 import { useStyle } from "@/lib/style"
@@ -48,8 +53,8 @@ export type Actions = {
   /** Opens a page where the component stands, and the component on it. */
   find(key: string): void
   resolveColor(token: string): string
-  /** Shows a look on the page while it is being chosen. `within`: not on the element itself, but on what it holds. */
-  preview(look: Look | null, within?: Within): void
+  /** Shows a look on the page while it is being chosen. `within`: not on the element itself, but on what it holds. `keeps`: some of it is not for this part. */
+  preview(look: Look | null, within?: Within, keeps?: (part: Element, name: string) => boolean): void
   /** Put the design system's component in place of hand-written markup. */
   swap(id: string, match: Match | null): void
   /** Shows a block on the site, on another page when it is not on this one. */
@@ -161,6 +166,8 @@ type ElementProps = {
   made: boolean
   /** The icon that it is, or has. */
   icon: IconDoing | null
+  /** Colours that its code gives it by themselves. */
+  paints: Shown[]
   /** The list of the code that it shows, or that it is in. */
   things: Things | null
   onThing: ThingDoing
@@ -177,7 +184,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, made, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, made, icon, paints, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -188,24 +195,27 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const earlier = row.findLast((e) => e.unit < block.unit)
   const later = row.find((e) => e.unit > block.unit)
   const groups = Object.entries(instance?.cva?.groups ?? {})
+  const home = instance && lookHome(model, id)
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
   const wearer = wearerOf(model, el, dom)
   const slot = slotOf(model, el, dom)
   const settled = settledIn(icon?.icon, el, Boolean(slot))
-  const props = propsOf(el, instance?.props ?? el.settings).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
+  const painted = paintsIn(model, el)
+  const told = toldFor(model, el)
+  const props = propsOf(told, instance?.props ?? el.settings).filter((p) => !(p.name in look) && !told.dynamic.includes(p.name) && !settled.includes(p.name) && !painted.includes(p.name))
   /** Words of a component stand with its content once there are any. Until then they are one more thing to add to its settings. */
   const words = props.filter((p) => p.kind === "text")
   const spoken = el.texts.length > 0 || words.some((p) => p.name in el.props)
   /** The kinds that a ready widget comes in stand where a component has its variants. */
-  const content = !instance ? props.filter((p) => p.kind !== "choice") : spoken ? words : []
+  const content = el.chart ? [] : !instance ? props.filter((p) => p.kind !== "choice") : spoken ? words : []
   const settings = props.filter((p) => !content.includes(p))
-  const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
+  const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id: told.id, name, value })
   const style = useStyle(dom, model)
   const deaf = isDeaf(model, el)
   /** The words of a button or a row in an app are blocks of their own, and are changed here too. */
   const texts = [el, ...Object.values(model.elements).filter((one) => one.grip === id)].flatMap((one) => one.texts.map((t) => ({ ...t, id: one.id })))
   const isOwn = !instance || hasOwnLook(model, el)
-  const wraps = block.moves && !isAfloat(dom)
+  const wraps = block.moves && !isAfloat(dom) && !isInChart(model, block)
 
   return (
     <>
@@ -222,6 +232,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
+      {things?.index != null && <ThingFields things={things} index={things.index} doing={onThing} />}
       {things && (
         <PanelSection data-section="things">
           <PanelTitle>{things.kind.all}</PanelTitle>
@@ -273,11 +284,11 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             </Field>
           ))}
           <PropFields el={el} props={settings} onChange={setProp} />
-          <Button variant="component" onClick={() => actions.open(instance.key, { look })}>
+          <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
             <Paintbrush />
             Изменить вид
           </Button>
-          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${instance.name}, сразу везде, где он стоит.`}</PanelNote>
+          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${home!.name}, сразу везде, где он стоит.`}</PanelNote>
         </PanelSection>
       )}
 
@@ -291,9 +302,16 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
-      {!instance && settings.length > 0 && (
+      {!instance && !el.chart && settings.length > 0 && (
         <PanelSection>
           <PropFields el={el} props={settings} onChange={setProp} />
+        </PanelSection>
+      )}
+
+      {(paints.length > 0 || (el.chart && settings.length > 0)) && (
+        <PanelSection data-section="paint">
+          <PaintFields id={id} paints={paints} actions={actions} />
+          {el.chart && <PropFields el={told} props={settings} onChange={setProp} />}
         </PanelSection>
       )}
 
@@ -333,7 +351,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!slot && !made && (!deaf || wraps) && (
+      {!slot && !made && (!deaf || wraps) && el.chart !== "part" && (
         <PanelSection>
           {isFlutter(model) ? (
             <PanelNote>У «{nameOf(model, el)}» нет своих отступов и фона. Оберните в блок, и их можно будет задать блоку.</PanelNote>

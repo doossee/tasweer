@@ -2,7 +2,7 @@
 // their things stand side by side, and by their words the server finds which list of the code it is.
 import { useEffect, useRef, useState } from "react"
 
-import { findLists, type EditInput, type Model, type ThingList } from "@/lib/api"
+import { findLists, type EditInput, type Model, type Prop, type ThingList, type Setting } from "@/lib/api"
 import { seenOf } from "@/lib/photos"
 import { chainOf, line, wordsOn, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { isComponent } from "@/lib/words"
@@ -23,22 +23,44 @@ export type Things = {
   own: boolean
   /** It is a part of the block that is selected. */
   inner: boolean
+  /** It is more than that block: a line of a menu around the words that it is called by. */
+  outer: boolean
 }
 export type Thing = Things & { index: number }
+/** Things of a list on the page, without what else stands between them. */
+export type Among = Pick<Things, "items" | "list">
 /** What can be done with the things of a list. */
 export type ThingDoing = {
   /** Selects one of them. */
   pick(index: number): void
   /** Back to the whole block. */
   leave(): void
-  move(index: number, to: number): void
+  /** All of the thing is meant from now on, and not only the part of it that was pressed. */
+  take(): void
+  /** `into` is another list that it goes to. */
+  move(index: number, to: number, into?: Among): void
+  /** Other lists on the page that its things may go to as well, like the other sections of a menu. */
+  beside(): Promise<Among[]>
   copy(index: number): void
   remove(index: number): void
+  /** It is told something else, like how wide it is. */
+  set(index: number, key: string, value: Setting): void
   rename(index: number, words: string): Promise<unknown>
 }
 /** What a thing is called, with dots for what the page puts into its name. */
 export const calledOf = ({ name }: { name: string }) => name.replace(/\{\{[^}]*\}\}/g, "…")
 export const nameOfThing = ({ kind, list }: Things, index: number) => `${kind.one} «${calledOf(list.things[index])}»`
+/** What is done with one of them in the code, for the block `id` that shows it. */
+export function listEdit(things: Things, id: string, act: "move" | "copy" | "remove" | "set", index: number, more: { to?: number; into?: string; key?: string; value?: Setting } = {}): EditInput {
+  const { file, path, things: all } = things.list
+  const { name, was } = all[index]
+  return { type: "list", file, path, index, was, act, ...more, said: name, name: nameOfThing(things, index), id }
+}
+/** What one of them can be told here: some of it other code decides. */
+export const settingsOf = ({ list }: Pick<Things, "list">, index: number): Prop[] => {
+  const { props, codes } = list.things[index]
+  return props ? (list.settings ?? []).filter(({ name }) => !codes!.includes(name)) : []
+}
 /** What there is of it on the page. */
 export const itemOf = (thing: Things | null) => (thing && thing.at !== null ? thing.items[thing.at] : null)
 
@@ -133,6 +155,25 @@ export function rowsIn(tree: Tree, block: Element): Row[] {
   return rows
 }
 
+/** What stands in other places that are made the same way: the lines of the other sections of a menu, `nav > section > ul > li`. */
+export function rowsBeside([{ localName, parentElement }]: Element[]): Element[][] {
+  const rows: Element[][] = []
+  const way: string[] = []
+  for (let el = parentElement; el?.parentElement && el !== el.ownerDocument.body && way.length < LEVELS && rows.length < LEVELS; el = el.parentElement) {
+    way.unshift(el.localName)
+    const level = [...el.parentElement.children].filter((other) => other !== el && other.localName === el!.localName)
+    const holders = way.slice(1).reduce((above, tag) => above.flatMap((one) => [...one.children].filter((child) => child.localName === tag)), level)
+    for (const holder of holders) rows.push([...holder.children].filter((child) => child.localName === localName))
+  }
+  return rows.filter((row) => row.length && row.length <= MOST)
+}
+
+/** Only those of a row that the list has. */
+const among = (items: Element[], list: ThingList): Among => {
+  const own = list.items.flatMap((thing, i) => (thing < 0 ? [] : i))
+  return { items: own.map((i) => items[i]), list: { ...list, items: own.map((i) => list.items[i]) } }
+}
+
 /** What a thing takes on the page. A column goes down to the end of its table, and may be scrolled out of sight there. */
 export function rectOfThing(item: Element): Rect | null {
   const { left, top, right, bottom } = item.getBoundingClientRect()
@@ -174,22 +215,23 @@ export function stepsOf({ items, list, at, index }: Thing) {
   return { across: isAcross({ items }), back, on }
 }
 
-/** Where a thing goes in the code when it is let go between others of the page: before the one at `gap`. */
-export function placeAt({ items }: ThingList, index: number, gap: number): number {
+/** Where a thing goes in the code when it is let go between others of the page: before the one at `gap`. One that comes from another list has no `index` there. */
+export function placeAt({ items }: Pick<ThingList, "items">, index: number | null, gap: number): number {
+  const isBefore = (place: number) => index !== null && index < place
   const before = items.slice(0, gap).findLast((i) => i >= 0 && i !== index)
-  if (before !== undefined) return index < before ? before : before + 1
+  if (before !== undefined) return isBefore(before) ? before : before + 1
   const after = items.slice(gap).find((i) => i >= 0 && i !== index)
-  return after === undefined ? index : index < after ? after - 1 : after
+  return after === undefined ? (index ?? 0) : isBefore(after) ? after - 1 : after
 }
 
-/** Between which of these things a point is, and the line that shows it. They may go on in the next line. */
-export function gapAt(items: Element[], { x, y }: { x: number; y: number }): { gap: number; line: Rect } | null {
-  const across = isAcross({ items })
+/** Between which of these things a point is, the line that shows it, and how far away they are. They may go on in the next line. */
+export function gapAt(items: Element[], { x, y }: Point, across = isAcross({ items })): { gap: number; line: Rect; far: number } | null {
   const rects = items.map(rectOfThing)
   const away = (r: Rect) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
   const near = rects.reduce<number | null>((best, r, i) => (r && (best === null || away(r) < away(rects[best]!)) ? i : best), null)
   if (near === null || away(rects[near]!) > FAR) return null
   const at = rects[near]!
+  const far = away(at)
   const isAfter = across ? x > (at.left + at.right) / 2 : y > (at.top + at.bottom) / 2
   const gap = near + (isAfter ? 1 : 0)
   const beside = rects[isAfter ? near + 1 : near - 1]
@@ -197,13 +239,36 @@ export function gapAt(items: Element[], { x, y }: { x: number; y: number }): { g
   const edge = (own: number, other: number | undefined) => (other !== undefined && Math.abs(other - own) < FAR ? (own + other) / 2 : own)
   if (across) {
     const left = isAfter ? edge(at.right, beside?.left) : edge(at.left, beside?.right)
-    return { gap, line: { left: left - 1, right: left + 1, top: at.top, bottom: at.bottom } }
+    return { gap, line: { left: left - 1, right: left + 1, top: at.top, bottom: at.bottom }, far }
   }
   const top = isAfter ? edge(at.bottom, beside?.top) : edge(at.top, beside?.bottom)
-  return { gap, line: { left: at.left, right: at.right, top: top - 1, bottom: top + 1 } }
+  return { gap, line: { left: at.left, right: at.right, top: top - 1, bottom: top + 1 }, far }
+}
+/** The same for a thing that may go to several lists, its own first. */
+export function gapAmong(all: Among[], at: Point) {
+  const across = isAcross(all[0])
+  const found = all.flatMap((to) => {
+    const gap = gapAt(to.items, at, across)
+    return gap ? { ...gap, to } : []
+  })
+  return found.sort((a, b) => a.far - b.far)[0] ?? null
 }
 /** So far from a list it is not aimed at any more. */
 const FAR = 48
+
+type Point = { x: number; y: number }
+const isIn = (r: Rect, { x, y }: Point) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+/** Whether a point is at one of these things, or between them. */
+export function isAt(items: Element[], at: Point) {
+  const all = items.map(rectOfThing).filter((r) => r !== null)
+  const [left, top, right, bottom] = [Math.min(...all.map((r) => r.left)), Math.min(...all.map((r) => r.top)), Math.max(...all.map((r) => r.right)), Math.max(...all.map((r) => r.bottom))]
+  return all.length > 0 && isIn({ left, top, right, bottom }, at)
+}
+/** Whether a point is at one of the others in a line of things. */
+export function isAtOthers([own, ...others]: Element[], at: Point) {
+  const mine = rectOfThing(own)
+  return others.length > 0 && !(mine && isIn(mine, at)) && isAt([own, ...others], at)
+}
 
 /** So long a change of the code is on its way to the page. */
 const PATIENCE = 10_000
@@ -213,7 +278,7 @@ const WORDS_LATE = 1500
  * Which thing is meant, whatever the page shows by then: the one at a place, or the one that the code says the same of.
  * One that is `unseen` was chosen in the list, and stays chosen where the page has nothing to show for it.
  */
-type Goal = { file: string; path: string; index: number; was?: string; count: number; unseen: boolean; /** The edits that it was before. */ from: Model["edits"]; until: number }
+type Goal = { file: string; path: string; index: number; was?: string; count: number; unseen: boolean; /** It goes to another list. */ away?: boolean; /** The edits that it was before. */ from: Model["edits"]; until: number }
 
 type Asked = {
   model: Model
@@ -224,12 +289,13 @@ type Asked = {
   touched: Element | null
   /** Lists can be changed now. */
   open: boolean
-  onTouch(item: Element | null): void
+  /** `by` is another block that is selected with it. */
+  onTouch(item: Element | null, by?: TreeNode): void
   /** The thing that was selected has gone. */
   onGone(thing: Things): void
   onStage(edit: EditInput): Promise<unknown>
   /** What a copy needs is written in other places too. */
-  onStuck(name: string): void
+  onStuck(): void
 }
 
 /** The list that the selected block is in, or that is shown inside of it, and what can be done with its things. */
@@ -242,13 +308,26 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
   /** What was pressed or selected last, by the person or from here. */
   const meant = useRef<{ id?: string; touched: Element | null; mine?: Element | null }>({ touched: null })
   const [dom] = chosen?.doms ?? []
-  const from = open && dom ? (touched?.isConnected && (dom.contains(touched) || touched.contains(dom)) ? touched : dom) : null
+  const isWithin = touched?.isConnected && dom && (dom.contains(touched) || touched.contains(dom))
+  const from = open && dom ? (isWithin ? touched : dom) : null
   const touch = (item: Element | null) => {
     meant.current.mine = item
     onTouch(item)
   }
-  const aim = (next: Pick<Goal, "file" | "path" | "index" | "was" | "count" | "unseen">, from = model.edits) => {
+  const aim = (next: Omit<Goal, "from" | "until">, from = model.edits) => {
     goal.current = { ...next, from, until: next.unseen ? Infinity : Date.now() + PATIENCE }
+  }
+
+  /** The files whose code stands around a place, the closest first. */
+  const filesOf = (at: Element) => [...new Set(chainOf(nearest(frame!.tree, at)).flatMap((n) => model.elements[n.id]?.file ?? []))]
+  /** Lists on the page that the things of this one may go to as well. */
+  const besideOf = async ({ items, list }: Among): Promise<Among[]> => {
+    const own = items.filter((_, i) => list.items[i] >= 0)
+    // Several lists may stand in one row, with titles between them.
+    const rows = [...(own.length < items.length ? [items] : []), ...rowsBeside(items)]
+    if (!rows.length) return []
+    const { lists } = await findLists({ groups: rows.map((row) => ({ items: row.map((item) => wordsIn(item)), at: null })), files: filesOf(items[0]), page: wordsOn(frame!.doc), beside: { file: list.file, path: list.path } }).catch(() => ({ lists: [] }))
+    return lists.map((other) => among(rows[other.group], other)).filter((other) => !other.items.some((item) => own.includes(item)))
   }
 
   useEffect(() => {
@@ -272,7 +351,7 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
     const of = isComponent(model, model.elements[chosen.id]) ? model.components[model.elements[chosen.id].component!].name : ""
     const rows = [...rowsAround(frame.tree, from), ...choicesOf(dom), ...(of ? rowsIn(frame.tree, dom) : [])]
     const groups = rows.map(({ items, at }) => ({ items: items.map((item) => wordsIn(item)), at }))
-    const files = [...new Set(chainOf(nearest(frame.tree, from)).flatMap((n) => model.elements[n.id]?.file ?? []))]
+    const files = filesOf(from)
     const question = JSON.stringify([groups, files, model.edits.map((e) => [e.uid, e.v])])
     // Until the answer is here the old one stays, unless another place is meant.
     const isSame = last.current.from === from
@@ -287,11 +366,20 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
     let over = false
     last.current.asking = true
     const answer = groups.length ? findLists({ groups, files, page: wordsOn(frame.doc) }).catch(() => ({ lists: [] })) : Promise.resolve({ lists: [] })
-    answer.then(({ lists }) => {
+    answer.then(async ({ lists }) => {
       if (over) return
-      last.current = { ...last.current, from, question, asking: false }
       const to = goal.current && Date.now() < goal.current.until ? goal.current : null
       const own = to && lists.find((l) => l.file === to.file && l.path === to.path)
+      if (to?.away && !own) {
+        const left = lists.find((l) => rows[l.group].at !== null)
+        const there = left && (await besideOf({ items: rows[left.group].items, list: left })).find(({ list }) => list.path === to.path)
+        if (over) return
+        // While the page does not have it there, the same is asked again with the next change of it.
+        last.current.asking = false
+        const item = there?.items[there.list.items.indexOf(to.index)]
+        return void (item && touch(item))
+      }
+      last.current = { ...last.current, from, question, asking: false }
       const index = own ? indexOf(to, own) : null
       // It went away with the edit that had made it.
       if (own && index === null) {
@@ -311,9 +399,9 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
         const { items, at, closed } = rows[list.group]
         const place = !wanted ? at! : closed ? -1 : list.items.indexOf(index!)
         if (place >= 0 && place !== at) touch(items[place])
-        thing = { ...thingsOf(list), index: wanted ? index! : list.index, ...(place < 0 ? { at: null, own: true, inner: at === null } : { at: place, ...relation(items[place], chosen) }) }
+        thing = { ...thingsOf(list), index: wanted ? index! : list.index, ...(place < 0 ? { at: null, own: true, inner: at === null, outer: false } : { at: place, ...relation(items[place], chosen) }) }
       }
-      const next = { thing, shown: held ? { ...thingsOf(held), at: null, index: null, own: false, inner: true } : null }
+      const next = { thing, shown: held ? { ...thingsOf(held), at: null, index: null, own: false, inner: true, outer: false } : null }
       if (list || held || Date.now() - changed.current > WORDS_LATE) setFound(next)
       else late = window.setTimeout(() => setFound(next), WORDS_LATE)
     })
@@ -325,44 +413,58 @@ export function useThings({ model, frame, chosen, touched, open, onTouch, onGone
 
   /** The list that is worked with: one that the block only stands in gives way to one of its own. */
   const things: Things | null = found.thing?.own || !found.shown ? found.thing : found.shown
-  const shownAt = (index: number) => (things!.closed ? undefined : things!.items[things!.list.items.indexOf(index)])
   const leave = () => {
     goal.current = null
     setFound(({ thing, shown }) => ({ thing: thing?.at === null ? null : thing, shown }))
     onTouch(null)
   }
-  const change = async (act: "move" | "copy" | "remove", index: number, to?: number) => {
-    const { file, path, things: all } = things!.list
-    const { name, was, named } = all[index]
-    if (act === "copy" && named) return onStuck(nameOfThing(things!, index))
-    const isGone = act === "remove" && index === things!.index
-    if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })
-    const done = await onStage({ type: "list", file, path, index, was, act, to, said: name, name: nameOfThing(things!, index), id: chosen!.id })
-    if (!done) goal.current = null
-    else if (isGone) things!.at === null ? leave() : onGone(things!)
-  }
-  const doing: ThingDoing = {
-    pick(index) {
-      const item = shownAt(index)
-      if (item) return onTouch(item)
+  const doingOf = (things: Things | null): ThingDoing => {
+    const shownAt = (index: number) => (things!.closed ? undefined : things!.items[things!.list.items.indexOf(index)])
+    const change = async (act: "move" | "copy" | "remove", index: number, to?: number, into?: Among) => {
       const { file, path, things: all } = things!.list
-      aim({ file, path, index, count: all.length, unseen: true })
-      setFound((found) => ({ ...found, thing: { ...things!, at: null, index, own: true } }))
-      touch(null)
-    },
-    leave,
-    move: (index, to) => void change("move", index, to),
-    copy: (index) => void change("copy", index),
-    remove: (index) => void change("remove", index),
-    async rename(index, value) {
-      const { words } = things!.list.things[index]
-      return words && onStage(words.type === "locale" ? { ...words, value, ids: [chosen!.id] } : { ...words, value, id: chosen!.id })
-    },
+      const { named } = all[index]
+      if (act === "copy" && named) return onStuck()
+      const isGone = act === "remove" && index === things!.index
+      if (into) aim({ file, path: into.list.path, index: to!, count: into.list.things.length + 1, unseen: false, away: true })
+      else if (act !== "remove") aim({ file, path, index: act === "copy" ? index + 1 : to!, count: all.length, unseen: !shownAt(index) })
+      const done = await onStage(listEdit(things!, chosen!.id, act, index, { to, into: into?.list.path }))
+      if (!done) goal.current = null
+      else if (isGone) things!.at === null ? leave() : onGone(things!)
+    }
+    return {
+      pick(index) {
+        const item = shownAt(index)
+        if (item) return onTouch(item)
+        const { file, path, things: all } = things!.list
+        aim({ file, path, index, count: all.length, unseen: true })
+        setFound((found) => ({ ...found, thing: { ...things!, at: null, index, own: true, outer: false } }))
+        touch(null)
+      },
+      leave,
+      take() {
+        const item = itemOf(things as Thing | null)
+        const by = item && blockNaming(frame!.tree, item)
+        if (!by) return
+        Object.assign(meant.current, { id: by.id, mine: item })
+        onTouch(item, by)
+      },
+      move: (index, to, into) => void change("move", index, to, into),
+      beside: async () => (things?.list.ordered ? besideOf(things) : []),
+      copy: (index) => void change("copy", index),
+      remove: (index) => void change("remove", index),
+      set: (index, key, value) => void onStage(listEdit(things!, chosen!.id, "set", index, { key, value })),
+      async rename(index, value) {
+        const { words } = things!.list.things[index]
+        return words && onStage(words.type === "locale" ? { ...words, value, ids: [chosen!.id] } : { ...words, value, id: chosen!.id })
+      },
+    }
   }
   return {
     ...found,
     things,
-    doing,
+    /** For the thing that is meant, and for the list that is shown in the panel. */
+    onThing: doingOf(found.thing),
+    onThings: doingOf(things),
     /** Nobody knows yet what is under the pointer. */
     isAsking: () => last.current.asking,
   }
@@ -379,10 +481,27 @@ function indexOf({ index, was, count }: Goal, { things }: ThingList): number | n
 
 const nearest = (tree: Tree, dom: Element | null): TreeNode | null => (dom ? (tree.byDom.get(dom) ?? nearest(tree, dom.parentElement)) : null)
 
-/** How a thing stands to the block that is selected. */
-function relation(item: Element, { doms, parent }: TreeNode) {
-  const isPart = doms.some((dom) => dom !== item && dom.contains(item))
-  // The block may be all that there is of the thing.
-  const isAll = doms.every((dom) => item.contains(dom)) && !parent?.doms.every((dom) => item.contains(dom))
-  return { own: isPart || isAll, inner: isPart }
+/** What a person sees in an element, and what they read in it. */
+const SEEN = "svg, img, picture, video, canvas, input, select, textarea"
+function contentOf(item: Element) {
+  const walker = item.ownerDocument.createTreeWalker(item, NodeFilter.SHOW_TEXT)
+  const words: Element[] = []
+  const signs: Element[] = [...item.querySelectorAll(SEEN)]
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.nodeValue!.trim() && node.parentElement!.getClientRects().length) (/\p{L}/u.test(node.nodeValue!) ? words : signs).push(node.parentElement!)
+  return { words, signs }
 }
+
+/** How a thing stands to the block that is selected. */
+export function relation(item: Element, { doms, parent }: Pick<TreeNode, "doms"> & { parent?: { doms: Element[] } | null }) {
+  const inner = doms.some((dom) => dom !== item && dom.contains(item))
+  if (inner || !doms.length || !doms.every((dom) => item.contains(dom))) return { own: inner, inner, outer: false }
+  // The block may be all that there is of the thing.
+  if (!parent?.doms.every((dom) => item.contains(dom))) return { own: true, inner, outer: false }
+  const isIn = (el: Element) => doms.some((dom) => dom.contains(el))
+  const { words, signs } = contentOf(item)
+  const isName = words.length > 0 && words.every(isIn)
+  // Whoever takes a line of a menu by its words means the line. A card says more than one thing, and each is a block of its own.
+  return { own: isName || (!words.length && signs.length > 0 && signs.every(isIn)), inner, outer: isName && !signs.every(isIn) }
+}
+/** The block that a thing is called by, or that is all there is of it. */
+export const blockNaming = (tree: Tree, item: Element) => chainOf(nearest(tree, contentOf(item).words[0] ?? null)).find((node) => relation(item, node).own) ?? null

@@ -112,13 +112,13 @@ const CHANNELS = /^-?[\d.]+(deg|%)?[\s,]+[\d.]+%?[\s,]+[\d.]+%?(\s*[/,]\s*[\d.]+
 const PAINT = /^(#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(rgb|hsl|hwb|lab|lch|oklab|oklch|color|color-mix)a?\((?!.*var\().*\))$/i
 export const isColor = (value) => PAINT.test(value) || CHANNELS.test(value)
 /** `hsl(var(--primary))` takes the numbers of the colour from `--primary`, and is itself what they are numbers of. */
-const pointsAt = (value) => {
+export const pointsAt = (value) => {
   const [, within = null, prop] = value.match(/^(?:(\w+)\(\s*)?var\(\s*(--[\w-]+)/) ?? []
   return prop ? { within, prop } : null
 }
 
 /** Which custom property carries each colour, by the name of the property. */
-function carriers(colors) {
+export function carriers(colors) {
   const all = new Map()
   for (const [name, value] of Object.entries(colors)) {
     const { within, prop } = pointsAt(value) ?? { within: null, prop: `--color-${name}` }

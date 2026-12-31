@@ -121,7 +121,7 @@ export function reach(from, node, to, place) {
   const isHeir = (name) => /^_?[a-z]/.test(name) && Boolean(ours?.parent) && !(isHome && ours.name === theirs?.name) && !librariesNow().libraries.find(from.unit, name)
   /** Names of the whole file, and of what it imports. */
   const take = (name) => {
-    if (isLocal(homeOf(there, name))) throw new EditError(`Блок использует ${name}, а в этом месте так называется другое.`)
+    if (isLocal(homeOf(there, name))) throw new EditError(`Здесь именем ${name} названо другое, и блок показал бы не то.`)
     if (name === goal?.owner && isHome && !here.includes(from.components.get(name)?.fn)) throw new EditError(`${name} нельзя положить внутрь него самого.`)
     if (top.has(name) || !isHome) uses.set(name, false)
   }
@@ -164,14 +164,14 @@ export function reach(from, node, to, place) {
   }
   // `Shelf._title` is known in no other file, though the class before it is.
   if (!isHome) missing.push(...[...askedOf(node).keys()].filter((name) => name.startsWith('_')))
-  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${[...new Set(missing)].join(', ')}.`)
+  if (missing.length) throw new EditError(`Этот блок показывает данные (${[...new Set(missing)].join(', ')}), а здесь их нет.`)
 
   const code = from.code.slice(node.start, node.end).replace(/\s+/g, '')
   const held = heldBy(to, there)
   for (const thing of heldBy(from, here.slice(0, here.indexOf(node) < 0 ? here.length : here.indexOf(node) + 1))) {
     // Outside of the condition there may be no user to read from.
     if (!held.has(thing) && new RegExp(`(^|[^.\\w$])${thing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(!|\\.|\\[)`).test(code)) {
-      throw new EditError(`Блок показывается, только когда есть ${thing}, и берёт из него данные. Там, куда вы его несёте, этого условия нет.`)
+      throw new EditError(`Этот блок виден, только когда есть ${thing}, а здесь этого никто не проверяет.`)
     }
   }
   return { uses, hooks: [], names, open }

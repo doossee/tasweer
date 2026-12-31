@@ -6,6 +6,7 @@ import { ChevronUp, ImageUp, Move, Paintbrush, Replace, SlidersHorizontal } from
 import { ClassControl } from "@/components/ClassFields"
 import { IconFace, IconSwap, type IconDoing } from "@/components/IconSwap"
 import type { Actions } from "@/components/Inspector"
+import { PaintQuick } from "@/components/PaintFields"
 import { MOVE } from "@/components/PictureField"
 import { ThingBar } from "@/components/ThingBar"
 import { Button } from "@/components/ui/button"
@@ -15,11 +16,13 @@ import { RowButton } from "@/components/ui/row-button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { Changes, Model, Slot } from "@/lib/api"
+import { lookHome } from "@/lib/design"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { hasOwnLook, propsIn, quickOf, slotOf, wearerOf } from "@/lib/kinds"
-import type { Match } from "@/lib/match"
-import { inCode, propName, valueName } from "@/lib/names"
+import { hasOwnLook, quickOf, slotOf, wearerOf } from "@/lib/kinds"
+import { isLike, type Match } from "@/lib/match"
+import { inCode, propName, propWords, valueName } from "@/lib/names"
+import type { Shown } from "@/lib/paints"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
 import { decides, restated, sideChanges, sidesOf } from "@/lib/sides"
@@ -184,7 +187,7 @@ type Props = {
   made: boolean
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
-  /** The thing of a list that is selected: a part of the element, or all of it. */
+  /** The thing of a list that is selected: a part of the element, all of it, or what it is the name of. */
   thing: Thing | null
   onThing: ThingDoing
   /** Not the thing is meant, but the whole element. */
@@ -199,12 +202,14 @@ type Props = {
   picture: Element | null
   /** The icon that it is, or has. */
   icon: IconDoing | null
+  /** Colours that its code gives it by themselves. */
+  paints: Shown[]
   onSwap(): void
   onMove(): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, onSwap, onMove }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -218,11 +223,13 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const isOwn = hasOwnLook(model, el)
   const wearer = wearerOf(model, el, dom)
   const slot = !isOwn && ((instance && !ownCorners) || (wearer.component && !model.components[wearer.component].takesClass)) ? null : own
-  const choices = choicesOf(el, instance).slice(0, 2)
+  // One that the code decides cannot be chosen here, and one without words for it says nothing to who has not read the code. The panel has them all.
+  const choices = choicesOf(el, instance).filter(({ name }) => propWords(name) && !el.dynamic.includes(name)).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
-  const toLook = (instance || made) && (
-    <Tooltip label={!instance ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${instance.name}, сразу везде, где он стоит`}>
-      <Button variant="ghost" size="sm" className="px-2" aria-label={instance ? `Изменить вид ${instance.name}` : "Изменить вид"} onClick={() => (instance ? actions.open(instance.key, { look: propsIn(el) }) : actions.openBlock(id))}>
+  const home = instance && lookHome(model, id)
+  const toLook = (home || made) && (
+    <Tooltip label={!home ? "Цвета, форма и отступы готового блока меняются по частям" : isOwn ? "Открыть компонент: общее для всех копий меняется в нём" : `Цвета, форма и отступы меняются в самом ${home.name}, сразу везде, где он стоит`}>
+      <Button variant="ghost" size="sm" className="px-2" aria-label={home ? `Изменить вид ${home.name}` : "Изменить вид"} onClick={() => (home ? actions.open(home.key, { look: home.look }) : actions.openBlock(id))}>
         <Paintbrush />
         {!isOwn && "Изменить вид"}
       </Button>
@@ -252,6 +259,12 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
         </>
       ) : (
         <>
+          {thing && (
+            <>
+              <ThingBar thing={thing} name={nameOfThing(thing, thing.index)} doing={onThing} />
+              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
+            </>
+          )}
           <Popover>
             <Tooltip label="Выбрать блок вокруг" keys="⇧Enter">
               <PopoverTrigger asChild>
@@ -277,7 +290,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             </PopoverContent>
           </Popover>
 
-          {part && (
+          {part && !thing?.outer && (
             <Tooltip label={`Часть ${part.name}: вид изменится ${part.reach}. Нажмите, чтобы выбрать ${part.name} целиком`}>
               <Button variant="ghost" size="sm" className="px-1.5 text-xs text-component" onClick={() => onSelect(part.place)}>
                 {part.reach}
@@ -304,7 +317,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
 
           {swap}
 
-          {custom && target && (
+          {custom && target && isLike(match) && (
             <Button variant="custom" size="sm" onClick={() => actions.swap(id, match)}>
               <Replace />
               Заменить на {target.name}
@@ -312,7 +325,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
           )}
 
           {choices.map(({ name, values, now, edit }) => (
-            <Select key={name} disabled={el.dynamic.includes(name)} value={el.dynamic.includes(name) ? "" : now} onValueChange={(v) => actions.stage(edit(v))}>
+            <Select key={name} value={now} onValueChange={(v) => actions.stage(edit(v))}>
               <SelectTrigger look="bare" aria-label={propName(name)} title={[propName(name), inCode(propName(name), name)].filter(Boolean).join(": ")}>
                 {propName(name)}
               </SelectTrigger>
@@ -326,10 +339,11 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             </Select>
           ))}
           {toLook}
+          <PaintQuick id={id} paints={paints} actions={actions} />
 
           {slot && (
             <QuickFields
-              properties={instance && !isOwn ? ["radius"] : quickOf(wearer, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])}
+              properties={instance && !isOwn ? ["radius"] : quickOf(wearer, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property] && !(thing?.outer && property === "align"))}
               slot={slot}
               style={style}
               width={width}
@@ -339,7 +353,6 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
               onChange={(changes) => actions.stage({ type: "class", target: slot.target, picked: slot.picked, changes })}
             />
           )}
-          {thing && <ThingBar thing={thing} name={`${thing.index + 1} из ${thing.list.things.length}`} doing={onThing} />}
         </>
       )}
 

@@ -4,10 +4,10 @@ import type { Actions } from "@/components/Inspector"
 import type { Doing } from "@/components/Selection"
 import { MenuItem, MenuLine, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { openInEditor, type Model } from "@/lib/api"
-import { inOneBox, type Block } from "@/lib/blocks"
+import { canWrap, type Block } from "@/lib/blocks"
+import { lookHome } from "@/lib/design"
 import { isFlutter } from "@/lib/flutter"
 import { nameKeys } from "@/lib/keys"
-import { propsIn } from "@/lib/kinds"
 import { nameOfThing, stepsOf, type Thing, type ThingDoing } from "@/lib/things"
 import type { TreeNode } from "@/lib/tree"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -53,6 +53,7 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       </>
     )
   const instance = one && isComponent(model, el) ? model.components[el.component!] : null
+  const home = instance && lookHome(model, el.id)
   const ask = (
     <MenuItem key="ask" command="claude" onSelect={doing.ask}>
       Спросить Claude
@@ -112,12 +113,16 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
       ),
     ],
     [
-      <MenuItem key="copy" keys={nameKeys("Mod+KeyC")} onSelect={doing.copy}>
-        Копировать
-      </MenuItem>,
-      <MenuItem key="cut" keys={nameKeys("Mod+KeyX")} onSelect={doing.cut}>
-        Вырезать
-      </MenuItem>,
+      !own?.outer && (
+        <MenuItem key="copy" keys={nameKeys("Mod+KeyC")} onSelect={doing.copy}>
+          Копировать
+        </MenuItem>
+      ),
+      !own?.outer && (
+        <MenuItem key="cut" keys={nameKeys("Mod+KeyX")} onSelect={doing.cut}>
+          Вырезать
+        </MenuItem>
+      ),
       paste,
       duplicate(own ? () => onThing.copy(own.index) : doing.duplicate),
     ],
@@ -149,7 +154,7 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
           Выбрать все такие же: {alike.length}
         </MenuItem>
       ),
-      inOneBox(blocks) && (
+      canWrap(model, blocks) && (
         <MenuSub key="wrap">
           <MenuSubTrigger>Обернуть</MenuSubTrigger>
           <MenuSubContent>
@@ -160,8 +165,8 @@ export function ElementMenu({ model, blocks, outside, alike, thing, onThing, cli
         </MenuSub>
       ),
       instance && (
-        <MenuItem key="open" onSelect={() => actions.open(instance.key, { look: propsIn(el) })}>
-          Изменить вид {instance.name}
+        <MenuItem key="open" onSelect={() => actions.open(home!.key, { look: home!.look })}>
+          Изменить вид {home!.name}
         </MenuItem>
       ),
       one && (

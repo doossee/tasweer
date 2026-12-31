@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { carry, rewritten } from '../src/carry.js'
 import { fold, foldText, output } from '../src/draft.js'
-import { listsIn, thingOf } from '../src/lists.js'
+import { listsIn, placeIn, thingOf } from '../src/lists.js'
 import { parseModule } from '../src/parse.js'
 import { findSaid as placesIn } from '../src/prose.js'
 import { classesOf } from '../src/render.js'
@@ -181,7 +181,7 @@ function relisted(file, before, acts, theirs, pick = () => undefined) {
   const after = changed(before, theirs)
   const done = carry(edits, { file, before, after }, { isModule, rev: now, parse, pick })
   const next = edits.map((e) => done.next.get(e))
-  return { kinds: done.disputes.map((d) => d.kind), acts: next.map((e) => e && [e.type, e.act, e.index, e.to]), keys: play(after, next.filter(Boolean)).match(/(?<=(key|to): ')[^']+/g).join(' '), done, next }
+  return { kinds: done.disputes.map((d) => d.kind), acts: next.map((e) => e && [e.type, e.act, e.index, e.to]), keys: play(after, next.filter(Boolean)).match(/(?<=(key|to): ')[^']+/g).join(' '), text: play(after, next.filter(Boolean)), after, done, next }
 }
 
 test('колонка находит своё место в списке, который стал длиннее', () => {
@@ -204,6 +204,48 @@ test('список в файле без разметки, и строка, ко�
   assert.deepEqual([open.kinds, open.acts, open.keys], [['gone'], [undefined], '/a /b'])
   const mine = relisted('src/nav.ts', nav, [{ act: 'remove', index: 1 }], [['Счета', 'Финансы']], () => 'mine')
   assert.deepEqual([mine.acts, mine.keys], [[['list', 'remove', 1, undefined]], '/a'])
+})
+
+test('пункт меню уходит в другую группу и там, где групп стало больше', () => {
+  const nav = `export const NAV = [
+  { title: 'Парк', items: [{ to: '/cars' }, { to: '/gates' }] },
+  { title: 'Деньги', items: [{ to: '/bills' }] },
+]
+`
+  const [park, money] = listsIn('src/nav.ts', nav).lists.filter((l) => l.path !== 'NAV')
+  const acts = [{ act: 'move', path: park.path, index: 1, was: thingOf(nav, park.things[1].node), into: placeIn('src/nav.ts', nav, money.path, 0), to: 0 }]
+  const longer = [['= [\n', "= [\n  { title: 'Главная', items: [{ to: '/' }] },\n"], ["{ to: '/bills' }", "{ to: '/bills' }, { to: '/debts' }"]]
+  const moved = relisted('src/nav.ts', nav, acts, longer)
+  assert.deepEqual([moved.kinds, moved.acts[0].slice(0, 2), moved.keys], [[], ['list', 'move'], '/ /cars /gates /bills /debts'])
+  assert.match(moved.text, /'Деньги', items: \[\{ to: '\/gates' \}, \{ to: '\/bills' \}, \{ to: '\/debts' \}\]/)
+  // The group that it goes to is there no more: only the person knows what is to become of it.
+  const gone = relisted('src/nav.ts', nav, acts, [["  { title: 'Деньги', items: [{ to: '/bills' }] },\n", '']])
+  assert.deepEqual([gone.kinds, gone.acts, gone.keys], [['code'], [undefined], '/cars /gates'])
+})
+
+test('ширина колонки остаётся правкой колонки, куда бы её ни поставили', () => {
+  const wide = [{ act: 'set', index: 1, key: 'width', value: 120 }]
+  const moved = relisted(FILE, TABLE, wide, [['= [\n', "= [\n    { key: 'id', header: '№' },\n"]])
+  assert.deepEqual([moved.kinds, moved.acts[0].slice(0, 2)], [[], ['list', 'set']])
+  assert.match(moved.text, /key: 'mail', header: '[^']+', width: 120 \}/)
+  // The others have made the same column as wide, and then there is nothing left to do.
+  const same = relisted(FILE, TABLE, wide, [[/key: 'mail', header: '[^']+'/.exec(TABLE)[0], `${/key: 'mail', header: '[^']+'/.exec(TABLE)[0]}, width: 120`]])
+  assert.deepEqual([same.kinds, same.text], [[], same.after])
+})
+
+test('цвет графика ложится поверх того цвета, который поставили другие', () => {
+  const page = `import { Bar } from 'recharts'\n\nconst TINT = '#3b82f6'\n\nexport const Page = () => <main>\n  <Bar dataKey="a" fill={TINT} />\n  <Bar dataKey="b" fill="#8b5cf6" />\n</main>\n`
+  const bars = [...read(page).elements.values()].filter((el) => el.tag === 'Bar')
+  const edit = { type: 'paint', uid: 'a', file: FILE, rev: 'old', id: bars[1].id, way: ['fill'], was: '"#8b5cf6"', name: 'Цвет', text: '#10b981' }
+  const taken = (own, theirs, side) => {
+    const done = carry([own], { file: FILE, before: page, after: changed(page, theirs) }, { isModule: true, rev: 'new', parse: read, pick: () => side })
+    return [done.disputes.map((d) => d.kind), done.next.get(own)?.was, done.text]
+  }
+  const longer = [['<main>\n', '<main>\n  <h1>Деньги</h1>\n']]
+  assert.deepEqual(taken(edit, longer), [[], '"#8b5cf6"', changed(page, [...longer, ['"#8b5cf6"', '"#10b981"']])])
+  const other = [['"#8b5cf6"', '"#ff0000"']]
+  assert.deepEqual(taken(edit, other, 'theirs')[2], changed(page, other))
+  assert.deepEqual(taken(edit, other, 'mine').slice(1), ['"#ff0000"', changed(page, [['"#8b5cf6"', '"#10b981"']])])
 })
 
 const ICONS = `import { Cart, Home } from 'lucide-react'

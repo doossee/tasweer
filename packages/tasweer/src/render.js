@@ -16,6 +16,7 @@ import { classesNow, redress } from './looks.js'
 import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
+import { changePaint } from './paints.js'
 import { addHooks, reach } from './reach.js'
 import { putsFor } from './sheets.js'
 import { changeOf } from './skin.js'
@@ -193,6 +194,7 @@ const change = {
   /** Another look for what a stylesheet dresses, or a library of components: both may stand in the file of a component. */
   rule: (s, mod, edit) => putsFor(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   library: (s, mod, edit) => libraryPuts(mod.file, mod.code, edit).forEach((one) => write(s, one)),
+  paint: (s, mod, edit) => changePaint(s, mod.file, mod.code, mod.ast, edit, mod),
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
   },

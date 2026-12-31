@@ -4,7 +4,7 @@ import { isTile, mirrorRoot, placedLook, smallName, widgetsAt } from './flutter'
 import { beyond, isDoorway, markedFiberOf, markedRoot, reactIn } from './marks'
 import { vueFiberOf, vueRoots } from './vue'
 
-export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode }
+export type TreeNode = { id: string; parent: TreeNode | null; children: TreeNode[]; doms: Element[]; /** The block itself, when this is only the part of it that its component has handed the id on to. */ of?: TreeNode; /** The id that it has on the page, where that is the one of the copy around it. */ as?: string }
 export type Tree = { roots: TreeNode[]; all: TreeNode[]; byDom: Map<Element, TreeNode>; byId: Map<string, TreeNode[]>; /** It is that of the samples over the page. */ samples: boolean }
 export type Rect = { left: number; top: number; right: number; bottom: number }
 
@@ -55,8 +55,17 @@ const isWithin = (node: TreeNode | null, outer: TreeNode): boolean => node === o
 const isRemote = (maker: Fiber | Remote): maker is Remote => maker.tag === undefined
 /** What tells one kind of components from another. */
 const kindOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.name : maker.type)
+/** `memo(Card)` and the card in it are one component. */
+const isKept = ({ type, return: outer }: Fiber) => (outer?.type as { type?: unknown } | null)?.type === type
 /** What stands behind a fiber, the farthest first: components that have worked on the server, and the fiber itself. */
 const makersOf = (fiber: Fiber): (Fiber | Remote)[] => [...(fiber._debugInfo ?? []).filter(({ name, props }) => name && props), fiber]
+
+/** The blocks of a drawing that show a part of themselves in another layer of it, the way a chart keeps the words of its axes over everything else. */
+function drawnApart(portal: Fiber, node: TreeNode | null): TreeNode[] {
+  const to = (portal.stateNode as { containerInfo?: SVGElement } | null)?.containerInfo
+  const drawing = to && (to.ownerSVGElement ?? to)
+  return drawing ? chainOf(node).filter(({ doms }) => doms.some((dom) => (dom as SVGElement).ownerSVGElement === drawing)) : []
+}
 
 /** @param model what the code says of the blocks, for a page that tells little of itself */
 export function readTree(doc: Document, model?: Model): Tree {
@@ -69,6 +78,11 @@ export function readTree(doc: Document, model?: Model): Tree {
     if (same) same.push(node)
     else tree.byId.set(node.id, [node])
     return node
+  }
+  /** The block that a component starts with, when it hands all that it is told on to that one and that one is a component too. */
+  const startOf = (id: string) => {
+    const start = model?.elements[model.components[model.elements[id]?.component ?? '']?.hands ?? '']
+    return start?.component ? start.id : undefined
   }
   const standing = new Map<Fiber | Remote, TreeNode>()
   /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
@@ -88,13 +102,16 @@ export function readTree(doc: Document, model?: Model): Tree {
         // What has worked on the server may have left several things that stand side by side, and each of them tells of it.
         const own = isRemote(maker) ? standing.get(maker) : undefined
         if (own && isWithin(node, own)) continue
-        // A component hands its id down to its own root element: that is still the same node.
-        if (own || node?.id !== id) {
-          node = own ?? add({ id, parent: node, children: [], doms: [], ...handed(id, maker) })
+        // A component hands its id down to its own root element: that is still the same node. Where that is a component too, the code says which block it is.
+        const isHanded = !own && node !== null && (node.as ?? node.id) === id
+        const inner = isHanded && typeof kindOf(maker) !== 'string' && !isKept(fiber) ? startOf(node!.id) : undefined
+        if (!isHanded || inner) {
+          node = own ?? add(inner ? { id: inner, as: id, parent: node, children: [], doms: [] } : { id, parent: node, children: [], doms: [], ...handed(id, maker) })
           waiting = [...waiting, node]
         }
         standing.set(maker, node!)
       }
+      if (fiber.tag === PORTAL) waiting = [...waiting, ...drawnApart(fiber, node).filter((n) => !waiting.includes(n))]
       if (HOST_TAGS.has(fiber.tag) && !isDoorway(fiber.stateNode)) {
         const dom = fiber.stateNode as Element
         for (const n of waiting) n.doms.push(dom)
@@ -239,6 +256,17 @@ export function reachable(model: Model, node: TreeNode | null, entered: string |
     if (isOpenNode(model, n, entered) && !isDressed(model, n) && !isAround) return n
   }
   return null
+}
+
+/** What a block is told where it stands on the page. One that its component hands all on to has been told that as well. */
+export function toldAt(model: Model, node: TreeNode): ElementInfo {
+  let told = model.elements[node.id]
+  for (let n = node; n.as !== undefined && n.parent; n = n.parent) {
+    const { props, dynamic } = model.elements[n.parent.id]
+    const kept = Object.entries(told.props).filter(([name]) => !dynamic.includes(name))
+    told = { ...told, props: { ...Object.fromEntries(kept), ...props }, dynamic: [...new Set([...told.dynamic.filter((name) => !(name in props)), ...dynamic])] }
+  }
+  return told
 }
 
 /** The component that has to be open for this block to be worked with: the one that is, or else the one it is a part of. */
@@ -400,6 +428,15 @@ export const neighbours = (model: Model, el: ElementInfo) => (el.list ? (listsOf
 
 /** What cannot be done by hand can be asked of Claude, and the request begins so. */
 export const ASK = { move: 'Перенеси этот блок ', copy: 'Сделай рядом копию этого блока', remove: 'Убери этот блок', text: 'Измени текст' }
+/** What stands in line with a block that the code has once for a whole list: its own line first, and then the others. */
+export function linesOf(node: TreeNode): TreeNode[] {
+  for (const line of chainOf(node)) {
+    const all = line.parent?.children.filter((n) => n.id === line.id && !n.of) ?? []
+    if (all.length > 1) return [line, ...all.filter((n) => n !== line)]
+  }
+  return []
+}
+export const FROM_DATA = 'Эти строки повторяются из списка данных: в каком порядке они стоят, решают данные. А вид меняется сразу у всех.'
 /** The first reason why these cannot be taken from their places. */
 export function whyFixed(els: ElementInfo[]): string | null {
   const el = els.find((e) => !e.moves)
@@ -454,6 +491,7 @@ const SINGLE = 'button, a, label, p, h1, h2, h3, h4, h5, h6, select, summary, sv
 /** A box made to hold other blocks. Texts, buttons and the like are not. */
 export function isBox(model: Model, node: TreeNode): boolean {
   const el = model.elements[node.id]
+  if (el.chart) return false
   if (el.takes !== undefined) return el.takes && !isShell(model, node)
   const holds = !el.texts.length && (el.component ? el.hasElements && !el.dynamicText : HOLDERS.has(el.tag))
   return holds && !node.doms[0]?.matches(SINGLE) && !isShell(model, node)
