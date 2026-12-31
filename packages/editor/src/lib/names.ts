@@ -161,6 +161,8 @@ export function propWords(name: string): string | null {
   return more ? `${thing}: ${small(more)}` : null
 }
 export const propName = (name: string) => propWords(name) ?? name
+/** What something of the data is called, or null when only the developers know that. */
+export const thingWords = (name: string) => known(THINGS, name) ?? known(PROPS, name)
 /** Colours that the code gives to a tag, or to something in it: `tick={{ fill: '#999' }}`. */
 const PAINTS: Record<string, string> = {
   stroke: "Цвет линии", stopColor: "Цвет",

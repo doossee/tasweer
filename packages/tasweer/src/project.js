@@ -28,19 +28,21 @@ import { isOfReact } from './astrofile.js'
 import { RESULTS, writtenIn } from './config.js'
 import { asked } from './packages.js'
 import { pascal } from './sfc.js'
-import { isSfc, looksOf, ownKeys, parseModule, parseSource, readExports } from './parse.js'
+import { isSfc, looksOf, ownKeys, parseModule, parseSource, propsType, readExports, toldTo, typeTable } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
-import { freeNames, topNames } from './names.js'
+import { freeNames, madeBy, topNames } from './names.js'
 import { paintsOf } from './paints.js'
 import { stagePiece } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
-import { settingsOf, toldIn } from './settings.js'
+import { settingsOf, toldIn, typesFor } from './settings.js'
+import { shapesOf } from './shapes.js'
 import { fileKey, keyIn, settle } from './settle.js'
 import { besideOld, isColor, isSameWay, rawFor, readSkin, saysColors, STYLES, valueAt } from './skin.js'
 import { isPicture, names } from './sources.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
+import { stillness } from './still.js'
 import { template } from './templates.js'
 import { readAs } from './sveltefile.js'
 import { stockOf, themeOf, withUsual } from './theme.js'
@@ -232,6 +234,9 @@ export class Project {
     this.trial = new Map()
     this.cache = new Map()
     this.resolved = new Map()
+    /** Files without components as trees, and what the components of a tree can be told by the types of other files. */
+    this.trees = new Map()
+    this.toldFar = new WeakMap()
     this.palette = {}
     /** Which files of the code may tell the colours of the site. */
     this.looked = new Map()
@@ -535,6 +540,38 @@ export class Project {
     } catch {
       return null
     }
+  }
+
+  /** The code of a file as a tree, also when it holds no components. It is read again only when it says something else. */
+  treeOf(file, mods) {
+    if (mods.has(file)) return mods.get(file).ast
+    const code = textAt(path.join(this.root, file))
+    const kept = this.trees.get(file)
+    if (kept?.code === code) return kept.ast
+    let ast = null
+    try {
+      ast = parseSource(code, file)
+    } catch {
+      // The page shows what is wrong with it.
+    }
+    this.trees.set(file, { code, ast })
+    return ast
+  }
+
+  /** What a component can be told, where the types of that are in other files. Null when its own file has them all. */
+  async toldFrom(mod, component, treeOf) {
+    const known = this.toldFar.get(mod.ast) ?? this.toldFar.set(mod.ast, new Map()).get(mod.ast)
+    const kept = known.get(component.name)
+    if (kept && [...kept.far].every(([file, ast]) => treeOf(file) === ast)) return kept.told
+    const read = async (source, from) => {
+      const file = await this.resolveFile(source, from)
+      const ast = file && treeOf(file)
+      return ast ? { file, ast } : null
+    }
+    const found = await typesFor(mod, propsType(component, typeTable(mod.ast)), read)
+    const told = found && toldTo(component, found.types)
+    known.set(component.name, { far: found?.far ?? new Map(), told })
+    return told
   }
 
   /** What a file takes and gives, also when it holds no components. */
@@ -863,6 +900,7 @@ export class Project {
     const lives = new Map([...mods].map(([file, mod]) => [file, this.tried(mod)]))
     const elements = {}
     const components = {}
+    const treeOf = (file) => this.treeOf(file, lives)
 
     for (const mod of lives.values()) {
       const system = mod.file.startsWith(`${this.uiDir}/`)
@@ -870,9 +908,10 @@ export class Project {
       for (const c of mod.components.values()) {
         const root = mod.elements.get(c.root)
         const all = c.cva ? [{ local: c.cva, cva: mod.cvas.get(c.cva) }] : mod.sfc ? await this.looksBeside(mod, lives) : []
+        const told = (this.lang === 'jsx' && (await this.toldFrom(mod, c, treeOf))) || c
         const looks = all.length ? looksOf(mod, c, all) : null
         // One that has no variants says nothing of what the props may say.
-        const cva = !looks ? c.options : c.options && !Object.keys(looks.groups).length ? { ...c.options, base: plainCva(looks).base } : plainCva(looks)
+        const cva = !looks ? told.options : told.options && !Object.keys(looks.groups).length ? { ...told.options, base: plainCva(looks).base } : plainCva(looks)
         components[`${mod.file}#${c.name}`] = {
           key: `${mod.file}#${c.name}`,
           name: c.name, file: mod.file, line: c.line, system,
@@ -883,8 +922,8 @@ export class Project {
           empty: !c.takesChildren || isVoid.has(root?.tag),
           takesClass: c.takesClass,
           takesChildren: c.takesChildren,
-          props: c.props,
-          ...(Object.keys(c.stubs ?? {}).length > 0 && { stubs: c.stubs }),
+          props: told.props,
+          ...(Object.keys(told.stubs ?? {}).length > 0 && { stubs: told.stubs }),
           ...(c.hands && { hands: c.hands }),
           ...(c.passes?.length > 0 && { passes: c.passes }),
           ...((c.hands || c.passes?.length > 0) && c.takes.length > 0 && { takes: c.takes }),
@@ -918,6 +957,7 @@ export class Project {
       // Several ways may lead to a page, and it is one all the same.
       c.kind = c.system ? 'system' : !c.page && (c.usages.length > 1 || looped) ? 'reused' : 'single'
     }
+    if (this.lang === 'jsx') await this.findStill(lives, elements, components)
     for (const el of Object.values(elements)) {
       const { cva, slot } = components[el.component] ?? {}
       if (el.props.asChild && !cva && !slot && LOOKLESS.test(el.tag)) el.bare = true
@@ -952,6 +992,20 @@ export class Project {
         return { ...e, stale: stale.has(e), ...(present.has(e) && { present: true }), ...(waits.has(e) && { waits: true }), ...(left && { left }) }
       }),
     }
+  }
+
+  /** Marks the building blocks that a sample can be made of, though they are not of the design system. */
+  async findStill(mods, elements, components) {
+    const made = (key) => mods.get(components[key].file).components.get(components[key].name)
+    const blocks = grouped(await Promise.all(Object.values(elements).filter((el) => el.owner && /^[A-Z]/.test(el.tag)).map(async ({ tag, component, owner, file }) => {
+      const [name] = tag.split('.')
+      const from = !component && mods.get(file).imports.find((i) => i.local === name)
+      // What a library has only draws, and so does what the component is told to draw something with.
+      const isLost = !component && Boolean(from ? await this.resolveFile(from.source, file) : !madeBy(made(owner).fn).has(name))
+      return { tag, component, owner, isLost }
+    })), ({ owner }) => owner)
+    const isStill = stillness(components, (key) => made(key).hooks, (key) => blocks.get(key) ?? [])
+    for (const c of Object.values(components)) if (c.kind === 'reused' && c.exported && isStill(c.key)) c.still = true
   }
 
   /** What the editor is told about an element. */
@@ -1505,6 +1559,19 @@ export class Project {
       return { ...list, settings: settings.filter(({ name }) => !NAMES.test(name)), things: list.things.map((thing, i) => ({ ...thing, ...(things[i].body && objects[i]) })) }
     }
     return { lists: await Promise.all(lists.map(told)) }
+  }
+
+  /** What a component has to be told, by its types. */
+  async findShapes({ key }) {
+    const [file, name] = key.split('#')
+    const treeOf = (file) => (file ? this.readable(file)?.ast : null)
+    const ast = treeOf(file)
+    const read = async (source, from) => {
+      const file = await this.resolveFile(source, from)
+      const ast = treeOf(file)
+      return ast ? { file, ast } : { library: source }
+    }
+    return { shapes: ast ? await shapesOf({ file, ast, name }, read) : {} }
   }
 
   /** Colours that the code gives to a block by themselves and not in classes, and what else may stand in their place. */

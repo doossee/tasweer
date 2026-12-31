@@ -1,8 +1,9 @@
 import { useEffect, useState, type RefObject } from "react"
 
-import { STAGE, type ComponentInfo } from "@/lib/api"
+import { STAGE, type ComponentInfo, type Model } from "@/lib/api"
 import { complaintIn } from "@/lib/complaints"
 import { addressIn, useReturn } from "@/lib/frame"
+import { isStaged } from "@/lib/kinds"
 import type { Cell } from "@/lib/match"
 import { propName, valueName } from "@/lib/names"
 import { fillOf, given } from "@/lib/variants"
@@ -49,6 +50,9 @@ export function sectionsOf(c: ComponentInfo, look: Look): Section[] {
   // The usual look alone is among the variants already.
   return [...(states.length > 1 || !groups.length ? [{ title: "Состояния", cells: states }] : []), ...groups.map(([group, values]) => ({ title: propName(group), cells: Object.keys(values).map((value) => cell(group, value, { ...look, [group]: value })) }))]
 }
+
+/** Whether a component can be looked at apart from what is around it on a page. One that is put together of others in the project can where the page makes the samples itself, and where nothing else happens because of that. */
+export const standsApart = (model: Model, key: string | null | undefined) => isStaged(model, key) || (model.platform === "vite" && Boolean(key && model.components[key]?.still))
 
 /** Whether there is anything to compare. */
 export const hasLooks = (c: ComponentInfo) => sectionsOf(c, c.cva?.defaults ?? {}).flatMap(({ cells }) => cells).length > 1

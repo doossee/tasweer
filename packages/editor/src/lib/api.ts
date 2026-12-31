@@ -173,6 +173,8 @@ export type ComponentInfo = {
   props: Prop[]
   /** What stands in a sample for the data that it cannot do without. */
   stubs?: Record<string, unknown>
+  /** It is put together in the project, and only shows what it is told: a sample of it can stand on any page. */
+  still?: boolean
   /** The block that it starts with and hands all that it is told on to. */
   hands?: string
   /** Those deeper in it that it hands all on to as well. */
@@ -644,6 +646,20 @@ type ListThing = { name: string; was: string; line: number; named?: true; props?
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[]; beside?: { file: string; path: string } }) => call<{ lists: ThingList[] }>('lists', query)
 /** Colours that the code gives to a tag by themselves and not in classes, and the names that may stand in their place. */
 export const findPaints = (query: { id: string }) => call<{ paints: Paint[]; sets: NamedColors[] }>('paints', query)
+/**
+ * What something has to be like, by its type. All things of a `list` and a `set` are of one shape, a `row` has its own for each place and a `thing` for each name,
+ * and `call` is a function that gives one back. `one` is a certain value, `words` a function that has the words for a phrase, `block` whatever can be drawn, and
+ * `drawing` what draws an icon.
+ */
+export type Shape =
+  | { is: 'text' | 'number' | 'flag' | 'date' | 'words' | 'block' | 'drawing' | 'map' }
+  | { is: 'one'; value: string | number | boolean | null }
+  | { is: 'list' | 'set' | 'call'; of: Shape | null }
+  | { is: 'row'; of: (Shape | null)[] }
+  | { is: 'thing'; of: Shapes }
+export type Shapes = Record<string, Shape & { optional?: boolean }>
+/** What a component can be told, by the types of its props. */
+export const findShapes = (key: string) => call<{ shapes: Shapes }>('shapes', { key })
 /** Addresses that the site's router knows: "/tenants/:id" among them. With a file, only of the pages that it is seen on, the closest first, and `all` of them beside. */
 export const getPages = (file?: string) => call<{ pages: string[]; all: string[] }>('pages', { file })
 /** Where the code of the site says something. The pages closest to that place come first. */

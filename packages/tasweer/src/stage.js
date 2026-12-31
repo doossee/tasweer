@@ -4,8 +4,10 @@
 /** An app that never gets to its pages, say without a sign-in, gives way to the bare stage. */
 const PATIENCE = 5000
 
-/** The components that can stand on their own. */
+/** The components of the design system. */
 export const shownIn = (model) => Object.values(model.components).filter((c) => c.system && c.exported)
+/** Those that others are put together of in the project only show what they are told, and may stand among what a page has. */
+const madeOn = (model) => [...shownIn(model), ...Object.values(model.components).filter((c) => c.still)]
 const importsOf = (files, fileAt) => files.map((file, i) => `import * as m${i} from ${JSON.stringify(fileAt(file))}`).join('\n')
 const wrapsOf = (wrap, fileAt) => wrap.map((w, i) => `import { ${w.split('#')[1]} as Wrap${i} } from ${JSON.stringify(fileAt(w.split('#')[0]))}`).join('\n')
 
@@ -72,15 +74,19 @@ import.meta.hot?.accept()
 `
 }
 
-/** What a page of the site makes samples with by itself: its own React, and the components, each of them read when it is asked for. */
-export function samplesModule(model, { fileAt = (file) => `/${file}` } = {}) {
+/**
+ * What a page of the site makes samples with by itself: its own React, and the components, each of them read when it is asked for.
+ * @param {{ fileAt?(file: string): string, uses?(name: string): boolean }} [how] `uses` tells whether the project has asked for a package
+ */
+export function samplesModule(model, { fileAt = (file) => `/${file}`, uses = () => false } = {}) {
   return `
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 window.tasweerSamples = {
-  React, createRoot,
+  React, createRoot,${uses('react-i18next') ? `
+  phrases: () => import('react-i18next').then((m) => m.getI18n() ?? null),` : ''}
   components: {
-${shownIn(model).map((c) => `    ${JSON.stringify(c.key)}: () => import(${JSON.stringify(fileAt(c.file))}).then((m) => m[${JSON.stringify(c.exportedAs)}]),`).join('\n')}
+${madeOn(model).map((c) => `    ${JSON.stringify(c.key)}: () => import(${JSON.stringify(fileAt(c.file))}).then((m) => m[${JSON.stringify(c.exportedAs)}]),`).join('\n')}
   },
 }
 import.meta.hot?.accept()
