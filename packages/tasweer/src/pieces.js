@@ -6,7 +6,7 @@ import { EditError } from './errors.js'
 import { holdersOf } from './holders.js'
 import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
-import { alikeIn, hasStyles, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
+import { alikeIn, hasStyles, roomIn, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
 import { STYLES } from './skin.js'
 import { classFor, sourceOf } from './wears.js'
 
@@ -35,7 +35,9 @@ export function sheetsOf(project) {
       return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
     })
   })
-  return { rules, library: libraryOf(project), homes, ...holdersOf(project, { sheets: files, homes, codeOf }), isSigned: project.lang === 'angular' }
+  /** Where in the files of components the rules about their own blocks go. One that is not in here gets its first styles with them. */
+  const rooms = Object.fromEntries(files.flatMap((file) => { const room = isSfc(file) ? roomIn(file, codeOf(file)) : null; return room ? [[file, room]] : [] }))
+  return { rules, library: libraryOf(project), homes, ...holdersOf(project, { sheets: files, homes, codeOf }), rooms, isSigned: project.lang === 'angular' }
 }
 
 /** A colour of the site in the words of CSS, `primary/50` with some of it see-through. */
@@ -89,7 +91,9 @@ export async function stagePiece(project, { name, piece, id, changes }) {
   /** The class that the block goes by from now on, where a rule is to be about it alone. */
   let worn = null
   const ownPlace = (way) => {
-    worn ??= live && classFor(project, id, { file: way.file, sheet: way.sheet, source: sources.get(way.file) })
+    const room = isSfc(way.file) ? roomIn(way.file, project.current(way.file)) : null
+    if (room?.isNone) return null
+    worn ??= live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file) })
     if (!worn) return null
     const { file, sheet } = worn
     return { to: 'new', selector: way.selector.replaceAll('&', `.${worn.name}`), file, ...(sheet !== undefined && { sheet }), ...(way.after && file === way.file && { after: way.after }) }
@@ -120,7 +124,10 @@ export async function stagePiece(project, { name, piece, id, changes }) {
       if (!isNew && !rule) return false
       const place = { file, selector: way.selector, at: way.at ?? [], nth: 0 }
       // Two components of one file, or two `<style>` of one component: the same words may stand in each.
-      if (sheetsIn(file, code).length > 1) place.sheet = isNew ? (way.sheet ?? 0) : rule.sheet
+      const sheets = sheetsIn(file, code)
+      if (sheets.length > 1) place.sheet = isNew ? (way.sheet ?? 0) : rule.sheet
+      // One that goes by its lines has no braces for a new rule.
+      if (isNew && (way.after || !isSfc(file) || roomIn(file, code)) && sheets[place.sheet ?? 0]?.isLined) return false
       if (!isNew) place.nth = alikeIn(rules, place).indexOf(rule)
       add((e) => isSameRule(e, place), (last) => ({ type: 'rule', ...told, ...place, ...((isNew || last?.made) && { made: true, ...((way.after ?? last?.after) && { after: way.after ?? last.after }) }), changes: { ...last?.changes, [key]: { css: { ...last?.changes[key]?.css, ...lines }, util } } }))
       return true

@@ -153,6 +153,29 @@ test('в стилях самого компонента хватает одно�
   assert.equal(project.edits[0].name, 'card-title')
 })
 
+test('в файле с несколькими стилями место для своего класса выбирается по тому, о чём они', async () => {
+  const styles = (...tags) => `<template>\n  <h1>Кофе</h1>\n</template>\n${tags.map((tag) => `\n<style${tag}>\n.a {\n  gap: 0;\n}\n</style>\n`).join('')}`
+  const vue = async (...tags) => {
+    const { project, idOf, stage } = await projectWith({ 'src/Card.vue': styles(...tags) })
+    const { rooms } = sheetsOf(project)
+    await stage(idOf('src/Card.vue', 'h1'), size(40, own('src/Card.vue')))
+    const said = project.current('src/Card.vue').split('\n<style').slice(1).map((one) => one.match(/\.([\w-]+) \{\n {2}font-size/)?.[1] ?? null)
+    return [rooms['src/Card.vue'], said]
+  }
+  assert.deepEqual(await vue(' scoped', ''), [{ sheet: 0 }, ['title', null]])
+  assert.deepEqual(await vue('', ' lang="scss" scoped'), [{ sheet: 1 }, [null, 'title']])
+  assert.deepEqual(await vue(''), [{ sheet: 0, isOpen: true }, ['card-title']])
+  // Классы модуля на странице зовутся иначе, а в Sass без скобок правило не написать: стили появляются рядом.
+  assert.deepEqual(await vue(' module'), [undefined, [null, 'title']])
+  assert.deepEqual(await vue(' lang="sass" scoped'), [undefined, [null, 'title']])
+
+  const { project, idOf, stage } = await projectWith({ 'src/Card.svelte': '<h1>Кофе</h1>\n\n<style lang="sass">\n.a\n  gap: 0\n</style>\n', 'src/App.tsx': "import './a.sass'\nexport const App = () => <h1>Кофе</h1>\n", 'src/a.sass': '.a\n  gap: 0\n' })
+  assert.deepEqual(sheetsOf(project).rooms, { 'src/Card.svelte': { isNone: true } })
+  await assert.rejects(stage(idOf('src/Card.svelte', 'h1'), size(40, own('src/Card.svelte'))), /нет места/)
+  await assert.rejects(stage(idOf('src/App.tsx', 'h1'), size(40, own('src/a.sass'))), /нет места/)
+  assert.deepEqual(project.edits, [])
+})
+
 const PAGE = `import styles from './page.module.css'
 import { cn } from './cn'
 

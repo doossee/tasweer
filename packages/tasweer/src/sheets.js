@@ -147,21 +147,33 @@ function* wordsFrom(code, at) {
 }
 /**
  * The sheets that a file has: it is one, or it is a component with its own styles beside its markup, or between quotes in its class.
- * @returns {{ css: string, start: number, isPlain: boolean, quote?: string, isOpen?: boolean, isByName?: boolean }[]} `isOpen` for styles in a component that are for all of the site,
- *   and `isByName` for those whose classes only its code knows by their names
+ * @returns {{ css: string, start: number, isPlain: boolean, quote?: string, isOpen?: boolean, isByName?: boolean, isLined?: boolean }[]} `isOpen` for styles in a component that are for all
+ *   of the site, `isByName` for those whose classes only its code knows by their names, and `isLined` for those that go by their lines and have no braces
  */
 export function sheetsIn(file, code) {
   if (isSfc(file)) {
     const front = isAstro(file) ? (code.match(FRONT)?.[0].length ?? 0) : 0
     // One that takes all of its styles from another file has no place for any of its own.
-    return [...code.slice(front).matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: front + index + '<style'.length + said.length + 1, isPlain: !/\blang\s*=/.test(said), ...ownIn(file, said) }))
+    return [...code.slice(front).matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: front + index + '<style'.length + said.length + 1, isPlain: !/\blang\s*=/.test(said), ...ownIn(file, said), ...(/\blang\s*=\s*["']?(sass|styl)/.test(said) && { isLined: true }) }))
   }
-  if (!/\.[cm]?ts$/.test(file)) return [{ css: code, start: 0, isPlain: /\.css$/.test(file) }]
+  if (!/\.[cm]?ts$/.test(file)) return [{ css: code, start: 0, isPlain: /\.css$/.test(file), ...(/\.(sass|styl)$/.test(file) && { isLined: true }) }]
   if (!hasStyles(file, code)) return []
   return [...code.matchAll(/\bstyles\s*:\s*(\[(?:\s|\/\/.*|\/\*[^]*?\*\/)*)?/g)].flatMap(({ 0: said, 1: isList, index }) => {
     const all = [...wordsFrom(code, index + said.length)]
     return (isList ? all : all.slice(0, 1)).map(([start, end]) => ({ css: code.slice(start, end), start, isPlain: false, quote: code[start - 1] }))
   })
+}
+/**
+ * Where in the file of a component a rule about one of its own blocks goes: into its last sheet that nobody else has a say in, or else into one that is for all of the site.
+ * @returns {{ sheet: number, isOpen?: true } | { isNone: true } | null} null when it has no styles yet and gets some with the rule, and `isNone` when there is no place for any
+ */
+export function roomIn(file, code) {
+  const all = sheetsIn(file, code).map((one, sheet) => ({ ...one, sheet }))
+  const free = all.filter((one) => !one.isByName && !one.isLined)
+  const own = free.findLast((one) => !one.isOpen) ?? free.at(-1)
+  if (own) return { sheet: own.sheet, ...(own.isOpen && { isOpen: true }) }
+  // Svelte has room for no more than one.
+  return all.some((one) => one.isLined) && /\.svelte$/i.test(file) ? { isNone: true } : null
 }
 /** The last versions of each file: the one on the disk, and the ones with drafts. */
 const known = new Map()
@@ -474,7 +486,8 @@ function newRule(file, sheets, code, rules, { selector, at = [], after, sheet: w
   const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))))
   if (!more.length) return []
   const like = rules.findLast((rule) => selectorOf(rule) === after && [undefined, rule.sheet].includes(which))?.top
-  if (!sheets.length && !after && isSfc(file)) return newStyles(file, code, { selector, at }, more)
+  // Styles whose classes have other names on the page are no place for one that the code calls by its own.
+  if (!after && isSfc(file) && !roomIn(file, code)) return newStyles(file, code, { selector, at }, more)
   const sheet = which === undefined ? sheets.findLast((one) => !like || isIn(one, like.end)) : sheets[which]
   if (!sheet) throw new EditError('Этого места в файле стилей больше нет.')
   const isEmpty = !sheet.css.trim()
