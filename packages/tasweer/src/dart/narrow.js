@@ -1,4 +1,5 @@
 // What a place in the code asks for. Most of them take any widget, but a menu takes only its items, `showSnackBar` a bar, and what `Tab build()` gives has to be a tab.
+import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
 import { kindOf } from './libraries.js'
 import { madeBy } from './names.js'
@@ -7,9 +8,10 @@ import { bare, madeIn, madeOnce, placesOf, typeAround } from './values.js'
 /**
  * @typedef {import('./libraries.js').Kind} Kind
  * @typedef {import('./libraries.js').Thing} Thing
- * @typedef {{ kind: Kind, unit: { path: string, imports: object[] } }} Asked a type, and the file that names it
+ * @typedef {{ kind: Kind, unit: { path: string, imports: object[] }, list?: object }} Asked a type, and the file that names it, or the list in the code that says so itself, `<Tab>[…]`
  * @typedef {import('./values.js').Place & { deep?: number }} At
- * @typedef {{ name: string, isFit: (call: object, thing: Thing | null) => boolean }} Narrow what alone can stand in a place, and whether a call makes that, by the class that it is of
+ * @typedef {{ name: string, isFit: (call: object, thing: Thing | null) => boolean, word?: object }} Narrow what alone can stand in a place, and whether a call makes that, by the class that it is of.
+ *   `word` is where the code says so, if it need not
  */
 
 /** What is asked of something that nobody can tell here, `ScaffoldMessenger.of(context).showSnackBar(…)`, and the only widget that it is told. */
@@ -116,7 +118,10 @@ function kindAt(way, i, at) {
     case 'Case': return node === up.body ? kindAt(way, i - 2, at) : null
     case 'Binary': return up.sign === '??' ? kindAt(way, i - 1, at) : null
     case 'Spread': return listOf(kindAt(way, i - 1, at))
-    case 'List': return up.types ? typed(up.types.list[0], at.scope) : inside(plain(kindAt(way, i - 1, at), at))
+    case 'List': {
+      const asked = up.types ? typed(up.types.list[0], at.scope) : inside(plain(kindAt(way, i - 1, at), at))
+      return asked && up.types ? { ...asked, list: up } : asked
+    }
     // What is called on a list gives most often another one with the same things: `[…].toList()`.
     case 'Member': return way[i - 2]?.type === 'Call' && way[i - 2].callee === up && !OTHER.test(up.name) ? kindAt(way, i - 2, at) : null
     case 'Arg': return toldTo(way, i, at)
@@ -157,12 +162,33 @@ function narrow(asked, { libraries }) {
   }
 }
 
+/** What takes the list as it is, and goes no further into it. */
+const TAKES = /^(Arg|Gives|Return|Made|Assign|Spread)$/
+/** Where a list says that it holds things of one kind, `children: <Tile>[…]`, though it stands where any widget can: it may say `Widget` as well. */
+function sayingSo({ list }, way, at) {
+  const around = way.slice(0, way.indexOf(list) + 1)
+  // What the code does with the list may need to know what is in it.
+  if (!list || around.slice(around.findLastIndex(({ type }) => TAKES.test(type))).some(({ type }) => type === 'Member')) return null
+  const asked = plain(inside(plain(kindAt(around, around.length - 1, at), at)), at)
+  return asked?.kind.name === 'Widget' && at.libraries.find(at.scope, 'Widget') ? list.types.list[0] : null
+}
+
 /**
  * What alone can stand in a place of the code, `PopupMenuItem` or `TableRow`. Null where any widget can, or where nobody says it.
  * @param {(object | null)[]} way all that stands around the place, and what is there
  * @param {import('./values.js').Place} at
  */
-export const narrowAt = (way, at) => narrow(plain(kindAt(way, way.length - 1, at), at), at)
+export function narrowAt(way, at) {
+  const asked = plain(kindAt(way, way.length - 1, at), at)
+  const found = narrow(asked, at)
+  const word = found && sayingSo(asked, way, at)
+  return word ? { ...found, word } : found
+}
+/** Lets something else stand there, or says why it cannot. */
+export function widen(s, { name, word }) {
+  if (!word) throw new EditError(`Здесь в коде может стоять только ${name}.`)
+  s.overwrite(word.start, word.end, 'Widget')
+}
 /**
  * The same for what a widget is told by one name, whether or not it is told that yet.
  * @param {{ thing: Thing, told: import('./libraries.js').Told[] }} holder

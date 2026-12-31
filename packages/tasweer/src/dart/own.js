@@ -88,7 +88,7 @@ function owning(mod, element) {
     return (s) => s.overwrite(arg.value.start, arg.value.end, another(mod, arg.value, taken) ?? 'UniqueKey()')
   }
   const key = like ? another(mod, like, taken) : others.length ? 'UniqueKey()' : `${isFixed ? '' : 'const '}ValueKey('item')`
-  if (!element.told.some((one) => one.name === 'key')) return (s) => new Pen(s, mod, element.way, { needs: new Set(), at: null }).wrap(element.cover, 'KeyedSubtree', `key: ${key}, `, false)
+  if (!element.told.some((one) => one.name === 'key')) return (s) => new Pen(s, mod, element.way, element.look ?? { needs: new Set(), at: null }).wrap(element.cover, 'KeyedSubtree', `key: ${key}, `, false)
   return (s) => insert(s, mod, rowOf(element.node.args), placesOf(element.node).length, `key: ${key}`)
 }
 

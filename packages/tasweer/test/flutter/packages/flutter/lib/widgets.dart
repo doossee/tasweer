@@ -398,6 +398,23 @@ class NeverScrollableScrollPhysics extends ScrollPhysics {
   const NeverScrollableScrollPhysics();
 }
 
+abstract class SliverGridDelegate {
+  const SliverGridDelegate();
+}
+
+class SliverGridDelegateWithFixedCrossAxisCount extends SliverGridDelegate {
+  const SliverGridDelegateWithFixedCrossAxisCount({required this.crossAxisCount, this.mainAxisSpacing = 0.0, this.crossAxisSpacing = 0.0});
+  final int crossAxisCount;
+  final double mainAxisSpacing;
+  final double crossAxisSpacing;
+}
+
+class GridView extends StatelessWidget {
+  GridView.builder({super.key, this.padding, required this.gridDelegate, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});
+  final EdgeInsets? padding;
+  final SliverGridDelegate gridDelegate;
+}
+
 class ListView extends StatelessWidget {
   ListView({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, this.children = const <Widget>[]});
   ListView.builder({super.key, this.scrollDirection = Axis.vertical, this.physics, this.shrinkWrap = false, this.padding, required Widget Function(BuildContext context, int index) itemBuilder, int? itemCount});

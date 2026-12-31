@@ -36,9 +36,10 @@ test('в меню, таблицу и на место сообщения вход
   const table = `Column(children: [Text('а'), Table(children: [TableRow(children: [Text('б')])])])`
   await assert.rejects(edited(table, move('Text', 0, (at) => ({ into: at('Table') }))), onlyThis('TableRow'))
 
-  // The code may say itself what a list holds, though a column takes any widget.
-  const cards = `Column(children: [Text('а'), Column(children: <Card>[Card(child: Text('б')), Card()])])`
-  await assert.rejects(edited(cards, move('Text', 0, (at) => ({ into: at('Column', 1) }))), onlyThis('Card'))
+  // The code may say itself what a list holds.
+  const cards = `Column(children: [Text('а'), Column(children: <Card>[Card(child: Text('б')), Card()].reversed.toList())])`
+  await assert.rejects(edited(cards, move('Text', 0, (at) => ({ into: at('Column', 1) }))), { message: 'Содержимое этого блока собирается в коде. Попросите Claude.' })
+  await assert.rejects(edited(cards, move('Text', 0, (at) => ({ after: at('Card') }))), onlyThis('Card'))
   await assert.rejects(edited(cards, wrap('Card')), noWrap('Card'))
   assert.match(await shownBy(cards, move('Card', 0, (at) => ({ after: at('Card', 1) }))), /<Card>\[Card\(\), Card\(child: Text\('б'\)\)\]/)
 })
@@ -128,6 +129,13 @@ test('блок не уходит туда, где нет того, что он �
   await assert.rejects(edited(once, move('Text', 1, (at) => ({ into: at('Row') }))), lacks('count'))
   await assert.rejects(edited(once, move('Text', 2, (at) => ({ into: at('Row') }))), lacks('context'))
   await assert.rejects(edited(once, dress('Text', { '/typo': 'textstyle-bodyLarge' })), { message: 'Здесь код не знает темы приложения. Выберите цвет или стиль, который не из неё.' })
+  // What a class has for itself is out of reach in another file, even with the name of the class before it.
+  const shelf = `import 'package:flutter/material.dart';\n\nclass Shelf {\n  static const _title = 'а';\n  static const word = 'б';\n}\n\nclass Page extends StatelessWidget {\n  const Page({super.key});\n\n  @override\n  Widget build(BuildContext context) => Column(children: [Text(Shelf._title), Text(Shelf.word), Text('в')]);\n}\n`
+  const other = { files: { 'lib/other.dart': pageWith(`Row(children: [Text('г')])`) } }
+  const away = (nth) => (at, lab) => ({ type: 'move', id: at('Text', nth), place: { into: lab.at('lib/other.dart', 'Row') } })
+  await assert.rejects(edited(shelf, away(0), other), lacks('_title'))
+  assert.match((await edited(shelf, away(1), other)).code('lib/other.dart'), /import 'trial\.dart';[^]*Text\('г'\), const Text\(Shelf\.word\)/)
+  assert.match((await edited(shelf, move('Text', 0, (at) => ({ after: at('Text', 2) })))).code(PAGE), /Text\('в'\), Text\(Shelf\._title\)/)
 })
 
 test('если уходит блок, который говорил, что значение есть, это говорит следующий', async () => {
@@ -175,6 +183,10 @@ test('правка, с которой виджет перестаёт работ
   await assert.rejects(edited(tabs, (at) => ({ type: 'insert', place: { into: at('Tab', 1) }, block: 'text' })), stops('Tab'))
   await assert.rejects(edited(`Column(children: [Section(children: [Text('а')])])`, remove('Text')), stops('Section'))
   assert.equal(await shownBy(`Column(children: [Section(children: [Text('а')], header: Text('б'))])`, remove('Text')), `Column(children: [Section(children: [], header: Text('б'))])`)
+  // A grid cannot do without the number of its columns, and what tells it that takes no less.
+  const grid = (told) => `GridView.builder(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(${told}), itemBuilder: (context, index) => Text('а'))`
+  await assert.rejects(edited(grid('crossAxisCount: 2, mainAxisSpacing: 8'), dress('GridView.builder', { '/cols': null })), { message: 'Без этого виджет не работает. Можно задать другое значение, а убрать нельзя.' })
+  assert.equal(await shownBy(grid('crossAxisCount: 2, mainAxisSpacing: 8'), dress('GridView.builder', { '/cols': 'grid-cols-3', '/gapY': null })), grid('crossAxisCount: 3'))
   // Nobody can tell how long this list will be.
   assert.equal(await shownBy(`Column(children: [Section(children: [Text('а'), for (final name in names) Icon(name)])])`, remove('Text'), { before: '    final names = [Icons.home];\n' }), 'Column(children: [Section(children: [for (final name in names) Icon(name)])])')
 })
@@ -184,6 +196,13 @@ test('что считают до запуска, то не может быть �
   // `const` leaves the row, because the section cannot stand in it with that.
   assert.equal(await shownBy(page, move('Section', 0, (at) => ({ after: at('Text') }))), `Column(children: [Center(child: Row(children: [const Text('а'), Section(children: const [Text('б')])]))])`)
   assert.equal(await shownBy(`Column(children: [const Center(child: Row(children: [Text('а')])), Section(header: const Text('б'))])`, move('Section', 0, (at) => ({ after: at('Text') }))), `Column(children: [const Center(child: Row(children: [Text('а'), Section(header: Text('б'))]))])`)
+})
+
+test('строка постоянна, только пока в ней слова и числа', async () => {
+  const before = `    const names = ['а'], count = 3, wide = AppSpacing.md;\n`
+  const put = (words) => shownBy(`Column(children: [const Center(child: Row(children: [Text('а')])), Text(${words})])`, move('Text', 1, (at) => ({ after: at('Text') })), { before, imports: `import 'theme/colors.dart';\n` })
+  for (const words of ["'всего $count'", "'${wide * 2} и ${-count}'", "'${count > 2 ? 'много' : 'мало'}'", "'${AppSpacing.md}'", "'${names == null}'"]) assert.equal(await put(words), `Column(children: [const Center(child: Row(children: [Text('а'), Text(${words})]))])`)
+  for (const words of ["'все: $names'", "'${Axis.vertical}'", "'${count > 2 ? names : 'мало'}'"]) assert.equal(await put(words), `Column(children: [Center(child: Row(children: [const Text('а'), Text(${words})]))])`)
 })
 
 test('там, где стиль нужен обязательно, код говорит, что он есть', async () => {

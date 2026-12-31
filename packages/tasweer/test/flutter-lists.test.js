@@ -1,7 +1,7 @@
 // Lists of the code that belong together: tabs and the pages under them, buttons and which of them are pressed. The app stops where these do not agree, or where two things have the same name.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { copy, edited, move, PAGE, remove, shownBy, wrap } from './flutter.js'
+import { copy, dress, edited, move, PAGE, remove, shownBy, wrap } from './flutter.js'
 
 process.env.TASWEER_OFFLINE = '1'
 
@@ -232,4 +232,22 @@ test('блок уходит вместе с тем, что отвечает на
   const whole = { message: 'Это весь экран целиком, рядом с ним ничего не поставить. Выберите место внутри него.' }
   await assert.rejects(edited(`Card(child: Scaffold(body: Text('а')))`, insert((at) => ({ after: at('Scaffold') }), { block: 'text' })), whole)
   await assert.rejects(edited(`Card(child: Scaffold(body: Text('а')))`, copy('Scaffold')), whole)
+})
+
+test('список, который называет свои блоки, принимает и другие, если их возьмёт то, что вокруг него', async () => {
+  const files = { 'lib/knob.dart': `import 'package:flutter/material.dart';\n\nclass Knob extends StatelessWidget {\n  const Knob({super.key});\n\n  @override\n  Widget build(BuildContext context) => Text('а');\n}\n` }
+  const more = { files, imports: `import 'knob.dart';\n` }
+  const text = { type: 'insert', block: 'text' }
+  const column = (inside) => `Column(children: ${inside})`
+  const knobs = column('<Knob>[Knob(), Knob()]')
+  assert.equal(await shownBy(knobs, dress('Knob', { '/stretch': 'flex-1' }), more), column('<Widget>[Expanded(child: Knob()), Knob()]'))
+  assert.equal(await shownBy(knobs, (at) => ({ ...text, place: { after: at('Knob') } }), more), column(`<Widget>[Knob(), const Text('Текст'), Knob()]`))
+  assert.equal(await shownBy(knobs, (at) => ({ ...text, place: { into: at('Column') } }), more), column(`<Widget>[Knob(), Knob(), const Text('Текст')]`))
+  assert.match(await shownBy(knobs, wrap('Knob', 1), more), /^Column\(children: <Widget>\[Knob\(\), Row\(/)
+  // One more of the same is no reason to change anything.
+  assert.equal(await shownBy(knobs, copy('Knob'), more), column('<Knob>[Knob(), Knob(), Knob()]'))
+  // Here the code goes on with what is in the list, and has to know what that is.
+  for (const inside of ['<Knob>[Knob(), Knob()].where((one) => one.key == null).toList()', 'knobs']) {
+    await assert.rejects(edited(column(inside), (at) => ({ ...text, place: { after: at('Knob') } }), { ...more, before: `    final List<Knob> knobs = <Knob>[Knob()];\n` }), { message: 'Здесь в коде может стоять только Knob.' })
+  }
 })

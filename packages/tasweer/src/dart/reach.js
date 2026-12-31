@@ -3,7 +3,7 @@ import { EditError } from '../errors.js'
 import { unmarked } from '../ids.js'
 import { children } from '../nodes.js'
 import { librariesNow } from './module.js'
-import { freeNames, homeOf, isStatic, madeBy, references, topNames } from './names.js'
+import { askedOf, freeNames, homeOf, isStatic, madeBy, references, topNames } from './names.js'
 import { heldBy, isDoubted } from './sure.js'
 import { bare, contextAt, textOf } from './values.js'
 
@@ -162,7 +162,9 @@ export function reach(from, node, to, place) {
     names.set(name, context && context !== 'context' ? same.text.replace(/\bcontext\b/g, context) : same.text)
     if (isDoubted(home, name)) open.add(name)
   }
-  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${missing.join(', ')}.`)
+  // `Shelf._title` is known in no other file, though the class before it is.
+  if (!isHome) missing.push(...[...askedOf(node).keys()].filter((name) => name.startsWith('_')))
+  if (missing.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${[...new Set(missing)].join(', ')}.`)
 
   const code = from.code.slice(node.start, node.end).replace(/\s+/g, '')
   const held = heldBy(to, there)

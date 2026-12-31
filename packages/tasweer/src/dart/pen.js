@@ -2,6 +2,7 @@
 import { EditError } from '../errors.js'
 import { indentAt, step } from '../layout.js'
 import { freeNames, homeOf } from './names.js'
+import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
 import { isMixed, isPicked, isTold, markOf, openIn, real, typeOf, usesOf } from './told.js'
 import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, isSettled, madeIn, placesOf, saysConst, solid, unfix, valueOf } from './values.js'
@@ -318,7 +319,10 @@ export class Pen {
   }
   /** Puts a widget around another one. What is made once for the whole app stays so, but for one that `isConst` says cannot be. */
   wrap(call, name, told = '', isConst = true) {
-    const { s, mod } = this
+    const { s, mod, at } = this
+    const up = this.way.slice(0, this.way.indexOf(call))
+    const narrow = at?.libraries && up.length ? narrowAt([...up, call], { ...at, way: up }) : null
+    if (narrow) widen(s, narrow)
     const from = call.start + (isConst ? constAt(mod.code, call).length : 0)
     if (!mod.code.slice(call.start, call.end).includes('\n')) {
       s.appendRight(from, `${name}(${told}child: `)
@@ -345,8 +349,18 @@ export class Pen {
     if (isTold(found.arg.value)) return this.#unsay(found.call, found.arg, none)
     const outer = path.length > 2 && real(found.call).args.list.length === 1 ? path.slice(0, -2) : null
     if (outer && !this.needs.has(wayOf(path)) && !(outer.length === 1 && this.needs.has(outer[0]))) return this.clear(call, outer)
-    if (this.needs.has(path.length === 1 ? path[0] : wayOf(path))) throw needed()
+    if (this.needs.has(path.length === 1 ? path[0] : wayOf(path)) || this.#isNeeded(found, path)) throw needed()
     this.drop(found.call, found.arg)
+  }
+  /** What stands around a value may not do without it either: that a grid has columns of one number, and not how many. */
+  #isNeeded({ call, arg }, path) {
+    if (path.length === 1 || !this.at?.libraries) return false
+    const made = madeIn(call)
+    const thing = this.at.libraries.find(this.at.scope, made?.name ?? path.at(-2), made?.prefix)
+    if (!made || !thing?.ways?.has(made.way)) return false
+    const told = this.at.libraries.toldBy(thing, made.way)
+    const nth = placesOf(call).indexOf(arg)
+    return Boolean((arg.name ? told.find(({ name }) => name === arg.name) : told.filter(({ named }) => !named)[nth])?.required)
   }
 }
 function inside(home, node) {

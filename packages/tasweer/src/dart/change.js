@@ -16,7 +16,7 @@ import { isLone, isPicking, isSideways } from './lone.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart } from './module.js'
 import { freeNames, renames } from './names.js'
-import { narrowAt, narrowIn } from './narrow.js'
+import { narrowAt, narrowIn, widen } from './narrow.js'
 import { withOwn } from './own.js'
 import { isLed, withPairs } from './pairs.js'
 import { repicture } from './pictures.js'
@@ -188,8 +188,8 @@ function suited(mod, edit, block, inSlivers) {
   return inSlivers && !block.isSliver ? { ...block, isMany: false, isFit: undefined, code: (isFixed) => `${holding(mod, edit, 'SliverToBoxAdapter', 1)}(child: ${alone(mod, edit, block, isFixed, 'maybe')})` } : block
 }
 /** A menu takes only its items, and a table its rows. */
-function checkFit(narrow, block) {
-  if (narrow && block.isFit?.(narrow) === false) throw new EditError(`Здесь в коде может стоять только ${narrow.name}.`)
+function checkFit(s, narrow, block) {
+  if (narrow && block.isFit?.(narrow) === false) widen(s, narrow)
 }
 
 /** Whether all is made once for the whole app at the end of a way. If it is and the block cannot be, it is so no longer. */
@@ -214,7 +214,7 @@ function beside(s, mod, edit, goal, side, block, n = 0) {
   if (listNode && (!isLone(mod, goal) || edit.isNear)) {
     const { unitNode } = goal
     const up = [...above(way, listNode), listNode]
-    checkFit(narrowAt([...up, unitNode], placeIn(mod, up)), piece)
+    checkFit(s, narrowAt([...up, unitNode], placeIn(mod, up)), piece)
     const isFixed = fixedFor(s, mod, up, piece)
     return void insert(s, mod, rowOf(listNode), listNode.list.indexOf(unitNode) + (side === 'after' ? 1 : 0), piece.code(isFixed, 'one of many'), piece.note)
   }
@@ -259,7 +259,7 @@ function within(s, mod, edit, goal, side, block) {
   if (isPicking(goal)) throw new EditError(goal.tag === 'TabBarView' ? 'Страниц здесь столько же, сколько вкладок. Положите блок в одну из них или скопируйте вкладку.' : 'Здесь видна только одна страница, и какую показать, решает код. Положите блок в одну из них.')
   const at = placeIn(mod, way)
   // A list may say itself what it holds, `<LabeledRadio>[…]`.
-  checkFit(isList && value ? narrowAt([...way, node.args, arg, value, null], at) : narrowIn(goal, name, isList, at), piece)
+  checkFit(s, isList && value ? narrowAt([...way, node.args, arg, value, null], at) : narrowIn(goal, name, isList, at), piece)
   if (isList && value) {
     const isFixed = fixedFor(s, mod, [...way, node.args, arg, value], piece)
     return void insert(s, mod, rowOf(value), side === 'first' ? 0 : value.list.length, piece.code(isFixed, 'one of many'), piece.note)
@@ -550,7 +550,8 @@ const change = {
     if (own.some(isSliver)) throw new EditError('Части прокручиваемой страницы в ряд не собрать.')
     const up = above(first.way, items[0])
     const narrow = narrowAt([...up, items[0]], placeIn(mod, up))
-    if (narrow && narrow.name !== kind) throw new EditError(`Здесь в коде может стоять только ${narrow.name}, поэтому обернуть его нельзя.`)
+    const isOther = Boolean(narrow) && narrow.name !== kind
+    if (isOther && !narrow.word) throw new EditError(`Здесь в коде может стоять только ${narrow.name}, поэтому обернуть его нельзя.`)
     if (!isAlone && (isLone(mod, first) || isLed(mod, first))) throw new EditError('Каждый из этих блоков стоит здесь на своём месте, поэтому вместе их не собрать. Оберните каждый отдельно.')
     if (kind === 'Container' && !isAlone) throw new EditError('В блок с отступами кладут что-то одно. Сначала соберите эти блоки в ряд или в колонку.')
     if (!isAlone && own.some((el) => el.around.some((call) => madeIn(call).name === 'Positioned'))) throw new EditError('Эти блоки стоят поверх других, каждый на своём месте. В ряд их не собрать.')
@@ -558,6 +559,7 @@ const change = {
     // What takes the room that is left takes it in the row that it stands in, so the new one has to do it for them.
     const isWide = !isAlone && own.some((el) => el.around.length)
     return inSteps(mod, (s) => {
+      if (isOther) widen(s, narrow)
       const from = isAlone ? first.node.start : startOf(mod, items[0])
       const end = items.at(-1).end
       const code = new MagicString(mod.code)

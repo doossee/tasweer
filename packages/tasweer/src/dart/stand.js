@@ -167,7 +167,8 @@ function twinOf(before, now, element) {
 /** Whether only things of one kind can stand there, as the items of a menu do. Nothing goes around such a thing, and what holds it knows how large it is. */
 const isNarrow = ({ code, unit }, { way, cover }) => {
   const up = way.slice(0, way.indexOf(cover))
-  return Boolean(narrowAt([...up, cover], { code, scope: unit, libraries: librariesNow().libraries, way: up }))
+  const narrow = narrowAt([...up, cover], { code, scope: unit, libraries: librariesNow().libraries, way: up })
+  return Boolean(narrow) && !narrow.word
 }
 /** @returns {Trouble[]} what has lost its end by an edit. What had none before is not for this edit to put right. */
 function troublesIn(before, now, ids, isFresh) {
