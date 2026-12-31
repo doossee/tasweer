@@ -226,7 +226,7 @@ export function StepList({ steps, now, near, kept, align = "end", onPreview, onP
       {steps.map((s) => (
         <RowButton key={s.util} data-step={s.util} data-near={s === closest || undefined} aria-selected={isSame(s, now)} title={s.of ? `${s.name} ${s.of}` : codeName(s.util)} onPointerEnter={() => onPreview?.(s)} onFocus={() => onPreview?.(s)} onClick={() => onPick(s)}>
           <span className="flex-1 truncate">{s.name}</span>
-          {(s.of ?? s.code) !== s.name && <span className="text-xs text-muted-foreground">{s.of ?? codeName(s.code ?? "")}</span>}
+          {(s.of ?? s.code ?? s.name) !== s.name && <span className="text-xs text-muted-foreground">{s.of ?? codeName(s.code!)}</span>}
         </RowButton>
       ))}
       {now && !kept && (

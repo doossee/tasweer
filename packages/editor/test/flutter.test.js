@@ -95,6 +95,24 @@ test('a size is shown in what the app counts it in, and the next one is counted 
   assert.equal(themeFor({ ...model.theme, plain: false }, 'px', null, { units, classes: '' }).unit, undefined)
 })
 
+test('a share of the screen is shown and typed as per cent', () => {
+  const at = (property, now, units = {}) => themeFor(model.theme, property, now, { units, classes: 'flex flex-col' })
+  const { name, of, css } = stepBy('w', 'w-33.3.vw', at('w', 'w-33.3.vw'))
+  assert.deepEqual([name, of, css], ['33.3%', 'ширины экрана', 'calc(33.3px * var(--tasweer-unit-vw, 1))'])
+  // A size that is one already goes on with shares. Among pixels there are only those that blocks have.
+  const offered = (property, now) => stepsOf(property, at(property, now)).filter((step) => step.of).map((step) => step.name).join(' ')
+  assert.deepEqual([offered('w'), offered('pl'), offered('pl', 'pl-5.vw')], ['25% 33.3% 50% 66.7% 75%', '', '1% 2% 3% 4% 5% 6% 8% 10% 12% 15% 20% 25% 30% 40% 50%'])
+  const typed = (property, now, text, units) => {
+    const own = at(property, now, units)
+    return stepFor(property, text, own, now && stepBy(property, now, own)).util
+  }
+  assert.deepEqual([typed('w', null, '50%'), typed('w', null, '45,5 %'), typed('h', null, '40%'), typed('left', null, '-10%'), typed('gap', null, '2%')], ['w-50.vw', 'w-45.5.vw', 'h-40.vh', '-left-10.vw', 'gap-2.vh'])
+  // The whole of it is as wide as there is room.
+  assert.deepEqual([typed('w', null, '100%'), typed('w', 'w-50.vw', '100%')], ['w-full', 'w-100.vw'])
+  assert.deepEqual([typed('w', 'w-50.vw', '60'), typed('w', 'w-50.vw', '120px'), typed('w', 'w-50.vw', '120 px', { across: 'w' })], ['w-60.vw', 'w-[120px]', 'w-120.w'])
+  assert.deepEqual([typed('gap', 'gap-[2.vh,8]', '3%, 8'), typed('gap', 'gap-2.vh', '2%, 12px'), typed('gap', 'gap-2.vh', '2,5%')], ['gap-[3.vh,8]', 'gap-[2.vh,12px]', 'gap-2.5.vh'])
+})
+
 test('an icon is as large as it is drawn, whatever box it stands in', () => {
   const style = (icon) => ({ width: '48px', getPropertyValue: (name) => (name === '--tasweer-icon' ? icon : '') })
   assert.deepEqual([shownNow('size', style('24px'), model.theme), shownNow('size', style(''), model.theme), shownNow('w', style('24px'), model.theme)], ['24', '48', '48'])

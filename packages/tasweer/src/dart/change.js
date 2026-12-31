@@ -32,7 +32,7 @@ import { copyOf, inSteps, pieceOf } from './steps.js'
 import { unsure } from './sure.js'
 import { tint } from './tint.js'
 import { counted, countsOf, habitOf, sizedAs } from './units.js'
-import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, valueOf } from './values.js'
+import { argOf, bare, canBeConst, constAt, constsIn, contextAt, fixedBy, fixPoints, hasUnsaid, isCounted, isUsual, madeIn, placesOf, saysConst, unfix, unready, unseen, valueOf } from './values.js'
 import { ways } from './ways.js'
 
 /**
@@ -838,5 +838,7 @@ export function applyDart(mod, edit) {
   if (!Object.hasOwn(change, edit.type)) throw new EditError('Во Flutter такую правку сделать нельзя. Попросите Claude.')
   const changed = withOwn(mod, withPairs(mod, change[edit.type](mod, edit), edit))
   const named = inSteps(isMoving(edit) ? withRoom(mod, changed, edit) : changed, nameConstants)
-  return checkAsserts(mod, withSureNames(mod, withImports(mod, named))).code
+  const { code } = checkAsserts(mod, withSureNames(mod, withImports(mod, named)))
+  if (hasUnsaid(code) && !hasUnsaid(mod.code)) throw unseen()
+  return code
 }

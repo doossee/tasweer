@@ -7,7 +7,7 @@ import { freeNames, homeOf } from './names.js'
 import { narrowAt, widen } from './narrow.js'
 import { cut, indented, insert, remove, rowOf } from './rows.js'
 import { askersOf, isMixed, isPicked, isTold, markOf, openIn, real, reliedOn, typeOf } from './told.js'
-import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, isUsual, madeIn, placesOf, saysConst, shareBy, shareIn, solid, unfix, valueOf, withShares } from './values.js'
+import { argOf, bare, canBeConst, colorIn, constAt, fixedBy, inWordsOf, isLiving, isSettled, isUsual, madeIn, placesOf, saysConst, shareBy, shareIn, solid, unfix, unseen, valueOf, withShares } from './values.js'
 
 export const elsewhere = () => new EditError('Это значение собирается в коде, здесь его не изменить. Попросите Claude.')
 export const apiece = () => new EditError('Это задаётся у каждой копии отдельно. Выберите копию и поменяйте у неё.')
@@ -139,7 +139,7 @@ export class Pen {
    */
   said(text, way = this.way, node = null) {
     const said = withShares(text, { ...this.at, way }, node)
-    if (said === null) throw new EditError('Здесь код не знает размера экрана. Задайте размер в пикселях.')
+    if (said === null) throw unseen()
     return said
   }
   #over(node, written) {

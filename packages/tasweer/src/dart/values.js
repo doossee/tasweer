@@ -367,6 +367,8 @@ const sharesIn = (node, at) => {
 }
 /** A share of the screen until it is known how the code says it, `50.$vw`. No code has such a word. */
 const SHARED = /(-?)(\d[\d.]*)\.\$(v[wh])(?![\w$])/g
+export const hasUnsaid = (code) => code.search(SHARED) >= 0
+export const unseen = () => new EditError('Здесь код не знает размера экрана. Задайте размер в пикселях.')
 /** The one that all of a text is. @returns {{ n: number, unit: string } | null} */
 export function shareBy(text) {
   const [, amount, unit] = text.match(/^(-?\d[\d.]*)\.\$(v[wh])$/) ?? []
