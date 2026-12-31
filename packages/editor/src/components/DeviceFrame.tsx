@@ -37,7 +37,7 @@ import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
 import { ASK, besides, blockOf, chainOf, findDrops, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, pulledBy, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
+import { areaOf, gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -601,7 +601,8 @@ export function DeviceFrame(props: Props) {
   /** The thing whose name has been pressed: then all of it is meant. */
   const named = props.thing?.outer ? props.thing : null
   const seen = inside?.[0] ?? ((props.thing?.inner || named) && chosen.length ? itemOf(props.thing) : null)
-  const part = seen?.ownerDocument === doc() ? seenPart(rectOfThing(seen!), openingAt(seen!)) : null
+  // The heading of a column stands for all of it on the page, and only for itself in the component that the table is.
+  const part = seen?.ownerDocument === doc() ? seenPart((inside ? areaOf : rectOfThing)(seen!), openingAt(seen!)) : null
 
   const draws = (svg: Element) => canReplace(model, tree!, svg, entered)
   /** The lines of a drawing are not picked one by one: it is the whole that is meant. In a large one they are, once one of them is picked already. */
@@ -1051,7 +1052,7 @@ export function DeviceFrame(props: Props) {
 
   /** The outline of a part that no block of the code stands for. */
   const piece = (dom: Element, kind: OutlineKind, key: string | number, label?: string) => {
-    const r = dom.isConnected && dom.ownerDocument === doc() ? seenPart(rectOfThing(dom), openingAt(dom, openings)) : null
+    const r = dom.isConnected && dom.ownerDocument === doc() ? seenPart(areaOf(dom), openingAt(dom, openings)) : null
     return r && <Outline key={`${kind}${key}`} kind={kind} tone="component" style={{ ...place(r), borderRadius: roundOf(dom) }} label={label} inside={onCanvas(r).top < 20} />
   }
   /** The copies of what is open. All that is beside them steps back. */
