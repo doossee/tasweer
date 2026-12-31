@@ -322,12 +322,17 @@ export class Pen {
   nameOf(call) {
     return this.mod.code.slice(call.callee.start, this.classIn(call).end)
   }
+  /** Lets a widget of another name stand in the place of this one, where the code says what has to be there. */
+  letIn(call, name) {
+    const { s, at } = this
+    const up = this.way.slice(0, this.way.indexOf(real(call)))
+    const narrow = at?.libraries && up.length ? narrowAt([...up, call], { ...at, way: up }) : null
+    if (narrow && narrow.name !== name) widen(s, narrow)
+  }
   /** Puts a widget around another one. What is made once for the whole app stays so, but for one that `isConst` says cannot be. */
   wrap(call, name, told = '', isConst = true) {
-    const { s, mod, at } = this
-    const up = this.way.slice(0, this.way.indexOf(call))
-    const narrow = at?.libraries && up.length ? narrowAt([...up, call], { ...at, way: up }) : null
-    if (narrow) widen(s, narrow)
+    const { s, mod } = this
+    this.letIn(call, name)
     const from = call.start + (isConst ? constAt(mod.code, call).length : 0)
     if (!mod.code.slice(call.start, call.end).includes('\n')) {
       s.appendRight(from, `${name}(${told}child: `)

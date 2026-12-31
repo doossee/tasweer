@@ -76,7 +76,9 @@ const direction = {
     if (!/^flex-(row|col)$/.test(util)) throw alien()
     const { callee } = d.call
     const name = callee.type === 'Member' ? callee.at : callee
-    pen.s.overwrite(name.start, name.end, util === 'flex-row' ? 'Row' : 'Column')
+    const next = util === 'flex-row' ? 'Row' : 'Column'
+    pen.letIn(d.call, next)
+    pen.s.overwrite(name.start, name.end, next)
     // What keeps the blocks apart goes the new way with them.
     const [from, to] = util === 'flex-row' ? ['height', 'width'] : ['width', 'height']
     for (const { start, name: way } of roomsIn(d.call)) if (way === from) pen.s.overwrite(start, start + from.length, to)
