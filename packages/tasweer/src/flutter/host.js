@@ -25,6 +25,7 @@ import { codeIn, Gone, isMadeOf, onceInData } from './once.js'
 import { FlutterProject, SCREEN, SVG } from './project.js'
 import { problemsIn, Runner } from './runner.js'
 import { entryOf, filesIn, placesOf, Shadow, usedOn, wearsOf } from './shadow.js'
+import { PageSocket } from './socket.js'
 import { stuck, unmade } from './troubles.js'
 import { isWords } from './words.js'
 
@@ -109,7 +110,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   /** The code that the app has begun with, the last time that it did. */
   let startedWith = 0
   const tell = (event, data = {}, to = listeners.keys()) => {
-    for (const res of to) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    for (const line of to) line.say(JSON.stringify([event, data]))
   }
   /**
    * Pages whose app is on its way, by their numbers. New code would come to an app that is only half there, and its engine fails at that. The tool does not see to it:
@@ -400,19 +401,6 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     if (letter) return void fs.createReadStream(letter).on('error', () => res.destroy()).pipe(res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'max-age=86400' }))
     if (route.startsWith(OUT)) return void (desk.allowed(req.headers.host) ? goOut(req, res, { by }) : res.writeHead(403).end())
     const asked = (name) => new URL(req.url, 'http://localhost').searchParams.get(name)
-    if (route === NEWS) {
-      const page = asked('page')
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
-      listeners.set(res, page)
-      comes(page)
-      res.on('close', () => {
-        listeners.delete(res)
-        isHere(page)
-      })
-      tell('places', places, [res])
-      if (project.problem) tell('problem', { text: saidOf(project.problem) }, [res])
-      return
-    }
     const isOwn = req.method === 'POST' && req.headers.origin === `http://${req.headers.host}`
     if (route === THERE && isOwn) {
       isHere(asked('page'))
@@ -440,9 +428,27 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
       pass(req, res, req.method === 'GET' && /text\/html/.test(req.headers.accept ?? '') && !/\.\w+$/.test(route) ? '/' : req.url)
     })
   })
+  /** Lets a page of the app hear the news, and no other one: any page may open a web socket to any server. */
+  const listen = (req, socket, head) => {
+    const { host: at, origin } = req.headers
+    if (!desk.allowed(at) || !URL.canParse(origin) || new URL(origin).host !== at) return void socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n')
+    const page = new URL(req.url, 'http://localhost').searchParams.get('page')
+    const line = new PageSocket(req, socket, head, {
+      heard() {},
+      ended() {
+        listeners.delete(line)
+        isHere(page)
+      },
+    })
+    listeners.set(line, page)
+    comes(page)
+    tell('places', places, [line])
+    if (project.problem) tell('problem', { text: saidOf(project.problem) }, [line])
+  }
   // The app is told of new code through a socket of the tool.
   server.on('upgrade', (req, socket, head) => {
     if (req.url === LINE) return holdLine(req, socket, head, desk.allowed)
+    if (req.url.startsWith(`${NEWS}?`)) return listen(req, socket, head)
     const upstream = net.connect(runner.port, '127.0.0.1', () => {
       const headers = Object.entries({ ...req.headers, host: `127.0.0.1:${runner.port}`, ...(req.headers.origin && { origin: runner.address }) }).map(([name, value]) => `${name}: ${value}`)
       upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`)

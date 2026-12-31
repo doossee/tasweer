@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { visit } from '../src/flutter/socket.js'
 import { shop } from './flutter.js'
 
 const at = (name) => fileURLToPath(new URL(name, import.meta.url))
@@ -38,6 +39,8 @@ async function openShop(t, { files, during } = {}) {
   const call = async (name, body) => (await fetch(`${origin}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })).json()
   return {
     put, onDisk, asked, wait, call, origin,
+    /** The line by which a page of the app hears the news. */
+    listen: (page, heard = () => {}, from = origin) => visit(`${origin}/__tasweer/flutter/news?page=${page}`, { heard: (text) => heard(...JSON.parse(text)) }, { origin: from }),
     /** A file as the app has it. */
     shown: (file) => (fs.existsSync(path.join(copy, file)) ? fs.readFileSync(path.join(copy, file), 'utf8') : null),
     /** The id of a widget. */
@@ -102,13 +105,26 @@ test('приложение, которое просит начать снача�
   assert.deepEqual(lab.asked(), ['run', 'reload', 'restart'])
 })
 
+test('страница приложения слышит, где в коде её виджеты и что с ним стало, а чужая не слышит ничего', async (t) => {
+  const lab = await openShop(t)
+  const news = []
+  const line = await lab.listen('one', (...one) => news.push(one))
+  await lab.wait(() => news.length)
+  assert.ok(news[0][1].files['pages/home_page.dart'].length)
+  await fetch(`${lab.origin}/__tasweer/flutter/there?page=one`, { method: 'POST', headers: { origin: lab.origin } })
+  await lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value: 'Пекарня' }, title: 'текст', page: '/' })
+  await lab.wait(() => news.length > 2)
+  assert.deepEqual(news.map(([name, { version }]) => [name, version]), [['places', 0], ['places', 1], ['ran', 1]])
+  line.close()
+  await assert.rejects(lab.listen('two', () => {}, 'http://elsewhere.test'), /403/)
+})
+
 test('пока приложение на странице ещё запускается, новая правка его ждёт, но не вечно', async (t) => {
   const lab = await openShop(t)
-  /** A page of the app: it hears the news, and says when its app is there. An answer that nobody holds is thrown away some time, and its line is closed then. */
+  /** A page of the app: it hears the news, and says when its app is there. */
   const open = async (page) => {
-    const line = new AbortController()
-    const news = await fetch(`${lab.origin}/__tasweer/flutter/news?page=${page}`, { signal: line.signal })
-    return { news, close: () => line.abort(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
+    const line = await lab.listen(page)
+    return { close: () => line.close(), isThere: (from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/there?page=${page}`, { method: 'POST', headers: { origin: from } }) }
   }
   const id = await lab.at('Text')
   const edit = (value) => lab.call('edit', { edit: { type: 'text', id, index: 0, value }, title: 'текст', page: '/' })
