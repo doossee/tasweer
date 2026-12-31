@@ -17,7 +17,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import type { Changes, Model, Slot } from "@/lib/api"
 import { useCut } from "@/lib/framing"
 import { squareOf } from "@/lib/icons"
-import { hasOwnLook, propsIn, quickOf, slotOf } from "@/lib/kinds"
+import { hasOwnLook, propsIn, quickOf, slotOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Look } from "@/lib/preview"
@@ -211,7 +211,8 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const own = slotOf(model, el, dom)
   const ownCorners = tokens(own?.classes ?? "").some((cls: string) => propertyOf(splitClass(cls).util) === "radius")
   const isOwn = hasOwnLook(model, el)
-  const slot = !isOwn && ((instance && !ownCorners) || (el.component && !model.components[el.component].takesClass)) ? null : own
+  const wearer = wearerOf(model, el, dom)
+  const slot = !isOwn && ((instance && !ownCorners) || (wearer.component && !model.components[wearer.component].takesClass)) ? null : own
   const groups = Object.entries(instance?.cva?.groups ?? {}).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
   const toLook = (instance || made) && (
@@ -332,7 +333,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
 
           {slot && (
             <QuickFields
-              properties={instance && !isOwn ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])}
+              properties={instance && !isOwn ? ["radius"] : quickOf(wearer, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])}
               slot={slot}
               style={style}
               width={width}

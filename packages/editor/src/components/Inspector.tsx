@@ -24,7 +24,7 @@ import { CALLED } from "@/lib/called"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Within } from "@/lib/grips"
@@ -189,6 +189,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const later = row.find((e) => e.unit > block.unit)
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
+  const wearer = wearerOf(model, el, dom)
   const slot = slotOf(model, el, dom)
   const settled = settledIn(icon?.icon, el, Boolean(slot))
   const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
@@ -314,7 +315,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instance && !slot.can ? [] : usualOf(el, dom, model.theme.pair)}
+            usual={instance && !slot.can ? [] : usualOf(wearer, dom, model.theme.pair)}
             only={onlyIn(slot, Boolean(instance))}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}

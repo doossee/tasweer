@@ -29,8 +29,17 @@ export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boole
 }
 /** A part of the design system is looked at apart from the pages, with all its variants side by side. An app of Flutter has no place for that yet, and it is opened where it stands. */
 export const isStaged = (model: Model, key: string | null | undefined) => !isFlutter(model) && Boolean(key && model.components[key]?.system)
+/** The block that dresses an element. A component that is used once is a block like any other for whoever looks at the page, and what it looks like stands in the one that it starts with. */
+export function wearerOf(model: Model, el: ElementInfo, dom: Element | undefined): ElementInfo {
+  const component = el.component ? model.components[el.component] : null
+  if (isFlutter(model) || component?.kind !== "single" || component.takesClass) return el
+  const starts = Object.values(model.elements).filter((one) => one.owner === el.component && !one.parent)
+  const start = starts.length > 1 ? starts.find((one) => one.id === (dom as HTMLElement | undefined)?.dataset.tsv) : starts[0]
+  return start ? wearerOf(model, start, dom) : el
+}
 /** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else. */
-export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined): Slot | null {
+export function slotOf(model: Model, of: ElementInfo, dom: Element | undefined): Slot | null {
+  const el = wearerOf(model, of, dom)
   if (el.className) {
     const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
     const own = el.className.asks && saidBy(copyAround(model, el, dom), el)
