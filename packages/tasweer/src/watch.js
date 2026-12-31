@@ -23,7 +23,7 @@ const stampOf = (file) => {
  * @param {string} root
  * @param {(event: 'add' | 'change' | 'unlink', file: string) => void} seen
  * @param {{ besides?: RegExp }} [how] `besides` are names of files that are told of although a dot stands before them, `.postcssrc.json`
- * @returns {{ files(): string[], close(): void }} `files` are those that are there now
+ * @returns {{ files(): string[], look(): void, close(): void }} `files` are those that are there now, and `look` finds at once what the system has not told of yet
  */
 export function watch(root, seen, { besides } = {}) {
   const isAside = (rel) => ASIDE.test(rel) && !besides?.test(rel)
@@ -97,6 +97,7 @@ export function watch(root, seen, { besides } = {}) {
   open(root)
   return {
     files: () => [...known.keys()],
+    look: lookAgain,
     close() {
       for (const timer of waiting.values()) clearTimeout(timer)
       forget()

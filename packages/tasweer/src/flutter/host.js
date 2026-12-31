@@ -456,6 +456,8 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const address = `http://localhost:${open}${base}`
   answers(address)
 
+  // The system of a Mac may tell of the last changes a moment later than the app is there.
+  for (const one of watchers) one.look()
   isUp = true
   if (changed.size) await takeIn()
   server.once('close', () => {
