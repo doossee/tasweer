@@ -104,6 +104,22 @@ test('a line gets another value, and a new one comes where there is none', () =>
   assert.equal(setRule('a.css', '.a {}\n', { selector: '.a', changes: { '/w': { css: { width: '4px' } } } }), '.a {\n  width: 4px;\n}\n')
 })
 
+test('a new line stands behind what a mixin brings, and takes its place nowhere else', () => {
+  const inner = (rule, css, file = 'a.less') => setRule(file, `.a {\n  ${rule}\n}\n`, { selector: '.a', changes: { '/x': { css } } }).slice(7, -3)
+  assert.equal(inner('color: @ink;\n  .round(8px);\n\n  b { gap: 0 }', { 'border-radius': '0px' }), 'color: @ink;\n  .round(8px);\n  border-radius: 0px;\n\n  b { gap: 0 }')
+  assert.equal(inner('color: @ink;\n  .round(8px);', { color: null, 'border-radius': '0px' }), '.round(8px);\n  border-radius: 0px;')
+  assert.equal(inner('@include round(8px);\n  color: red;', { 'border-radius': '0px' }, 'a.scss'), '@include round(8px);\n  color: red;\n  border-radius: 0px;')
+  assert.equal(inner('color: red;\n  @include round(8px);', { color: 'blue' }, 'a.scss'), 'color: blue;\n  @include round(8px);')
+  assert.equal(setRule('a.less', '.a { #kit > .round; }\n', { selector: '.a', changes: { '/x': { css: { gap: '0' } } } }), '.a { #kit > .round; gap: 0; }\n')
+})
+
+test('it does not matter what all sides had once each of them gets something else', () => {
+  const sides = (value) => Object.fromEntries(['top', 'right', 'bottom', 'left'].map((side) => [`padding-${side}`, value]))
+  assert.equal(after('padding: var(--box);\n  gap: 0;', sides(null)), 'gap: 0;')
+  assert.equal(after('padding: var(--box);\n  gap: 0;', sides('8px')), 'padding: 8px;\n  gap: 0;')
+  assert.equal(after('padding: $box * 2;\n  padding-inline: $box;\n  gap: 0;', { ...sides('8px'), 'padding-left': '4px' }), 'padding: 8px 8px 8px 4px;\n  gap: 0;')
+})
+
 test('sides are told apart only where they have to be', () => {
   assert.equal(after('padding: 0 11px;', { 'padding-left': '20px', 'padding-right': '20px' }), 'padding: 0 20px;')
   assert.equal(after('padding: 0 11px;', { 'padding-left': '20px' }), 'padding: 0 11px 0 20px;')

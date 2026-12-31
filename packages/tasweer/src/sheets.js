@@ -70,6 +70,8 @@ const within = (outer, own) => (outer.length ? own.flatMap((one) => outer.map((a
 const CONDITION = /^@(media|supports|container)\b/
 const SAYS = /^(\s*)((?:--)?[a-z_-][\w-]*)(\s*:\s*)([^]+?)\s*$/i
 const APPLY = /^(\s*)@apply(\s+)([^]+?)\s*$/
+/** A line of Sass or Less that brings others along: `@include round(8px)`, `.round(8px)`, `@styles()`. */
+const MIXES = /^\s*(@include\b|[.#][\w-]|@[\w-]+\s*\(\s*\))/
 
 function read(css, isPlain, offset, lineAt) {
   const text = silent(css, isPlain)
@@ -91,7 +93,7 @@ function read(css, isPlain, offset, lineAt) {
       const value = whole.replace(/\s*!\s*important$/i, '')
       const start = offset + from + before.length + name.length + sign.length
       at.rule.says.push({ name: name.startsWith('--') ? name : name.toLowerCase(), value, important: value !== whole, start, end: start + value.length, from: offset + from + before.length, to })
-    }
+    } else if (!isPlain && at.rule && !classes && MIXES.test(statement)) at.rule.mixes.push({ from: offset + from + statement.search(/\S/), to })
     from = i + 1
   }
   for (let i = 0; i < text.length; i++) {
@@ -111,7 +113,7 @@ function read(css, isPlain, offset, lineAt) {
       const selectors = utility ? [`.${utility}`] : isPlainRule ? within(at.selectors, selectorsOf(head)) : at.selectors
       const isOdd = at.isOdd || !(utility || isCondition || isPlainRule || /^@layer\b/.test(head))
       const conditions = isCondition ? [...at.conditions, head] : at.conditions
-      const rule = !isOdd && selectors.length ? { selectors, at: conditions, start, open: offset + i, close: 0, line: lineAt(start), says: [], applies: [], inner: null, top } : null
+      const rule = !isOdd && selectors.length ? { selectors, at: conditions, start, open: offset + i, close: 0, line: lineAt(start), says: [], applies: [], mixes: [], inner: null, top } : null
       if (rule) rules.push(rule)
       at = { selectors, conditions, rule, top, isOdd }
       from = i + 1
@@ -412,7 +414,8 @@ export function tell({ says }, wanted) {
       for (const [name, lines] of alone) next.get(name) === null ? lines.forEach((one) => gone.add(one)) : puts.set(lines.at(-1), next.get(name))
       continue
     }
-    const now = about.reduce((sum, one) => {
+    // Where all sides get something else, it does not matter what they had.
+    const now = next.size === names.length ? {} : about.reduce((sum, one) => {
       const said = spread(one.name, one.value)
       return sum && said && { ...sum, ...said }
     }, {})
@@ -437,8 +440,9 @@ export function tell({ says }, wanted) {
 const leadAt = (code, place) => code.slice(code.lastIndexOf('\n', place - 1) + 1, place).match(/^[ \t]*$/)?.[0]
 /** How the code is set in: a rule in one line stays in one line. */
 function setting(code, rule) {
-  const inner = [...rule.says, ...rule.applies].map(({ from }) => leadAt(code, from)).find((gap) => gap !== undefined)
-  const isFlat = inner === undefined && !code.slice(rule.open, rule.close).includes('\n') && rule.says.length + rule.applies.length > 0
+  const lines = [...rule.says, ...rule.applies, ...rule.mixes]
+  const inner = lines.map(({ from }) => leadAt(code, from)).find((gap) => gap !== undefined)
+  const isFlat = inner === undefined && !code.slice(rule.open, rule.close).includes('\n') && lines.length > 0
   return { isFlat, lead: inner ?? `${leadAt(code, rule.start) ?? ''}${unitOf(code)}` }
 }
 /** One step to the right, as this file does it. */
@@ -506,8 +510,9 @@ function changesIn(code, rule, changes) {
   }
   for (const [one, value] of values) if (!gone.has(one) && value !== one.value) puts.push({ start: one.start, end: one.end, text: value })
   const statements = [...rule.says, ...rule.applies].sort((a, b) => a.from - b.from)
-  // What takes the place of something else stands there too.
-  const place = statements.findLast((one) => gone.has(one)) ?? statements.at(-1)
+  // What takes the place of something else stands there too, but never before what others bring along: that would win.
+  const instead = statements.findLast((one) => gone.has(one)) ?? statements.at(-1)
+  const place = rule.mixes.findLast(({ from }) => !instead || from > instead.from) ?? instead
   const whole = gone.size && gone.size === statements.length && !more.length && withoutRule(code, rule, gone)
   if (whole) return [whole]
   for (const one of gone) if (one !== place || !more.length) puts.push(without(code, one))
