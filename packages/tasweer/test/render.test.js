@@ -1282,6 +1282,58 @@ export function Home() {
   assert.match(p.current('src/Bar.tsx'), /^import \* as React from "react"\n\nexport const Bar = .*React\.MouseEvent/)
 })
 
+test('несколько блоков с данными вставляются подряд, и не один раз', async () => {
+  const page = (more = '') => `export function Home({ user, rows }) {
+  const title = user.name + "!"
+  return (
+    <main>
+      <h1>{title}</h1>
+      <p>{user.name}</p>${more}
+      <ul>
+        {rows.map((row) => (
+          <li key={row.id}>
+            <b>{row.name}</b>
+            <i>{row.price}</i>
+          </li>
+        ))}
+      </ul>
+    </main>
+  )
+}
+`
+  const { root, p } = project({ 'src/Home.tsx': page() })
+  let model = await p.model()
+  const id = (tag) => Object.values(model.elements).find((e) => e.tag === tag).id
+  const paste = async (place, clip) => {
+    const { select } = await p.track(() => p.paste(place, clip, 'copy'))
+    model = await p.model()
+    return select
+  }
+  p.copy([id('h1'), id('p')], 'one')
+  const last = await paste({ after: id('ul') }, 'one')
+  await paste({ after: last }, 'one')
+  assert.match(p.current('src/Home.tsx'), /<\/ul>\n(?: {6}<h1>\{title\}<\/h1>\n {6}<p>\{user\.name\}<\/p>\n){2} {4}<\/main>/)
+  p.copy([id('b'), id('i')], 'two')
+  const inner = await paste({ after: id('i') }, 'two')
+  await paste({ after: inner }, 'two')
+  assert.equal(p.current('src/Home.tsx').match(/<b>\{row\.name\}<\/b>\n {12}<i>/g).length, 3)
+  await assert.rejects(paste({ after: last }, 'two'), /нет: row/)
+  // Somebody changes the file after that, and the places in it are others.
+  for (const [tags, more, place, wanted] of [
+    [['h1', 'p'], '\n      <hr />\n      <s>new</s>', { after: 's' }, /<s>new<\/s>\n {6}<h1>\{title\}<\/h1>\n {6}<p>\{user\.name\}<\/p>\n {6}<ul>/],
+    [['b', 'i'], '\n      <em>new</em>', { before: 'b' }, /<li key=\{row\.id\}>\n(?: {12}<b>\{row\.name\}<\/b>\n {12}<i>\{row\.price\}<\/i>\n){2}/],
+  ]) {
+    p.edits = []
+    model = await p.model()
+    p.copy(tags.map((tag) => id(tag)), more)
+    fs.writeFileSync(path.join(root, 'src/Home.tsx'), page(more))
+    model = await p.model()
+    const [[where, tag]] = Object.entries(place)
+    await paste({ [where]: id(tag) }, more)
+    assert.match(p.current('src/Home.tsx'), wanted)
+  }
+})
+
 test('условие остаётся на месте, когда на другой странице о нём не знают', async () => {
   const { p } = project({
     'src/Home.tsx': 'import { Button } from "./ui"\n\nexport function Home({ admin }) {\n  return (\n    <main>\n      <h1>Hi</h1>\n      {admin && <Button>Go</Button>}\n    </main>\n  )\n}\n',

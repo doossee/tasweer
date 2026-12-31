@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import * as angular from '@angular/compiler'
+import * as svelte from 'svelte/compiler'
+import { readWith as readAngularWith } from '../src/angularfile.js'
 import { parseModule } from '../src/parse.js'
+import { reach } from '../src/reach.js'
 import { apply } from '../src/render.js'
+import { readWith as readSvelteWith } from '../src/sveltefile.js'
+
+readAngularWith(angular)
+readSvelteWith(svelte)
 
 const page = parseModule('src/Page.tsx', `import { useTranslation } from 'react-i18next'
 import { useCart } from './cart'
@@ -141,4 +149,74 @@ test('ранний выход из компонента для блока так
   assert.throws(() => carry('rows', { after: idIn('card') }), /когда есть data/)
   assert.match(carry('maybe', { after: idIn('card') }), /<b id="maybe">/)
   assert.match(carry('rows', { after: idIn('again') }), /<p id="again">1<\/p><b id="rows">/)
+})
+
+/** What a block needs in its own file when something new has come there since it was copied. In the code "·" is the place for that. */
+function later(file, code) {
+  const [was, now] = ['', '<s id="new">x</s>'].map((text) => parseModule(file, code.replace('·', text)))
+  const find = (mod, name) => [...mod.elements.values()].find((el) => el.props.id === name)
+  const { whole, node } = find(was, 'block')
+  return reach(was, whole ?? node, now, { after: find(now, 'new').id })
+}
+/** The same with another list, or whatever else gives the name, at the new place. */
+const elsewhere = (file, code) => assert.throws(() => later(file, code), /данные, которых в этом месте нет|называется другое/, `${file}: ${code}`)
+
+test('скопированный блок узнаёт свои данные и рядом с тем, что появилось позже', () => {
+  const page = (inner, before = '') => `export function Page({ user, rows, cols }) {\n${before}  return <main>${inner}</main>\n}\n`
+  const jsx = (inner, before) => later('src/Page.tsx', page(inner, before))
+  assert.deepEqual(jsx('<b id="block">{user.name}</b>·').hooks, [])
+  jsx('<b id="block">{title}</b>·', "  const title = user.name + '!'\n")
+  jsx('{rows.map((row) => <li key={row.id}><b id="block">{row.name}</b>·</li>)}')
+  jsx('{rows.map((row) => { const sum = row.a + row.b; return <li><b id="block">{sum}</b>·</li> })}')
+  jsx('<Table rows={rows} cell={(row) => <td><b id="block">{row.name}</b>·</td>} />')
+  jsx('<Table columns={columns} />', "  const columns = [{ id: 'a', cell: ({ row }) => <td><b id=\"block\">{row.name}</b>·</td> }]\n")
+  // The same list goes over the same things wherever it is written.
+  jsx('{rows.map((row) => <li><b id="block">{row.name}</b></li>)}{rows.map((row) => <p>·</p>)}')
+  for (const inner of [
+    '{rows.map((row) => <li><b id="block">{row.name}</b></li>)}{cols.map((row) => <p>·</p>)}',
+    '{rows.map((row) => <li><b id="block">{row.name}</b></li>)}·',
+    '<Table rows={rows} cell={(row) => <b id="block">{row.name}</b>} /><Table rows={cols} cell={(row) => <td>·</td>} />',
+    '{rows.map((row) => row.parts.map((part) => <b id="block">{part}</b>))}{cols.map((row) => row.parts.map((part) => <p>·</p>))}',
+  ]) elsewhere('src/Page.tsx', page(inner))
+
+  const vue = (inner) => `<script setup>\nconst rows = [], cols = []\n</script>\n\n<template>\n  <main>${inner}</main>\n</template>\n`
+  for (const inner of [
+    '<b id="block">{{ rows.length }}</b>·',
+    '<li v-for="row in rows" :key="row.id"><b id="block">{{ row.name }}</b>·</li>',
+    '<Table :rows="rows"><template #cell="{ row }"><b id="block">{{ row.name }}</b>·</template></Table>',
+  ]) later('src/Page.vue', vue(inner))
+  elsewhere('src/Page.vue', vue('<li v-for="row in rows"><b id="block">{{ row.name }}</b></li><li v-for="row in cols"><i>1</i>·</li>'))
+  elsewhere('src/Page.vue', vue('<Table :rows="rows"><template #cell="{ row }"><b id="block">{{ row.name }}</b></template></Table><Table :rows="cols"><template #cell="{ row }">·</template></Table>'))
+
+  const kit = (inner) => `<script>\n  let { rows, cols } = $props()\n</script>\n\n<main>${inner}</main>\n`
+  for (const inner of [
+    '<b id="block">{rows.length}</b>·',
+    '{#each rows as row (row.id)}{@const sum = row.a + row.b}<li><b id="block">{sum} {row.a}</b>·</li>{/each}',
+    '{#snippet cell(row)}<b id="block">{row.name}</b>·{/snippet}',
+    '{#await rows then all}<b id="block">{all.length}</b>·{/await}',
+  ]) later('src/Page.svelte', kit(inner))
+  elsewhere('src/Page.svelte', kit('{#each rows as row}<b id="block">{row.a}</b>{/each}{#each cols as row}<p>·</p>{/each}'))
+  // What a component is given by name is known only inside of it.
+  elsewhere('src/Page.svelte', kit('<Card>{#snippet cell(row)}<b id="block">{row.name}</b>{/snippet}</Card>·'))
+
+  later('src/pages/index.astro', '---\nconst rows = []\n---\n\n<main>{rows.map((row) => <li><b id="block">{row.name}</b>·</li>)}</main>\n')
+  elsewhere('src/pages/index.astro', '---\nconst rows = [], cols = []\n---\n\n<main>{rows.map((row) => <li><b id="block">{row.name}</b></li>)}{cols.map((row) => <li>·</li>)}</main>\n')
+
+  for (const inner of [
+    '@for (row of rows; track row.id) {<li><b id="block">{{ row.name }} {{ $index }}</b>·</li>}',
+    '<li *ngFor="let row of rows; let i = index"><b id="block">{{ row.name }} {{ i }}</b>·</li>',
+    '@if (user$ | async; as user) {<b id="block">{{ user.name }}</b>·}',
+    '<section *ngIf="user$ | async as user"><b id="block">{{ user.name }}</b>·</section>',
+    '@let sum = rows.length * 2;<b id="block">{{ sum }}</b>·',
+    '<input #field class="p-1"><b id="block" (click)="field.focus()">1</b>·',
+    '<ng-template let-row><b id="block">{{ row.name }}</b>·</ng-template>',
+    // Columns of one table are given the same row.
+    '<table [dataSource]="rows"><ng-container matColumnDef="a"><td *matCellDef="let row" class="p-1"><b id="block">{{ row.name }}</b></td></ng-container><ng-container matColumnDef="b"><td *matCellDef="let row">·</td></ng-container></table>',
+  ]) later('src/app/page.html', `<main>${inner}</main>\n`)
+  for (const inner of [
+    '@for (row of rows; track row.id) {<b id="block">{{ row.name }}</b>}@for (row of cols; track row.id) {<p>·</p>}',
+    '@if (user(); as one) {<i>1</i><b id="block">{{ one.name }}</b>}@if (cart(); as one) {<p>·</p>}',
+    '<table [dataSource]="rows"><td *matCellDef="let row"><b id="block">{{ row.name }}</b></td></table><table [dataSource]="cols"><td *matCellDef="let row">·</td></table>',
+    '<section><input #field><b id="block" (click)="field.focus()">1</b></section>@if (ok) {<textarea #field></textarea>·}',
+  ]) elsewhere('src/app/page.html', `<main>${inner}</main>\n`)
 })

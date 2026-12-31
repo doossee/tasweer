@@ -364,6 +364,121 @@ test('блок, часть которого знают только на пре�
   assert.deepEqual(await site.changes(), { 'src/app/app.component.html': ['+ <p appHint>Подсказка</p>'] })
 })
 
+const FORM = {
+  'src/app/home.ts': `import { NgIf } from '@angular/common';
+import { Component } from '@angular/core';
+import { Base } from './base';
+
+@Component({ selector: 'app-home', imports: [NgIf], templateUrl: './home.html' })
+export class Home extends Base {
+  protected rows = [{ id: 1, price: 2 }];
+  protected isOpen = true;
+  protected delete(row: object) {}
+}
+`,
+  'src/app/base.ts': "export class Base {\n  title = 'Чай';\n}\n",
+  'src/app/home.html': `<main>
+  <h1>{{ title }}</h1>
+  <input #field>
+  <p><button (click)="field.focus()">Искать</button></p>
+  <div>
+    @let total = rows.length * 2;
+    <b>Итог</b>
+  </div>
+  <em>{{ total }}</em>
+  @if (isOpen) {
+    <section>
+      <i>{{ total }}</i>
+    </section>
+  }
+  <s *ngIf="isOpen; else closed">Открыто</s>
+  <ng-template #closed><u>Закрыто</u></ng-template>
+  <ul>
+    @for (row of rows; track row.id) {
+      <li>
+        <a (click)="delete(row)">Убрать</a>
+        <span>{{ row.price }}</span>
+      </li>
+    }
+  </ul>
+</main>
+`,
+}
+test('блок не уходит оттуда, где есть его данные, а сам по себе ходит свободно', async (t) => {
+  const site = await shop(t, { ...PACKS, ...FORM })
+  const [HERE, THERE] = ['src/app/home.html', 'src/app/about.ts']
+  const id = (tag, n) => site.id(HERE, tag, n)
+  /** What is said to a move, and null when it is made. Nothing stays of it. */
+  const said = async (tag, place) => site.project.refusal(() => site.project.stage({ type: 'move', id: id(tag), place }))
+  const [below, away] = [{ after: id('ul') }, { after: site.id(THERE, 'h1') }]
+  const missing = (names) => `Блок использует данные, которых в этом месте нет: ${names}.`
+  // What a class has from another one is there all over its template, and nowhere else.
+  assert.equal(await said('h1', below), null)
+  assert.equal(await said('h1', away), missing('title'))
+  assert.equal(await said('p', below), null)
+  assert.equal(await said('p', { after: id('i') }), null)
+  assert.equal(await said('p', away), missing('field'))
+  // `delete` is a word of JavaScript, and in a template a name like any other.
+  assert.equal(await said('a', { after: id('span') }), null)
+  assert.equal(await said('a', below), missing('row'))
+  assert.equal(await said('s', below), null)
+  assert.equal(await said('s', away), missing('isOpen, closed'))
+  // A value can be shown only below the line that makes it. A part that is made on its own, as that of `@if`, comes later anyway.
+  assert.equal(await said('em', { before: id('b') }), null)
+  assert.equal(await said('em', { before: id('div') }), missing('total'))
+  assert.equal(await said('section', { before: id('h1') }), null)
+})
+
+test('блок, к которому другие обращаются по имени, без них не уходит', async (t) => {
+  const site = await shop(t, { ...PACKS, ...FORM })
+  const id = (tag, n) => site.id('src/app/home.html', tag, n)
+  const [place, inside] = [{ after: site.id('src/app/about.ts', 'h1') }, { after: id('i') }]
+  const refused = (...edits) => site.project.refusal(() => site.project.stageAll(edits))
+  const move = (tag, place) => ({ type: 'move', id: id(tag), place })
+  const remove = (tag) => ({ type: 'remove', id: id(tag) })
+  const isAsked = (name, rest) => new RegExp(`Другие блоки обращаются к этому по имени ${name} и ${rest}`)
+  assert.match(await refused(remove('input')), isAsked('field', 'без него работать не будут'))
+  assert.match(await refused(move('input', inside)), isAsked('field', 'на новом месте его не найдут'))
+  assert.match(await refused(move('input', place)), isAsked('field', 'на новом месте его не найдут'))
+  assert.match(await refused(move('div', { after: id('ul') })), isAsked('total', 'на новом месте'))
+  assert.equal(await refused(move('input', { after: id('ul') })), null)
+  await assert.rejects(site.edit(remove('input')), isAsked('field', 'без него'))
+  assert.deepEqual([site.project.edits, site.project.past], [[], []])
+  // Together with all that name it.
+  assert.equal(await refused(remove('input'), remove('p')), null)
+  assert.equal(await refused(move('input', inside), move('p', { after: id('input') })), null)
+  assert.equal(await refused(move('p', inside), move('input', { before: id('p') })), null)
+  await site.project.track(() => site.project.stageAll([move('input', place), move('p', { after: id('input') })]))
+  assert.deepEqual((await site.changes())['src/app/about.ts'], ['+ <input #field>', '+ <p><button (click)="field.focus()">Искать</button></p>'])
+})
+
+test('копии двух блоков, которые знают друг друга, вставляются вместе, а условие и список остаются на прежнем месте', async (t) => {
+  const site = await shop(t, { ...PACKS, ...FORM })
+  const paste = async (tags, place, clip) => {
+    site.project.copy(tags.map((tag) => site.id('src/app/home.html', tag)), clip)
+    return site.project.track(() => site.project.paste(place, clip, 'Блок'))
+  }
+  const place = { after: site.id('src/app/about.ts', 'p') }
+  await paste(['input', 'p'], place, 'c1')
+  assert.deepEqual(await site.changes(), { 'src/app/about.ts': ['+ <input #field>', '+ <p><button (click)="field.focus()">Искать</button></p>'] })
+  await assert.rejects(paste(['p'], { after: site.id('src/app/ui/card.ts', 'h3') }, 'c2'), /нет: field/)
+  site.project.edits = []
+  assert.equal((await paste(['s'], place, 'c3')).left, 'isOpen')
+  assert.deepEqual(await site.changes(), { 'src/app/about.ts': ['+ <s>Открыто</s>'] })
+  // Data of the same component are there also beside what has just come.
+  site.project.edits = []
+  await paste(['h1', 'em', 'b'], { after: site.id('src/app/home.html', 'ul') }, 'c4')
+  assert.deepEqual(await site.changes(), { 'src/app/home.html': ['+ <h1>{{ title }}</h1>', '+ <em>{{ total }}</em>', '+ <b>Итог</b>'] })
+})
+
+test('текст, который переводится целиком, не берёт внутрь другой такой же', async (t) => {
+  const site = await shop(t, { 'src/app/home.html': '<main>\n  <p i18n>Чай <b>с гор</b></p>\n  <h2 i18n="@@title">Улун</h2>\n  <em>Просто слова</em>\n</main>\n' })
+  const id = (tag) => site.id('src/app/home.html', tag)
+  const said = (tag) => site.project.refusal(() => site.project.stage({ type: 'move', id: id(tag), place: { after: id('b') } }))
+  assert.match(await said('h2'), /переводится на другие языки одним текстом/)
+  assert.equal(await said('em'), null)
+})
+
 test('между двумя компонентами одного файла блок переезжает со всем, что ему нужно', async (t) => {
   const one = (name, imports, inner) => `@Component({\n  selector: 'app-${name.toLowerCase()}',${imports}\n  template: \`<main><h1>${name}</h1>${inner}</main>\`,\n})\nexport class ${name} {}\n`
   const site = await shop(t, { ...PACKS, 'src/app/two.ts': `import { Component } from '@angular/core';\nimport { RouterLink } from '@angular/router';\n\n${one('First', '\n  imports: [RouterLink],', '<p><a routerLink="/tea">Чай</a></p>')}\n${one('Second', '', '')}` })

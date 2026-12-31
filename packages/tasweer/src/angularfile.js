@@ -62,12 +62,18 @@ export function nameOfTemplate(file) {
   return /^[A-Z]/.test(name) ? name : `Page${name}`
 }
 
+/** Words that a template may use for its names, and JavaScript for none: `(click)="delete(row)"`. */
+const KEPT = /(?<![\w$.])(await|break|case|catch|class|const|continue|debugger|default|delete|do|enum|export|extends|finally|for|function|implements|import|interface|new|package|private|protected|public|return|static|super|switch|throw|try|while|with|yield)(?![\w$])/
+const KEPT_HERE = new RegExp(KEPT, 'y')
+/** What such a name starts with while Babel reads it. */
+const STAND_IN = 'ꝺ'
+
 /**
  * Finds the pipes in code of a template: `price | currency:'EUR':0`. Nothing else has such signs there.
  * @returns {{ text: string, pipes: number[] }} the same code with commas in their place, so that Babel can read it, and the places of the pipes
  */
 function piped(code) {
-  if (!code.includes('|')) return { text: code, pipes: [] }
+  if (!code.includes('|') && !KEPT.test(code)) return { text: code, pipes: [] }
   const letters = [...code.split('')]
   const pipes = []
   const around = []
@@ -92,6 +98,7 @@ function piped(code) {
       if (isAmongWords) at = words(at)
     } else if (letter === '|' && next === '|') at++
     else if (letter === '|') pipes.push(at), (letters[at] = ','), (here.isPiped = true)
+    else if (/[a-z]/.test(letter) && ((KEPT_HERE.lastIndex = at), KEPT_HERE.test(code))) letters[at] = STAND_IN
     else if (letter === '?' && (next === '?' || (next === '.' && !/\d/.test(code[at + 2] ?? '')))) at++
     else if (letter === '?') here.asks++
     else if (letter === ':' && here.asks) here.asks--
@@ -134,34 +141,6 @@ function withPipes(node, pipes) {
   })
 }
 
-/** Pieces of code with a semicolon between them: `let row of rows; let i = index; trackBy: idOf`. */
-function piecesOf(code) {
-  const found = []
-  let [from, deep] = [0, 0]
-  for (let at = 0; at <= code.length; at++) {
-    const letter = code[at]
-    if (letter !== undefined && /["'`]/.test(letter)) while (++at < code.length && code[at] !== letter) at += code[at] === '\\'
-    else if (letter !== undefined && /[([{]/.test(letter)) deep++
-    else if (letter !== undefined && /[)\]}]/.test(letter)) deep--
-    else if (letter === undefined || (letter === ';' && !deep)) {
-      const text = code.slice(from, at)
-      if (text.trim()) found.push({ text: text.trim(), at: from + text.length - text.trimStart().length })
-      from = at + 1
-    }
-  }
-  return found
-}
-
-/** What an attribute with a star says to its directive, by the names that Angular gives it: `*ngFor="let row of rows; trackBy: idOf"` is `ngFor`, `ngForOf` and `ngForTrackBy`. */
-function toldBy({ name, value }) {
-  const own = name.slice(1)
-  const keys = piecesOf(value).flatMap(({ text }, i) => {
-    const rest = text.replace(/^let\s+[\w$]+(\s*=\s*[\w$]+)?[\s,]*/, '')
-    return (i || rest !== text) && /^[\w$]/.test(rest) ? [rest.match(/^[\w$]+/)[0]] : []
-  })
-  return [own, ...keys.map((key) => own + key[0].toUpperCase() + key.slice(1))]
-}
-
 class Markup extends Places {
   /** @param {{ flat?: boolean, near?: string[] }} how `near` are the names that the class of the template takes */
   constructor(code, { flat = false, near = [] } = {}) {
@@ -176,6 +155,22 @@ class Markup extends Places {
      * @type {{ at: number, one: import('./selectors.js').Known, isTag?: boolean }[]}
      */
     this.helps = []
+    /**
+     * What goes by a name in the part of the template that is being read, with the tag or the line that says so. Each branch of `@if` is such a part, and so are
+     * an `<ng-template>` and a tag with a star: a name is known all over its part and in those inside of it, and nowhere else.
+     * @type {{ name: string, start: number, end: number, said: string, isLet?: boolean, asks?: object }[]} `said` tells two things with one name apart
+     */
+    this.called = []
+  }
+
+  /** Reads such a part. `make` returns what stands for it in the tree. */
+  apart(make) {
+    const around = this.called
+    this.called = []
+    const node = make()
+    hidden(node, { called: [...(node.called ?? []), ...this.called] })
+    this.called = around
+    return node
   }
 
   opaque = (start, end, more = {}) => ({ type: 'OpaqueExpression', raw: this.code.slice(start, end), ...more, ...this.at(start, end) })
@@ -189,6 +184,7 @@ class Markup extends Places {
     if (!this.flat) for (const at of pipes) for (const one of tags().byPipe.get(own.slice(at + 1).match(/^\s*([\w$]+)/)?.[1]) ?? []) this.helps.push({ at: start + at, one })
     try {
       const made = parseExpression(before + text + after, this.how(start, before.length))
+      if (text.includes(STAND_IN)) each(made, (_, key, node) => (key === null && node.name?.[0] === STAND_IN ? Object.assign(node, { name: this.code.slice(node.start, node.end) }) : node))
       return plain(withPipes(made, pipes.map((at) => start + at)))
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
@@ -225,7 +221,7 @@ class Markup extends Places {
     const all = tags().meant({ tag, attrs: given, classes: (given.get('class') ?? '').split(/\s+/) }, this.near)
     // `*ngFor="let row of rows"` is a directive as well, on a template that Angular puts around the tag.
     const star = attrs.find(({ name }) => name.startsWith('*'))
-    const around = star ? tags().meant({ tag: 'ng-template', attrs: new Map(toldBy(star).map((name) => [name, ''])), classes: [] }, this.near) : []
+    const around = star ? tags().meant({ tag: 'ng-template', attrs: new Map(this.toldBy(star).filter(({ isName }) => !isName).map(({ key }) => [key, ''])), classes: [] }, this.near) : []
     const one = all.find(({ kind, file, name }) => kind === 'Component' || (file && tags().classes.get(`${file}#${name}`).isDressed)) ?? null
     for (const each of [...all, ...around]) this.helps.push({ at, one: each, isTag: each === one })
     if (one) this.used.set(one.name, one)
@@ -279,14 +275,21 @@ class Markup extends Places {
   }
 
   element(node) {
+    const star = this.flat ? null : node.attrs.find(({ name }) => name.startsWith('*'))
+    if (!star) return this.tag(node)
+    return this.starred(this.apart(() => this.tag(node)), star)
+  }
+  tag(node) {
     const { code } = this
     const [start, said] = offsetOf(node.sourceSpan)
     const [, openEnd] = offsetOf(node.startSourceSpan)
     const tag = node.name.replace(/^:[^:]*:/, '')
+    for (const { name, value } of node.attrs) if (/^(#|ref-)./.test(name)) this.called.push({ name: name.replace(/^(#|ref-)/, ''), start, end: openEnd, said: `<${tag} #="${value}">` })
     const ends = node.endSourceSpan && node.endSourceSpan.start.offset >= openEnd ? offsetOf(node.endSourceSpan) : null
     const meant = this.meant(tag, node.attrs, start)
     const isComponent = Boolean(meant)
-    const children = this.children(node.children, true)
+    const inner = tag === 'ng-template' ? this.apart(() => ({ children: this.children(node.children, true) })) : { children: this.children(node.children, true) }
+    const { children, called } = inner
     // A tag that nobody has ended goes as far as what is in it.
     const end = Math.max(said, ends?.[1] ?? 0, children.at(-1)?.end ?? 0)
     const nameAt = (from) => this.nameNode(meant?.name ?? tag, from, tag.length)
@@ -302,9 +305,25 @@ class Markup extends Places {
       isComponent, unmarked: UNMARKED.test(tag), passes: PASSES.test(tag), said: tag,
       says: node.attrs.some(({ name }) => /^\[(innerHTML|innerText|textContent)\]$/.test(name)),
       ...(lets.length && { params: lets.map(({ name }) => id(name.slice(4))) }),
+      ...(called && { called }),
     })
-    const star = node.attrs.find(({ name }) => name.startsWith('*'))
-    return star && !this.flat ? this.starred(made, star) : made
+    return made
+  }
+
+  /**
+   * What an attribute with a star says to its directive, as Angular takes it apart: `*ngFor="let row of rows; let i = index; trackBy: idOf"` is `ngFor`, `row`,
+   * `ngForOf`, `i` and `ngForTrackBy`.
+   * @returns {{ key: string, at: number, isName: boolean, said: [number, number] | null }[]} `isName` is set for what the directive gives, and `said` is where the code for one of its settings stands
+   */
+  toldBy({ name, valueSpan, sourceSpan }) {
+    const [from, to] = valueSpan ? offsetOf(valueSpan) : [sourceSpan.end.offset, sourceSpan.end.offset]
+    // In a string of the code a sign may stand for another one. Every place stays where it is.
+    const text = this.code.slice(from, to).replace(/\\([^])/g, (_, sign) => (/[nrt]/.test(sign) ? '  ' : ` ${sign}`))
+    const { templateBindings } = new compiler.Parser(new compiler.Lexer()).parseTemplateBindings(name.slice(1), text, sourceSpan, sourceSpan.start.offset + 1, from)
+    return templateBindings.map((one) => {
+      const isName = one instanceof compiler.VariableBinding
+      return { key: one.key.source, at: one.key.span.start, isName, said: isName || !one.value ? null : [one.value.sourceSpan.start, one.value.sourceSpan.end] }
+    })
   }
 
   /** `*ngIf="isOpen"` and the like: the element is there only when its code says so, or once for each of the things. */
@@ -313,23 +332,19 @@ class Markup extends Places {
     const place = this.at(start, end)
     const whole = (expression) => hidden({ type: 'JSXExpressionContainer', expression: { ...expression, ...place }, ...place }, { element })
     const [from, to] = star.valueSpan ? offsetOf(star.valueSpan) : [end, end]
-    const pieces = piecesOf(this.code.slice(from, to)).map(({ text, at }) => ({ text, at: from + at }))
-    const names = pieces.flatMap(({ text, at }) => {
-      const [, made] = text.match(/^let\s+([\w$]+)/) ?? []
-      const [, , said] = text.match(/^(.*?\S)\s+as\s+([\w$]+)$/s) ?? []
-      return made ? [this.name(made, text.indexOf(made, 3) + at)] : said ? [this.name(said, at + text.length - said.length)] : []
-    })
-    const loop = pieces[0]?.text.match(/^let\s+[\w$]+[\s,]+of:?\s+/)
-    if (loop) {
-      const [{ text, at }] = pieces
-      const long = text.replace(/\s+as\s+[\w$]+$/, '').length
-      return whole(this.eachOf(this.expression(at + loop[0].length, at + long), names, element))
-    }
-    const [test] = pieces
-    const long = test?.text.replace(/\s+as\s+[\w$]+$/, '').length ?? 0
-    const isAsked = test && !/^let\s/.test(test.text) && !/^[\w$]+\s*:/.test(test.text)
-    if (names.length) hidden(element, { params: names })
-    return whole({ type: 'LogicalExpression', operator: '&&', left: isAsked ? this.expression(test.at, test.at + long) : this.opaque(from, to), right: element })
+    if (star.valueSpan) this.quoted.push({ start: from, end: to, quote: this.code[from - 1] })
+    const told = this.toldBy(star)
+    const names = told.flatMap(({ key, at, isName }) => (isName ? [this.name(key, at)] : []))
+    const codes = told.flatMap(({ key, said }) => (said ? [{ key: key.slice(star.name.length - 1), node: this.expression(...said) }] : []))
+    const loop = codes.find(({ key }) => key === 'Of')
+    const main = loop ?? codes.find(({ key }) => !key)
+    // What else it says: `else other`, `trackBy: idOf`.
+    const asks = codes.flatMap((one) => (one === main ? [] : [one.node]))
+    const more = asks.length ? { asks } : {}
+    hidden(element, { star: { name: star.name.slice(1), start: star.sourceSpan.start.offset, end: star.sourceSpan.end.offset } })
+    if (loop) return whole(this.eachOf(loop.node, names, element, more))
+    if (names.length) hidden(element, { params: names, given: { words: `${star.name}=${this.code.slice(from, to)}`, asks: codes.map(({ node }) => node) } })
+    return whole({ type: 'LogicalExpression', operator: '&&', left: main?.node ?? this.opaque(from, to), right: element, ...more })
   }
 
   /** What a function gives for each of the things. */
@@ -402,7 +417,9 @@ class Markup extends Places {
     const [start, end] = offsetOf(node.sourceSpan)
     const place = this.at(start, end)
     const [from, to] = offsetOf(node.valueSpan)
-    return { type: 'VariableDeclaration', kind: 'const', declarations: [{ type: 'VariableDeclarator', id: this.name(node.name, node.nameSpan.start.offset), init: this.expression(from, to), ...place }], ...place }
+    const made = { type: 'VariableDeclarator', id: this.name(node.name, node.nameSpan.start.offset), init: this.expression(from, to), ...place }
+    this.called.push({ name: node.name, start, end, said: this.code.slice(from, to).replace(/\s+/g, ' '), isLet: true, asks: made.init })
+    return hidden({ type: 'VariableDeclaration', kind: 'const', declarations: [made], ...place }, { isForAll: true })
   }
 
   /** A block with all that go on with it: `@if`, `@else if`, `@else`. */
@@ -426,7 +443,10 @@ class Markup extends Places {
   }
 
   /** What a part of a block shows: the only thing that stands in it, or all of them side by side. */
-  shown({ open, close, nodes }, isRow = false) {
+  shown(part, isRow = false) {
+    return this.apart(() => this.shownIn(part, isRow))
+  }
+  shownIn({ open, close, nodes }, isRow) {
     const units = nodes.filter((n) => !isBlank(n) && kindOf(n) !== 'Comment')
     if (!isRow && units.length === 1 && !/^(Text|LetDeclaration)$/.test(kindOf(units[0]))) {
       const [one] = this.children(units, false)
@@ -481,9 +501,10 @@ class Markup extends Places {
   choice(parts, whole, asked, isSwitch = false) {
     const end = parts.at(-1).end
     const shown = parts.map((part) => this.shown(part))
+    const say = ({ said }) => (said.length ? said.map(({ text }) => text).join('; ') : null)
     const made = parts.reduceRight((rest, part, i) => {
       const { test, names } = asked[i]
-      if (names.length) hidden(shown[i], { params: names })
+      if (names.length) hidden(shown[i], { params: names, given: { words: say(part), asks: [test] } })
       if (!test && !isSwitch) return shown[i]
       const range = this.at(part.start, end)
       const by = test ?? this.opaque(part.start, part.open)
@@ -492,7 +513,6 @@ class Markup extends Places {
         : { type: 'LogicalExpression', operator: '&&', left: by, right: shown[i], ...range }
     }, null)
     const container = whole(made)
-    const say = ({ said }) => (said.length ? said.map(({ text }) => text).join('; ') : null)
     shown.map(elementOf).forEach((one, i) => {
       if (!one) return
       const [part, next] = [parts[i], parts[i + 1]]
@@ -580,7 +600,7 @@ function hostElement(one, markup, part) {
     openingElement: { type: 'JSXOpeningElement', name: { type: 'JSXIdentifier', name: tag, ...nameAt }, attributes: attrs, selfClosing: false, ...markup.at(open, open) },
     closingElement: { type: 'JSXClosingElement', name: { type: 'JSXIdentifier', name: tag, ...markup.at(close, close) }, ...markup.at(close, close) },
     children: part ? markup.children(part.nodes, true) : [],
-  }, { isComponent: false, unmarked: true, isHost: true, markAt, settings: meta, by: one.name })
+  }, { isComponent: false, unmarked: true, isHost: true, markAt, settings: meta, by: one.name, called: markup.called })
 }
 
 /** What a class shows: its template, in the tag that it stands in when that has something of its own to show. */

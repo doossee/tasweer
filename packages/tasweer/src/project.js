@@ -32,7 +32,7 @@ import { asked } from './packages.js'
 import { pascal } from './sfc.js'
 import { isSfc, looksIn, looksOf, ownKeys, parseModule, parseSource, readExports } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
-import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
+import { alongWith, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
@@ -1267,7 +1267,7 @@ export class Project {
    * Add an edit to the drafts, or update the one it continues. Edits that change nothing vanish.
    * @returns {Promise<{ files: string[], select: string | null, shared?: { uses: number, was: string | null } }>} `shared` when more than one place has changed
    */
-  async stage(input) {
+  async stage(input, along) {
     if (input.type === 'locale') return this.stagePhrase(input)
     if (input.type === 'literal') return this.stageLiteral(input)
     if (input.type === 'list') return this.stageList(input)
@@ -1284,12 +1284,12 @@ export class Project {
     if (!mod) throw new EditError('Файл не найден в проекте.')
     this.writable(mod.file)
     this.follow(new Map([[mod.file, mod]]))
-    if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods)
+    if (input.type === 'move' && fileOf(place) !== mod.file) return this.carry(input, mod, mods, along)
     const live = this.live(mod)
-    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input) }) }
+    const edit = { ...input, uid: newId(), file: mod.file, rev: mod.rev, ...(input.type === 'class' && { was: classesOf(live, input) }), ...(along?.size && { along: [...along] }) }
     await this.prepare(edit, live, mods)
     const played = play(live, edit)
-    if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place).hooks, mod.file, mods)
+    if (edit.type === 'move') await this.checkHooks(reach(live, live.elements.get(edit.id).whole, live, edit.place, along).hooks, mod.file, mods)
 
     const mine = this.editsFor(mod)
     const before = fold(mod, mine)
@@ -1403,9 +1403,10 @@ export class Project {
     let shared = null
     /** A block that has gone to another file has another address there, and the next ones may stand after it. */
     const born = new Map()
+    const along = this.alongWith(edits.flatMap((edit) => (edit.type === 'move' ? edit.id : [])))
     for (const edit of edits) {
       const at = edit.place && born.get(addressOf(edit.place))
-      const done = await this.stage(at ? { ...edit, place: { [Object.keys(edit.place)[0]]: at } } : edit)
+      const done = await this.stage(at ? { ...edit, place: { [Object.keys(edit.place)[0]]: at } } : edit, along?.get(edit.id))
       if (edit.type === 'move' && done.select) born.set(edit.id, done.select)
       for (const file of done.files) files.add(file)
       select = done.select ?? select
@@ -1414,10 +1415,18 @@ export class Project {
     return { files: [...files], select, shared }
   }
 
+  /** What each of several blocks of one file names on another of them. In Angular they know each other by that, and go together. */
+  alongWith(ids) {
+    if (this.lang !== 'angular' || ids.length < 2) return null
+    const { mods } = this.scan()
+    const mod = mods.get(fileOf(ids[0]))
+    return mod && ids.every((id) => fileOf(id) === mod.file) ? alongWith(this.live(mod), ids) : null
+  }
+
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
-  async carry(input, mod, mods) {
+  async carry(input, mod, mods, along) {
     const live = this.live(mod)
-    const ready = await this.packed(live, input.id, input.place, mods)
+    const ready = await this.packed(live, input.id, input.place, mods, { along })
     const pair = newId()
     // What is changed in it here later has not gone there, so it has to stay then.
     const was = sourceOf(live, live.elements.get(input.id).whole)
@@ -1430,7 +1439,7 @@ export class Project {
    * The source of a block for a place somewhere else, with everything it needs there. `live` is its module, now or as it was when the block was copied.
    * With `bare` the condition it is shown on stays behind.
    */
-  async packed(live, id, place, mods, { helps, bare = false } = {}) {
+  async packed(live, id, place, mods, { helps, along, bare = false } = {}) {
     const element = present(live, id)
     const node = (!bare && element.whole) || element.node
     const target = fileOf(addressOf(place))
@@ -1440,7 +1449,7 @@ export class Project {
     const goal = there.elements.get(addressOf(place))
     if (!goal) throw missing(addressOf(place))
     if (langOf(live) !== langOf(there)) throw new EditError('Эти файлы написаны по-разному, и блок из одного в другом не заработает.')
-    const { uses, hooks } = reach(live, node, there, place)
+    const { uses, hooks } = reach(live, node, there, place, along)
     await this.checkHooks(hooks, live.file, mods)
     if (doesAnswer(node) && this.known.still?.(target)) throw new EditError('Этот блок отвечает на действия человека, а на новом месте страницу собирает только сервер, и там он работать не будет. Перенести его сможет Claude: он сделает для него отдельный файл.')
     const needs = []
@@ -1464,12 +1473,18 @@ export class Project {
       }
     }
     const brings = isAngular ? bringing(helps ?? helpsIn(live, element), node, there, goal.owner) : null
-    const text = unmarked(cut(live, node, startOf(live, element.listNode, node)))
-    // Without its condition: in Vue that stands in the tag itself.
-    const { by } = element.node.branch ?? {}
+    // Without its condition, and as one thing of its list: in Vue and Angular that may stand in the tag itself.
+    const { branch, star, params = [] } = element.node
+    const loop = element.node.openingElement.attributes.find(({ type, raw }) => type === 'JSXDirective' && /^v-for\b/.test(raw))
+    const extra = bare ? (branch?.by ?? star) : node === element.node ? (loop ?? star) : null
+    // `@if (user(); as one)` gives a name to what it asks about.
+    const given = bare && isAngular ? freeNames({ ...element.node }).filter((name) => params.some((p) => p.name === name)) : []
+    if (given.length) throw new EditError(`Блок использует данные, которых в этом месте нет: ${given.join(', ')}.`)
+    const said = extra && live.code.slice(extra.start, extra.end).split(/\s+/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
+    const whole = unmarked(cut(live, node, startOf(live, element.listNode, node)))
+    const text = said ? whole.replace(new RegExp(`\\s+${said}`), '') : whole
     if (isAngular) return { code: penFor(live).around(node.start) ? outOfQuotes(text) : text, lang: 'angular', needs, ...brings }
-    const code = bare && by ? text.replace(new RegExp(`\\s+${live.code.slice(by.start, by.end).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`), '') : text
-    return { code, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
+    return { code: text, ...(live.sfc && { lang: live.sfc.lang }), needs, ...(hooks.length && { hooks }) }
   }
 
   /** Whether a component of Angular is somewhere in a piece of a template. */
@@ -1498,15 +1513,20 @@ export class Project {
     const files = []
     let select = null
     let left
+    const [first, ...others] = this.clip.blocks
+    const isOne = others.length > 0 && others.every(({ live }) => live === first.live) && langOf(first.live) === 'angular'
+    const names = isOne ? alongWith(first.live, this.clip.blocks.map(({ id }) => id)) : null
     for (const { id, live, helps } of this.clip.blocks) {
       const { mods } = this.scan()
-      const { whole } = live.elements.get(id) ?? {}
-      const asks = whole?.expression ?? (whole?.test ? whole : undefined)
-      const ready = await this.packed(live, id, place, mods, { helps }).catch((error) => {
-        const { start, end } = asks?.test ?? asks?.left ?? {}
+      const along = names?.get(id)
+      const { whole, node: { star } = {} } = live.elements.get(id) ?? {}
+      // `*matCellDef="let row"` and the like are no conditions: without them the block is something else.
+      const asks = star && star.name !== 'ngIf' ? undefined : (whole?.expression ?? (whole?.test ? whole : undefined))
+      const ready = await this.packed(live, id, place, mods, { helps, along }).catch((error) => {
+        const { start, end } = asks?.test ?? asks?.left ?? asks ?? {}
         if (!asks || !(error instanceof EditError)) throw error
         left = live.code.slice(start, end)
-        return this.packed(live, id, place, mods, { helps, bare: true })
+        return this.packed(live, id, place, mods, { helps, along, bare: true })
       })
       const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id })
       files.push(...born.files)
@@ -2462,6 +2482,7 @@ export class Project {
     const before = structuredClone(edits)
     try {
       const result = await change()
+      this.keepNames(before)
       const more = this.keepUses(true)
       if (JSON.stringify(before) !== JSON.stringify(this.edits)) this.remember({ edits: before })
       return Array.isArray(result) ? [...new Set([...result, ...more])] : result
@@ -2516,6 +2537,23 @@ export class Project {
     return [...new Set([...before, ...this.edits].filter(isUses).map((e) => e.file))].filter((file) => was(file) !== now(file))
   }
 
+  /** Refuses a change that takes away what other blocks of a template of Angular name: the `<input #field>` that a button puts the cursor in. `before` are the drafts without it. */
+  keepNames(before) {
+    if (this.lang !== 'angular') return
+    const known = new Set(before.map(({ uid }) => uid))
+    const files = new Set(this.edits.flatMap((e) => (/^(move|remove|replace)$/.test(e.type) && !known.has(e.uid) ? e.file : [])))
+    if (!files.size) return
+    const { mods } = this.scan()
+    for (const file of files) {
+      const mod = mods.get(file)
+      if (langOf(mod ?? {}) !== 'angular') continue
+      const names = lostNames(fold(mod, before.filter((e) => e.file === file && e.rev === mod.rev)).draft, this.live(mod))
+      if (!names.length) continue
+      const isMoved = this.edits.some((e) => e.file === file && !known.has(e.uid) && (e.type === 'move' || e.to))
+      throw new EditError(`Другие блоки обращаются к этому по имени ${names.join(', ')} и ${isMoved ? 'на новом месте его не найдут. Перенесите их вместе с ним' : 'без него работать не будут. Уберите сначала их'} или попросите Claude в чате.`)
+    }
+  }
+
   /** Whether the page can be made with an edit shows only once it is there. A site always can, and tells of a mistake itself. */
   async made(done) {
     return done
@@ -2526,6 +2564,7 @@ export class Project {
     const { edits, sources } = this
     try {
       await change()
+      this.keepNames(edits)
       return null
     } catch (error) {
       if (error instanceof EditError) return error.message

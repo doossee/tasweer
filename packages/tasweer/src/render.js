@@ -290,7 +290,7 @@ const change = {
       if (target === whole && !edit.place.into) return
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
-    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place).hooks)
+    addHooks(s, mod, edit.place, reach(mod, whole, mod, edit.place, new Set(edit.along)).hooks)
     const text = cut(mod, whole, startOf(mod, listNode, whole))
     takeOut(s, mod, element)
     put(s, mod, edit.place, text)
