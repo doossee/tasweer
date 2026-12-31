@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { ArrowDown, ArrowUp, Columns2, Component, Copy, ExternalLink, Plus, Replace, Rows2, Square, Trash2 } from "lucide-react"
+import { useState, type ReactNode } from "react"
+import { ArrowDown, ArrowUp, Columns2, Copy, ExternalLink, Paintbrush, Plus, Replace, Rows2, Square, Trash2 } from "lucide-react"
 
 import type { Send } from "@/App"
 import { ClassFields } from "@/components/ClassFields"
@@ -24,7 +24,7 @@ import { CALLED } from "@/lib/called"
 import { isFlutter } from "@/lib/flutter"
 import { useKeyName } from "@/lib/keys"
 import { settledIn } from "@/lib/icons"
-import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf } from "@/lib/kinds"
+import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
 import type { Within } from "@/lib/grips"
@@ -36,11 +36,17 @@ import { cn } from "@/lib/utils"
 import { variantEdit } from "@/lib/variants"
 import { isComponent, nameOf, places, plural, REPEATS, timesOf, wordsOf, type Part } from "@/lib/words"
 
+/** `look`: which of its variants is meant, and `part` and `dom`, what inside of it. */
+export type Opening = { look?: Record<string, string>; part?: TreeNode | null; dom?: Element | null; /** In all its variants, apart from the page. */ stage?: boolean; /** The page to go back to, when it was found on another one. */ from?: string }
 export type Actions = {
   /** Returns what came of it, or nothing when it was refused. */
   stage(edit: EditInput | EditInput[]): Promise<Model | null>
-  /** `part`: what is meant inside of it. */
-  open(key: string, look?: Record<string, string>, part?: TreeNode | null): void
+  /** Opens a component to have its look changed: where it stands on the page, or apart from it when it is not there. */
+  open(key: string, how?: Opening): void
+  /** The same for a block of a library that stands on the page by itself. */
+  openBlock(id: string, dom?: Element | null): void
+  /** Opens a page where the component stands, and the component on it. */
+  find(key: string): void
   resolveColor(token: string): string
   /** Shows a look on the page while it is being chosen. `within`: not on the element itself, but on what it holds. */
   preview(look: Look | null, within?: Within): void
@@ -52,7 +58,7 @@ export type Actions = {
   ask(text: string): void
 }
 
-function SourceLink({ file, line }: { file: string; line: number }) {
+export function SourceLink({ file, line }: { file: string; line: number }) {
   return (
     <RowButton size="text" title={`Открыть код: ${file}:${line}`} className="gap-1.5 text-xs text-muted-foreground" onClick={() => openInEditor(file, line)}>
       <span className="truncate">Открыть код</span>
@@ -80,11 +86,17 @@ function InspectorHeader({ title, words, copies = 1, kind, file, line }: { title
   )
 }
 
-/** What cannot be done by hand is said right away, together with who can do it. */
-function FixedLook({ why, ask, actions }: { why: string; ask: string; actions: Actions }) {
+/** What cannot be done right here is said together with where it can, and who can do it. */
+function FixedLook({ why, ask, actions, onChange }: { why: string; ask: string; actions: Actions; onChange?: () => void }) {
   return (
     <>
       <PanelNote>{why}</PanelNote>
+      {onChange && (
+        <Button variant="component" onClick={onChange}>
+          <Paintbrush />
+          Изменить на странице
+        </Button>
+      )}
       <Button variant="secondary" onClick={() => actions.ask(ask)}>
         Поручить Claude
       </Button>
@@ -103,7 +115,7 @@ function NewVariant({ component, from, el, actions }: { component: ComponentInfo
     if (el) edits.push({ type: "prop", id: el.id, name: group, value: name })
     if (await actions.stage(edits)) {
       setName("")
-      actions.open(component.key, { [group]: name })
+      actions.open(component.key, { look: { [group]: name }, stage: true })
     }
   }
   return (
@@ -145,6 +157,8 @@ type ElementProps = {
   /** The picture that it is, or only frames, on this page. */
   picture: Element | null
   tree: Tree | undefined
+  /** A library has made what is in it, and its look is changed part by part. */
+  made: boolean
   /** The icon that it is, or has. */
   icon: IconDoing | null
   /** The list of the code that it shows, or that it is in. */
@@ -163,7 +177,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, made, icon, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -175,6 +189,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const later = row.find((e) => e.unit > block.unit)
   const groups = Object.entries(instance?.cva?.groups ?? {})
   const look = Object.fromEntries(groups.map(([g]) => [g, String(el.props[g] ?? instance!.cva!.defaults[g])]))
+  const wearer = wearerOf(model, el, dom)
   const slot = slotOf(model, el, dom)
   const settled = settledIn(icon?.icon, el, Boolean(slot))
   const props = propsOf(el, instance?.props).filter((p) => !(p.name in look) && !el.dynamic.includes(p.name) && !settled.includes(p.name))
@@ -185,7 +200,6 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   const settings = props.filter((p) => !content.includes(p))
   const setProp = (name: string, value: string | number | boolean | null) => void stage({ type: "prop", id, name, value })
   const style = useStyle(dom, model)
-  const fixed = instance && fixedLook(model, instance)
   const deaf = isDeaf(model, el)
   const isOwn = !instance || hasOwnLook(model, el)
   const wraps = block.moves && !isAfloat(dom)
@@ -256,17 +270,21 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             </Field>
           ))}
           <PropFields el={el} props={settings} onChange={setProp} />
-          {fixed ? (
-            <FixedLook {...fixed} actions={actions} />
-          ) : (
-            <>
-              <Button variant="component" onClick={() => actions.open(instance.key, look)}>
-                <Component />
-                Открыть компонент
-              </Button>
-              <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : "Цвет, скругление и форма меняются внутри компонента, сразу для всех его копий."}</PanelNote>
-            </>
-          )}
+          <Button variant="component" onClick={() => actions.open(instance.key, { look })}>
+            <Paintbrush />
+            Изменить вид
+          </Button>
+          <PanelNote>{isOwn ? "Ниже меняется вид этой копии. Общее для всех копий меняется внутри компонента." : `Цвет, скругление и форма меняются в самом ${instance.name}, сразу везде, где он стоит.`}</PanelNote>
+        </PanelSection>
+      )}
+
+      {made && !instance && (
+        <PanelSection>
+          <Button variant="component" onClick={() => actions.openBlock(id)}>
+            <Paintbrush />
+            Изменить вид
+          </Button>
+          <PanelNote>Это готовый блок из библиотеки. Его цвета, форма и отступы меняются по частям: нажмите на нужную часть.</PanelNote>
         </PanelSection>
       )}
 
@@ -286,7 +304,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         <PhraseFields model={model} el={el} keys={keysOf(model, el)} shown={shown} files={files} page={page} send={send} onStage={stage} />
       )}
 
-      {!custom && slot && (
+      {slot && (
         <PanelSection>
           <StyleFields
             key={id}
@@ -297,7 +315,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
             resolveColor={actions.resolveColor}
             width={width}
             style={style}
-            usual={instance && !slot.can ? [] : usualOf(el, dom, model.theme.pair)}
+            usual={instance && !slot.can ? [] : usualOf(wearer, dom, model.theme.pair)}
             only={onlyIn(slot, Boolean(instance))}
             onPreview={actions.preview}
             onChange={([given]) => stage({ type: "class", ...given })}
@@ -306,7 +324,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!custom && !slot && (!deaf || wraps) && (
+      {!slot && !made && (!deaf || wraps) && (
         <PanelSection>
           {isFlutter(model) ? (
             <PanelNote>У «{nameOf(model, el)}» нет своих отступов и фона. Оберните в блок, и их можно будет задать блоку.</PanelNote>
@@ -358,7 +376,52 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
   )
 }
 
-export function ComponentInspector({ model, component, look, actions }: { model: Model; component: ComponentInfo; look: Record<string, string>; actions: Actions }) {
+/** So many places are told at first. */
+const FIRST = 6
+/** Where a component stands. Places that would be told by the same words are one line. */
+function Usages({ model, usages, onShow }: { model: Model; usages: ElementInfo[]; onShow(id: string): void }) {
+  const [all, setAll] = useState(false)
+  const lines = new Map<string, ElementInfo[]>()
+  for (const u of usages) {
+    const said = [model.components[u.owner ?? ""]?.name ?? u.file.split("/").at(-1), wordsOf(model, u.id)].filter(Boolean).join(": ")
+    lines.set(said, [...(lines.get(said) ?? []), u])
+  }
+  const shown = [...lines].slice(0, all ? undefined : FIRST)
+  return (
+    <PanelSection data-section="usages">
+      <PanelTitle>Где используется</PanelTitle>
+      {shown.map(([said, [first, ...others]]) => (
+        <div key={said} className="group flex items-center">
+          <RowButton size="text" title={`Показать ${CALLED.at}`} className="min-w-0 flex-1 text-xs text-muted-foreground" onClick={() => onShow(first.id)}>
+            <span className="truncate">{said}</span>
+            {others.length > 0 && <span className="shrink-0 tabular-nums">{timesOf(others.length + 1)}</span>}
+          </RowButton>
+          <Button variant="ghost" size="icon-xs" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Открыть код: ${first.file}:${first.line}`} title={`Открыть код: ${first.file}:${first.line}`} onClick={() => openInEditor(first.file, first.line)}>
+            <ExternalLink />
+          </Button>
+        </div>
+      ))}
+      {lines.size > shown.length && (
+        <Button variant="ghost" size="sm" className="-ml-2 self-start px-2 text-muted-foreground" onClick={() => setAll(true)}>
+          Показать все: {lines.size}
+        </Button>
+      )}
+    </PanelSection>
+  )
+}
+
+type ComponentProps = {
+  model: Model
+  component: ComponentInfo
+  look: Record<string, string>
+  actions: Actions
+  /** It is seen where it stands, and its parts are pressed there. */
+  onSite: boolean
+  /** The list of what it is made of. */
+  parts?: ReactNode
+}
+
+export function ComponentInspector({ model, component, look, actions, onSite, parts }: ComponentProps) {
   const { cva } = component
   const usages = component.usages.map((id) => model.elements[id])
   const files = new Set(usages.map((u) => u.file)).size
@@ -371,15 +434,21 @@ export function ComponentInspector({ model, component, look, actions }: { model:
   return (
     <>
       <InspectorHeader title={component.name} kind="component" file={component.file} line={component.line} />
-      {fixed ? (
+      {fixed && !onSite ? (
         <PanelSection>
-          <FixedLook {...fixed} actions={actions} />
+          <FixedLook {...fixed} actions={actions} onChange={usages.length ? () => actions.find(component.key) : undefined} />
         </PanelSection>
       ) : (
         <PanelSection className="mx-2 rounded-xl bg-component-muted px-2">
           <p className="text-component">{usages.length ? `Изменится в ${places(usages.length)}, в ${plural(files, "файле", "файлах", "файлах")}` : "Пока нигде не используется"}</p>
         </PanelSection>
       )}
+      {fixed && onSite && (
+        <PanelSection>
+          <PanelNote>Нажмите на любую часть {component.name} на странице, и здесь появятся её цвет, размер, отступы и скругление.</PanelNote>
+        </PanelSection>
+      )}
+      {parts}
       {Object.entries(cva?.groups ?? {}).map(([group, values]) => {
         const value = values[look[group]] ? look[group] : cva!.defaults[group]
         const slot = values[value]
@@ -407,21 +476,7 @@ export function ComponentInspector({ model, component, look, actions }: { model:
         </PanelSection>
       )}
       <NewVariant component={component} from={look.variant} actions={actions} />
-      {usages.length > 0 && (
-        <PanelSection>
-          <PanelTitle>Где используется</PanelTitle>
-          {usages.map((u) => (
-            <div key={u.id} className="group flex items-center">
-              <RowButton size="text" title={`Показать ${CALLED.at}`} className="min-w-0 flex-1 text-xs text-muted-foreground" onClick={() => actions.show(u.id)}>
-                <span className="truncate">{[model.components[u.owner ?? ""]?.name, wordsOf(model, u.id)].filter(Boolean).join(": ")}</span>
-              </RowButton>
-              <Button variant="ghost" size="icon-xs" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Открыть код: ${u.file}:${u.line}`} title={`Открыть код: ${u.file}:${u.line}`} onClick={() => openInEditor(u.file, u.line)}>
-                <ExternalLink />
-              </Button>
-            </div>
-          ))}
-        </PanelSection>
-      )}
+      {usages.length > 0 && <Usages model={model} usages={usages} onShow={actions.show} />}
     </>
   )
 }

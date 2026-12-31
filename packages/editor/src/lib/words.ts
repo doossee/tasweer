@@ -128,6 +128,7 @@ const toldOf = (value: string | number | boolean | null) => {
   if (typeof value !== "string") return value === true ? "да" : value === false ? "нет" : String(value)
   return valueName(value) === value ? quote(value) : valueName(value).toLowerCase()
 }
+export const lowered = (s: string) => s && s[0].toLowerCase() + s.slice(1)
 export const quote = (s: string) => `«${s.length > 48 ? `${s.slice(0, 48)}…` : s}»`
 
 /** A side that gives way to other sides of the same edit needs no words of its own: "Отступ внутри по бокам: 12" says it all. */
@@ -168,6 +169,16 @@ export function seenAt(model: Model, e: Edit): { id?: string; key?: string; look
   // A block that the edit has made, or the one that it was made on.
   const ids = [`${e.file}:+${e.uid}:0`, target, "id" in e ? e.id : null, model.tasks.find((t) => t.id === e.pair?.split("/")[0])?.element]
   return { id: ids.find((id) => id && model.elements[id]) ?? undefined }
+}
+
+/** Another look for a part that no tag of the code shows: it is known by its name in the component that holds it. */
+export type PieceEdit = Extract<Edit, { type: "rule" | "library" }>
+export const isPieceEdit = (e: Edit): e is PieceEdit => e.type === "rule" || e.type === "library"
+/** The component that it is a part of. Null for a block of a library that stands on a page by itself. */
+export const homeOfPiece = (model: Model, { id, name }: PieceEdit): string | null => {
+  const el = model.elements[id ?? ""]
+  const isIt = (key: string | null | undefined) => Boolean(key && model.components[key]?.name === name)
+  return [el?.component, el?.owner].find(isIt) ?? (el ? null : (Object.keys(model.components).find(isIt) ?? null))
 }
 
 /** What an edit has done, thing by thing. `back` takes only this one back, and `mark` is the language of words. */
@@ -233,6 +244,12 @@ function describe(model: Model, e: Edit): string {
     case "asset":
       if (shown) return `${e.picture!.light ? "Картинка легче" : "Другая картинка"}: ${shown}`
       return `Claude: ${quote(e.name ?? "")}`
+    case "piece":
+      return `Вид ${e.name}`
+    case "rule":
+      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
+    case "library":
+      return describeChange(e.key, e.util, model.theme)
     case "variant":
       return `Новый вариант ${e.name}`
     case "head":

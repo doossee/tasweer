@@ -54,7 +54,7 @@ export function PhraseFields({ model, el, keys, shown, files, page, send, onStag
   if (!phrases.length)
     return el.dynamicText && shown.length > 0 ? (
       <PanelSection>
-        <PanelNote>{found.written ? `Этот текст меняется двойным щелчком прямо ${CALLED.at}.` : "Этот текст приходит из данных. Измените его там, где он задан."}</PanelNote>
+        <PanelNote>{found.written ? `Этот текст меняется двойным щелчком прямо ${CALLED.at}.` : "Этих слов нет в коде: они приходят из данных. А их вид меняется как обычно."}</PanelNote>
       </PanelSection>
     ) : null
   const leftOf = (p: Phrase) => leftIn(model.edits.filter((e) => e.type === "locale" && p.at[e.locale]?.space === e.space && p.at[e.locale].path.join() === e.path.join()))

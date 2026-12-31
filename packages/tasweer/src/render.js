@@ -10,12 +10,14 @@ import { missing, placeOf, sourceOf, unmarked } from './ids.js'
 import { addImports } from './imports.js'
 import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
+import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
 import { classesNow, redress } from './looks.js'
 import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { children, MARK, ownKeys, tagName, VOID, ways } from './parse.js'
 import { addHooks, reach } from './reach.js'
+import { putsFor } from './sheets.js'
 import { changeOf } from './skin.js'
 import { placesOf } from './sources.js'
 
@@ -160,6 +162,13 @@ function takePart(s, { start, end, first, test, next }) {
   else s.remove(start, end)
 }
 
+/** @param {{ start: number, end: number, text: string }} one */
+function write(s, { start, end, text }) {
+  if (start === end) s.appendLeft(start, text)
+  else if (text) s.overwrite(start, end, text)
+  else s.remove(start, end)
+}
+
 const change = {
   text(s, mod, edit) {
     const { node, texts } = need(mod.elements, edit.id)
@@ -179,10 +188,11 @@ const change = {
   icon: changeIcon,
   /** Another colour of the whole site, or how round its corners are. */
   token(s, mod, edit) {
-    const { start, end, text } = changeOf(mod.file, mod.code, edit)
-    if (start < end) s.overwrite(start, end, text)
-    else s.appendLeft(start, text)
+    write(s, changeOf(mod.file, mod.code, edit))
   },
+  /** Another look for what a stylesheet dresses, or a library of components: both may stand in the file of a component. */
+  rule: (s, mod, edit) => putsFor(mod.file, mod.code, edit).forEach((one) => write(s, one)),
+  library: (s, mod, edit) => libraryPuts(mod.file, mod.code, edit).forEach((one) => write(s, one)),
   prop(s, mod, edit) {
     setAttr(s, mod, need(mod.elements, edit.id), edit.name, edit.value)
   },

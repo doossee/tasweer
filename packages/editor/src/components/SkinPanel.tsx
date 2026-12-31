@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ChevronDown, Undo2 } from "lucide-react"
 
-import { Swatch } from "@/components/ColorField"
 import { ColorPicker, Slider } from "@/components/ColorPicker"
 import { Button } from "@/components/ui/button"
 import { PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { Segmented, SegmentedItem } from "@/components/ui/segmented"
+import { Swatch } from "@/components/ui/swatch"
 import type { Edit, EditInput, Model, Skin, SkinColor, SkinPlace } from "@/lib/api"
 import { pressOf } from "@/lib/keys"
 import { contrastOf, hexOf, paint, rgbOf, writtenLike, type Rgb } from "@/lib/colors"
