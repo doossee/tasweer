@@ -797,7 +797,7 @@ export function DeviceFrame(props: Props) {
     d.active = true
     const together = more.length && isPicked(d.node!.id) ? [selected!, ...more].flatMap((id) => tree!.byId.get(id)?.[0].doms ?? []) : d.whole.doms
     const lifted = [(d.thing && itemOf(d.thing)) || together].flat()
-    if (lifted.length && !isApp) d.ghost = lift(lifted, d)
+    if (lifted.length) d.ghost = lift(lifted, d)
     d.free = carry(() => roll.current(), letGo)
     return true
   }
@@ -843,7 +843,9 @@ export function DeviceFrame(props: Props) {
     const { top, bottom } = overlay.current!.getBoundingClientRect()
     // Something new comes from the edge of the site.
     const by = node && pullOf(at.clientY, top, bottom)
-    if ((by && scrollAt(point({ clientX: at.clientX, clientY: Math.max(top + 1, Math.min(bottom - 1, at.clientY)) }), 0, by / shown)) || waiting) aim()
+    const near = (y: number) => point({ clientX: at.clientX, clientY: y })
+    // A bar at that end does not move, but the page behind it does.
+    if ((by && scrollAt(near(Math.max(top + 1, Math.min(bottom - 1, at.clientY))), 0, by / shown, near((top + bottom) / 2))) || waiting) aim()
   }
   useEffect(() => () => drag.current?.free?.(), [])
   /** Ends the dragging. What has been carried is where it was. */
@@ -1094,16 +1096,18 @@ export function DeviceFrame(props: Props) {
     at?.addEventListener('wheel', listener, { passive: false })
     return () => at?.removeEventListener('wheel', listener)
   }, [interactive])
-  const scrollAt = ({ x, y }: { x: number; y: number }, dx: number, dy: number) => {
+  /** Scrolls what is under a point, or where nothing there can be scrolled, what is at another one. */
+  const scrollAt = (at: { x: number; y: number }, dx: number, dy: number, behind = at) => {
     const win = doc()?.defaultView
     if (!win) return
-    let dom = doc()?.elementFromPoint(x, y) ?? null
-    while (dom && dom !== doc()!.documentElement) {
-      const s = win.getComputedStyle(dom)
-      if (/(auto|scroll)/.test(s.overflowY) && dom.scrollHeight > dom.clientHeight) break
-      dom = dom.parentElement
+    const isLong = (box: Element) => box.scrollHeight > box.clientHeight
+    const boxAt = ({ x, y }: { x: number; y: number }) => {
+      let dom = doc()!.elementFromPoint(x, y)
+      while (dom && dom !== doc()!.documentElement && !(/(auto|scroll)/.test(win.getComputedStyle(dom).overflowY) && isLong(dom))) dom = dom.parentElement
+      return dom ?? doc()!.scrollingElement!
     }
-    const box = dom ?? doc()!.scrollingElement!
+    const there = boxAt(at)
+    const box = isLong(there) ? there : boxAt(behind)
     const was = box.scrollTop + box.scrollLeft
     box.scrollBy({ left: dx, top: dy, behavior: 'instant' })
     return box.scrollTop + box.scrollLeft !== was

@@ -1,5 +1,7 @@
 // A block that is dragged goes along under the pointer: a copy of it, made small enough to see the page behind it.
 import { isClear } from "@/lib/colors"
+import { openingAt, seenPart } from "@/lib/cuts"
+import { mirrorOf } from "@/lib/flutter"
 import { liken, outerOf, paperUnder, quietTag } from "@/lib/samples"
 import { lookOf } from "@/lib/tree"
 
@@ -38,16 +40,38 @@ function copyOf(dom: Element): HTMLElement | null {
   return copy
 }
 
+/** An app paints its blocks on one canvas, so there is only a picture of them to take along. */
+function photoOf(dom: Element): HTMLElement {
+  const photo = mirrorOf(dom.ownerDocument)!.photo(dom)
+  const { backgroundColor, borderRadius } = lookOf(dom)
+  Object.assign(photo.style, { borderRadius: isClear(backgroundColor) && borderRadius === "0px" ? "6px" : borderRadius, boxShadow: LIFTED })
+  return photo
+}
+/** No block of such a picture can be made pale. What is around it lies over it instead, thin enough to see the block. */
+function veil(dom: Element) {
+  const over = dom.ownerDocument.createElement("tasweer-veil")
+  Object.assign(over.style, { position: "fixed", display: "block", pointerEvents: "none", zIndex: "2147483646", opacity: `${1 - PALE}`, background: paperUnder(dom, dom.ownerDocument) })
+  const lay = () => {
+    const r = dom.isConnected ? seenPart(dom.getBoundingClientRect(), openingAt(dom)) : null
+    Object.assign(over.style, r ? { visibility: "visible", left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` } : { visibility: "hidden" })
+  }
+  lay()
+  dom.ownerDocument.body.append(over)
+  return { lay, cancel: () => over.remove() }
+}
+
 /** Lifts a block off its page at the point where it is held. It stays pale in its place until it is let go. */
 export function lift(doms: Element[], held: { x: number; y: number }): Ghost {
   const doc = doms[0].ownerDocument
-  let pale: Animation[] = []
+  const isPainted = Boolean(mirrorOf(doc))
+  const copies = doms.flatMap((dom) => (isPainted ? photoOf(dom) : (copyOf(dom) ?? [])))
+  let pale: { cancel(): void; lay?(): void }[] = []
   let stays: boolean | null = null
   const stay = (on: boolean) => {
     if (on === stays) return
     stays = on
     pale.forEach((one) => one.cancel())
-    pale = on ? [] : doms.map((dom) => dom.animate({ opacity: [PALE, PALE] }, { duration: 1, fill: "forwards" }))
+    pale = on ? [] : doms.map((dom) => (isPainted ? veil(dom) : dom.animate({ opacity: [PALE, PALE] }, { duration: 1, fill: "forwards" })))
   }
   stay(false)
   const holder = doc.createElement("tasweer-carried")
@@ -56,13 +80,12 @@ export function lift(doms: Element[], held: { x: number; y: number }): Ghost {
   style.textContent = "tasweer-carried * { animation: none !important; transition: none !important }"
   Object.assign(holder.style, { position: "fixed", inset: "0", display: "block", zIndex: "2147483647", pointerEvents: "none", transformOrigin: `${held.x}px ${held.y}px` })
   let inner: HTMLElement = holder
-  for (const one of outerOf(doms[0])) {
+  for (const one of isPainted ? [] : outerOf(doms[0])) {
     const wrap = doc.createElement(quietTag(one))
     liken(wrap, one)
     inner.append(wrap)
     inner = wrap
   }
-  const copies = doms.flatMap((dom) => copyOf(dom) ?? [])
   inner.append(...copies)
   holder.append(style)
   if (copies.length) doc.body.append(holder)
@@ -73,7 +96,11 @@ export function lift(doms: Element[], held: { x: number; y: number }): Ghost {
   // Moved by an animation, it does not count as a change of the page.
   const flight = holder.animate({ translate: ["0 0", "0 0"] }, { duration: 1, fill: "forwards" })
   return {
-    go: (x, y) => (flight.effect as KeyframeEffect).setKeyframes({ translate: Array(2).fill(`${x - held.x}px ${y - held.y}px`) }),
+    go(x, y) {
+      ;(flight.effect as KeyframeEffect).setKeyframes({ translate: Array(2).fill(`${x - held.x}px ${y - held.y}px`) })
+      // The page may have scrolled on.
+      for (const one of pale) one.lay?.()
+    },
     stay,
     leave() {
       stay(true)

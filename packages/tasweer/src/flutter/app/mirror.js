@@ -531,20 +531,26 @@
   let cover = null
   let covered = 0
   const drawnIn = (root) => [...root.querySelectorAll('*')].flatMap((e) => (e.localName === 'canvas' ? [e] : e.shadowRoot ? drawnIn(e.shadowRoot) : []))
+  /** A picture of what the app has painted in a part of its page. */
+  function photoOf({ x, y, width, height }) {
+    const sharp = devicePixelRatio
+    const photo = Object.assign(document.createElement('canvas'), { width: Math.round(width * sharp), height: Math.round(height * sharp) })
+    photo.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;height:${height}px`
+    if (!photo.width || !photo.height) return photo
+    const page = photo.getContext('2d')
+    for (const canvas of drawnIn(document)) {
+      const at = canvas.getBoundingClientRect()
+      if (at.width && at.height && canvas.width && canvas.height) page.drawImage(canvas, (at.x - x) * sharp, (at.y - y) * sharp, at.width * sharp, at.height * sharp)
+    }
+    return photo
+  }
   function hide() {
     isLeaving = true
     clearTimeout(covered)
     if (!cover) {
       cover = document.createElement('div')
       cover.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147482999'
-      for (const canvas of drawnIn(document)) {
-        const { x, y, width, height } = canvas.getBoundingClientRect()
-        if (!width || !height || !canvas.width || !canvas.height) continue
-        const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height })
-        copy.getContext('2d').drawImage(canvas, 0, 0)
-        copy.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${width}px;height:${height}px`
-        cover.append(copy)
-      }
+      cover.append(photoOf({ x: 0, y: 0, width: innerWidth, height: innerHeight }))
       document.body.append(cover)
     }
     covered = setTimeout(bare, 2 * LATE)
@@ -940,6 +946,7 @@
       if (start) start.said = [...start.said, line].slice(-MANY_LINES)
     },
     go: (path) => app?.go(path),
+    photo: (dom) => photoOf(dom.getBoundingClientRect()),
     lift,
     leave,
     get problem() {
