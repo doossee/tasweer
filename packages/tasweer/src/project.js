@@ -9,6 +9,7 @@ import { aboutOf, stageAbout } from './about.js'
 import { Assets, digest, isSame } from './assets.js'
 import { carry, rewritten } from './carry.js'
 import { changeClasses, classKey, isToken, knowSizes, propertyOf, splitClass, tokens } from './classes.js'
+import { classesAsked } from './cssmodules.js'
 import { isMute, isSheet, readCss, tailwindColors, tailwindIn } from './styles.js'
 import { applyPatch, createTwoFilesPatch } from 'diff'
 import { bornId, fold, foldText, output, play } from './draft.js'
@@ -153,10 +154,23 @@ const instead = (edits, next, isOver = false) => {
   const now = (e) => (next.has(e) ? (next.get(e) ?? []) : e)
   return [...edits.filter((e) => !last.includes(e)).flatMap(now), ...last.flatMap(now)]
 }
+/**
+ * What cannot stand without edits that go: all that was made together with them. Only a class that a block got for its look is there for each rule about it. One of these
+ * leaves alone, and the last one takes the class along.
+ * @param {object[]} edits
+ * @param {object[]} gone some of these, or edits that have been among them until now
+ */
+function goingWith(edits, gone) {
+  const uids = new Set(gone.map((e) => e.uid))
+  const pairs = new Map()
+  for (const { pair } of gone) if (pair) pairs.set(pair, edits.filter((e) => e.pair === pair))
+  const isWhole = (all) => !all.some((e) => e.type === 'wear') || all.every((e) => e.type === 'wear' || uids.has(e.uid)) || all.some((e) => e.type === 'wear' && uids.has(e.uid))
+  return edits.filter((e) => pairs.has(e.pair) && (uids.has(e.uid) || isWhole(pairs.get(e.pair))))
+}
 /** Of a block on its way to another file there is no half: when the person lets one go, the other goes too. What Claude has done in several files is no such pair. */
 const whole = (edits, refused) => {
-  const pairs = new Set([...refused].map((e) => e.pair).filter((pair) => pair && !pair.includes('/')))
-  return edits.filter((e) => !pairs.has(e.pair))
+  const gone = goingWith(edits, [...refused].filter(({ pair }) => pair && !pair.includes('/')))
+  return edits.filter((e) => !gone.includes(e))
 }
 /** Pictures are there for the code that shows them, and go when it does. Those with a name of their own stay, and so does one that takes the place of another: it is told of by itself then. */
 const tidied = (edits) => {
@@ -629,7 +643,7 @@ export class Project {
         const { failed } = mod ? fold(mod, mine) : foldText(file, this.disk(file), mine)
         for (const e of edits) if (failed.has(e) || !mine.includes(e)) stale.add(e)
       }
-      for (const e of this.pairedWith([...stale])) if (!stale.has(e)) for (const set of [stale, halves]) set.add(e)
+      for (const e of goingWith(this.edits, [...stale])) if (!stale.has(e)) for (const set of [stale, halves]) set.add(e)
     } while (stale.size > found)
     return stale
   }
@@ -1067,6 +1081,14 @@ export class Project {
           ...(c.page && { page: true }),
         }
       }
+      // What stands in no tag of a file may come to any of its components.
+      for (const [name, asks] of classesAsked(mod).loose) {
+        const all = await this.askedIn(mod, asks)
+        for (const c of mod.components.values()) {
+          const one = components[`${mod.file}#${c.name}`]
+          if (one && [c.name, null].includes(name)) one.byName = [...new Set([...(one.byName ?? []), ...all])]
+        }
+      }
     }
     /** Names of components that need no import. */
     this.called = new Map()
@@ -1139,8 +1161,20 @@ export class Project {
     info.drawing = ['code', 'file'].includes(kindOf(mod, el)) || undefined
     info.owner = el.owner ? `${mod.file}#${el.owner}` : null
     info.className = className && plainSlot(className)
+    const asks = classesAsked(mod).blocks.get(el.id)
+    if (asks) info.byName = await this.askedIn(mod, asks)
     info.line = lineOnDisk(el)
     return info
+  }
+
+  /** Classes that the code asks for by the names of their sheets, `src/card.module.css#title`. The star stands for any of them: only the running page knows which. */
+  async askedIn(mod, asks) {
+    const found = []
+    for (const { source, name } of asks) {
+      const file = await this.resolveFile(source, mod.file)
+      if (file) found.push(`${file}#${name ?? '*'}`)
+    }
+    return found
   }
 
   /** Components that can be put on a page as they are. Pages and one-off sections are no building blocks. */
@@ -1450,7 +1484,7 @@ export class Project {
 
   /** Takes an edit out together with its pair. */
   drop(edit) {
-    const gone = [edit, ...this.pairedWith([edit])]
+    const gone = [edit, ...goingWith(this.edits, [edit])]
     this.edits = this.edits.filter((e) => !gone.includes(e))
   }
 
@@ -2943,7 +2977,7 @@ export class Project {
     while (next.length) {
       const before = this.edits
       files.push(...this.unstageOne(next.pop()))
-      next.push(...this.pairedWith(before.filter((e) => !this.edits.includes(e))).map((e) => e.uid))
+      next.push(...goingWith(this.edits, before.filter((e) => !this.edits.includes(e))).map((e) => e.uid))
     }
     return files
   }

@@ -131,6 +131,11 @@ const BESIDE = /<!--[^]*?-->|\{\/\*[^]*?\*\/\}|<(script|svelte:head)\b(?:[^>"']|
 const FRONT = /^\s*---[^]*?\n---/
 /** Whether a file is a class of Angular that says its styles itself. */
 export const hasStyles = (file, code) => /\.[cm]?ts$/.test(file) && /@Component\s*\(/.test(code) && /\bstyles\s*:/.test(code)
+/** Whose the styles of a component are, by what its `<style>` says. */
+function ownIn(file, said) {
+  if (/\.vue$/i.test(file)) return /\smodule\b/.test(said) ? { isByName: true } : /\sscoped\b/.test(said) ? {} : { isOpen: true }
+  return isAstro(file) && /\sis:global\b/.test(said) ? { isOpen: true } : {}
+}
 /** The words between quotes that begin at a place, and all that come after them in the same list. */
 function* wordsFrom(code, at) {
   for (let i = at; /["'`]/.test(code[i] ?? ''); ) {
@@ -142,13 +147,14 @@ function* wordsFrom(code, at) {
 }
 /**
  * The sheets that a file has: it is one, or it is a component with its own styles beside its markup, or between quotes in its class.
- * @returns {{ css: string, start: number, isPlain: boolean, quote?: string }[]}
+ * @returns {{ css: string, start: number, isPlain: boolean, quote?: string, isOpen?: boolean, isByName?: boolean }[]} `isOpen` for styles in a component that are for all of the site,
+ *   and `isByName` for those whose classes only its code knows by their names
  */
 export function sheetsIn(file, code) {
   if (isSfc(file)) {
     const front = isAstro(file) ? (code.match(FRONT)?.[0].length ?? 0) : 0
     // One that takes all of its styles from another file has no place for any of its own.
-    return [...code.slice(front).matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: front + index + '<style'.length + said.length + 1, isPlain: !/\blang\s*=/.test(said) }))
+    return [...code.slice(front).matchAll(BESIDE)].flatMap(({ 0: all, 2: said, 3: css, index }) => (css === undefined || /\ssrc\s*=/.test(said) ? [] : { css, start: front + index + '<style'.length + said.length + 1, isPlain: !/\blang\s*=/.test(said), ...ownIn(file, said) }))
   }
   if (!/\.[cm]?ts$/.test(file)) return [{ css: code, start: 0, isPlain: /\.css$/.test(file) }]
   if (!hasStyles(file, code)) return []
@@ -444,11 +450,31 @@ function changesIn(code, rule, changes) {
 
 const isIn = ({ css, start }, place) => place >= start && place <= start + css.length
 
+/** A rule as text, with the conditions around it. */
+function written({ selector, at }, says, unit) {
+  const heads = [...at, selector.replaceAll(', ', ',\n')]
+  return [
+    ...heads.map((head, i) => `${head.replace(/^/gm, unit.repeat(i))} {`),
+    ...says.map(([name, value]) => `${unit.repeat(heads.length)}${name}: ${value};`),
+    ...heads.map((_, i) => `${unit.repeat(heads.length - 1 - i)}}`),
+  ].join('\n')
+}
+
+/** Styles for a component that has none yet. They stand at the end of its file, and are set in like its script, or the way that such files usually are. */
+function newStyles(file, code, rule, says) {
+  const isVue = /\.vue$/i.test(file)
+  const unit = code.match(/^(\t| {2,8})\S/m)?.[1] ?? '  '
+  const lead = code.match(/<script\b[^>]*>\r?\n([ \t]*)\S/)?.[1] ?? (isVue ? '' : unit)
+  const place = code.trimEnd().length
+  return [{ start: place, end: code.length, text: `${place ? '\n\n' : ''}<style${isVue ? ' scoped' : ''}>\n${written(rule, says, unit).replace(/^/gm, lead)}\n</style>\n` }]
+}
+
 /** A rule that the sheet does not have yet. It stands after the one that it is like, so that it wins over it. */
-function newRule(sheets, code, rules, { selector, at = [], after, sheet: which, changes }) {
+function newRule(file, sheets, code, rules, { selector, at = [], after, sheet: which, changes }) {
   const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))))
   if (!more.length) return []
   const like = rules.findLast((rule) => selectorOf(rule) === after && [undefined, rule.sheet].includes(which))?.top
+  if (!sheets.length && !after && isSfc(file)) return newStyles(file, code, { selector, at }, more)
   const sheet = which === undefined ? sheets.findLast((one) => !like || isIn(one, like.end)) : sheets[which]
   if (!sheet) throw new EditError('Этого места в файле стилей больше нет.')
   const isEmpty = !sheet.css.trim()
@@ -458,13 +484,7 @@ function newRule(sheets, code, rules, { selector, at = [], after, sheet: which, 
   const lead = near ? (leadAt(code, near.start) ?? '') : ''
   const step = unitOf(code)
   const unit = lead && step.startsWith(lead) && step !== lead ? step.slice(lead.length) : step
-  const heads = [...at, selector.replaceAll(', ', ',\n')]
-  const lines = [
-    ...heads.map((head, i) => `${head.replace(/^/gm, unit.repeat(i))} {`),
-    ...more.map(([name, value]) => `${unit.repeat(heads.length)}${name}: ${value};`),
-    ...heads.map((_, i) => `${unit.repeat(heads.length - 1 - i)}}`),
-  ]
-  return [{ start: place, end: place, text: `${isEmpty ? (sheet.start ? '\n' : '') : '\n\n'}${lines.join('\n').replace(/^/gm, lead)}${/^\r?\n/.test(code.slice(place)) ? '' : '\n'}` }]
+  return [{ start: place, end: place, text: `${isEmpty ? (sheet.start ? '\n' : '') : '\n\n'}${written({ selector, at }, more, unit).replace(/^/gm, lead)}${/^\r?\n/.test(code.slice(place)) ? '' : '\n'}` }]
 }
 
 /** What stands between quotes in the code goes by its rules: one line has no other lines in it, and some signs have a slash before them. */
@@ -487,7 +507,7 @@ export function putsFor(file, code, edit) {
   const rule = ruleAt(rules, edit)
   if (!rule && !edit.made) throw new EditError('Этого места в файле стилей больше нет.')
   const sheets = sheetsIn(file, code)
-  return (rule ? changesIn(code, rule, edit.changes) : newRule(sheets, code, rules, edit)).map((put) => quoted(put, sheets)).sort((a, b) => a.start - b.start)
+  return (rule ? changesIn(code, rule, edit.changes) : newRule(file, sheets, code, rules, edit)).map((put) => quoted(put, sheets)).sort((a, b) => a.start - b.start)
 }
 export const putAll = (code, puts) => puts.toSorted((a, b) => b.start - a.start || b.end - a.end).reduce((text, { start, end, text: next }) => text.slice(0, start) + next + text.slice(end), code)
 export const setRule = (file, code, edit) => putAll(code, putsFor(file, code, edit))

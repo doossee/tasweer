@@ -16,7 +16,7 @@ import { bare, children } from './nodes.js'
  */
 
 /** Functions that make one string of all their classes. */
-const JOINS = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge', 'twJoin'])
+export const JOINS = new Set(['cn', 'clsx', 'cx', 'classNames', 'classnames', 'twMerge', 'twJoin'])
 
 const words = (start, raw, put) => ({ start, raw, classes: raw.trim(), put })
 /** Words that are new stand in quotes like those beside them. */
@@ -155,7 +155,7 @@ function waysOf(node, at, quote = quoteIn(node, at)) {
 }
 
 /** The items of `[…].filter(Boolean).join(" ")`. */
-function itemsOf({ callee, arguments: [by] }) {
+export function itemsOf({ callee, arguments: [by] }) {
   const list = callee.property?.name === 'join' && by?.value === ' ' ? callee.object : null
   const all = list?.type === 'CallExpression' && list.callee.property?.name === 'filter' && list.arguments[0]?.name === 'Boolean' ? list.callee.object : list
   return all?.type === 'ArrayExpression' ? all.elements.filter(Boolean) : null

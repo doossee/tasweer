@@ -8,12 +8,14 @@ import { libraryEdit, libraryOf } from './library.js'
 import { isSfc } from './nodes.js'
 import { alikeIn, hasStyles, ruleAt, rulesIn, selectorOf, sheetsIn } from './sheets.js'
 import { STYLES } from './skin.js'
+import { classFor, sourceOf } from './wears.js'
 
 const newId = () => randomBytes(4).toString('hex')
 
 /**
  * @typedef {{ file: string, sheet?: number, line: number, selector: string, at: string[], nth: number, says: [name: string, value: string, important?: true][], applies: string }} SheetRule
- * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number }} Way
+ * @typedef {{ to: 'rule', file: string, selector: string, at?: string[], nth?: number } | { to: 'new', selector: string, after?: string, file?: string, sheet?: number } | { to: 'library', component: string, token: string, px?: number, text?: string | number } | { to: 'own', selector: string, after?: string, file: string, sheet?: number }} Way
+ *   `own` is a rule for the block alone, which gets a class for that: the sign `&` in its selector, `h1&`, stands for this class
  * @typedef {{ css: Record<string, string | null>, util?: string | null, color?: string, ways: Way[] }} Wish `css` has the lines, and `color` is the name of a colour of the site that stands in them
  */
 
@@ -33,7 +35,7 @@ export function sheetsOf(project) {
       return { file, ...(rule.sheet && { sheet: rule.sheet }), line: rule.line, selector, at: rule.at, nth: met.get(key), says: rule.says.map(({ name, value, important }) => [name, value, ...(important ? [true] : [])]), applies: rule.applies.map(({ classes }) => classes.replace(/\s*!important$/, '')).join(' ') }
     })
   })
-  return { rules, library: libraryOf(project), homes, held: holdersOf(project, { sheets: files, homes, codeOf }), isSigned: project.lang === 'angular' }
+  return { rules, library: libraryOf(project), homes, ...holdersOf(project, { sheets: files, homes, codeOf }), isSigned: project.lang === 'angular' }
 }
 
 /** A colour of the site in the words of CSS, `primary/50` with some of it see-through. */
@@ -55,15 +57,21 @@ function homeFor(project, selector) {
   return project.commonSheets().toSorted((a, b) => count(b) - count(a))[0] ?? null
 }
 
+const isAbout = (selector, name) => new RegExp(`\\.${name}(?![\\w-])`).test(selector)
 const isSameRule = (e, { file, sheet, selector, at = [], nth = 0 }) => e.type === 'rule' && e.file === file && e.sheet === sheet && e.selector === selector && String(e.at ?? []) === String(at) && (e.nth ?? 0) === nth
 const isSameToken = (e, { file, component, token }) => e.type === 'library' && e.file === file && e.component === component && e.token === token
 
 /**
  * Another look for a piece. Each part of it goes to the first of its places that has words for it.
  * @param {import('./project.js').Project} project
- * @param {{ name: string, piece: string, id?: string, changes: Record<string, Wish> }} input `name` is the component, and `piece` the part of it, as the person sees them
+ * @param {{ name: string, piece: string, id?: string, changes: Record<string, Wish> }} input `name` is the component, and `piece` the part of it, as the person sees them. One without a `piece` is a block of the code
  */
-export function stagePiece(project, { name, piece, id, changes }) {
+export async function stagePiece(project, { name, piece, id, changes }) {
+  const homes = new Set(Object.values(changes).flatMap(({ ways }) => ways.flatMap((way) => (way.to === 'own' ? way.file : []))))
+  const live = homes.size ? project.find(id).live : null
+  /** What the code of the block calls these sheets. */
+  const sources = new Map()
+  for (const file of live ? homes : []) sources.set(file, await sourceOf(project, live, file))
   const before = project.edits
   const colors = project.colors()
   const told = { name, piece, ...(id && { id }) }
@@ -78,12 +86,22 @@ export function stagePiece(project, { name, piece, id, changes }) {
       wanted.push({ last, edit: make(last) })
     }
   }
+  /** The class that the block goes by from now on, where a rule is to be about it alone. */
+  let worn = null
+  const ownPlace = (way) => {
+    worn ??= live && classFor(project, id, { file: way.file, sheet: way.sheet, source: sources.get(way.file) })
+    if (!worn) return null
+    const { file, sheet } = worn
+    return { to: 'new', selector: way.selector.replaceAll('&', `.${worn.name}`), file, ...(sheet !== undefined && { sheet }), ...(way.after && file === way.file && { after: way.after }) }
+  }
   for (const [key, { css, util = null, color, ways }] of Object.entries(changes)) {
     const paint = color === undefined ? null : cssColor(colors, color)
     if (color !== undefined && paint === null) throw new EditError('Такого цвета на сайте нет.')
     const lines = Object.fromEntries(Object.entries(css).map(([line, value]) => [line, value === null ? null : (paint ?? value)]))
     const isGone = Object.values(lines).every((value) => value === null)
-    const done = ways.some((way) => {
+    const done = ways.some((given) => {
+      const way = given.to === 'own' ? ownPlace(given) : given
+      if (!way) return false
       if (way.to === 'library') {
         const token = color !== undefined && color === colorName(color) && !color.startsWith('[') ? { token: color } : null
         const value = isGone ? null : color !== undefined ? (token ?? (color.startsWith('[') ? { color: paint } : null)) : way.px !== undefined ? { px: way.px } : { text: way.text }
@@ -110,13 +128,18 @@ export function stagePiece(project, { name, piece, id, changes }) {
     if (!done) throw new EditError('В коде нет места, где это задать. Поручите это Claude.')
   }
   if (!wanted.length) return { files: [], select: null }
-  const pair = wanted.length > 1 ? newId() : null
+  const pair = wanted.length > 1 || worn?.edit ? newId() : null
+  const isIdle = (e) => e.type === 'wear' && !project.edits.some((one) => one.type !== 'wear' && one.pair === e.pair)
+  /** The class among the drafts that a rule cannot do without. */
+  const classOf = ({ type, file, selector }) => project.edits.find((e) => type === 'rule' && e.type === 'wear' && e.sheet === file && isAbout(selector, e.name))
+  const files = new Set(wanted.map(({ edit }) => edit.file))
   try {
-    for (const { last, edit } of wanted) {
+    for (const { last, edit } of [...(worn?.edit ? [{ edit: worn.edit }] : []), ...wanted]) {
       project.writable(edit.file)
       const mod = project.isModule(edit.file) ? project.read(edit.file) : null
       if (mod) project.sources[mod.rev] = mod.code
-      const next = { ...edit, uid: last?.uid ?? newId(), rev: mod?.rev ?? '', ...(last ? { v: (last.v ?? 0) + 1 } : pair && { pair }) }
+      const its = classOf(edit)?.pair ?? (last ? last.pair : pair)
+      const next = { ...edit, uid: last?.uid ?? newId(), rev: mod?.rev ?? '', ...(last && { v: (last.v ?? 0) + 1 }), ...(its && { pair: its }) }
       const at = last ? project.edits.indexOf(last) : project.edits.length
       const rest = project.edits.filter((e) => e !== last)
       project.edits = rest
@@ -126,7 +149,10 @@ export function stagePiece(project, { name, piece, id, changes }) {
       // One that says what the code says without it is none.
       if (project.current(edit.file) === plain) project.edits = rest
     }
-    return { files: [...new Set(wanted.map(({ edit }) => edit.file))], select: null }
+    // A class goes with the last of the rules about it.
+    for (const e of [...before, ...project.edits]) if (e.type === 'wear' && (isIdle(e) || !before.includes(e))) files.add(e.file)
+    project.edits = project.edits.filter((e) => !isIdle(e))
+    return { files: [...files], select: null }
   } catch (error) {
     project.edits = before
     throw error

@@ -3,6 +3,7 @@ import MagicString from 'magic-string'
 import { keyIn, writtenAs } from './angularfile.js'
 import { become, rename } from './become.js'
 import { changeClasses, classKey, layoutClasses, tokens } from './classes.js'
+import { askFor, classesAsked, putWord, quoteOf, sheetsTaken } from './cssmodules.js'
 import { applyDart } from './dart/change.js'
 import { markOf } from './dart/lex.js'
 import { dialectOf, isInCode, langOf } from './dialect.js'
@@ -14,7 +15,7 @@ import { around, beside, cut, inside, pair, remove, startOf } from './layout.js'
 import { EditError } from './errors.js'
 import { libraryPuts } from './library.js'
 import { changeList } from './lists.js'
-import { classesNow, inQuotes, redress } from './looks.js'
+import { classesNow, everyClass, inQuotes, redress } from './looks.js'
 import { renamed } from './names.js'
 import { readMarkup } from './nodes.js'
 import { withOwnNames } from './ownnames.js'
@@ -67,11 +68,14 @@ const ownEnd = ({ node, mark: own }) => {
   return node.known?.includes(first?.name?.name) ? first.end : null
 }
 
-/** @param {import('./dialect.js').Kind} [kind] what the tag is, where that is known better than from its file alone */
+/**
+ * @param {string | number | boolean | { code: string } | null} value
+ * @param {import('./dialect.js').Kind} [kind] what the tag is, where that is known better than from its file alone
+ */
 function setAttr(s, mod, element, name, value, kind = element.node.isComponent) {
   if (element.node.isHost) return setHost(s, mod, element, name, value)
   const existing = attrNode(element, name)
-  const text = () => (typeof value === 'string' ? s.typed(element.node.start, dialectOf(mod).attr(name, value, kind)) : dialectOf(mod).attr(name, value, kind))
+  const text = () => (value.code ? dialectOf(mod).bound(name, value.code, kind) : typeof value === 'string' ? s.typed(element.node.start, dialectOf(mod).attr(name, value, kind)) : dialectOf(mod).attr(name, value, kind))
   // Vue may have `class` and `:class` in one tag, and what is written here takes the place of both.
   if (mod.sfc && existing) for (const other of element.node.openingElement.attributes) if (other !== existing && other.type === 'JSXAttribute' && other.name.name === name) s.remove(other.start - mod.code.slice(0, other.start).match(/\s*$/)[0].length, other.end)
   if (existing && value === null) {
@@ -346,6 +350,20 @@ const change = {
     if (element.hasClassName) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
     const classes = changeClasses('', edit.changes)
     if (classes) setAttr(s, mod, element, 'className', classes, edit.kind)
+  },
+  /** A class beside those that a block has, for a rule that is to be about it alone. With `from` it is one of a sheet that the file calls by a name of its own. */
+  wear(s, mod, { id, name, from }) {
+    const element = need(mod.elements, id)
+    const { className: look, hasClassName } = element
+    const sheet = from === undefined ? null : sheetsTaken(mod).find(({ source }) => source === from)
+    if (sheet === undefined) throw new EditError('Этот файл больше не берёт свой вид из того файла стилей.')
+    if (sheet ? classesAsked(mod).blocks.get(id)?.some((ask) => ask.source === from && ask.name === name) : everyClass(look).includes(name)) return
+    if (!hasClassName) return setAttr(s, mod, element, 'className', sheet ? { code: askFor(sheet.local, name, quoteOf(mod.code)) } : name)
+    // Words that are always there take one more, and so do all of those that the code picks from.
+    const isOpen = look && (mod.sfc || look.spare || look.parts.some((part) => !part.ways) || look.parts.find(({ ways }) => ways.some(Boolean)).ways.every(Boolean))
+    if (!sheet && isOpen) return redress(s, look, { changes: { [name]: name } })
+    const attr = attrNode(element, 'className')
+    if (mod.sfc || !attr?.value || !putWord(s, mod, attr, sheet ? { ask: askFor(sheet.local, name, quoteOf(mod.code)) } : { text: name })) throw new EditError('Вид этого элемента собирается в коде, здесь его не изменить.')
   },
   move(s, mod, edit) {
     const element = standing(mod, edit.id)

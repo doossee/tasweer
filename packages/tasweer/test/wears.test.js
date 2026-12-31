@@ -1,0 +1,232 @@
+// Свой вид блока на сайте без Tailwind: блок получает класс, а правило для него встаёт в стили проекта.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import * as svelte from 'svelte/compiler'
+import { classesAsked } from '../src/cssmodules.js'
+import { sheetsOf } from '../src/pieces.js'
+import { parseModule } from '../src/parse.js'
+import { Project } from '../src/project.js'
+import { editAt, moves } from '../src/renames.js'
+import { apply } from '../src/render.js'
+import { readWith } from '../src/sveltefile.js'
+import { temp } from './site.js'
+
+/** What the project itself calls a file, the way a tool would find it. */
+const resolveIn = (root) => async (source, from) => {
+  if (!source.startsWith('.')) return null
+  const full = path.join(path.dirname(from), source)
+  return ['', '.tsx', '.ts'].map((end) => full + end).find((one) => fs.existsSync(one)) ?? null
+}
+async function projectWith(files) {
+  const root = temp('wears')
+  for (const [name, text] of Object.entries({ 'package.json': '{ "type": "module" }', ...files })) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+  const project = new Project({ root, resolve: resolveIn(root) })
+  await project.loadPalette()
+  const idOf = (file, tag, n = 0) => [...project.live(project.read(file)).elements.values()].filter((el) => el.tag === tag)[n].id
+  const stage = (id, changes, more = {}) => project.stage({ type: 'piece', name: 'Заголовок', piece: '', id, changes, ...more })
+  return { project, idOf, stage }
+}
+const size = (px, ...ways) => ({ '/fontSize': { css: { 'font-size': `${px}px` }, ways } })
+const red = (...ways) => ({ '/color': { css: { color: '' }, color: '[#ff0000]', ways } })
+const none = (...ways) => ({ '/fontSize': { css: { 'font-size': null }, ways }, '/color': { css: { color: null }, ways } })
+
+const APP = `import './App.css'
+
+export default function App() {
+  return (
+    <main className="hero">
+      <h1>Кофе</h1>
+      <p className="lead">Каждый день</p>
+    </main>
+  )
+}
+`
+const CSS = `.hero {
+  gap: 8px;
+}
+
+.lead {
+  color: gray;
+}
+`
+const SITE = { 'src/App.tsx': APP, 'src/App.css': CSS }
+const own = (file, selector = '&', more = {}) => ({ to: 'own', file, selector, ...more })
+
+test('блок без класса получает его вместе с правилом, и следующая правка идёт туда же', async () => {
+  const { project, idOf, stage } = await projectWith(SITE)
+  const id = idOf('src/App.tsx', 'h1')
+  const done = await stage(id, size(40, own('src/App.css')))
+  assert.deepEqual(done.files.sort(), ['src/App.css', 'src/App.tsx'])
+  assert.equal(project.current('src/App.tsx'), APP.replace('<h1>', '<h1 className="hero-title">'))
+  assert.equal(project.current('src/App.css'), `${CSS}\n.hero-title {\n  font-size: 40px;\n}\n`)
+  // Пока страница не показала новый класс, редактор просит о том же самом ещё раз.
+  await stage(id, red(own('src/App.css', 'h1&')))
+  await stage(id, red(own('src/App.css')))
+  assert.equal(project.current('src/App.css'), `${CSS}\n.hero-title {\n  font-size: 40px;\n  color: #ff0000;\n}\n\nh1.hero-title {\n  color: #ff0000;\n}\n`)
+  assert.deepEqual(project.edits.map(({ type, quiet, pair }) => [type, quiet, pair === project.edits[0].pair]), [['wear', true, true], ['rule', undefined, true], ['rule', undefined, true]])
+  assert.equal(project.stale().size, 0)
+})
+
+test('класс уходит вместе с последним из правил о нём', async () => {
+  const { project, idOf, stage } = await projectWith(SITE)
+  const id = idOf('src/App.tsx', 'h1')
+  await stage(id, size(40, own('src/App.css')))
+  await stage(id, { 'hover/color': { css: { color: '' }, color: '[#ff0000]', ways: [{ to: 'new', file: 'src/App.css', selector: '.hero-title:hover', after: '.hero-title' }] } })
+  const [wear, first, second] = project.edits
+  assert.deepEqual([wear.type, first.selector, second.selector, second.pair === wear.pair], ['wear', '.hero-title', '.hero-title:hover', true], 'правило о таком классе без него ничего не значит')
+  const before = project.edits
+  project.unstage(first.uid)
+  assert.deepEqual(project.edits, [wear, second])
+  project.unstage(second.uid)
+  assert.deepEqual(project.edits, [])
+  // Без класса правилам не о чем говорить.
+  project.edits = before
+  project.unstage(wear.uid)
+  assert.deepEqual(project.edits, [])
+  // Правка, которая вернула всё как было, тоже его забирает.
+  await stage(id, size(40, own('src/App.css')))
+  await stage(id, none({ to: 'rule', file: 'src/App.css', selector: '.hero-title' }))
+  assert.deepEqual([project.edits, project.current('src/App.tsx')], [[], APP])
+})
+
+test('правила ждут, когда блока с их классом в коде больше нет', async () => {
+  const { project, idOf, stage } = await projectWith(SITE)
+  await project.model()
+  await stage(idOf('src/App.tsx', 'h1'), size(40, own('src/App.css')))
+  // Кто-то поправил файл рядом: класс остаётся у своего блока.
+  const next = APP.replace('Каждый день', 'Каждое утро').replace("import './App.css'\n", "import './App.css'\nimport './more.css'\n")
+  fs.writeFileSync(path.join(project.root, 'src/App.tsx'), next)
+  await project.model()
+  assert.equal(project.current('src/App.tsx'), next.replace('<h1>', '<h1 className="hero-title">'))
+  assert.equal(project.stale().size, 0)
+  fs.writeFileSync(path.join(project.root, 'src/App.tsx'), next.replace('      <h1>Кофе</h1>\n', ''))
+  await project.model()
+  assert.equal(project.stale().size, 2)
+  assert.deepEqual(await project.output(), [])
+})
+
+test('имя класса берётся от блока и того, в чём он стоит, и нигде больше не встречается', async () => {
+  const files = {
+    ...SITE,
+    'src/App.tsx': `export function Shop() {\n  return (\n    <div>\n      <h2>А</h2>\n      <section className="card-list"><img src="a.png" /><div>Слова</div><div><b>Б</b></div></section>\n      <ul className="flex"><li>В</li></ul>\n      <Icon.Star />\n    </div>\n  )\n}\n`,
+    'src/Other.tsx': 'export const Other = () => <i className="shop-item" />\n', 'src/other.css': '.card-image, .shop-title:hover { gap: 0 }\n.shop-title-2 { gap: 0 }\n',
+  }
+  const { project, idOf, stage } = await projectWith(files)
+  const nameOf = async (tag, n) => {
+    await stage(idOf('src/App.tsx', tag, n), size(20, own('src/App.css')))
+    return project.edits.findLast((e) => e.type === 'wear').name
+  }
+  assert.equal(await nameOf('h2'), 'shop-title-3', 'первые два заняты в другом файле')
+  assert.equal(await nameOf('img'), 'shop-image', 'имя от блока вокруг занято, и берётся имя компонента')
+  assert.equal(await nameOf('div', 1), 'card-text', 'список в имени ничего не говорит')
+  assert.equal(await nameOf('div', 2), 'card-block')
+  assert.equal(await nameOf('li'), 'shop-item-2', 'flex значит что-то своё')
+  assert.equal(await nameOf('Icon.Star'), 'shop-star')
+  assert.equal(project.stale().size, 0)
+})
+
+test('в стилях самого компонента хватает одного слова, а без стилей они появляются', async () => {
+  readWith(svelte)
+  const at = (file, code, after) => ({ file, code, after })
+  for (const { file, code, after } of [
+    at('src/Vue.vue', '<script setup>\nconst a = 1\n</script>\n\n<template>\n  <h1>Кофе</h1>\n</template>\n', '<script setup>\nconst a = 1\n</script>\n\n<template>\n  <h1 class="title">Кофе</h1>\n</template>\n\n<style scoped>\n.title {\n  font-size: 40px;\n}\n</style>\n'),
+    at('src/Has.vue', '<template>\n  <h1 class="big">Кофе</h1>\n</template>\n\n<style scoped>\n.title a {\n  gap: 0;\n}\n</style>\n', '<template>\n  <h1 class="big has-title">Кофе</h1>\n</template>\n\n<style scoped>\n.title a {\n  gap: 0;\n}\n\n.has-title {\n  font-size: 40px;\n}\n</style>\n'),
+    at('src/One.svelte', '<script>\n\tlet a = 1\n</script>\n\n<h1>Кофе</h1>\n', '<script>\n\tlet a = 1\n</script>\n\n<h1 class="title">Кофе</h1>\n\n<style>\n\t.title {\n\t\tfont-size: 40px;\n\t}\n</style>\n'),
+    at('src/Two.svelte', '<h1 class:on={a}>Кофе</h1>', '<h1 class="title" class:on={a}>Кофе</h1>\n\n<style>\n  .title {\n    font-size: 40px;\n  }\n</style>\n'),
+    at('src/pages/index.astro', "---\nimport A from './a.astro'\n---\n<h1>Кофе</h1>\n", "---\nimport A from './a.astro'\n---\n<h1 class=\"title\">Кофе</h1>\n\n<style>\n  .title {\n    font-size: 40px;\n  }\n</style>\n"),
+  ]) {
+    const { project, idOf, stage } = await projectWith({ [file]: code })
+    await stage(idOf(file, 'h1'), size(40, own(file)))
+    assert.equal(project.current(file), after, file)
+    await stage(idOf(file, 'h1'), size(50, own(file)))
+    assert.equal(project.current(file), after.replace('40px', '50px'), file)
+    assert.equal(project.edits.length, 2, file)
+  }
+  // Стили без scoped видны всему сайту, и одного слова там мало.
+  const { project, idOf, stage } = await projectWith({ 'src/Card.vue': '<template>\n  <h1>Кофе</h1>\n</template>\n\n<style>\na { gap: 0 }\n</style>\n' })
+  await stage(idOf('src/Card.vue', 'h1'), size(40, own('src/Card.vue', '&', { sheet: 0 })))
+  assert.equal(project.edits[0].name, 'card-title')
+})
+
+const PAGE = `import styles from './page.module.css'
+import { cn } from './cn'
+
+const TONES = { ok: styles.ok }
+
+export default function Home({ tone, className }: { tone: keyof typeof styles }) {
+  return (
+    <main className={styles.page}>
+      <h1>Кофе</h1>
+      <p className={styles.lead}>Каждый день</p>
+      <a className="link">А</a>
+      <b className={\`x \${styles.big}\`}>Б</b>
+      <i className={cn(styles.a, tone && styles[tone])}>В</i>
+      <u className={tone ? styles.on : styles.off}>Г</u>
+      <s className={className}>Д</s>
+      <q className={({ isOn }) => (isOn ? styles.on : '')}>Е</q>
+    </main>
+  )
+}
+`
+const MODULE = '.page {\n  gap: 8px;\n}\n\n.leadText {\n  color: gray;\n}\n'
+
+test('модель говорит, какие классы блок берёт из CSS-модуля', async () => {
+  const { project, idOf } = await projectWith({ 'src/page.tsx': PAGE, 'src/page.module.css': MODULE, 'src/cn.ts': 'export const cn = (...all) => all.join(" ")\n' })
+  const { elements, components } = await project.model()
+  const of = (tag) => elements[idOf('src/page.tsx', tag)].byName?.map((one) => one.replace('src/page.module.css#', ''))
+  assert.deepEqual(['main', 'h1', 'p', 'a', 'b', 'i', 'u', 's'].map(of), [['page'], undefined, ['lead'], undefined, ['big'], ['a', '*'], ['on', 'off'], undefined])
+  assert.deepEqual(components['src/page.tsx#Home'].byName, ['src/page.module.css#ok'], 'таблица видов может достаться любому блоку файла, а имя в типе ничего не значит')
+  assert.deepEqual(sheetsOf(project).takes, { 'src/page.tsx': ['src/page.module.css'] })
+  assert.equal(classesAsked(parseModule('a.tsx', 'export const A = () => <p className="b" />\n')).blocks.size, 0)
+})
+
+test('класс из CSS-модуля встаёт рядом с тем, что у блока уже есть', async () => {
+  const { project, idOf, stage } = await projectWith({ 'src/page.tsx': PAGE, 'src/page.module.css': MODULE, 'src/cn.ts': 'export const cn = (...all) => all.join(" ")\n' })
+  const way = own('src/page.module.css')
+  for (const [tag, was, now] of [
+    ['h1', '<h1>', '<h1 className={styles.title}>'],
+    ['p', '{styles.lead}', '{`${styles.lead} ${styles.text}`}'],
+    ['a', '"link"', '{`link ${styles.link}`}'],
+    ['b', '`x ${styles.big}`', '`x ${styles.big} ${styles.pageText}`'],
+    ['i', 'cn(styles.a, tone && styles[tone])', 'cn(styles.a, tone && styles[tone], styles.homeText)'],
+    ['u', '{tone ? styles.on : styles.off}', '{`${tone ? styles.on : styles.off} ${styles.text2}`}'],
+    ['s', '{className}', '{cn(className, styles.text3)}'],
+  ]) {
+    const before = project.current('src/page.tsx')
+    await stage(idOf('src/page.tsx', tag), size(20, way))
+    assert.equal(project.current('src/page.tsx'), before.replace(was, () => now), tag)
+  }
+  assert.match(project.current('src/page.module.css'), /\n\.title \{\n  font-size: 20px;\n\}\n\n\.text \{/)
+  assert.equal(project.stale().size, 0)
+  await assert.rejects(stage(idOf('src/page.tsx', 'q'), size(20, way)), /Поручите это Claude/)
+  // Файл, который такого листа не берёт, его класса не получит.
+  await assert.rejects(stage(idOf('src/page.tsx', 'main'), size(20, own('src/other.module.css'))), /Поручите это Claude/)
+})
+
+test('файлы, которые теперь называются иначе, свой класс не теряют', () => {
+  const edit = { type: 'wear', file: 'src/page.tsx', id: 'src/page.tsx:3:4', name: 'title', sheet: 'src/page.module.css', from: './page.module.css' }
+  const [both, one] = [{ 'src/page.tsx': 'src/home/index.tsx', 'src/page.module.css': 'src/home/home.module.css' }, { 'src/page.tsx': 'src/home/index.tsx' }].map((all) => editAt(edit, moves(new Map(Object.entries(all)))))
+  assert.deepEqual([both.id, both.sheet, both.from], ['src/home/index.tsx:3:4', 'src/home/home.module.css', './home.module.css'])
+  assert.deepEqual([one.sheet, one.from], ['src/page.module.css', '../page.module.css'])
+})
+
+test('слово из общих стилей встаёт рядом с кодом', () => {
+  const put = (value) => {
+    const mod = parseModule('a.tsx', `import styles from './a.module.css'\nexport const A = ({ on, className }) => <p className=${value} />\n`)
+    return apply(mod, { type: 'wear', id: [...mod.elements.keys()][0], name: 'lead' }).match(/className=([^]*) \/>/)[1]
+  }
+  assert.equal(put('"a b"'), '"a b lead"')
+  assert.equal(put('{styles.card}'), '{`${styles.card} lead`}')
+  assert.equal(put('{`${styles.card} ${styles.big}`}'), '{`${styles.card} ${styles.big} lead`}')
+  assert.equal(put('{on ? styles.card : undefined}'), '{[on ? styles.card : undefined, \'lead\'].filter(Boolean).join(\' \')}')
+  assert.equal(put('{[styles.a, on && styles.b].filter(Boolean).join(" ")}'), '{[styles.a, on && styles.b, \'lead\'].filter(Boolean).join(" ")}')
+  assert.equal(put('{on ? "a" : "b"}'), '{on ? "a lead" : "b lead"}')
+  assert.equal(put('{className}'), '{`lead ${className ?? \'\'}`}')
+  assert.equal(put('{styles.a + (on ? " x" : "")}'), '{"lead " + styles.a + (on ? " x" : "")}')
+  assert.equal(put('{styles[on ? "a" : "b"]}'), '{`${styles[on ? "a" : "b"]} lead`}')
+})

@@ -188,7 +188,9 @@ test('a new rule stands in the styles of the file, set in as the others', () => 
   const two = '<style>\n.a { color: red }\n</style>\n<style scoped>\n.b { color: red }\n</style>\n'
   assert.equal(setRule('a.vue', two, made('.a')), two.replace('.a { color: red }\n', '.a { color: red }\n\n.new {\n  color: gray;\n}\n'))
   assert.equal(setRule('a.vue', '<style>\n</style>\n', made()), '<style>\n.new {\n  color: gray;\n}\n</style>\n')
-  assert.throws(() => setRule('a.vue', '<template>x</template>\n', made()), /больше нет/)
+  // One that is like another rule has no place without it. The first of all brings the styles along.
+  assert.throws(() => setRule('a.vue', '<template>x</template>\n', made('.a')), /больше нет/)
+  assert.equal(setRule('a.vue', '<template>x</template>\n', made()), '<template>x</template>\n\n<style scoped>\n.new {\n  color: gray;\n}\n</style>\n')
   const [lines, words] = [NOTE('`\n    .note {\n      color: red;\n    }\n  `'), NOTE("'.note { color: red }'")]
   assert.equal(setRule('src/note.ts', lines, made()), lines.replace('red;\n    }\n', 'red;\n    }\n\n    .new {\n      color: gray;\n    }\n'))
   assert.equal(setRule('src/note.ts', words, made()), words.replace('red }', 'red } .new { color: gray; }'))
