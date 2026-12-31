@@ -31,5 +31,26 @@ test('where classes do nothing the look is not offered, and the panel says why',
   assert.equal(slotOf(model(true), title, undefined), null)
   assert.equal(fixedLook(model(false), Card), null)
   assert.match(fixedLook(model(true), Card).why, /нет Tailwind/)
+  // What a library draws is not changed by classes, so that it is still changed on the page.
+  assert.match(fixedLook(model(true), { ...Card, slot: null, usages: ['one'] }).why, /прямо на странице/)
   assert.match(giveLook(model(true), { name: 'h1', component: null, classes: '', props: {} }, title, undefined), /нет Tailwind/)
+})
+
+test('a component that is used once is changed in the block that it starts with', () => {
+  const classes = (target) => ({ target, classes: 'p-5' })
+  const all = [
+    element('card', { component: 'Card' }),
+    element('wait', { owner: 'Card', tag: 'p', className: classes('wait') }), element('section', { owner: 'Card', tag: 'section', className: classes('section') }), element('title', { owner: 'Card', parent: 'section' }),
+    element('outer', { component: 'Outer' }), element('inner', { owner: 'Outer', component: 'Card' }),
+    element('told', { component: 'Told' }), element('own', { owner: 'Told', className: classes('own') }),
+    element('many', { component: 'Many' }), element('one', { owner: 'Many', className: classes('one') }),
+  ]
+  const component = (key, given) => ({ key, kind: 'single', takesClass: false, ...given })
+  const model = { platform: 'web', theme: { on: true }, elements: Object.fromEntries(all.map((el) => [el.id, { parent: null, ...el }])), components: { Card: component('Card'), Outer: component('Outer'), Told: component('Told', { takesClass: true }), Many: component('Many', { kind: 'reused' }) } }
+  const shown = (tsv) => ({ dataset: { tsv }, classList: [] })
+  const target = (id, tsv) => slotOf(model, model.elements[id], tsv && shown(tsv))?.target ?? null
+  // It has two beginnings, and the page tells which one of them stands there.
+  assert.deepEqual([target('card', 'section'), target('card', 'wait'), target('outer', 'section'), target('card')], ['section', 'wait', 'section', null])
+  // One that takes classes is changed right where it stands, and one that stands in several places is opened first.
+  assert.deepEqual([target('told', 'own'), target('many', 'one')], ['told', null])
 })

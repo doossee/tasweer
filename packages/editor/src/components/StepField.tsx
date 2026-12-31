@@ -210,7 +210,7 @@ type StepListProps = {
 /** The steps in a list. */
 export function StepList({ steps, now, near, kept, align = "end", onPreview, onPick }: StepListProps) {
   const off = (s: Step) => (s.px === undefined ? Infinity : Math.abs(s.px - near!))
-  const closest = now || !near ? null : steps.reduce((best, s) => (off(s) < off(best) ? s : best))
+  const closest = now || !near ? null : steps.reduce<Step | null>((best, s) => (best && off(best) <= off(s) ? best : s), null)
   return (
     <PickList align={align} className="w-52" onPointerLeave={() => onPreview?.(null)}>
       {steps.map((s) => (

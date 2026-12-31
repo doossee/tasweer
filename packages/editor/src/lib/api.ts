@@ -228,6 +228,8 @@ export type Where = {
   also?: { id: string; label: string }[]
   /** The one thing of a list that is meant in it, and where the code has it. */
   thing?: { name: string; file: string; line: number; code: string }
+  /** A part of the component that no tag of the code shows: what the person sees it as, and what the page calls it. */
+  piece?: { name: string; code: string }
 }
 
 export type DataSource = { name?: string; url: string; paths?: string[] }
@@ -314,6 +316,22 @@ export type EditInput =
   | { type: 'head'; name: 'title' | 'description' | 'linkTitle' | 'linkDescription' | 'lang'; value: string }
   | { type: 'head'; name: 'icon'; photo: Photo; touch?: string }
   | { type: 'head'; name: 'image'; photo?: Photo | null; site?: string }
+  /** Another look for a part of a component that no tag of the code shows. `name` is the component and `piece` the part, as the person sees them. */
+  | { type: 'piece'; name: string; piece: string; id?: string; changes: Record<string, Wish> }
+
+/** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
+export type Way =
+  | { to: 'rule'; file: string; selector: string; at?: string[]; nth?: number }
+  | { to: 'new'; selector: string; /** The rule that it goes behind. */ after?: string; file?: string }
+  | { to: 'library'; component: string; token: string; px?: number; text?: string | number }
+/** What a property is to be: `css` has the lines for it, `util` is the class that means the same, and `color` a colour of the site that goes into the lines. The first of the places that has words for it gets it. */
+export type Wish = { css: Record<string, string | null>; util?: string | null; color?: string; ways: Way[] }
+
+/** A rule in a stylesheet of the project. `nth` tells rules with the same selector apart, and `applies` are the classes that it takes from Tailwind. */
+export type SheetRule = { file: string; line: number; selector: string; at: string[]; nth: number; says: [name: string, value: string, important?: true][]; applies: string }
+/** The theme of a library of components. `global` are its names for all of them, and `said` is what the project says there, with the name of a colour of the site where it goes by those. */
+export type Library = { name: string; global: string[]; components: Record<string, string[]>; file: string | null; said: { /** Empty for all of them. */ component: string; token: string; text: string; color?: string; px?: number }[] }
+export type Sheets = { rules: SheetRule[]; library: Library | null }
 
 /** Edits the server makes itself: a block that was copied, or came from another file as one of a pair, and code written by Claude. */
 type ServerEdit =
@@ -324,6 +342,9 @@ type ServerEdit =
   | { type: 'phrase'; id: string; was: string; value: string }
   /** `value` is the address of the picture on the site. */
   | { type: 'head'; name: 'icon' | 'image'; value: string; site?: string }
+  /** What has become of another look for a part of a component: lines of a rule, or a name of the theme. With `made` the rule is a new one. */
+  | { type: 'rule'; name: string; piece: string; id?: string; file: string; selector: string; at: string[]; nth: number; made?: true; after?: string; changes: Record<string, Pick<Wish, 'css' | 'util'>> }
+  | { type: 'library'; name: string; piece: string; id?: string; key: string; file: string; component: string; token: string; value: string | null; css: Record<string, string | null>; util: string | null }
 
 /** `stale`: it changes nothing now. Of those `present` ones are in the code already, and `waits` is set where the person can say what to do with it. `quiet`: it only comes along with another of its pair. `page` is where it was made, `was` holds the classes before an edit of classes, `left` the languages that still say what the phrase said before, `from` the words that a translation was made from, and `picture` the files of pictures that it shows. */
 export type Edit = (EditInput | ServerEdit) & { uid: string; /** Counts its later changes. */ v?: number; file: string; stale: boolean; present?: boolean; waits?: boolean; pair?: string; quiet?: boolean; page?: string; was?: string; left?: string[]; from?: string; picture?: { file?: string; files?: string[]; /** The address on the page of the one that was there. */ src?: string; /** What a drawing was called that is code now. */ name?: string; light?: boolean; whole?: Whole; /** Nothing but the part that is seen has changed. */ moved?: boolean; gone?: boolean } }
@@ -560,6 +581,8 @@ export const lookAtGit = () => call<{ branches: Branch[] }>('git-look', {})
 export const getNews = (from?: string) => call<{ changes: Change[] }>('git-news', { from })
 export const getModel = () => call<Model>('model')
 export const getDiff = () => call<Diff>('diff')
+/** What the stylesheets and the theme of the project say now, with the edits. */
+export const getSheets = () => call<Sheets>('sheets', {})
 export const getProjects = () => call<{ projects: OtherProject[] }>('projects')
 /** `keys` are what the code around the words asks for, `files` is where that code is, and `page` holds words from all over the page: they tell which language it speaks. */
 export const findPhrases = (query: { keys: string[]; texts: string[]; files: string[]; page: string[]; ids: string[] }) => call<{ locale: string | null; phrases: Phrase[] }>('phrases', query)

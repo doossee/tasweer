@@ -1,0 +1,248 @@
+// A component that is open right where it stands on the page: which of its parts is meant, how that one looks, and how it gets another look.
+import { useEffect, useMemo, useReducer, useRef, useState } from "react"
+import { changeClasses, tokens } from "tasweer/classes"
+
+import { getSheets, type Changes, type EditInput, type ElementInfo, type Model, type Sheets } from "@/lib/api"
+import { slotFor, slotsFor, variantsOn, wearers, type Variants } from "@/lib/dress"
+import { isFlutter } from "@/lib/flutter"
+import { hasClasses } from "@/lib/kinds"
+import { around, fewFor, fullName, groundOf, inside, kindsIn, nameOf, pathTo, pieceBy, readPiece, type Piece, type PieceLook } from "@/lib/pieces"
+import { without } from "@/lib/preview"
+import { describeChange } from "@/lib/properties"
+import { chainOf, reachable, type Tree, type TreeNode } from "@/lib/tree"
+import { nameOf as calledOf } from "@/lib/words"
+import { writtenOn, type Written } from "@/lib/written"
+
+/** What is open: a component of the project by its key, or by its id a block of a library that stands on a page by itself. */
+export type Open = { key: string | null; block: string | null; /** It is looked at apart from the page, in all its variants. */ stage: boolean }
+export const CLOSED: Open = { key: null, block: null, stage: false }
+/** What is meant in it: a part of what a library has made, by the way to it from its outermost element. Without a way it is all of the block. */
+export type At = { id: string; copy: number; path: number[] | null }
+/** A part to choose from. One without a `path` is a block of the code. */
+export type PartOf = { id: string; copy: number; path?: number[]; name: string; state: string }
+
+/** A package draws it, and nothing of what is in it stands in the code. `motion.div` is a tag of the page like any other. */
+export const isForeign = ({ component, icon, tag }: Pick<ElementInfo, "component" | "icon" | "tag">) => !component && !icon && /^[A-Z]|-/.test(tag.replace(/^[a-z]\w*\./, ""))
+
+/** Whether a library has made what is in a block, so that its parts can be taken one by one: a component gives its only tag all that it is told, and then the page knows that one only as the copy itself. */
+export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<Written, "nameOf" | "theirName"> | null): boolean {
+  const el = model.elements[node.id]
+  const [root] = node.doms
+  if (!el || !root || root.localName === "svg" || isFlutter(model)) return false
+  if (el.component ? tree.byDom.get(root) !== node : !isForeign(el)) return false
+  // One with classes of its own is changed by those, as long as no library has dressed it before: a link of a router has no look but these.
+  if (el.component ? hasClasses(model.components[el.component]) : el.className) return Boolean(written?.theirName(root))
+  return !written || written.nameOf(root) !== null
+}
+/** The same for what is open. */
+export function isTaken(model: Model, tree: Tree, node: TreeNode, { key, block }: Open, written: Parameters<typeof isMade>[3]): boolean {
+  const el = model.elements[node.id]
+  const isInside = block !== null ? node.id === block : key !== null && (el?.component === key || el?.owner === key)
+  return isInside && isMade(model, tree, node, written)
+}
+/** What a press goes to in the component that is open: a block of its own, or its copy where none of them is on the page. */
+export function ownAt(model: Model, hit: TreeNode | null, { key, block }: Open): TreeNode | null {
+  const chain = chainOf(hit)
+  if (block !== null) return hit?.id === block ? hit : null
+  const copy = key === null ? undefined : chain.find((n) => model.elements[n.id]?.component === key)
+  const part = copy && reachable(model, hit, key)
+  return copy ? (part && chain.indexOf(part) < chain.indexOf(copy) ? part : copy) : null
+}
+
+/** Where on the page the component stands that a block is a part of. */
+const scopeOf = (model: Model, node: TreeNode, { key, block }: Open): TreeNode => {
+  const chain = chainOf(node)
+  return block !== null ? node : (chain.find((n) => model.elements[n.id]?.component === key) ?? chain.findLast((n) => model.elements[n.id]?.owner === key) ?? node)
+}
+
+const users = new WeakMap<Model["elements"], Map<string, ElementInfo[]>>()
+/** The blocks of the code that have a class. */
+function usersOf({ elements }: Model, name: string): ElementInfo[] {
+  if (!users.has(elements)) {
+    const all = new Map<string, ElementInfo[]>()
+    for (const el of Object.values(elements)) for (const cls of new Set(tokens(el.className?.classes ?? "") as string[])) all.set(cls, [...(all.get(cls) ?? []), el])
+    users.set(elements, all)
+  }
+  return users.get(elements)!.get(name) ?? []
+}
+
+/** The page has mostly changed in several places at once. */
+const SOON = 120
+/** So much of its time at most goes into reading it again. */
+const SHARE = 6
+
+/** Reads the page together with its stylesheets while something is open, and again when either of them has changed. */
+function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Model, on: boolean): Written | null {
+  const [sheets, setSheets] = useState<Sheets | null>(null)
+  const [beat, again] = useReducer((n: number) => n + 1, 0)
+  const told = useRef("")
+  const took = useRef(0)
+  useEffect(() => {
+    if (!on) return
+    let gone = false
+    const timer = setTimeout(() => {
+      getSheets().then(
+        (next) => {
+          const text = JSON.stringify(next)
+          if (gone || text === told.current) return
+          told.current = text
+          setSheets(next)
+        },
+        () => {}
+      )
+    }, told.current ? SOON : 0)
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
+  }, [on, model, beat])
+  const [top] = scope?.doms ?? []
+  useEffect(() => {
+    if (!on || !doc) return
+    let timer = 0
+    const watch = new MutationObserver(() => (timer ||= window.setTimeout(() => ((timer = 0), again()), Math.max(SOON, took.current * SHARE))))
+    watch.observe(doc.head, { subtree: true, childList: true, characterData: true })
+    // The page may dress its parts by other classes.
+    if (top) watch.observe(top, { subtree: true, attributes: true, attributeFilter: ["class"] })
+    return () => {
+      watch.disconnect()
+      clearTimeout(timer)
+    }
+  }, [on, doc, top])
+  return useMemo(() => {
+    if (!on || !doc?.defaultView || !sheets) return null
+    const from = performance.now()
+    const written = without(() => writtenOn(doc, sheets))
+    took.current = performance.now() - from
+    return written
+  }, [on, doc, sheets, beat])
+}
+
+/** So many blocks of a component are looked through for its parts. */
+const MANY = 400
+/** So many of them are offered. */
+const MOST = 14
+/** So long the page may take to get a new look from the code. */
+const PENDING = 4000
+
+type Asked = {
+  model: Model
+  frame: { doc: Document; tree: Tree } | undefined
+  open: Open
+  at: At | null
+  /** The block that is selected, where that is one of the code. */
+  chosen: TreeNode | undefined
+  /** Another block may be opened next, and then it is good to know how the page is dressed. */
+  soon: boolean
+}
+export type Design = ReturnType<typeof useDesign>
+export function useDesign({ model, frame, open, at, chosen, soon }: Asked) {
+  const { key, block } = open
+  const isOpen = (key !== null || block !== null) && !open.stage && Boolean(frame) && !isFlutter(model)
+  const { tree, doc } = frame ?? {}
+  const copies = (at && tree?.byId.get(at.id)?.filter((n) => n.doms[0]?.isConnected)) || []
+  const node = isOpen && at ? (copies[at.copy] ?? copies[0] ?? null) : null
+  const component = key ? (model.components[key] ?? null) : null
+  const scope = useMemo(() => {
+    if (!isOpen || !tree) return null
+    const inside = node ?? chosen
+    return inside ? scopeOf(model, inside, open) : (tree.all.find((n) => model.elements[n.id]?.component === key && n.doms[0]?.isConnected) ?? null)
+  }, [isOpen, tree, node, chosen, open, model])
+  const written = useWritten(doc, scope, model, (isOpen || soon) && Boolean(frame) && !isFlutter(model))
+  const holds = (tree: Tree, node: TreeNode) => isOpen && isTaken(model, tree, node, open, written)
+
+  const ground = node && tree && at?.path && written && holds(tree, node) ? groundOf(tree, node) : null
+  const piece = ground && (pieceBy(at!.path!, ground) ?? pieceBy([0], ground))
+  const isOwn = (name: string) => {
+    const all = usersOf(model, name)
+    return all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key))
+  }
+  const look: PieceLook | null = useMemo(
+    () => (piece && written && scope ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, tops: scope.doms, isOwn })) : null),
+    [piece?.[0], piece?.length, written, scope, model.theme, model.colorValues]
+  )
+
+  /** What has been chosen and is not on the page yet. */
+  const [pending, setPending] = useState<{ of: string; changes: Changes } | null>(null)
+  const now = JSON.stringify(at)
+  const held = pending?.of === now ? pending.changes : null
+  const classes: string = look ? (held ? changeClasses(look.slot.classes, held) : look.slot.classes) : ""
+  useEffect(() => {
+    if (held && classes === look?.slot.classes) setPending(null)
+  }, [look])
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => setPending(null), PENDING)
+    return () => clearTimeout(timer)
+  }, [pending])
+
+  const called = piece && written ? nameOf(piece, written) : null
+  const [root] = (block !== null && tree?.byId.get(block)?.[0]?.doms) || []
+  /** What is open, in a word. */
+  const title = component?.name ?? (root && written ? nameOf([root as HTMLElement], written).name : "")
+  const [outer, inner]: Piece[][] = useMemo(() => (piece && ground ? [around(piece, ground), inside(piece, ground)] : [[], []]), [piece?.[0], tree])
+  const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, scope.doms, isOwn))
+  /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */
+  const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
+  /** It dresses itself by classes: which of them this copy has, and the few things that are changed in it most often. */
+  const dress = useMemo(() => {
+    const [dom] = node?.doms ?? []
+    const el = node && model.elements[node.id]
+    if (!dom || !component || el?.component !== key || !written || piece || model.theme.mute) return null
+    const variants: Variants = variantsOn(component, el, dom)
+    const slots = slotsFor(component, variants)
+    return { dom, variants, slots, quick: slots.length ? without(() => fewFor(dom)) : [] }
+  }, [node, component, Boolean(piece), Boolean(written), model])
+  const width = doc?.defaultView?.innerWidth ?? 0
+  const decider = (property: string) => (dress ? slotFor(dress.slots, property, width, model.theme) : undefined)
+  /** Where on the page a thing of its look comes from the same place. */
+  const worn = (property: string) => {
+    const slot = decider(property)
+    return slot && tree && component ? wearers(model, tree, component, slot, property, width) : []
+  }
+  const alike = useMemo(() => {
+    if (look && piece) return without(() => look.alikeBy(look.quick[0] ?? "bg", within)).filter((dom) => !piece.includes(dom))
+    return dress?.quick.length ? worn(dress.quick[0]).filter((dom) => dom !== dress.dom) : []
+  }, [look, within, dress])
+
+  /** All that the component is made of, one of each kind, for those who do not see what there is to press. */
+  const parts: PartOf[] = useMemo(() => {
+    if (!isOpen || !tree || !written || !scope) return []
+    const found = new Map<string, PartOf>()
+    let left = MANY
+    const add = (part: PartOf) => void (found.size < MOST && !found.has(fullName(part)) && found.set(fullName(part), part))
+    const visit = (n: TreeNode) => {
+      if (left-- < 0) return
+      const el = model.elements[n.id]
+      const copy = tree.byId.get(n.id)!.indexOf(n)
+      if (holds(tree, n)) {
+        const ground = groundOf(tree, n)
+        for (const one of kindsIn(ground, written)) add({ id: n.id, copy, path: pathTo(one, ground) ?? [0], ...nameOf(one, written) })
+      } else if (el && el.owner === key && n !== scope && n.doms.length && (el.component || el.texts.length || el.phrases.length || el.icon)) add({ id: n.id, copy, name: calledOf(model, el), state: "" })
+      n.children.forEach(visit)
+    }
+    without(() => visit(scope))
+    return [...found.values()]
+  }, [isOpen, tree, written, scope, model])
+
+  const label = called ? fullName(called) : ""
+  return {
+    isOpen, open, component, title, label, node, piece, look, parts, outer, inner, alike, written, scope, holds, dress, decider, worn, width,
+    /** It is known what is meant, but not yet how that looks. */
+    isReading: Boolean(node && at?.path && !written),
+    /** The look of the part, with what has just been chosen. */
+    slot: look && { ...look.slot, classes },
+    nameOf: (piece: Piece) => (written ? fullName(nameOf(piece, written)) : ""),
+    /** What the page calls the part, for whoever looks for it in the code. */
+    selector: (piece && written && piece.flatMap((dom) => written.wordsFor(dom) ?? []).join(" > ")) || "",
+    /** The way to a part, as the state keeps it. */
+    pathOf: (piece: Piece) => (ground && pathTo(piece, ground)) ?? [0],
+    isAnchored,
+    tryOn: (shown: Record<string, string>) => look!.tryOn(shown, within),
+    /** The change as an edit, or null where the code has no place for it. */
+    editOf: (changes: Changes): EditInput | null => look && without(() => look.editOf(changes, { name: title, piece: label, id: at!.id })),
+    hold: (changes: Changes | null) => setPending(changes && { of: now, changes: { ...held, ...changes } }),
+    /** The same change in words, for Claude. */
+    inWords: (changes: Changes) => Object.entries(changes).map(([key, util]) => describeChange(key, util, model.theme)).join(", "),
+  }
+}

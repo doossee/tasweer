@@ -9,6 +9,7 @@ import { changeIconIn } from './icons.js'
 import { bornId } from './ids.js'
 import { tidied } from './imports.js'
 import { sameEnds } from './layout.js'
+import { libraryPuts } from './library.js'
 import { changeText } from './lists.js'
 import { setPhrase } from './locales.js'
 import { createHash } from 'node:crypto'
@@ -16,6 +17,7 @@ import { MARK, parseModule } from './parse.js'
 import { penFor } from './pen.js'
 import { lineMap } from './rebase.js'
 import { apply, EditError, mark, unmarked } from './render.js'
+import { putAll, setRule } from './sheets.js'
 import { setValue } from './skin.js'
 import { isSince } from './sveltefile.js'
 import { giveUses, ownAsks } from './uses.js'
@@ -146,7 +148,7 @@ export function foldText(file, before, edits) {
   let code = before
   for (const edit of edits) {
     try {
-      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : edit.type === 'head' ? setHead(code, edit) : patched(code, edit.patch)
+      const next = edit.type === 'locale' ? setPhrase(file, code, edit) : edit.type === 'list' ? changeText(file, code, edit) : edit.type === 'icon' ? changeIconIn(file, code, edit) : edit.type === 'token' ? setValue(file, code, edit) : edit.type === 'rule' ? setRule(file, code, edit) : edit.type === 'library' ? putAll(code, libraryPuts(file, code, edit)) : edit.type === 'head' ? setHead(code, edit) : patched(code, edit.patch)
       if (next === null) throw new EditError('Для этого текста нет места в файле перевода.')
       code = next
     } catch (error) {

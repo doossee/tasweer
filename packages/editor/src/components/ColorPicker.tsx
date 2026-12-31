@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { Pipette } from "lucide-react"
 
-import { Swatch } from "@/components/ColorField"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Swatch } from "@/components/ui/swatch"
 import { hexOf, hsvOf, rgbFrom, rgbOf, type Hsv, type Rgb } from "@/lib/colors"
 import { cn } from "@/lib/utils"
 

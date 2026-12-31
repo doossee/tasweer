@@ -36,6 +36,7 @@ import { alongWith, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach 
 import { freeNames, topNames } from './names.js'
 import { calledAs, namesTogether } from './ownnames.js'
 import { outOfQuotes, penFor } from './pen.js'
+import { stagePiece } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, movable, present, sourceOf, unmarked } from './render.js'
 import { fileKey, keyIn, settle } from './settle.js'
@@ -45,7 +46,7 @@ import { hasClasses, plainName, Selectors, takenIn } from './selectors.js'
 import { askedBy, constantsOf, routesIn, writtenOut } from './sitemap.js'
 import { template } from './templates.js'
 import { misplacedIn, readAs } from './sveltefile.js'
-import { stockOf, themeOf } from './theme.js'
+import { stockOf, themeOf, withUsual } from './theme.js'
 import { asksOf, bringing, bringingNew, helpsIn } from './uses.js'
 
 export const hash = (text) => createHash('sha1').update(text).digest('hex').slice(0, 12)
@@ -1204,10 +1205,11 @@ export class Project {
   theme() {
     const file = this.cssFile()
     const css = file ? readCss(file) : ''
-    const on = Boolean(file || this.known.tailwind?.())
+    const on = this.hasTailwind()
     const mute = !on && this.isMute()
     if (this.steps?.css !== css || this.steps.value.on !== on || this.steps.value.mute !== mute) {
-      const value = { ...themeOf(this.root, css, this.homes), on, mute }
+      const found = themeOf(this.root, css, this.homes)
+      const value = { ...(on ? found : withUsual(found)), on, mute }
       knowSizes(Object.keys(value.text))
       // With other names of sizes a class may mean something else.
       seen.clear()
@@ -1290,6 +1292,7 @@ export class Project {
     if (input.type === 'icon' && !input.id && !this.isModule(input.file)) return this.stageIcon(input)
     if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'head') return stageAbout(this, input)
+    if (input.type === 'piece') return stagePiece(this, input)
     if (input.type === 'picture' && !input.code) return this.images().replace(input)
     if (isAdding(input)) return this.images().add(input)
     const { mods } = this.scan()

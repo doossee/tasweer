@@ -196,11 +196,12 @@ export function prompt(task, { uiDir, title = 'React', platform, rules = RULES, 
   const asked = unanswered(task)
   const earlier = task.turns.slice(0, task.turns.length - asked.length)
   const said = ({ text, details, failure, pictures }) => [text, details, failure].filter(Boolean).join('\n\n') + (pictures.length ? `\n(К этому приложены картинки: ${pictures.map((name) => `${SHOWN}/${name}`).join(', ')})` : '')
-  const { page, width, within = [], nth, also = [], thing } = task.where ?? {}
+  const { page, width, within = [], nth, also = [], thing, piece } = task.where ?? {}
   const where = [
     page && `Страница: ${page}${width ? `, ширина экрана ${width}` : ''}`,
     within.length > 0 && `Компоненты вокруг, от ближнего к дальнему: ${within.map((key) => key.replace(/^(.*)#(.*)$/, '$2 ($1)')).join(', ')}`,
     thing && `В нём человек выбрал одно из списка: ${thing.name}. В коде это ${thing.file}:${thing.line}: ${thing.code}`,
+    piece && `В нём человек выбрал часть «${piece.name}»${piece.code ? `, на странице это ${piece.code}` : ''}. Её рисует библиотека, и вид ей задают стили или тема проекта`,
     nth && `Таких элементов на странице ${nth[1]}, человек выбрал ${nth[0]}-й по порядку`,
     also.length > 0 && `Вместе с ним выбраны и другие, просьба касается всех: ${also.map((o) => `${o.label} (${o.file}:${o.line})`).join(', ')}`,
   ].filter(Boolean)

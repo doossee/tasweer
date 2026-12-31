@@ -31,9 +31,18 @@ export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boole
 export const isStaged = (model: Model, key: string | null | undefined) => !isFlutter(model) && Boolean(key && model.components[key]?.system)
 /** Why the look of a block is not changed here on a site without Tailwind. */
 export const MUTE = "На этом сайте нет Tailwind, а вид здесь меняется его классами."
+/** The block that dresses an element. A component that is used once is a block like any other for whoever looks at the page, and what it looks like stands in the one that it starts with. */
+export function wearerOf(model: Model, el: ElementInfo, dom: Element | undefined): ElementInfo {
+  const component = el.component ? model.components[el.component] : null
+  if (isFlutter(model) || component?.kind !== "single" || component.takesClass) return el
+  const starts = Object.values(model.elements).filter((one) => one.owner === el.component && !one.parent)
+  const start = starts.length > 1 ? starts.find((one) => one.id === (dom as HTMLElement | undefined)?.dataset.tsv) : starts[0]
+  return start ? wearerOf(model, start, dom) : el
+}
 /** Where the classes of an element are, or can be. Nothing when all of them come from somewhere else, and when classes do nothing on the site. */
-export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined): Slot | null {
+export function slotOf(model: Model, of: ElementInfo, dom: Element | undefined): Slot | null {
   if (model.theme.mute) return null
+  const el = wearerOf(model, of, dom)
   if (el.className) {
     const taken = isFlutter(model) && dom && lookOf(dom).getPropertyValue("--taken")
     const own = el.className.asks && saidBy(copyAround(model, el, dom), el)
@@ -46,19 +55,23 @@ export function slotOf(model: Model, el: ElementInfo, dom: Element | undefined):
 export const keysOf = (model: Model, el: ElementInfo) =>
   el.phrases.length || !el.component ? el.phrases : [...new Set(Object.values(model.elements).flatMap((e) => (e.owner === el.component ? e.phrases : [])))]
 
+/** What a copy of a component is told in its tag. */
+export const propsIn = (el: ElementInfo) => Object.fromEntries(Object.entries(el.props).map(([name, value]) => [name, String(value)]))
 /** The block that a component starts with. */
 export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)
 
-/** The file of the component has no classes to change its look by. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
+/** The file of the component has classes that say how it looks. */
+export const hasClasses = ({ slot, cva }: ComponentInfo) => Boolean(slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean)))
+/** They do nothing on the site, so that there is nothing to change here. */
+export const isMuted = (model: Model, component: ComponentInfo) => Boolean(model.theme.mute) && hasClasses(component)
+
+/** The file of the component has no classes to change its look by, and where that comes from is only seen on a page. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
 export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
-  const { name, system, slot, cva } = component
-  if (model.theme.mute) return { why: MUTE, ask: `Измени вид ${name}: ` }
-  if (isFlutter(model) || !system || slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean))) return null
-  const root = rootOf(model, component)
-  // Variants without classes go on to a component from outside of the project. `Comp` of shadcn is a tag in a variable, and parts of Radix have no look.
-  return cva?.typed && root && !root.component && /^(?!Comp|Slot)[A-Z]\w*$/.test(root.tag)
-    ? { why: `Цвет, скругление и форму ${name} задаёт тема библиотеки, одна на весь сайт.`, ask: `Измени в теме библиотеки вид ${name}: ` }
-    : { why: `Вид ${name} собирается в коде, здесь его не изменить.`, ask: `Измени вид ${name}: ` }
+  const { name, system, usages } = component
+  const ask = `Измени вид ${name}: `
+  if (isMuted(model, component)) return { why: MUTE, ask }
+  if (isFlutter(model) || !system || hasClasses(component)) return null
+  return { why: usages.length ? `Вид ${name} меняется прямо на странице, где он стоит.` : `${name} пока нигде не стоит. Поставьте его на страницу, и там меняется любая его часть.`, ask }
 }
 
 /** Words straight in the element, not in the blocks that it holds. */

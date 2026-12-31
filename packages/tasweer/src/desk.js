@@ -35,6 +35,7 @@ import { FAILED } from './states.js'
 import { parseModule } from './parse.js'
 import { whyNot } from './refusal.js'
 import { PICTURE, PICTURE_TYPES, Pictures } from './pictures.js'
+import { sheetsOf } from './pieces.js'
 import { translate } from './translate.js'
 import { answered, DIRECTIONS, didChange, failureOf, MODELS, pairOf, plainPatch, plainTask, Tasks } from './tasks.js'
 
@@ -1041,6 +1042,7 @@ export async function openDesk(host, settings = {}) {
     },
     words: (asked) => project.findWords({ ...asked, loaded: project.loaded() }),
     lists: (asked) => project.findLists(asked),
+    sheets: () => sheetsOf(project),
     pages: (asked) => project.pages(asked),
     search: (asked) => project.search(asked),
     /** Where the page takes data from: a server from the project's list, or null for the project's own setup. */
