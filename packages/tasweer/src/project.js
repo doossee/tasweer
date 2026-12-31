@@ -32,7 +32,8 @@ import { isSfc, looksOf, ownKeys, parseModule, parseSource, propsType, readExpor
 import { hasMarkup, isMarkup } from './react.js'
 import { doesAnswer, functionOf, handsOwn, hooksIn, reach } from './reach.js'
 import { freeNames, madeBy, topNames } from './names.js'
-import { paintsOf } from './paints.js'
+import { outcomesOf } from './outcomes.js'
+import { CHANGED, paintsOf } from './paints.js'
 import { stagePiece } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, sourceOf, unmarked } from './render.js'
@@ -1574,16 +1575,24 @@ export class Project {
     return { shapes: ast ? await shapesOf({ file, ast, name }, read) : {} }
   }
 
+  /** What a file takes something from, as it is with the edits. */
+  async takenFrom(source, from) {
+    const file = await this.resolveFile(source, from)
+    const mod = file && this.readable(file)
+    return mod ? { file, ast: mod.ast, code: mod.code } : null
+  }
+
   /** Colours that the code gives to a block by themselves and not in classes, and what else may stand in their place. */
   async findPaints({ id }) {
     const { live, element } = this.find(id)
-    if (!element || live.dart) return { paints: [], sets: [] }
-    const read = async (source, from) => {
-      const file = await this.resolveFile(source, from)
-      const mod = file && this.readable(file)
-      return mod ? { file, ast: mod.ast, code: mod.code } : null
-    }
-    return paintsOf(live, id, read, this.colors())
+    return element && !live.dart ? paintsOf(live, id, (source, from) => this.takenFrom(source, from), this.colors()) : { paints: [], sets: [] }
+  }
+
+  /** What settings of a block may come to that the code chooses for it: each value with the place where another one can be written. */
+  async findOutcomes({ id, names }) {
+    const { live, element } = this.find(id)
+    const told = element && !live.dart ? names.filter((name) => element.dynamic.includes(name)) : []
+    return { outcomes: Object.fromEntries(await Promise.all(told.map(async (name) => [name, await outcomesOf(live, id, name, (source, from) => this.takenFrom(source, from))]))) }
   }
 
   /** The list that fits each group best, or the best group for each one `beside` a list. `whole` is set when nothing in the group is left without a thing of the list. */
@@ -1991,7 +2000,7 @@ export class Project {
 
   /** What a file holds now, drafts included and marks left out. */
   current(file) {
-    return this.drafted().find((d) => d.file === file)?.code ?? this.disk(file)
+    return this.edits.some((e) => e.file === file && e.type !== 'asset') ? this.draftOf(file) : this.disk(file)
   }
 
   /** Whether people write the code of the site in this file. */
@@ -2070,13 +2079,14 @@ export class Project {
 
   /**
    * Another colour where the code says one: a name that it has for it, or a `text` of its own. Changing the same one again goes on with the same edit.
-   * @param {{ name: string, by?: string, said?: string, text?: string, code?: string, also?: import('./paints.js').Place[] } & import('./paints.js').Place} input
-   *   `name` is the attribute, `by` the block that shows it, `said` what the new colour is called, and `also` are other places with the same colour, like the stops of a gradient
+   * Other settings that the code chooses are written the same way.
+   * @param {{ name: string, by?: string, said?: string, text?: string, code?: string, at?: string[], also?: import('./paints.js').Place[] } & import('./paints.js').Place} input
+   *   `name` is the attribute, `by` the block that shows it, `said` what the new colour is called, `at` the case that a setting is chosen for, and `also` are other places with the same colour, like the stops of a gradient
    */
-  stagePaint({ name, by, said, text, code, also = [], ...first }) {
+  stagePaint({ name, by, said, text, code, at: cases, also = [], ...first }) {
     const before = this.edits
     const pair = also.length ? newId() : null
-    const given = { name, ...(by && { by }), ...(said && { said }), ...(code === undefined ? { text } : { code }) }
+    const given = { name, ...(by && { by }), ...(said && { said }), ...(cases && { at: cases }), ...(code === undefined ? { text } : { code }) }
     try {
       for (const [i, { file, id, way, was }] of [first, ...also].entries()) {
         this.writable(file)
@@ -2089,11 +2099,13 @@ export class Project {
         }
         const edit = { type: 'paint', uid: newId(), file, rev: mod?.rev ?? '', ...(id && { id }), way, was, ...given, ...(pair && { pair }), ...(i && { quiet: true }) }
         const [now, next] = [mine, [...mine, edit]].map(run)
-        if (next.failed > now.failed) throw new EditError('Цвет в коде уже другой.')
-        const { text: _, code: __, said: ___, ...old } = mine.findLast((e) => e.type === 'paint' && e.id === id && isSameWay(e.way, way)) ?? {}
+        if (next.failed > now.failed) throw new EditError(CHANGED)
+        const { text: former, code: _, said: __, ...old } = mine.findLast((e) => e.type === 'paint' && e.id === id && isSameWay(e.way, way)) ?? {}
         const at = mine.findIndex((e) => e.uid === old.uid)
         const others = at < 0 ? [mine] : [mine.toSpliced(at, 1), mine.with(at, { ...old, ...given, v: (old.v ?? 0) + 1 })]
-        const isSame = (list) => run(list).code === next.code && run(list).failed <= now.failed
+        // The type of a table has taken in the value of before, and without that edit it does not.
+        const gist = ({ code }) => (cases ? code.replace(/ \| (['"])([^'"]*)\1/g, (all, _, value) => (value === former ? '' : all)) : code)
+        const isSame = (list) => gist(run(list)) === gist(next) && run(list).failed <= now.failed
         this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...(others.find(isSame) ?? [...mine, edit])]
       }
       return { files: [...new Set([first, ...also].map(({ file }) => file))], select: null }
@@ -2201,12 +2213,13 @@ export class Project {
 
   /** Every file of the drafts with its drafted contents. Pictures are no code, and have none. */
   drafted() {
-    return [...new Set(this.edits.filter((e) => e.type !== 'asset').map((e) => e.file))].map((file) => {
-      const mine = this.edits.filter((e) => e.file === file)
-      if (!this.isModule(file)) return { file, code: foldText(file, this.disk(file), mine).code }
-      const mod = this.read(file)
-      return { file, code: output(mod, fold(mod, mine.filter((e) => e.rev === mod.rev)).draft) }
-    })
+    return [...new Set(this.edits.filter((e) => e.type !== 'asset').map((e) => e.file))].map((file) => ({ file, code: this.draftOf(file) }))
+  }
+  draftOf(file) {
+    const mine = this.edits.filter((e) => e.file === file)
+    if (!this.isModule(file)) return foldText(file, this.disk(file), mine).code
+    const mod = this.read(file)
+    return output(mod, fold(mod, mine.filter((e) => e.rev === mod.rev)).draft)
   }
 
   /** Index of an earlier edit of the same thing, or -1. Nothing that rebuilds the element may stand between. */

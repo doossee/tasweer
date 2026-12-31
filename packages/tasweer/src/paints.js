@@ -3,7 +3,7 @@
 import { dialectOf } from './dialect.js'
 import { EditError } from './errors.js'
 import { holdsPaint, isPaint } from './hues.js'
-import { madeAround, references } from './names.js'
+import { madeAround, references, valuesOf } from './names.js'
 import { bare, children } from './nodes.js'
 import { finder, homeOf } from './settings.js'
 import { carriers, pointsAt } from './skin.js'
@@ -19,11 +19,11 @@ import { carriers, pointsAt } from './skin.js'
 const DEEP = 8
 
 const nameOf = (node) => node?.name?.name ?? node?.name ?? node?.value ?? null
-const isFunction = (node) => /Function/.test(node?.type)
-const isMember = (node) => /^(Optional)?MemberExpression$/.test(node?.type)
-const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null)
+export const isFunction = (node) => /Function/.test(node?.type)
+export const isMember = (node) => /^(Optional)?MemberExpression$/.test(node?.type)
+export const stringOf = (node) => (node?.type === 'StringLiteral' ? node.value : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : null)
 /** `colors.green`, `colors['green']` and `colors[0]` name a part, and `colors[i]` does not. */
-const keyOf = ({ computed, property }) => (!computed ? property.name : /^(String|Numeric)Literal$/.test(property.type) ? String(property.value) : null)
+export const keyOf = ({ computed, property }) => (!computed ? property.name : /^(String|Numeric)Literal$/.test(property.type) ? String(property.value) : null)
 
 /** What a function gives back, in the order of the code. */
 function givenBy(fn) {
@@ -37,8 +37,13 @@ function givenBy(fn) {
   return all
 }
 
+/** `useMemo(() => looks, [])` is what the function in it makes. */
+const isKept = (node) => node?.type === 'CallExpression' && nameOf(node.callee.property ?? node.callee) === 'useMemo' && isFunction(node.arguments[0])
+
 /** What a piece of code holds, or may turn out to be, each under a name of its own. */
-function partsOf(node) {
+export function partsOf(node) {
+  if (isMember(node)) return [['of', node.object]]
+  if (isKept(node)) return [['made', node.arguments[0]]]
   if (node?.type === 'ConditionalExpression') return [['yes', node.consequent], ['no', node.alternate]]
   if (node?.type === 'LogicalExpression') return [...(node.operator === '&&' ? [] : [['first', node.left]]), ['then', node.right]]
   if (node?.type === 'ObjectExpression') return node.properties.flatMap((p) => (p.type === 'ObjectProperty' && !p.computed ? [[String(nameOf(p.key)), p.value]] : []))
@@ -48,12 +53,12 @@ function partsOf(node) {
 
 const constants = new WeakMap()
 /** Every constant and every function of a file by its way: one that a component makes for itself comes after the name of that. */
-function constantsIn(ast) {
+export function constantsIn(ast) {
   if (constants.has(ast)) return constants.get(ast)
   const all = []
   const visit = (node, within) => {
-    const made = node.type === 'VariableDeclaration' && node.kind === 'const' ? node.declarations.filter((d) => d.id.type === 'Identifier' && d.init) : []
-    for (const { id, init } of made) all.push({ way: [...within, id.name], node: init })
+    const made = node.type === 'VariableDeclaration' && node.kind === 'const' ? node.declarations.filter((d) => d.init) : []
+    for (const d of made) for (const [name, value] of valuesOf(d)) all.push({ way: [...within, name], node: value, type: d.id.typeAnnotation?.typeAnnotation })
     if (node.type === 'FunctionDeclaration' && node.id) all.push({ way: [...within, node.id.name], node })
     for (const child of children(node)) {
       const name = child.type === 'FunctionDeclaration' || child.type === 'VariableDeclarator' ? nameOf(child.id) : null
@@ -68,21 +73,42 @@ function constantsIn(ast) {
 }
 
 const attributesOf = (element) => element?.node.openingElement.attributes.filter((a) => a.type === 'JSXAttribute') ?? []
-const attributeOf = (element, name) => attributesOf(element).find((a) => a.name.name === name)
+export const attributeOf = (element, name) => attributesOf(element).find((a) => a.name.name === name)
 /** What an attribute says: `"…"` or the code in its braces. */
-const saidBy = (attribute) => (attribute?.value?.type === 'JSXExpressionContainer' ? attribute.value.expression : attribute?.value) ?? null
+export const saidBy = (attribute) => (attribute?.value?.type === 'JSXExpressionContainer' ? attribute.value.expression : attribute?.value) ?? null
+
+/** The constant that a way starts from. */
+const startOf = (ast, way) => constantsIn(ast).filter((one) => one.way.every((step, i) => step === way[i])).at(-1)
 
 /** The piece of code that a way leads to. */
 function pieceAt(ast, elements, { id, way }) {
-  const from = id ? null : constantsIn(ast).filter((one) => one.way.every((step, i) => step === way[i])).at(-1)
+  const from = id ? null : startOf(ast, way)
   const [start, rest] = id ? [saidBy(attributeOf(elements?.get(id), way[0])), way.slice(1)] : [from?.node, way.slice(from?.way.length)]
   return bare(rest.reduce((node, step) => partsOf(bare(node)).find(([name]) => name === step)?.[1], start)) ?? null
 }
 
+/** The part of a type that says what stands under a name: in `Record<Status, Look>`, or in `{ tone: 'info' }`. */
+function typeOf(type, name) {
+  if (type?.type === 'TSTypeLiteral') return type.members.find((m) => nameOf(m.key) === name)?.typeAnnotation?.typeAnnotation
+  return type?.type === 'TSTypeReference' && nameOf(type.typeName) === 'Record' ? (type.typeParameters ?? type.typeArguments)?.params[1] : null
+}
+/** The values that a constant itself allows in a place of it: `const LOOKS: Record<Status, { tone: 'info' | 'danger' }>`. Null when its type has a name, or says nothing. */
+function allowedAt(ast, { id, way }) {
+  const from = id ? null : startOf(ast, way)
+  let [node, type] = [bare(from?.node), from?.type]
+  for (const step of way.slice(from?.way.length ?? way.length)) {
+    if (isFunction(node)) type = node.returnType?.typeAnnotation
+    else if (node?.type === 'ObjectExpression') type = typeOf(type, step)
+    node = bare(partsOf(node).find(([name]) => name === step)?.[1])
+  }
+  return type?.type === 'TSUnionType' && type.types.every((one) => one.literal) ? type : null
+}
+
+export const CHANGED = 'Это место в коде уже другое.'
 /** Another colour in the place of one: a name of the code, or a `text` of its own. */
 export function changePaint(s, file, code, ast, edit, mod) {
   const node = pieceAt(ast, mod?.elements, edit)
-  if (!node || code.slice(node.start, node.end) !== edit.was) throw new EditError('Цвет в коде уже другой.')
+  if (!node || code.slice(node.start, node.end) !== edit.was) throw new EditError(CHANGED)
   if (edit.id && edit.way.length === 1) {
     const element = mod.elements.get(edit.id)
     const { start, end } = attributeOf(element, edit.way[0])
@@ -92,11 +118,22 @@ export function changePaint(s, file, code, ast, edit, mod) {
   const quote = edit.was[0] === '"' || edit.was[0] === "'" ? edit.was[0] : (code.match(/["']/)?.[0] ?? "'")
   const text = edit.code ?? quote + edit.text.replaceAll(quote, `\\${quote}`) + quote
   s.overwrite(node.start, node.end, edit.id ? dialectOf(mod).code(text) : text)
+  const allowed = edit.text === undefined ? null : allowedAt(ast, edit)
+  if (allowed && !allowed.types.some(({ literal }) => literal.value === edit.text)) s.appendLeft(allowed.end, ` | ${text}`)
 }
 /** What stands in a place now. Null when there is no such place any more. */
 export function paintAt(file, code, ast, edit, elements) {
   const node = pieceAt(ast, elements, edit)
   return node && code.slice(node.start, node.end)
+}
+
+/** Who else takes what stands in a place: it has so many `uses` in the file of the block, or is `shared` with other files. */
+export function reachOf({ file, ast }, { id, file: at, way }) {
+  if (id) return {}
+  if (at !== file) return { shared: true }
+  // One of them is the line that makes the name.
+  const uses = references(ast.program).filter(({ name, type }) => name === way.find((step) => !step.endsWith('()')) && !type).length - 1
+  return uses > 1 ? { uses } : {}
 }
 
 /** What a gradient is called by: `url(#fill)` and `id="fill"`, or `url(#${id})` and `id={id}`. */
@@ -247,16 +284,6 @@ export async function paintsOf({ file, code, ast, elements }, id, read, site = {
     return [...groups.values()]
   }
 
-  /** In how many places of the file a name of it is used, and whether other files may go by it too. */
-  function reachOf(color) {
-    const [{ id, file: at, way }] = color.places
-    if (id) return color
-    if (at !== file) return { ...color, shared: true }
-    // One of them is the line that makes the name.
-    const uses = references(ast.program).filter(({ name, type }) => name === way.find((step) => !step.endsWith('()')) && !type).length - 1
-    return uses > 1 ? { ...color, uses } : color
-  }
-
   const paints = []
   for (const attribute of attributesOf(element)) {
     const name = attribute.name.name
@@ -266,7 +293,7 @@ export async function paintsOf({ file, code, ast, elements }, id, read, site = {
     for (const [way, node] of spots) {
       const link = linkOf(node, code)
       const parts = link ? await blended(link) : [await colorsIn(node, here, { file, id, way }, true)]
-      parts.forEach((colors, i) => colors.length && paints.push({ name: way.join('.'), colors: colors.map(reachOf), ...(i && { part: i }) }))
+      parts.forEach((colors, i) => colors.length && paints.push({ name: way.join('.'), colors: colors.map((color) => ({ ...color, ...reachOf({ file, ast }, color.places[0]) })), ...(i && { part: i }) }))
     }
   }
   return { paints, sets: [...sets.values()] }

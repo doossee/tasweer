@@ -304,6 +304,8 @@ export type NamedColor = { name: string; value: string | null; code?: string; te
 export type NamedColors = { name: string; file: string; way: string[]; colors: NamedColor[] }
 /** A colour that a tag may have. `at` is what a part of the page has it by: its number, or what its data says. It is said once for so many `uses`, or in another file that is `shared` with others. */
 export type PaintColor = { places: PaintPlace[]; value: string | null; called?: string; set?: number; at?: string; uses?: number; shared?: true }
+/** A value that the code may choose for a setting, and where it stands. `at` is what the code tells the case by, like a status. For `uses` and `shared` see `PaintColor`. */
+export type Outcome = PaintPlace & { value: string; at: string[]; uses?: number; shared?: true }
 /** A gradient has several colours at once, and `part` tells them apart. */
 export type Paint = { name: string; part?: number; colors: PaintColor[] }
 
@@ -323,8 +325,8 @@ export type EditInput =
   | { type: 'literal'; file: string; index: number; was: string; value: string; id?: string }
   /** A thing of a list of the code. `was` is what the code says of it, and `said` what the page calls it. */
   | { type: 'list'; file: string; path: string; index: number; was: string; act: 'move' | 'copy' | 'remove' | 'set'; to?: number; /** The way to another list that it goes to. */ into?: string; /** What it is told, or null when nothing of this any more. */ key?: string; value?: Setting; said: string; name: string; id?: string }
-  /** Another colour where the code says one by itself: a name that it has for it, or a `text`. `name` is the attribute, `by` the block that shows it, `said` what the new one is called, and `also` are other places with the same colour, like the stops of a gradient. */
-  | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string })
+  /** Another colour where the code says one by itself: a name that it has for it, or a `text`. The same goes for any setting that the code chooses, and then `at` is the case that it is chosen for. `name` is the attribute, `by` the block that shows it, `said` what the new one is called, and `also` are other places with the same colour, like the stops of a gradient. */
+  | (PaintPlace & { type: 'paint'; name: string; by: string; said?: string; also?: PaintPlace[]; code?: string; text?: string; at?: string[] })
   | { type: 'wrap'; id: string; last?: string; direction: Around; name: string }
   | { type: 'insert'; place: Place; componentKey: string; block?: undefined; from?: undefined }
   | { type: 'insert'; place: Place; block: Block; componentKey?: undefined; from?: undefined }
@@ -646,6 +648,8 @@ type ListThing = { name: string; was: string; line: number; named?: true; props?
 export const findLists = (query: { groups: { items: string[][]; at: number | null }[]; files: string[]; page: string[]; beside?: { file: string; path: string } }) => call<{ lists: ThingList[] }>('lists', query)
 /** Colours that the code gives to a tag by themselves and not in classes, and the names that may stand in their place. */
 export const findPaints = (query: { id: string }) => call<{ paints: Paint[]; sets: NamedColors[] }>('paints', query)
+/** What settings of a block may come to that the code chooses for it by what the data says. */
+export const findOutcomes = (query: { id: string; names: string[] }) => call<{ outcomes: Record<string, Outcome[]> }>('outcomes', query)
 /**
  * What something has to be like, by its type. All things of a `list` and a `set` are of one shape, a `row` has its own for each place and a `thing` for each name,
  * and `call` is a function that gives one back. `one` is a certain value, `words` a function that has the words for a phrase, `block` whatever can be drawn, and

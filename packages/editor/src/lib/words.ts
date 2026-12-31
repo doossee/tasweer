@@ -2,7 +2,7 @@ import type { Changes, Edit, ElementInfo, Model, Session, SkinPlace } from "@/li
 import { chartName, settingsOfPart } from "@/lib/charts"
 import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
-import { colorWords, cornerName, paintName, propName, rawName, valueOf } from "@/lib/names"
+import { colorWords, cornerName, paintName, propName, rawName, valueName, valueOf } from "@/lib/names"
 import { changedBy, describeChange } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
@@ -263,6 +263,7 @@ function describe(model: Model, e: Edit): string {
     case "literal":
       return `Текст: ${quote(e.value)}`
     case "paint":
+      if (e.at) return `${propName(e.name)}${e.at.length ? ` для «${e.at.join(", ")}»` : ""}: ${valueName(e.text!)}`
       return `${paintName(e.name)}: ${e.said ? lowered(colorWords(e.said)) : e.text}`
     case "locale":
       return `Текст: ${quote(e.value)}`
