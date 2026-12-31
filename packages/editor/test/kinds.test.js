@@ -41,6 +41,13 @@ test('a component that is used once is changed in the block that it starts with'
   assert.deepEqual([target('told', 'own'), target('many', 'one')], ['told', null])
 })
 
+test('a field is offered the look of what is typed there', () => {
+  const field = (tag, type) => quickOf({ tag, component: null, icon: null, texts: [], phrases: [], props: {}, className: { classes: 'h-9 rounded-md border px-3' } }, { localName: tag, type, childNodes: [], parentElement: null })
+  const LOOK = ['bg', 'color', 'fontSize', 'radius']
+  assert.deepEqual([field('input', 'text'), field('input', 'email'), field('textarea'), field('select', 'select-one')], Array(4).fill(LOOK))
+  assert.deepEqual([field('input', 'checkbox'), field('input', 'range')], Array(2).fill(['bg', 'px', 'py', 'radius']))
+})
+
 test('what is offered for words is their size and colour, wherever they come from', () => {
   const TEXT = ['fontSize', 'weight', 'color', 'align']
   /** An element of the page: words of its own, or blocks with some. */

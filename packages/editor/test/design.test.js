@@ -5,7 +5,7 @@ import './alias.js'
 const { dresserOf, isForeign, isMade, isTaken, lineOf, ownAt } = await import('../src/lib/design.ts')
 const { slotFor, slotsFor, variantsOn, wearers } = await import('../src/lib/dress.ts')
 const { hasClasses } = await import('../src/lib/kinds.ts')
-const { homeOfPiece, linesOf } = await import('../src/lib/words.ts')
+const { homeOfPiece, linesOf, nameOf } = await import('../src/lib/words.ts')
 
 const theme = { platform: 'web', spacing: '0.25rem', colors: {}, radius: {}, text: {}, shadow: {}, screens: {} }
 const element = (id, given) => ({ id, tag: 'div', owner: null, component: null, icon: null, phrases: [], className: null, hasClassName: false, props: {}, dynamic: [], ...given })
@@ -144,8 +144,17 @@ test('a component that only puts another one into its place has its look from th
   // It goes on into what those hold, up to a part of the design system: that one is a copy there, with settings of its own.
   const at = (hit, parts = {}) => { const { key, node } = dresserOf({ ...model, components: { ...model.components, ...parts } }, window, hit); return `${key} ${node.id}` }
   assert.deepEqual([at(state), at(state.children[0]), at(state, { State: { ...model.components.State, system: true } })], ['State state', 'State state', 'Status status'])
+  // What it has handed all on to stands there as the copy itself first, and is what it has put there all the same.
+  const handed = tree(['status', {}, ['row', {}, ['status', {}, ['badge', {}, tag]]]])
+  handed.children[0].children[0].of = handed
+  assert.deepEqual([null, handed.children[0].children[0].children[0].children[0]].map((hit) => { const { key, node } = dresserOf(model, handed, hit); return `${key} ${node.id}` }), ['Badge badge', 'Badge badge'])
   // One that hands all that it is told on to another is a copy of that one too, wherever the page shows it.
   assert.deepEqual([of('shell', {}, ['start', {}, ['side', {}], ['main', {}]]), of('shell', {}, ['side', {}], ['main', {}]), of('shell', {}, ['given', {}, tag])], ['Frame start', 'Frame shell', 'Frame shell'])
+})
+
+test('the block that is all that is seen of a component has its name', () => {
+  const model = modelOf([element('window', { tag: 'Primitive.Content', owner: 'Dialog' }), element('shade', { tag: 'Primitive.Overlay', owner: 'Dialog' })], { Dialog: { key: 'Dialog', name: 'Dialog', face: 'window' } })
+  assert.deepEqual(['window', 'shade'].map((id) => nameOf(model, model.elements[id])), ['Dialog', 'Primitive.Overlay'])
 })
 
 test('a press goes to a block of the component that is open, and to nothing beside it', () => {

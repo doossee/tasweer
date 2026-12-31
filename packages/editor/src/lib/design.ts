@@ -47,7 +47,8 @@ export function dresserOf(model: Model, node: TreeNode, hit: TreeNode | null = n
   /** Whose code that thing stands in. */
   let by: string | null = own
   for (let at = node; !isFlutter(model); ) {
-    const inside = at.children.filter(({ doms }) => doms.length)
+    // What it has handed all on to stands there as the copy itself first.
+    const inside = at.children.flatMap((n) => (n.of ? n.children : [n])).filter(({ doms }) => doms.length)
     const owners = inside.map(({ id }) => model.elements[id]?.owner ?? null)
     // What is put into it from outside is none of it.
     const mine = [...homes.keys()].find((key) => key !== null && owners.includes(key))
@@ -131,7 +132,7 @@ export function lineOf(model: Model, node: TreeNode | null, hit: TreeNode | null
 /** Where on the page the component stands that a block is a part of. */
 const scopeOf = (model: Model, node: TreeNode, { key, block }: Open): TreeNode => {
   const chain = chainOf(node)
-  return block !== null ? node : (chain.find((n) => model.elements[n.id]?.component === key) ?? chain.findLast((n) => model.elements[n.id]?.owner === key) ?? node)
+  return block !== null ? node : (chain.find((n) => !n.of && model.elements[n.id]?.component === key) ?? chain.findLast((n) => model.elements[n.id]?.owner === key) ?? node)
 }
 
 const users = new WeakMap<Model["elements"], Map<string, ElementInfo[]>>()

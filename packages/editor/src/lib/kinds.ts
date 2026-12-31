@@ -72,6 +72,12 @@ export function fixedLook(model: Model, component: ComponentInfo): { why: string
 /** What says how words look. */
 const TYPE = ["typo", "font", "fontSize", "weight", "color", "align", "leading", "tracking", "letters", "italic", "line", "long"]
 
+/** A field shows words too: those that are typed there, or are to be. */
+const isField = (el: ElementInfo, dom: Element | undefined) => {
+  const name = dom?.localName ?? el.tag
+  return /^(textarea|select)$/.test(name) || (name === "input" && !/^(checkbox|radio|range|file|color|image)$/.test(String((dom as HTMLInputElement | undefined)?.type ?? el.props.type ?? "text")))
+}
+
 export function kindOf(el: ElementInfo, dom: Element | undefined) {
   const classes: string[] = tokens(el.className?.classes ?? "")
   const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
@@ -84,7 +90,7 @@ export function kindOf(el: ElementInfo, dom: Element | undefined) {
     grid,
     flex,
     // What comes from code may be words as well as blocks, and only the page knows.
-    text: el.texts.length > 0 || el.phrases.length > 0 || Boolean(dom && (speaks(dom) || (isWords && !grid && !flex && dom.textContent!.trim()))),
+    text: isField(el, dom) || el.texts.length > 0 || el.phrases.length > 0 || Boolean(dom && (speaks(dom) || (isWords && !grid && !flex && dom.textContent!.trim()))),
     // The component of a framework that shows a picture: `Image` of Next.
     picture: ["img", "video", "canvas"].includes(el.tag) || (!el.component && dom?.localName === "img"),
     box: ["button", "a", "input"].includes(el.tag) || has("bg", "borderWidth", "shadow", "radius"),
@@ -118,6 +124,7 @@ export function quickOf(el: ElementInfo, dom: Element | undefined): string[] {
   if (isLine(dom)) return []
   if (isDrawing(el, dom)) return ["size", "color"]
   const { grid, flex, text, picture, box, has } = kindOf(el, dom)
+  if (isField(el, dom)) return BUTTON
   if (text) return ["fontSize", "weight", "color", "align", ...(box ? ["radius"] : [])]
   if (grid) return ["cols", "gap", ...(has("px", "py") ? ["px", "py"] : ["p"]), "radius"]
   if (flex) return ["direction", "gap", "items", "radius"]

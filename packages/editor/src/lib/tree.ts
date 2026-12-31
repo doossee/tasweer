@@ -53,6 +53,8 @@ export function sentFrom(words: Node): string[] {
 
 const isWithin = (node: TreeNode | null, outer: TreeNode): boolean => node === outer || Boolean(node && isWithin(node.parent, outer))
 const isRemote = (maker: Fiber | Remote): maker is Remote => maker.tag === undefined
+/** The component that has made it. */
+const ownerOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.owner : maker._debugOwner)
 /** What tells one kind of components from another. */
 const kindOf = (maker: Fiber | Remote) => (isRemote(maker) ? maker.name : maker.type)
 /** `memo(Card)` and the card in it are one component. */
@@ -92,11 +94,22 @@ export function readTree(doc: Document, model?: Model): Tree {
     return start?.component ? start.id : undefined
   }
   const standing = new Map<Fiber | Remote, TreeNode>()
-  /** A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is not that but another copy: a component can stand in itself. */
+  /**
+   * A component may give all that it has been told to a part of it, `<h3><button {...props}>`, and then that part has the same id. One of the same kind is
+   * not that but another copy: a component can stand in itself. Whatever a library makes anew on the way stands between the part and its maker.
+   */
   const handed = (id: string, maker: Fiber | Remote) => {
-    const by = isRemote(maker) ? maker.owner : maker._debugOwner
-    const outer = by && (standing.get(by) ?? (isRemote(by) ? undefined : standing.get(by.alternate!)))
-    return outer?.id === id && kindOf(by!) !== kindOf(maker) ? { of: outer.of ?? outer } : null
+    for (let by = tree.byId.has(id) ? ownerOf(maker) : null; by; by = ownerOf(by)) {
+      const outer = standing.get(by) ?? (isRemote(by) ? undefined : standing.get(by.alternate!))
+      if (outer && (outer.as ?? outer.id) === id) return kindOf(by) !== kindOf(maker) ? outer : null
+    }
+    return null
+  }
+  /** Which block of the component that part is. Where it gives all to several, the tag tells them apart. */
+  const partOf = (id: string, maker: Fiber | Remote) => {
+    const kind = kindOf(maker)
+    const fits = (model?.components[model.elements[id]?.component ?? '']?.passes ?? []).filter((one) => (typeof kind === 'string' && !isRemote(maker) ? model!.elements[one]?.tag === kind : /^[A-Z]|\./.test(model!.elements[one]?.tag ?? '')))
+    return fits.length === 1 ? fits[0] : undefined
   }
 
   const walk = (first: Fiber | null, parent: TreeNode | null, pending: TreeNode[]) => {
@@ -113,8 +126,12 @@ export function readTree(doc: Document, model?: Model): Tree {
         const isHanded = !own && node !== null && (node.as ?? node.id) === id
         const inner = isHanded && typeof kindOf(maker) !== 'string' && !isKept(fiber) ? startOf(node!.id) : undefined
         if (!isHanded || inner) {
-          node = own ?? add(inner ? { id: inner, as: id, parent: node, children: [], doms: [] } : { id, parent: node, children: [], doms: [], ...handed(id, maker) })
+          const whole = own || inner ? null : handed(id, maker)
+          node = own ?? add({ ...(inner ? { id: inner, as: id } : whole ? { id: whole.id, as: whole.as, of: whole.of ?? whole } : { id }), parent: node, children: [], doms: [] })
           waiting = [...waiting, node]
+          // It is a block of its own as well, with a look that the component gives it.
+          const part = whole && partOf(whole.id, maker)
+          if (part) waiting = [...waiting, (node = add({ id: part, as: id, parent: node, children: [], doms: [] }))]
         }
         standing.set(maker, node!)
       }
@@ -259,7 +276,8 @@ export function isOpenNode(model: Model, node: TreeNode, entered: string | null)
 /** `<Button asChild><a/></Button>` is one thing on screen, the button. In a trigger the thing is what stands there. */
 export function isDressed(model: Model, node: TreeNode): boolean {
   const { parent } = model.elements[node.id]
-  const outer = parent !== null && node.parent?.id === parent ? model.elements[parent] : null
+  const around = node.parent?.of && node.as !== undefined ? node.parent.parent : node.parent
+  const outer = parent !== null && around?.id === parent ? model.elements[parent] : null
   return Boolean(outer?.props.asChild && !outer.bare)
 }
 
@@ -275,8 +293,11 @@ export function reachable(model: Model, node: TreeNode | null, entered: string |
 /** What a block is told where it stands on the page. One that its component hands all on to has been told that as well. */
 export function toldAt(model: Model, node: TreeNode): ElementInfo {
   let told = model.elements[node.id]
-  for (let n = node; n.as !== undefined && n.parent; n = n.parent) {
-    const { props, dynamic } = model.elements[n.parent.id]
+  for (let n = node, from = node.of ?? node.parent; n.as !== undefined && from; n = from, from = n.of ?? n.parent) {
+    if (from.id === n.id) continue
+    const el = model.elements[from.id]
+    const isPassed = (name: string) => !model.components[el.component ?? '']?.takes?.includes(name)
+    const [props, dynamic] = [Object.fromEntries(Object.entries(el.props).filter(([name]) => isPassed(name))), el.dynamic.filter(isPassed)]
     const kept = Object.entries(told.props).filter(([name]) => !dynamic.includes(name))
     told = { ...told, props: { ...Object.fromEntries(kept), ...props }, dynamic: [...new Set([...told.dynamic.filter((name) => !(name in props)), ...dynamic])] }
   }

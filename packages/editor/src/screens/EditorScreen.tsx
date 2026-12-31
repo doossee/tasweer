@@ -614,7 +614,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const within = (n: TreeNode) => (place ? chainOf(n).includes(place) : !chosen || chainOf(n).includes(chosen))
       const pressed = lineOf(model, reachable(model, hit, key), hit, true)
       const isPart = (n: TreeNode) => isTaken(model, frame!.tree, n, { key, block: null }, design.written)
-      let first = isApart ? undefined : (own.find((n) => n === part) ?? (pressed && within(pressed) ? pressed : null) ?? own.find((n) => within(n) && isPart(n)) ?? own.find(within) ?? own[0])
+      const { face } = model.components[key]
+      let first = isApart ? undefined : (own.find((n) => n === part) ?? (pressed && within(pressed) ? pressed : null) ?? own.find((n) => within(n) && (face ? n.id === face : isPart(n))) ?? own.find(within) ?? own[0])
       // A box that only holds a button is as large as that, and it is the button that is meant.
       while (first && first !== part && isHolder(first.doms[0], first.id)) {
         const inside = first.children.filter((n) => own.includes(n))
