@@ -119,6 +119,26 @@ class _PushState extends State<Push> {
   // What the code keeps apart is not taken from there.
   await assert.rejects(change(own, `Push(text: 'а', look: kLook)`, { '/bg': 'bg-Colors.red' }), /собирается в коде/)
 })
+test('библиотека, у которой в файле своё имя, стоит под ним и у настроек, которых там ещё не было', async () => {
+  await put(`class TagLook {
+  const TagLook({this.color, this.padding});
+  final Color? color;
+  final EdgeInsets? padding;
+}
+
+${widget('Tag', 'String! text, TagLook look', `Container(color: look?.color, padding: look?.padding, child: Text(text))`)}`, `const Tag(text: 'а')`)
+  for (const [page, changes, after] of [
+    [`const own.Tag(text: 'а')`, { '/p': 'p-12' }, `const own.Tag(text: 'а', look: own.TagLook(padding: EdgeInsets.all(12)))`],
+    [`Column(children: [own.Tag(text: 'а', look: own.TagLook(color: Colors.red)), const own.Tag(text: 'б')])`, { '/bg': 'bg-Colors.white', '/py': 'py-8' }, `Column(children: [own.Tag(text: 'а', look: own.TagLook(color: Colors.white, padding: const EdgeInsets.symmetric(vertical: 8))), const own.Tag(text: 'б')])`],
+  ]) {
+    lab.put(PAGE, pageWith(page, { imports: "import 'own.dart' as own;" }))
+    lab.project.load({ edits: [], sources: {} })
+    await lab.project.model()
+    await lab.project.stage({ type: 'class', target: lab.at(PAGE, 'Tag'), changes })
+    assert.ok(lab.code(PAGE).includes(`return ${after};`), lab.code(PAGE))
+    assert.equal(lab.code(PAGE).match(/^import .*own\.dart.*$/gm).length, 1)
+  }
+})
 
 test('виджет из другого своего виджета знает его вид', async () => {
   const own = BUTTON + widget('Danger', 'String! label, Color tone, double size = 8', `AppButton(label: label, background: tone, radius: size)`)

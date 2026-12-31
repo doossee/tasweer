@@ -21,6 +21,12 @@ test('в меню, таблицу и на место сообщения вход
   await assert.rejects(edited(MENU, move('Text', 0, (at) => ({ before: at('PopupMenuItem') }))), onlyThis('PopupMenuEntry'))
   await assert.rejects(edited(MENU, wrap('PopupMenuItem')), noWrap('PopupMenuEntry'))
   await assert.rejects(edited(MENU, (at) => ({ type: 'insert', place: { after: at('PopupMenuItem') }, block: 'text' })), onlyThis('PopupMenuEntry'))
+  // Functions ask for something too, those of Flutter and those that a class of the app has for everybody.
+  await assert.rejects(edited(`ElevatedButton(onPressed: () => showMenu(context: context, items: [PopupMenuItem(value: 1, child: Text('а'))]), child: Text('меню'))`, wrap('PopupMenuItem')), noWrap('PopupMenuEntry'))
+  const toast = { files: { 'lib/toast.dart': `import 'package:flutter/material.dart';\n\nclass Toast {\n  static void show(String text, {Icon? icon, Widget? more}) {}\n}\nvoid warn(Icon icon) {}\n` }, imports: `import 'toast.dart';` }
+  const said = `ElevatedButton(onPressed: () { Toast.show('а', icon: Icon(Icons.home), more: Text('да')); warn(Icon(Icons.home)); }, child: Text('ещё'))`
+  for (const nth of [0, 1]) await assert.rejects(edited(said, wrap('Icon', nth), toast), noWrap('Icon'))
+  assert.match((await edited(said, wrap('Text'), toast)).code(PAGE), /more: Row\(/)
   // What is of the same kind goes in, and what is in an item is a widget like others.
   assert.match(await shownBy(MENU, move('PopupMenuItem', 1, (at) => ({ before: at('PopupMenuItem') }))), /убрать.*изменить/)
   assert.match(await shownBy(MENU, wrap('Text', 1)), /PopupMenuItem\(value: 1, child: Row\([^()]*\[Text\('изменить'\)\]\)\)/)
@@ -42,6 +48,33 @@ test('в меню, таблицу и на место сообщения вход
   await assert.rejects(edited(cards, move('Text', 0, (at) => ({ after: at('Card') }))), onlyThis('Card'))
   await assert.rejects(edited(cards, wrap('Card')), noWrap('Card'))
   assert.match(await shownBy(cards, move('Card', 0, (at) => ({ after: at('Card', 1) }))), /<Card>\[Card\(\), Card\(child: Text\('б'\)\)\]/)
+})
+
+test('обёртка берёт с собой то, что вызвано у блока, если у неё самой есть поле с таким именем', async () => {
+  const files = { 'lib/wraps.dart': `import 'package:flutter/material.dart';\n\nextension Wraps on Widget {\n  Widget padding({double all = 0}) => Padding(padding: EdgeInsets.all(all), child: this);\n  Widget center() => Center(child: this);\n}\n` }
+  const wrapped = async (widget, kind) => (await edited(widget, wrap('Text', 0, kind), { files, imports: "import 'wraps.dart';" })).code(PAGE).match(/return ([\s\S]*?);\n/)[1].replace(/\s*\n\s*/g, ' ')
+  // A `Container` has a `padding` of its own, which nobody can call.
+  assert.equal(await wrapped(`Text('а').padding(all: 8)`, 'box'), `Container( padding: const EdgeInsets.all(AppSpacing.md), child: Text('а').padding(all: 8), )`)
+  assert.equal(await wrapped(`Text('а').center().padding(all: 8)`, 'box'), `Container(padding: const EdgeInsets.all(AppSpacing.md), child: Text('а')).center().padding(all: 8)`)
+  assert.equal(await wrapped(`Text('а').padding(all: 8)`, 'row'), `Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Text('а')]).padding(all: 8)`)
+})
+
+test('список, из которого ушёл последний блок, сам говорит, для чего он, если этого не говорит код вокруг', async () => {
+  const menu = `PopupMenuButton<int>(itemBuilder: (context) => items)`
+  for (const [line, widget, tag, after] of [
+    [`final items = [Text('а')];`, 'Column(children: items)', 'Text', 'final items = <Widget>[];'],
+    [`final items = const [Text('а')];`, 'Column(children: items)', 'Text', 'final items = const <Widget>[];'],
+    [`final items = [PopupMenuItem(value: 1, child: Text('а'))];`, menu, 'PopupMenuItem', 'final items = <PopupMenuEntry>[];'],
+    [`final List<Widget> items = [Text('а')];`, 'Column(children: items)', 'Text', 'final List<Widget> items = [];'],
+    [`final items = <Widget>[Text('а')];`, 'Column(children: items)', 'Text', 'final items = <Widget>[];'],
+    ['', `Column(children: [Text('а')].toList())`, 'Text', 'Column(children: <Widget>[].toList())'],
+    ['', `Column(children: ['а'].expand((one) => [Text(one)]).toList())`, 'Text', 'expand((one) => <Widget>[]).toList()'],
+    ['', `Column(children: [...['а'].expand((one) => [Text(one)])])`, 'Text', 'expand((one) => [])'],
+    [`items() => [Text('а')];`, 'Column(children: items())', 'Text', 'items() => <Widget>[];'],
+    [`List<Widget> items() => [Text('а')];`, 'Column(children: items())', 'Text', 'List<Widget> items() => [];'],
+    [`final items = [...[Text('а')], Icon(Icons.home)];`, 'Column(children: items)', 'Text', 'final items = [...<Widget>[], Icon(Icons.home)];'],
+    ['', `Column(children: [Text('а')])`, 'Text', 'Column(children: [])'],
+  ]) assert.ok((await edited(widget, remove(tag), { before: `    ${line}\n` })).code(PAGE).includes(after), `${line}${widget}`)
 })
 
 test('часть прокручиваемой страницы остаётся её частью, а пункт нижней панели стоит только в ней', async () => {
@@ -72,6 +105,7 @@ test('то же видно и там, где блок стоит отдельн�
     [page('', `    final names = ['а', 'б'];\n    return TabBar(tabs: names.map<Tab>((name) => Tab(text: name)).toList());`), 'Tab', 'Tab'],
     [page('', `    final bar = AppBar(title: Text('верх'));\n    return Scaffold(appBar: bar, body: Text('низ'));`), 'AppBar', sized],
     [page('', `    final tabs = <Tab>[];\n    tabs.add(Tab(text: 'а'));\n    return TabBar(tabs: tabs);`), 'Tab', 'Tab'],
+    [page('', `    final items = [PopupMenuItem(value: 1, child: Text('а'))];\n    return PopupMenuButton<int>(itemBuilder: (context) => items);`), 'PopupMenuItem', 'PopupMenuEntry'],
   ]) await assert.rejects(edited(code, wrap(tag)), noWrap(name), code)
   // Nobody says here that it has to be a tab.
   assert.equal(await shownBy(`TabBar(tabs: [Tab(text: 'а')])`, wrap('Tab')), `TabBar(tabs: [Row(mainAxisSize: MainAxisSize.min, spacing: AppSpacing.md, children: [Tab(text: 'а')])])`)

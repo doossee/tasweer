@@ -16,8 +16,8 @@ import { listIn, roomsIn } from './lists.js'
 import { isLone, isPicking, isSideways } from './lone.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart } from './module.js'
-import { freeNames, renames } from './names.js'
-import { narrowAt, narrowIn, widen } from './narrow.js'
+import { freeNames, references, renames } from './names.js'
+import { isTyped, narrowAt, narrowIn, widen } from './narrow.js'
 import { withOwn } from './own.js'
 import { isLed, withPairs } from './pairs.js'
 import { Pen } from './pen.js'
@@ -383,10 +383,23 @@ const isFilling = ({ tag, node }) => FILLS.test(tag) && node.args.list.length > 
 const isForeign = ({ thing }) => !OF_FLUTTER.test(thing.unit.path) && !thing.unit.path.startsWith(`${librariesNow().root}/`)
 /** The room that a block has to itself among others, and takes along. */
 const roomAt = (mod, element, as) => (isLone(mod, element) ? null : spacedFor(mod, listedAt(element), gapAt(mod, element.whole, element.way), as))?.leaving([element.whole, element.whole]) ?? { items: [] }
+/** A list that is left empty has to say what it is for, where the code around it does not: `final rows = []` could hold anything, and fits nowhere. */
+function nameEmpty(s, mod, { way, listNode, thing, node }) {
+  const around = way.slice(0, way.indexOf(listNode) + 1)
+  if (listNode.types || isTyped(around)) return
+  const { name: asked = '' } = narrowAt([...around, node], placeIn(mod, way)) ?? {}
+  const { name, prefix } = madeIn(node)
+  const own = librariesNow().libraries.sortOf(thing) === 'widget' ? 'Widget' : prefix ? `${prefix}.${name}` : name
+  s.appendLeft(listNode.open, `<${/^\w+$/.test(asked) ? asked : own}>`)
+}
 /** Leaves its place in the code. What has to hold something gets something that nobody sees. */
 function takeOut(s, mod, element, isNear = false, as = undefined) {
   const { whole, listNode, slot, way } = element
-  if (listNode && (!isLone(mod, element) || isNear)) return remove(s, mod, rowOf(listNode), whole, ...roomAt(mod, element, as).items)
+  if (listNode && (!isLone(mod, element) || isNear)) {
+    const gone = [whole, ...roomAt(mod, element, as).items]
+    if (listNode.list.every((item) => gone.includes(item))) nameEmpty(s, mod, element)
+    return remove(s, mod, rowOf(listNode), ...gone)
+  }
   if (listNode) {
     const node = placedIn(element)
     return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
@@ -439,6 +452,19 @@ function withActs(element) {
 function boxedIn(mod, element) {
   const inner = /^Sliver(ToBoxAdapter|FillRemaining|Padding|SafeArea|Opacity)$/.test(element.tag) ? [...mod.elements.values()].find(({ slot }) => slot?.holder === element && /^(child|sliver)$/.test(slot.attr.name)) : null
   return inner ? boxedIn(mod, inner) : element
+}
+
+/**
+ * What of a block goes into a new widget around it: the block itself, or that with what is called on it. `Text('a').padding(all: 8)` asks an extension, and in a box it would ask the box, which has a padding of its own.
+ * @param {string} kind the class of the new widget
+ */
+function calledOn(mod, { node, way }, kind) {
+  const { libraries } = librariesNow()
+  const thing = libraries.find(mod.unit, kind)
+  const own = new Set(thing ? libraries.toldBy(thing).map(({ name }) => name) : [])
+  let piece = node
+  for (let i = way.indexOf(node); way[i - 1]?.type === 'Member' && way[i - 1].value === piece && way[i - 2]?.callee === way[i - 1] && own.has(way[i - 1].name); i -= 2) piece = way[i - 2]
+  return piece
 }
 
 /** Whether a condition still has something to show when this block is gone. */
@@ -672,8 +698,8 @@ const change = {
     const kind = /\bflex-col\b/.test(edit.classes) ? 'Column' : /\bflex\b/.test(edit.classes) ? 'Row' : 'Container'
     const id = bornId(mod.file, edit.uid)
     const name = `${kind}${markOf(id)}`
-    const items = isAlone ? [first.node] : run(movable(mod, edit.id), movable(mod, edit.last))
-    const own = [...mod.elements.values()].filter((el) => items.includes(isAlone ? el.node : el.whole))
+    const items = isAlone ? [calledOn(mod, first, kind)] : run(movable(mod, edit.id), movable(mod, edit.last))
+    const own = isAlone ? [first] : [...mod.elements.values()].filter((el) => items.includes(el.whole))
     if (own.some(isSliver)) throw new EditError('Части прокручиваемой страницы в ряд не собрать.')
     const up = above(first.way, items[0])
     const narrow = narrowAt([...up, items[0]], placeIn(mod, up))
@@ -687,7 +713,7 @@ const change = {
     const isWide = !isAlone && own.some((el) => el.around.length)
     return inSteps(mod, (s) => {
       if (isOther) widen(s, narrow)
-      const from = isAlone ? first.node.start : startOf(mod, items[0])
+      const from = isAlone ? items[0].start : startOf(mod, items[0])
       const end = items.at(-1).end
       const code = new MagicString(mod.code)
       if (kind === 'Container') {
@@ -756,7 +782,11 @@ function withImports(before, now) {
   const fresh = freeNames(now.ast).filter((name) => isFromFar(name) && !known.has(name))
   // A size that grows with the screen has no name to be found by, and comes from a package all the same.
   if (isCounted(now.code) && !isCounted(before.code) && librariesNow().homes?.('ScreenUtil')) fresh.push('ScreenUtil')
-  return fresh.length ? inSteps(now, (s, mod) => void addImports(s, mod, lackOf(mod, fresh.join(' ')))) : now
+  return fresh.length ? inSteps(now, (s, mod) => {
+    const locals = addImports(s, mod, lackOf(mod, fresh.join(' ')))
+    // The file may have the library already, by a name of its own: `badges.BadgeStyle`.
+    for (const { name, start, end } of references(mod.ast)) if ((locals.get(name) ?? name) !== name) s.overwrite(start, end, locals.get(name))
+  }) : now
 }
 
 /** What the code has known of its names, it knows after an edit as well. */

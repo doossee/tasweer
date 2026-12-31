@@ -73,6 +73,16 @@ const isStyle = (type) => type?.name === 'TextStyle' && !type.maybe
 /** What a constructor says to the class before. */
 const handedBy = ({ starts }) => starts.find(({ value }) => value?.type === 'Call' && [value.callee.type, value.callee.value?.type].includes('Super'))?.value
 
+const codes = new WeakMap()
+/** The code of a thing of another file, read anew: only its name is kept, and what it can be told. */
+const codeOf = (thing, type) => {
+  if (!codes.has(thing)) codes.set(thing, read(thing.unit.code).file.list.find((line) => line.type === type && line.name === thing.name) ?? null)
+  return codes.get(thing)
+}
+export const functionOf = (thing) => codeOf(thing, 'NamedFunction')
+/** A function that a class has for everybody, `Toast.show(…)`. */
+export const methodOf = (thing, name) => codeOf(thing, 'Class')?.list.find((line) => line.type === 'Method' && line.name === name && line.words.has('static')) ?? null
+
 /** The code of Flutter itself. Newer apps take Material from a package of its own, which has its version in its name. */
 export const OF_FLUTTER = /\/(packages\/flutter|(material|cupertino)_ui(-[\w.+-]+)?)\/lib\//
 

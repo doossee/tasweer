@@ -192,6 +192,8 @@ class Section extends StatelessWidget {
   final List<Widget>? children;
 }
 
+Future<T?> showMenu<T>({required BuildContext context, required List<PopupMenuEntry<T>> items}) async => null;
+
 abstract class PopupMenuEntry<T> extends StatefulWidget {
   const PopupMenuEntry({super.key});
 }

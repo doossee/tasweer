@@ -2,13 +2,13 @@
 // the room that there is, and where that has no end the app stops. So the code is looked through for both sides of it: what becomes of a widget without an end, and
 // whether there is one in a place. Along `x` it is the width, and along `y` the height.
 import { children } from '../nodes.js'
-import { OF_FLUTTER } from './libraries.js'
+import { functionOf, OF_FLUTTER } from './libraries.js'
 import { AROUND } from './look.js'
 import { librariesNow } from './module.js'
 import { madeBy } from './names.js'
 import { codeOf, keyOf, scanOf, treeOf } from './uses.js'
 import { argOf, bare, chosenIn, madeIn, numberOf, placesOf, valueOf } from './values.js'
-import { functionOf, ways } from './ways.js'
+import { ways } from './ways.js'
 
 /**
  * @typedef {'x' | 'y'} Axis

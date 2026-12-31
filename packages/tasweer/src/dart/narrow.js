@@ -1,7 +1,7 @@
 // What a place in the code asks for. Most of them take any widget, but a menu takes only its items, `showSnackBar` a bar, and what `Tab build()` gives has to be a tab.
 import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
-import { kindOf } from './libraries.js'
+import { functionOf, kindOf, methodOf } from './libraries.js'
 import { madeBy } from './names.js'
 import { bare, madeIn, madeOnce, placesOf, typeAround } from './values.js'
 
@@ -48,13 +48,17 @@ function toldTo(way, i, at) {
   if (made?.name) {
     let thing = at.libraries.find(at.scope, made.name, made.prefix)
     if (thing?.sort === 'type' && thing.kind) thing = at.libraries.find(thing.unit, thing.kind.name, thing.kind.prefix)
-    const kind = thing?.ways?.has(made.way) ? mine(at.libraries.toldBy(thing, made.way))?.kind : null
+    if (thing?.sort !== 'class') return null
+    if (!thing.ways.has(made.way)) return typed(mine(methodOf(thing, made.way)?.params.list)?.of, thing.unit)
+    const { kind } = mine(at.libraries.toldBy(thing, made.way)) ?? {}
     return kind ? { kind, unit: thing.unit } : null
   }
   const { callee } = call
   if (callee.type === 'Name') {
     const home = way.findLast((node) => ['File', 'Class', 'Block'].includes(node.type) && node.list.some((line) => /^(NamedFunction|Method)$/.test(line.type) && line.name === callee.name))
-    return typed(mine(home?.list.find((line) => line.name === callee.name).params?.list)?.of, at.scope)
+    const far = home ? null : at.libraries.find(at.scope, callee.name)
+    const { params } = home?.list.find((line) => line.name === callee.name) ?? (far?.sort === 'function' && functionOf(far)) ?? {}
+    return typed(mine(params?.list)?.of, far?.unit ?? at.scope)
   }
   if (callee.type !== 'Member' || arg.name) return null
   if (Object.hasOwn(ASKED, callee.name)) return { kind: { name: ASKED[callee.name], prefix: null, args: [], maybe: false }, unit: at.scope }
@@ -87,16 +91,18 @@ function* usesOf(name, way, isHome = true) {
   if (!isHome && madeBy(node).has(name)) return
   for (const child of children(node)) yield* usesOf(name, [...way, child], false)
 }
-/** `final bar = AppBar(…);` tells no type: then it is what the places ask for that the name is used in. */
+/** `final bar = AppBar(…);` tells no type, and neither does `final items = [PopupMenuItem(…)];`: then it is what the places ask for that the name is used in. */
 function askedOf(way, i, at) {
   const { deep = 0 } = at
   const made = madeIn(way[i])
-  if (deep > 2 || !made?.name) return null
+  const isList = bare(way[i]).type === 'List'
+  if (deep > 2 || !(made?.name || isList)) return null
   const inner = { ...at, deep: deep + 1 }
   for (const use of usesOf(way[i - 1].name, way.slice(0, i - 2))) {
     // What is asked of the thing itself, `bar.preferredSize`, only its own class has for sure.
+    if (isList && use.at(-2).type === 'Member') continue
     const asked = use.at(-2).type === 'Member' ? { kind: { name: made.name, prefix: made.prefix, args: [], maybe: false }, unit: at.scope } : plain(kindAt(use, use.length - 1, inner), inner)
-    if (narrow(asked, at)) return asked
+    if (narrow(isList ? plain(inside(asked), at) : asked, at)) return asked
   }
   return null
 }
@@ -134,6 +140,33 @@ function kindAt(way, i, at) {
     case 'Assign': return up.right === node && ['Name', 'Member'].includes(up.left.type) && (up.left.type === 'Name' || up.left.value.type === 'This') ? typed(typeAround(up.left.name, { ...at, way: way.slice(0, i) }), at.scope) : null
   }
   return null
+}
+
+/**
+ * Whether the code around a place says of what type a thing is there. A list goes by what is in it where nothing does: `final rows = […]`, `[…].toList()`, and what a function gives that tells no type.
+ * @param {object[]} way all that stands around the place, and what is there
+ */
+export function isTyped(way) {
+  const [up, node] = way.slice(-2)
+  const around = way.slice(0, -1)
+  switch (up?.type) {
+    case 'Brackets': case 'Const': case 'Choice': case 'IfElement': case 'ForElement': case 'Spread': return isTyped(around)
+    case 'Case': return isTyped(way.slice(0, -2))
+    case 'List': return Boolean(up.types) || isTyped(around)
+    case 'Cascade': return up.value !== node || isTyped(around)
+    case 'Member': case 'Index': return up.value !== node
+    case 'Binary': return up.sign !== '+' || up.left !== node
+    case 'Made': return Boolean(way.at(-3).of)
+    case 'Gives': case 'Return': {
+      const i = way.findLastIndex((one) => FUNCTION.test(one.type))
+      const { type, returns } = way[i]
+      if (type !== 'Function') return Boolean(returns)
+      // `names.expand((name) => […])` gives what the function does.
+      const call = way[i - 1].type === 'Arg' ? way[i - 3] : null
+      return isTyped(way.slice(0, /^(map|expand|generate)$/.test(call?.callee.name) && !call.types ? i - 2 : i + 1))
+    }
+  }
+  return true
 }
 
 /** Whether a class is another one, or made of it. */
