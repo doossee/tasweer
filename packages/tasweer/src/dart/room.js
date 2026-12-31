@@ -121,9 +121,11 @@ function behind(e, site) {
     const value = isFar ? thing?.fixed?.get(of.name)?.value : thing?.sort === 'value' ? thing.value : null
     return value ? [{ node: valueOf(value).node, site: { unit: thing.unit, scan: null, told: NONE } }] : null
   }
-  const own = thing?.sort === 'function' ? functionOf(thing) : null
-  if (!own) return null
-  const inner = { unit: thing.unit, scan: scanOf(own), told: NONE }
+  // `Gaps.of(48)` is a function that a class of the app keeps.
+  const home = isFar && thing && !OF_FLUTTER.test(thing.unit.path) ? codeOf(thing)?.own : null
+  const own = home ? (home.made.get(of.name)?.[0].node ?? null) : thing?.sort === 'function' ? functionOf(thing) : null
+  if (!own?.params) return null
+  const inner = { unit: thing.unit, scan: home ?? scanOf(own), told: NONE }
   return given(own.body, { ...inner, told: toldBy(own, e, site, inner) })
 }
 
@@ -250,8 +252,8 @@ const CASES = /^(when|maybeWhen|whenOrNull|map|maybeMap|mapOrNull|fold|match)$/
 
 // --- Sizes ------------------------------------------------------------------------------------------------------------------------
 
-/** What a size may come to: a number, Infinity for one without an end, NaN for one that only the app knows, and null where there is none. */
-function sizesOf({ node, site }) {
+/** What a size may come to: a number, Infinity for one without an end, NaN for one that only the app knows, and null where there is none. @param {Value} value */
+export function sizesOf({ node, site }) {
   const e = bare(node)
   const of = (one) => sizesOf({ node: one, site })
   switch (e?.type) {
@@ -316,7 +318,7 @@ function boundsOf({ node, site }, axis) {
 // --- What becomes of a widget -----------------------------------------------------------------------------------------------------
 
 /** @returns {Widget | null} */
-function widgetOf(call, { unit, abroad }) {
+export function widgetOf(call, { unit, abroad }) {
   const { libraries } = librariesNow()
   const made = madeIn(call)
   if (!made?.name) return null
@@ -342,7 +344,7 @@ function asking(call, { how, name: tag }, site) {
     things: (name = 'children') => (value(name) ? thingsIn(value(name)) : []),
   }
 }
-const sideBy = (axis) => (axis === 'x' ? 'width' : 'height')
+export const sideBy = (axis) => (axis === 'x' ? 'width' : 'height')
 /** Along which axis something goes that is told it by a name. */
 const alongIn = (d, name, usual) => ({ horizontal: 'x', vertical: 'y' })[d.chosen(name)] ?? usual
 
@@ -508,6 +510,13 @@ function shownBy(widget, call, site) {
     }
   }
   return null
+}
+
+/** What stands for something in the code: behind a name, in a function of the app that is called there, or in a widget with code of its own. @param {Value} value @returns {Value[] | null} */
+export function behindIt({ node, site }) {
+  const e = bare(node)
+  const widget = widgetOf(e, site)
+  return follow(() => (!widget ? behind(e, site) : OF_FLUTTER.test(widget.thing.unit.path) ? null : shownBy(widget, e, site)), null)
 }
 
 /** Widgets that are looked through just now: one may stand in itself. */

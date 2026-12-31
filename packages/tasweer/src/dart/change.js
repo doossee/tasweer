@@ -7,11 +7,12 @@ import { setPhrase } from '../locales.js'
 import { children } from '../nodes.js'
 import { brokenBy } from './asserts.js'
 import { inForm, isMany, NOTHING, shownIn } from './forms.js'
+import { gapOf, kindOfBlock, spacedFor } from './gaps.js'
 import { iconNamed, isFixedIcon, placeFor, setBy, widgetFor, widgetOf } from './icons.js'
 import { addImports, isFromFar, lackOf, nameConstants, stringOf } from './imports.js'
-import { markOf, written } from './lex.js'
+import { MARKED, markOf, written } from './lex.js'
 import { OF_FLUTTER } from './libraries.js'
-import { listIn } from './lists.js'
+import { listIn, roomsIn } from './lists.js'
 import { isLone, isPicking, isSideways } from './lone.js'
 import { redress } from './look.js'
 import { CONTENT, librariesNow, parseDart } from './module.js'
@@ -23,6 +24,7 @@ import { Pen } from './pen.js'
 import { repicture } from './pictures.js'
 import { reach } from './reach.js'
 import { KIND, kindsOf, tellWithin, turn, withinOf } from './ready.js'
+import { mainOf, sideBy, siteOf } from './room.js'
 import { insert, isTall, indented, noteOf, remove, rowOf, startOf } from './rows.js'
 import { spotFor } from './spots.js'
 import { withRoom } from './stand.js'
@@ -43,6 +45,10 @@ import { ways } from './ways.js'
  * @property {boolean} [isSliver] a part of a page that scrolls, and not a widget like others
  * @property {boolean} [isMany] only a list can hold it
  * @property {(place: import('./narrow.js').Narrow) => boolean} [isFit] whether it is what a place asks for that not every widget can stand in
+ * @property {import('./gaps.js').Gap | null} [gap] set where all that it does is to keep others apart
+ * @property {string | null} [kind] what it is, whatever only stands around it
+ * @property {{ run: import('./gaps.js').Run, things?: { code: Block['code'], note: string }[], as: { areLines: boolean, isRuled: boolean } }} [own] the room that it had among the same blocks, with
+ * the `things` of it when they come along, and `as` what these blocks have been then
  */
 
 function need(mod, id) {
@@ -61,9 +67,15 @@ function movable(mod, id) {
 /** What is around a block, without the block. */
 const above = (way, node) => way.slice(0, way.indexOf(node))
 const isFlex = (tag) => /^(Row|Column|Flex)$/.test(tag)
+/** Along which axis a row or a column goes. */
+const mainBy = (tag) => (tag === 'Row' ? 'x' : 'y')
 const isSliver = ({ tag, thing }) => tag.startsWith('Sliver') || Boolean(thing.parent && librariesNow().isSliver?.(thing))
 
 const holderOf = (mod, { parent }) => (parent ? mod.elements.get(parent) : null)
+/** The list that a block stands in, with all that is around it. */
+const listedAt = ({ way, listNode, holds }) => ({ list: listNode, way: [...above(way, listNode), listNode], holder: holds })
+/** What a thing in a file does when it only keeps others apart. */
+const gapAt = (mod, node, way, abroad) => gapOf({ node, site: siteOf(way, { unit: mod.unit, abroad }) })
 
 /** What says how a block stands among others has a meaning only for some of them: `Expanded` in a row, `Positioned` in a stack. */
 function fitsThere(call, from, to) {
@@ -141,6 +153,8 @@ export function blockOf(mod, element, { mod: there, place }, names = new Map(), 
     isMany: isMany(whole),
     isFit: fits(mod, whole),
     isSliver: all.some(isSliver),
+    gap: gapAt(mod, whole, way),
+    kind: kindOfBlock(whole),
   }
 }
 
@@ -174,6 +188,8 @@ function newBlock(mod, code, names, needs = [], isOurs = false) {
     isMany: isMany(node),
     isFit: fits(mod, node, brought),
     isSliver: /^Sliver/.test(madeIn(node)?.name),
+    gap: gapAt(mod, node, [], brought),
+    kind: kindOfBlock(node),
   }
 }
 
@@ -212,6 +228,60 @@ const SCREEN = /^(Scaffold|Cupertino(Page|Tab)Scaffold)$/
 /** What stands in a place of its own, without the condition that says whether that place is there: `if (isAdmin) AdminPage()`. */
 const placedIn = ({ listNode, whole, unitNode, top }, node = whole ?? unitNode) => (listNode && node.type === 'IfElement' ? top : node)
 
+/**
+ * What keeps blocks apart, for another place in the same row.
+ * @param {import('./gaps.js').Listed} listed
+ * @param {(() => string)} [born] gives addresses for copies, or the page would take one for the block that comes with it. A copy hangs on nothing, `if (isOpen) SizedBox(height: 8)`.
+ */
+const roomsOf = (mod, { list, way }, { items }, born) => items.map((item) => ({
+  note: born ? '' : noteOf(mod, rowOf(list), item),
+  code: (isFixed) => {
+    const s = born ? copyOf(mod, item) : new MagicString(mod.code)
+    const node = born && item.type === 'IfElement' && !item.no ? item.yes : item
+    sayConst(s, mod, node, Boolean(fixedBy(way)), isFixed)
+    const text = pieceOf(s, mod, born ? node.start : startOf(mod, item), node.end)
+    return born ? text.replace(MARKED, () => markOf(born())) : text
+  },
+}))
+/** Puts things into a list, one after another. @param {{ code: string, note?: string }[]} things each with what stands at the end of its line */
+function insertAll(s, mod, row, at, things) {
+  const hasLines = isTall(mod, row) || things.some(({ code, note = '' }) => code.includes('\n') || note.includes('//'))
+  const last = things.at(-1)
+  insert(s, mod, row, at, things.slice(0, -1).map(({ code, note = '' }) => `${code},${note}${hasLines ? '\n' : ' '}`).join('') + last.code, last.note)
+}
+/**
+ * A list as it is for something that is put there. A line is a block like others when it comes itself, and when something is to stand on the other side of it.
+ * @param {import('./gaps.js').Gap | null} gap what comes, when it only keeps others apart
+ * @param {object | null} goal the thing that it is put to
+ * @param {'before' | 'after'} side
+ * @param {object} [whole] what comes, when it stands in that list already
+ */
+function rowFor(mod, listed, gap, goal, side, whole) {
+  const row = spacedFor(mod, listed, gap)
+  const isOver = row && !gap && goal && !row.isRuled && gapAt(mod, goal, listed.way)?.isLine && (row.isBeyond(goal, side) || (whole && row.isThere(whole, goal, side)))
+  return isOver ? spacedFor(mod, listed, gap, { areLines: true }) : row
+}
+/**
+ * Puts a block into a list, as far from its new neighbours as they are from each other.
+ * @param {import('./gaps.js').Listed} listed
+ * @param {object | null} goal the thing that it is put to, or null for the first one or the last one there
+ * @param {'before' | 'after'} side
+ * @param {Block} block
+ */
+function among(s, mod, edit, listed, goal, side, block) {
+  const { list, way } = listed
+  const isFixed = fixedFor(s, mod, way, block)
+  const row = isLone(mod, { listNode: list, way }) ? null : block.own ? spacedFor(mod, listed, block.gap, block.own.as) : rowFor(mod, listed, block.gap, goal, side)
+  const to = goal ?? (side === 'before' ? row?.blocks[0] : row?.blocks.at(-1))
+  const thing = { code: block.code(isFixed, 'one of many'), note: block.note }
+  if (!row || !to) return void insertAll(s, mod, rowOf(list), goal ? list.list.indexOf(goal) + (side === 'after' ? 1 : 0) : side === 'before' ? 0 : list.list.length, [thing])
+  const { at, before, after } = row.arriving(to, side, { kind: block.kind, own: block.own?.run, isCopy: !block.own?.things })
+  let n = 0
+  const born = () => bornId(mod.file, edit.uid, 2000 + n++)
+  const [first, last] = [before, after].map((run) => ((run === block.own?.run && block.own.things) || roomsOf(mod, listed, run, born)).map(({ code, note }) => ({ code: code(isFixed), note })))
+  insertAll(s, mod, rowOf(list), at, [...first, thing, ...last])
+}
+
 /** Puts a block beside another one. What holds only one thing gets something that holds both. */
 function beside(s, mod, edit, goal, side, block, n = 0) {
   const { listNode, slot, way } = goal
@@ -219,10 +289,9 @@ function beside(s, mod, edit, goal, side, block, n = 0) {
   const piece = suited(mod, edit, block, /^slivers?$/.test(attr?.name))
   if (listNode && (!isLone(mod, goal) || edit.isNear)) {
     const { unitNode } = goal
-    const up = [...above(way, listNode), listNode]
-    checkFit(s, narrowAt([...up, unitNode], placeIn(mod, up)), piece)
-    const isFixed = fixedFor(s, mod, up, piece)
-    return void insert(s, mod, rowOf(listNode), listNode.list.indexOf(unitNode) + (side === 'after' ? 1 : 0), piece.code(isFixed, 'one of many'), piece.note)
+    const listed = listedAt(goal)
+    checkFit(s, narrowAt([...listed.way, unitNode], placeIn(mod, listed.way)), piece)
+    return among(s, mod, edit, listed, unitNode, side, piece)
   }
   if (SCREEN.test(goal.tag)) throw new EditError('Это весь экран целиком, рядом с ним ничего не поставить. Выберите место внутри него.')
   const kind = slot?.holder?.told.find((t) => t.name === attr.name)?.kind?.name
@@ -277,10 +346,7 @@ function within(s, mod, edit, goal, side, block) {
   const at = placeIn(mod, way)
   // A list may say itself what it holds, `<LabeledRadio>[…]`.
   checkFit(s, isList && value ? narrowAt([...way, node.args, arg, value, null], at) : narrowIn(goal, name, isList, at), piece)
-  if (isList && value) {
-    const isFixed = fixedFor(s, mod, [...way, node.args, arg, value], piece)
-    return void insert(s, mod, rowOf(value), side === 'first' ? 0 : value.list.length, piece.code(isFixed, 'one of many'), piece.note)
-  }
+  if (isList && value) return among(s, mod, edit, { list: value, way: [...way, node.args, arg, value], holder: goal }, null, side === 'first' ? 'before' : 'after', piece)
   if (value && !isNothing(value)) {
     // What takes blocks itself has a place for one more, and then nothing has to stand around both.
     const held = [...mod.elements.values()].find((el) => el.slot?.attr === arg && el.whole && bare(el.whole) === el.top)
@@ -315,10 +381,12 @@ const FILLS = /^((Raw)?GestureDetector|InkWell|InkResponse|MouseRegion|Listener|
 const isFilling = ({ tag, node }) => FILLS.test(tag) && node.args.list.length > 1 && !['width', 'height'].every((name) => argOf(node, name))
 /** A widget of a package may ask for what it holds only once the app runs, `BlocProvider(create: …)`. */
 const isForeign = ({ thing }) => !OF_FLUTTER.test(thing.unit.path) && !thing.unit.path.startsWith(`${librariesNow().root}/`)
+/** The room that a block has to itself among others, and takes along. */
+const roomAt = (mod, element, as) => (isLone(mod, element) ? null : spacedFor(mod, listedAt(element), gapAt(mod, element.whole, element.way), as))?.leaving(element.whole) ?? { items: [] }
 /** Leaves its place in the code. What has to hold something gets something that nobody sees. */
-function takeOut(s, mod, element, isNear = false) {
+function takeOut(s, mod, element, isNear = false, as = undefined) {
   const { whole, listNode, slot, way } = element
-  if (listNode && (!isLone(mod, element) || isNear)) return remove(s, mod, rowOf(listNode), whole)
+  if (listNode && (!isLone(mod, element) || isNear)) return remove(s, mod, rowOf(listNode), whole, ...roomAt(mod, element, as).items)
   if (listNode) {
     const node = placedIn(element)
     return void s.overwrite(node === whole ? startOf(mod, whole) : node.start, node.end, (fixedBy(above(way, node)) ? '' : 'const ') + NOTHING)
@@ -329,6 +397,23 @@ function takeOut(s, mod, element, isNear = false) {
   checkGone(mod, way, attr.value)
   const word = fixedBy(above(way, attr)) ? '' : 'const '
   s.overwrite(attr.value.start, attr.value.end, word + (attr.name === 'sliver' ? 'SliverToBoxAdapter()' : NOTHING))
+}
+
+/**
+ * The room that goes along with a block to another place among the same ones.
+ * @param {import('./gaps.js').Gap | null} gap what the block is, when it only keeps others apart itself
+ * @param {{ goal: object, side: 'before' | 'after' } | null} to the thing that it is put to
+ * @returns {Block['own'] | null} null when it stands there already
+ */
+function roomFor(mod, element, gap, to) {
+  if (isLone(mod, element)) return undefined
+  const { whole } = element
+  const listed = listedAt(element)
+  const row = rowFor(mod, listed, gap, to?.goal, to?.side, whole)
+  if (!row) return undefined
+  if (to && row.isThere(whole, to.goal, to.side)) return null
+  const run = row.leaving(whole)
+  return { run, things: roomsOf(mod, listed, run), as: row }
 }
 
 /** What only stands around something else: without that nobody sees it. */
@@ -520,13 +605,15 @@ const change = {
       if (target === whole && !place.into) return mod
       throw new EditError('Блок нельзя положить внутрь него самого.')
     }
-    // It stands there already.
-    if (!place.into && listNode && goal.listNode === listNode && goal.unit - element.unit === (place.before ? 1 : -1)) return mod
-    const { names, open } = reach(mod, whole, mod, place)
-    const block = blockOf(mod, element, { mod, place }, names, open)
     // Pages may change places among themselves.
     const isNear = !place.into && Boolean(listNode) && goal.listNode === listNode
-    return inSteps(mod, (s, now) => takeOut(s, now, need(now, id), isNear), (s, now) => put(s, now, { ...edit, isNear }, block))
+    // It stands there already.
+    if (isNear && goal.unit - element.unit === (place.before ? 1 : -1)) return mod
+    const { names, open } = reach(mod, whole, mod, place)
+    const block = blockOf(mod, element, { mod, place }, names, open)
+    if (isNear || goal.node === element.holds?.node) block.own = roomFor(mod, element, block.gap, isNear ? { goal: goal.unitNode, side: place.before ? 'before' : 'after' } : null)
+    if (block.own === null) return mod
+    return inSteps(mod, (s, now) => takeOut(s, now, need(now, id), isNear, block.own?.as), (s, now) => put(s, now, { ...edit, isNear }, block))
   },
   remove(mod, edit) {
     const element = movable(mod, edit.id)
@@ -553,7 +640,9 @@ const change = {
       const row = rowOf(listNode)
       const texts = items.map((item) => unmarked(pieceOf(copyOf(mod, item), mod, startOf(mod, item), item.end)))
       const hasLines = isTall(mod, row) || texts.some((text) => text.includes('\n'))
-      insert(s, mod, row, listNode.list.indexOf(items.at(-1)) + 1, texts.join(hasLines ? ',\n' : ', '), noteOf(mod, row, items.at(-1)))
+      const [listed, gap] = [listedAt(last), items.length > 1 ? null : gapAt(mod, items[0], last.way)]
+      const spaced = spacedFor(mod, listed, gap)
+      among(s, mod, edit, listed, items.at(-1), 'after', { isConst: true, code: () => texts.join(hasLines ? ',\n' : ', '), note: noteOf(mod, row, items.at(-1)), gap, kind: kindOfBlock(items.at(-1)), own: spaced && { run: spaced.leaving(items[0], items.at(-1)), as: spaced } })
     })
   },
   wrap(mod, edit) {
@@ -603,8 +692,23 @@ const change = {
       const outer = isWide ? (text.includes('\n') ? `Expanded(\n  child: ${indented(text, '  ')},\n)` : `Expanded(child: ${text})`) : text
       s.overwrite(from, end, indented(outer, indentAt(mod.code, from)))
     }, (s, now) => {
-      const { look, way, className } = need(now, id)
+      // What keeps them apart goes the way of the new row. A box that cannot, `gapH8`, is of no use there.
+      const [was, is] = [first.listNode && first.holds && mainOf({ node: first.holds.node, site: siteOf(first.holds.way, { unit: mod.unit }) }), mainBy(kind)]
+      const { node, way } = need(now, id)
+      const list = argOf(node, 'children')?.value
+      if (!list || !was || was === is) return
+      const rooms = roomsIn(node).filter(({ name }) => name === sideBy(was))
+      for (const { start, name } of rooms) s.overwrite(start, start + name.length, sideBy(is))
+      const site = siteOf(way, { unit: now.unit })
+      const gone = list.list.filter((item) => !rooms.some(({ start }) => start > item.start && start < item.end) && gapOf({ node: item, site }, was)?.isLine === false && !gapOf({ node: item, site }, is))
+      if (gone.length) remove(s, now, rowOf(list), ...gone)
+    }, (s, now) => {
+      const { look, way, className, node } = need(now, id)
       const [, room, property] = edit.classes.match(/\b((gap|p)-[\w.]+)/) ?? []
+      // What has boxes in it to keep it apart needs no other room.
+      const arg = property === 'gap' ? argOf(node, 'children') : null
+      const row = arg && spacedFor(now, { list: arg.value, way: [...way, node.args, arg, arg.value], holder: need(now, id) }, null, { areLines: true })
+      if (row && row.blocks.length < row.items.length) return
       if (room && look.told.has(property === 'gap' ? 'spacing' : 'padding')) redress(s, now, look, way, counted(className.classes, { [`/${property}`]: room }, unitsIn(mod)))
     })
   },

@@ -205,7 +205,7 @@ test('вместе с последним, что в нём было, уходи�
 })
 
 test('новое вставляется готовым: со словами для пробы и со своим файлом', async () => {
-  await changes((at) => ({ type: 'insert', block: 'heading', place: { before: at(HOME, 'Text', 1) } }), [HOME, `          // The first`, `          Text('Заголовок', style: theme.textTheme.headlineSmall),\n          // The first`])
+  await changes((at) => ({ type: 'insert', block: 'heading', place: { before: at(HOME, 'Text', 1) } }), [HOME, `          // The first`, `          Text('Заголовок', style: theme.textTheme.headlineSmall),\n          const SizedBox(height: 8),\n          // The first`])
   await changes((at) => ({ type: 'insert', componentKey: `${CARD}#ProductCard`, place: { after: at(CART, 'Divider') } }),
     [CART, `import '../widgets/app_button.dart';`, `import '../widgets/app_button.dart';\nimport '../widgets/product_card.dart';`],
     [CART, `const Divider(),\n`, `const Divider(),\n            const ProductCard(title: 'Заголовок', price: '1 200 ₽'),\n`])
@@ -249,7 +249,7 @@ test('блок переходит на другую страницу вмест�
   // The name for the theme stays behind, and the other page has none.
   const HEADING = `          Text(\n            'Свежий хлеб каждый день',\n            style: theme.textTheme.headlineSmall,\n          ),\n`
   await changes((at) => ({ type: 'move', id: at(HOME, 'Text', 1), place: { after: at(CART, 'Divider') } }),
-    [HOME, `          // The first thing that people see.\n${HEADING}`, ''],
+    [HOME, `          // The first thing that people see.\n${HEADING}          const SizedBox(height: 8),\n`, ''],
     [CART, `const Divider(),\n`, `const Divider(),\n${deeper(HEADING, 2).replace('theme.', 'Theme.of(context).')}`])
   await assert.rejects(changes((at) => ({ type: 'move', id: at(HOME, 'AppButton', 0), place: { after: at(CART, 'Divider') } })), /показывает данные \(setState, _count\), а здесь их нет/)
   await assert.rejects(changes((at) => ({ type: 'move', id: at(CART, 'ListTile'), place: { after: at(HOME, 'Row', 1) } })), /данные \(name, price\)/)
@@ -314,7 +314,8 @@ test('у каждого виджета известно его место в к�
   const { id, said } = places.find(({ said }) => said?.includes(null))
   // The id is the one that the widget has had from the beginning, though it stands a line lower now.
   assert.deepEqual([id, said], ['lib/pages/home_page.dart:34:11', ['В корзине: ', null]])
-  assert.equal(elements(HOME).filter((e) => e.id.includes('+')).length, 1)
+  // The heading is new, and so is the room between it and the text.
+  assert.deepEqual(elements(HOME).filter((e) => e.id.includes('+')).map((e) => e.tag), ['Text', 'SizedBox'])
 })
 
 test('виджет узнаётся по своему коду и по тому, кто его строит', async () => {
