@@ -23,8 +23,8 @@ const FILES = {
   'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true }, include: ['src'] }, null, 2) + '\n',
   'src/main.tsx': "import { ConfigProvider } from 'antd'\nimport { createRoot } from 'react-dom/client'\nimport { People } from './pages/People'\nimport './styles.css'\nimport { theme } from './theme'\n\ncreateRoot(document.getElementById('root')!).render(\n  <ConfigProvider theme={theme}>\n    <People />\n  </ConfigProvider>,\n)\n",
   'src/theme.ts': "import type { ThemeConfig } from 'antd'\n\nexport const theme: ThemeConfig = {\n  token: {\n    colorPrimary: '#2f6fed',\n    borderRadius: 8,\n  },\n  components: {\n    Button: {\n      controlHeight: 36,\n    },\n  },\n}\n",
-  'src/styles.css': "body {\n  margin: 0;\n  font-family: system-ui, sans-serif;\n}\n\nmain {\n  display: grid;\n  gap: 24px;\n  padding: 32px;\n}\n\n.tabs .ant-segmented-item {\n  color: #6b7280;\n  padding: 4px 8px;\n}\n\n.tabs .ant-segmented-item-selected {\n  color: #111827;\n}\n",
-  'src/ui/Tabs.tsx': "import { Segmented } from 'antd'\n\nexport function Tabs({ value, options, onChange }: { value: string; options: string[]; onChange: (value: string) => void }) {\n  return <Segmented className=\"tabs\" value={value} options={options} onChange={onChange} />\n}\n",
+  'src/styles.css': "body {\n  margin: 0;\n  font-family: system-ui, sans-serif;\n}\n\nmain {\n  display: grid;\n  gap: 24px;\n  padding: 32px;\n}\n\n.tabs .ant-segmented-item {\n  color: #6b7280;\n  padding: 4px 8px;\n}\n\n.tabs .ant-segmented-item-selected {\n  color: #111827;\n}\n\n.tabs-fill .ant-segmented-item-selected {\n  background: #2f6fed;\n  color: #ffffff;\n}\n",
+  'src/ui/Tabs.tsx': "import { Segmented } from 'antd'\n\nexport function Tabs({ variant = 'line', value, options, onChange }: { variant?: 'line' | 'fill'; value: string; options: string[]; onChange: (value: string) => void }) {\n  return <Segmented className={variant === 'fill' ? 'tabs tabs-fill' : 'tabs'} value={value} options={options} onChange={onChange} />\n}\n",
   'src/ui/Button.tsx': "import { Button as Base, type ButtonProps } from 'antd'\n\nexport function Button({ type = 'primary', ...props }: ButtonProps) {\n  return <Base type={type} {...props} />\n}\n",
   'src/pages/People.tsx': "import { Table } from 'antd'\nimport { useState } from 'react'\nimport { Button } from '../ui/Button'\nimport { Tabs } from '../ui/Tabs'\n\nconst people = [\n  { key: '1', name: 'Ada', mail: 'ada@example.com' },\n  { key: '2', name: 'Alan', mail: 'alan@example.com' },\n]\n\nexport function People() {\n  const [tab, setTab] = useState('Users')\n  return (\n    <main>\n      <h1>People</h1>\n      <Tabs value={tab} options={['Users', 'Roles']} onChange={setTab} />\n      <div>\n        <Button>Create</Button>\n      </div>\n      <Table dataSource={people} pagination={false} columns={[{ title: 'Name', dataIndex: 'name' }, { title: 'Mail', dataIndex: 'mail' }]} />\n    </main>\n  )\n}\n",
 }
@@ -181,6 +181,47 @@ try {
     await until('как было', async () => (await style(create, 'borderTopLeftRadius')) === round && (await edits()).length === 1, 6000)
     press('mod+shift+z')
     await until('снова', async () => (await style(create, 'borderTopLeftRadius')) !== round && (await edits()).length === 2, 6000)
+  })
+  const cells = site.locator('[data-cell]')
+  await step('все варианты вкладок стоят со словами этой страницы', async () => {
+    for (let i = 0; i < 4 && (await head()); i++) { press('escape'); await wait(400) }
+    await pressOn(editor, roles)
+    await until('кнопка', () => inBar(/^Изменить вид/).isVisible(), 6000)
+    await pressOn(editor, inBar(/^Изменить вид/))
+    await until('название', async () => /Tabs/.test(await head()), 6000)
+    await pressOn(editor, editor.locator('[data-head] [aria-label="Все варианты"]'))
+    const from = Date.now()
+    await until('образцы', async () => (await cells.count()) === 2 && (await cells.last().innerText()).includes('Roles'), 8000)
+    const took = Date.now() - from
+    await wait(600)
+    picture('6-samples')
+    return `${(await cells.allInnerTexts()).map((t) => t.replace(/\n+/g, ' ')).join(' | ')} за ${took} мс`
+  })
+  await step('часть одного образца меняется, другие нет', async () => {
+    const [mine, other, beside] = [cells.last().locator('.ant-segmented-item-selected'), cells.first().locator('.ant-segmented-item-selected'), cells.last().locator('.ant-segmented-item').nth(1)]
+    const was = await Promise.all([mine, other, beside].map((one) => style(one, 'color')))
+    await pressOn(editor, mine)
+    await until('полоска', async () => /Вкладка, выбранная/.test(await bar()), 6000)
+    await pressOn(editor, inBar('Цвет'))
+    const area = editor.locator('[data-picker] [role=slider]').first()
+    await until('цвета', () => area.isVisible(), 5000)
+    click(await place(editor, area, 0.6, 0.6))
+    await until('цвет в образце', async () => (await style(mine, 'color')) !== was[0], 6000)
+    await until('правка', async () => (await edits()).length === 3, 6000)
+    await wait(1500)
+    picture('7-sample')
+    const now = await Promise.all([mine, other, beside].map((one) => style(one, 'color')))
+    if (now[0] === was[0]) throw new Error('цвет вернулся')
+    if (now[1] !== was[1] || now[2] !== was[2]) throw new Error(`изменились и другие: ${was} → ${now}`)
+    return `${was[0]} → ${now[0]}; ${await bar()}`
+  })
+  await step('Esc: сначала все варианты целиком, потом страница', async () => {
+    press('escape'); await wait(500)
+    if (/Вкладка, выбранная/.test(await bar())) { press('escape'); await wait(500) }
+    if ((await cells.count()) !== 2 || !(await head())) throw new Error('образцы закрылись раньше времени')
+    press('escape')
+    await until('страница', async () => (await cells.count()) === 0 && !(await head()), 5000)
+    picture('8-page')
   })
   await step('«Применить» пишет в файлы', async () => {
     for (let i = 0; i < 4 && (await head()); i++) { press('escape'); await wait(400) }
