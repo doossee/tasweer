@@ -247,9 +247,18 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   /** What is high because it is told so, at least so much. */
   const tall = piece.find((dom) => ["height", "min-height"].some((name) => { const line = written.cascade.said(dom, name); return line && !/^(auto|0|0px|100%|none|initial)$/.test(line.value) })) ?? outer
   const isAtLeast = /^(auto|100%|)$/.test(written.cascade.said(tall, "height")?.value ?? "") && (written.cascade.said(tall, "min-height")?.value ?? "0px") !== "0px"
+  const tellers = new Map<string, HTMLElement>()
+  /** Words look the way that the thing around them is told to, and a selected tab may tell it in another way than the rest. */
+  const tellerOf = (property: string) => {
+    if (!tellers.has(property)) {
+      const by = written.cascade.said(inner, kebab(PROPERTIES[property].css![0]))?.dom
+      tellers.set(property, piece.find((dom) => dom === by) ?? inner)
+    }
+    return tellers.get(property)!
+  }
   /** Which of the elements a property is about. */
   const whose = (property: string): HTMLElement =>
-    TEXT.includes(property) ? inner : FRAME.includes(property) ? box : INSIDE.includes(property) ? (row ?? inner) : /^p[xytrbl]?$/.test(property) ? roomy : property === "h" ? tall : outer
+    TEXT.includes(property) ? tellerOf(property) : FRAME.includes(property) ? box : INSIDE.includes(property) ? (row ?? inner) : /^p[xytrbl]?$/.test(property) ? roomy : property === "h" ? tall : outer
   /** The colour of a line is asked about where there is one. */
   const drawn = Object.values(EDGE).filter((side) => Number.parseFloat(styleOf(box).getPropertyValue(`border-${side}-width`)) > 0)
   const lines = (property: string): Line[] =>

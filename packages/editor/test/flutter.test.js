@@ -87,7 +87,7 @@ test('an icon is as large as it is drawn, whatever box it stands in', () => {
 function page(...inside) {
   const looks = new Map()
   const defaultView = { innerWidth: 400, innerHeight: 800, tasweerMirror: {}, getComputedStyle: (dom) => looks.get(dom) }
-  const doc = { defaultView, querySelectorAll: () => [], documentElement: { clientWidth: 400, clientHeight: 800 } }
+  const doc = { defaultView, querySelector: () => null, querySelectorAll: () => [], documentElement: { clientWidth: 400, clientHeight: 800 } }
   const build = ([ids, place, ...kids]) => {
     const top = looks.size * 50
     const dom = { ownerDocument: doc, tasweer: ids, matches: () => false, getBoundingClientRect: () => ({ left: 0, right: 400, width: 400, top, bottom: top + 40, height: 40 }) }
