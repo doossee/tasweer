@@ -35,9 +35,9 @@ import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
 import { seamAt, textAround } from "@/lib/seams"
 import { seenAt } from "@/lib/seen"
-import { ASK, besides, blockOf, chainOf, findDrops, homeOf, isAsleep, isOpen, isProse, line, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
+import { ASK, besides, blockOf, chainOf, findDrops, FROM_DATA, homeOf, isAsleep, isOpen, isProse, line, linesOf, lookOf, meant, partAt, readTree, rectOf, sameTree, sentFrom, textsOf, whyFixed, wholeOf, wordsOn, type Drop, type Rect, type Tree, type TreeNode } from "@/lib/tree"
 import { carry, judge, pullOf } from "@/lib/drag"
-import { gapAt, itemOf, placeAt, rectOfThing, type Thing, type ThingDoing } from "@/lib/things"
+import { gapAmong, isAt, isAtOthers, itemOf, nameOfThing, placeAt, rectOfThing, type Among, type Thing, type ThingDoing } from "@/lib/things"
 import { isOn, partsOf, rangeOf, saidBy, typeOver, wordsAt, type Part, type Words } from "@/lib/typing"
 import { cn } from "@/lib/utils"
 import { isComponent, labelOf, nameOf } from "@/lib/words"
@@ -74,7 +74,7 @@ type Props = {
   copy: number
   /** What is selected together with it. */
   more: string[]
-  /** The thing of a list that is selected: a part of the element, like a column of a table or a tab, or all of it. */
+  /** The thing of a list that is selected, a part of the element like a column of a table, or all of it, or that the element stands in. */
   thing: Thing | null
   onThing: ThingDoing
   /** Whether there is one under the last press is not known yet. */
@@ -155,14 +155,22 @@ type Held = {
   on: Element | null
   again: boolean
   active: boolean
-  /** A thing of a list goes to another place in it, and the block stays. */
+  /** A thing of a list goes to another place in it, and the block stays. A part of it takes it along only `over` others. */
   thing: Thing | null
+  over: Thing | null
+  /** Other lists that it may go to. */
+  beside: Among[]
+  /** What the code has once for all of them is in every line already: its own one, and the others. */
+  lines: Element[]
+  /** The thing that goes if it is let go now, and whether that is only for data to say. */
+  goes: Thing | null
+  stuck: boolean
   /** The pointer, while it is over the site. */
   at: Pointer | null
   fits: ReturnType<typeof judge>
   /** Where it goes if it is let go now. */
   to: Drop | null
-  gap: number | null
+  gap: { to: Among; gap: number } | null
   waiting: boolean
   free?(): void
 }
@@ -588,7 +596,9 @@ export function DeviceFrame(props: Props) {
   const isTaken = (node: TreeNode | null | undefined) => Boolean(tree && node && design.holds(tree, node))
   const inside = props.way && isTaken(chosen[0]) ? (pieceBy(props.way, groundOf(tree!, chosen[0])) ?? null) : null
   /** The part of the selected element that is meant. A block that has just been put there is selected before the page has it. */
-  const seen = inside?.[0] ?? (props.thing?.inner && chosen.length ? itemOf(props.thing) : null)
+  /** The thing whose name has been pressed: then all of it is meant. */
+  const named = props.thing?.outer ? props.thing : null
+  const seen = inside?.[0] ?? ((props.thing?.inner || named) && chosen.length ? itemOf(props.thing) : null)
   const part = seen?.ownerDocument === doc() ? seenPart(rectOfThing(seen!), openingAt(seen!)) : null
 
   const draws = (svg: Element) => canReplace(model, tree!, svg, entered)
@@ -677,7 +687,7 @@ export function DeviceFrame(props: Props) {
       overlay.current!.setPointerCapture(e.pointerId)
     }
   }
-  const hold = (node: TreeNode | null): Held => ({ node, whole: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
+  const hold = (node: TreeNode | null): Held => ({ node, whole: node, kept: false, x: 0, y: 0, on: null, again: false, active: !node, thing: null, over: null, beside: [], lines: [], goes: null, stuck: false, at: null, fits: judge((place) => latest.current.onTry(node?.id ?? null, place)), to: null, gap: null, waiting: false })
   // What has no place yet goes with the pointer, and no button is held down.
   useEffect(() => {
     if (!props.carried) return
@@ -708,14 +718,18 @@ export function DeviceFrame(props: Props) {
       // A column is taken by its head, and by its cells only when it is selected already: they are what the whole table is taken by.
       const { thing } = props
       const item = itemOf(thing)
-      d.thing = item && thing!.list.ordered && !d.kept && (d.again || item.contains(d.on)) ? thing : null
+      const goes = item && thing!.list.ordered && !d.kept && (d.again || item.contains(d.on)) ? thing : null
       const whole = wholeOf(model, tree!, d.node!.id, homeOf(model, d.node!.id, entered))
-      const why = !d.thing && whyFixed([model.elements[whole]])
-      if (why) {
+      const why = whyFixed([model.elements[whole]])
+      if (why && !goes) {
         drag.current = null
         props.onLocked(why, ASK.move)
         return
       }
+      d.thing = why || goes?.own ? goes : null
+      d.over = goes
+      if (goes) void props.onThing.beside().then((beside) => void (d.beside = beside))
+      d.lines = d.kept ? [] : linesOf(d.node!).flatMap((n) => n.doms[0] ?? [])
       d.whole = chainOf(d.node).find((n) => n.id === whole)!
       d.active = true
       d.free = carry(() => roll.current(), letGo)
@@ -731,12 +745,17 @@ export function DeviceFrame(props: Props) {
   }
   const aim = () => {
     const d = drag.current!
-    if (d.thing) {
-      const found = gapAt(d.thing.items, point(d.at!))
-      d.gap = found?.gap ?? null
+    const at = point(d.at!)
+    const isOver = d.over && (isAtOthers([itemOf(d.over)!, ...d.over.items], at) || d.beside.some(({ items }) => isAt(items, at)))
+    d.goes = d.thing ?? (isOver ? d.over : null)
+    d.stuck = !d.goes && d.lines.length > 0 && isAtOthers(d.lines, at)
+    if (d.goes || d.stuck) {
+      const found = d.goes && gapAmong([d.goes, ...d.beside], at)
+      d.gap = found
+      d.to = null
       return setDrop(found && { line: found.line, place: null, into: false })
     }
-    const found = dropsAt(point(d.at!), d.whole)
+    const found = dropsAt(at, d.whole)
     const next = d.fits(found)
     d.waiting = next === undefined
     // One that takes nothing is not shown, but whoever lets go there hears why.
@@ -764,10 +783,16 @@ export function DeviceFrame(props: Props) {
     const d = drag.current
     if (!d?.node) return
     if (d.active && d.to?.place) props.onStage({ type: 'move', id: d.node.id, place: d.to.place, name: labelOf(model, d.node.id) })
-    if (d.active && d.thing && d.gap !== null) {
-      const { list, index } = d.thing
-      const to = placeAt(list, index, d.gap)
-      if (to !== index) props.onThing.move(index, to)
+    if (d.active && d.stuck) props.onLocked(FROM_DATA, ASK.move)
+    if (d.active && d.goes) {
+      const { index } = d.goes
+      const isOwn = d.gap?.to === d.goes
+      const to = d.gap && placeAt(d.gap.to.list, isOwn ? index : null, d.gap.gap)
+      if (to === null) props.onLocked(`${nameOfThing(d.goes, index)} встаёт только рядом с такими же. В другое место его перенесёт Claude`, ASK.move)
+      else if (!isOwn || to !== index) {
+        if (!d.goes.own) props.onThing.take()
+        props.onThing.move(index, to, isOwn ? undefined : d.gap!.to)
+      }
     }
     if (d.kept && !d.active) pick(d.node)
     letGo()
@@ -1096,8 +1121,8 @@ export function DeviceFrame(props: Props) {
                   {loose?.isConnected && !editing && !drop && !aimed && <Outline kind="hover" tone="plain" style={place(loose.getBoundingClientRect())} inside={false} />}
                   {known(pointed) && !isPicked(pointed) && outline(pointed, "hover", nameOf(model, model.elements[pointed]))}
                   {!editing && !aimed && more.filter(known).map((id) => outline(id, "selected"))}
-                  {!editing && !aimed && known(selected) && !inside && outline(selected, part ? "twin" : "selected", near ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
-                  {!editing && !aimed && part && (inside ? piece(inside[0], "selected", "inside", near ? undefined : design.nameOf(inside)) : <Outline kind="selected" tone="plain" style={place(part)} inside={false} />)}
+                  {!editing && !aimed && known(selected) && !inside && outline(selected, part ? "twin" : "selected", near || named ? undefined : nameOf(model, model.elements[selected]), chosen[0])}
+                  {!editing && !aimed && part && (inside ? piece(inside[0], "selected", "inside", near ? undefined : design.nameOf(inside)) : <Outline kind="selected" tone="plain" style={place(part)} label={near || !named ? undefined : nameOfThing(named, named.index)} inside={false} />)}
                   {!editing && !drop && pins.map((id) => tree?.byId.get(id)?.map((n, i) => {
                     const r = n.of ? null : rectOf([n])
                     return r && (

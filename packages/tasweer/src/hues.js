@@ -8,6 +8,10 @@ export function numbersOf(hex) {
   return [...pairs, 'ff'].slice(0, 4).map((pair) => Number.parseInt(pair, 16))
 }
 
+/** Attributes that are a colour, and those that hold settings with a colour among them: `tick={{ fill: '#999' }}`. */
+export const isPaint = (name) => /^(fill|stroke|color|background|bg)$|[cC]olor$/.test(name)
+export const holdsPaint = (name) => /^(style|tick|tickLine|axisLine|cursor|label|labelLine|dot|activeDot|activeBar|\w+Style)$/.test(name)
+
 export const sameColor = (a, b) => a === b || (String(numbersOf(a)) === String(numbersOf(b)) && numbersOf(a) !== null)
 
 /**

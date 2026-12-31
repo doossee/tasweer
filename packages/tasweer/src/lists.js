@@ -3,12 +3,12 @@
 import MagicString from 'magic-string'
 import { EditError } from './errors.js'
 import { dropImports } from './imports.js'
-import { indentAt, lineStart } from './layout.js'
+import { cut, indentAt, lineStart } from './layout.js'
 import { LABELS, TECHNICAL } from './literals.js'
 import { bare, children, parseSource, renderedText } from './parse.js'
 
 /** Properties that say how a thing is called. A function under one of them draws its name: `header: () => t('name')`. */
-const NAMES = /^(label|title|header|heading|name|text|caption|children|content|question)|(Label|Title|Header|Name|Text)$/
+export const NAMES = /^(label|title|header|heading|name|text|caption|children|content|question)|(Label|Title|Header|Name|Text)$/
 /** Properties that the code tells things by: no two in a list have the same. */
 const IDS = new Set(['key', 'id', 'value', 'name', 'type', 'path', 'to', 'href', 'slug', 'code', 'status'])
 
@@ -30,6 +30,15 @@ function meantBy(thing, values) {
   const all = each.map((e) => saidBy(whole(e, made.values), made.values))
   // Several things come in the place of one: they are what it is called by.
   return { ...(all.length === 1 ? all[0] : { ...told, parts: all }), made: true }
+}
+
+/** The object that says what a thing is, if there is one, and only this thing is made of it. */
+function bodyOf(thing, values, uses) {
+  const node = whole(thing, values)
+  if (node?.type === 'ObjectExpression') return node
+  const made = madeBy(node, values)?.node
+  const only = made?.type === 'ArrayExpression' && made.elements.length === 1 ? bare(made.elements[0]) : made
+  return only?.type === 'ObjectExpression' && uses.get(node.callee.name) === 2 ? only : null
 }
 
 /** What a function of the same file gives back for what it gets: `nameColumn(t)` is the column that it returns. */
@@ -116,6 +125,15 @@ function whole(thing, values, deep = 0) {
 /** Whether these are what a person chooses from: `{ value: 'week', label: 'Неделя' }`. */
 export const isChoice = ({ path, things }) => /option|choice/i.test(path) || things.every(({ node }) => whole(node, new Map())?.properties?.some((p) => nameOf(p.key) === 'value'))
 
+/** Other lists whose things are of the same kind, like the lines of another section of a menu: they stand at the same place of another thing. */
+export function kinOf(lists, path) {
+  const own = lists.find((l) => l.path === path)
+  const wayTo = ({ path, as = path }) => as.replace(/(^|\/)\d+(?=\/|$)/g, '$1*')
+  /** What a thing takes from the function around its list is not there in a list of another one. */
+  const scopeOf = ({ path, as }) => as && path.replace(/[^/]*$/, '')
+  return own ? lists.filter((l) => l !== own && wayTo(l) === wayTo(own) && scopeOf(l) === scopeOf(own)) : []
+}
+
 /** `['park', ['/orders']]` is one thing with its parts, and no list. Things of a list are all alike. */
 const areAlike = (things) => {
   const kinds = new Set(things.map((t) => (stringOf(t) !== null || t?.type === 'TemplateLiteral' ? 'string' : t?.type === 'ArrayExpression' ? 'list' : /Literal$/.test(t?.type) ? 'value' : 'other')))
@@ -125,10 +143,11 @@ const areAlike = (things) => {
 const read = new Map() // Files by path and content.
 
 /**
- * Every list of a file. `path` is the way to it by the names around it, so it outlives changes of the code beside it.
+ * Every list of a file, also one that has a single thing by now. `path` is the way to it by the names around it, so it outlives changes of the code
+ * beside it, and `as` the way to where a thing of another list takes it from, `[{ title: 'Парк', items: PARK }]`.
  * `named` holds what stands under a name in the constants of the file, `{ '/orders': { label: 'Заказы' } }`: a list may have only those names.
  * `keys` are the keys that the code puts a name into, `status.*` for t(`status.${name}`), and `sources` the files that it takes things from.
- * @returns {{ lists: { path: string, node: object, things: { node: object, said: { text: string, depth: number, start: number }[], ids: string[], made?: true, parts?: object[] }[] }[], named: Map<string, { text: string, depth: number, start: number }[]>, keys: string[], sources: string[] }}
+ * @returns {{ ast: object, lists: { path: string, as?: string, node: object, things: { node: object, body: object | null, said: { text: string, depth: number, start: number }[], ids: string[], made?: true, parts?: object[] }[] }[], named: Map<string, { text: string, depth: number, start: number }[]>, keys: string[], sources: string[] }}
  */
 export function listsIn(file, code, ast) {
   const known = read.get(file)
@@ -138,8 +157,13 @@ export function listsIn(file, code, ast) {
   const named = new Map()
   const keys = new Set()
   const taken = new Map()
+  const used = new Map()
   const { program } = ast ?? parseSource(code, file)
+  const uses = new Map()
   const gather = (node) => {
+    if (node.type === 'Identifier') uses.set(node.name, (uses.get(node.name) ?? 0) + 1)
+    // Nobody knows here what other files make of it.
+    if (/^Export/.test(node.type) && node.declaration) for (const d of node.declaration.declarations ?? [node.declaration]) if (d.id?.name) uses.set(d.id.name, Infinity)
     const is = node.type === 'VariableDeclarator' ? node.init : node.type === 'FunctionDeclaration' && node
     // What stands for two things in one file tells of neither.
     if (is && node.id?.name) values.set(node.id.name, values.has(node.id.name) ? null : is)
@@ -156,6 +180,8 @@ export function listsIn(file, code, ast) {
   const visit = (node, names) => {
     const name = /^(VariableDeclarator|FunctionDeclaration|ClassMethod|ClassProperty|ObjectMethod|ObjectProperty|JSXAttribute)$/.test(node.type) ? nameOf(node.id ?? node.key ?? node.name) : node.type === 'JSXOpeningElement' ? nameOf(node.name) : null
     const way = typeof name === 'string' ? [...names, name] : names
+    if (node.type === 'Identifier' && names.some((n) => typeof n === 'number')) used.set(bare(values.get(node.name)), names.join('/'))
+    if (node.type === 'ObjectProperty' && !node.computed) return visit(node.value, way)
     if (node.type !== 'ArrayExpression') {
       for (const child of children(node)) visit(child, way)
       return
@@ -163,11 +189,12 @@ export function listsIn(file, code, ast) {
     const path = way.join('/')
     const n = taken.get(path) ?? 0
     taken.set(path, n + 1)
-    if (node.elements.length > 1 && node.elements.every(Boolean) && areAlike(node.elements.map((e) => whole(e, values)))) lists.push({ path: n ? `${path}#${n}` : path, node, things: node.elements.map((e) => ({ node: e, ...meantBy(e, values) })) })
+    if (node.elements.length && node.elements.every(Boolean) && areAlike(node.elements.map((e) => whole(e, values)))) lists.push({ path: n ? `${path}#${n}` : path, node, things: node.elements.map((e) => ({ node: e, body: bodyOf(e, values, uses), ...meantBy(e, values) })) })
     node.elements.forEach((e, i) => e && visit(e, [...way, i]))
   }
   visit(program, [])
-  const found = { lists, named, keys: [...keys], sources: [...new Set(program.body.flatMap((line) => line.source?.value ?? []))] }
+  for (const list of lists) if (used.has(list.node)) list.as = used.get(list.node)
+  const found = { ast: ast ?? { program }, lists, named, keys: [...keys], sources: [...new Set(program.body.flatMap((line) => line.source?.value ?? []))] }
   if (!ast) read.set(file, { code, found })
   return found
 }
@@ -271,21 +298,19 @@ function copyOf(code, things, { node }, keys) {
   return s.toString().replace(/ data-tsv="[^"]*"/g, '')
 }
 
-/** One thing of a list goes to the place of another, gets a copy right after it, or goes away. */
+/** One thing of a list goes to the place of another, also `into` another list, gets a copy right after it, is told something else, or goes away. */
 export function changeList(s, file, code, ast, edit) {
-  const { list, index } = find(code, listsIn(file, code, ast).lists, edit)
+  const { lists } = listsIn(file, code, ast)
+  const { list, index } = find(code, lists, edit)
   const at = placesOf(code, list)
   const own = at[index]
   if (edit.act === 'copy') return void s.appendRight(own.end, `,${own.alone ? `\n${indentAt(code, own.start)}` : ' '}${copyOf(code, list.things, list.things[index], edit.keys ?? {})}`)
-  if (edit.act === 'remove') {
-    const last = index === at.length - 1
-    const until = code.slice(own.note).match(/^[^\S\n]*\n/)?.[0].length
-    // Where the last one has no comma, the one before it is the last now.
-    if (last && index && !own.hasComma) s.remove(at[index - 1].comma - 1, at[index - 1].comma)
-    if (own.alone && until) s.remove(lineStart(code, own.from), own.note + until)
-    else if (last && index) s.remove(own.hasComma ? at[index - 1].comma : at[index - 1].note, own.hasComma ? own.comma : own.note)
-    else s.remove(own.from, last ? own.comma : at[index + 1].from)
-    return
+  if (edit.act === 'remove') return takeOut(s, code, list, at, index)
+  if (edit.act === 'set') return tell(s, code, list.things[index].body, edit)
+  const into = edit.into && find(code, lists, edit.into).list
+  if (into && into !== list) {
+    takeOut(s, code, list, at, index)
+    return putIn(s, code, list.things[index].node, own, placesOf(code, into), edit.to)
   }
   const order = at.map((_, i) => i)
   order.splice(Math.max(0, Math.min(at.length - 1, edit.to)), 0, ...order.splice(index, 1))
@@ -300,8 +325,65 @@ export function changeList(s, file, code, ast, edit) {
   }
 }
 
-/** The same for a file without markup. */
-export function changeText(file, before, edit) {
+function takeOut(s, code, { node }, at, index) {
+  const own = at[index]
+  if (at.length === 1) return void s.remove(node.start + 1, node.end - 1)
+  const last = index === at.length - 1
+  const until = code.slice(own.note).match(/^[^\S\n]*\n/)?.[0].length
+  // Where the last one has no comma, the one before it is the last now.
+  if (last && !own.hasComma) s.remove(at[index - 1].comma - 1, at[index - 1].comma)
+  if (own.alone && until) s.remove(lineStart(code, own.from), own.note + until)
+  else if (last) s.remove(own.hasComma ? at[index - 1].comma : at[index - 1].note, own.hasComma ? own.comma : own.note)
+  else s.remove(own.from, at[index + 1].from)
+}
+
+/** A thing of another list comes to the place `to`, and stands there the way its new neighbours do. */
+function putIn(s, code, node, own, at, to) {
+  const beside = at[Math.max(0, Math.min(at.length, to) - 1)]
+  const textFrom = (start) => cut({ code }, { ...node, end: own.end }, start, indentAt(code, beside.start))
+  const note = code.slice(own.comma, own.note)
+  if (beside.alone) return put(s, code, beside, to <= 0, textFrom(own.from), note)
+  // A comment that ends with its line would take the rest of the list along.
+  const told = (comments) => comments.trim().replace(/\/\/[^\S\n]*(.*?)[^\S\n]*$/gm, '/* $1 */').replace(/\s*\n\s*/g, ' ')
+  put(s, code, beside, to <= 0, [told(code.slice(own.from, own.start)), textFrom(own.start), told(note)].filter(Boolean).join(' '))
+}
+/** Something new stands right after one that is there, or before it. */
+function put(s, code, beside, isFirst, text, note = '') {
+  const line = `\n${indentAt(code, beside.start)}`
+  if (isFirst) return void s.appendLeft(beside.from, beside.alone ? `${text},${note}${line}` : `${text}, `)
+  if (!beside.alone) return void s.appendLeft(beside.end, `, ${text}`)
+  if (!beside.hasComma) s.appendLeft(beside.end, ',')
+  s.appendLeft(beside.note, `${line}${text}${beside.hasComma ? ',' : ''}${note}`)
+}
+
+/** A thing is told something else, or nothing of this any more: `{ key: 'sum', align: 'right' }`. */
+function tell(s, code, body, { key, value }) {
+  if (!body) throw new EditError('Эту настройку задаёт другое место кода.')
+  const all = body.properties
+  const index = all.findIndex((p) => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key) === key)
+  const quote = (code.slice(body.start, body.end).match(/["']/) ?? code.match(/["']/))?.[0] ?? "'"
+  const text = typeof value === 'string' ? `${quote}${value.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`).replace(/\n/g, '\\n')}${quote}` : String(value)
+  if (index >= 0 && value !== null) return void s.overwrite(all[index].value.start, all[index].value.end, text)
+  const at = placesOf(code, { node: body, things: all.map((node) => ({ node })) })
+  if (index >= 0) return takeOut(s, code, { node: body }, at, index)
+  if (value === null) return
+  const told = `${/^[\w$]+$/.test(key) ? key : `${quote}${key}${quote}`}: ${text}`
+  if (!all.length) return void s.appendLeft(body.start + 1, ` ${told} `)
+  // It is read before what draws the thing.
+  const drawn = all.findIndex((p) => p.type === 'ObjectMethod' || (p.value && (isFunction(bare(p.value)) || /^JSX/.test(p.value.type))))
+  put(s, code, at[Math.max(0, (drawn < 0 ? all.length : drawn) - 1)], drawn === 0, told)
+}
+
+/** What another list is known by when a thing is put into it: the one that stands there. */
+export function placeIn(file, code, path, to) {
+  const list = listsIn(file, code).lists.find((l) => l.path === path)
+  if (!list) throw new EditError('Этот список в коде уже другой.')
+  const index = Math.min(to, list.things.length - 1)
+  return { path, index, was: thingOf(code, list.things[index].node) }
+}
+
+/** The same for a file without markup, or another `change` of it. What it takes from other files only for what is gone goes too. */
+export function changeText(file, before, edit, change = changeList) {
   const parsed = (code) => {
     const ast = parseSource(code, file)
     const importNodes = ast.program.body.filter((n) => n.type === 'ImportDeclaration')
@@ -309,7 +391,7 @@ export function changeText(file, before, edit) {
   }
   const was = parsed(before)
   const s = new MagicString(before)
-  changeList(s, file, before, was.ast, edit)
+  change(s, file, before, was.ast, edit)
   const now = parsed(s.toString())
   const rest = new MagicString(now.code)
   dropImports(rest, now, was)

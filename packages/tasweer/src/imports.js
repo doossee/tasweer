@@ -49,7 +49,7 @@ export function addImports(s, mod, wanted, place, taken = new Set([...mod.names,
     const same = (i) => i.imported === imported || (importPath === 'react' && alone && /^(\*|default)$/.test(i.imported))
     const known = mod.imports.find((i) => same(i) && sources.includes(i.source) && (typeOnly || !i.typeOnly) && !hidden(i.local))
     // Without a path the component lives in this very file.
-    if (!importPath && hidden(own)) throw new EditError(`Блок использует ${own}, а в этом месте так называется другое.`)
+    if (!importPath && hidden(own)) throw new EditError(`Здесь именем ${own} названо другое, и блок показал бы не то.`)
     const local = known?.local ?? (!importPath ? own : [whole ?? component, other].find((name) => name && !taken.has(name)) ?? rename(whole ?? component, taken))
     if (part) families.set(importPath, local)
     locals.set(component, part ? `${local}.${part}` : local)
