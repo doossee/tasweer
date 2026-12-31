@@ -1,4 +1,4 @@
-// The block that a line of a list stands for, while the pointer is over that line. Only the outlines on the site follow it.
+// The block that a line of a list stands for, or the component, while the pointer is over that line. Only the outlines on the site follow it.
 import { useSyncExternalStore } from "react"
 
 let pointed: string | null = null

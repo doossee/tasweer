@@ -8,6 +8,7 @@ import { IconField } from "@/components/IconField"
 import type { IconDoing } from "@/components/IconSwap"
 import { PictureField } from "@/components/PictureField"
 import { PhraseFields } from "@/components/PhraseFields"
+import { OutcomeFields } from "@/components/OutcomeFields"
 import { PaintFields } from "@/components/PaintFields"
 import { PropFields, propsOf } from "@/components/PropFields"
 import type { Doing } from "@/components/Selection"
@@ -32,6 +33,7 @@ import { settledIn } from "@/lib/icons"
 import { fixedLook, hasOwnLook, isAfloat, isDeaf, keysOf, onlyIn, slotOf, usualOf, wearerOf } from "@/lib/kinds"
 import type { Match } from "@/lib/match"
 import { inCode, propName, valueName } from "@/lib/names"
+import type { Chosen } from "@/lib/outcomes"
 import { paintsIn, type Shown } from "@/lib/paints"
 import type { Within } from "@/lib/grips"
 import type { Look } from "@/lib/preview"
@@ -163,6 +165,8 @@ type ElementProps = {
   page: string[]
   /** The component that it is a part of, when that is not only here. */
   part: Part | null
+  /** The other parts of the component that is open. */
+  parts?: ReactNode
   /** The picture that it is, or only frames, on this page. */
   picture: Element | null
   tree: Tree | undefined
@@ -172,6 +176,8 @@ type ElementProps = {
   icon: IconDoing | null
   /** Colours that its code gives it by themselves. */
   paints: Shown[]
+  /** Settings that its code chooses by the data. */
+  outcomes: Chosen[]
   /** The list of the code that it shows, or that it is in. */
   things: Things | null
   onThing: ThingDoing
@@ -188,7 +194,7 @@ type ElementProps = {
   onCopy?: (() => void) | null
 }
 
-export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, onCopy, picture, tree, made, icon, paints, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
+export function ElementInspector({ model, id, block, match, dom, copies, width, shown, files, page, part, parts, onCopy, picture, tree, made, icon, paints, outcomes, things, onThing, actions, doing, send, onSelect, onSwap, onMove, onUnbend, onLighten, onTake }: ElementProps) {
   const keyName = useKeyName()
   const el = model.elements[id]
   const { stage } = actions
@@ -236,6 +242,8 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         </PanelSection>
       )}
 
+      {parts}
+
       {things?.index != null && <ThingFields things={things} index={things.index} doing={onThing} />}
       {things && (
         <PanelSection data-section="things">
@@ -269,7 +277,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
 
       {instance && (
         <PanelSection>
-          {groups.map(([group, values]) => (
+          {groups.filter(([group]) => !outcomes.some((one) => one.id === id && one.name === group)).map(([group, values]) => (
             <Field key={group} label={propName(group)} title={inCode(propName(group), group)}>
               <Select
                 disabled={el.dynamic.includes(group)}
@@ -287,6 +295,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
               </Select>
             </Field>
           ))}
+          <OutcomeFields outcomes={outcomes.filter(({ name, from }) => from.length || name in look)} onStage={stage} />
           <PropFields el={el} props={settings} onChange={setProp} />
           <Button variant="component" onClick={() => actions.open(home!.key, { look: home!.look })}>
             <Paintbrush />

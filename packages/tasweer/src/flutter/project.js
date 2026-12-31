@@ -439,6 +439,9 @@ export class FlutterProject extends Project {
     }
     return super.stagePhrase(edit)
   }
+  get isTyped() {
+    return false
+  }
   phrases(read = (rel) => this.text(rel)) {
     return readLocales(this.root, read, PLATFORMS, this.spoken())
   }

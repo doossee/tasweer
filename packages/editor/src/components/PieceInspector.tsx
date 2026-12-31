@@ -36,7 +36,7 @@ export function reachIn({ component, isAnchored }: Design) {
 }
 
 /** What the component is made of: not everything that can be pressed is seen on the page. */
-export function PartList({ design, onPick }: { design: Design; onPick(part: PartOf): void }) {
+export function PartList({ design, picked, onPick }: { design: Design; /** The block that is selected as a whole. */ picked?: string | null; onPick(part: PartOf): void }) {
   const { parts, label, title } = design
   if (parts.length < 2) return null
   return (
@@ -44,7 +44,7 @@ export function PartList({ design, onPick }: { design: Design; onPick(part: Part
       <PanelTitle>Из чего состоит {title}</PanelTitle>
       <div className="-mx-2 flex max-h-56 flex-col overflow-y-auto">
         {parts.map((part) => (
-          <RowButton key={fullName(part)} variant="component" aria-selected={fullName(part) === label} onClick={() => onPick(part)}>
+          <RowButton key={fullName(part)} variant="component" aria-selected={part.path ? fullName(part) === label : part.id === picked} onClick={() => onPick(part)}>
             {part.path ? <Square /> : <Component />}
             <span className="truncate">
               {part.name}

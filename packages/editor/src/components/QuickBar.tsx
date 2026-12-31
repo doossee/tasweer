@@ -22,6 +22,7 @@ import { squareOf } from "@/lib/icons"
 import { hasOwnLook, quickOf, quickOwn, slotOf, wearerOf } from "@/lib/kinds"
 import { isLike, type Match } from "@/lib/match"
 import { inCode, propName, propWords, valueName } from "@/lib/names"
+import { outcomeEdit, reachOf, type Chosen } from "@/lib/outcomes"
 import type { Shown } from "@/lib/paints"
 import type { Look } from "@/lib/preview"
 import { acting, chainTo, conditionFor, conditionLabel, PROPERTIES, shownNow, themeFor } from "@/lib/properties"
@@ -204,12 +205,14 @@ type Props = {
   icon: IconDoing | null
   /** Colours that its code gives it by themselves. */
   paints: Shown[]
+  /** Settings that its code chooses by the data. */
+  outcomes: Chosen[]
   onSwap(): void
   onMove(): void
 }
 
 /** The few properties an element of this kind is usually opened for. The rest is one press away. */
-export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, onSwap, onMove }: Props) {
+export function QuickBar({ model, id, dom, copies, width, match, made, part, thing, onThing, onWhole, full, actions, onFull, outside, onSelect, picture, icon, paints, outcomes, onSwap, onMove }: Props) {
   const el = model.elements[id]
   const instance = isComponent(model, el) ? model.components[el.component!] : null
   const style = useStyle(dom, model)
@@ -223,8 +226,11 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
   const said = instance && !isOwn ? quickOwn(own?.classes ?? "", width, model.theme) : null
   const wearer = wearerOf(model, el, dom)
   const slot = said?.length === 0 || (!isOwn && wearer.component && !model.components[wearer.component].takesClass) ? null : own
-  // One that the code decides cannot be chosen here, and one without words for it says nothing to who has not read the code. The panel has them all.
-  const choices = choicesOf(el, instance).filter(({ name }) => propWords(name) && !el.dynamic.includes(name)).slice(0, 2)
+  // One that the code decides, nobody knows where, cannot be chosen here, and one without words for it says nothing to who has not read the code. The panel has them all.
+  const choices = [
+    ...choicesOf(el, instance).filter(({ name }) => !el.dynamic.includes(name)).map((one) => ({ ...one, why: null })),
+    ...outcomes.filter(({ from }) => from.length).map((one) => ({ ...one, why: reachOf(one), edit: (value: string) => outcomeEdit(one, value) })),
+  ].filter(({ name }) => propWords(name)).slice(0, 2)
   /** What the look of it comes from is opened right here, on the page. */
   const home = instance && lookHome(model, id)
   const toLook = (home || made) && (
@@ -324,9 +330,9 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             </Button>
           )}
 
-          {choices.map(({ name, values, now, edit }) => (
+          {choices.map(({ name, values, now, why, edit }) => (
             <Select key={name} value={now} onValueChange={(v) => actions.stage(edit(v))}>
-              <SelectTrigger look="bare" aria-label={propName(name)} title={[propName(name), inCode(propName(name), name)].filter(Boolean).join(": ")}>
+              <SelectTrigger look="bare" aria-label={propName(name)} title={why ?? [propName(name), inCode(propName(name), name)].filter(Boolean).join(": ")}>
                 {propName(name)}
               </SelectTrigger>
               <SelectContent>
