@@ -132,6 +132,17 @@ type Lines = Reach & {
   but?: But
 }
 type Goal = Lines & { want: Want }
+/** Lines that say a thing together with others, and that it can be taken out of. */
+const WIDER: [name: RegExp, wide: RegExp][] = [
+  [/^padding-/, /^padding(-(inline|block)(-(start|end))?)?$/], [/^margin-/, /^margin(-(inline|block)(-(start|end))?)?$/], [/-gap$/, /^gap$/], [/^(align|justify)-(items|content|self)$/, /^place-/],
+  [/-radius$/, /^border-radius$/], [/^border-\w+-(width|style|color)$/, /^border(-(top|right|bottom|left|width|style|color))?$/],
+  [/^background-(color|image)$/, /^background$/], [/^text-decoration-line$/, /^text-decoration$/],
+]
+/** Whether a line of this name goes once the rule does not say it any more. What `font` says of the size of letters, or something that Sass puts in, stays there and can only be said anew. */
+export const canGo = (said: string[], name: string) => said.some((one) => one === name || WIDER.some(([its, wide]) => its.test(name) && wide.test(one)))
+/** Leaves it to others to say what a line is. */
+export const SENDS = /^(inherit|unset|revert|revert-layer)$/
+
 /** What makes a rule be about nothing else: a class, or the tag that a component stands in, and the element that has it. One with a `mark` is only good in the styles of the component itself, and needs no more than that. */
 type Anchor = { at: Element | null; name: string | null; start: string; mark: string | null }
 

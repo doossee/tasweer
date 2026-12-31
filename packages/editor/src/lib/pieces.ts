@@ -9,7 +9,7 @@ import type { Look } from "@/lib/preview"
 import { chainTo, endsOf, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, seenBy, speaks, typeOf, type Tree, type TreeNode } from "@/lib/tree"
-import type { Reach, Want, Written } from "@/lib/written"
+import { canGo, type Reach, type Want, type Written } from "@/lib/written"
 
 /** Elements that lie one in the other and are one thing for whoever looks at them, from the outside in. */
 export type Piece = HTMLElement[]
@@ -454,7 +454,13 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: util === null ? { gone: true } : wantOf(property, css), but })
       const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
       const inWords = (name: string) => (css === null ? "" : (shareOf(css) ?? inUnits(dom, name, state, css)))
-      return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : inWords(name)])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
+      /** A line that the code has no words for by itself is said to be as if nobody spoke of it. */
+      const without = (name: string) => {
+        const line = written.cascade.saidOn(dom, name, state, but)
+        const said = line && (line.rule ? written.sourceOf(line.rule)?.says.map(([one]) => one) : dom.getAttribute("style")?.split(";").map((one) => one.split(":")[0].trim()))
+        return said && !canGo(said, name) ? "revert" : null
+      }
+      return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? without(name) : inWords(name)])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })
     // What nobody says does not have to go.
     const real = wishes.filter(([, { util, ways }]) => util !== null || ways.length)

@@ -6,14 +6,14 @@ import type { Changes, EditInput, ElementInfo, Model, SheetRule, Way, Wish } fro
 import { isStronger, posed, saidIn, split, STATES, stepsOf, weigh, type But, type PageRule, type Said, type Step } from "@/lib/cascade"
 import { inWords, useHeld, useHeldAll, wordsIn } from "@/lib/design"
 import { quickOf, usualOf, wearerOf } from "@/lib/kinds"
-import { gathered, LAID, linesOn, linesTo, type Lines } from "@/lib/lines"
+import { gathered, isMeantHere, LAID, linesOn, linesTo, type Lines } from "@/lib/lines"
 import { readPiece } from "@/lib/pieces"
 import { without, type Look } from "@/lib/preview"
 import { chainTo, given, splitKey } from "@/lib/properties"
 import { restated, sidesOf } from "@/lib/sides"
 import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf, timesSeen } from "@/lib/words"
-import { asInCode, classesIn, isByName, isForState, marked, markIn, place, strongest, type Place, type Written } from "@/lib/written"
+import { asInCode, canGo, classesIn, isByName, isForState, marked, markIn, place, SENDS, strongest, type Place, type Written } from "@/lib/written"
 
 /** Tags that components of frameworks put on the page. */
 const PUTS: Record<string, string> = { link: "a", navlink: "a", routerlink: "a", "router-link": "a", nuxtlink: "a", "nuxt-link": "a", image: "img", nuxtimg: "img", "nuxt-img": "img", form: "form", script: "script" }
@@ -303,6 +303,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const isIts = (rule: PageRule | null) => rule !== null && kinds.get(rule)?.isMine === !isAll
     const saidBy: Written["saidBy"] = (_, name, _tops, state = "", without) => {
       const line = cascade.saidOn(dom, name, state, without)
+      if (line && SENDS.test(line.value)) return null
       if (line && !line.rule) return !isAll && !state && saysItself(name) ? { line, source: null, theme: null } : null
       const source = line && isIts(line.rule) && isForState(line, state) ? sourceOf(line.rule) : null
       return source && { line: line!, source, theme: null }
@@ -325,7 +326,7 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
   const words = (): string => {
     const saidBy: Written["saidBy"] = (_, name, _tops, state = "") => {
       const line = cascade.said(dom, name, state)
-      if (line && isForState(line, state)) return { line, source: null, theme: null }
+      if (line && isForState(line, state) && isMeantHere(line, dom)) return { line, source: null, theme: null }
       return state ? null : { line: { dom, rule: null, by: { text: "", weight: 0 }, name, value: lookOf(dom).getPropertyValue(name), important: false }, source: null, theme: null }
     }
     return readPiece([dom], { ...written, saidBy }, { theme: model.theme, colorValues: model.colorValues, reach: { tops: doms, isOwn: () => true }, isBlock: true }).slot.classes
@@ -338,7 +339,8 @@ export function ownOn(written: Written, model: Model, block: Block, together: Bl
     const isAlone = (name: string, state: string) => {
       const line = cascade.saidOn(dom, name, state)
       const beneath = line && cascade.saidOn(dom, name, state, [line.rule])
-      return isIts(line, state) && !(beneath && isForState(beneath, state))
+      const said = line?.rule ? (kinds.get(line.rule)?.source.says.map(([one]) => one) ?? []) : Object.keys(el.inline ?? {})
+      return isIts(line, state) && canGo(said, name) && !(beneath && isForState(beneath, state))
     }
     const changes: Record<string, Wish> = {}
     const missed: { state: string; property: string }[] = []

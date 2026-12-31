@@ -1,15 +1,17 @@
 // The look of a block in lines of CSS, for sites where no classes stand for it: read from one block, and what another one lacks to look the same.
-import { split, variablesIn, type Cascade } from "@/lib/cascade"
+import { split, variablesIn, type Cascade, type Said } from "@/lib/cascade"
 import { isClear } from "@/lib/colors"
 import { hexIn, linesOf, WHENS } from "@/lib/pieces"
 import { lookOf } from "@/lib/tree"
-import { isForState } from "@/lib/written"
+import { isForState, SENDS } from "@/lib/written"
 
 /** `value` is what the code says there. Where it says nothing of the block itself, that is about what is around it, or how the line comes out. */
 type Line = { isSaid: boolean; value: string; seen: string }
 export type Lines = {
   /** How it lays out what is in it. */
   box: string | null
+  /** Whether it has letters, or only their colour as a drawing does, or nothing of them as a picture. */
+  letters: "all" | "colour" | "none"
   rest: Record<string, Line>
   /** What is said for a state, by the name of that and of the line. */
   states: Record<string, Record<string, string>>
@@ -29,17 +31,24 @@ const ALONG: Record<string, string[]> = { font: ["font-family"], color: ["-webki
 const EVEN = ["p", "px", "py", "pt", "pr", "pb", "pl", "borderWidth", "borderT", "borderR", "borderB", "borderL", "gap", "gapY", "gapX"]
 /** How the blocks in it stand. It only suits a box of the same kind. */
 const WITHIN = ["direction", "wrap", "items", "justify", "cols", "gap", "gapY", "gapX"]
-const LOOK = ["font", "fontSize", "weight", "italic", "leading", "tracking", "align", "letters", "line", "color", "bg", "borderStyle", "borderColor", "radius", "shadow", "opacity", "overflow", "fit"]
+const TEXT = ["font", "fontSize", "weight", "italic", "leading", "tracking", "align", "letters", "line"]
+const LOOK = [...TEXT, "color", "bg", "borderStyle", "borderColor", "radius", "shadow", "opacity", "overflow", "fit"]
 const namesOf = (property: string) => [...linesOf(property).map(([, name]) => name), ...(ALONG[property] ?? [])]
 const INSIDE = [...new Set(WITHIN.flatMap(namesOf))]
+const [LETTERS, COLOUR] = [new Set(TEXT.flatMap(namesOf)), new Set(namesOf("color"))]
 const NAMES = [...new Set([...EVEN, ...LOOK].flatMap(namesOf))].filter((name) => !INSIDE.includes(name))
 
-/** Sends on to something else than the block itself. */
-const SENDS = /^(inherit|unset|revert|revert-layer)$/
 /** What a line is after `border: 1px solid` or `background: none`, which say nothing of it by its name. */
 const START: Record<string, string> = { "background-color": "transparent", "background-image": "none" }
 const COLOURED = /^border-\w+-color$|^-webkit-text-fill-color$/
 const isAlike = (one: string, other: string) => one === other || (isClear(one) && isClear(other))
+
+/** A line that a block has from what is around it. The variables in it are those of the place that says it, and here they may stand for something else. */
+export function isMeantHere(line: Said, dom: Element): boolean {
+  if (line.dom === dom) return true
+  const [there, here] = [lookOf(line.dom), lookOf(dom)]
+  return variablesIn(line.value).every((name) => there.getPropertyValue(name).trim() === here.getPropertyValue(name).trim())
+}
 
 /** The look of a block as it stands on the page. */
 export function linesOn({ said, saidOn }: Pick<Cascade, "said" | "saidOn">, dom: Element): Lines {
@@ -69,7 +78,7 @@ export function linesOn({ said, saidOn }: Pick<Cascade, "said" | "saidOn">, dom:
     names.map((name): [string, Line] => {
       const own = lineOn(name)
       const from = own ?? said(dom, name)
-      const text = from && partOf(name, from)
+      const text = from && isMeantHere(from, dom) ? partOf(name, from) : null
       // The browser has turned the columns into pixels.
       const seen = name === "grid-template-columns" ? (text ?? "none") : style.getPropertyValue(name)
       return [name, { isSaid: own !== null, value: text ? note(text) : COLOURED.test(name) ? "currentcolor" : seen, seen }]
@@ -83,7 +92,8 @@ export function linesOn({ said, saidOn }: Pick<Cascade, "said" | "saidOn">, dom:
     })
     return [state, Object.fromEntries(lines)] as const
   })
-  return { box, rest, states: Object.fromEntries(states), vars }
+  const letters = /^(img|video|canvas|iframe|picture|object|embed)$/.test(dom.localName) ? "none" : dom.localName === "svg" ? "colour" : "all"
+  return { box, letters, rest, states: Object.fromEntries(states), vars }
 }
 
 const sizeOf = ({ rest }: Lines) => Number.parseFloat(rest["font-size"].seen)
@@ -98,7 +108,9 @@ type There = {
 }
 /** All that has to be said of a block for it to look like the one that a look was taken from. */
 export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone }: There): Given[] {
-  const isAsked = (name: string) => from.rest[name].isSaid || to.rest[name].isSaid
+  /** What letters look like is nothing to do with a picture, whichever of the two that is. */
+  const isOfLetters = (name: string) => (LETTERS.has(name) && (from.letters !== "all" || to.letters !== "all")) || (COLOUR.has(name) && (from.letters === "none" || to.letters === "none"))
+  const isAsked = (name: string) => !isOfLetters(name) && (from.rest[name].isSaid || to.rest[name].isSaid)
   // Once it has the same look, its letters are as large as there, unless that comes from what is around them.
   const isAsLarge = isAsked("font-size") || isNear(sizeOf(from), sizeOf(to))
   const size = isAsLarge ? sizeOf(from) : sizeOf(to)
@@ -108,13 +120,17 @@ export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone }: T
     if (isCurrent(line)) return (isAsked("color") ? from : of).rest.color.seen
     const { value, seen } = line
     const [, count, unit] = value.match(/^(-?[\d.]+)(em)?$/) ?? []
-    const isBySize = count !== undefined && (unit ? name !== "font-size" : name === "line-height")
+    // Where the letters are of another size, those lines of the first one are said in pixels.
+    const isBySize = count !== undefined && (unit ? of === to && name !== "font-size" : name === "line-height")
     return isBySize ? Number(count) * size : /^-?[\d.]+px$/.test(seen) ? Number.parseFloat(seen) : seen
   }
-  const isSame = (one: number | string, other: number | string) => (typeof one === "number" && typeof other === "number" ? isNear(one, other) : one === other)
+  const isEqual = (one: number | string, other: number | string) => (typeof one === "number" && typeof other === "number" ? isNear(one, other) : one === other)
+  /** What goes by the colour of the letters in the same words may still come out in another colour, and is no other look. */
+  const isSame = (his: Line, its: Line, name: string) => (isCurrent(his) && isCurrent(its)) || (his.value === its.value && /\bcurrentcolor\b/i.test(his.value)) || isEqual(comesTo(his, name, from), comesTo(its, name, to))
   /** Whether the words mean the same at the other block. */
   const isThere = (value: string, name: string) => {
     if (variablesIn(value).some((one) => !from.vars[one] || !stands(one, from.vars[one]))) return false
+    if (/\bcurrentcolor\b/i.test(value) && isOfLetters("color")) return false
     const plain = value.replace(/var\(\s*(--[\w-]+)[^()]*\)/g, (_, one) => from.vars[one])
     if (/\d(ch|ex|ic|cap|lh|cq\w+)\b/.test(plain)) return false
     if (/(^|[^\w.])-?[\d.]+em\b/.test(plain)) return name !== "font-size" && isAsLarge && !isShared
@@ -136,10 +152,10 @@ export function linesTo(from: Lines, to: Lines, { stands, isShared, isAlone }: T
     const said = all.filter(({ name }) => to.rest[name].isSaid)
     return said.every(({ name }) => isAlone(name, "")) ? said.map((one) => ({ ...one, isGone: true })) : [{ ...all[0], isGone: false }]
   }
-  const names = Object.keys(from.rest).filter((name) => name in to.rest && !isLeft(name) && (!INSIDE.includes(name) || from.box === to.box))
+  const names = Object.keys(from.rest).filter((name) => name in to.rest && !isLeft(name) && !isOfLetters(name) && (!INSIDE.includes(name) || from.box === to.box))
   const rest = names.flatMap((name): Given[] => {
     const [his, its] = [from.rest[name], to.rest[name]]
-    if (!isAsked(name) || (isCurrent(his) && isCurrent(its)) || isSame(comesTo(his, name, from), comesTo(its, name, to))) return []
+    if (!isAsked(name) || isSame(his, its, name)) return []
     const [, side] = name.match(/^border-(top|right|bottom|left)-width$/) ?? []
     if (side && !hasEdge(from, side)) return withoutEdge(side)
     return [{ state: "", name, value: told(his, name), isGone: !his.isSaid && isAlone(name, "") }]

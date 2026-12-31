@@ -294,6 +294,7 @@ const BOXES = {
   margin: SIDES.map((side) => `margin-${side}`),
   inset: SIDES,
   gap: ['row-gap', 'column-gap'],
+  ...Object.fromEntries(['items', 'content', 'self'].map((what) => [`place-${what}`, [`align-${what}`, `justify-${what}`]])),
   'border-radius': CORNERS.map((corner) => `border-${corner}-radius`),
   ...Object.fromEntries(['width', 'style', 'color'].map((what) => [`border-${what}`, SIDES.map((side) => `border-${side}-${what}`)])),
 }

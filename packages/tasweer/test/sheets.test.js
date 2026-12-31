@@ -113,6 +113,10 @@ test('a line around says several things at once', () => {
   assert.equal(after('text-decoration: none;', { 'text-decoration-line': 'underline' }), 'text-decoration: underline;')
   assert.equal(after('color: red;\n  text-decoration: none;', { 'text-decoration-line': null }), 'color: red;')
   assert.equal(after('text-decoration: underline dotted;', { 'text-decoration-line': 'line-through' }), 'text-decoration: line-through dotted;')
+  assert.equal(after('place-items: center;', { 'align-items': null }), 'justify-items: center;')
+  assert.equal(after('place-items: center;\n  color: red;', { 'align-items': 'start' }), 'place-items: start center;\n  color: red;')
+  assert.equal(after('justify-items: center;', { 'align-items': 'start' }), 'place-items: start center;')
+  assert.equal(after('align-items: center;', { 'align-items': 'start', 'justify-content': 'end' }), 'align-items: start;\n  justify-content: end;')
   // Фон говорит сразу о цвете и о картинке.
   const back = (color, image) => ({ 'background-color': color, 'background-image': image })
   const dot = 'url(dot.svg) 12px center / 16px no-repeat'
