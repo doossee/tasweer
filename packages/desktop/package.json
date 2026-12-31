@@ -10,7 +10,8 @@
     "package": "node scripts/package.js",
     "dmg": "node scripts/dmg.js",
     "smoke": "node scripts/smoke.js && node scripts/smoke-update.js",
-    "smoke:flutter": "node scripts/smoke-flutter.js"
+    "smoke:flutter": "node scripts/smoke-flutter.js",
+    "smoke:angular": "node scripts/smoke-angular.js"
   },
   "dependencies": {
     "tasweer": "*"
