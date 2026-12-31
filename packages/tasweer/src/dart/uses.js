@@ -2,6 +2,7 @@
 // read here: where a value goes in it, through names, conditions and what is made of it, until a widget takes it whose look is known. What is told to the
 // outermost box of a widget, or to its only words, is its own look then, and can be changed in the copy that a page has.
 import { classKey } from '../classes.js'
+import { EditError } from '../errors.js'
 import { children } from '../nodes.js'
 import { namesOf, PARTS as LETTERS } from './letters.js'
 import { OF_FLUTTER } from './libraries.js'
@@ -205,6 +206,8 @@ function* goals(way, scan, at, names = [], seen = new Set()) {
         continue
       case 'Binary':
         if (outer.sign !== '??' && !/^[-+*/]$/.test(outer.sign)) return
+        // The more there are of them the less it is: `width / count`.
+        if (/^[-/]$/.test(outer.sign) && outer.right === node) return
         continue
       case 'Choice': case 'IfElement': case 'If':
         if (outer.test === node) return
@@ -331,7 +334,8 @@ function look(thing, how, at) {
   const taken = new Set()
   for (const { name, path, kind, isBound } of told) {
     const said = uses?.(path) ?? []
-    const whole = said.length ? chosen(said, path, kind) : usual(kind, name, path)
+    const found = said.length ? chosen(said, path, kind) : usual(kind, name, path)
+    const whole = found && kind === 'int' ? inWholes(found) : found
     const part = whole && isBound ? { ...whole, read: (d) => (argOf(d.call, path[0]) ? whole.read(d) : { classes: [], can: [] }) } : whole
     if (!part || part.props.every((property) => taken.has(property))) continue
     parts.push(part.props.some((property) => taken.has(property)) ? without(part, taken) : part)
@@ -339,6 +343,14 @@ function look(thing, how, at) {
   }
   return { parts, needs: told.filter((t) => t.isNeeded).map((t) => wayOf(t.path)) }
 }
+/** The same part for something that is told in whole numbers, `final int size`. */
+const inWholes = (part) => ({
+  ...part,
+  write(pen, d, look) {
+    if (part.props.some((property) => look.get(property) && !/-\[?\d+(px)?\]?$/.test(look.get(property)))) throw new EditError('Здесь может стоять только целое число.')
+    part.write(pen, d, look)
+  },
+})
 /** The same part, but for what another one is about already. */
 function without(part, taken) {
   const props = part.props.filter((property) => !taken.has(property))
