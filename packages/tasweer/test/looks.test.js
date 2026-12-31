@@ -42,7 +42,7 @@ test('слово, которое продолжается в выражении,
 })
 
 test('о виде, который весь приходит из другого места, здесь ничего не известно', () => {
-  for (const value of ['{className}', '{styles.tab}', '{TONES[tone]}', '{`${a} ${b}`}', '{cn(buttonVariants({ variant }), className)}', '{t.tab?.on}']) assert.equal(partsOf(value), null, value)
+  for (const value of ['{styles.tab}', '{TONES[tone]}', '{look}', '{styles.className.on}', '{props["className"]}', '{`${a} ${b}`}', '{cn(buttonVariants({ variant }), className)}', '{t.tab?.on}']) assert.equal(partsOf(value), null, value)
 })
 
 /** A file with a component that has `lines` before its markup, and `top` before itself. */
@@ -154,6 +154,24 @@ test('где постоянных классов нет, для них нахо�
   assert.equal(change('{`${on ? "bg-primary" : "bg-card"} ${tone}`}', { '/p': 'p-3' }, 0, null), '{`p-3 ${on ? "bg-primary" : "bg-card"} ${tone}`}')
 })
 
+test('блок, который носит только то, что ему дали, получает и своё', () => {
+  const dressed = (value, args = '{ className }', top = '') => {
+    const mod = parseModule('Box.tsx', `${top}export const Box = (${args}) => <i className=${value} />\n`)
+    assert.equal(only(mod).className.classes, '', value)
+    return apply(mod, { type: 'class', target: only(mod).id, changes: { '/mt': 'mt-4' }, picked: [null] }).match(/className=([\s\S]*) \/>/)[1]
+  }
+  assert.equal(dressed('{className}'), '{`mt-4 ${className ?? ""}`}')
+  assert.equal(dressed('{className}', '{ className = "" }: Props'), '{`mt-4 ${className}`}')
+  assert.equal(dressed('{className}', '{ className = size }: Props'), '{`mt-4 ${className ?? ""}`}', 'what stands there may be nothing')
+  assert.equal(dressed('{className || undefined}', '{ className = "" }'), '{`mt-4 ${className}`}')
+  assert.equal(dressed("{className ?? ''}"), '{`mt-4 ${className ?? ""}`}')
+  assert.equal(dressed('{props.className}', 'props'), '{`mt-4 ${props.className ?? ""}`}')
+  assert.equal(dressed('{bodyClass}', '{ bodyClass }', "import a from 'a'\n"), "{`mt-4 ${bodyClass ?? ''}`}")
+  assert.equal(dressed('{className}', '{ className }', "import { cn } from '@/lib/utils'\n"), "{cn('mt-4', className)}")
+  assert.equal(dressed('{className || undefined}', '{ className }', 'import clsx from "clsx"\n'), '{clsx("mt-4", className || undefined)}')
+  assert.deepEqual(partsOf('{className}'), [[null]], 'there may be classes on the page that only the copies know')
+})
+
 test('остальная запись остаётся как была', () => {
   assert.equal(change('{`flex\n  gap-2 ${on ? "p-2" : "p-4"}\n  items-center`}', { '/items': null }, 0), '{`flex\n  gap-2 ${on ? "p-2" : "p-4"}`}')
   assert.equal(change('{`${on ? "p-2" : "p-4"} flex ${tone}`}', { '/display': null }, 0, null), '{`${on ? "p-2" : "p-4"} ${tone}`}')
@@ -244,10 +262,11 @@ test('кнопку, которая выглядит как слова или к�
 test('кнопку, которая открывает окно, предлагают заменить на готовую, а ссылку с видом кнопки нет', async () => {
   const page = 'export const Tabs = () => <><DialogTrigger asChild><button className="px-4">Open</button></DialogTrigger><Button asChild><a className="bg-x px-4">Go</a></Button></>\n'
   const dialog = 'export const DialogTrigger = (props) => <Primitive.Trigger {...props} />\n'
-  const { custom, elements } = await project({ 'src/Tabs.tsx': page, 'src/components/ui/dialog.tsx': dialog }).model()
+  const { custom, elements, components } = await project({ 'src/Tabs.tsx': page, 'src/components/ui/dialog.tsx': dialog }).model()
   assert.deepEqual(custom.map((c) => c.id), [idOf({ elements }, 'button')])
   // Whoever clicks there means the button too.
   assert.deepEqual(['DialogTrigger', 'Button'].map((tag) => elements[idOf({ elements }, tag)].bare), [true, undefined])
+  assert.equal(elements[Object.values(components).find(({ name }) => name === 'DialogTrigger').hands].tag, 'Primitive.Trigger')
 })
 
 test('правка состояния ждёт, если состояний в коде стало другое число', () => {

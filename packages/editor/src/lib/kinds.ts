@@ -57,8 +57,10 @@ export const propsIn = (el: ElementInfo) => Object.fromEntries(Object.entries(el
 /** The block that a component starts with. */
 export const rootOf = (model: Model, component: ComponentInfo) => Object.values(model.elements).find((el) => el.owner === component.key && !el.parent)
 
+/** The code itself has classes there. Without them it is only a place for some, beside those that a component is given from outside. */
+export const isWorded = (slot: Slot | null | undefined) => Boolean(slot && (slot.classes || slot.parts?.flat().some(Boolean)))
 /** The file of the component has classes that say how it looks. */
-export const hasClasses = ({ slot, cva }: ComponentInfo) => Boolean(slot || cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean)))
+export const hasClasses = ({ slot, cva }: ComponentInfo) => isWorded(slot) || Boolean(cva?.base || Object.values(cva?.groups ?? {}).some((values) => Object.values(values).some(Boolean)))
 
 /** The file of the component has no classes to change its look by, and where that comes from is only seen on a page. `why` says so to the person, and `ask` is the beginning of a request to Claude. */
 export function fixedLook(model: Model, component: ComponentInfo): { why: string; ask: string } | null {
