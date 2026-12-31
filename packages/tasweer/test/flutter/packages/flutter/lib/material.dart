@@ -25,8 +25,15 @@ abstract final class Icons {
 
 const Map<int, List<BoxShadow>> kElevationToShadow = <int, List<BoxShadow>>{0: <BoxShadow>[], 4: <BoxShadow>[BoxShadow(blurRadius: 5)]};
 
+enum ThemeMode { system, light, dark }
+
 class ColorScheme {
-  const ColorScheme({required this.primary, required this.onPrimary, required this.surface, required this.onSurface, required this.outline});
+  const ColorScheme({this.brightness = Brightness.light, required this.primary, required this.onPrimary, required this.surface, required this.onSurface, required this.outline});
+  const ColorScheme.light({this.brightness = Brightness.light, this.primary = const Color(0xff6200ee), this.onPrimary = Colors.white, this.surface = Colors.white, this.onSurface = const Color(0xff000000), this.outline = const Color(0xff000000)});
+  const ColorScheme.dark({this.brightness = Brightness.dark, this.primary = const Color(0xffbb86fc), this.onPrimary = const Color(0xff000000), this.surface = const Color(0xff121212), this.onSurface = Colors.white, this.outline = Colors.white});
+  factory ColorScheme.fromSeed({required Color seedColor, Brightness brightness = Brightness.light, Color? primary, Color? onPrimary, Color? surface, Color? onSurface, Color? outline}) => throw '';
+  ColorScheme copyWith({Brightness? brightness, Color? primary, Color? onPrimary, Color? surface, Color? onSurface, Color? outline}) => throw '';
+  final Brightness brightness;
   final Color primary;
   final Color onPrimary;
   final Color surface;
@@ -42,11 +49,27 @@ class TextTheme {
   final TextStyle? bodyMedium;
 }
 
+abstract class ThemeExtension<T extends ThemeExtension<T>> {
+  const ThemeExtension();
+}
+
+class AppBarThemeData {
+  const AppBarThemeData({this.backgroundColor, this.foregroundColor});
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+}
+
 class ThemeData {
-  ThemeData({this.colorScheme, this.textTheme, this.primaryTextTheme});
+  factory ThemeData({Iterable<ThemeExtension<dynamic>>? extensions, bool? useMaterial3, Brightness? brightness, Color? colorSchemeSeed, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme}) => throw '';
+  factory ThemeData.from({required ColorScheme colorScheme, TextTheme? textTheme, bool? useMaterial3}) => throw '';
+  factory ThemeData.light({bool? useMaterial3}) => ThemeData(brightness: Brightness.light, useMaterial3: useMaterial3);
+  factory ThemeData.dark({bool? useMaterial3}) => ThemeData(brightness: Brightness.dark, useMaterial3: useMaterial3);
+  ThemeData copyWith({Iterable<ThemeExtension<dynamic>>? extensions, Brightness? brightness, ColorScheme? colorScheme, Color? scaffoldBackgroundColor, TextTheme? textTheme, TextTheme? primaryTextTheme, AppBarThemeData? appBarTheme}) => throw '';
   final ColorScheme? colorScheme;
+  final Color scaffoldBackgroundColor;
   final TextTheme? textTheme;
   final TextTheme? primaryTextTheme;
+  final AppBarThemeData appBarTheme;
 }
 
 class Theme extends StatelessWidget {
@@ -57,10 +80,12 @@ class Theme extends StatelessWidget {
 }
 
 class MaterialApp extends StatefulWidget {
-  const MaterialApp({super.key, this.home, this.title, this.theme});
+  const MaterialApp({super.key, this.home, this.title, this.theme, this.darkTheme, this.themeMode = ThemeMode.system});
   final Widget? home;
   final String? title;
   final ThemeData? theme;
+  final ThemeData? darkTheme;
+  final ThemeMode? themeMode;
 }
 
 class Scaffold extends StatefulWidget {

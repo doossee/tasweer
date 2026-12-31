@@ -1,0 +1,73 @@
+// How the editor talks with the tool of Flutter. The tool is made up here: a script that says what the real one says.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { Runner } from '../src/flutter/runner.js'
+
+const skip = process.platform === 'win32' && 'здесь инструмент – это скрипт с первой строкой #!'
+
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {{ start?: string, answers?: string[][] }} [about] `start` is why the app does not start. `answers` are what the tool says to
+ *   each new code, one after another: lines, and at the end why it has not worked. `[]` is when all is well.
+ */
+function tool(t, { start = '', answers = [] } = {}) {
+  const sdk = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tasweer-tool-')))
+  const heard = path.join(sdk, 'heard')
+  fs.mkdirSync(path.join(sdk, 'bin'))
+  fs.writeFileSync(path.join(sdk, 'bin', 'flutter'), `#!${process.execPath}
+const say = (event, params) => console.log(JSON.stringify([{ event, params: { appId: 'one', ...params } }]))
+const [start, answers] = ${JSON.stringify([start, answers])}
+say('app.start')
+if (start) say('app.stop', { error: start })
+else say('app.started')
+if (!start) require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const [{ id, params }] = JSON.parse(line)
+  require('node:fs').appendFileSync(${JSON.stringify(heard)}, params.fullRestart ? 'restart ' : 'reload ')
+  const said = answers.shift() ?? []
+  for (const one of said.slice(0, -1)) console.log(one)
+  console.log(JSON.stringify([{ id, result: { code: said.length ? 1 : 0, message: said.at(-1) ?? '' } }]))
+})
+`, { mode: 0o755 })
+  const runner = new Runner({ sdk, dir: sdk, start: path.join(sdk, 'main.dart'), port: 1 })
+  t.after(() => {
+    runner.close()
+    fs.rmSync(sdk, { recursive: true, force: true })
+  })
+  return { runner, heard: () => fs.readFileSync(heard, 'utf8').trim() }
+}
+
+test('новый код попадает в приложение, а сначала оно начинает, только когда об этом просят', { skip }, async (t) => {
+  const { runner, heard } = tool(t)
+  await runner.open()
+  assert.equal(await runner.reload(), null)
+  assert.equal(await runner.reload({ isFull: true }), null)
+  assert.equal(heard(), 'reload restart')
+  assert.equal(runner.starts, 1)
+})
+
+test('что не так с кодом, говорит Flutter, а код, который подходит только новому запуску, показывает новый запуск', { skip }, async (t) => {
+  const { runner, heard } = tool(t, { answers: [['lib/a.dart:3:7: Error: Expected an identifier.', 'Hot reload failed'], ['Const class cannot become non-const'], []] })
+  await runner.open()
+  assert.match(await runner.reload(), /^lib\/a\.dart:3:7: Error: Expected an identifier\./)
+  assert.equal(heard(), 'reload', 'код с ошибкой не соберётся и для нового запуска')
+  assert.equal(await runner.reload(), null)
+  assert.equal(heard(), 'reload reload restart')
+})
+
+test('страница, которая не ответила вовремя, ничего не говорит о коде', { skip }, async (t) => {
+  const late = (what, seconds) => `Hot ${what} failed: TimeoutException after 0:00:${seconds}.000000: Hot ${what} timed out - received 1/2 responses`
+  const { runner, heard } = tool(t, { answers: [[late('reload', 10)], [late('restart', 15), `s1.hotRestart: (-32603) ${late('restart', 15)}`]] })
+  await runner.open()
+  assert.equal(await runner.reload(), null)
+  assert.equal(await runner.reload({ isFull: true }), null)
+  assert.equal(heard(), 'reload restart')
+})
+
+test('почему приложение не запустилось, говорит и тот, кто сказал об этом только словом о конце', { skip }, async (t) => {
+  const { runner } = tool(t, { start: '/project/.dart_tool/package_graph.json does not exist.' })
+  await assert.rejects(runner.open(), /package_graph\.json does not exist/)
+  assert.equal(runner.isOpen, false)
+})

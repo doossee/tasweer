@@ -34,6 +34,40 @@
   scheme.addEventListener('change', (e) => e.isTrusted && isDark !== null && e.stopImmediatePropagation())
   window.matchMedia = (query) => (query === DARK ? scheme : matchMedia.call(window, query))
 
+  /**
+   * What the engine of Flutter draws with, by the start of the app that has asked for it. A browser gives a page sixteen of these at a time, and for one more it takes
+   * the oldest away. An engine that loses one asks for another, and those of former starts are still there: they would fight for them until nothing else is done.
+   */
+  let drawing = []
+  const LOST = 'webglcontextlost'
+  const former = new WeakSet()
+  for (const { prototype } of [HTMLCanvasElement, OffscreenCanvas]) {
+    const { getContext, addEventListener } = prototype
+    const heard = new WeakSet()
+    prototype.getContext = function (kind, ...how) {
+      const context = getContext.call(this, kind, ...how)
+      if (context && kind.startsWith('webgl') && new Error().stack.includes('canvaskit')) drawing.push({ canvas: this, context, start: starts })
+      return context
+    }
+    prototype.addEventListener = function (name, ...how) {
+      // Whoever has asked first hears of it first.
+      if (name === LOST && !heard.has(this)) {
+        heard.add(this)
+        addEventListener.call(this, LOST, (e) => former.has(this) && e.stopImmediatePropagation())
+      }
+      return addEventListener.call(this, name, ...how)
+    }
+  }
+  /** Takes from the former starts of the app what they have drawn with, and they do not hear of it. */
+  const letGo = () => {
+    for (const { canvas, context, start } of drawing) {
+      if (start === starts) continue
+      former.add(canvas)
+      context.getExtension('WEBGL_lose_context')?.loseContext()
+    }
+    drawing = drawing.filter((one) => one.start === starts)
+  }
+
   /** The numbers of the code, and where its widgets were then. */
   const versions = new Map()
   /** What widgets of the project do with the look that a copy of them is told, by their files: which of the widgets in them wear that. */
@@ -850,6 +884,7 @@
       if (URL.canParse(own, document.baseURI) && new URL(own, document.baseURI).origin === location.origin) history.replaceState(history.state, '', own)
     },
     set app(next) {
+      letGo()
       isOther = Boolean(app)
       app = next
       begin(true)

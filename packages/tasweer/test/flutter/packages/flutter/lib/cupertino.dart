@@ -2,9 +2,19 @@ import 'widgets.dart';
 
 export 'widgets.dart';
 
+class CupertinoThemeData {
+  const CupertinoThemeData({this.brightness, this.primaryColor, this.primaryContrastingColor, this.barBackgroundColor, this.scaffoldBackgroundColor});
+  final Brightness? brightness;
+  final Color? primaryColor;
+  final Color? primaryContrastingColor;
+  final Color? barBackgroundColor;
+  final Color? scaffoldBackgroundColor;
+}
+
 class CupertinoApp extends StatefulWidget {
-  const CupertinoApp({super.key, this.home});
+  const CupertinoApp({super.key, this.home, this.theme});
   final Widget? home;
+  final CupertinoThemeData? theme;
 }
 
 class CupertinoButton extends StatefulWidget {

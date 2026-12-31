@@ -78,6 +78,8 @@ export class Runner {
         if (event === 'app.start') this.app = params.appId
         if (event === 'app.progress' && !params.finished && params.message) doing(params.message)
         if (event === 'app.log') this.said.push(params.log)
+        // Some of what keeps an app from its start is told nowhere else.
+        if (event === 'app.stop' && params.error) this.said.push(params.error)
         if (event === 'daemon.logMessage' && params.level !== 'status') this.said.push(params.message)
         if (event === 'app.started') done()
       }
@@ -150,6 +152,8 @@ export class Runner {
     const { result, error } = await this.#ask('app.restart', { appId: this.app, fullRestart: isFull, pause: false, reason: 'save' })
     if (!error && result?.code === 0) return this.phraseProblem
     const problem = this.heard() || result?.message || String(error)
+    // A page that was closed or is busy has not answered in time. The code is there, and the page gets it when it is loaded again.
+    if (/timed out - received \d+\/\d+ responses/.test(problem)) return this.phraseProblem
     // It may be all right, only not for an app that is in the middle of something: classes have become something else.
     if (!isFull && !problemsIn(problem).length && this.isOpen) return this.#reload({ isFull: true })
     return problem
