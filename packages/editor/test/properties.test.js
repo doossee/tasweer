@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './alias.js'
 
-const { nearestTo, spotAt, stepBy } = await import('../src/lib/properties.ts')
+const { describeChange, nearestTo, spotAt, stepBy } = await import('../src/lib/properties.ts')
 const { propertyOf } = await import('tasweer/classes')
 
 test('a size of its own is told the closest step, and only when it is close', () => {
@@ -31,4 +31,10 @@ test('which part of a picture is seen has names for its ends, and shares for the
   assert.deepEqual(told('bgAt', 12, 80), ['bg-[position:12%_80%]', '12% слева, 80% сверху'])
   assert.equal(stepBy('fitAt', 'object-top-left', {}).name, 'Слева сверху', 'the newer name of a corner')
   for (const [cls, property] of Object.entries({ 'object-cover': 'fit', 'bg-cover': null, 'bg-red-500': 'bg', 'bg-[#fff]': 'bg', 'bg-[url(/a.jpg)]': null })) assert.equal(propertyOf(cls), property, cls)
+})
+
+test('an edit is told in small letters, and a name of the code the way it is written there', () => {
+  const told = (key, util) => describeChange(key, util, {})
+  assert.deepEqual([told('/bg', 'bg-primary/50'), told('/bg', 'bg-[#FF5500]'), told('/color', 'text-Colors.red'), told('/bg', null)], ['Фон: главный 50%', 'Фон: #ff5500', 'Цвет: красный', 'Фон: убрано'])
+  assert.deepEqual([told('/bg', 'bg-lib__constants.kSaleColor'), told('/color', 'text-AppColors.deepSea/50')], ['Фон: kSaleColor', 'Цвет: deepSea 50%'])
 })

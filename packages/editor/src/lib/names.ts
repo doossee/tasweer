@@ -109,9 +109,11 @@ const SPOTS: Record<string, string> = {
   indicatorColor: "отметка выбранного", labelColor: "выбранная вкладка", unselectedLabelColor: "другие вкладки", dividerColor: "линия", thumbColor: "кружок", trackColor: "дорожка", linearTrackColor: "дорожка", circularTrackColor: "дорожка", activeTrackColor: "дорожка", inactiveTrackColor: "остаток дорожки", trackOutlineColor: "рамка дорожки", checkColor: "галочка", dragHandleColor: "ручка",
   cursorColor: "курсор", selectionColor: "фон", selectionHandleColor: "ручки",
 }
+/** A part of the theme and what it has: `appBarTheme.backgroundColor`. A file may be called like one: `lib__appTheme.kBrand`. */
+const OF_PART = /^(?!lib_)([a-z]\w*)Theme\.(.+)$/
 /** `appBarTheme.backgroundColor` is what the theme of Material says of the bars, and `elevatedButtonTheme.style.foregroundColor` what it says of such buttons. */
 function partWords(token: string): string | null {
-  const [, part, rest] = token.match(/^([a-z]\w*)Theme\.(.+)$/) ?? []
+  const [, part, rest] = token.match(OF_PART) ?? []
   if (!part) return null
   const tag = part[0].toUpperCase() + part.slice(1)
   const own = widgetName({ tag, hasElements: true })
@@ -200,7 +202,7 @@ export function colorWords(value: string) {
   const plain = own.replace(/Color$/, "")
   const token = own !== written && known(COLORS, plain) ? plain : own
   // Dart and JavaScript write such a name as one word: `textPrimary`.
-  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split("-")
+  const [first, ...rest] = /^[a-z]+([A-Z][a-z]+)*\d*$/.test(token) ? token.split(/(?=[A-Z])|(?<=[a-z])(?=\d)/).map((part) => part.toLowerCase()) : token.split(/[- ]/)
   const after = rest.map((part) => (/^\d+$/.test(part) ? ` ${part}` : SHADES[part] && `, ${SHADES[part]}`))
   const under = first === "on" && known(COLORS, small(token.slice(2)))
   const name = stockWords(written) ?? partWords(written) ?? known(COLORS, token) ?? (under ? `Текст на «${under}»` : known(COLORS, first) && after.every(Boolean) ? COLORS[first] + after.join("") : (tintWords(token) ?? unhomed(written).replace(/^\[(.+)\]$/, "$1")))
@@ -219,7 +221,7 @@ export function wordsAmong(names: string[]): (value: string) => string {
 }
 
 /** `onSurface`, `muted-foreground`, `primaryText` */
-export const isInk = (name: string) => (/^[a-z]\w*Theme\./.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name)))
+export const isInk = (name: string) => (OF_PART.test(name) ? OF_INK.test(name) : /^on[A-Z]|(^|-)(foreground|fg|text)$|^text[A-Z-]|[a-z]Text$/.test(inClass(name)))
 /** White may be the ground of a card, and what the words on a button have. Of colours that look the same this is the one meant for words, or for what they stand on. */
 export const namesake = (names: string[], ink: boolean): string | undefined => names.find((name) => isInk(name) === ink) ?? names[0]
 

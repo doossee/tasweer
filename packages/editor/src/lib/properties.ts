@@ -337,12 +337,14 @@ export function propertyLabel(key: string, theme: Theme) {
   const when = conditionLabel(condition, theme) ?? condition
   return `${PROPERTIES[property]?.label ?? property}${when && ` ${when}`}`
 }
+/** Words go on in small letters, and a name that only the code has stays the way it is written there. */
+const inside = (words: string) => (/[а-яё#]/i.test(words) ? words.toLowerCase() : words)
 /** What a class sets there: "12", "карточка". */
 export function classLabel(key: string, value: string | null, theme: Theme) {
   const { property } = splitKey(key)
   const { util } = splitClass(value ?? "")
   const def = PROPERTIES[property]
-  return !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? colorWords(util.replace(/^[a-z]+-/, "")).toLowerCase() : def ? stepBy(property, util, theme)!.name : value
+  return !value ? "убрано" : def?.icons?.[util] ? def.icons[util][1].toLowerCase() : def?.color ? inside(colorWords(util.replace(/^[a-z]+-/, ""))) : def ? stepBy(property, util, theme)!.name : value
 }
 /** The colour of the site that a class sets, by its name. */
 export const colorOf = (key: string, value: string) => (PROPERTIES[splitKey(key).property]?.color ? colorName(splitClass(value).util.replace(/^[a-z]+-/, "")) : null)
