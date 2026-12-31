@@ -42,8 +42,8 @@ test('a colour goes by the name that the site has for it, also with some of it s
     const rules = [{ file: 'src/tabs.css', selector: '.tab', at: [], nth: 0, says: [] }]
     return readPiece([tab], writtenOn(page, { rules, library: null }), { theme, colorValues: { accent: 'var(--accent)', brand: 'oklch(0.5 0.1 20)' }, reach: { tops: [tab], isOwn: () => true } }).slot.classes
   }
-  const said = ['var(--accent)', 'var(--accent, #a3f)', 'color-mix(in srgb, var(--accent) 40%, transparent)', 'color-mix(in srgb, var(--other) 40%, transparent)', 'oklch(0.5 0.1 20 / 0.4)', 'var(--other)']
-  assert.deepEqual(said.map(colorOf), ['text-accent', 'text-accent', 'text-accent/40', 'text-[#010203]', 'text-brand/40', 'text-[#010203]'])
+  const said = ['var(--accent)', 'var(--accent, #a3f)', 'color-mix(in srgb, var(--accent) 40%, transparent)', 'color-mix(in srgb, var(--other) 40%, transparent)', 'oklch(0.5 0.1 20 / 0.4)', 'var(--other)', 'rgba(0, 0, 0, 0)']
+  assert.deepEqual(said.map(colorOf), ['text-accent', 'text-accent', 'text-accent/40', 'text-[#010203]', 'text-brand/40', 'text-[#010203]', 'text-transparent'])
 })
 
 test('what is changed on all of the site is told in a few words', () => {

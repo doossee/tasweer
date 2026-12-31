@@ -135,8 +135,11 @@ export function nested(selector: string, parent: string): string {
 
 type AnyRule = CSSRule & { selectorText?: string; style?: CSSStyleDeclaration; cssRules?: CSSRuleList; conditionText?: string; name?: string; nameList?: readonly string[]; styleSheet?: CSSStyleSheet | null; layerName?: string | null; media?: MediaList }
 
-/** A rule about nothing, which the server puts at the end of what the page has of one file where nothing else says which one it was. */
-const SIGN = /(^|\s)tasweer-sheet(?![\w-])/
+/**
+ * What a rule about nothing says, which the server puts at the end of what the page has of one file where nothing else tells which one it was. Without a name it stands behind some that nobody knows the file of.
+ * The name of its class may have become any other one.
+ */
+const SIGN = "--tasweer-file"
 
 /** All rules of the page that work on this screen, in the order that the page has them. */
 export function rulesOn(doc: Document): PageRule[] {
@@ -162,8 +165,9 @@ export function rulesOn(doc: Document): PageRule[] {
   const read = (rules: CSSRuleList, file: string, parent: string, at: string[], layer: string) => {
     for (const rule of [...rules] as AnyRule[]) {
       const kind = rule.constructor.name
-      if (SIGN.test(rule.selectorText ?? "")) {
-        const name = decodeURI(rule.style!.getPropertyValue("--file").trim().slice(1, -1))
+      const sign = rule.style?.length === 1 ? rule.style.getPropertyValue(SIGN).trim() : ""
+      if (sign) {
+        const name = decodeURI(sign.slice(1, -1))
         while (first < found.length) found[first++].file = name
       } else if (kind === "CSSStyleRule" || kind === "CSSNestedDeclarations") {
         const selector = rule.selectorText === undefined ? parent : nested(rule.selectorText, parent)

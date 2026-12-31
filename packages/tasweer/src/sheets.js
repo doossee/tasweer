@@ -203,11 +203,11 @@ export function rulesIn(file, code) {
 
 /** Other sheets come here, with rules of theirs. */
 const BRINGS = /^\s*@(import|include\s+([\w-]+\.)?load-css)\b/
-/** Where a sheet takes in others, and whether its last line has ended. Null when not all that is opened in it is closed too: somebody may be in the middle of writing it. */
+/** Where a sheet takes in others, where its first block begins, and whether its last line has ended. Null when not all that is opened in it is closed too: somebody may be in the middle of writing it. */
 function outline({ css, isPlain }) {
   const text = silent(css, isPlain)
   const brings = []
-  let [depth, from] = [0, 0]
+  let [depth, from, first] = [0, 0, null]
   for (let i = 0; i <= text.length; i++) {
     const end = past(text, i)
     if (end > i) {
@@ -217,9 +217,10 @@ function outline({ css, isPlain }) {
       const line = text.slice(from, i)
       // In plain CSS they all stand before the first rule.
       if (!isPlain && BRINGS.test(line)) brings.push(from + line.search(/\S/))
+      if (text[i] === '{') first ??= from + line.search(/\S/)
       depth += { '{': 1, '}': -1 }[text[i]] ?? 0
       if (depth < 0) return null
-      if (i === text.length) return depth || text.includes('/*') || /^\s*[^\s@$]/.test(line) ? null : { brings, isEnded: !line.trim() }
+      if (i === text.length) return depth || text.includes('/*') || /^\s*[^\s@$]/.test(line) ? null : { brings, first, isEnded: !line.trim() }
       from = i + 1
     }
   }
@@ -228,16 +229,23 @@ function outline({ css, isPlain }) {
 export const broughtIn = (file, code) =>
   sheetsIn(file, code).map(({ css, isPlain }) => [...silent(css, isPlain).matchAll(/@(?:use|forward|import)\b[^;{}]*/g)].flatMap(([said]) => [...said.matchAll(/(["'])((?:(?!\1)[^\n])+)\1|\burl\(\s*([^"')\s]+)\s*\)/g)].map((m) => m[2] ?? m[3])))
 /** What stands in a sheet of Sass that goes by its lines and has no braces: a line that begins a rule. */
-const LINED = /^(?![\s$@=+%/])\S/m
+const LINED = /^(?![\s$@=+%/)}])\S/m
 /**
  * The page may have the rules of many files in one sheet, or in one without a name. So each of them ends with a rule about nothing that says which one it was,
- * and the editor finds the place of a rule by that.
+ * and the editor finds the place of a rule by that. With `isMixed` it may stand behind some that nobody has signed, and they get a sign without a name.
  * @returns {{ start: number, text: string }[]} what to add to a file, and where
  */
-export function signsFor(file, code) {
+export function signsFor(file, code, isMixed = false) {
   const name = encodeURI(file).replaceAll("'", '%27')
-  // Such a file has all of its lines set in by tabs, or all of them by spaces.
-  if (/\.sass$/.test(file)) return LINED.test(code) ? [{ start: code.length, text: `\ntasweer-sheet\n${/^\t[^\S\n]*\S/m.test(code) ? '\t' : '  '}--file: "${name}"\n` }] : []
+  // In a CSS module every rule has to be about a name of its own. And of two rules in the same words only the last one would be left.
+  const [sheet, others] = ['sheet', 'others'].map((kind) => `${/\.module\.\w+$/.test(file) ? '.' : ''}tasweer-${kind}`)
+  if (/\.sass$/.test(file)) {
+    const first = code.search(LINED)
+    if (first < 0) return []
+    // Such a file has all of its lines set in by tabs, or all of them by spaces.
+    const said = (head, name) => `${head}\n${/^\t[^\S\n]*\S/m.test(code) ? '\t' : '  '}--tasweer-file: "${name}"\n`
+    return [...(isMixed ? [{ start: first, text: said(others, '') }] : []), { start: code.length, text: `\n${said(sheet, name)}` }]
+  }
   const rules = rulesIn(file, code)
   return sheetsIn(file, code).flatMap((one, n) => {
     // One with nothing but values for the others puts nothing on the page.
@@ -246,15 +254,15 @@ export function signsFor(file, code) {
     if (!all) return []
     const { css, start, quote } = one
     const mark = quote === '"' ? "'" : '"'
-    const said = `tasweer-sheet { --file: ${mark}${name}${n ? `?index=${n}` : ''}${mark}; }`
+    const said = `${sheet} { --tasweer-file: ${mark}${name}${n ? `?index=${n}` : ''}${mark}; }`
     // What stands before the rules of another one is not from there.
     const before = all.brings.map((at) => start + at).filter((at) => own.some((rule) => rule.start < at)).map((at) => ({ start: at, text: `${said} ` }))
     // Between quotes it may all stand in one line, as long as that does not end with a remark.
     const gap = quote && !(quote === '`' && /\/\/[^\n]*$/.test(css)) ? ' ' : '\n'
-    return [...before, { start: start + css.length, text: `${all.isEnded ? '' : `${gap};`}${gap}${said}${quote ? '' : '\n'}` }]
+    return [...(isMixed ? [{ start: start + all.first, text: `${others} { --tasweer-file: ${mark}${mark}; } ` }] : []), ...before, { start: start + css.length, text: `${all.isEnded ? '' : `${gap};`}${gap}${said}${quote ? '' : '\n'}` }]
   })
 }
-export const signed = (file, code) => putAll(code, signsFor(file, code).map((one) => ({ ...one, end: one.start })))
+export const signed = (file, code, isMixed = false) => putAll(code, signsFor(file, code, isMixed).map((one) => ({ ...one, end: one.start })))
 
 export const selectorOf = (rule) => rule.selectors.join(', ')
 /** The rules with these very words, in one sheet of the file or in all of them. */

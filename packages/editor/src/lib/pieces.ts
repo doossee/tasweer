@@ -260,7 +260,8 @@ const hexOf = (color: string) => {
 /** The name that the site has for a colour of its code, `primary/50` with some of it see-through. */
 function colorIn(value: string, values: Record<string, string>): string | null {
   const said = plainColor(value)
-  if (said === "transparent") return said
+  // Some that make the sheets of a page have shorter words for it.
+  if (/^(transparent|rgba\(0, 0, 0, 0\)|#0{4}(0{4})?)$/.test(said)) return "transparent"
   const [, prop] = said.match(/^var\(--color-([\w-]+)\)$/) ?? []
   if (prop && prop in values) return prop
   const names = Object.keys(values)

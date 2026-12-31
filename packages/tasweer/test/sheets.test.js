@@ -218,25 +218,35 @@ test('a value from the code between the words of a sheet is only a value', () =>
 })
 
 test('a sheet says at its end which file it was, as long as nobody is in the middle of writing it', () => {
-  assert.equal(signed('src/a b/it\'s.css', '.a { color: red }\n'), '.a { color: red }\n\ntasweer-sheet { --file: "src/a%20b/it%27s.css"; }\n')
+  assert.equal(signed('src/a b/it\'s.css', '.a { color: red }\n'), '.a { color: red }\n\ntasweer-sheet { --tasweer-file: "src/a%20b/it%27s.css"; }\n')
   for (const css of ['', '$gap: 4px;\n', '.a { color: red', '.a { color: red }\n/* and', '.a { color: red }\n.b']) assert.equal(signed('src/a.scss', css), css)
-  assert.equal(signed('src/note.ts', NOTE("['.a { color: red }', '$gap: 4px']")), NOTE(`['.a { color: red } tasweer-sheet { --file: "src/note.ts"; }', '$gap: 4px']`))
+  assert.equal(signed('src/note.ts', NOTE("['.a { color: red }', '$gap: 4px']")), NOTE(`['.a { color: red } tasweer-sheet { --tasweer-file: "src/note.ts"; }', '$gap: 4px']`))
   // A file may have several of them, also with the same words.
-  assert.equal(signed('src/note.ts', NOTE("['$gap: 4px', `.a { color: red } // last`]")), NOTE('[\'$gap: 4px\', `.a { color: red } // last\ntasweer-sheet { --file: "src/note.ts?index=1"; }`]'))
-  assert.equal(signed('src/note.ts', NOTE('".a { color: red }"')), NOTE(`".a { color: red } tasweer-sheet { --file: 'src/note.ts'; }"`))
+  assert.equal(signed('src/note.ts', NOTE("['$gap: 4px', `.a { color: red } // last`]")), NOTE('[\'$gap: 4px\', `.a { color: red } // last\ntasweer-sheet { --tasweer-file: "src/note.ts?index=1"; }`]'))
+  assert.equal(signed('src/note.ts', NOTE('".a { color: red }"')), NOTE(`".a { color: red } tasweer-sheet { --tasweer-file: 'src/note.ts'; }"`))
   // Names between braces open nothing, and a line that nobody has ended gets its end.
-  const SIGN = 'tasweer-sheet { --file: "src/a.scss"; }'
+  const SIGN = 'tasweer-sheet { --tasweer-file: "src/a.scss"; }'
   for (const css of ['.a-#{$b} { margin: #{$gap}; }', '@media #{$phone} { .a { gap: 0; } }', '.@{kit}-a { gap: 0 }']) assert.equal(signed('src/a.scss', css), `${css}\n${SIGN}\n`)
   assert.equal(signed('src/a.scss', '.a { gap: 0 }\n@include b // last'), `.a { gap: 0 }\n@include b // last\n;\n${SIGN}\n`)
-  assert.equal(signed('src/a.sass', '.a\n  gap: 0'), '.a\n  gap: 0\ntasweer-sheet\n  --file: "src/a.sass"\n')
+  assert.equal(signed('src/a.sass', '.a\n  gap: 0'), '.a\n  gap: 0\ntasweer-sheet\n  --tasweer-file: "src/a.sass"\n')
   assert.equal(signed('src/_a.sass', '$gap: 0\n=b\n  gap: 0\n'), '$gap: 0\n=b\n  gap: 0\n')
   // Sass wants all lines of a file to be set in by the same sign.
-  assert.equal(signed('src/a.sass', '.a\n\tgap: 0\n'), '.a\n\tgap: 0\n\ntasweer-sheet\n\t--file: "src/a.sass"\n')
-  assert.equal(signed('src/a.sass', '.a\n  gap: 0\n\t\n.b\n'), '.a\n  gap: 0\n\t\n.b\n\ntasweer-sheet\n  --file: "src/a.sass"\n')
+  assert.equal(signed('src/a.sass', '.a\n\tgap: 0\n'), '.a\n\tgap: 0\n\ntasweer-sheet\n\t--tasweer-file: "src/a.sass"\n')
+  assert.equal(signed('src/a.sass', '.a\n  gap: 0\n\t\n.b\n'), '.a\n  gap: 0\n\t\n.b\n\ntasweer-sheet\n  --tasweer-file: "src/a.sass"\n')
+})
+
+test('where others have not said which file they were, a sheet also says where it begins', () => {
+  const [others, sheet] = [`tasweer-others { --tasweer-file: ""; }`, `tasweer-sheet { --tasweer-file: "src/a.css"; }`]
+  assert.equal(signed('src/a.css', '@charset "utf-8";\n@import "x.css";\n@layer a, b;\n/* { */\n@media print { .a { gap: 0 } }\n', true), `@charset "utf-8";\n@import "x.css";\n@layer a, b;\n/* { */\n${others} @media print { .a { gap: 0 } }\n\n${sheet}\n`)
+  // In a CSS module every rule has to be about a class.
+  assert.equal(signed('src/a.module.css', '.a { gap: 0 }\n', true), `.${others} .a { gap: 0 }\n\n.${sheet.replace('a.css', 'a.module.css')}\n`)
+  assert.equal(signed('src/a.module.css', '@value gap: 4px;\n', true), '@value gap: 4px;\n')
+  // The brackets of a list may begin a line, and no rule can stand between them.
+  assert.equal(signed('src/a.module.sass', '@use "x"\n$a: (\n  b: 0\n)\n.a\n  gap: 0\n', true), '@use "x"\n$a: (\n  b: 0\n)\n.tasweer-others\n  --tasweer-file: ""\n.a\n  gap: 0\n\n.tasweer-sheet\n  --tasweer-file: "src/a.module.sass"\n')
 })
 
 test('rules before those that a sheet takes from another one have a sign of their own', () => {
-  const SIGN = 'tasweer-sheet { --file: "src/a.scss"; }'
+  const SIGN = 'tasweer-sheet { --tasweer-file: "src/a.scss"; }'
   const end = `\n${SIGN}\n`
   assert.equal(signed('src/a.scss', "@import 'x';\n.a { gap: 0 }\n"), `@import 'x';\n.a { gap: 0 }\n${end}`)
   assert.equal(signed('src/a.scss', ".a { gap: 0 }\n@import 'x';\n@include meta.load-css('y');\n.b { gap: 0 }\n"), `.a { gap: 0 }\n${SIGN} @import 'x';\n${SIGN} @include meta.load-css('y');\n.b { gap: 0 }\n${end}`)

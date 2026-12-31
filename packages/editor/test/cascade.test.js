@@ -80,10 +80,13 @@ test('a new look goes where the old one is written, and otherwise into a rule fo
 test('one sheet of the page may hold several files, and each of them ends with a rule that says which one it was', () => {
   const words = dom('h1.title')
   const root = dom('body', [words])
-  const doc = pageOf(root, { 'http://localhost/styles.css': '.title { color: gray } tasweer-sheet { --file: "src/a%20b.css"; } .title { color: black } tasweer-sheet[_ngcontent-ng-c1] { --file: "src/styles.css"; } .title { margin-top: 1px }' })
+  const doc = pageOf(root, { 'http://localhost/styles.css': '.title { color: gray } tasweer-sheet { --tasweer-file: "src/a%20b.css"; } .title { color: black } tasweer-sheet[_ngcontent-ng-c1] { --tasweer-file: "src/styles.css"; } .title { margin-top: 1px }' })
   const { rules, said } = cascadeOn(doc)
   assert.deepEqual(rules.map(({ file }) => file), ['src/a b.css', 'src/styles.css', 'http://localhost/styles.css'])
   assert.equal(said(words, 'color').rule.file, 'src/styles.css')
+  // Those of packages stand between them. In a CSS module the rule has a class, and that gets another name like all of them.
+  const mixed = pageOf(root, { 'http://localhost/page.css': '.lib { gap: 0 } .x1 { --tasweer-file: ""; } .title { color: gray } .x2 { --tasweer-file: "src/a.module.css"; } .lib { gap: 1px } .x1 { --tasweer-file: ""; } .title { color: black } .x2 { --tasweer-file: "src/b.css"; }' })
+  assert.deepEqual(cascadeOn(mixed).rules.map(({ file }) => file), ['', 'src/a.module.css', '', 'src/b.css'])
 })
 
 /** A button of a library in a component with styles of its own. The button is a tag of that component, and the words in it are not. */
@@ -145,7 +148,7 @@ test('Svelte names what is not its own in another way, and gives a tag of a libr
   assert.deepEqual(placeOf(page, page.label, own), { to: 'new', selector: ':global(.save .lib-label)', after: ':global(.save)', file: 'src/Card.svelte' })
 })
 
-const sign = (file) => `tasweer-sheet { --file: "${file}"; }`
+const sign = (file) => `tasweer-sheet { --tasweer-file: "${file}"; }`
 
 test('the styles of a component of Angular reach only its own tags, and all else goes to a sheet for all of the site', () => {
   const page = inside('[_ngcontent-ng-c1]')

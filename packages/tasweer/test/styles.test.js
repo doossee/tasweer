@@ -142,7 +142,8 @@ test('Next узнаёт о классах черновика и из стиле�
   const touchFile = path.join(site, 'touch.css')
   const css = async (file, code) => (await forPage({ resourcePath: path.join(root, file), addDependency() {}, getOptions: () => ({ root: site, src: 'src', classFile, touchFile }) }, code)).code
   assert.match(await css('packages/ui/globals.css', '@import "tailwindcss";'), /@source "[^"]*tasweer-classes\.txt";\n@import "\.\.\/\.\.\/apps\/web\/touch\.css";/)
-  for (const [file, code] of [['packages/ui/card.css', '.card {}'], ['packages/ui/card.tsx', 'export const Card = () => <b>Чай</b>'], ['node_modules/kit/a.css', '@import "tailwindcss";']]) assert.equal(await css(file, code), code)
+  assert.match(await css('packages/ui/card.css', '.card {}'), /^\S+ \{[^}]*\} \.card \{\}\ntasweer-sheet \{ --tasweer-file: "\.\.\/\.\.\/packages\/ui\/card\.css"; \}\n$/)
+  for (const [file, code] of [['packages/ui/card.tsx', 'export const Card = () => <b>Чай</b>'], ['node_modules/kit/a.css', '@import "tailwindcss";']]) assert.equal(await css(file, code), code)
   remove()
 })
 
