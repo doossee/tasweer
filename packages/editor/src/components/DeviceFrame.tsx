@@ -14,6 +14,7 @@ import { Panel, PanelNote } from "@/components/ui/panel"
 import { RowButton } from "@/components/ui/row-button"
 import { findWords, type EditInput, type Git, type Model, type Place } from "@/lib/api"
 import { CALLED } from "@/lib/called"
+import { isClear } from "@/lib/colors"
 import { COMPLAINING, complaintIn, FAULT, faultIn, isPosed } from "@/lib/complaints"
 import { openingAt, partOf, seenPart, type Seen } from "@/lib/cuts"
 import { isMade, lineOf, ownAt, type Design } from "@/lib/design"
@@ -29,7 +30,7 @@ import { isStaged } from "@/lib/kinds"
 import { propName } from "@/lib/names"
 import { holderOf, isImage, pictureAt, seenOf, sourceOf, spotOf, type Question, type Spot } from "@/lib/photos"
 import { hear } from "@/lib/pictures"
-import { groundOf, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
+import { cornersOf, groundOf, pathTo, pieceAt, pieceBy, type Piece } from "@/lib/pieces"
 import { usePointed } from "@/lib/pointed"
 import { hasMenu, isPressable, leaveOpen, pressAt } from "@/lib/press"
 import { GUARD, ONE } from "@/lib/samples"
@@ -194,7 +195,7 @@ const hush = (d: Document, { stuck }: Git) => {
 }
 
 /** The background of a page, which is white when it has none. */
-const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !/^transparent$|, 0\)$/.test(color)) ?? "#fff"
+const paperOf = (d: Document) => [d.documentElement, d.body].map((el) => lookOf(el).backgroundColor).find((color) => !isClear(color)) ?? "#fff"
 /** Something that the app has drawn itself. What it opens stands beside it. */
 const appIn = (tree?: Tree | null) => tree?.roots[0]?.doms[0]
 
@@ -1036,7 +1037,7 @@ export function DeviceFrame(props: Props) {
     return { left, top, width: right - left, height: bottom - top }
   }
   /** A square frame would hide how round the block is. */
-  const roundOf = (dom: Element) => lookOf(dom).borderRadius.replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown))
+  const roundOf = (dom: Element) => cornersOf(dom).replace(/[\d.e+]+(?=px)/g, (n) => String(Number(n) * shown))
   const round = ({ doms }: TreeNode) => (doms.length === 1 ? roundOf(doms[0]) : undefined)
   const known = (id: string | undefined | null): id is string => Boolean(id && model.elements[id])
   /** What a list has scrolled away lies behind other things, and nothing is drawn over them. */

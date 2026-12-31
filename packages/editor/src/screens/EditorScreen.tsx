@@ -970,7 +970,12 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
 
   /** The part of a component that is selected: another look for it goes where the code says how it looks now. */
   const onDesign: DesignDoing = {
-    pick: ({ id, copy, path }) => (path ? setPart({ id, copy, path }) : select(id, { copy })),
+    pick({ id, copy, path }) {
+      if (path) return setPart({ id, copy, path })
+      // A part with a tag of its own is no part of the library, so it is worked with outside of this component. The panel that it was picked in stays.
+      if (open.block) wasOpen.current = dock
+      select(id, { copy })
+    },
     pickPiece: (piece) => at && setPart({ ...at, path: design.pathOf(piece) }),
     preview(look) {
       if (!look) return preview([], null)

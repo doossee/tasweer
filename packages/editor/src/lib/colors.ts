@@ -1,6 +1,9 @@
 // Colours as numbers: read the way the browser does, chosen in a picker, and written the way the code has them.
 import { seenAs } from "tasweer/hues"
 
+/** Whether nothing is seen of a colour, the way the browser writes it: `rgba(0, 0, 0, 0)`, `oklch(0.5 0 0 / 0)`. Black and yellow end in a nought as well. */
+export const isClear = (color: string) => /^transparent$|^rgba\(.*, 0\)$|\/ 0\)$/.test(color)
+
 /** Red, green and blue from 0 to 255, and how much of it is seen, from 0 to 1. */
 export type Rgb = [red: number, green: number, blue: number, seen: number]
 /** The same for a picker: the hue in degrees, how strong it is and how light, from 0 to 1. */
