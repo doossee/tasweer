@@ -30,10 +30,11 @@ import { isOfReact } from './astrofile.js'
 import { RESULTS, writtenIn } from './config.js'
 import { asked } from './packages.js'
 import { pascal } from './sfc.js'
-import { isSfc, looksIn, looksOf, ownKeys, parseModule, parseSource, readExports } from './parse.js'
+import { isSfc, looksIn, looksOf, namedIn, oneMore, ownKeys, parseModule, parseSource, readExports, typesFor } from './parse.js'
 import { hasMarkup, isMarkup } from './react.js'
 import { alongWith, doesAnswer, functionOf, handsOwn, hooksIn, lostNames, reach } from './reach.js'
 import { freeNames, topNames } from './names.js'
+import { calledAs, namesTogether } from './ownnames.js'
 import { outOfQuotes, penFor } from './pen.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, present, sourceOf, unmarked } from './render.js'
@@ -1336,9 +1337,53 @@ export class Project {
     this.sources[mod.rev] = mod.code
     this.edits = [...this.edits.filter((e) => !mine.includes(e)), ...next]
     this.settle(mod.file)
+    if (edit.type === 'variant') return { files: [mod.file, ...(await this.sayElsewhere(edit, live, mods))], select: null }
     const born = bornId(mod.file, edit.uid)
     const uses = edit.type === 'class' ? restyled(live, after.draft) : 0
     return { files: [mod.file], select: after.draft.elements.has(born) ? born : null, ...(uses > 1 && { shared: { uses, was: null } }) }
+  }
+
+  /**
+   * The type of a component may name each of its looks, `tone: 'plain' | 'bold'`, and stand in another file than they do, or be taken by it from a third one. A new look is said there too.
+   * @returns {Promise<string[]>} those files
+   */
+  async sayElsewhere({ uid, cva: id, group, name }, live, mods) {
+    const [home, own] = id.split('#')
+    const { groups } = [...live.cvas.values()].find((one) => one.id === id)
+    const read = (file) => {
+      try {
+        return parseModule(file, this.current(file))
+      } catch {
+        return null
+      }
+    }
+    /** Files with the names that the looks have in them, and the types that others take from there. */
+    const found = new Map([[home, { also: [] }]])
+    for (const file of this.files().map((one) => this.rel(one)).filter((one) => this.disk(one)?.includes(own))) {
+      const mod = read(file)
+      const names = file === home ? [own] : []
+      for (const i of mod && file !== home ? mod.imports : []) if ((await this.keyOf(i, file, mods)) === id) names.push(i.local)
+      for (const local of names) {
+        found.set(file, { also: [], ...found.get(file), local })
+        for (const type of typesFor(mod, { name: local }, group)) {
+          const i = mod.imports.find((one) => one.local === type)
+          const [there, called] = (i && (await this.keyOf(i, file, mods)))?.split('#') ?? []
+          if (there) found.set(there, { ...found.get(there), also: [...(found.get(there)?.also ?? []), called] })
+        }
+      }
+    }
+    const changes = [...found].flatMap(([file, { local, also }]) => {
+      // In the file with the looks themselves its own types have the new one already.
+      const mod = file === home && !also.length ? null : read(file)
+      const places = mod ? namedIn(mod, { name: local ?? own, groups }, group, also).filter((all) => !all.some((one) => one.literal.value === name)).map((all) => oneMore(mod.code, all, name)) : []
+      const after = places.sort((a, b) => b.at - a.at).reduce((code, { at, text }) => code.slice(0, at) + text + code.slice(at), mod?.code)
+      return places.length ? [{ file, before: mod.code, after }] : []
+    })
+    if (!changes.length) return []
+    const pair = newId()
+    const { files } = this.stagePatches(changes, pair, name)
+    this.edits = this.edits.map((e) => (e.uid === uid ? { ...e, pair } : e.pair === pair ? { ...e, quiet: true } : e))
+    return files
   }
 
   /** Edits that leave a file as it was vanish. A block that came through several files does so only when all of them are. */
@@ -1422,10 +1467,12 @@ export class Project {
     let shared = null
     /** A block that has gone to another file has another address there, and the next ones may stand after it. */
     const born = new Map()
-    const along = this.alongWith(edits.flatMap((edit) => (edit.type === 'move' ? edit.id : [])))
+    const moved = edits.filter((edit) => edit.type === 'move')
+    const along = this.alongWith(moved.map(({ id }) => id))
+    if (along.size) this.checkNames(moved, along)
     for (const edit of edits) {
       const at = edit.place && born.get(addressOf(edit.place))
-      const done = await this.stage(at ? { ...edit, place: { [Object.keys(edit.place)[0]]: at } } : edit, along?.get(edit.id))
+      const done = await this.stage(at ? { ...edit, place: { [Object.keys(edit.place)[0]]: at } } : edit, edit.type === 'move' ? along : undefined)
       if (edit.type === 'move' && done.select) born.set(edit.id, done.select)
       for (const file of done.files) files.add(file)
       select = done.select ?? select
@@ -1434,12 +1481,23 @@ export class Project {
     return { files: [...files], select, shared }
   }
 
-  /** What each of several blocks of one file names on another of them. In Angular they know each other by that, and go together. */
+  /** The names that several blocks of one file know each other by, and go together with. Only Angular has such. */
   alongWith(ids) {
-    if (this.lang !== 'angular' || ids.length < 2) return null
+    const { mods } = this.lang === 'angular' && ids.length > 1 ? this.scan() : {}
+    const mod = mods?.get(fileOf(ids[0]))
+    return mod && ids.every((id) => fileOf(id) === mod.file) ? alongWith(this.live(mod), ids) : new Set()
+  }
+
+  /** Refuses to move blocks that know each other by a name to where something else goes by it. */
+  checkNames(moved, names) {
     const { mods } = this.scan()
-    const mod = mods.get(fileOf(ids[0]))
-    return mod && ids.every((id) => fileOf(id) === mod.file) ? alongWith(this.live(mod), ids) : null
+    const [{ place }] = moved
+    const [from, to] = [moved[0].id, addressOf(place)].map((id) => mods.get(fileOf(id)))
+    const there = to && this.live(to)
+    if (!there?.elements.has(addressOf(place))) return
+    const gone = from === to ? moved.flatMap(({ id }) => there.elements.get(id)?.whole ?? []) : []
+    const [taken] = namesTogether(there, place, names, gone).keys()
+    if (taken) throw new EditError(`Эти блоки знают друг друга по имени ${taken}, а на новом месте так называется другое. Попросите Claude в чате.`)
   }
 
   /** Move a block to another file: gone from one, born in the other, together with what it imports. */
@@ -1450,7 +1508,7 @@ export class Project {
     // What is changed in it here later has not gone there, so it has to stay then.
     const was = sourceOf(live, live.elements.get(input.id).whole)
     const gone = await this.stage({ type: 'remove', id: input.id, name: input.name, pair, was, to: fileOf(addressOf(input.place)) })
-    const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file })
+    const born = await this.stage({ type: 'insert', place: input.place, ...ready, name: input.name, pair, from: mod.file }, along)
     return { files: [...gone.files, ...born.files], select: born.select }
   }
 
@@ -1552,10 +1610,10 @@ export class Project {
     let left
     const [first, ...others] = this.clip.blocks
     const isOne = others.length > 0 && others.every(({ live }) => live === first.live) && langOf(first.live) === 'angular'
-    const names = isOne ? alongWith(first.live, this.clip.blocks.map(({ id }) => id)) : null
+    const along = isOne ? alongWith(first.live, this.clip.blocks.map(({ id }) => id)) : new Set()
+    let names = null
     for (const { id, live, helps } of this.clip.blocks) {
       const { mods } = this.scan()
-      const along = names?.get(id)
       const { whole, node: { star } = {} } = live.elements.get(id) ?? {}
       // `*matCellDef="let row"` and the like are no conditions: without them the block is something else.
       const asks = star && star.name !== 'ngIf' ? undefined : (whole?.expression ?? (whole?.test ? whole : undefined))
@@ -1565,7 +1623,11 @@ export class Project {
         left = live.code.slice(start, end)
         return this.packed(live, id, place, mods, { helps, along, bare: true })
       })
-      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id })
+      if (along.size) {
+        names ??= namesTogether(this.live(mods.get(fileOf(addressOf(place)))), place, along)
+        ready.code = calledAs(ready.code, names)
+      }
+      const born = await this.stage({ type: 'insert', place, ...ready, name, from: live.file, of: id }, new Set([...along].map((one) => names.get(one) ?? one)))
       files.push(...born.files)
       select = born.select ?? select
       if (born.select && !place.into) place = { after: born.select }
@@ -2611,7 +2673,9 @@ export class Project {
       const names = lostNames(fold(mod, before.filter((e) => e.file === file && e.rev === mod.rev)).draft, this.live(mod))
       if (!names.length) continue
       const isMoved = this.edits.some((e) => e.file === file && !known.has(e.uid) && (e.type === 'move' || e.to))
-      throw new EditError(`Другие блоки обращаются к этому по имени ${names.join(', ')} и ${isMoved ? 'на новом месте его не найдут. Перенесите их вместе с ним' : 'без него работать не будут. Уберите сначала их'} или попросите Claude в чате.`)
+      throw new EditError(isMoved
+        ? `К этому обращаются по имени ${names.join(', ')}, а на новом месте его не найдут. Перенесите вместе с ним и то, чему оно нужно, или попросите Claude в чате.`
+        : `К этому обращаются по имени ${names.join(', ')}, и без него страница работать не будет. Уберите сначала то, чему оно нужно, или попросите Claude в чате.`)
     }
   }
 

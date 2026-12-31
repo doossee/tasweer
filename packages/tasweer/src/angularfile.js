@@ -6,7 +6,7 @@ import path from 'node:path'
 import { parseExpression } from '@babel/parser'
 import { topNames } from './names.js'
 import { Places } from './places.js'
-import { classesIn, hasClasses, hostOf, keyOf, paramsOf, readCode, readSelector, said, Selectors, textOf, usualTag } from './selectors.js'
+import { classesIn, hasClasses, hostOf, keyOf, neededBy, paramsOf, readCode, readSelector, said, Selectors, textOf, usualTag } from './selectors.js'
 import { attrName, camel, hidden, pascal } from './sfc.js'
 
 /** The compiler of the project knows best what its templates may say, so it is the one that is asked. */
@@ -57,6 +57,12 @@ const signOf = (name) => {
   }
   return { kind: 'said', name }
 }
+
+/** What stands in a string of the code, where a sign may be there for another one: `\'short\'`. Every place stays where it is. */
+const unescaped = (text) => text.replace(/\\([^])/g, (_, sign) => (/[nrt]/.test(sign) ? '  ' : ` ${sign}`))
+
+/** What `@defer` waits for somebody to do, with the block to do it with when it is named: `hover(more)`, `viewport({trigger: more, rootMargin: '100px'})`. */
+const WAITS = /\b(?:viewport|hover|interaction)\b(?:\s*\((?:\s*(?<one>[\w$]+)\s*|[^)]*?\btrigger\s*:\s*(?<other>[\w$]+)[^)]*|[^)]*)\))?/dg
 
 /** What a component is called whose class nobody has found: by its file. `home/home.component.html` is HomeComponent. */
 export function nameOfTemplate(file) {
@@ -150,6 +156,8 @@ class Markup extends Places {
     Object.assign(this, { flat, near })
     /** Where code stands between quotes, and which ones: a string in it needs others. */
     this.quoted = []
+    /** Whether Angular shows what is being read as it is written: `<pre ngNonBindable>`. */
+    this.isAsItIs = false
     /** Classes that the tags of the file stand for, by the names that they go by in the tree. */
     this.used = used
     /**
@@ -160,7 +168,7 @@ class Markup extends Places {
     /**
      * What goes by a name in the part of the template that is being read, with the tag or the line that says so. Each branch of `@if` is such a part, and so are
      * an `<ng-template>` and a tag with a star: a name is known all over its part and in those inside of it, and nowhere else.
-     * @type {{ name: string, start: number, end: number, said: string, isLet?: boolean, asks?: object }[]} `said` tells two things with one name apart
+     * @type {{ name: string, at: number, start: number, end: number, said: string, isLet?: boolean, asks?: object }[]} `at` is where the name stands, and `said` tells two things with one name apart
      */
     this.called = []
   }
@@ -179,18 +187,27 @@ class Markup extends Places {
   container = (expression, start, end) => ({ type: 'JSXExpressionContainer', expression, ...this.at(start, end) })
 
   /** Code of the template. A pipe is a call here: `price | currency:'EUR'` is `currency(price, 'EUR')`. Some of what a template may say is no JavaScript. */
-  expression(start, end, [before, after] = ['', '']) {
+  expression(start, end, around = ['', '']) {
     const own = this.code.slice(start, end)
     if (!own.trim()) return { type: 'JSXEmptyExpression', raw: own, ...this.at(start, end) }
+    const first = this.read(own, start, around)
+    const isInWords = !first.node && own.includes('\\')
+    const { node, pipes, text } = isInWords ? this.read(unescaped(own), start, around) : first
+    if (!this.flat) for (const at of pipes) for (const one of tags().byPipe.get(text.slice(at + 1).match(/^\s*([\w$]+)/)?.[1]) ?? []) this.helps.push({ at: start + at, one })
+    if (!node) return this.opaque(start, end)
+    // What it asks for is known then, but its own words have signs in them that are not to be told from here.
+    return isInWords ? each(node, (_, key, one) => (key === null && /^(String|Template)Literal$/.test(one.type) ? { type: 'OpaqueExpression', values: one.expressions ?? [], start: one.start, end: one.end, loc: one.loc } : one)) : node
+  }
+  /** @returns {{ node: object | null, pipes: number[], text: string }} no node for what is no JavaScript */
+  read(own, start, [before, after]) {
     const { text, pipes } = piped(own)
-    if (!this.flat) for (const at of pipes) for (const one of tags().byPipe.get(own.slice(at + 1).match(/^\s*([\w$]+)/)?.[1]) ?? []) this.helps.push({ at: start + at, one })
     try {
       const made = parseExpression(before + text + after, this.how(start, before.length))
       if (text.includes(STAND_IN)) each(made, (_, key, node) => (key === null && node.name?.[0] === STAND_IN ? Object.assign(node, { name: this.code.slice(node.start, node.end) }) : node))
-      return plain(withPipes(made, pipes.map((at) => start + at)))
+      return { node: plain(withPipes(made, pipes.map((at) => start + at))), pipes, text: own }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
-      return this.opaque(start, end)
+      return { node: null, pipes, text: own }
     }
   }
   /** What an event does may be several lines, and not only an expression. */
@@ -292,10 +309,15 @@ class Markup extends Places {
     const [start, said] = offsetOf(node.sourceSpan)
     const [, openEnd] = offsetOf(node.startSourceSpan)
     const tag = node.name.replace(/^:[^:]*:/, '')
-    for (const { name, value } of node.attrs) if (/^(#|ref-)./.test(name)) this.called.push({ name: name.replace(/^(#|ref-)/, ''), start, end: openEnd, said: `<${tag} #="${value}">` })
+    for (const { name, value, sourceSpan } of node.attrs) {
+      const [sign] = name.match(/^(#|ref-)(?=.)/) ?? []
+      if (sign) this.called.push({ name: name.slice(sign.length), at: sourceSpan.start.offset + sign.length, start, end: openEnd, said: `<${tag} #="${value}">` })
+    }
     const ends = node.endSourceSpan && node.endSourceSpan.start.offset >= openEnd ? offsetOf(node.endSourceSpan) : null
     const meant = this.meant(tag, node.attrs, start)
     const isComponent = Boolean(meant)
+    const { isAsItIs } = this
+    this.isAsItIs ||= node.attrs.some(({ name }) => name === 'ngNonBindable')
     const inner = tag === 'ng-template' ? this.apart(() => ({ children: this.children(node.children, true) })) : { children: this.children(node.children, true) }
     const { children, called } = inner
     // A tag that nobody has ended goes as far as what is in it.
@@ -310,11 +332,12 @@ class Markup extends Places {
     const lets = node.attrs.filter(({ name }) => name.startsWith('let-'))
     hidden(made, {
       ...(meant && { known: tags().waysOf(meant.key).flatMap(({ attrs }) => attrs.map(([name]) => name)) }),
-      isComponent, unmarked: UNMARKED.test(tag), passes: PASSES.test(tag), said: tag,
+      isComponent, unmarked: UNMARKED.test(tag), passes: PASSES.test(tag), said: tag, isAsItIs: this.isAsItIs,
       says: node.attrs.some(({ name }) => /^\[(innerHTML|innerText|textContent)\]$/.test(name)),
       ...(lets.length && { params: lets.map(({ name }) => id(name.slice(4))) }),
       ...(called && { called }),
     })
+    this.isAsItIs = isAsItIs
     return made
   }
 
@@ -325,8 +348,7 @@ class Markup extends Places {
    */
   toldBy({ name, valueSpan, sourceSpan }) {
     const [from, to] = valueSpan ? offsetOf(valueSpan) : [sourceSpan.end.offset, sourceSpan.end.offset]
-    // In a string of the code a sign may stand for another one. Every place stays where it is.
-    const text = this.code.slice(from, to).replace(/\\([^])/g, (_, sign) => (/[nrt]/.test(sign) ? '  ' : ` ${sign}`))
+    const text = unescaped(this.code.slice(from, to))
     const { templateBindings } = new compiler.Parser(new compiler.Lexer()).parseTemplateBindings(name.slice(1), text, sourceSpan, sourceSpan.start.offset + 1, from)
     return templateBindings.map((one) => {
       const isName = one instanceof compiler.VariableBinding
@@ -427,7 +449,7 @@ class Markup extends Places {
     const place = this.at(start, end)
     const [from, to] = offsetOf(node.valueSpan)
     const made = { type: 'VariableDeclarator', id: this.name(node.name, node.nameSpan.start.offset), init: this.expression(from, to), ...place }
-    this.called.push({ name: node.name, start, end, said: this.code.slice(from, to).replace(/\s+/g, ' '), isLet: true, asks: made.init })
+    this.called.push({ name: node.name, at: made.id.start, start, end, said: this.code.slice(from, to).replace(/\s+/g, ' '), isLet: true, asks: made.init })
     return hidden({ type: 'VariableDeclaration', kind: 'const', declarations: [made], ...place }, { isForAll: true })
   }
 
@@ -524,7 +546,32 @@ class Markup extends Places {
     }
     // `@defer` with what is there until it comes, and any block that only a newer Angular knows.
     const fn = (body) => ({ type: 'ArrowFunctionExpression', params: [], body, ...this.at(body.start, body.end) })
-    return whole({ type: 'AwaitedExpression', argument: { type: 'NullLiteral', ...this.at(first.start, first.start) }, ways: parts.map((part) => fn(this.shown(part, true))) })
+    const shown = parts.map((part) => this.shown(part, true))
+    const asks = this.waited(first, shown[parts.findIndex(({ name }) => name === 'placeholder')])
+    return whole({ type: 'AwaitedExpression', argument: { type: 'NullLiteral', ...this.at(first.start, first.start) }, ways: shown.map(fn), asks })
+  }
+
+  /**
+   * What `@defer` waits for: `when isReady()`, or for somebody to do something with a block, `on hover(more)`. Without a name that is what stands there until then,
+   * and only one block may.
+   * @param {object} [holder] what stands there until then
+   */
+  waited({ said }, holder) {
+    return said.flatMap(({ text, start, end }) => {
+      const [lead, how] = text.match(/^(?:(?:prefetch|hydrate)\s+)?(on|when)\s+/) ?? []
+      if (how === 'when') return this.expression(start + lead.length, end)
+      // To wake up what the server has sent, any of what stands there will do.
+      if (how !== 'on' || text.startsWith('hydrate')) return []
+      return [...text.matchAll(WAITS)].flatMap(({ groups, indices }) => {
+        const key = groups.other ? 'other' : 'one'
+        if (!groups[key]) {
+          if (holder) hidden(holder, { isAlone: true })
+          return []
+        }
+        const target = this.name(groups[key], start + indices.groups[key][0])
+        return hidden({ type: 'TriggerExpression', target, ...this.at(target.start, target.end) }, { called: holder?.called.filter(({ isLet }) => !isLet) ?? [] })
+      })
+    })
   }
 
   /** The parts of a block of which the page shows one. */
@@ -676,7 +723,7 @@ function parseClasses(code, file, flat, brought) {
     for (const member of one.node.body.body) plain(member)
     const shown = shownBy(one, markup, part, isDressed)
     const body = hidden({ type: 'BlockStatement', body: [...one.node.body.body.map(lineOf), { type: 'ReturnStatement', argument: shown, start: shown.start, end: shown.end, loc: shown.loc }], directives: [], ...place }, { sfc: true })
-    made.set(one.node, hidden({ type: 'FunctionDeclaration', id: one.node.id, body, leadingComments: one.line.leadingComments, ...place }, { params, kind: one.kind, settings: one.meta, whole: one.node, helps: markup.helps }))
+    made.set(one.node, hidden({ type: 'FunctionDeclaration', id: one.node.id, body, leadingComments: one.line.leadingComments, ...place }, { params, kind: one.kind, settings: one.meta, whole: one.node, needs: neededBy(one), helps: markup.helps }))
     quoted.push(...markup.quoted)
   }
   if (flat || !made.size) return ast
@@ -707,7 +754,7 @@ function parseTemplate(code, file, flat, brought) {
   const name = by?.name ?? nameOfTemplate(file)
   // What its class has is known here, and nowhere else.
   const body = hidden({ type: 'BlockStatement', body: [{ type: 'ReturnStatement', argument: shown, start: from, end: to, loc: markup.at(from, to).loc }], directives: [], ...all }, { sfc: true, made: by?.members ?? [] })
-  const fn = hidden({ type: 'FunctionDeclaration', id: id(name), body, ...all }, { params: by?.params ?? [], kind: 'Component', helps: markup.helps })
+  const fn = hidden({ type: 'FunctionDeclaration', id: id(name), body, ...all }, { params: by?.params ?? [], kind: 'Component', needs: by ? neededBy(by.one) : [], helps: markup.helps })
   return hidden(fileOf([fn]), { types: by?.types(), sfc: { lang: 'angular', name, options: null, uses: markup.used, quoted: markup.quoted, strings: [], setup: null, plain: null, template: { start: from, end: to }, head: 0, importEnd: null, by, imports: importsOf(markup.used, file) } })
 }
 

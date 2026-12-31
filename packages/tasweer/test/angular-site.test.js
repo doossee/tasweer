@@ -319,7 +319,8 @@ test('настройки меняются, пока редактор откры�
   const all = JSON.parse(read('angular.json'))
   const { build, serve } = all.projects.shop.architect
   build.options.assets = [{ glob: '**/*', input: 'static' }]
-  serve.options = { allowedHosts: ['tea.local'] }
+  serve.options = { allowedHosts: ['tea.local'], proxyConfig: 'src/api/addresses.json' }
+  put('src/api/addresses.json', '{}')
   put('static/images/tea.svg', SITE['public/images/tea.svg'])
   put('angular.json', JSON.stringify(all))
   await until(async () => (await how().catch(() => first)).pid !== first.pid, 'другого Angular')
@@ -339,6 +340,10 @@ test('настройки меняются, пока редактор откры�
   put('tailwind.config.js', 'module.exports = { content: [] }')
   await new Promise((done) => setTimeout(done, 800))
   assert.equal((await how()).pid, fourth.pid)
+  // The addresses that the site hands on to a server may be written in any file.
+  put('src/api/addresses.json', '{ "/api": { "target": "http://localhost:3000" } }')
+  await until(async () => (await how().catch(() => fourth)).pid !== fourth.pid, 'Angular с адресами сервера')
+  await until(async () => (await api('model').catch(() => ({}))).elements, 'редактора')
   const { id } = Object.values((await api('model')).elements).find((e) => e.tag === 'img')
   const { kept } = await api('picture-keep', { data: PNG.toString('base64') })
   const { edits } = await api('edit', { edit: { type: 'picture', src: '/images/tea.svg', ids: [id], name: 'Кофе.png', kept, width: 8, height: 4 } })
@@ -741,6 +746,29 @@ test('как запускать сайт на Angular, видно по его с
   assert.deepEqual(said('ng serve --open admin'), [{ name: 'admin', given: {} }])
   assert.deepEqual(said('ng serve --verbose admin --no-prebundle --port 0', '@angular/build:dev-server'), [{ name: 'admin', given: { verbose: true, prebundle: false } }])
   assert.deepEqual(said('ng serve --define "A=\'b=1\'" --define C=true --allowed-hosts tea.local --allowed-hosts=.tea.ru', '@angular/build:dev-server'), [{ allowed: ['tea.local', '.tea.ru'], given: { define: { A: "'b=1'", C: 'true' } } }])
+})
+
+test('команда, которая зовёт другую, говорит о сайте то же, что и та', (t) => {
+  const { root, put } = folder({ 'package.json': '{}' })
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  const first = (scripts) => (put('package.json', JSON.stringify({ scripts })), saidIn(root)[0])
+  const serve = 'ng serve admin -c local'
+  for (const start of ['npm run serve', 'npm run serve --', 'pnpm serve', 'yarn run serve', 'bun run serve', 'npm --silent run -s serve', 'concurrently "npm run api" "npm run serve"', "concurrently 'npm:api' 'yarn serve'"]) assert.deepEqual(first({ start, api: 'node api.js', serve }), { name: 'admin', configuration: 'local', given: {} }, start)
+  // What it gives to the other one stands after it.
+  assert.deepEqual(first({ start: 'npm run serve -- admin --port 4301', serve: 'ng serve --configuration staging' }), { name: 'admin', configuration: 'staging', port: 4301, given: {} })
+  assert.deepEqual(first({ start: 'npm run one', one: 'npm run two -- -c ru', two: 'ng serve shop' }), { name: 'shop', configuration: 'ru', given: {} })
+  // Of others, those that it names come first.
+  assert.deepEqual(first({ shop: 'ng serve shop', dev: 'run-p api serve:admin', api: 'node api.js', 'serve:admin': serve }).name, 'admin')
+  // A script that runs itself, or one that is not there.
+  assert.deepEqual(first({ start: 'npm run start && ng serve shop' })?.name, 'shop')
+  assert.deepEqual(first({ start: 'npm run gone', serve })?.name, 'admin')
+})
+
+test('файлы, которые сайт читает только при запуске, известны', (t) => {
+  const { root, put } = folder({ 'package.json': '{}' })
+  t.after(() => fs.rmSync(root, { recursive: true }))
+  put('angular.json', JSON.stringify({ projects: { shop: { root: '', sourceRoot: 'src', architect: { serve: { builder: '@angular/build:dev-server', options: { proxyConfig: './src/proxy.conf.json' } }, build: { builder: '@angular/build:application', options: { browser: 'src/main.ts', tsConfig: 'src/tsconfig.app.json' } } } } } }))
+  assert.deepEqual(siteIn(root).read, ['src/tsconfig.app.json', 'src/proxy.conf.json'])
 })
 
 test('что сайт отдаёт, где стоит и из чего собран, сказано в angular.json', (t) => {

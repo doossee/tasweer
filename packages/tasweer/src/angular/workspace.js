@@ -124,6 +124,7 @@ function optionsOf(target, asked) {
  * @property {string} media where the site has the pictures of its style sheets
  * @property {string[]} made folders that it is built into
  * @property {string | null} types the settings for its types
+ * @property {string[]} read other files that it reads only when it starts, by their names from the project
  * @property {string[]} configs those that may say what its code calls folders, the ones that count first
  * @property {{ builder?: string, options?: object } | null} tests what runs its tests
  */
@@ -184,6 +185,7 @@ export function siteIn(root, chosen) {
     media: made.outputPath?.media || 'media',
     made: outputs.length ? outputs : ['dist'],
     types: made.tsConfig ?? null,
+    read: [made.tsConfig, options.proxyConfig].filter((file) => typeof file === 'string').map(plainly),
     configs,
     tests: targets(name).test ?? null,
   }

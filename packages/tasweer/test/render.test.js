@@ -667,6 +667,54 @@ test('в таблице место только для её строк и яче
   }
 })
 
+test('в рисунке место только для его частей, а им самим только в рисунке', () => {
+  readAngularWith(angularCompiler)
+  const drawing = '<svg viewBox="0 0 9 9"><g><path d="M0 0"/></g><circle r="2"/><foreignObject><div><i>1</i></div></foreignObject></svg>'
+  const body = `<main><p>3</p><a href="#">4</a>${drawing}<button><svg viewBox="0 0 1 1"><rect width="1"/></svg></button></main>`
+  for (const [file, code] of Object.entries({ 'Page.tsx': `export const Page = () => ${body}\n`, 'Page.vue': `<template>${body}</template>\n`, 'Page.svelte': `${body}\n`, 'Page.astro': `${body}\n`, 'page.html': `${body}\n` })) {
+    const mod = parseModule(file, code)
+    const by = (tag, n = 0) => [...mod.elements.values()].filter((el) => (el.node.said ?? el.tag) === tag)[n].id
+    const move = (id, place) => apply(mod, { type: 'move', id, place })
+    const wrap = (tag) => apply(mod, { type: 'wrap', id: by(tag), classes: 'flex' })
+    for (const place of [{ into: by('p') }, { after: by('p') }, { into: by('a') }, { into: by('main') }, { into: by('div') }]) for (const tag of ['path', 'circle']) assert.throws(() => move(by(tag), place), /Это часть рисунка/, `${file} ${tag}`)
+    for (const place of [{ into: by('g') }, { after: by('circle') }, { into: by('svg') }]) for (const tag of ['p', 'button']) assert.throws(() => move(by(tag), place), /Внутрь рисунка другой блок не положить/, `${file} ${tag}`)
+    for (const tag of ['circle', 'path', 'g']) assert.throws(() => wrap(tag), /Часть рисунка в ряд или колонку не обернуть/, file)
+    assert.throws(() => apply(mod, { type: 'replace', id: by('circle'), component: 'Star', importPath: './Star', props: {} }), /Часть рисунка на компонент не заменить/, file)
+    assert.match(move(by('circle'), { into: by('g') }), /<path d="M0 0"\/>\s*<circle r="2"\/>\s*<\/g>/)
+    assert.match(move(by('rect'), { after: by('circle') }), /<circle r="2"\/>\s*<rect width="1"\/>/)
+    assert.match(move(by('p'), { into: by('div') }), /<i>1<\/i>\s*<p>3<\/p>\s*<\/div><\/foreignObject>/)
+    // A drawing itself stands where any block does, and a link may be a part of one.
+    assert.match(move(by('svg', 1), { into: by('p') }), /<p>3\s*<svg viewBox="0 0 1 1">/)
+    assert.match(move(by('a'), { after: by('circle') }), /<circle r="2"\/>\s*<a href="#">/)
+    assert.match(wrap('svg'), /<div class(Name)?="flex"><svg viewBox="0 0 9 9">/)
+    assert.match(wrap('i'), /<foreignObject><div><div class(Name)?="flex"><i>/)
+    assert.match(apply(mod, { type: 'duplicate', id: by('circle') }), /(<circle r="2"\/>\s*){2}/)
+  }
+})
+
+test('новый вариант называет и тип в другом файле, чьё бы имя он там ни носил', async () => {
+  const looks = `import { cva } from "class-variance-authority"\n\nexport const chip = cva("px-2", { variants: { tone: { plain: "bg-card", bold: "bg-primary" } } })\n`
+  const { root, p } = project({
+    'src/Home.tsx': `import { Chip } from "./ui/chip"\nimport { Tag } from "./ui/tag"\n\nexport const Home = () => (\n  <main>\n    <Chip tone="plain">Чай</Chip>\n    <Tag tone="plain">Улун</Tag>\n  </main>\n)\n`,
+    'src/ui/looks.tsx': looks,
+    'src/ui/types.ts': `export type Tone = "plain" | "bold"\nexport type Other = "plain" | "bold"\n`,
+    'src/ui/chip.tsx': `import { chip as look } from "./looks"\nimport type { Tone as Voice } from "./types"\n\nexport const Chip = ({ tone, ...rest }: { tone?: Voice }) => <b className={look({ tone })} {...rest} />\n`,
+    'src/ui/tag.tsx': `import { chip } from "./looks"\n\ntype Props = {\n  tone?:\n    | "plain"\n    | "bold"\n}\nexport const Tag = ({ tone, ...rest }: Props) => <i className={chip({ tone })} {...rest} />\nexport const Label = ({ tone }: { tone?: "plain" | "bold" }) => <u title={tone} />\n`,
+  })
+  await p.model()
+  const { files } = await p.track(() => p.stage({ type: 'variant', cva: 'src/ui/looks.tsx#chip', group: 'tone', name: 'loud', classes: 'bg-accent' }))
+  assert.deepEqual(files.sort(), ['src/ui/looks.tsx', 'src/ui/tag.tsx', 'src/ui/types.ts'])
+  const out = Object.fromEntries((await p.output()).map(({ file, after }) => [file, after]))
+  assert.match(out['src/ui/looks.tsx'], /bold: "bg-primary", loud: "bg-accent" \}/)
+  assert.equal(out['src/ui/types.ts'], `export type Tone = "plain" | "bold" | "loud"\nexport type Other = "plain" | "bold"\n`)
+  assert.match(out['src/ui/tag.tsx'], /\| "plain"\n {4}\| "bold"\n {4}\| "loud"\n\}/)
+  assert.match(out['src/ui/tag.tsx'], /tone\?: "plain" \| "bold" \}\) => <u/, 'этот компонент вида оттуда не берёт')
+  assert.deepEqual([p.past.length, p.edits.filter((e) => !e.quiet).length], [1, 1])
+  p.unstage(p.edits.find((e) => e.type === 'variant').uid)
+  assert.deepEqual(p.edits, [])
+  fs.rmSync(root, { recursive: true })
+})
+
 test('Svelte не собирает страницу, где браузер вынесет блок наружу, поэтому правка на такое место не встаёт', async () => {
   const page = '<main>\n  <a href="/one"><span>Чай</span></a>\n  <a href="/two">Ещё</a>\n  <form><b>1</b></form>\n</main>\n\n<style lang="scss">\n  $a: 1px;\n</style>\n'
   const { root, p } = project({ 'package.json': '{ "dependencies": { "svelte": "5.40.0" } }', 'src/Page.svelte': page })

@@ -269,7 +269,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     watcher ??= watch(root, (event, file) => {
       const rel = path.relative(root, file).split(path.sep).join('/')
       const name = rel.startsWith(`${site.home}/`) ? rel.slice(site.home.length + 1) : rel
-      if (SETTINGS.test(name) || (event !== 'change' && FOUND.test(name))) return again()
+      if (SETTINGS.test(name) || site.read.includes(rel) || (event !== 'change' && FOUND.test(name))) return again()
       if (!desk) return // Another one is about to take a look at everything.
       desk.seen(event, file)
       if (isPicture(rel)) desk.renew([rel])

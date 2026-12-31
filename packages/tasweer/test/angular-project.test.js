@@ -750,13 +750,13 @@ test('блок, к которому другие обращаются по им�
   const refused = (...edits) => site.project.refusal(() => site.project.stageAll(edits))
   const move = (tag, place) => ({ type: 'move', id: id(tag), place })
   const remove = (tag) => ({ type: 'remove', id: id(tag) })
-  const isAsked = (name, rest) => new RegExp(`Другие блоки обращаются к этому по имени ${name} и ${rest}`)
-  assert.match(await refused(remove('input')), isAsked('field', 'без него работать не будут'))
-  assert.match(await refused(move('input', inside)), isAsked('field', 'на новом месте его не найдут'))
-  assert.match(await refused(move('input', place)), isAsked('field', 'на новом месте его не найдут'))
-  assert.match(await refused(move('div', { after: id('ul') })), isAsked('total', 'на новом месте'))
+  const isAsked = (name, rest) => new RegExp(`К этому обращаются по имени ${name}, ${rest}`)
+  assert.match(await refused(remove('input')), isAsked('field', 'и без него страница работать не будет'))
+  assert.match(await refused(move('input', inside)), isAsked('field', 'а на новом месте его не найдут'))
+  assert.match(await refused(move('input', place)), isAsked('field', 'а на новом месте его не найдут'))
+  assert.match(await refused(move('div', { after: id('ul') })), isAsked('total', 'а на новом месте'))
   assert.equal(await refused(move('input', { after: id('ul') })), null)
-  await assert.rejects(site.edit(remove('input')), isAsked('field', 'без него'))
+  await assert.rejects(site.edit(remove('input')), isAsked('field', 'и без него'))
   assert.deepEqual([site.project.edits, site.project.past], [[], []])
   // Together with all that name it.
   assert.equal(await refused(remove('input'), remove('p')), null)
@@ -783,6 +783,250 @@ test('копии двух блоков, которые знают друг др�
   site.project.edits = []
   await paste(['h1', 'em', 'b'], { after: site.id('src/app/home.html', 'ul') }, 'c4')
   assert.deepEqual(await site.changes(), { 'src/app/home.html': ['+ <h1>{{ title }}</h1>', '+ <em>{{ total }}</em>', '+ <b>Итог</b>'] })
+})
+
+/** A page with such a template, and with what else its class has. */
+const paged = (template, members = '') => ({
+  ...PACKS,
+  'src/app/home.ts': `import { Component, viewChild, ViewChild } from '@angular/core';\n\n@Component({ selector: 'app-home', templateUrl: './home.html' })\nexport class Home {\n  protected rows = [{ id: 1, name: 'Улун' }];\n  protected isOpen = true;\n${members}}\n`,
+  'src/app/home.html': template,
+})
+const PAGE = 'src/app/home.html'
+/** The same, with short ways to do things to it and to see the whole of what comes out. */
+async function paper(t, template, members) {
+  const site = await shop(t, paged(template, members))
+  const id = (tag, n) => site.id(PAGE, tag, n)
+  const all = (edits) => site.project.track(() => site.project.stageAll(edits))
+  return {
+    ...site, id, all, elsewhere: site.id,
+    move: (tag, place) => all([{ type: 'move', id: id(tag), place }]),
+    refused: (...edits) => site.project.refusal(() => site.project.stageAll(edits)),
+    async copy(tags, place) {
+      site.project.copy(tags.map((tag) => id(tag)), 'c')
+      return site.project.track(() => site.project.paste(place, 'c', 'Блок'))
+    },
+    async text(file = PAGE) {
+      const { after } = (await site.project.output()).find((one) => one.file === file) ?? {}
+      return after?.replace(/\s*\n\s*/g, '\n').trim()
+    },
+  }
+}
+
+test('копия блока, у которого внутри свои имена, получает для них свободные', async (t) => {
+  const site = await paper(t, `<main>
+  <section>
+    @let total = rows.length;
+    <p [class]="{ total }" title="всего {{ total }}, total">{{ total + rows.length }}</p>
+    @if (total > 1) {
+      <b>{{ total }}</b>
+    } @else {
+      @let total = 5;
+      <i>{{ total }}</i>
+    }
+    <input #field><button (click)="field.focus()">Искать</button>
+  </section>
+</main>
+`)
+  await site.edit({ type: 'duplicate', id: site.id('section') })
+  await site.edit({ type: 'duplicate', id: site.id('section') })
+  const copy = (n) => `<section>
+@let total${n} = rows.length;
+<p [class]="{ ${n ? `total: total${n}` : 'total'} }" title="всего {{ total${n} }}, total">{{ total${n} + rows.length }}</p>
+@if (total${n} > 1) {
+<b>{{ total${n} }}</b>
+} @else {
+@let total = 5;
+<i>{{ total }}</i>
+}
+<input #field${n}><button (click)="field${n}.focus()">Искать</button>
+</section>`
+  assert.equal(await site.text(), `<main>\n${copy('')}\n${copy('3')}\n${copy('2')}\n</main>`)
+  assert.equal(site.project.past.length, 2)
+})
+
+test('блоки, которые знают друг друга, и копируются под новым общим именем', async (t) => {
+  const twice = async (tags, template) => {
+    const site = await paper(t, template)
+    await site.copy(tags, { after: site.id(tags.at(-1)) })
+    return site.text()
+  }
+  const [field, button] = ['<input #field>', '<button (click)="field.focus()">Искать</button>']
+  const others = [field, button].map((line) => line.replace('field', 'field2'))
+  assert.equal(await twice(['input', 'button'], `<main>\n  ${field}\n  ${button}\n</main>\n`), ['<main>', field, button, ...others, '</main>'].join('\n'))
+  assert.equal(await twice(['button', 'input'], `<main>\n  ${button}\n  ${field}\n</main>\n`), ['<main>', button, field, ...others.toReversed(), '</main>'].join('\n'))
+  // Of two tags with one name Angular means the first one, so a copy after it may keep the name.
+  assert.equal(await twice(['input'], `<main>\n  ${field}\n  ${button}\n</main>\n`), ['<main>', field, field, button, '</main>'].join('\n'))
+  const site = await paper(t, `<main>\n  ${field}\n  ${button}\n</main>\n`)
+  await site.copy(['input'], { before: site.id('input') })
+  assert.equal(await site.text(), ['<main>', others[0], field, button, '</main>'].join('\n'))
+})
+
+test('имя, которое на новом месте занято, переехавший блок меняет, а несколько блоков туда не идут', async (t) => {
+  const page = `<main>
+  @if (isOpen) {
+    <section>
+      @let total = 1;
+      <p>{{ total }}</p>
+    </section>
+    <input #field>
+    <button (click)="field.focus()">Искать</button>
+    <s>Конец</s>
+  }
+  <div>
+    @let total = 2;
+    <b>{{ total }}</b>
+    <em #field>Поле</em>
+  </div>
+  <ul>
+    @for (row of rows; track row.id) {
+      <li>{{ row.name }}</li>
+      <li>
+        @let count = 7;
+        <i>{{ count }}</i>
+      </li>
+    }
+  </ul>
+</main>
+`
+  const site = await paper(t, page)
+  await site.move('section', { after: site.id('div') })
+  assert.match(await site.text(), /<\/div>\n<section>\n@let total2 = 1;\n<p>\{\{ total2 \}\}<\/p>\n<\/section>\n<ul>/)
+  // Somebody else at the old place asks for the name.
+  const other = await paper(t, page.replace('Конец', '{{ total }}'))
+  assert.match(await other.refused({ type: 'move', id: other.id('section'), place: { after: other.id('div') } }), /К этому обращаются по имени total, а на новом месте его не найдут/)
+  const both = (place) => ['input', 'button'].map((tag) => ({ type: 'move', id: site.id(tag), place }))
+  assert.match(await site.refused(...both({ after: site.id('div') })), /Эти блоки знают друг друга по имени field, а на новом месте так называется другое/)
+  assert.equal(await site.refused(...both({ after: site.id('li') })), null)
+  // A list gives its row a name, and what stands in it may not take that one for something else.
+  const rows = await paper(t, page.replaceAll('count', 'row'))
+  await rows.edit({ type: 'move', id: rows.id('section'), place: { into: rows.id('li') } })
+  assert.match(await rows.text(), /<li>\n\{\{ row\.name \}\}\n<section>\n@let total = 1;/)
+  const named = await paper(t, '<main>\n  <section>@let row = 1; {{ row }}</section>\n  @for (row of rows; track row.id) {\n    <b>{{ row.name }}</b>\n    <i>и</i>\n  }\n</main>\n')
+  await named.move('section', { after: named.id('b') })
+  assert.match(await named.text(), /<b>\{\{ row\.name \}\}<\/b>\n<section>@let row2 = 1; \{\{ row2 \}\}<\/section>/)
+})
+
+test('блок с именем только для себя уходит свободно, а имя в недописанном коде не меняется', async (t) => {
+  const own = await paper(t, '<main>\n  <h1>Чай</h1>\n  <section>\n    @let total = 1;\n    <p>{{ total }}</p>\n  </section>\n</main>\n')
+  assert.equal(await own.refused({ type: 'remove', id: own.id('section') }), null)
+  assert.equal(await own.refused({ type: 'move', id: own.id('section'), place: { before: own.id('h1') } }), null)
+  const plural = await paper(t, '<main>\n  <section>@let total = 1; <p i18n>{total, plural, =1 {один} other {их {{ total }}}}</p></section>\n</main>\n')
+  await plural.edit({ type: 'duplicate', id: plural.id('section') })
+  assert.match(await plural.text(), /<section>@let total2 = 1; <p i18n>\{total2, plural, =1 \{один\} other \{их \{\{ total2 \}\}\}\}<\/p><\/section>/)
+  // Somebody is still writing this one.
+  const half = await paper(t, '<main>\n  <section>@let total = 1; <p>{{ total + }}</p></section>\n</main>\n')
+  assert.match(await half.refused({ type: 'duplicate', id: half.id('section') }), /Имя total в этом месте уже занято/)
+})
+
+test('то, до чего ждёт @defer, остаётся на месте', async (t) => {
+  const site = await paper(t, `<main>
+  @defer (on viewport; prefetch on idle) {
+    <p>Готово</p>
+  } @placeholder {
+    <b>Скоро</b>
+  }
+  <i>Ещё</i>
+  @defer (on hover(more); prefetch on viewport({trigger: far, rootMargin: '10px'})) {
+    <u>Видно</u>
+  }
+  <button #more>Ещё</button>
+  <a #far href="#">Дальше</a>
+  <section>
+    @defer (when isOpen) {
+      <s>Открыто</s>
+    }
+  </section>
+  @defer (hydrate on viewport) {
+    <em>Быстро</em>
+  } @placeholder {
+    <strong>Пусто</strong>
+    <small>Совсем</small>
+  }
+</main>
+`)
+  const { id, refused } = site
+  const one = /Здесь может стоять только один блок: страница ждёт/
+  assert.match(await refused({ type: 'move', id: id('i'), place: { after: id('b') } }), one)
+  assert.match(await refused({ type: 'duplicate', id: id('b') }), one)
+  assert.match(await refused({ type: 'remove', id: id('b') }), /Без этого блока остальное не покажется/)
+  assert.match(await refused({ type: 'move', id: id('b'), place: { after: id('i') } }), /Без этого блока остальное не покажется/)
+  // Something around it, or something in it, does no harm. Neither does another one in what comes later, or where nobody waits for it.
+  assert.equal(await refused({ type: 'wrap', id: id('b'), direction: 'row' }), null)
+  assert.equal(await refused({ type: 'move', id: id('i'), place: { into: id('b') } }), null)
+  assert.equal(await refused({ type: 'move', id: id('i'), place: { after: id('p') } }), null)
+  assert.equal(await refused({ type: 'remove', id: id('small') }), null)
+  assert.match(await refused({ type: 'remove', id: id('button') }), /К этому обращаются по имени more, и без него страница работать не будет/)
+  assert.match(await refused({ type: 'remove', id: id('a') }), /К этому обращаются по имени far/)
+  assert.match(await refused({ type: 'move', id: id('section'), place: { after: site.elsewhere('src/app/about.ts', 'h1') } }), /нет: isOpen/)
+})
+
+test('то, что класс страницы просит у шаблона по имени, из него не уходит', async (t) => {
+  const site = await paper(t, '<main>\n  <h1>Чай</h1>\n  <input #field>\n  <p #note>Сноска</p>\n  <i #mark>1</i>\n</main>\n', "  protected field = viewChild.required<unknown>('field');\n  protected note = viewChild<unknown>('note');\n  @ViewChild('mark', { static: true }) mark!: unknown;\n")
+  const removed = (tag) => site.refused({ type: 'remove', id: site.id(tag) })
+  assert.match(await removed('input'), /К этому обращаются по имени field/)
+  assert.match(await removed('i'), /К этому обращаются по имени mark/)
+  // Without this one it goes on as well.
+  assert.equal(await removed('p'), null)
+  assert.equal(await site.refused({ type: 'move', id: site.id('input'), place: { before: site.id('h1') } }), null)
+})
+
+test('в шаблоне, который стоит в кавычках кода, видно и то, что в нём названо рядом с другими кавычками', async (t) => {
+  const site = await shop(t, {
+    ...PACKS,
+    'src/app/about.ts': `import { CurrencyPipe } from '@angular/common';
+import { Component } from '@angular/core';
+
+@Component({ selector: 'app-about', imports: [CurrencyPipe], template: '<div><h1>О нас</h1><b>{{ isNew ? \\'Новый\\' : \\'Старый\\' }}</b><i>{{ 5 | currency: \\'EUR\\' }}</i></div>' })
+export class About {
+  protected isNew = true;
+}
+`,
+  })
+  const [ABOUT, HOME] = ['src/app/about.ts', 'src/app/home.html']
+  const place = { after: site.id(HOME, 'h1') }
+  assert.match(await site.project.refusal(() => site.project.stage({ type: 'move', id: site.id(ABOUT, 'b'), place })), /нет: isNew/)
+  await site.edit({ type: 'move', id: site.id(ABOUT, 'i'), place })
+  const changes = await site.changes()
+  assert.deepEqual(changes['src/app/home.html'], ["+ <i>{{ 5 | currency: 'EUR' }}</i>"])
+  assert.ok(changes['src/app/home.ts'].includes("+ import { CurrencyPipe } from '@angular/common';"))
+  assert.ok(changes[ABOUT].includes("- import { CurrencyPipe } from '@angular/common';"))
+  // Its classes are still not to be told from here, so nobody changes them by halves.
+  await site.edit({ type: 'duplicate', id: site.id(ABOUT, 'b') })
+  assert.match((await site.project.output()).find(({ file }) => file === ABOUT).after, /(<b>\{\{ isNew \? \\'Новый\\' : \\'Старый\\' \}\}<\/b>){2}/)
+})
+
+test('туда, где Angular показывает код как есть, работающий блок не встаёт', async (t) => {
+  const site = await paper(t, '<main>\n  <pre ngNonBindable><b>{{ title }}</b></pre>\n  <i>{{ isOpen }}</i>\n  <em>Слова</em>\n  <button (click)="isOpen = false">Закрыть</button>\n</main>\n')
+  const into = (tag) => site.refused({ type: 'move', id: site.id(tag), place: { after: site.id('b') } })
+  for (const tag of ['i', 'button']) assert.match(await into(tag), /Здесь Angular показывает код как есть/)
+  assert.equal(await into('em'), null)
+  assert.match(await site.refused({ ...BADGE, place: { into: site.id('pre') } }), /Здесь Angular показывает код как есть/)
+})
+
+test('новый вариант называют и типы, которые лежат отдельно от него, а отмена убирает его отовсюду', async (t) => {
+  const looks = `export const badge = cva('rounded px-2', { variants: { tone: { plain: 'bg-white', bold: 'bg-black' } }, defaultVariants: { tone: 'plain' } });\n`
+  const [LOOKS, BADGE_TS, TYPES] = ['src/app/ui/badge.variants.ts', 'src/app/ui/badge.component.ts', 'src/app/ui/tones.ts']
+  const badge = (type, from) => `import { Component, computed, input } from '@angular/core';\n${from}\n@Component({ selector: 'app-badge', host: { '[class]': 'classes()' }, template: '<ng-content />' })\nexport class BadgeComponent {\n  readonly tone = input<${type}>('plain');\n  protected readonly classes = computed(() => look({ tone: this.tone() }));\n}\n`
+  const said = async (files) => {
+    const site = await shop(t, files)
+    await site.edit({ type: 'insert', componentKey: `${BADGE_TS}#BadgeComponent`, name: 'Badge', place: { after: site.id('src/app/home.html', 'h1') } })
+    const before = await site.changes()
+    await site.edit({ type: 'variant', cva: `${LOOKS}#badge`, group: 'tone', name: 'loud', classes: 'bg-red-500' })
+    const after = await site.changes()
+    // Only the look itself is told of. What had to follow goes away with it.
+    assert.deepEqual(site.project.edits.filter((e) => !e.quiet).map((e) => e.type), ['insert', 'variant'])
+    await site.edit({ type: 'prop', id: site.id('src/app/home.html', 'BadgeComponent'), name: 'tone', value: 'loud' })
+    assert.ok((await site.changes())['src/app/home.html'].includes('+ <app-badge tone="loud">Текст</app-badge>'))
+    site.project.unstage(site.project.edits.find((e) => e.type === 'variant').uid)
+    assert.deepEqual(await site.changes(), before)
+    return Object.fromEntries(Object.entries(after).filter(([file]) => !before[file]).map(([file, lines]) => [file, lines.filter((line) => line.startsWith('+')).map((line) => line.slice(2))]))
+  }
+  const LOUD = looks.trim().replace("bold: 'bg-black'", "bold: 'bg-black', loud: 'bg-red-500'")
+  assert.deepEqual(await said({ [LOOKS]: looks, [BADGE_TS]: badge("'plain' | 'bold'", "import { badge as look } from './badge.variants';\n") }), { [LOOKS]: [LOUD], [BADGE_TS]: ["readonly tone = input<'plain' | 'bold' | 'loud'>('plain');"] })
+  assert.deepEqual(await said({ [LOOKS]: `${looks}export type Tone = 'plain' | 'bold';\n`, [BADGE_TS]: badge('Tone', "import { badge as look, type Tone } from './badge.variants';\n") }), { [LOOKS]: [LOUD, "export type Tone = 'plain' | 'bold' | 'loud';"] })
+  assert.deepEqual(await said({ [LOOKS]: looks, [TYPES]: "export type Tone = 'plain' | 'bold';\nexport type Size = 'plain' | 'bold';\n", [BADGE_TS]: badge('Tone | undefined', "import { badge as look } from './badge.variants';\nimport type { Tone } from './tones';\n") }), { [LOOKS]: [LOUD], [TYPES]: ["export type Tone = 'plain' | 'bold' | 'loud';"] })
+  // A type that is made of the looks knows the new one by itself.
+  assert.deepEqual(await said({ [LOOKS]: `${looks}export type Tone = NonNullable<VariantProps<typeof badge>['tone']>;\n`, [BADGE_TS]: badge('Tone', "import { badge as look, type Tone } from './badge.variants';\n") }), { [LOOKS]: [LOUD] })
 })
 
 test('текст, который переводится целиком, не берёт внутрь другой такой же', async (t) => {

@@ -559,20 +559,39 @@ function saidBy(type, types, depth = 0) {
   if (parts.length === 1 && parts[0] !== type) return saidBy(parts[0], types, depth + 1)
   return parts.every((t) => t.type === 'TSLiteralType') ? parts.filter((t) => t.literal.type === 'StringLiteral') : null
 }
-/**
- * Where the types of a file name each look of a group, `tone?: 'sm' | 'md'`, for those components that take it from there. Whoever adds a look says it in them too.
- * @returns {object[][]} the values that each of these types has
- */
-export function namedIn(mod, { name, groups }, group) {
-  const types = mod.ast.types ?? typesIn(mod.ast)
+/** What the components of a file that take a look from it have as the type of one of its groups: `tone?: 'sm' | 'md'`. */
+function askedFor(mod, name, group, types) {
   // A class of Angular with its template in another file is no component here.
   const classes = classesIn(mod.ast).map((one) => ({ name: one.name, fn: { params: paramsOf(one) }, start: one.node.start, end: one.node.end }))
-  const found = [...mod.components.values(), ...classes].filter(({ start, end }) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$&')}(?![\\w$])`).test(mod.code.slice(start, end))).flatMap((one) => {
-    const type = membersOf(propsType(one, types), types).find((m) => (m.key?.name ?? m.key?.value) === group)?.typeAnnotation?.typeAnnotation
+  const isMeant = new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$&')}(?![\\w$])`)
+  return [...mod.components.values(), ...classes].filter(({ start, end }) => isMeant.test(mod.code.slice(start, end)))
+    .flatMap((one) => membersOf(propsType(one, types), types).find((m) => (m.key?.name ?? m.key?.value) === group)?.typeAnnotation?.typeAnnotation ?? [])
+}
+/**
+ * Where the types of a file name each look of a group, `tone?: 'sm' | 'md'`, for those components that take it from there. Whoever adds a look says it in them too.
+ * @param {{ name: string, groups: object }} cva with the name that it has in this file
+ * @param {string[]} [also] types that others take from this file
+ * @returns {object[][]} the values that each of these types has
+ */
+export function namedIn(mod, { name, groups }, group, also = []) {
+  const types = mod.ast.types ?? typesIn(mod.ast)
+  const found = [...askedFor(mod, name, group, types), ...also.map((one) => types.get(one))].flatMap((type) => {
     const all = saidBy(type, types)?.filter((t) => t.literal.value in groups[group]) ?? []
     return all.length ? [all] : []
   })
   return [...new Map(found.map((all) => [all[0].start, all])).values()]
+}
+/** The names of types that such a component has from other files: `tone?: Tone`. */
+export function typesFor(mod, { name }, group) {
+  const types = mod.ast.types ?? typesIn(mod.ast)
+  const named = (type) => (type.type === 'TSUnionType' ? type.types.flatMap(named) : type.type === 'TSParenthesizedType' ? named(type.typeAnnotation) : type.type !== 'TSTypeReference' ? [] : types.has(typeName(type)) ? named(types.get(typeName(type))) : [typeName(type)])
+  return askedFor(mod, name, group, types).flatMap(named)
+}
+/** One more value after the last of those: `| 'lg'`, written as they are. */
+export function oneMore(code, all, name) {
+  const [one, before = one] = all.toReversed()
+  const [between = ' | '] = code.slice(before.end, one.start).match(/^\s*\|\s*$/) ?? []
+  return { at: one.end, text: between + code[one.start] + name + code[one.start] }
 }
 
 const membersOf = (type, types) => {

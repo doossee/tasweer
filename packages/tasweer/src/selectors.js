@@ -95,6 +95,13 @@ function inputOf(member) {
   return { alias: textOf(said(isRequired ? first : second, 'alias')), isRequired, type: (value.typeParameters ?? value.typeArguments)?.params[0], usual: isRequired ? null : (first ?? null) }
 }
 
+/** Names of tags that a class cannot do without: `viewChild.required('field')`, and `@ViewChild('field') field!: ElementRef`. */
+export const neededBy = ({ node }) => node.body.body.flatMap((member) => {
+  const { callee } = member.value ?? {}
+  const call = isNoted(member, 'ViewChild')?.expression ?? (callee?.object?.name === 'viewChild' && callee.property.name === 'required' ? member.value : null)
+  return (!member.optional && textOf(call?.arguments?.[0])) || []
+})
+
 /** What a component takes, as the first parameter that a function of React would have. */
 export function paramsOf({ node, meta }) {
   const all = node.body.body.flatMap((member) => {
