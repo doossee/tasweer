@@ -246,20 +246,28 @@ const MOST = 14
 /** So long the page may take to get a new look from the code. */
 const PENDING = 4000
 
-/** What has been chosen and is not on the page yet, and the look with that. `of` is what it is about. */
-export function useHeld(of: string, look: PieceLook | null) {
-  const [pending, setPending] = useState<{ of: string; changes: Changes } | null>(null)
+/** What has been chosen and is not on the page yet, and the looks with that, one for each thing that it is about. `of` tells which those are. */
+export function useHeldAll(of: string, looks: PieceLook[]) {
+  const [pending, setPending] = useState<{ of: string; changes: Changes[] } | null>(null)
   const held = pending?.of === of ? pending.changes : null
-  const classes: string = look ? (held ? changeClasses(look.slot.classes, held) : look.slot.classes) : ""
+  const classes = looks.map(({ slot }, i): string => (held?.[i] ? changeClasses(slot.classes, held[i]) : slot.classes))
   useEffect(() => {
-    if (held && classes === look?.slot.classes) setPending(null)
-  }, [look])
+    if (held && classes.every((one, i) => one === looks[i].slot.classes)) setPending(null)
+  }, [looks])
   useEffect(() => {
     if (!pending) return
     const timer = setTimeout(() => setPending(null), PENDING)
     return () => clearTimeout(timer)
   }, [pending])
-  return { slot: look && { ...look.slot, classes }, hold: (changes: Changes | null) => setPending(changes && { of, changes: { ...held, ...changes } }) }
+  return {
+    slots: looks.map(({ slot }, i) => ({ ...slot, classes: classes[i] })),
+    hold: (changes: Changes[] | null) => setPending(changes && { of, changes: changes.map((one, i) => ({ ...held?.[i], ...one })) }),
+  }
+}
+export function useHeld(of: string, look: PieceLook | null) {
+  const looks = useMemo(() => (look ? [look] : []), [look])
+  const { slots, hold } = useHeldAll(of, looks)
+  return { slot: slots[0] ?? null, hold: (changes: Changes | null) => hold(changes && [changes]) }
 }
 
 export const inWords = (changes: Changes, { theme }: Pick<Model, "theme">) => Object.entries(changes).map(([key, util]) => describeChange(key, util, theme)).join(", ")

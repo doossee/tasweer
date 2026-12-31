@@ -326,7 +326,36 @@ function lineWith(value, what, next) {
   return [have.width, have.style ?? 'solid', have.color].filter(Boolean).join(' ')
 }
 /** A background that is a colour and nothing else. */
-const isPaint = (value) => wordsOf(value).length === 1 && !/^(url|image|image-set|(repeating-)?(linear|radial|conic)-gradient)\(/.test(value)
+const isPaint = (value) => wordsOf(value).length === 1 && !PICTURE.test(value)
+const PICTURE = /^(url|image|image-set|(repeating-)?(linear|radial|conic)-gradient)\(/i
+/** Words of a background that are no colour. */
+const LAYS = /^(none|repeat(-[xy])?|no-repeat|round|space|cover|contain|auto|center|top|right|bottom|left|scroll|fixed|local|text|(border|padding|content)-(box|area)|\/|[-+]?[\d.]+[a-z%]*|calc\(.*\))$/i
+const DRAWN = /^(underline|overline|line-through|none)$/
+/** Lines that people mostly say by a wider name, together with others: what that says when this is another way, or is not said any more. Null where it has to be said beside it. */
+const WIDER = {
+  'background-color': ['background', (value, next) => {
+    if (isPaint(value)) return next ?? ''
+    const words = wordsOf(value)
+    const paints = words.filter((word) => !PICTURE.test(word) && !LAYS.test(word))
+    if (next === null && !paints.length) return value
+    // What stands behind a variable may as well be a place. Of several pictures only the last one has a colour.
+    const isSure = paints.length === 1 && (next === null || !/^(var\(|[$@])/.test(paints[0])) && !words.some((word) => word.endsWith(','))
+    return isSure ? words.flatMap((word) => (word === paints[0] ? (next ?? []) : [word])).join(' ') : null
+  }],
+  'background-image': ['background', (value, next) => {
+    const words = wordsOf(value)
+    if (next === null && !words.some((word) => PICTURE.test(word) || /^(var\(|[$@])/.test(word))) return value
+    return words.length === 1 && (value === 'none' || !isPaint(value) || /^(var\(|[$@])/.test(value)) ? (next ?? '') : null
+  }],
+  'text-decoration-line': ['text-decoration', (value, next) => {
+    const words = wordsOf(value)
+    const at = words.findIndex((word) => DRAWN.test(word))
+    if (next === null || (next === 'none' && at >= 0)) return next ?? ''
+    return at < 0 ? null : words.with(at, next).join(' ')
+  }],
+}
+/** What a line is where it is not to be anything. */
+const NONE = { 'background-color': 'transparent', 'background-image': 'none', 'text-decoration-line': 'none' }
 
 /**
  * Other values for lines of a rule. What it says in one line for several things at once is told apart only where it has to be.
@@ -342,10 +371,12 @@ export function tell({ says }, wanted) {
     if (box) for (const one of box === name ? BOXES[box] : [name]) boxes.set(box, (boxes.get(box) ?? new Map()).set(one, value))
     else {
       const own = last([name])
-      const whole = name === 'background-color' ? last(['background']) : null
-      if (value === null) {
-        for (const one of says) if (one.name === name || (one === whole && isPaint(one.value))) gone.add(one)
-      } else if (whole && isPaint(whole.value) && !(own && says.indexOf(own) > says.indexOf(whole))) puts.set(whole, value)
+      const [wider, inside] = WIDER[name] ?? []
+      const whole = wider ? last([wider]) : null
+      const next = whole && (value === null || !(own && says.indexOf(own) > says.indexOf(whole))) ? inside(puts.get(whole) ?? whole.value, value) : null
+      if (value === null) for (const one of says) if (one.name === name) gone.add(one)
+      if (next !== null) next ? puts.set(whole, next) : gone.add(whole)
+      else if (value === null) whole && more.push([name, NONE[name]])
       else if (own && !(whole && says.indexOf(whole) > says.indexOf(own))) puts.set(own, value)
       else more.push([name, value])
     }
@@ -363,9 +394,15 @@ export function tell({ says }, wanted) {
       continue
     }
     const sides = [...next].filter(([, value]) => value !== null)
-    const own = line && sides.length === next.size && next.size === 1 && last([`border-${SIDES.find((side) => [...next.keys()][0] === `border-${side}-${line}`)}`])
-    if (own && !about.length) {
-      puts.set(own, lineWith(puts.get(own) ?? own.value, line, sides[0][1]))
+    /** What one side says for itself: `border-top: 1px solid red`. */
+    const edges = line && !about.length ? [...next].map(([name, value]) => ({ side: name.split('-')[1], value })).map((one) => ({ ...one, own: last([`border-${one.side}`]) })) : []
+    if (edges.length && edges.every(({ own }) => own)) {
+      for (const { own, value } of edges) value === null ? gone.add(own) : puts.set(own, lineWith(puts.get(own) ?? own.value, line, value))
+      continue
+    }
+    // Where all sides have the same edge, one that has none any more says so. Its kind and its colour go with it.
+    if (whole && edges.length && edges.every(({ value }) => value === null)) {
+      if (line === 'width') for (const { side, own } of edges) own ? gone.add(own) : more.push([`border-${side}`, 'none'])
       continue
     }
     // Each side has a line of its own, and nothing else speaks of it.

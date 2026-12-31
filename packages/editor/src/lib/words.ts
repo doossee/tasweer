@@ -4,7 +4,7 @@ import { isFlutter, mean, readyName, widgetName } from "@/lib/flutter"
 import { isLarge } from "@/lib/icons"
 import { colorWords, cornerName, paintName, propName, rawName, valueName, valueOf } from "@/lib/names"
 import { wordForTag } from "@/lib/pieces"
-import { changedBy, describeChange } from "@/lib/properties"
+import { changedBy, describeChange, propertyLabel } from "@/lib/properties"
 import { TONGUES } from "@/lib/tongues"
 import { blockOf as blockAt, chainOf, firstWords, homesOf, isFrame, type Tree, type TreeNode } from "@/lib/tree"
 import { called } from "tasweer/called"
@@ -167,6 +167,15 @@ const changesOf = (changes: Changes) => {
   return Object.entries(changes).filter(([key, value]) => value || !box(key) || !set.has(box(key)))
 }
 
+/** What lines of CSS say that no class stands for. Null when they are only taken away. */
+function linesLabel(css: Record<string, string | null> = {}): string | null {
+  const [first, ...others] = Object.entries(css).flatMap(([name, value]) => (value === null ? [] : [{ name, value }]))
+  if (!first) return null
+  if ([first, ...others].some(({ value }) => /gradient\(/.test(value))) return "градиент"
+  const [value] = first.name === "font-family" ? first.value.split(",").map((one) => one.trim().replace(/^["']|["']$/g, "")) : [first.value]
+  return value.length > 32 ? `${value.slice(0, 32)}…` : value
+}
+
 /** The edits as the person sees them: one phrase in several languages is one, and what the server has added to another is none. */
 export function madeIn(model: Model): Edit[][] {
   const made = new Map<string, Edit[]>()
@@ -292,11 +301,15 @@ function describe(model: Model, e: Edit): string {
       return `Claude: ${quote(e.name ?? "")}`
     case "piece":
       return `Вид ${e.name}`
+    case "pieces":
+      return `Вид: ${plural(e.of.length, "блок", "блока", "блоков")}`
     case "wear":
       return `Свой вид: ${name(e.id)}`
     case "rule":
     case "inline":
-      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util = null }]) => [key, util]))).map(([key, value]) => describeChange(key, value, model.theme)).join(", ")
+      return changesOf(Object.fromEntries(Object.entries(e.changes).map(([key, { util, css }]) => [key, util ?? linesLabel(css)])))
+        .map(([key, value]) => (e.changes[key].util || !value ? describeChange(key, value, model.theme) : `${propertyLabel(key, model.theme)}: ${value}`))
+        .join(", ")
     case "library":
       return describeChange(e.key, e.util, model.theme)
     case "variant":

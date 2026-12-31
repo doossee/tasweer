@@ -30,8 +30,6 @@ export function onlyInAll(slots: Slot[], areInstances: boolean, isOneKind: boole
 }
 /** A part of the design system is looked at apart from the pages, with all its variants side by side. An app of Flutter has no place for that yet, and it is opened where it stands. */
 export const isStaged = (model: Model, key: string | null | undefined) => !isFlutter(model) && Boolean(key && model.components[key]?.system)
-/** Why the look of a block is not taken from here to another one on a site without Tailwind. */
-export const MUTE = "На этом сайте нет Tailwind, а вид переносится его классами."
 /** The block that dresses an element. A component that is used once is a block like any other for whoever looks at the page, and what it looks like stands in the one that it starts with. */
 export function wearerOf(model: Model, el: ElementInfo, dom: Element | undefined): ElementInfo {
   const component = el.component ? model.components[el.component] : null

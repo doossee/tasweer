@@ -79,8 +79,9 @@ const isSameToken = (e, { file, component, token }) => e.type === 'library' && e
  * Another look for a piece. Each part of it goes to the first of its places that has words for it.
  * @param {import('./project.js').Project} project
  * @param {{ name: string, piece: string, id?: string, changes: Record<string, Wish> }} input `name` is the component, and `piece` the part of it, as the person sees them. One without a `piece` is a block of the code
+ * @param {{ ids: string[], born: object[] }} [together] blocks that are changed at once
  */
-export async function stagePiece(project, { name, piece, id, changes }) {
+export async function stagePiece(project, { name, piece, id, changes }, together) {
   const homes = new Set(Object.values(changes).flatMap(({ ways }) => ways.flatMap((way) => (way.to === 'own' ? way.file : []))))
   const live = homes.size ? project.find(id).live : null
   /** What the code of the block calls these sheets. */
@@ -105,7 +106,7 @@ export async function stagePiece(project, { name, piece, id, changes }) {
   const ownPlace = (way) => {
     const room = isSfc(way.file) ? roomIn(way.file, project.current(way.file)) : null
     if (room?.isNone) return null
-    worn ??= live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file) })
+    worn ??= live && classFor(project, id, { file: way.file, sheet: way.sheet ?? room?.sheet, source: sources.get(way.file), together })
     if (!worn) return null
     const { file, sheet } = worn
     return { to: 'new', selector: way.selector.replaceAll('&', `.${worn.name}`), file, ...(sheet !== undefined && { sheet }), ...(way.after && file === way.file && { after: way.after }) }
@@ -164,7 +165,7 @@ export async function stagePiece(project, { name, piece, id, changes }) {
       project.writable(edit.file)
       const mod = project.isModule(edit.file) ? project.read(edit.file) : null
       if (mod) project.sources[mod.rev] = mod.code
-      const its = classOf(edit)?.pair ?? (last ? last.pair : pair)
+      const its = (edit === worn?.edit && worn.pair) || (classOf(edit)?.pair ?? (last ? last.pair : pair))
       const next = { ...edit, uid: last?.uid ?? newId(), rev: mod?.rev ?? '', ...(last && { v: (last.v ?? 0) + 1 }), ...(its && { pair: its }) }
       const at = last ? project.edits.indexOf(last) : project.edits.length
       const rest = project.edits.filter((e) => e !== last)
@@ -172,6 +173,7 @@ export async function stagePiece(project, { name, piece, id, changes }) {
       const plain = project.current(edit.file)
       project.edits = rest.toSpliced(at, 0, next)
       if (project.stale().has(next)) throw new EditError('Этого места в коде больше нет. Обновите страницу редактора.')
+      if (edit === worn?.edit) together?.born.push({ ...next, word: worn.word })
       // One that says what the code says without it is none.
       if (project.current(edit.file) === plain) project.edits = rest
     }
@@ -183,4 +185,22 @@ export async function stagePiece(project, { name, piece, id, changes }) {
     project.edits = before
     throw error
   }
+}
+
+/**
+ * Another look for several blocks at once. Those of a kind that need a class for it get one and the same, as anyone would write that.
+ * @param {import('./project.js').Project} project
+ * @param {{ of: { name: string, piece: '', id: string, changes: Record<string, Wish> }[] }} input
+ */
+export async function stagePieces(project, { of }) {
+  const before = project.edits
+  const together = { ids: of.map(({ id }) => id), born: [] }
+  const files = new Set()
+  try {
+    for (const one of of) for (const file of (await stagePiece(project, one, together)).files) files.add(file)
+  } catch (error) {
+    project.edits = before
+    throw error
+  }
+  return { files: [...files], select: null }
 }

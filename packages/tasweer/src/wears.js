@@ -105,14 +105,19 @@ export async function sourceOf(project, live, file) {
 
 /**
  * The class by which rules are to be about a block and nothing else: the one that it has got among the drafts, or a new one.
- * @returns {{ name: string, file: string, sheet?: number, pair: string | null, edit: object | null } | null} `edit` gives it to the block, where that has not got it yet. Null where the code has no place for one
+ * @param {{ ids?: string[], born?: object[] }} home.together `ids` are all that is changed at once. Those of a kind share a new class, and `born` has the ones that there are for this
+ * @returns {{ name: string, word: string, file: string, sheet?: number, pair: string | null, edit: object | null } | null} `edit` gives it to the block, where that has not got it yet. Null where the code has no place for one
  */
-export function classFor(project, id, { file, sheet, source }) {
+export function classFor(project, id, { file, sheet, source, together: { ids = [id], born = [] } = {} }) {
   const { live, element } = project.find(id)
   if (!element || source === undefined) return null
-  const known = project.edits.find((e) => e.type === 'wear' && e.id === id && e.rev === project.read(live.file).rev)
-  if (known) return { name: known.name, file: known.sheet, sheet: known.nth, pair: known.pair, edit: null }
-  const name = nameFor(project, live, element, { file, sheet, source })
+  const all = project.edits.filter((e) => e.type === 'wear')
+  const isSame = (e, { name, sheet: home, nth = 0 }) => e.name === name && e.sheet === home && (e.nth ?? 0) === nth
+  const known = all.find((e) => e.id === id && e.rev === project.read(live.file).rev && all.every((one) => ids.includes(one.id) || !isSame(one, e)))
+  const word = wordFor(element)
+  if (known) return { name: known.name, word, file: known.sheet, sheet: known.nth, pair: known.pair, edit: null }
+  const shared = born.find((e) => e.word === word && e.sheet === file && (e.nth ?? 0) === (sheet ?? 0))
+  const name = shared?.name ?? nameFor(project, live, element, { file, sheet, source })
   const edit = { type: 'wear', file: live.file, id, name, sheet: file, ...(sheet && { nth: sheet }), ...(source !== null && { from: source }), quiet: true }
   try {
     apply(live, { ...edit, uid: 'trial' })
@@ -120,5 +125,5 @@ export function classFor(project, id, { file, sheet, source }) {
     if (!(error instanceof EditError)) throw error
     return null
   }
-  return { name, file, sheet, pair: null, edit }
+  return { name, word, file, sheet, pair: shared?.pair ?? null, edit }
 }

@@ -365,6 +365,8 @@ export type EditInput =
   | { type: 'head'; name: 'image'; photo?: Photo | null; site?: string }
   /** Another look for a part of a component that no tag of the code shows. `name` is the component and `piece` the part, as the person sees them. */
   | { type: 'piece'; name: string; piece: string; id?: string; changes: Record<string, Wish> }
+  /** The same for several blocks of the code at once. Those of a kind that need a class for it get one and the same. */
+  | { type: 'pieces'; of: { name: string; piece: ''; id: string; changes: Record<string, Wish> }[] }
 
 /** A place that says how a part of a component looks, or could say it. `px` and `text` are for a name of a theme, which may count in another way than the page does. */
 export type Way =

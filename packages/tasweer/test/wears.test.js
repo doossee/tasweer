@@ -72,6 +72,42 @@ test('блок без класса получает его вместе с пр�
   assert.equal(project.stale().size, 0)
 })
 
+test('несколько похожих блоков, которые меняют вместе, получают один класс на всех', async () => {
+  const cards = APP.replace('      <p className="lead">Каждый день</p>\n', '      <p className="lead">Эспрессо</p>\n      <p className="lead">Латте</p>\n      <p>Раф</p>\n      <a>Мокко</a>\n')
+  const { project, idOf } = await projectWith({ ...SITE, 'src/App.tsx': cards, 'src/More.tsx': "export const More = () => <p>Ещё</p>\n" })
+  const [first, second, third] = [0, 1, 2].map((n) => idOf('src/App.tsx', 'p', n))
+  const [other, far] = [idOf('src/App.tsx', 'a'), idOf('src/More.tsx', 'p')]
+  const stage = (ids, changes) => project.stageAll([{ type: 'pieces', of: ids.map((id) => ({ name: 'Текст', piece: '', id, changes })) }])
+  const done = await stage([first, second, far, other], size(20, own('src/App.css')))
+  assert.deepEqual(done.files.sort(), ['src/App.css', 'src/App.tsx', 'src/More.tsx'])
+  // Другой по смыслу блок называется по-своему.
+  const both = cards.replace('"lead">Эспрессо', '"lead hero-text">Эспрессо').replace('"lead">Латте', '"lead hero-text">Латте').replace('<a>', '<a className="hero-link">')
+  assert.equal(project.current('src/App.tsx'), both)
+  assert.equal(project.current('src/More.tsx'), 'export const More = () => <p className="hero-text">Ещё</p>\n')
+  assert.equal(project.current('src/App.css'), `${CSS}\n.hero-text {\n  font-size: 20px;\n}\n\n.hero-link {\n  font-size: 20px;\n}\n`)
+  // Пока страница не показала новый класс, о тех же блоках просят ещё раз.
+  await stage([first, second, far], size(22, own('src/App.css')))
+  assert.equal(project.current('src/App.css'), `${CSS}\n.hero-text {\n  font-size: 22px;\n}\n\n.hero-link {\n  font-size: 20px;\n}\n`)
+  // Один из них теперь другой, и общий класс для этого не годится.
+  await stage([second], size(30, own('src/App.css')))
+  await stage([second, third], red(own('src/App.css')))
+  assert.equal(project.current('src/App.tsx'), both.replace('"lead hero-text">Латте', '"lead hero-text app-text">Латте').replace('<p>Раф', '<p className="hero-text-2">Раф'))
+  assert.equal(project.current('src/App.css').slice(CSS.length), '\n.hero-text {\n  font-size: 22px;\n}\n\n.hero-link {\n  font-size: 20px;\n}\n\n.app-text {\n  font-size: 30px;\n  color: #ff0000;\n}\n\n.hero-text-2 {\n  color: #ff0000;\n}\n')
+  assert.equal(project.stale().size, 0)
+  // Одно правило без своих блоков ничего не значит, и блоки без него тоже.
+  project.unstage(project.edits.find((e) => e.selector === '.hero-text').uid)
+  assert.equal(project.current('src/More.tsx'), 'export const More = () => <p>Ещё</p>\n')
+  assert.ok(!project.current('src/App.tsx').includes('hero-text"'))
+})
+
+test('правка нескольких блоков удаётся целиком или никак', async () => {
+  const { project, idOf } = await projectWith(SITE)
+  const [title, text] = [idOf('src/App.tsx', 'h1'), idOf('src/App.tsx', 'p')]
+  const of = [{ name: 'Заголовок', piece: '', id: title, changes: size(40, own('src/App.css')) }, { name: 'Текст', piece: '', id: text, changes: size(20, { to: 'rule', file: 'src/App.css', selector: '.gone' }) }]
+  await assert.rejects(project.stage({ type: 'pieces', of }), /нет места/)
+  assert.deepEqual(project.edits, [])
+})
+
 test('класс уходит вместе с последним из правил о нём', async () => {
   const { project, idOf, stage } = await projectWith(SITE)
   const id = idOf('src/App.tsx', 'h1')

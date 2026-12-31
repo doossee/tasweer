@@ -224,7 +224,7 @@ const edges = (what: string) => Object.entries(EDGE).map(([code, side]) => [`bor
 /** One line of CSS, and the property that is about nothing but it: "pl" for `padding-left`. */
 type Line = [code: string, name: string]
 /** The lines that a property is about. */
-function linesOf(property: string): Line[] {
+export function linesOf(property: string): Line[] {
   const [, box, code] = property.match(/^([pm])([xytrbl]?)$/) ?? []
   if (box) return (code === "x" ? ["l", "r"] : code === "y" ? ["t", "b"] : code ? [code] : ["t", "r", "b", "l"]).map((side) => [box + side, `${box === "p" ? "padding" : "margin"}-${EDGE[side as "t"]}`])
   if (property === "gap") return [["gapY", "row-gap"], ["gapX", "column-gap"]]
@@ -267,7 +267,7 @@ const shareOf = (css: string | undefined) => {
 
 /** A colour without what Tailwind adds to every one of them. */
 const plainColor = (value: string) => value.replace(/\s*\/\s*(var\(--tw-[\w-]+(,\s*[\d.]+)?\)|<alpha-value>|1|100%)\s*(?=\))/, "").replace(/\s+/g, " ").trim()
-const hexOf = (color: string) => {
+export const hexIn = (color: string) => {
   const [r, g, b, a = "1"] = color.match(/[\d.]+/g) ?? []
   const two = (n: number) => Math.round(n).toString(16).padStart(2, "0")
   return /^rgba?\(/.test(color) ? `#${[r, g, b].map((n) => two(Number(n))).join("")}${Number(a) < 1 ? two(Number(a) * 255) : ""}` : null
@@ -304,10 +304,12 @@ type Site = {
   alikeBy?(name: string): HTMLElement[]
   /** It is a tag of the code, and all that is said of such a one can be said of it. */
   isBlock?: boolean
+  /** Others get the same line with it, and their letters may be of another size. */
+  isShared?: boolean
 }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false } = site
+  const { theme, colorValues, reach, copy = null, but: apart = [], isBlock = false, isShared = false } = site
   const can = isBlock ? [...CAN, ...MORE] : CAN
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
@@ -365,8 +367,8 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     const isLaid = /^(m[trbl]|[wh]|(min|max)[WH]|top|right|bottom|left)$/.test(property) && !/^(-?[\d.]+(px|rem|em)|0)$|var\(|calc\(|clamp\(/.test(first.line.value)
     const said = state || (isLaid && first.theme === null) ? first.line.value : now[0]
     if (def.color) {
-      const name = first.theme?.color ?? colorIn(first.line.value, colorValues)
-      const hex = name ? null : hexOf(state ? "" : now[0])
+      const name = first.theme?.color ?? colorIn(first.line.value, colorValues) ?? (!state && isClear(now[0]) ? "transparent" : null)
+      const hex = name ? null : hexIn(state ? "" : now[0])
       return name || hex ? `${def.color}-${name ?? `[${hex}]`}` : null
     }
     if (property === "h" && isAtLeast && first.theme === null && first.line.name !== "min-height") return null
@@ -435,7 +437,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   const inUnits = (dom: HTMLElement, name: string, state: string, css: string): string => {
     const px = Number(css.match(/^(-?[\d.]+)px$/)?.[1] ?? 0)
     const unit = written.unitFor(name, written.cascade.saidOn(dom, name, state, but)?.value)
-    if (!px || unit === "px") return css
+    if (!px || unit === "px" || (unit === "em" && isShared)) return css
     const by = unit === "rem" ? dom.ownerDocument.documentElement : name === "font-size" ? dom.parentElement! : dom
     const size = Number.parseFloat(lookOf(by).fontSize)
     // Sixteenths need as many places: 19px are 1.1875rem.

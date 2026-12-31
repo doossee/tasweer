@@ -72,13 +72,13 @@ import type { Area, List } from "@/lib/list"
 import { CHAT, chosenModel, type Chat } from "@/lib/chat"
 import { attend, CLOSED, hide, inSight, show as put, toggle, type Dock, type Tab } from "@/lib/dock"
 import { CLOSED as SHUT, isMade, isTaken, lineOf, mayBeMade, useDesign, type At, type Design, type Open } from "@/lib/design"
-import { giveLook, takeLook, type Taken } from "@/lib/look"
+import { giveLooks, takeLook, type Taken } from "@/lib/look"
 import { bestMatch, samples, type Match } from "@/lib/match"
 import { ASK, aroundAll, bearerOf, blockOf, buttonAround, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, linesOf, neighbours, reachable, rectOf, shownBy, step, whyFixed, wholeOf, wordsOn, type Tree, type TreeNode } from "@/lib/tree"
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
-import { useOwn } from "@/lib/own"
+import { useOwn, useOwnAll } from "@/lib/own"
 import { fullName, groundOf, pathTo, pieceAt, WIDE } from "@/lib/pieces"
 import { isShown, openersFor, press, startsOf } from "@/lib/openers"
 import { useOutcomes } from "@/lib/outcomes"
@@ -100,7 +100,7 @@ import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { isForAll } from "@/lib/ways"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { domOf, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, partOf, places, plural, seenAt, type PieceEdit } from "@/lib/words"
+import { domOf, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, nameOf, partOf, places, plural, seenAt, type PieceEdit } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -129,6 +129,7 @@ const PATIENCE = 5000
 const WANTED = 90_000
 /** So many times it is said that a picture let go over the page has become a part of it. */
 const TOLD = 3
+const READING = "Стили сайта ещё читаются. Попробуйте через секунду"
 /** In so many files a page with a component is looked for. */
 const FILES = 12
 const GAP = 16
@@ -404,7 +405,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     const dom = chosen && !more.length ? pictureIn(chosen, draws) : null
     return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model, entered])
-  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && (model.theme.mute || mayBeMade(model, model.elements[chosen.id]))), isAway: Boolean(apart) && sampled.state !== "on" })
+  const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && frame && (model.theme.mute || (!more.length && mayBeMade(model, model.elements[chosen.id])))), isAway: Boolean(apart) && sampled.state !== "on" })
   // Whoever opens a component for the first times is told what to press there.
   useEffect(() => {
     if (!design.isOpen || taught >= TOLD) return
@@ -759,6 +760,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     // A file may be called anything.
     if (first.type === "picture" || ("pictures" in first && first.pictures)) return here("картинка")
     if (first.type === "icon" || "icon" in first) return here("иконка")
+    if (first.type === "pieces") return here(labelAll(model, first.of.map(({ id }) => id)))
     if ("name" in first && !["prop", "variant", "paint"].includes(first.type)) return here(first.name)
     const id = "by" in first ? first.by : "id" in first ? first.id! : "target" in first ? first.target : ""
     return here(model.elements[id] && labelOf(model, id))
@@ -1018,6 +1020,8 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     else setCarried(from)
   }
   const [look, setTaken] = useState<Taken | null>(null)
+  /** The stylesheets that say how blocks look here are on their way. */
+  const isReading = Boolean(model.theme.mute) && !design.written
   /** A block that cannot be taken from its place says why. */
   const take = (edits: () => EditInput[], ask: string) => {
     const why = whyFixed(blocks)
@@ -1040,15 +1044,16 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     },
     copyLook() {
       if (!target) return
-      const taken = takeLook(model, target, chosen?.doms[0])
+      if (isReading) return say(READING)
+      const taken = takeLook(model, target, chosen?.doms[0], { tree: frame?.tree, written: design.written })
+      if (!taken) return say(`Вид «${nameOf(model, target)}» собирается в коде, отсюда его не скопировать`)
       setTaken(taken)
       say(`Вид скопирован: ${taken.name}`)
     },
     pasteLook() {
       if (!look) return say(`Сначала скопируйте вид другого элемента${hint("copy-look")}`)
-      const given = picks.map((id) => giveLook(model, look, model.elements[id], domOf(id)))
-      const edits = given.flatMap((one) => (typeof one === "string" ? [] : one))
-      const refused = given.find((one) => typeof one === "string")
+      if (isReading) return say(READING)
+      const { edits, refused } = giveLooks(model, look, picks.map((id) => ({ id, dom: domOf(id) })), { tree: frame?.tree, written: design.written })
       if (edits.length) actions.stage(edits)
       if (refused) say(refused)
       else if (!edits.length) say("Вид уже такой же")
@@ -1507,6 +1512,18 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const made = Boolean(chosen && frame && picks.length === 1 && isMade(model, frame.tree, chosen, design.written))
   /** Its look comes from a stylesheet, and no classes that are known here say it. */
   const own = useOwn({ model, tree: frame?.tree, chosen, written: design.written, isOn: picks.length === 1 && !made })
+  /** The same for several that are selected. */
+  const several = useOwnAll({ model, tree: frame?.tree, picks, written: design.written, isOn: picks.length > 1 })
+  const onSeveral = {
+    preview: (look: Look | null) => several && tryOn(several, look),
+    async give(given: Changes[]) {
+      if (!several) return
+      const { edit, left } = several.editOf(given)
+      const next = await dress({ label: labelAll(model, several.ids), editOf: () => edit, hold: (changes) => several.hold(changes && given), inWords: several.inWords }, Object.assign({}, ...given))
+      if (next && left) say(`У ${left} из ${given.length} выбранных блоков этот вид задан в их коде, они не изменились`)
+    },
+    ask: (text: string) => askClaude(text),
+  }
   /** The block that the person has been told of already that others change together with it. */
   const toldAll = useRef<string | null>(null)
   const onOwn: OwnDoing = {
@@ -1896,7 +1913,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               ) : design.isReading ? null : component && !current && (design.isOpen || apart) ? (
                 <ComponentInspector model={model} component={component} look={design.dress?.variants ?? cell} actions={actions} onSite={design} onPreview={onDesign.previewIn} parts={<PartList design={design} onPick={onDesign.pick} />} />
               ) : picks.length > 1 ? (
-                <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} actions={actions} doing={doing} onSelect={setSelected} />
+                <SelectionInspector model={model} picks={picks} blocks={blocks} count={picks.length} dom={chosen?.doms[0]} width={devices.find((d) => d.id === barOn)!.width} own={several} isReading={isReading} onOwn={onSeveral} actions={actions} doing={doing} onSelect={setSelected} />
               ) : current ? (
                 <ElementInspector key={current} model={model} id={current} block={blocks[0]} made={made} own={own} isReading={!design.written} onOwn={onOwn} match={matches[current] ?? null} dom={chosen?.doms[0]} copies={times.length} width={devices.find((d) => d.id === barOn)!.width} shown={shown} files={files} page={words} parts={design.isOpen && <PartList design={design} picked={current} onPick={onDesign.pick} />} part={entered ? null : part} onCopy={standsIn && (() => revealNode(standsIn))} picture={picture} tree={frame?.tree} icon={iconDoing} paints={paints} outcomes={outcomes} things={things} onThing={onThings} actions={actions} doing={doing} send={send} onSelect={pick} onSwap={swapPicture} onMove={movePicture} onUnbend={() => unbend([picture!])} onLighten={(src, file) => void photos.lighten([{ src, file }])} onTake={() => photos.take([picture!])} />
               ) : (

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import './alias.js'
 
 const { fixedLook, keysOf, quickOf, slotOf, usualOf } = await import('../src/lib/kinds.ts')
-const { giveLook } = await import('../src/lib/look.ts')
+const { giveLooks } = await import('../src/lib/look.ts')
 
 const element = (id, given) => ({ id, owner: null, component: null, phrases: [], className: null, hasClassName: false, props: {}, ...given })
 
@@ -32,7 +32,9 @@ test('where classes do nothing the look is changed on the page itself, and the p
   assert.equal(fixedLook(model(false), Card), null)
   assert.match(fixedLook(model(true), Card).why, /нигде не стоит/)
   assert.match(fixedLook(model(true), { ...Card, usages: ['one'] }).why, /прямо на странице/)
-  assert.match(giveLook(model(true), { name: 'h1', component: null, classes: '', props: {} }, title, undefined), /нет Tailwind/)
+  const taken = { name: 'h1', component: null, classes: '', props: {} }
+  const given = (mute) => giveLooks(model(mute), taken, [{ id: 'title', dom: undefined }], { tree: undefined, written: null })
+  assert.deepEqual(given(true), { edits: [], refused: 'Вид «Заголовок 1» собирается в коде, здесь его не изменить' })
 })
 
 test('a component that is used once is changed in the block that it starts with', () => {

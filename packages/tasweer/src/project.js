@@ -41,7 +41,7 @@ import { outcomesOf } from './outcomes.js'
 import { calledAs, namesTogether } from './ownnames.js'
 import { CHANGED, paintsOf } from './paints.js'
 import { outOfQuotes, penFor } from './pen.js'
-import { stagePiece } from './pieces.js'
+import { stagePiece, stagePieces } from './pieces.js'
 import { codeAt, editsAt, fileOf, isCalledSo, moves, otherwise, relativeImport, takenBy } from './renames.js'
 import { classesOf, EditError, missing, movable, present, sourceOf, unmarked } from './render.js'
 import { settingsOf, toldIn, typesFor } from './settings.js'
@@ -1432,6 +1432,7 @@ export class Project {
     if (input.type === 'token') return this.stageToken(input)
     if (input.type === 'head') return stageAbout(this, input)
     if (input.type === 'piece') return stagePiece(this, input)
+    if (input.type === 'pieces') return stagePieces(this, input)
     if (input.type === 'picture' && !input.code) return this.images().replace(input)
     if (isAdding(input)) return this.images().add(input)
     const { mods } = this.scan()

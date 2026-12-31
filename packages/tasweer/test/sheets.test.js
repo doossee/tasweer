@@ -110,6 +110,27 @@ test('a line around says several things at once', () => {
   assert.equal(after('border: 1px solid rgb(var(--line));', color('red')), 'border: 1px solid red;')
   assert.equal(after('border: none;', width('1px')), 'border: 1px solid;')
   assert.equal(after('border-bottom: 1px solid red;', { 'border-bottom-width': '3px' }), 'border-bottom: 3px solid red;')
+  assert.equal(after('text-decoration: none;', { 'text-decoration-line': 'underline' }), 'text-decoration: underline;')
+  assert.equal(after('color: red;\n  text-decoration: none;', { 'text-decoration-line': null }), 'color: red;')
+  assert.equal(after('text-decoration: underline dotted;', { 'text-decoration-line': 'line-through' }), 'text-decoration: line-through dotted;')
+  // Фон говорит сразу о цвете и о картинке.
+  const back = (color, image) => ({ 'background-color': color, 'background-image': image })
+  const dot = 'url(dot.svg) 12px center / 16px no-repeat'
+  assert.equal(after(`background: #eef ${dot};`, { 'background-color': null }), `background: ${dot};`)
+  assert.equal(after(`background: #eef ${dot};`, { 'background-color': 'red' }), `background: red ${dot};`)
+  assert.equal(after(`background: ${dot};`, { 'background-color': 'red' }), `background: ${dot};\n  background-color: red;`)
+  assert.equal(after('background: var(--at) url(dot.svg);', { 'background-color': 'red' }), 'background: var(--at) url(dot.svg);\n  background-color: red;')
+  assert.equal(after('background: linear-gradient(red, blue);\n  color: red;', { 'background-image': null }), 'color: red;')
+  assert.equal(after('background: linear-gradient(red, blue);', back('#fff', null)), 'background-color: #fff;')
+  assert.equal(after('background: var(--glow);', back('#fff', null)), 'background: #fff;')
+  assert.equal(after('background: linear-gradient(red, blue);\n  background-color: red;', { 'background-color': null }), 'background: linear-gradient(red, blue);')
+  assert.equal(after('background: #fff linear-gradient(red, blue);', { 'background-image': null }), 'background: #fff linear-gradient(red, blue);\n  background-image: none;')
+  // Одна сторона уходит вместе со всем, что о ней сказано, а остальные остаются.
+  const edge = (side, value = null) => Object.fromEntries(['width', 'style', 'color'].map((what) => [`border-${side}-${what}`, value]))
+  assert.equal(after('gap: 4px;\n  border-bottom: 1px solid var(--line);', edge('bottom')), 'gap: 4px;')
+  assert.equal(after('border: 1px solid red;', edge('left')), 'border: 1px solid red;\n  border-left: none;')
+  assert.equal(after('border: 1px solid red;\n  border-left: none;', { 'border-left-width': '2px' }), 'border: 1px solid red;\n  border-left: 2px solid;')
+  assert.equal(after('border-top: 1px solid red;\n  border-bottom: 2px solid red;', { 'border-top-width': '3px', 'border-bottom-width': '4px' }), 'border-top: 3px solid red;\n  border-bottom: 4px solid red;')
   assert.equal(after('color: red;', width('1px')), 'color: red;\n  border-width: 1px;')
 })
 
