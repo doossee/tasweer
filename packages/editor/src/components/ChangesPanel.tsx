@@ -20,7 +20,7 @@ import { valueName } from "@/lib/names"
 import { placeName } from "@/lib/search"
 import { turnOf } from "@/lib/skin"
 import { cn } from "@/lib/utils"
-import { blockOf, isHeldUp, leftIn, linesOf, madeIn, plural, seenAt } from "@/lib/words"
+import { blockOf, isHeldUp, isPieceEdit, leftIn, linesOf, lowered, madeIn, plural, seenAt } from "@/lib/words"
 
 type Props = {
   model: Model
@@ -53,6 +53,7 @@ type Props = {
 /** What an edit is about: a block, or a component whose look it changes, and the page if it is not the one that is open. */
 function aboutOf(model: Model, edit: Edit, page?: string) {
   if (edit.type === "head") return ["title", "icon"].includes(edit.name) ? "Вкладка браузера" : edit.name === "lang" ? "Название и значок" : "Ссылка в сообщении"
+  if (isPieceEdit(edit)) return `${edit.name}: ${lowered(edit.piece)}`
   const { id, key, look } = seenAt(model, edit)
   const { type } = (edit.type === "patch" && edit.like) || edit
   return [

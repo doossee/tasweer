@@ -203,6 +203,8 @@ function cssOf(property: string, util: string, theme: Theme): string | null {
   return stepBy(property, util, theme)?.css ?? null
 }
 
+const ROUND = 999
+
 /** A colour without what Tailwind adds to every one of them. */
 const plainColor = (value: string) => value.replace(/\s*\/\s*(var\(--tw-[\w-]+(,\s*[\d.]+)?\)|<alpha-value>|1|100%)\s*(?=\))/, "").replace(/\s+/g, " ").trim()
 const hexOf = (color: string) => {
@@ -270,6 +272,8 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
     }
     if (property === "h" && isAtLeast && first.theme === null && first.line.name !== "min-height") return null
     const size = first.theme?.px !== undefined && state ? `${first.theme.px}px` : said
+    // Nobody means the number, but corners that are as round as they can be.
+    if (property === "radius" && Number.parseFloat(size) >= ROUND) return "rounded-full"
     if (/^-?[\d.]+px$/.test(size) && def.sized) return stepFor(property, String(Math.round(Number.parseFloat(size) * 100) / 100), theme)?.util ?? null
     if (def.icons) return Object.keys(def.icons).find((util) => WORDS[util] === (said === "start" ? "left" : said === "normal" ? "" : said)) ?? null
     return stepsOf(property, theme).find((step) => step.css === said || (property === "shadow" && SHADOWS[step.util] === said))?.util ?? null

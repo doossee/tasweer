@@ -72,7 +72,7 @@ import { aroundAll, blockOf, chainOf, homeIn, homeOf, homesOf, isBox, isOpen, ne
 import { fileName, holderOf, pictureIn, sourceOf, spotOf, usePhotos, type Goal, type Spot } from "@/lib/photos"
 import { askClipboard, canAsk, isOpen as isClipboardOpen, SVG } from "@/lib/pasted"
 import { keep, usePictures } from "@/lib/pictures"
-import { groundOf, pathTo, pieceAt } from "@/lib/pieces"
+import { fullName, groundOf, pathTo, pieceAt } from "@/lib/pieces"
 import { keepPreview, preview } from "@/lib/preview"
 import { limitOf, listOf, turnsOf } from "@/lib/properties"
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
@@ -90,7 +90,7 @@ import { hiddenCorners } from "@/lib/corners"
 import { zoomOut, zoomStep, zoomToSelected } from "@/lib/zoom"
 import { isForAll } from "@/lib/ways"
 import { checkWidths, problemKey, readWidth, type Problem } from "@/lib/widths"
-import { domOf, isComponent, knowPage, labelAll, labelOf, madeIn, partOf, places, plural, seenAt } from "@/lib/words"
+import { domOf, homeOfPiece, isComponent, isPieceEdit, knowPage, labelAll, labelOf, madeIn, partOf, places, plural, seenAt, type PieceEdit } from "@/lib/words"
 
 const DESKTOP: Device = { id: "main", name: "Компьютер", width: 1280 }
 const PHONE: Device = { id: "main", name: "Телефон", width: 390 }
@@ -231,6 +231,9 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   const offered = useRef(false)
   /** The hint gives way to the site after a while, and comes back next time until something is selected. */
   const [hinting, setHinting] = useState(true)
+  /** How often it has been said what to do in a component that is open. */
+  const [taught, setTaught] = useKept("parts-told", 0)
+  const [teaching, setTeaching] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setHinting(false), HINT)
     return () => clearTimeout(timer)
@@ -373,6 +376,14 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
     return dom && spotOf(dom, frame!.tree) ? dom : null
   }, [chosen, more, model, entered])
   const design = useDesign({ model, frame, open, at, chosen, soon: Boolean(chosen && !more.length && frame && (model.elements[chosen.id]?.component || isForeign(model.elements[chosen.id]))) })
+  // Whoever opens a component for the first times is told what to press there.
+  useEffect(() => {
+    if (!design.isOpen || taught >= TOLD) return
+    setTaught((n) => n + 1)
+    setTeaching(true)
+    const timer = setTimeout(() => setTeaching(false), HINT)
+    return () => (clearTimeout(timer), setTeaching(false))
+  }, [design.isOpen, entered, open.block])
   knowPage(frame?.tree, [chosen, ...more.map((id) => frame?.tree.byId.get(id)?.[moreAt?.[id] ?? 0])].filter((n) => n !== undefined))
   /** The component whose insides are worked with: the one that is open, or else the one that the selected block is a part of. */
   const home = current ? homeOf(model, current, entered) : entered
@@ -520,7 +531,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      keepPreview(dressed().map(({ dom }) => dom), () => {
+      const takeBack = keepPreview(dressed().map(({ dom }) => dom), () => {
         const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
         say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${wanted}`) : undefined)
       })
@@ -528,7 +539,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
       const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
       if (!next) {
-        preview([], null)
+        takeBack()
         return null
       }
       // What appeared becomes selected, in a copy the same that was picked; after a removal, the box it was in.
@@ -766,9 +777,28 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
   }, [sought])
   useEffect(() => void (current && setSought(null)), [current])
 
+  /** The part of a component that is to be selected, by its name, once the component is open. */
+  const [wanted, setWanted] = useState<string | null>(null)
+  useEffect(() => {
+    const part = wanted && design.parts.find((one) => fullName(one) === wanted)
+    if (part) onDesign.pick(part)
+    if (part) return setWanted(null)
+    const timer = wanted && setTimeout(() => setWanted(null), PATIENCE)
+    return () => clearTimeout(timer || undefined)
+  }, [wanted, design.parts])
+  const showPiece = (e: PieceEdit) => {
+    const key = homeOfPiece(model, e)
+    const id = e.id && model.elements[e.id] ? e.id : null
+    const page = e.page ?? onSite(path)
+    setWanted(e.piece)
+    if (id && !frame?.tree.byId.has(id) && page !== onSite(path)) return seek([page], { id, ...(key && { open: key }) }, page)
+    if (key) return actions.open(key)
+    if (id) actions.openBlock(id)
+  }
   /** The block of an edit, on the page where it was made. */
   const showEdit = (e: Edit) => {
     if (e.type === "head") return showTab("about")
+    if (isPieceEdit(e)) return showPiece(e)
     const { id, key, look } = seenAt(model, e)
     if (key) return actions.open(key, { look, stage: true })
     if (id && frame?.tree.byId.has(id)) return reveal(id)
@@ -860,11 +890,11 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const isNow = Object.keys(changes).some((key) => key.startsWith("/"))
       design.hold(changes)
       // What a part looks like only under the mouse is not on the page now.
-      if (isNow) keepPreview([], () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude))
-      else preview([], null)
+      if (!isNow) preview([], null)
+      const takeBack = keepPreview([], () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude))
       if (await send("edit", { edit, title: here(design.label), page: onSite(path) })) return
       design.hold(null)
-      preview([], null)
+      takeBack()
     },
     previewWorn: (property, look) => preview(look ? design.worn(property) : [], look),
     wear(property, changes) {
@@ -2142,7 +2172,17 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               onSite={takesPictures ? bringPictures : undefined}
               onStay={() => pickTool("select")}
             />
-            {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && !stuckAt && frame && (
+            {panels && teaching && design.title && !choice && !carried && !pictures.held && !model.showOriginal && (
+              <CanvasNote data-parts-hint="">
+                <span>
+                  Нажмите на любую часть {design.title} и измените её. {model.onPhone ? "" : "Esc вернёт назад."}
+                </span>
+                <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => (setTeaching(false), setTaught(TOLD))}>
+                  <X />
+                </Button>
+              </CanvasNote>
+            )}
+            {panels && hinting && !greeted && !choice && !carried && !pictures.held && pageState === "usual" && !model.showOriginal && !staged && !design.isOpen && !stuckAt && frame && (
               <CanvasNote>
                 <span>{tool === "view" ? keys.edit ? `Это просмотр: ${CALLED.it} работает как обычно. Клавиша ${nameKeys(keys.edit)} включает правку.` : `Это просмотр: ${CALLED.it} работает как обычно. Правка включается рядом со строкой чата.` : "Нажмите на любой элемент, чтобы изменить его. Двойное нажатие правит текст."}</span>
                 <Button variant="ghost" size="icon-sm" aria-label="Понятно" onClick={() => setGreeted(true)}>

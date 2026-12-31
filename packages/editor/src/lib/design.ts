@@ -30,8 +30,8 @@ export function isMade(model: Model, tree: Tree, node: TreeNode, written: Pick<W
   const [root] = node.doms
   if (!el || !root || root.localName === "svg" || isFlutter(model)) return false
   if (el.component ? tree.byDom.get(root) !== node : !isForeign(el)) return false
-  // One with classes of its own is changed by those, as long as no library has dressed it before.
-  if (el.component && hasClasses(model.components[el.component])) return Boolean(written?.theirName(root))
+  // One with classes of its own is changed by those, as long as no library has dressed it before: a link of a router has no look but these.
+  if (el.component ? hasClasses(model.components[el.component]) : el.className) return Boolean(written?.theirName(root))
   return !written || written.nameOf(root) !== null
 }
 /** The same for what is open. */

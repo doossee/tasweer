@@ -330,7 +330,7 @@ export function QuickBar({ model, id, dom, copies, width, match, made, part, thi
             })}
           {toLook}
 
-          {!custom && slot && (
+          {slot && (
             <QuickFields
               properties={instance && !isOwn ? ["radius"] : quickOf(el, dom).filter((property) => !isElsewhere(slot, property) && !slot.own?.[property])}
               slot={slot}

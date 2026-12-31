@@ -303,7 +303,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
         <PhraseFields model={model} el={el} keys={keysOf(model, el)} shown={shown} files={files} page={page} send={send} onStage={stage} />
       )}
 
-      {!custom && slot && (
+      {slot && (
         <PanelSection>
           <StyleFields
             key={id}
@@ -323,7 +323,7 @@ export function ElementInspector({ model, id, block, match, dom, copies, width, 
           />
         </PanelSection>
       )}
-      {!custom && !slot && !made && (!deaf || wraps) && (
+      {!slot && !made && (!deaf || wraps) && (
         <PanelSection>
           {isFlutter(model) ? (
             <PanelNote>У «{nameOf(model, el)}» нет своих отступов и фона. Оберните в блок, и их можно будет задать блоку.</PanelNote>
