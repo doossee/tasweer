@@ -266,6 +266,28 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const make = () => shadow.make({ takesArgs: Boolean(main?.params?.list?.length), units: project.units(), counted: SCREEN, added: project.added(), drawings: project.drawings(), drawn: SVG, fields: project.fielded() })
   make()
   const phrases = [...project.phrases().files].filter(isPart)
+  /** What has changed on the disk. The first build takes minutes, and what somebody writes in the meantime the app gets once it is there. */
+  const changed = new Set()
+  let isUp = false
+  let timer
+  const takeIn = async () => {
+    const files = [...changed]
+    changed.clear()
+    for (const one of files) desk.seen(fs.existsSync(one) ? 'change' : 'unlink', one)
+    await host.refresh(files.map((one) => desk.project.rel(one)))
+  }
+  const seen = (_, file) => {
+    changed.add(file)
+    clearTimeout(timer)
+    if (isUp) timer = setTimeout(takeIn, 60)
+  }
+  /** The code, and folders with what the app takes along or is translated by. What it takes from its packages is none of the project. */
+  const homes = [...new Set(['lib', ...[...assetsIn(project.pubspec()), ...phrases].map((file) => path.posix.dirname(`${file}.`))])].filter((home) => !/^(\.|packages\/)/.test(home) && fs.existsSync(path.join(root, home)))
+  const watchers = homes.filter((home) => !homes.some((other) => home.startsWith(`${other}/`))).map((home) => watch(path.join(root, home), seen))
+  const stopWatching = () => {
+    for (const one of watchers) one.close()
+    clearTimeout(timer)
+  }
   const files = [...new Set([...filesIn(root), ...phrases.filter(isWords), ...project.created(), ...project.edits.map((e) => e.file).filter(isPart)])]
   shadow.tidy(files)
   const [told, wears] = [{}, {}]
@@ -303,6 +325,7 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
     project.problem = runner.phraseProblem
     await keep(runner.address, () => runner.isOpen)
   } catch (error) {
+    stopWatching()
     const known = unmade(error.message)
     if (known) throw new StartError(known.text, known.code)
     const [first] = problemsIn(error.message)
@@ -394,24 +417,10 @@ export async function startFlutter(root, { version, sdk }, { base = '/', port, d
   const address = `http://localhost:${open}${base}`
   answers(address)
 
-  let timer
-  const changed = new Set()
-  const seen = (_, file) => {
-    changed.add(file)
-    clearTimeout(timer)
-    timer = setTimeout(async () => {
-      const files = [...changed]
-      changed.clear()
-      for (const one of files) desk.seen(fs.existsSync(one) ? 'change' : 'unlink', one)
-      await host.refresh(files.map((one) => desk.project.rel(one)))
-    }, 60)
-  }
-  /** The code, and folders with what the app takes along or is translated by. What it takes from its packages is none of the project. */
-  const homes = [...new Set(['lib', ...[...assetsIn(project.pubspec()), ...phrases].map((file) => path.posix.dirname(`${file}.`))])].filter((home) => !/^(\.|packages\/)/.test(home) && fs.existsSync(path.join(root, home)))
-  const watchers = homes.filter((home) => !homes.some((other) => home.startsWith(`${other}/`))).map((home) => watch(path.join(root, home), seen))
+  isUp = true
+  if (changed.size) await takeIn()
   server.once('close', () => {
-    for (const one of watchers) one.close()
-    clearTimeout(timer)
+    stopWatching()
     runner.close()
     desk.close()
   })

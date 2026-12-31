@@ -1,0 +1,102 @@
+// The app and its copy that Tasweer shows: what is written in the folder and what is a draft comes into the copy, and the tool of Flutter is asked to go on with that or to begin anew.
+import assert from 'node:assert/strict'
+import { fork } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { shop } from './flutter.js'
+
+const at = (name) => fileURLToPath(new URL(name, import.meta.url))
+const HOME = 'lib/pages/home_page.dart'
+
+/** The shop in the editor, with something in the place of Flutter that only says yes. `during` is what happens in its folder while the app is made for the first time. */
+async function openShop(t, { files, during } = {}) {
+  const { root, put, onDisk } = await shop(files)
+  const packages = path.join(root, '.dart_tool', 'package_config.json')
+  fs.writeFileSync(packages, JSON.stringify({ ...JSON.parse(fs.readFileSync(packages, 'utf8')), flutterRoot: at('./flutter/sdk'), flutterVersion: '3.50.0' }))
+  const [copy, go] = [path.join(root, '.tasweer', 'flutter'), path.join(root, '.dart_tool', 'go')]
+  const editor = fork(at('../bin/tasweer.js'), [root], { silent: true, env: { ...process.env, INIT_CWD: '', CI: '1', TASWEER_OFFLINE: '1', TOOL_WAITS: go } })
+  t.after(() => new Promise((done) => (editor.once('exit', done), editor.kill())))
+  let said = ''
+  for (const from of [editor.stdout, editor.stderr]) from.setEncoding('utf8').on('data', (text) => (said += text))
+  const wait = async (what) => {
+    for (let n = 0; n < 400; n++) {
+      const found = what()
+      if (found) return found
+      await new Promise((done) => setTimeout(done, 25))
+    }
+    throw new Error(`Не дождались: ${what}\n${said}`)
+  }
+  const asked = () => (fs.existsSync(path.join(copy, '.dart_tool', 'asked.txt')) ? fs.readFileSync(path.join(copy, '.dart_tool', 'asked.txt'), 'utf8').trim().split('\n') : [])
+  let address = null
+  editor.on('message', ({ url, error }) => (address = url ?? error ?? address))
+  await wait(() => asked().length)
+  await during?.({ put, root })
+  fs.writeFileSync(go, '')
+  const { origin } = new URL(await wait(() => address))
+  const call = async (name, body) => (await fetch(`${origin}/__tasweer/${name}`, body && { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })).json()
+  return {
+    put, onDisk, asked, wait, call, origin,
+    /** A file as the app has it. */
+    shown: (file) => (fs.existsSync(path.join(copy, file)) ? fs.readFileSync(path.join(copy, file), 'utf8') : null),
+    /** The id of a widget. */
+    at: async (tag, nth = 0) => Object.values((await call('model')).elements).filter((el) => el.file === HOME && el.tag === tag)[nth].id,
+  }
+}
+
+test('что изменили в папке, пока приложение собиралось в первый раз, видно, как только оно готово', async (t) => {
+  const lab = await openShop(t, {
+    files: { 'lib/old.dart': 'const old = 1;\n' },
+    during({ put, root }) {
+      put('lib/main.dart', fs.readFileSync(path.join(root, 'lib/main.dart'), 'utf8').replace('Лавка', 'Пекарня'))
+      put('lib/pages/new_page.dart', 'const fresh = 1;\n')
+      put('lib/old.dart', null)
+    },
+  })
+  assert.match(lab.shown('lib/main.dart'), /Пекарня/)
+  assert.equal(lab.shown('lib/old.dart'), null)
+  assert.match(lab.shown('lib/pages/new_page.dart'), /fresh = 1/)
+  assert.deepEqual(lab.asked(), ['run', 'reload'])
+})
+
+test('правка и изменения в папке приходят в приложение, а с тем, что оно сделало при запуске, оно начинает сначала', async (t) => {
+  const lab = await openShop(t, { files: { 'lib/prices.dart': 'final prices = [120, 90];\n' } })
+  const had = lab.onDisk(HOME)
+  const said = await lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value: 'Пекарня' }, title: 'текст', page: '/' })
+  assert.equal(said.error, undefined)
+  assert.match(lab.shown(HOME), /const Text\('Пекарня'\)/)
+  assert.equal(lab.onDisk(HOME), had)
+  assert.deepEqual(lab.asked(), ['run', 'reload'])
+
+  lab.put(HOME, `${had}\n// Заметка.\n`)
+  await lab.wait(() => lab.shown(HOME).includes('// Заметка.'))
+  assert.match(lab.shown(HOME), /const Text\('Пекарня'\)/)
+  lab.put('lib/prices.dart', 'final prices = [120, 95];\n')
+  await lab.wait(() => lab.asked().length > 3)
+  assert.deepEqual(lab.asked(), ['run', 'reload', 'reload', 'restart'])
+})
+
+test('правка, с которой приложение не собирается, в него не попадает', async (t) => {
+  const lab = await openShop(t)
+  const edit = async (value) => lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value }, title: 'текст', page: '/' })
+  await edit('Пекарня')
+  const shown = lab.shown(HOME)
+  const { error } = await edit('BROKEN')
+  assert.match(error, /^С этой правкой приложение не собирается, поэтому её здесь нет\. Flutter пишет: Not found: 'BROKEN'\./)
+  assert.equal(lab.shown(HOME), shown)
+  assert.equal((await lab.call('model')).edits.length, 1)
+  assert.equal((await edit('Булочная')).error, undefined)
+  assert.match(lab.shown(HOME), /Булочная/)
+})
+
+test('приложение, которое просит начать сначала, начинает один раз с одним и тем же кодом', async (t) => {
+  const lab = await openShop(t)
+  await lab.call('edit', { edit: { type: 'text', id: await lab.at('Text'), index: 0, value: 'Пекарня' }, title: 'текст', page: '/' })
+  const again = (version, from = lab.origin) => fetch(`${lab.origin}/__tasweer/flutter/again?version=${version}`, { method: 'POST', headers: { origin: from } })
+  await Promise.all([again(1), again(1)])
+  await again(1)
+  assert.deepEqual(lab.asked(), ['run', 'reload', 'restart'])
+  await again(2, 'http://elsewhere.test')
+  assert.deepEqual(lab.asked(), ['run', 'reload', 'restart'])
+})
