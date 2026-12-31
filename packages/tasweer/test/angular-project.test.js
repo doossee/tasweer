@@ -10,6 +10,7 @@ import { EditError } from '../src/errors.js'
 import { Project } from '../src/project.js'
 import { IconBook } from '../src/iconbook.js'
 import { findIcon } from '../src/icons.js'
+import { sheetsOf } from '../src/pieces.js'
 import { resolver } from '../src/resolve.js'
 import { settle } from '../src/settle.js'
 import { temp } from './site.js'
@@ -124,6 +125,31 @@ test('компонент встаёт в шаблон, и его класс са
   ])
   site.project.edits.toReversed().forEach(({ uid }) => site.project.edits.some((e) => e.uid === uid) && site.project.unstage(uid))
   assert.deepEqual(await site.changes(), {})
+})
+
+test('новое правило идёт в стили сайта или своего компонента, а не в чужой файл и не к соседу', async (t) => {
+  const pair = ['one', 'two'].map((name) => `@Component({ selector: 'app-${name}', template: '<p class="box">${name}</p>', styles: '.box { color: red }' })\nexport class ${name === 'one' ? 'One' : 'Two'} {}\n`)
+  const at = await shop(t, {
+    'src/app/pair.ts': `import { Component } from '@angular/core';\n\n${pair.join('\n')}`,
+    'src/assets/kit.min.css': '.kit-card{margin:0}', 'src/vendor/kit.css': '.kit-card { margin: 0 }\n', 'src/theme.css': '.kit-card { gap: 0 }\n', 'src/styles.css': 'body { margin: 0 }\n',
+  })
+  at.project.known = { ...at.project.known, sheets: () => ['src/assets/kit.min.css', 'src/vendor/kit.css', 'src/theme.css', 'src/styles.css'] }
+  const { rules, homes, isSigned } = sheetsOf(at.project)
+  assert.deepEqual([homes, isSigned], [['src/styles.css', 'src/theme.css'], true])
+  assert.deepEqual(rules.filter(({ file }) => file.endsWith('.ts')).map(({ file, selector, sheet, nth }) => [file, selector, sheet, nth]), [['src/app/pair.ts', '.box', undefined, 0], ['src/app/pair.ts', '.box', 1, 1]])
+
+  const press = (key, css, way) => at.edit({ type: 'piece', name: 'Two', piece: 'Подпись', changes: { [key]: { css, ways: [way] } } })
+  const place = { to: 'new', file: 'src/app/pair.ts', selector: '.box .mark', after: '.box', sheet: 1 }
+  await press('/color', { color: 'blue' }, place)
+  await press('/gap', { gap: '4px' }, place)
+  // Once it is on the page, the editor knows it as the rule that it is.
+  await press('/gap', { gap: '8px' }, { to: 'rule', file: 'src/app/pair.ts', selector: '.box .mark', at: [], nth: 0 })
+  const code = at.project.current('src/app/pair.ts')
+  assert.equal(at.project.edits.length, 1)
+  assert.equal(code, at.project.disk('src/app/pair.ts').replace(/red \}'(?=[^']*$)/, "red } .box .mark { color: blue; gap: 8px; }'"))
+  await press('/color', { color: 'blue' }, { ...place, sheet: undefined })
+  assert.equal(at.project.edits.length, 2)
+  assert.equal(at.project.current('src/app/pair.ts'), code.replace("red }'", "red } .box .mark { color: blue; }'"))
 })
 
 test('карточка встаёт вместе с заголовком и текстом, а её части по одной не предлагаются', async (t) => {

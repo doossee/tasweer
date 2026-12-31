@@ -6,7 +6,7 @@ import type { Look } from "@/lib/preview"
 import { chainTo, given, PROPERTIES, splitKey, stepBy, stepFor, stepsOf } from "@/lib/properties"
 import { codesOf } from "@/lib/sides"
 import { lookOf, type Tree, type TreeNode } from "@/lib/tree"
-import type { Want, Written } from "@/lib/written"
+import type { Reach, Want, Written } from "@/lib/written"
 
 /** Elements that lie one in the other and are one thing for whoever looks at them, from the outside in. */
 export type Piece = HTMLElement[]
@@ -236,17 +236,10 @@ function colorIn(value: string, values: Record<string, string>): string | null {
 }
 
 export type PieceLook = ReturnType<typeof readPiece>
-type Site = {
-  theme: Theme
-  colorValues: Record<string, string>
-  /** All that the component shows of itself in this place. */
-  tops: Element[]
-  /** Whether a class of the project is there only for this component. */
-  isOwn(name: string): boolean
-}
+type Site = { theme: Theme; colorValues: Record<string, string>; reach: Reach }
 /** The look of a part, in the same words as that of any block, and how to write another one. */
 export function readPiece(piece: Piece, written: Written, site: Site) {
-  const { theme, colorValues, tops, isOwn } = site
+  const { theme, colorValues, reach } = site
   const looks = new Map(piece.map((dom) => [dom, lookOf(dom)]))
   const styleOf = (dom: HTMLElement) => looks.get(dom)!
   const [outer, inner] = [piece[0], piece.at(-1)!]
@@ -276,7 +269,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
   /** The class that says the same as the project does. Nothing where the project says nothing itself. */
   const utilOf = (property: string, state: string): string | null => {
     const dom = whose(property)
-    const all = lines(property).map(([, name]) => written.saidBy(dom, name, tops, state))
+    const all = lines(property).map(([, name]) => written.saidBy(dom, name, reach.tops, state))
     const [first] = all
     if (!first || all.some((one) => !one)) return null
     const now = lines(property).map(([, name]) => styleOf(dom).getPropertyValue(name))
@@ -352,7 +345,7 @@ export function readPiece(piece: Piece, written: Written, site: Site) {
       const color = util && PROPERTIES[property].color ? util.slice(PROPERTIES[property].color.length + 1) : undefined
       const css = util && color === undefined ? cssOf(property, util, theme) : null
       const dom = whose(property)
-      const ways: Way[] = written.waysTo({ dom, names, state, want: wantOf(property, css), tops, isOwn })
+      const ways: Way[] = written.waysTo({ ...reach, dom, names, state, want: wantOf(property, css) })
       const line: Record<string, string> = property.startsWith("border") && util && /^border(Width|[TRBL])$/.test(property) && css !== "0px" && styleOf(box).borderTopStyle === "none" ? { "border-style": "solid" } : {}
       return [key, { css: { ...Object.fromEntries(names.map((name) => [name, util === null ? null : (css ?? "")])), ...line }, util: util && (state ? `${state}:${util}` : util), ...(color !== undefined && { color }), ways }]
     })

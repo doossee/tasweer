@@ -158,9 +158,46 @@ test('a new rule stands in the styles of the file, set in as the others', () => 
   assert.equal(setRule('src/note.ts', words, made()), words.replace('red }', 'red } .new { color: gray; }'))
 })
 
+test('the same words in two sheets of one file are two rules', () => {
+  const pair = `${NOTE("'.box { color: red }'")}\n${NOTE("'.top { gap: 0 } .box { color: red }'").replace('class Note', 'class Other')}`
+  assert.deepEqual(rulesIn('src/pair.ts', pair).map(({ sheet, selectors }) => [sheet, ...selectors]), [[0, '.box'], [1, '.top'], [1, '.box']])
+  const gray = { made: true, selector: '.top', changes: { '/color': { css: { color: 'gray' } } } }
+  // One that only the second has is none of the first.
+  const first = setRule('src/pair.ts', pair, { ...gray, sheet: 0 })
+  assert.equal(first, pair.replace("red }'", "red } .top { color: gray; }'"))
+  assert.equal(setRule('src/pair.ts', first, { ...gray, sheet: 0, changes: { '/color': { css: { color: 'black' } } } }), first.replace('gray', 'black'))
+  assert.equal(setRule('src/pair.ts', pair, { ...gray, sheet: 1 }), pair.replace('gap: 0 }', 'gap: 0; color: gray; }'))
+  const after = { ...gray, selector: '.new', after: '.box' }
+  assert.equal(setRule('src/pair.ts', pair, { ...after, sheet: 1 }), pair.replace("gap: 0 } .box { color: red }'", "gap: 0 } .box { color: red } .new { color: gray; }'"))
+  assert.equal(setRule('src/pair.ts', pair, { ...after, sheet: 0 }), pair.replace("'.box { color: red }'", "'.box { color: red } .new { color: gray; }'"))
+  assert.throws(() => setRule('src/pair.ts', pair, { ...after, sheet: 2 }), /больше нет/)
+})
+
+test('a value from the code between the words of a sheet is only a value', () => {
+  const code = NOTE('`\n    .note { color: ${TONE}; gap: 0 }\n    .note-${KIND} { margin: 0 }\n  `')
+  assert.deepEqual(seen('src/note.ts', code), [['.note', 'color: ${TONE}', 'gap: 0'], ['.note-${KIND}', 'margin: 0']])
+  assert.equal(setRule('src/note.ts', code, { selector: '.note', changes: { '/gap': { css: { gap: '4px' } } } }), code.replace('gap: 0', 'gap: 4px'))
+})
+
 test('a sheet says at its end which file it was, as long as nobody is in the middle of writing it', () => {
   assert.equal(signed('src/a b/it\'s.css', '.a { color: red }\n'), '.a { color: red }\n\ntasweer-sheet { --file: "src/a%20b/it%27s.css"; }\n')
   for (const css of ['', '$gap: 4px;\n', '.a { color: red', '.a { color: red }\n/* and', '.a { color: red }\n.b']) assert.equal(signed('src/a.scss', css), css)
   assert.equal(signed('src/note.ts', NOTE("['.a { color: red }', '$gap: 4px']")), NOTE(`['.a { color: red } tasweer-sheet { --file: "src/note.ts"; }', '$gap: 4px']`))
+  // A file may have several of them, also with the same words.
+  assert.equal(signed('src/note.ts', NOTE("['$gap: 4px', `.a { color: red } // last`]")), NOTE('[\'$gap: 4px\', `.a { color: red } // last\ntasweer-sheet { --file: "src/note.ts?index=1"; }`]'))
   assert.equal(signed('src/note.ts', NOTE('".a { color: red }"')), NOTE(`".a { color: red } tasweer-sheet { --file: 'src/note.ts'; }"`))
+  // Names between braces open nothing, and a line that nobody has ended gets its end.
+  const SIGN = 'tasweer-sheet { --file: "src/a.scss"; }'
+  for (const css of ['.a-#{$b} { margin: #{$gap}; }', '@media #{$phone} { .a { gap: 0; } }', '.@{kit}-a { gap: 0 }']) assert.equal(signed('src/a.scss', css), `${css}\n${SIGN}\n`)
+  assert.equal(signed('src/a.scss', '.a { gap: 0 }\n@include b // last'), `.a { gap: 0 }\n@include b // last\n;\n${SIGN}\n`)
+  assert.equal(signed('src/a.sass', '.a\n  gap: 0'), '.a\n  gap: 0\ntasweer-sheet\n  --file: "src/a.sass"\n')
+  assert.equal(signed('src/_a.sass', '$gap: 0\n=b\n  gap: 0\n'), '$gap: 0\n=b\n  gap: 0\n')
+})
+
+test('rules before those that a sheet takes from another one have a sign of their own', () => {
+  const SIGN = 'tasweer-sheet { --file: "src/a.scss"; }'
+  const end = `\n${SIGN}\n`
+  assert.equal(signed('src/a.scss', "@import 'x';\n.a { gap: 0 }\n"), `@import 'x';\n.a { gap: 0 }\n${end}`)
+  assert.equal(signed('src/a.scss', ".a { gap: 0 }\n@import 'x';\n@include meta.load-css('y');\n.b { gap: 0 }\n"), `.a { gap: 0 }\n${SIGN} @import 'x';\n${SIGN} @include meta.load-css('y');\n.b { gap: 0 }\n${end}`)
+  assert.equal(signed('src/a.scss', ".a {\n  @import 'x';\n}\n"), `.a {\n  ${SIGN} @import 'x';\n}\n${end}`)
 })

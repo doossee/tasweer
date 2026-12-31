@@ -105,6 +105,8 @@ const within = ({ start, end }) => ({ node }) => node.start >= start && node.end
 const isVoid = new Set(['input', 'textarea', 'img', 'hr'])
 /** What a stylesheet for all of a site is mostly called, in the project of any framework. */
 const COMMON = /(^|\/)(index|main|app|globals?|styles?|base|site|common)\.\w+$/i
+/** One that somebody else has made, and the project keeps a copy of. */
+const BROUGHT = /\.min\.\w+$|(^|\/)(vendors?|third[-_]?party|plugins|node_modules)\//i
 /** Undo steps kept with a session. */
 const HISTORY = 50
 
@@ -1195,8 +1197,8 @@ export class Project {
     const main = this.cssFile()
     // One that begins with a line is a part of others, and braces are not what every kind of Sass is written with.
     const named = () => this.filesLike(/(?<!\.module)\.(css|scss|less)$/).filter((file) => !path.basename(file).startsWith('_'))
-    const all = this.known.sheets?.() ?? named().sort((a, b) => Number(COMMON.test(b)) - Number(COMMON.test(a)))
-    return [...new Set([...(main ? [this.rel(main)] : []), ...all])].filter((file) => /\.(css|scss|less)$/.test(file))
+    const all = (this.known.sheets?.() ?? named()).toSorted((a, b) => Number(COMMON.test(b)) - Number(COMMON.test(a)))
+    return [...new Set([...(main ? [this.rel(main)] : []), ...all])].filter((file) => /\.(css|scss|less)$/.test(file) && !BROUGHT.test(file))
   }
 
   cssFile() {

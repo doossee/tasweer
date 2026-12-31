@@ -7,8 +7,8 @@ import { isSfc } from './nodes.js'
  * @typedef {{ start: number, end: number, text: string }} Put what takes the place of a piece of the code
  * @typedef {{ name: string, value: string, important: boolean, start: number, end: number, from: number, to: number }} Said a line of a rule: `start` and `end` are those of its value
  * @typedef {{ classes: string, start: number, end: number, from: number, to: number }} Applied classes that Tailwind puts there
- * @typedef {{ selectors: string[], at: string[], start: number, open: number, close: number, line: number, says: Said[], applies: Applied[], inner: number | null, top: { start: number, end: number } }} Rule
- *   `at` are the conditions around it, `inner` is where the first rule in it begins, and `top` all that it stands in
+ * @typedef {{ selectors: string[], at: string[], start: number, open: number, close: number, line: number, says: Said[], applies: Applied[], inner: number | null, top: { start: number, end: number }, sheet: number }} Rule
+ *   `at` are the conditions around it, `inner` is where the first rule in it begins, `top` all that it stands in, and `sheet` which one of its file it is in
  */
 
 const REMARK = /("(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*')|\/\*[^]*?\*\/|(?<=^|[\s;{}])\/\/[^\n]*/g
@@ -24,7 +24,8 @@ function past(text, i) {
     while (++i < text.length && text[i] !== sign) if (text[i] === '\\') i++
     return i
   }
-  const isCode = text.startsWith('#{', i)
+  // A name of Sass, of Less or of the code around it.
+  const isCode = /[#@$]/.test(sign) && text[i + 1] === '{'
   const close = isCode ? '}' : CLOSES[sign]
   if (!close) return i
   if (isCode) i++
@@ -169,23 +170,36 @@ export function rulesIn(file, code) {
     }
     return low + 1
   }
-  const rules = sheetsIn(file, code).flatMap(({ css, isPlain, start }) => read(css, isPlain, start, lineAt))
+  const rules = sheetsIn(file, code).flatMap(({ css, isPlain, start }, sheet) => read(css, isPlain, start, lineAt).map((rule) => ({ ...rule, sheet })))
   known.set(file, [{ code, rules }, ...versions].slice(0, KEPT))
   return rules
 }
 
-/** Whether all that is opened in a sheet is closed too, and its last line has ended. Somebody may be in the middle of writing it. */
-function isWhole({ css, isPlain }) {
+/** Other sheets come here, with rules of theirs. */
+const BRINGS = /^\s*@(import|include\s+([\w-]+\.)?load-css)\b/
+/** Where a sheet takes in others, and whether its last line has ended. Null when not all that is opened in it is closed too: somebody may be in the middle of writing it. */
+function outline({ css, isPlain }) {
   const text = silent(css, isPlain)
-  let depth = 0
-  for (let i = 0; i < text.length && depth >= 0; i++) {
-    i = past(text, i)
-    if (i >= text.length) return false
-    if (text[i] === '{') depth++
-    else if (text[i] === '}') depth--
+  const brings = []
+  let [depth, from] = [0, 0]
+  for (let i = 0; i <= text.length; i++) {
+    const end = past(text, i)
+    if (end > i) {
+      if (end >= text.length) return null
+      i = end
+    } else if (i === text.length || /[;{}]/.test(text[i])) {
+      const line = text.slice(from, i)
+      // In plain CSS they all stand before the first rule.
+      if (!isPlain && BRINGS.test(line)) brings.push(from + line.search(/\S/))
+      depth += { '{': 1, '}': -1 }[text[i]] ?? 0
+      if (depth < 0) return null
+      if (i === text.length) return depth || text.includes('/*') || /^\s*[^\s@$]/.test(line) ? null : { brings, isEnded: !line.trim() }
+      from = i + 1
+    }
   }
-  return depth === 0 && !text.includes('/*') && /(^|[;}])\s*$/.test(text)
 }
+/** What stands in a sheet of Sass that goes by its lines and has no braces: a line that begins a rule. */
+const LINED = /^(?![\s$@=+%/])\S/m
 /**
  * The page may have the rules of many files in one sheet, or in one without a name. So each of them ends with a rule about nothing that says which one it was,
  * and the editor finds the place of a rule by that.
@@ -193,19 +207,30 @@ function isWhole({ css, isPlain }) {
  */
 export function signsFor(file, code) {
   const name = encodeURI(file).replaceAll("'", '%27')
-  // One with nothing but values for the others puts nothing on the page.
+  if (/\.sass$/.test(file)) return LINED.test(code) ? [{ start: code.length, text: `\ntasweer-sheet\n  --file: "${name}"\n` }] : []
   const rules = rulesIn(file, code)
-  return sheetsIn(file, code).filter((one) => rules.some(({ start }) => isIn(one, start)) && isWhole(one)).map(({ css, start, quote }) => {
-    const said = `tasweer-sheet { --file: ${quote === '"' ? `'${name}'` : `"${name}"`}; }`
-    return { start: start + css.length, text: quote ? ` ${said}` : `\n${said}\n` }
+  return sheetsIn(file, code).flatMap((one, n) => {
+    // One with nothing but values for the others puts nothing on the page.
+    const own = rules.filter(({ sheet }) => sheet === n)
+    const all = own.length ? outline(one) : null
+    if (!all) return []
+    const { css, start, quote } = one
+    const mark = quote === '"' ? "'" : '"'
+    const said = `tasweer-sheet { --file: ${mark}${name}${n ? `?index=${n}` : ''}${mark}; }`
+    // What stands before the rules of another one is not from there.
+    const before = all.brings.map((at) => start + at).filter((at) => own.some((rule) => rule.start < at)).map((at) => ({ start: at, text: `${said} ` }))
+    // Between quotes it may all stand in one line, as long as that does not end with a remark.
+    const gap = quote && !(quote === '`' && /\/\/[^\n]*$/.test(css)) ? ' ' : '\n'
+    return [...before, { start: start + css.length, text: `${all.isEnded ? '' : `${gap};`}${gap}${said}${quote ? '' : '\n'}` }]
   })
 }
 export const signed = (file, code) => putAll(code, signsFor(file, code).map((one) => ({ ...one, end: one.start })))
 
 export const selectorOf = (rule) => rule.selectors.join(', ')
-const isSameRule = (rule, { selector, at = [] }) => selectorOf(rule) === selector && String(rule.at) === String(at)
+/** The rules with these very words, in one sheet of the file or in all of them. */
+export const alikeIn = (rules, { selector, at = [], sheet }) => rules.filter((rule) => selectorOf(rule) === selector && String(rule.at) === String(at) && (sheet === undefined || rule.sheet === sheet))
 /** One of the rules by what it is about. There may be several with the same words, and `nth` tells which. */
-export const ruleAt = (rules, wanted) => rules.filter((rule) => isSameRule(rule, wanted))[wanted.nth ?? 0]
+export const ruleAt = (rules, wanted) => alikeIn(rules, wanted)[wanted.nth ?? 0]
 
 const SIDES = ['top', 'right', 'bottom', 'left']
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left']
@@ -386,11 +411,11 @@ function changesIn(code, rule, changes) {
 const isIn = ({ css, start }, place) => place >= start && place <= start + css.length
 
 /** A rule that the sheet does not have yet. It stands after the one that it is like, so that it wins over it. */
-function newRule(sheets, code, rules, { selector, at = [], after, changes }) {
+function newRule(sheets, code, rules, { selector, at = [], after, sheet: which, changes }) {
   const { more } = tell({ says: [] }, new Map(Object.values(changes).flatMap(({ css }) => Object.entries(css).filter(([, value]) => value !== null))))
   if (!more.length) return []
-  const like = rules.findLast((rule) => selectorOf(rule) === after)?.top
-  const sheet = sheets.findLast((one) => !like || isIn(one, like.end))
+  const like = rules.findLast((rule) => selectorOf(rule) === after && [undefined, rule.sheet].includes(which))?.top
+  const sheet = which === undefined ? sheets.findLast((one) => !like || isIn(one, like.end)) : sheets[which]
   if (!sheet) throw new EditError('Этого места в файле стилей больше нет.')
   const isEmpty = !sheet.css.trim()
   const place = like?.end ?? sheet.start + sheet.css.trimEnd().length
@@ -418,8 +443,9 @@ function quoted(put, sheets) {
 
 /**
  * What to write where for another look of what a rule is about.
- * @param {{ selector: string, at?: string[], nth?: number, made?: boolean, after?: string, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
- *   `changes` go by the properties of the editor, `/radius`: each says what it is in CSS, and the class that Tailwind has for it. With `made` the rule may have to be written first
+ * @param {{ selector: string, at?: string[], nth?: number, made?: boolean, after?: string, sheet?: number, changes: Record<string, { css: Record<string, string | null>, util?: string | null }> }} edit
+ *   `changes` go by the properties of the editor, `/radius`: each says what it is in CSS, and the class that Tailwind has for it. With `made` the rule may have to be written first,
+ *   behind the one that `after` names. In a file with several sheets `sheet` tells which of them, and `nth` counts in that one
  * @returns {Put[]}
  */
 export function putsFor(file, code, edit) {

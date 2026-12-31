@@ -2,6 +2,7 @@
 // and the rest to Angular. That one gets the files of the site with our marks in them, and with the drafts, which lie beside the site.
 import fs from 'node:fs'
 import http from 'node:http'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,6 +29,7 @@ import { states } from './states.js'
 import { watch } from './watch.js'
 
 const [RUN, HOOK] = ['./angular/run.js', './angular/hook.cjs'].map((file) => fileURLToPath(new URL(file, import.meta.url)))
+const { version } = createRequire(import.meta.url)('../package.json')
 const FIRST = 4200
 /** Settings are often saved several times in a row. */
 const SETTLED = 300
@@ -48,6 +50,13 @@ const isCode = (file) => /\.(?:[cm]?ts|html?)$/.test(file)
 const namesAny = (why, files) => [...files].some((file) => new RegExp(`(^|["'\\s(])${file.replace(/\.[cm]?[jt]s$/, '').replace(/[^\w/]/g, '\\$&')}(\\.[cm]?[jt]s)?(?=["':\\s)]|$)`).test(why))
 /** So long Angular may take to put the site together once more. */
 const PATIENCE = 60_000
+
+/** What Angular keeps from one start to the next has our marks in it, so every version of Tasweer has a place of its own for that. */
+function keptAt(root) {
+  const all = built(root, 'angular')
+  for (const one of fs.readdirSync(all)) if (one !== version) fs.rmSync(path.join(all, one), { recursive: true, force: true })
+  return built(root, `angular/${version}`)
+}
 
 /**
  * What Angular is to get in place of the files on the disk, by the names that those files have beside the site.
@@ -310,7 +319,7 @@ export async function openAngular(root, { port: given, isOnly = false, env }) {
     const mine = (running = launch(RUN, {
       title: 'Angular',
       before: [...(site.heap ? [`--max-old-space-size=${site.heap}`] : []), '--require', HOOK],
-      settings: { root, homes: homesOf(site), configs: site.configs, config: configOf(root), name, configuration, builder, base: site.base, given: site.given, hosts, allowed: site.allowed, index, assets: sharesOf(site).filter(({ fits }) => !fits).map(({ folder }) => folder), classFile, touchFile, cache: built(root, 'angular') },
+      settings: { root, homes: homesOf(site), configs: site.configs, config: configOf(root), name, configuration, builder, base: site.base, given: site.given, hosts, allowed: site.allowed, index, assets: sharesOf(site).filter(({ fits }) => !fits).map(({ folder }) => folder), classFile, touchFile, cache: keptAt(root) },
       env: { ...env, NG_CLI_ANALYTICS: 'false', PORT: '' },
       heard(what, about) {
         if (running !== mine) return

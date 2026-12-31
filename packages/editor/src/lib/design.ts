@@ -11,7 +11,7 @@ import { without } from "@/lib/preview"
 import { describeChange } from "@/lib/properties"
 import { chainOf, reachable, samplesAround, type Tree, type TreeNode } from "@/lib/tree"
 import { nameOf as calledOf } from "@/lib/words"
-import { writtenOn, type Written } from "@/lib/written"
+import { writtenOn, type Reach, type Written } from "@/lib/written"
 
 /** What is open: a component of the project by its key, or by its id a block of a library that stands on a page by itself. */
 export type Open = { key: string | null; block: string | null; /** It is looked at in all its variants. */ stage: boolean }
@@ -70,6 +70,17 @@ function usersOf({ elements }: Model, name: string): ElementInfo[] {
   return users.get(elements)!.get(name) ?? []
 }
 
+/** What another look may be about while this is open: a component wherever it stands, or one block. */
+export function reachFor(model: Model, { key, block }: Open, scope: TreeNode): Reach {
+  const at = block === null ? model.components[key ?? ""] : model.elements[block]
+  const home = block === null ? key : model.elements[block]?.owner
+  const isOwn = (name: string, isMarked = false) => {
+    const all = usersOf(model, name).filter((el) => !isMarked || el.owner === home)
+    return all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key))
+  }
+  return { tops: scope.doms, isOwn, file: at?.file, isBlock: block !== null, isHost: block === null && model.elements[scope.id]?.component === key }
+}
+
 /** The page has mostly changed in several places at once. */
 const SOON = 120
 /** So much of its time at most goes into reading it again. */
@@ -81,22 +92,24 @@ function useWritten(doc: Document | undefined, scope: TreeNode | null, model: Mo
   const [beat, again] = useReducer((n: number) => n + 1, 0)
   const told = useRef("")
   const took = useRef(0)
+  // The server goes through all stylesheets for an answer. So it is asked again once it has given the one before, and that one is used too: a page that moves all the time would never get any.
+  const asked = useRef<Promise<void>>(Promise.resolve())
   useEffect(() => {
     if (!on) return
-    let gone = false
-    const timer = setTimeout(() => {
+    let isLate = false
+    const ask = () =>
       getSheets().then(
         (next) => {
           const text = JSON.stringify(next)
-          if (gone || text === told.current) return
+          if (text === told.current) return
           told.current = text
           setSheets(next)
         },
         () => {}
       )
-    }, told.current ? SOON : 0)
+    const timer = setTimeout(() => (asked.current = asked.current.then(() => (isLate ? undefined : ask()))), told.current ? SOON : 0)
     return () => {
-      gone = true
+      isLate = true
       clearTimeout(timer)
     }
   }, [on, model, beat])
@@ -161,13 +174,10 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
 
   const ground = node && tree && at?.path && written && holds(tree, node) ? groundOf(tree, node) : null
   const piece = ground && (pieceBy(at!.path!, ground) ?? pieceBy([0], ground))
-  const isOwn = (name: string) => {
-    const all = usersOf(model, name)
-    return all.length > 0 && all.every((el) => (block !== null ? el.id === block : el.owner === key))
-  }
+  const reach = useMemo(() => (scope?.doms.length ? reachFor(model, open, scope) : null), [scope, open, model])
   const look: PieceLook | null = useMemo(
-    () => (piece && written && scope ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, tops: scope.doms, isOwn })) : null),
-    [piece?.[0], piece?.length, written, scope, model.theme, model.colorValues]
+    () => (piece && written && reach ? without(() => readPiece(piece, written, { theme: model.theme, colorValues: model.colorValues, reach })) : null),
+    [piece?.[0], piece?.length, written, reach]
   )
 
   /** What has been chosen and is not on the page yet. */
@@ -190,7 +200,7 @@ export function useDesign({ model, frame, open, at, chosen, soon, isAway }: Aske
   const said = root && written ? nameOf([root as HTMLElement], written).name : ""
   const title = component?.name ?? (said === PART ? calledOf(model, model.elements[block!]) : said)
   const [outer, inner]: Piece[][] = useMemo(() => (piece && ground ? [around(piece, ground), inside(piece, ground)] : [[], []]), [piece?.[0], tree])
-  const isAnchored = Boolean(look && written && scope && written.anchorFor(look.box, scope.doms, isOwn))
+  const isAnchored = Boolean(look && written && reach && written.isAnchored(look.box, reach))
   /** All that a change goes to: the copies of the component, where the project tells them from others, or the same parts wherever they are. */
   const within = useMemo(() => (isAnchored && tree ? tree.all.filter((n) => (block !== null ? n.id === block : model.elements[n.id]?.component === key)).flatMap((n) => n.doms) : null), [isAnchored, tree, open, model])
   /** It dresses itself by classes: which of them this copy has, and the few things that are changed in it most often. */

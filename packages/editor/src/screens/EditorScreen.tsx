@@ -1916,7 +1916,7 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
               {component || open.block ? (
                 <ComponentHead
                   name={design.title || component?.name || ""}
-                  reach={component ? reachOf(component) : design.isAnchored ? "вид меняется только здесь" : "вид меняется на всём сайте"}
+                  reach={(component ? design.piece : true) && !design.isAnchored ? "вид меняется на всём сайте" : component ? reachOf(component) : "вид меняется только здесь"}
                   stage={isStaged(model, entered) && component?.exported && (open.stage || hasLooks(component)) ? open.stage : null}
                   onStage={toStage}
                   back={cameFrom?.title || null}

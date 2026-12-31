@@ -40,13 +40,16 @@ const signed = (file, text) => (isSheet(file) ? need('../sheets.js').signed(file
 /** Sheets that Tailwind makes something of. */
 export const sheets = new Set()
 
+/** Whoever makes something of a sheet asks for its text. One that is asked for its bytes goes to the page as it is, and there it may have to fit a checksum. */
+const isText = (how) => Boolean(typeof how === 'string' ? how : how?.encoding)
 /** What a file of the site is to hold. Null for what is on the disk. */
-function textOf(file, full) {
+function textOf(file, full, isRead = true) {
+  const sign = (text) => (isRead ? signed(file, text) : text)
   const added = beside(addedAt(file))
-  if (statOf(added)?.isFile()) return signed(file, readFileSync(added))
+  if (statOf(added)?.isFile()) return sign(readFileSync(added))
   if (!TEXT.test(file) || !statOf(full)?.isFile()) return null
   const code = readFileSync(full, 'utf8')
-  const text = signed(file, changedNow(root, file, code)?.code ?? marked(file, code))
+  const text = sign(changedNow(root, file, code)?.code ?? marked(file, code))
   return text === code ? null : text
 }
 /** The same for a sheet of Tailwind, which knows nothing of classes that are only in the drafts. */
@@ -66,7 +69,7 @@ const as = (text, how) => {
 }
 fs.readFileSync = function (given, how) {
   const file = placeOf(given)
-  const text = file && textOf(file, beside(file))
+  const text = file && textOf(file, beside(file), isText(how))
   return text === null ? readFileSync.apply(this, arguments) : as(text, how)
 }
 fs.readFile = function (given, ...rest) {
@@ -79,7 +82,7 @@ fs.readFile = function (given, ...rest) {
 promises.readFile = async function (given, how) {
   const file = placeOf(given)
   const full = file && beside(file)
-  const text = file && (isSheet(file) && existsSync(full) ? await sheetOf(file, full) : textOf(file, full))
+  const text = file && (isSheet(file) && isText(how) && existsSync(full) ? await sheetOf(file, full) : textOf(file, full, isText(how)))
   return text === null ? own.readFile.apply(this, arguments) : as(text, how)
 }
 

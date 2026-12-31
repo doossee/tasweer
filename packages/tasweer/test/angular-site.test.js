@@ -214,7 +214,7 @@ test('сайт на Angular открывается с редактором, и �
   assert.match(await page('', { 'sec-fetch-dest': 'document' }), /__tasweer/)
   const { options, cache } = JSON.parse(await page('how'))
   assert.deepEqual([options.port, options.host, options.watch, options.hmr, options.servePath], [0, '127.0.0.1', true, true, undefined])
-  assert.equal(cache.path, path.join(root, 'node_modules/.cache/tasweer/angular'), 'рядом может идти обычный ng serve, и общего у них ничего нет')
+  assert.equal(path.dirname(cache.path), path.join(root, 'node_modules/.cache/tasweer/angular'), 'рядом может идти обычный ng serve, и общего у них ничего нет')
 
   const model = await api('model')
   assert.deepEqual([model.platform, Object.values(model.components).map((c) => c.name)], ['angular', ['Home', 'Card']])

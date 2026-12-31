@@ -17,7 +17,7 @@ test('the words of a selected tab get their look where it is told, and the other
   const rules = ['.tab', '.tab-selected', '.tab-label'].map((selector) => ({ file: 'src/tabs.css', selector, at: [], nth: 0 }))
   const page = pageOf(dom('body', [list]), { '/app/src/tabs.css': '.tab { color: gray } .tab-selected { color: black } .tab-label { font-size: 14px }' })
   page.defaultView.getComputedStyle = () => PLAIN
-  const read = (...piece) => readPiece(piece, writtenOn(page, { rules, library: null }), { theme, colorValues: {}, tops: [list], isOwn: () => true })
+  const read = (...piece) => readPiece(piece, writtenOn(page, { rules, library: null }), { theme, colorValues: {}, reach: { tops: [list], isOwn: () => true } })
   const look = read(on, label)
   assert.deepEqual(['color', 'fontSize', 'weight'].map(look.whose), [on, label, label])
   const goesTo = (look, change) => Object.values(look.editOf(change, { name: 'Tabs', piece: 'Вкладка' }).changes)[0].ways[0].selector

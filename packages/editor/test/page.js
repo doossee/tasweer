@@ -78,6 +78,7 @@ export function dom(what, children = [], style = '') {
     className: classes.join(' '),
     classList: Object.assign([...classes], { contains: (name) => classes.includes(name) }),
     style: styleOf(style),
+    attributes: marks.map((name) => ({ name, value: '' })),
     getAttribute: () => null,
     matches: (selector) => selector.split(/,(?![^(]*\))/).some((part) => fits(one, part)),
     closest: (selector) => { for (let at = one; at; at = at.parentElement) if (at.matches(selector)) return at; return null },

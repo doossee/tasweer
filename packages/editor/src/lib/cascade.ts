@@ -258,18 +258,22 @@ export function cascadeOn(doc: Document) {
     }
     return null
   }
+  /** The line that wins about the element itself, also when that only sends on to the one around it. */
+  const saidOn = (dom: Element, name: string, state = ""): Said | null => {
+    const own = "style" in dom ? saidIn((dom as HTMLElement).style, name) : null
+    let best: Said | null = own && { dom, rule: null, by: { text: "", weight: Infinity }, ...own }
+    for (const [rule, by] of about(dom, state)) {
+      const line = saidIn(rule.style, name)
+      const one = line && { dom, rule, by, ...line }
+      if (one && (!best || isStronger(one, best))) best = one
+    }
+    return best
+  }
   /** The line that says `name`, `padding-left`, about an element in a state, or about the one that it has it from. */
   const said = (dom: Element, name: string, state = ""): Said | null => {
     const isPassedOn = name.startsWith("--") || INHERITED.has(name)
     for (let at: Element | null = dom; at; at = at.parentElement) {
-      let best: Said | null = null
-      const own = "style" in at ? saidIn((at as HTMLElement).style, name) : null
-      if (own) best = { dom: at, rule: null, by: { text: "", weight: Infinity }, ...own }
-      for (const [rule, by] of about(at, state)) {
-        const line = saidIn(rule.style, name)
-        const one = line && { dom: at, rule, by, ...line }
-        if (one && (!best || isStronger(one, best))) best = one
-      }
+      const best = saidOn(at, name, state)
       const asks = best && (best.value === "inherit" || (isPassedOn && /^(unset|revert|revert-layer)$/.test(best.value)))
       if (best && !asks) return best
       if (!best && !isPassedOn) return null
@@ -291,5 +295,5 @@ export function cascadeOn(doc: Document) {
       )
     return [...found].map(([name, said]) => ({ name, said }))
   }
-  return { rules, about, said, trail }
+  return { rules, about, saidOn, said, trail }
 }
