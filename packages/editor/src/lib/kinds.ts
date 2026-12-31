@@ -79,7 +79,7 @@ const isField = (el: ElementInfo, dom: Element | undefined) => {
 }
 
 export function kindOf(el: ElementInfo, dom: Element | undefined) {
-  const classes: string[] = tokens(el.className?.classes ?? "")
+  const classes = (tokens(el.className?.classes ?? "") as string[]).map(splitClass).flatMap(({ mod, util }) => (mod ? [] : [util]))
   const has = (...properties: string[]) => classes.some((cls) => properties.includes(propertyOf(cls) ?? ""))
   const grid = classes.some((cls) => cls === "grid" || cls === "inline-grid")
   const flex = classes.some((cls) => cls === "flex" || cls === "inline-flex")

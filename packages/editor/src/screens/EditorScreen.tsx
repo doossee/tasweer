@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { AppWindow, Check, CircleAlert, CircleDashed, Columns2, Component, CornerDownRight, Eraser, Eye, FileDiff, GitBranch, GitPullRequestArrow, ImagePlus, Keyboard, Layers as LayersIcon, LoaderCircle, MessageSquare, Monitor, MousePointer2, PanelLeft, PanelRight, Plus, Redo2, RotateCw, ScanSearch, SlidersHorizontal, Smartphone, Sparkles, SwatchBook, Tablet, Undo2, X, type LucideIcon } from "lucide-react"
+import { strongly } from "tasweer/classes"
 
 import type { Say, Send, ToastAct } from "@/App"
 import { AboutPanel } from "@/components/AboutPanel"
@@ -50,6 +51,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { addressOf, findRefusal, getPages, openInEditor, SITE, STAGE, type Around, type Changes, type CommitTarget, type ComponentInfo, type Edit, type EditInput, type ElementInfo, type Model, type Place, type Seam, type Skin, type Task, type Where } from "@/lib/api"
 import { alike, copyAll, inOneBox, moveAll, nthIn, nthOf, outermost, removeAll, wrapAll } from "@/lib/blocks"
 import { CALLED } from "@/lib/called"
+import { hasRules } from "@/lib/cascade"
 import { wholeChart } from "@/lib/charts"
 import { isBeside, useClip, type Clip } from "@/lib/clip"
 import { copyAround, isAbout } from "@/lib/copies"
@@ -78,7 +80,7 @@ import { keep, usePictures } from "@/lib/pictures"
 import { fullName, groundOf, pathTo, pieceAt } from "@/lib/pieces"
 import { usePaints } from "@/lib/paints"
 import { keepPreview, preview } from "@/lib/preview"
-import { limitOf, listOf, turnsOf } from "@/lib/properties"
+import { limitOf, listOf, stronger, turnsOf } from "@/lib/properties"
 import { isAmong, learnPages, learnRoutes, likeness, pageName, pageOf, placeName, saidOn, type Item, type Said } from "@/lib/search"
 import { shootPage } from "@/lib/shot"
 import { withRoom } from "@/lib/sides"
@@ -559,13 +561,33 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       const holder = selected && model.elements[selected]?.parent
       const moved = [edit].flat()[0]
       const turn = turns.current
-      const takeBack = keepPreview(dressed().map(({ dom }) => dom), () => {
-        const wanted = [edit].flat().flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter(Boolean).join(" ")
-        say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && wanted ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${wanted}`) : undefined)
+      const edits = [edit].flat()
+      const classes = edits.flatMap((e) => (e.type === "class" ? Object.values(e.changes) : [])).filter((cls) => cls !== null)
+      let given: Model | null = null
+      const give = async (edits: EditInput[]) => {
+        // What comes with another icon is about that one, and not about the one that is still there.
+        const [first, ...others] = moved.type === "icon" ? edits : edits.flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
+        // The same said in another way is taken back in one step, unless something else has been done in between.
+        const goesOn = given !== null && JSON.stringify(given.edits) === JSON.stringify(latestModel.current.edits)
+        const body = { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path), goesOn }
+        return (given = await send("edit", body, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined))
+      }
+      const doms = dressed().map(({ dom }) => dom)
+      const { theme } = model
+      /** Something else may dress the element too, a library or the block around it, and win over a plain class. */
+      const strong = classes.length && theme.on && theme.signLast !== undefined ? edits.map((e) => (e.type === "class" ? { ...e, changes: stronger(e.changes, theme) } : e)) : null
+      let isTaken = false
+      const takeBack = keepPreview(doms, {
+        isTaken: () => isTaken,
+        isHere: () => !strong || !doms.length || hasRules(doms[0].ownerDocument, classes.map((cls) => [cls, strongly(cls, theme.signLast)])),
+        onWeak: () => Boolean(strong && give(strong)),
+        onLost: () => {
+          if (strong) void give(edits)
+          say(`Правка записана, но ${CALLED.at} она не видна: этот вид задаёт код`, false, current && classes.length ? entrust(current, `Сделай так, чтобы у этого элемента ${CALLED.at} были видны классы: ${classes.join(" ")}`) : undefined)
+        },
       })
-      // What comes with another icon is about that one, and not about the one that is still there.
-      const [first, ...others] = moved.type === "icon" ? [edit].flat() : [edit].flat().flatMap((e) => toldTo(model, withRoom(model, e, domOf), icon))
-      const next = await send("edit", { edit: others.length ? [first, ...others] : first, title: titleOf(edit), page: onSite(path) }, moved.type === "move" ? entrust(moved.id, `Перенеси этот блок ${placeInWords(moved.place)}, вместе со всем, что ему нужно для работы.`) : undefined)
+      const next = await give(edits)
+      isTaken = true
       if (!next) {
         takeBack()
         return null
@@ -952,8 +974,10 @@ export function EditorScreen({ model, busy, start, list, keys, send, say }: Prop
       design.hold(changes)
       // What a part looks like only under the mouse is not on the page now.
       if (!isNow) preview([], null)
-      const takeBack = keepPreview([], () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude))
-      if (await send("edit", { edit, title: here(design.label), page: onSite(path) })) return
+      let isTaken = false
+      const takeBack = keepPreview([], { isTaken: () => isTaken, onLost: () => say(`Правка записана, но ${CALLED.at} она не видна`, false, claude) })
+      isTaken = Boolean(await send("edit", { edit, title: here(design.label), page: onSite(path) }))
+      if (isTaken) return
       design.hold(null)
       takeBack()
     },

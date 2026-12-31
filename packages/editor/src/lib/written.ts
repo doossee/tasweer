@@ -211,7 +211,7 @@ export function writtenOn(doc: Document, { rules, library }: Sheets) {
   let theirs: Set<string> | null = null
   const sheetOf = ({ style }: PageRule) => style.parentRule?.parentStyleSheet
   /** Classes such as `gap-2`, which a tool has made from what the code asks for, stand in a sheet of their own kind. They tell nothing of what an element is. */
-  const isUtility = ({ file, selector }: PageRule) => !file.includes("/node_modules/") && /^\.[^\s:.>+~[]+$/.test(selector) && Boolean(propertyOf(classesIn(selector)[0]))
+  const isUtility = ({ file, selector }: PageRule) => !file.includes("/node_modules/") && /^\.[^\s:.>+~[]+$/.test(selector) && Boolean(propertyOf(splitClass(classesIn(selector)[0]).util))
   const libraryClasses = () => {
     if (!theirs) {
       const made = new Set(cascade.rules.filter((rule) => !sourceOf(rule) && isUtility(rule)).map(sheetOf))
